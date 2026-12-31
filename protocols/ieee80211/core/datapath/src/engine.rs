@@ -2686,8 +2686,11 @@ impl<
             Arrival::Home | Arrival::Stayed => None,
         };
         *stay = match arrival {
-            Arrival::There(_) | Arrival::Home => stay.next(),
-            Arrival::Stayed => *stay,
+            // Of the same primary: what was laid for this stay goes as well.
+            Arrival::There(Leaves::Widens) | Arrival::Stayed => *stay,
+            Arrival::There(Leaves::Station | Leaves::Home | Leaves::Bss(_)) | Arrival::Home => {
+                stay.next()
+            }
         };
         let next_beacon = parts.radio_is(leaves, *stay, now);
         let _: OpenGate<'_, 'id> = gate.open(port, running);

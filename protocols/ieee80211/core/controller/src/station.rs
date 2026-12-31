@@ -38,7 +38,7 @@ use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
     AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
-    stays,
+    stays, widens,
 };
 
 /// The application's policy of a station's attempts.
@@ -683,6 +683,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             ArbiterAction::AccessPoint(_) => Arbitrated::Taken,
             ArbiterAction::Move(MoveOrder::Bss { .. }) => Arbitrated::StaysHere,
             ArbiterAction::Move(MoveOrder::Home { to, from }) => Arbitrated::Moves(stays(to, from)),
+            ArbiterAction::Move(MoveOrder::Widens { to, from }) => {
+                Arbitrated::Moves(widens(to, from))
+            }
             ArbiterAction::Move(MoveOrder::Absence {
                 to,
                 from,

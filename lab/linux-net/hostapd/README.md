@@ -15,7 +15,7 @@ a rename. The compiler and the system's libraries are inputs too.
 | Patch | Whose | What |
 | --- | --- | --- |
 | `300-noscan.patch` | OpenWrt's, unmodified; its author and origin stand in its header | `noscan=1` takes away the scan for neighbours before 40 MHz **and** the reading of the stations' 20/40 reports; `ht_coex=0` the reports alone |
-| `310-ht40-unscanned.patch` | ours | `oer_ht40_unscanned=1` takes away the scan alone: the network begins at 40 MHz, and a report narrows it |
+| `310-ht40-unscanned.patch` | ours | `oer_ht40_unscanned=1` takes away the scan alone: the network begins at 40 MHz, a report narrows it, and five intervals without one widen it again |
 
 Ours is for one run, whose narrowing would have nothing left to narrow beside the neighbours of a house
 (`LaptopCoexistence::HeededUnscanned`); no other profile writes its word. No patch bypasses the kernel's channel checks.

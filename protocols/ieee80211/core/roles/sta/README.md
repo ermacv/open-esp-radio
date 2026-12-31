@@ -174,7 +174,9 @@ access point offers, HE first (one stream of HE both ways, and an HE Operation t
 parses and whose Basic HE-MCS And NSS Set has nothing that the port has not: IEEE Std
 802.11-2024, 26.17.1), then HT (HT Capabilities that parse, with a
 one-stream MCS), then non-HT; and only then the width, 40 MHz where the request's
-ceiling, HT's widths and the access point's secondary channel allow it. A network whose Basic
+ceiling, HT's widths, the access point's HT Capabilities and a channel of ours with that primary allow it. **What the
+station can is not what the network runs at**: a network that is able of 40 MHz and runs at 20, for a neighbour's sake, is
+joined on its 20 MHz channel by a station that says 40 MHz of itself (11.15.2), and has the duties of one. A network whose Basic
 HT-MCS Set names an MCS that the port does not send has no HT or HE station in this one, which joins it
 as a non-HT one or not at all (IEEE Std 802.11-2024, 6.5.4.2.4). In a 40 MHz network whose access point
 does not allow DSSS and CCK there, the link's rates are OFDM's alone (11.15.8). An
@@ -692,6 +694,22 @@ where it has none, those that were run on a board:
 | `sa_query` | 200 ms, 1 024 ms; its limit of ten Requests is never reached | `ieee80211_sta.o`, `sta_try_sa_query_process` and `sta_sa_query_process_timeout` |
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `link` | in [the Espressif policy](../../../../../soc/espressif/family/radio/ieee80211/policy/README.md) | |
+
+## The width of a link
+
+A station is able of a width, and its network runs at one. The first is said in the Association Request and holds for the
+link. The second is each beacon's word, and the link follows it both ways without a new association (IEEE Std 802.11-2024,
+11.15.4.2):
+
+- **The network widens**, or goes to the other side of its primary channel: the port goes to that channel
+  (`UpstreamFact::Widened`), where the station has it, and the link's frames go as wide as the last beacon allows. A beacon that
+  says that frames of the group follow is heard out first: the port goes half an interval behind it.
+- **It narrows**: the link's frames go at 20 MHz, and the port stays where it is, for it hears 20 MHz there as well. So a
+  network that swings moves the port once.
+- **Until the port is there** the access point may send at 40 MHz to a station that hears 20. It sends those frames again.
+- **DSSS and CCK** go in a link that is able of 40 MHz only where the access point allows them at that width, whatever width it
+  runs at (11.15.8).
+- A side on which the station has no channel is not gone to: frames of 40 MHz are not heard then.
 
 ## The search for overlapping networks
 

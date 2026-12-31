@@ -662,8 +662,8 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
             (BssIs::Runs(_), Leaves::Home) | (BssIs::Nothing, Leaves::Bss(_)) => {
                 Err(Stays::Unannounced)
             }
-            (BssIs::Runs(_), Leaves::Station)
-            | (BssIs::Nothing, Leaves::Station | Leaves::Home) => Ok(()),
+            (BssIs::Runs(_), Leaves::Station | Leaves::Widens)
+            | (BssIs::Nothing, Leaves::Station | Leaves::Home | Leaves::Widens) => Ok(()),
         }
     }
 

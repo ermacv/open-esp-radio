@@ -207,9 +207,9 @@ impl<
                 self.access_point.arbitrated(now, action, arbiter, &mut ())
             }
             ArbiterAction::Station(_)
-            | ArbiterAction::Move(MoveOrder::Home { .. } | MoveOrder::Absence { .. }) => {
-                self.station.arbitrated(now, action, arbiter, events)
-            }
+            | ArbiterAction::Move(
+                MoveOrder::Home { .. } | MoveOrder::Widens { .. } | MoveOrder::Absence { .. },
+            ) => self.station.arbitrated(now, action, arbiter, events),
         }
     }
 

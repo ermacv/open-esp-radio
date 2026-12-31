@@ -300,7 +300,7 @@ impl<'id> World<'id> {
                 }
                 let back = match self.kind.order() {
                     Move::Station { back, .. } => Some(back),
-                    Move::Home { .. } | Move::Bss(_) => None,
+                    Move::Home { .. } | Move::Widens { .. } | Move::Bss(_) => None,
                 };
                 let begun = self.began.is_some_and(|began| (1..=2).contains(&began));
                 let over = back.is_some_and(|back| back <= at(self.now));

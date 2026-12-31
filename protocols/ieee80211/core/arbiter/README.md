@@ -13,6 +13,7 @@ through which retunes, is the [mover's](../installation/README.md#a-move-of-the-
 | a join or a scan elsewhere, a station alone | `Home`: the port goes and stays | the lease starts, or is cancelled where the move did not begin |
 | a stay on another channel beside an access point or a link | `Absence`, with its times: earliest and latest beginning, and the way home | the lease ends: the port is home, or never left |
 | to follow the upstream, alone, or our access point's announced switch | `Home`, or `Bss` with the announced target time | home is the new channel, for the lease and each later absence |
+| to follow an upstream that runs on more of the band than the port hears (`UpstreamFact::Widened`) | `Widens`, to a channel of the primary where it stands | the same; whatever runs there went on |
 
 - **An order goes when it is due**, `ArbiterPolicy::lead` before it begins, and not when it is known. The run has one
   permit, so while a move waits nothing else is asked of the radio. A halt waits for one move at the most: the lead, the
@@ -24,6 +25,10 @@ through which retunes, is the [mover's](../installation/README.md#a-move-of-the-
   port waits for its word.
 - **What did not begin is cancelled as the port moves for the pair**, but for the join that the move is for, and so is an
   absence that would reach into such a move. What was asked while the port was on its way is asked again.
+- **A wider channel is gone to behind what was granted.** It has no time of its own, no silence and nobody to tell: an
+  absence that is out, or that was granted and waits, comes first and loses nothing, and our access point runs on at its own
+  width. A link that is lost, and a move to another primary, take the way there with them: the network's next beacon says
+  its width anew.
 - **A channel at 20 MHz is on the wider one of the same primary** (`Channel::carries`): a scan or a lease of it there
   needs no move.
 - **A pair's move that did not begin** leaves both where nobody is any more: the access point stops and the station

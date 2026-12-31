@@ -14,6 +14,7 @@ use oer_protocols_ieee80211_core_upper_mac::protection::{
 };
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::OperatingClassSaid;
+use oer_protocols_ieee80211_wire::coexistence::HtWidth;
 use oer_protocols_ieee80211_wire::he::{
     HeCapabilities, HeOperation, parse_he_capabilities, parse_he_operation,
 };
@@ -266,10 +267,11 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// The format first: HE where the request admits it and the access point
 /// offers it, at 20 MHz on `scanned`, with the station's
 /// `he_power`, which a set with HE has for each channel ([`crate::machine::ScanChannel`]); else HT where both
-/// admit it, at 40 MHz on the one of `wide` whose primary is `scanned`'s
-/// and whose secondary the access point's HT elements name, when the
-/// request's widest width and the widths HT is offered at allow it, else
-/// at 20 MHz; else non-HT where the request admits it. An HT Capabilities element
+/// admit it, with 40 MHz where the request's widest width, the widths HT is offered at and the access
+/// point's HT Capabilities allow it and one of `wide` has `scanned`'s primary, else with 20 MHz. That is what the
+/// station **can**, which its request says and which holds for the link; the channel is what the network
+/// **runs at**: the one of `wide` whose secondary its HT elements name, and `scanned` where they name none. The link
+/// follows the network from there ([`StaAssociatedPeer::widest`]); else non-HT where the request admits it. An HT Capabilities element
 /// that does not parse, or names no one-stream MCS, is none. Where the BSS's Basic HT-MCS Set names
 /// one that the station's port does not send, the station is no HT station there, and no HE one
 /// (IEEE Std 802.11-2024, 6.5.4.2.4), and joins at 40 MHz only with each of them at that width
@@ -339,28 +341,24 @@ fn chosen<C: InstanceChannel>(
         && let Some(peer) = peer
     {
         let primary = scanned.channel();
-        let wide = access_point.wide_channel(primary).and_then(|operates| {
-            let mut wide = request.wide(wide).iter().copied();
-            wide.find(|channel| {
-                channel.channel() == operates && has_basic(operates, PpduBandwidth::Mhz40)
-            })
+        let mut own = request.wide(wide).iter().copied().filter(|channel| {
+            let channel = channel.channel();
+            channel.band() == primary.band()
+                && channel.primary() == primary.primary()
+                && has_basic(channel, PpduBandwidth::Mhz40)
         });
-        return Ok(match wide {
-            Some(channel) => (
-                channel,
-                NegotiatedPhy::Ht {
-                    width: Width::Mhz40,
-                    peer,
-                },
-            ),
-            None => (
-                scanned,
-                NegotiatedPhy::Ht {
-                    width: Width::Mhz20,
-                    peer,
-                },
-            ),
-        });
+        let (channel, able) = match access_point.wide_channel(primary) {
+            Some(operates) => match own.find(|channel| channel.channel() == operates) {
+                Some(channel) => (channel, true),
+                None => (scanned, false),
+            },
+            None => (scanned, peer.supports_40_mhz() && own.next().is_some()),
+        };
+        let width = match able {
+            true => Width::Mhz40,
+            false => Width::Mhz20,
+        };
+        return Ok((channel, NegotiatedPhy::Ht { width, peer }));
     }
     formats
         .contains(PhyFormat::NonHt)
@@ -513,6 +511,20 @@ impl StaAssociatedPeer {
         } else {
             Widest::Mhz20
         }
+    }
+
+    /// The channel of `stands`'s primary on which the network runs, where that is not `stands` and the station may send
+    /// there: a wider one, or one on the other side. `None` where the port hears all that comes: a network that narrowed is
+    /// heard on the wider channel as well. An association that is not able of 40 MHz has none.
+    pub fn wider(&self, stands: Channel) -> Option<Channel> {
+        let operates = self.width.operates;
+        if operates == ChannelWidth::Mhz20
+            || operates == stands.width()
+            || self.format.mode().ht_width() != HtWidth::Mhz40
+        {
+            return None;
+        }
+        Channel::new(stands.band(), stands.number(), operates).ok()
     }
 
     /// The peer `access_point`, whose ERP elements ask for `erp`, became by

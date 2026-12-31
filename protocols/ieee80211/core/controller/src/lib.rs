@@ -220,11 +220,24 @@ pub type PortChannel<C> = SupportedChannel<<C as InstanceChannel>::Caps>;
 fn stays<C: InstanceChannel>(to: C, from: Instant) -> Move<PortChannel<C>> {
     Move::Home {
         to: to.supported(),
-        window: Window {
-            not_before: from,
-            // Nobody waits for it at a time of its own.
-            not_after: Instant::from_micros(u64::MAX),
-        },
+        window: begins(from),
+    }
+}
+
+/// The same to a channel of the primary that it stands on.
+fn widens<C: InstanceChannel>(to: C, from: Instant) -> Move<PortChannel<C>> {
+    Move::Widens {
+        to: to.supported(),
+        window: begins(from),
+    }
+}
+
+/// From `from` on.
+const fn begins(from: Instant) -> Window {
+    Window {
+        not_before: from,
+        // Nobody waits for it at a time of its own.
+        not_after: Instant::from_micros(u64::MAX),
     }
 }
 

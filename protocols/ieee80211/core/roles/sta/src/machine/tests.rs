@@ -473,6 +473,8 @@ enum Switch {
     HoldConfigured,
     /// The end of a link waits for the test.
     HoldUnlinked,
+    /// The next move of the radio does not begin.
+    RefuseMove,
 }
 
 /// The switches that are on.
@@ -1500,22 +1502,30 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     /// The radio goes as it was ordered, once its time came: behind what is on the air, and home again
     /// by itself. What is given for the other channel waits for it.
     fn radio_moves(&mut self, now: Instant) -> bool {
-        let (to, next) =
-            match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
-                PortMoves::Ordered(
-                    MoveOrder::Home { to, from: at } | MoveOrder::Bss { to, at },
-                ) if at <= now => (to, PortMoves::Rests),
-                PortMoves::Ordered(MoveOrder::Absence { to, from, back, .. }) if from <= now => {
-                    (to, PortMoves::Away(back))
-                }
-                PortMoves::Away(back) if back <= now => {
-                    (self.arbiter.channel().expect("a run"), PortMoves::Rests)
-                }
-                waits => {
-                    self.port.moves = waits;
-                    return false;
-                }
-            };
+        if matches!(self.port.moves, PortMoves::Ordered(_))
+            && self.switches.take(Switch::RefuseMove)
+        {
+            self.port.moves = PortMoves::Rests;
+            self.arbiter.moved(MoveDone::NotBegun);
+            return true;
+        }
+        let (to, next) = match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
+            PortMoves::Ordered(
+                MoveOrder::Home { to, from: at }
+                | MoveOrder::Widens { to, from: at }
+                | MoveOrder::Bss { to, at },
+            ) if at <= now => (to, PortMoves::Rests),
+            PortMoves::Ordered(MoveOrder::Absence { to, from, back, .. }) if from <= now => {
+                (to, PortMoves::Away(back))
+            }
+            PortMoves::Away(back) if back <= now => {
+                (self.arbiter.channel().expect("a run"), PortMoves::Rests)
+            }
+            waits => {
+                self.port.moves = waits;
+                return false;
+            }
+        };
         self.end_transmissions(now);
         self.port.on = to;
         self.seen.push(Seen::Retune(to.channel().number()));
@@ -1532,6 +1542,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             PortMoves::Rests => None,
             PortMoves::Ordered(
                 MoveOrder::Home { from: at, .. }
+                | MoveOrder::Widens { from: at, .. }
                 | MoveOrder::Bss { at, .. }
                 | MoveOrder::Absence { from: at, .. },
             )
@@ -5154,18 +5165,21 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
         decided(&ht40, &offered, &[below]),
         Ok((below, PhyMode::ht(Width::Mhz40)))
     );
-    // Without the permitted 40 MHz channel of that secondary, or with an
-    // access point at 20 MHz, the join stays on the scanned channel at HT20.
+    // Without the permitted 40 MHz channel of that secondary the join stays on the scanned channel at HT20.
     let above = wide(9, ChannelWidth::Mhz40Above);
     assert_eq!(
         decided(&ht40, &offered, &[above]),
         Ok((scanned, PhyMode::ht(Width::Mhz20)))
     );
+    // One that is able of 40 MHz and runs at 20 is joined on the scanned channel by a station that says
+    // that it is able of 40 too, where it has a channel of that width with this primary.
     let narrow = ht_access_point(Some(ChannelWidth::Mhz20));
-    assert_eq!(
-        decided(&ht40, &narrow, &[below]),
-        Ok((scanned, PhyMode::ht(Width::Mhz20)))
-    );
+    for (wide, width) in [(below, Width::Mhz40), (above, Width::Mhz20)] {
+        assert_eq!(
+            decided(&ht40, &narrow, &[wide]),
+            Ok((scanned, PhyMode::ht(width)))
+        );
+    }
     // An access point without HT is non-HT.
     assert_eq!(
         decided(&ht40, &ht_access_point(None), &[below]),

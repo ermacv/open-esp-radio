@@ -402,13 +402,20 @@ enum Out<C> {
     Absence,
     /// Of the pair, to this channel.
     Pair(C),
+    /// Of the station's upstream, which widened, to this channel.
+    Widens(C),
 }
 
 /// The move that the port owes the pair: the upstream's when the station is alone, or the access
 /// point's.
 enum Pair<C> {
     Stays,
-    Moves { target: C, at: Instant },
+    Moves {
+        target: C,
+        at: Instant,
+    },
+    /// The upstream widened: the port goes to this channel of its primary once nothing that was granted is in the way.
+    Widens(C),
 }
 
 /// Who may be on the air of the port's channel with the station.
@@ -776,6 +783,13 @@ impl<C: InstanceChannel> Working<C> {
                 self.coordinator
                     .upstream_switch_announced(now, target, mode, at)
             }
+            UpstreamFact::Widened(target) => {
+                // A move that was announced goes to where the network is then.
+                if let Pair::Stays | Pair::Widens(_) = self.pair {
+                    self.pair = Pair::Widens(target);
+                }
+                return;
+            }
             UpstreamFact::Lost => {
                 leases.cancel_absence(CancelReason::UpstreamLost);
                 self.forgets_the_upstream();
@@ -790,7 +804,7 @@ impl<C: InstanceChannel> Working<C> {
     /// The link that the port was to go along with is over. A move that our access point announced
     /// stands.
     const fn forgets_the_upstream(&mut self) {
-        if self.coordinator.schedule().is_none() {
+        if self.coordinator.schedule().is_none() || matches!(self.pair, Pair::Widens(_)) {
             self.pair = Pair::Stays;
         }
     }
@@ -895,6 +909,19 @@ impl<C: InstanceChannel> Working<C> {
                 },
                 Primary::Free | Primary::Ended(..) => {}
             },
+            Out::Widens(target) => match done {
+                MoveDone::Moved => {
+                    if let Primary::Leased(_, channel, _, PrimaryAt::Runs { moved, .. }) =
+                        &mut leases.primary
+                    {
+                        *channel = target;
+                        *moved = Says::Owed;
+                    }
+                    self.stands(target, leases, owed);
+                }
+                // Nothing changed: the radio stops, or stays where it was.
+                MoveDone::NotBegun => {}
+            },
             Out::Pair(target) => match done {
                 MoveDone::Moved => self.pair_moved(target, leases, owed),
                 // The upstream went, and we said to our clients that we do. None of them is here.
@@ -980,6 +1007,9 @@ impl<C: InstanceChannel> Working<C> {
         if let Some(order) = self.plan_pair(now, policy, leases, owed) {
             return Some(order);
         }
+        if let Some(order) = self.plan_widening(now, leases) {
+            return Some(order);
+        }
         self.plan_absence(now, policy, leases)
             .or_else(|| self.plan_primary(now, policy, leases))
     }
@@ -1015,6 +1045,37 @@ impl<C: InstanceChannel> Working<C> {
         }
         self.out = Out::Pair(target);
         Some(order)
+    }
+
+    /// The way to the wider channel, once no absence is granted: one that is goes first. The station has its link by a
+    /// stay that runs, and without one nobody is there to go.
+    fn plan_widening<Path: PoolPath>(
+        &mut self,
+        now: Instant,
+        leases: &Leases<'_, C, Path>,
+    ) -> Option<MoveOrder<C>> {
+        let Pair::Widens(to) = self.pair else {
+            return None;
+        };
+        let stands = self.home.channel();
+        // A word of where the port no longer stands is over: the network's next beacon says it anew.
+        if !matches!(
+            &leases.primary,
+            Primary::Leased(_, _, _, PrimaryAt::Runs { .. })
+        ) || stands == to.channel()
+            || stands.primary() != to.channel().primary()
+        {
+            self.pair = Pair::Stays;
+            return None;
+        }
+        if matches!(leases.absence, Absence::Leased(..))
+            || matches!(self.is_beside(), Beside::Between)
+        {
+            return None;
+        }
+        self.pair = Pair::Stays;
+        self.out = Out::Widens(to);
+        Some(MoveOrder::Widens { to, from: now })
     }
 
     /// Whether an absence of these times is to be ordered at `now`, or why it is off.
@@ -1120,7 +1181,7 @@ impl<C: InstanceChannel> Working<C> {
                 }
             }
             PrimaryAt::Follows { deadline, .. }
-                if now >= *deadline && matches!(self.pair, Pair::Stays) =>
+                if now >= *deadline && matches!(self.pair, Pair::Stays | Pair::Widens(_)) =>
             {
                 EndsAs::Cancelled(CancelReason::SwitchTimeout)
             }
@@ -1163,7 +1224,11 @@ impl<C: InstanceChannel> Working<C> {
         };
         let pair = match &self.pair {
             Pair::Moves { at, .. } if !between => Some(before(*at, policy.lead)),
-            Pair::Moves { .. } | Pair::Stays => None,
+            // It is due as soon as nothing is in its way, whose end is told.
+            Pair::Widens(_) if !between && !matches!(leases.absence, Absence::Leased(..)) => {
+                Some(Instant::from_micros(0))
+            }
+            Pair::Moves { .. } | Pair::Widens(_) | Pair::Stays => None,
         };
         let absence = match &leases.absence {
             Absence::Leased(_, _, _, span, at) => away(span, at),
@@ -1182,7 +1247,7 @@ impl<C: InstanceChannel> Working<C> {
                     }
                 }
                 PrimaryAt::Follows { deadline, .. } => match self.pair {
-                    Pair::Stays => Some(*deadline),
+                    Pair::Stays | Pair::Widens(_) => Some(*deadline),
                     Pair::Moves { .. } => None,
                 },
                 PrimaryAt::Runs {
