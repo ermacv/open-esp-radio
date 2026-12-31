@@ -15,6 +15,7 @@ mod build;
 mod chip;
 mod copies;
 mod count;
+mod document;
 mod image;
 mod names;
 mod report;
@@ -79,7 +80,44 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
         );
     }
     print!("{}", report::text(&now, before.as_deref(), cli.functions));
+    let of = match (&cli.against, &before) {
+        (Some(checkout), Some(_)) => format!(
+            "{} beside {}",
+            revision(parent, &root)?,
+            revision(parent, checkout)?
+        ),
+        _ => revision(parent, &root)?,
+    };
+    let of = match cli.case.as_str() {
+        "" => of,
+        case => format!("{of}, the cases with \"{case}\" in their names alone"),
+    };
+    let page = write(&root, &report::page(&now, before.as_deref(), &of))?;
+    eprintln!("passes: the page is {}", page.display());
     Ok(())
+}
+
+/// The revision of the checkout at `root`, as a reader names it.
+fn revision(parent: Parent, root: &Path) -> Result<String> {
+    use oer_build_repository_checkout::git;
+    let commit = git::text(parent, root, ["rev-parse", "--short=9", "HEAD"])?;
+    let changes = git::text(parent, root, ["status", "--porcelain", "-uno"])?;
+    Ok(if changes.trim().is_empty() {
+        commit.trim().to_owned()
+    } else {
+        format!("{} (dirty)", commit.trim())
+    })
+}
+
+/// Write `page` beside those of the images, and the page to begin with, which links it; its path.
+fn write(root: &Path, page: &str) -> Result<PathBuf> {
+    let fs = &oer_os_files::Host;
+    let directory = root.join("target/fw");
+    oer_os_files::create_directories(fs, &directory, oer_os_files::jsonl::Durability::Cached)?;
+    let path = directory.join(oer_build_image_report::index::PASSES);
+    oer_os_files::write(fs, &path, page.as_bytes(), oer_os_files::NEW_FILE_MODE)?;
+    oer_build_image_build::index::write(fs, root)?;
+    Ok(path)
 }
 
 fn tool(parent: Parent) -> ExitCode {

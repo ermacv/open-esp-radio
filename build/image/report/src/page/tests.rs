@@ -154,6 +154,11 @@ fn a_name_is_short_for_the_eye_and_whole_in_its_hover() {
         "family_platform_executor::task::poll_task::<…>"
     );
     assert_eq!(short("abcdef", 4), "abc…");
+    // Of a long path the end stays.
+    assert_eq!(
+        short("oer_a::machine::Link<P>::begins", 16),
+        "…Link<…>::begins"
+    );
     let html = named(name, 80);
     assert!(html.contains(&format!("title=\"{}\"", escape(name))));
 }
@@ -268,4 +273,22 @@ fn the_large_futures_and_the_values_copied_in_a_poll_have_their_section() {
     );
     // Without the part, no section.
     assert!(!render(&record()).contains("Futures and values by value"));
+}
+
+/// A method says whose it is, by its type alone, whatever arguments the type has.
+#[test]
+fn a_method_is_named_by_its_type() {
+    for (name, eye) in [
+        ("<oer_a::Book<P, 4>>::take", "a::Book<…>::take"),
+        (
+            "<oer_a::Book<P> as oer_b::Port<Q>>::lend::<3>",
+            "a::Book<…>::lend::<…>",
+        ),
+        ("<oer_a::Fold<fn(u8) -> u8>>::run", "a::Fold<…>::run"),
+        ("oer_a::turn::<oer_b::Port>", "a::turn::<…>"),
+        ("<[u8]>::copy", "[u8]::copy"),
+        ("<unclosed", "<…"),
+    ] {
+        assert_eq!(short(name, 64), eye, "{name}");
+    }
 }

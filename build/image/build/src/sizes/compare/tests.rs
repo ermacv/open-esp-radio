@@ -779,6 +779,7 @@ fn analysed(site: u32, line: &str, passes: u64, bytes: u64) -> Report {
             copies: Copies {
                 entries: Vec::new(),
                 roots: None,
+                limit: 512,
                 sites: vec![CopySite {
                     site,
                     returns: None,

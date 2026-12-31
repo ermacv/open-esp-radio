@@ -476,6 +476,7 @@ fn a_copy_in_a_poll_is_a_value_returned_by_value_a_future_or_unnamed() {
     let copies = Copies {
         entries: Vec::new(),
         roots: None,
+        limit: 512,
         sites: vec![
             // `up`'s result, inlined into outer's poll.
             site(1, 2692),

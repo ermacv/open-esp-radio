@@ -37,8 +37,9 @@ pub struct HotReach {
     pub interrupt_code: Vec<(String, Reached)>,
     /// The interrupt code's data in cached memory.
     pub interrupt_data: CachedData,
-    /// The functions in the hot sections.
-    pub hot_functions: usize,
+    /// The functions marked hot, those that the image takes first, and the largest first among
+    /// each.
+    pub hot_functions: Vec<HotFunction>,
     /// The functions outside SRAM the hot code reaches.
     pub hot_code: Vec<Reached>,
     /// The hot code's data in cached memory.
@@ -50,6 +51,18 @@ pub struct HotReach {
     pub by_image: Vec<ByImage>,
     /// The functions in SRAM no interrupt root, no marked and no hot function reach.
     pub unreached_sram: Vec<Unreached>,
+}
+
+/// A function marked `#[hot(N)]`.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HotFunction {
+    pub function: String,
+    pub size: u32,
+    pub place: Place,
+    /// The hot section it lies in; none for one of a level that the image does not take, which
+    /// lies with the ordinary code.
+    pub section: Option<String>,
 }
 
 /// A function outside SRAM a root reaches, and the chain to it.
@@ -203,6 +216,13 @@ impl CachedData {
 }
 
 impl HotReach {
+    /// The marked functions in the hot sections: those of the levels the image takes.
+    pub fn taken(&self) -> impl Iterator<Item = &HotFunction> {
+        self.hot_functions
+            .iter()
+            .filter(|hot| hot.section.is_some())
+    }
+
     /// The text report.
     pub fn render(&self) -> String {
         let mut out = String::from(
@@ -229,9 +249,29 @@ impl HotReach {
         self.interrupt_data.render(&mut out, "interrupt");
         push_line!(
             out,
-            "\nhot code: {} functions in the hot sections; functions they reach outside SRAM \
-             (where it lies, function: chain from a hot root):",
+            "\nhot code: {} functions in the hot sections, {} bytes of the SRAM; {} marked at a \
+             level that the image does not take:",
+            self.taken().count(),
+            self.taken()
+                .filter(|hot| hot.place == Place::Sram)
+                .fold(0_u64, |sum, hot| sum.saturating_add(hot.size.into())),
             self.hot_functions
+                .len()
+                .saturating_sub(self.taken().count())
+        );
+        for hot in &self.hot_functions {
+            push_line!(
+                out,
+                "  {:>6} {} {} {}",
+                hot.size,
+                hot.place.name(),
+                hot.section.as_deref().unwrap_or("not taken"),
+                hot.function
+            );
+        }
+        push_line!(
+            out,
+            "functions they reach outside SRAM (where it lies, function: chain from a hot root):"
         );
         for reached in &self.hot_code {
             push_line!(

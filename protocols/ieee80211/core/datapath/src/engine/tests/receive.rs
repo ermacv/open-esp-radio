@@ -201,7 +201,9 @@ fn lent_frames<L: Queues>(around: &Around<'_, L>, index: usize) -> Vec<Vec<u8>> 
     msdus.each(unit.as_ref()).map(whole).collect()
 }
 
-pub(super) fn refusals<const LENT: usize>(engine: &mut StationEngine<'_, '_, LENT>) -> RxRefusals {
+pub(super) fn refusals<const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut StationEngineOn<'_, '_, LENT, P, W>,
+) -> RxRefusals {
     station_flowing(engine).refusals()
 }
 
@@ -989,7 +991,7 @@ fn given<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
 }
 
 /// The tags of the data the network got, in order.
-pub(super) fn tags<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
+pub(super) fn tags<L: Queues, const P: usize>(around: &Around<'_, L, P>) -> Vec<u8> {
     around
         .net
         .received
@@ -4077,6 +4079,49 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
             ap_writes(&around),
             [(0, true), (1, true), (2, true), (3, true), (0, false)]
         );
+    });
+}
+
+/// The windows of four TIDs together retain no more than one of them. So what the network and the controller are lent has
+/// its places beside every hole, and a management frame is read as it comes.
+#[test]
+fn the_windows_of_all_tids_together_retain_one() {
+    // A window of three, a unit of the network's, one of the controller's, and one through which the ring is read.
+    crate::model::running_on::<StationModel, 6, _>(|run| {
+        let mut slot = Ground::<RoomOf<StationEngineOn<'_, '_, 2, 6, 3>>>::new();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        around.net.lend_limit = 1;
+        around.net.copy_room = 0;
+        for tid in 0..4 {
+            around.port.land(&addba_of(tid, 5, 0), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        let mut land = |frame: &[u8]| {
+            around.port.land(frame, meta());
+            let _ = engine.received(&mut around.turn());
+            (tags(&around), engine.rx_held(), around.told.frames.len())
+        };
+        // The network has all that it is lent, and number 0 of three TIDs is lost.
+        assert_eq!(land(&of_tid(qos_data(0, 1), 0)), (vec![1], (0, 0), 0));
+        for tid in 1..4 {
+            let held = usize::from(tid);
+            assert_eq!(
+                land(&of_tid(qos_data(1, 10 + tid), tid)),
+                (vec![1], (0, held), 0)
+            );
+        }
+        assert_eq!(land(&beacon(7)), (vec![1], (0, 3), 1));
+        // One more: TID 1 waits no longer, and its frame is the network's as soon as that takes one.
+        assert_eq!(
+            land(&of_tid(qos_data(2, 23), 3)),
+            (vec![1], (1, 3), 1),
+            "a place is free yet"
+        );
+        assert_eq!(engine.reading(), Reading::Reads);
+        around.net.lent.clear();
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(tags(&around), [11], "the first went home with its place");
+        assert_eq!(refusals(engine), RxRefusals::default());
     });
 }
 

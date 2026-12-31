@@ -10,13 +10,15 @@
 //! hover. The page decides nothing: what it calls a warning, the record
 //! holds as a report.
 
-use crate::copies::Repeated;
 use crate::futures::{Reading, VALUE_BYTES};
 use crate::harts::CoreStack;
 use crate::interrupts::{Depth, Guard, InterruptStack};
 use crate::memory::{Memory, SectionClass};
 use crate::stack::RootProfile;
 use crate::{Analyzed, CheckedElf, Finding, Part, Pass, Report, StackReport, Verdict};
+
+mod copies;
+mod hot;
 
 /// The page's file name, beside the record.
 pub const FILE: &str = "report.html";
@@ -40,11 +42,46 @@ pub fn escape(text: &str) -> String {
     out
 }
 
-/// A symbol's name for the eye: generic arguments folded to `<…>`, the
-/// tree's crate prefixes dropped, and at most `width` characters.
+/// The type that a method's name begins with, `<T as Trait>` or `<T>`, and what follows it; none
+/// for a name that begins otherwise.
+fn of_type(name: &str) -> Option<(&str, &str)> {
+    let inner = name.strip_prefix('<')?;
+    let mut depth: usize = 0;
+    let mut trait_at = None;
+    let mut before = ' ';
+    for (at, c) in inner.char_indices() {
+        match c {
+            '<' => depth = depth.saturating_add(1),
+            // The arrow of a function's type closes nothing.
+            '>' if before == '-' => {}
+            '>' if depth == 0 => {
+                let (inside, rest) = inner.split_at_checked(at)?;
+                let named = trait_at.and_then(|at| inside.get(..at)).unwrap_or(inside);
+                return Some((named, rest.strip_prefix('>')?));
+            }
+            '>' => depth = depth.saturating_sub(1),
+            ' ' if depth == 0 && trait_at.is_none() => {
+                trait_at = inner
+                    .get(at..)
+                    .is_some_and(|rest| rest.starts_with(" as "))
+                    .then_some(at);
+            }
+            _ => {}
+        }
+        before = c;
+    }
+    None
+}
+
+/// A symbol's name for the eye: a method by its type, generic arguments folded to `<…>`, the
+/// tree's crate prefixes dropped, and at most `width` characters, of which the last parts of the
+/// path stay.
 pub fn short(name: &str, width: usize) -> String {
+    let method = of_type(name).map(|(of, rest)| format!("{of}{rest}"));
+    let name = method.as_deref().unwrap_or(name);
     let mut out = String::new();
     let mut depth: usize = 0;
+    let mut before = ' ';
     for c in name.chars() {
         match c {
             '<' => {
@@ -53,6 +90,8 @@ pub fn short(name: &str, width: usize) -> String {
                 }
                 depth = depth.saturating_add(1);
             }
+            // The arrow of a function's type closes nothing.
+            '>' if before == '-' && depth > 0 => {}
             '>' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
@@ -62,22 +101,33 @@ pub fn short(name: &str, width: usize) -> String {
             c if depth == 0 => out.push(c),
             _ => {}
         }
+        before = c;
     }
     let out = out
         .replace("oer_hil_probes_", "probe::")
         .replace("oer_soc_espressif_", "")
         .replace("oer_", "");
     if out.chars().count() <= width {
-        out
-    } else {
-        let mut cut: String = out.chars().take(width.saturating_sub(1)).collect();
-        cut.push('…');
-        cut
+        return out;
+    }
+    // The end tells more than the way to it: the first parts of the path go.
+    let room = width.saturating_sub(1);
+    let tail = out
+        .match_indices("::")
+        .filter_map(|(at, parts)| out.get(at.checked_add(parts.len())?..))
+        .find(|tail| tail.chars().count() <= room);
+    match tail {
+        Some(tail) => format!("…{tail}"),
+        None => {
+            let mut cut: String = out.chars().take(room).collect();
+            cut.push('…');
+            cut
+        }
     }
 }
 
 /// `name` shortened, whole in its hover.
-pub(crate) fn named(name: &str, width: usize) -> String {
+pub fn named(name: &str, width: usize) -> String {
     format!(
         "<span title=\"{}\">{}</span>",
         escape(name),
@@ -99,7 +149,7 @@ pub fn grouped(value: u64) -> String {
 }
 
 /// `bytes` in KiB with one decimal.
-pub(crate) fn kib(bytes: u64) -> String {
+pub fn kib(bytes: u64) -> String {
     let tenths = bytes.saturating_mul(10) / 1024;
     format!("{}.{} KB", tenths / 10, tenths % 10)
 }
@@ -129,7 +179,7 @@ fn bar(value: u64, most: u64, class: &str, tip: &str) -> String {
 
 /// A table of bars: each row's label (HTML), value and hover; the value
 /// printed beside its bar.
-pub(crate) fn bars(rows: &[(String, u64, String)], unit: &str) -> String {
+pub fn bars(rows: &[(String, u64, String)], unit: &str) -> String {
     let most = rows.iter().map(|(_, value, _)| *value).max().unwrap_or(0);
     let mut out = String::from("<table class=\"bars\"><tbody>");
     for (label, value, tip) in rows {
@@ -149,7 +199,7 @@ pub(crate) fn bars(rows: &[(String, u64, String)], unit: &str) -> String {
 }
 
 /// A tile: a figure and what it counts; `state` colours the figure.
-fn tile(figure: &str, label: &str, state: &str) -> String {
+pub fn tile(figure: &str, label: &str, state: &str) -> String {
     format!(
         "<div class=\"tile\"><div class=\"v {state}\">{}</div><div class=\"l\">{}</div></div>",
         escape(figure),
@@ -158,8 +208,8 @@ fn tile(figure: &str, label: &str, state: &str) -> String {
 }
 
 pub(crate) const STYLE: &str = "\
-:root{color-scheme:light dark;--surface:#fff;--panel:#f6f6f4;--line:#e3e3df;--text:#191919;--text2:#666;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--free:#e9e9e6;--track:#d9dde3;--good:#1a7f37;--warn:#9a6700;--bad:#b3261e}\
-@media (prefers-color-scheme:dark){:root{--surface:#191919;--panel:#222;--line:#333;--text:#efefef;--text2:#9c9c9c;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--free:#2c2c2c;--track:#3a4048;--good:#3fb950;--warn:#d29922;--bad:#f47067}}\
+:root{color-scheme:light dark;--surface:#fff;--panel:#f6f6f4;--line:#e3e3df;--text:#191919;--text2:#666;--s1:#257de0;--s2:#f47230;--s3:#00b894;--s4:#f2a600;--s5:#8a63d2;--free:#e9e9e6;--track:#d9dde3;--good:#1a7f37;--warn:#9a6700;--bad:#b3261e}\
+@media (prefers-color-scheme:dark){:root{--surface:#191919;--panel:#222;--line:#333;--text:#efefef;--text2:#9c9c9c;--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#9d7be0;--free:#2c2c2c;--track:#3a4048;--good:#3fb950;--warn:#d29922;--bad:#f47067}}\
 body{margin:0;background:var(--surface);color:var(--text);font:14px/1.45 system-ui,sans-serif}\
 main{max-width:1080px;margin:0 auto;padding:28px 24px 60px}\
 h1{font-size:22px;margin:0 0 2px}h2{font-size:16px;margin:36px 0 10px;padding-top:14px;border-top:1px solid var(--line)}\
@@ -171,20 +221,63 @@ h3{font-size:13px;margin:18px 0 6px;color:var(--text2);font-weight:600;text-tran
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:middle;font-weight:400}\
 thead th{color:var(--text2);font-size:12px;font-weight:600}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}\
 table.bars th{width:38%}svg.bar{display:block;width:100%;height:auto;min-width:120px}\
-.mark.s1{fill:var(--s1)}.mark.s2{fill:var(--s2)}.mark.s3{fill:var(--s3)}.mark.s4{fill:var(--s4)}.mark.free{fill:var(--free)}.mark.track{fill:var(--track)}.mark:hover{opacity:.8}\
+.mark.s1{fill:var(--s1)}.mark.s2{fill:var(--s2)}.mark.s3{fill:var(--s3)}.mark.s4{fill:var(--s4)}.mark.s5{fill:var(--s5)}.mark.free{fill:var(--free)}.mark.track{fill:var(--track)}.mark:hover{opacity:.8}\
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text2);margin:6px 0 10px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}\
 .note{background:var(--panel);border-left:3px solid var(--warn);padding:8px 12px;border-radius:4px;margin:10px 0;font-size:13px}\
 .two{display:grid;grid-template-columns:1fr 1fr;gap:28px}@media (max-width:800px){.two{grid-template-columns:1fr}}\
+summary{cursor:pointer;margin:10px 0;color:var(--text2)}a{color:var(--s1)}\
 ";
+
+/// A page of `title`, whose heading is followed by `meta` and `body` (both HTML).
+pub fn document(title: &str, heading: &str, meta: &str, body: &str) -> String {
+    format!(
+        "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>{STYLE}</style></head><body><main>\
+         <h1>{}</h1><div class=\"meta\">{meta}</div>{body}</main></body></html>\n",
+        escape(title),
+        escape(heading),
+    )
+}
+
+/// One bar of the parts of a whole: each part's value, class and name, against `most`, whose
+/// hovers say `unit`.
+pub fn stacked(parts: &[(u64, &str, &str)], most: u64, unit: &str) -> String {
+    let mut out = format!("<svg viewBox=\"0 0 {WIDTH} 14\" class=\"bar\" role=\"img\">");
+    let mut x: u64 = 0;
+    for (value, class, name) in parts {
+        let width = length(*value, most).min(WIDTH.saturating_sub(x));
+        if width == 0 {
+            continue;
+        }
+        out.push_str(&format!(
+            "<rect class=\"mark {class}\" x=\"{x}\" y=\"1\" width=\"{width}\" height=\"12\"><title>{}: {} {}</title></rect>",
+            escape(name),
+            grouped(*value),
+            escape(unit),
+        ));
+        x = x.saturating_add(width);
+    }
+    out.push_str("</svg>");
+    out
+}
+
+/// What the colours of [`stacked`]'s parts mean: each class and its name.
+pub fn legend(parts: &[(&str, &str)]) -> String {
+    let mut out = String::from("<div class=\"legend\">");
+    for (class, name) in parts {
+        out.push_str(&format!(
+            "<span><i style=\"background:var(--{class})\"></i>{}</span>",
+            escape(name)
+        ));
+    }
+    out.push_str("</div>");
+    out
+}
 
 /// The page of `report`.
 pub fn render(report: &Report) -> String {
     let provenance = &report.provenance;
-    let mut out = String::new();
-    out.push_str(&format!("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}: image report</title><style>{STYLE}</style></head><body><main>\
-         <h1>{}</h1><div class=\"meta\">{} · profile {} · commit <code>{}</code>{}{} · {}</div>",
-        escape(&provenance.package),
-        escape(&provenance.package),
+    let meta = format!(
+        "{} · profile {} · commit <code>{}</code>{}{} · {}",
         escape(&provenance.chip),
         escape(&provenance.profile),
         escape(provenance.commit.get(..12).unwrap_or(&provenance.commit)),
@@ -194,7 +287,8 @@ pub fn render(report: &Report) -> String {
             .map(|seed| format!(" · layout {seed}"))
             .unwrap_or_default(),
         escape(provenance.rustc.lines().next().unwrap_or("")),
-    ));
+    );
+    let mut out = String::new();
     let analyzed = &report.analysis;
     gates(&mut out, analyzed);
     tiles(&mut out, report, analyzed);
@@ -208,8 +302,12 @@ pub fn render(report: &Report) -> String {
     panics(&mut out, analyzed);
     warnings(&mut out, analyzed);
     steps(&mut out, report);
-    out.push_str("</main></body></html>\n");
-    out
+    document(
+        &format!("{}: image report", provenance.package),
+        &provenance.package,
+        &meta,
+        &out,
+    )
 }
 
 fn gates(out: &mut String, analyzed: &Analyzed) {
@@ -795,6 +893,9 @@ fn placement(out: &mut String, analyzed: &Analyzed) {
         ));
     }
     out.push_str("</div>");
+    for reach in &hot {
+        hot::table(out, reach);
+    }
     if let Some(stack) = stack
         && !stack.classes.strict_data.is_empty()
     {
@@ -864,27 +965,7 @@ fn copies_and_sites(out: &mut String, analyzed: &Analyzed) {
     }
     out.push_str("</div>");
     for copies in &copies {
-        let mut repeated: Vec<_> = copies
-            .sites
-            .iter()
-            .filter(|site| matches!(site.repeated, Repeated::Yes { .. }))
-            .filter_map(|site| Some((site.bytes?, site)))
-            .collect();
-        repeated.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.site.cmp(&b.1.site)));
-        if repeated.is_empty() {
-            continue;
-        }
-        out.push_str("<h3>Largest copies on repeated paths</h3><table><thead><tr><th>caller</th><th class=\"n\">bytes</th><th>roots</th><th>source</th></tr></thead><tbody>");
-        for (bytes, site) in repeated.iter().take(10) {
-            out.push_str(&format!(
-                "<tr><td>{}</td><td class=\"n\">{}</td><td>{}</td><td><code>{}</code></td></tr>",
-                named(&site.caller.name, 64),
-                grouped(u64::from(*bytes)),
-                escape(&site.roots.join(", ")),
-                escape(site.source.first().map_or("", String::as_str)),
-            ));
-        }
-        out.push_str("</tbody></table>");
+        copies::table(out, copies);
     }
 }
 

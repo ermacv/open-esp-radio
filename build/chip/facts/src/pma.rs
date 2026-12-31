@@ -3,7 +3,11 @@
 //! writes a hart's entry makes (its assembly is
 //! `oer-build-chip-render`'s).
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{
+    format,
+    string::{String, ToString as _},
+    vec::Vec,
+};
 
 use crate::{Facts, Result};
 use crate::{MemoryPlace, PmaAccess, PmaCsrs, PmaRange, PmaRegion, RegionAccess, RegionName};
@@ -25,9 +29,16 @@ pub struct PmaEntry {
 pub struct Pma {
     pub csrs: PmaCsrs,
     pub entries: Vec<PmaEntry>,
-    /// The number of the entry of the flash's window (`flash-xip`), whose end or access is
+    /// The entry of the flash's window (`flash-xip`), whose end or access is
     /// another in each of the image's two programs.
-    flash: u16,
+    flash: Window,
+}
+
+/// The entry of the flash's window: its number in the chain, and where the window ends.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Window {
+    number: u16,
+    end: u32,
 }
 
 /// What a write of the chain puts into its CSR.
@@ -178,7 +189,10 @@ impl Pma {
             }
             if matches!(range, PmaRange::Region(PmaRegion { region, .. }) if *region == MemoryPlace::Mapped(RegionName::FlashXip))
             {
-                flash = u16::try_from(entries.len()).ok();
+                flash = Some(Window {
+                    number: u16::try_from(entries.len()).map_err(|error| error.to_string())?,
+                    end,
+                });
             }
             entries.push(PmaEntry {
                 name: range.name().into(),
@@ -212,7 +226,7 @@ impl Pma {
     /// image's end.
     pub fn bootstrap(&self) -> Vec<PmaWrite> {
         self.chain(|number, entry| {
-            let end = if number == self.flash {
+            let end = if number == self.flash.number {
                 PmaValue::FlashEnd
             } else {
                 self.address(entry.end)
@@ -225,7 +239,7 @@ impl Pma {
     pub fn secondary(&self, window: FlashWindow) -> Vec<PmaWrite> {
         self.chain(|number, entry| {
             let config = match window {
-                FlashWindow::Closed if number == self.flash => self.without_access(),
+                FlashWindow::Closed if number == self.flash.number => self.without_access(),
                 FlashWindow::Closed | FlashWindow::Open => entry.config,
             };
             (self.address(entry.end), config)
@@ -237,15 +251,12 @@ impl Pma {
     pub fn handed_over(&self, window: FlashWindow) -> PmaWrite {
         match window {
             FlashWindow::Closed => PmaWrite {
-                csr: self.csrs.cfg_csr.saturating_add(self.flash),
+                csr: self.csrs.cfg_csr.saturating_add(self.flash.number),
                 value: PmaValue::Word(self.without_access()),
             },
             FlashWindow::Open => PmaWrite {
-                csr: self.csrs.addr_csr.saturating_add(self.flash),
-                value: self
-                    .entries
-                    .get(usize::from(self.flash))
-                    .map_or(PmaValue::FlashEnd, |entry| self.address(entry.end)),
+                csr: self.csrs.addr_csr.saturating_add(self.flash.number),
+                value: self.address(self.flash.end),
             },
         }
     }

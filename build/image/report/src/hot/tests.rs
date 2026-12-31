@@ -12,7 +12,20 @@ fn the_report_prints_each_list_and_none_for_an_empty_one() {
         interrupt_data: CachedData {
             functions: vec![("reader".into(), 3), ("other".into(), 1)],
         },
-        hot_functions: 2,
+        hot_functions: vec![
+            HotFunction {
+                function: "walks".into(),
+                size: 96,
+                place: Place::Sram,
+                section: Some(".hot.1.text".into()),
+            },
+            HotFunction {
+                function: "seldom".into(),
+                size: 240,
+                place: Place::Psram,
+                section: None,
+            },
+        ],
         hot_code: Vec::new(),
         hot_data: CachedData {
             functions: Vec::new(),
@@ -50,7 +63,8 @@ fn the_report_prints_each_list_and_none_for_an_empty_one() {
          interrupt code's data in cached memory, by relocation: 4 addresses from 2 functions\n      3 reader\n      1 other\n"
     ), "{text}");
     assert!(text.contains(
-        "\nhot code: 2 functions in the hot sections; functions they reach outside SRAM (where it lies, function: chain from a hot root):\n  none\n\
+        "\nhot code: 1 functions in the hot sections, 96 bytes of the SRAM; 1 marked at a level that the image does not take:\n      96 SRAM .hot.1.text walks\n     240 PSRAM not taken seldom\n\
+         functions they reach outside SRAM (where it lies, function: chain from a hot root):\n  none\n\
          hot code's data in cached memory, by relocation: 0 addresses from 0 functions\n"
     ), "{text}");
     assert!(text.ends_with(

@@ -26,6 +26,9 @@ pub struct Copies {
     pub entries: Vec<Code>,
     /// The labels of the analysed roots; none when none were.
     pub roots: Option<Vec<String>>,
+    /// The largest copy of a constant size that a function a root reaches may make, in octets
+    /// (`max_copy_bytes` of the stack policy).
+    pub limit: u32,
     pub sites: Vec<CopySite>,
     /// The longest path of each root that has one (`runtime-stretches.txt`),
     /// by the copies on it.

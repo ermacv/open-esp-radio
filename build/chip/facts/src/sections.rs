@@ -344,6 +344,8 @@ pub struct LinkSymbols {
     pub payload_crc32: String,
     /// The word of the name of an image's table of texts.
     pub texts_name: String,
+    /// The two marks round the marked hot functions of the levels that an image does not take.
+    pub hot_left: [String; 2],
     /// The end of what the bootstrap's image has in the flash's window.
     pub flash_end: String,
     /// The table of the ends of each span of the runtime's code.
