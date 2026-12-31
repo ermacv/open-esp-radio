@@ -167,8 +167,8 @@ completeness = "partial"
 sources = ["ROM_REV0_PHY_AGC", "ROM_REV0_PHY_ANT_INIT", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"]
 completeness = "unknown"
 
-[review.entity."AGC_ANTENNA_CONTROL.FREQUENCY_BAND_INVERSE"]
-sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_BAND_BIT_HOLDS_THE_RECEPTION_OF_11B_20261231"]
+[review.entity."AGC_ANTENNA_CONTROL.RX_11B_ENABLE"]
+sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_BAND_BIT_HOLDS_THE_RECEPTION_OF_11B_20261231", "HW_WIFIBB_11B_COMES_BY_ONE_BIT_20261231"]
 
 [review.entity."AGC_ANTENNA_CONTROL.BITS_11_17_OPAQUE"]
 sources = ["ROM_REV0_PHY_ANT_INIT", "S31_MMIO_DECLARED_20107030"]
@@ -1625,10 +1625,10 @@ offset = 0x30
 description = "Shared word updated independently by complete AGC enable/disable, antenna initialization and frequency-band selection bodies."
 
 [[registers.fields]]
-name = "FREQUENCY_BAND_INVERSE"
+name = "RX_11B_ENABLE"
 bits = "5"
 class = "plain"
-description = "Complete phy_freq_band_reg_set writes the inverse of the caller low bit. Complete librftest[phy_test.o]::phy_11p_set_1 clears it for 802.11p, a narrow channel, and sets it again behind. With it cleared, and VHT_SUPPORT set, a board received no frame of 802.11b at 1 Mb/s."
+description = "Project-assigned name. The receiver takes 802.11b with it set, and with it cleared no frame at 1, 2, 5.5 or 11 Mb/s, while HT and HE came as before. Complete phy_freq_band_reg_set writes the inverse of the caller low bit: one at 2.4 GHz and zero at 5, where there is no 802.11b. Complete librftest[phy_test.o]::phy_11p_set_1 clears it for 802.11p, a narrow channel, and sets it again behind."
 
 [[registers.fields]]
 name = "BITS_11_17_OPAQUE"
@@ -3261,7 +3261,7 @@ value-range = { min = 0x0, max = 0x7, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL
 name = "VHT_SUPPORT"
 bits = "5"
 class = "plain"
-description = "The ROM clears it at 2.4 GHz and sets it at 5. Set at 2.4 GHz, alone or with FREQUENCY_BAND_INVERSE cleared, it brought no VHT PPDU to the MAC."
+description = "The name is that of the ROM's function which writes it; what it does was not confirmed on a board. The ROM clears it at 2.4 GHz and sets it at 5. Set at 2.4 GHz, alone or with RX_11B_ENABLE cleared, it brought no VHT PPDU to the MAC; alone, it changed nothing in how 802.11b, HT and HE came."
 
 [[registers.fields]]
 name = "BITS_6_31_OPAQUE"
