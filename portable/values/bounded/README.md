@@ -7,6 +7,8 @@ loses nothing.
 - `Index<COUNT>`: a number below `COUNT`, an element of a table. A
   table is read through its index (`read`, `entry`, `slot`), which
   reduces the index below the table's length where it reads.
+- `IndexOctet<COUNT>`: an `Index` in one octet, for what a table keeps of its own
+  elements: a list's ends, a link. It is made of an index alone and gives it back.
 - `Row<T>`: a table of one entry at least, whose length is not in its type.
   `RowIndex` reads it, reduced below its length in the same way, so a
   read has nothing to refuse.

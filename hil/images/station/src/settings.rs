@@ -10,7 +10,7 @@ use oer::station::{
     Attempts, BlockAckWindow, Channel, ChannelWidth, ComebackTime, Country, Idleness, RadioPolicy,
     RadioPolicyValues, RegulatoryDomain, RetryPolicy, RetryPolicyValues, SaQueryNumbers,
     StaAssociationPolicy, StaLinkPolicy, StaPolicy, StaSaePolicy, StationPolicy, TxBlockAckPolicy,
-    TxBlockAckPolicyValues, TxBlockAckRetry,
+    TxBlockAckPolicyValues, TxBlockAckRetry, UnmetHe,
 };
 use oer::time::{Duration, NonZeroDuration};
 
@@ -160,4 +160,5 @@ pub const JOINS: StaPolicy = StaPolicy {
         probes: NonZeroU8::new(5).unwrap(),
         directed: 3,
     },
+    unmet_he: UnmetHe::Disregarded,
 };

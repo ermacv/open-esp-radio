@@ -6,30 +6,14 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, IndexOctet, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{Seal, TxQueue, TxQueuePlace, TxQueueSet};
-
-/// A buffer as a list keeps it: an octet, since an engine has a list a peer
-/// and TID.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Place<const N: usize>(u8);
-
-impl<const N: usize> Place<N> {
-    pub(crate) const fn of(at: Index<N>) -> Self {
-        Self(at.to_u8())
-    }
-
-    /// The buffer, whose octet it is.
-    pub(crate) fn at(self) -> Index<N> {
-        Index::residue(usize::from(self.0))
-    }
-}
 
 /// What lies behind a buffer on its list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Next<const N: usize> {
     Nothing,
-    Buffer(Place<N>),
+    Buffer(IndexOctet<N>),
 }
 
 /// A list over the buffers: its first and last buffers and its length, an
@@ -38,8 +22,8 @@ enum Next<const N: usize> {
 enum List<const N: usize> {
     Empty,
     Of {
-        first: Place<N>,
-        last: Place<N>,
+        first: IndexOctet<N>,
+        last: IndexOctet<N>,
         length: NonZeroU8,
     },
 }
@@ -53,14 +37,14 @@ impl<const N: usize> List<N> {
         }
     }
 
-    const fn first(self) -> Option<Place<N>> {
+    const fn first(self) -> Option<IndexOctet<N>> {
         match self {
             Self::Empty => None,
             Self::Of { first, .. } => Some(first),
         }
     }
 
-    const fn last(self) -> Option<Place<N>> {
+    const fn last(self) -> Option<IndexOctet<N>> {
         match self {
             Self::Empty => None,
             Self::Of { last, .. } => Some(last),
@@ -68,7 +52,7 @@ impl<const N: usize> List<N> {
     }
 
     /// With `place` behind its last.
-    const fn with(self, place: Place<N>) -> Self {
+    const fn with(self, place: IndexOctet<N>) -> Self {
         match self {
             Self::Empty => Self::Of {
                 first: place,
@@ -84,7 +68,7 @@ impl<const N: usize> List<N> {
     }
 
     /// Without `place`, between `before` and `next`.
-    fn without(self, place: Place<N>, before: Option<Place<N>>, next: Next<N>) -> Self {
+    fn without(self, place: IndexOctet<N>, before: Option<IndexOctet<N>>, next: Next<N>) -> Self {
         let Self::Of {
             first,
             last,
@@ -310,7 +294,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// The first free buffer goes out, for `whom`: its memory and its place. `None`: none is free.
-    pub(crate) fn take(&mut self, whom: Out<Q>) -> Option<(M, Place<N>)> {
+    pub(crate) fn take(&mut self, whom: Out<Q>) -> Option<(M, IndexOctet<N>)> {
         let Next::Buffer(place) = self.free.first else {
             return None;
         };
@@ -412,7 +396,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
         to: To<Q>,
         write: impl FnOnce(&mut Buffer<Q, R, M, L, N>, Next<N>, Option<M>) -> T,
     ) -> T {
-        let place = Place::of(at);
+        let place = IndexOctet::of(at);
         // One that is out has no link and no memory. A frame's memory goes on, and no frame is moved.
         let (next, memory) = match from {
             From::Out => (Next::Nothing, None),
@@ -437,7 +421,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
                 if let Some(before) = before {
                     self.link(before, next);
                 }
-                let before = before.map(Place::of);
+                let before = before.map(IndexOctet::of);
                 self.line(queue, |line| {
                     line.list = line.list.without(place, before, next)
                 });
@@ -575,7 +559,7 @@ mod tests {
     #[test]
     fn a_queue_costs_four_octets_and_a_buffer_a_word_beside_its_frame() {
         type Octets = &'static mut [u8; 8];
-        assert_eq!(size_of::<Place<32>>(), 1);
+        assert_eq!(size_of::<IndexOctet<32>>(), 1);
         assert_eq!(size_of::<[Line<32>; 17 * 8]>(), 544);
         assert_eq!(
             size_of::<Buffer<[u8; 2], [u32; 8], Octets, u32, 32>>(),

@@ -23,4 +23,5 @@ pub(crate) const VALUES: StaPolicy = StaPolicy {
     },
     frame: NonZeroDuration::constant::<5_000_000>(),
     link: crate::link_monitor::tests::POLICY,
+    unmet_he: UnmetHe::Binding,
 };

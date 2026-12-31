@@ -4,7 +4,7 @@
 //! one that was freed first, and those that were released, in the order of their release. One function writes a cell and its
 //! list ([`Cells::becomes`]). A list holds numbers, and each cell names the next one of its own.
 
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, IndexOctet, Length};
 
 /// A cell of a retained frame.
 ///
@@ -21,30 +21,11 @@ enum Cell<F, const FRAMES: usize> {
     Released(F, Next<FRAMES>),
 }
 
-/// A cell's number, an octet.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct Place<const FRAMES: usize>(u8);
-
-impl<const FRAMES: usize> Place<FRAMES> {
-    const fn of(at: Index<FRAMES>) -> Self {
-        const {
-            if FRAMES > 1 << u8::BITS {
-                panic!("an octet numbers the cells");
-            }
-        }
-        Self(at.to_u8())
-    }
-
-    fn at(self) -> Index<FRAMES> {
-        Index::residue(usize::from(self.0))
-    }
-}
-
 /// What lies behind a cell on its list.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Next<const FRAMES: usize> {
     Nothing,
-    Cell(Place<FRAMES>),
+    Cell(IndexOctet<FRAMES>),
 }
 
 /// The released ones, in their order.
@@ -52,8 +33,8 @@ enum Next<const FRAMES: usize> {
 enum Line<const FRAMES: usize> {
     Empty,
     Of {
-        first: Place<FRAMES>,
-        last: Place<FRAMES>,
+        first: IndexOctet<FRAMES>,
+        last: IndexOctet<FRAMES>,
     },
 }
 
@@ -187,7 +168,7 @@ impl<F, const FRAMES: usize> Cells<F, FRAMES> {
                 Some(frame)
             }
         };
-        let place = Place::of(at);
+        let place = IndexOctet::of(at);
         match (to, was) {
             (To::Free, was) => {
                 *cell = Cell::Free(self.free);

@@ -1,6 +1,7 @@
 //! Accepted requests reserve their own terminal cell until it is delivered.
 
 use super::{Bssid, StaCommand, StaDisconnectReason};
+use crate::association::HeDemand;
 
 use core::{fmt, marker::PhantomData};
 use oer_protocols_ieee80211_wire::security::LinkSecurity;
@@ -158,6 +159,8 @@ pub enum StaCommandOutcome {
         channel: oer_protocols_ieee80211_wire::channel::Channel,
         /// The PHY mode the station associated in.
         phy: oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode,
+        /// Whether the station meets what the network asks of its members with HE.
+        demand: HeDemand,
         /// How the link is protected.
         security: LinkSecurity,
     },

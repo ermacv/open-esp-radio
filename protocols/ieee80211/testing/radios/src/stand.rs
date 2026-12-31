@@ -51,7 +51,7 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
     BeaconsStand, GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile,
     StaRxError, StaSecurity, StaTypes, Station, StationPermits, StationResources,
 };
-use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
+use oer_protocols_ieee80211_core_roles_sta::policy::{StaPolicy, UnmetHe};
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
@@ -157,6 +157,7 @@ const fn policy(silence: NonZeroDuration) -> StaPolicy {
             probes: NonZeroU8::MIN,
             directed: 1,
         },
+        unmet_he: UnmetHe::Disregarded,
     }
 }
 

@@ -95,6 +95,16 @@ pub enum Connected {
 pub struct Linked {
     pub channel: u8,
     pub protection: Protection,
+    pub demand: HeDemand,
+}
+
+/// Whether the station meets what its network's basic HE set asks (IEEE Std 802.11-2024, 26.17.1).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HeDemand {
+    /// It does, or the link has no HE.
+    Met,
+    /// It does not, nor does the access point: joined with HE all the same.
+    Disregarded,
 }
 
 /// How it is protected.

@@ -172,7 +172,9 @@ The format is decided once, when the candidate is chosen from the scan
 (`association::negotiate`): the highest format the request admits and the
 access point offers, HE first (one stream of HE both ways, and an HE Operation that
 parses and whose Basic HE-MCS And NSS Set has nothing that the port has not: IEEE Std
-802.11-2024, 26.17.1), then HT (HT Capabilities that parse, with a
+802.11-2024, 26.17.1; where the access point has not all of that set itself, by its own HE Capabilities,
+`StaPolicy::unmet_he` says whether the demand binds the station or is a fault of the network's that is
+disregarded, and the end of the Connect says that it was, `HeDemand`), then HT (HT Capabilities that parse, with a
 one-stream MCS), then non-HT; and only then the width, 40 MHz where the request's
 ceiling, HT's widths, the access point's HT Capabilities and a channel of ours with that primary allow it. **What the
 station can is not what the network runs at**: a network that is able of 40 MHz and runs at 20, for a neighbour's sake, is

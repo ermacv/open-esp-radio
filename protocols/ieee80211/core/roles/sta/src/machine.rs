@@ -169,7 +169,7 @@ use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure, StaSaeMethod};
 use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
 use crate::overlap::{self, Overlaps, REPORT_CAPACITY, Visited};
-use crate::policy::StaPolicy;
+use crate::policy::{StaPolicy, UnmetHe};
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo, LinkFacts,
     NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent, Watched,
@@ -2863,6 +2863,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                         bssid: member.bssid,
                         channel: member.channel.channel(),
                         phy: member.peer.associated.format.mode(),
+                        demand: member.peer.associated.demand,
                         security: connected.security(),
                     });
                 }
@@ -4192,6 +4193,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let policy = self.policy();
         let channels = self.config.channels;
         let wide = self.config.wide_channels;
+        let unmet = self.config.policy.unmet_he;
         (*self.scan).observations().filter_map(move |observation| {
             if observation.record.ssid_bytes() != ssid {
                 return None;
@@ -4209,7 +4211,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 .find(|scanned| scanned.channel.channel().primary() == observation.channel)?;
             let joins = negotiate(
                 request,
-                scanned.he_power,
+                (scanned.he_power, unmet),
                 &observation.record,
                 wide,
                 scanned.channel,
@@ -4624,7 +4626,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                             StaAssociationEvent::Associated { response } => {
                                 let key = key.duplicate();
                                 let formats = self.profile.phy.formats();
-                                associated(join, formats, &response, meta, key)
+                                let unmet = self.config.policy.unmet_he;
+                                associated(join, (formats, unmet), &response, meta, key)
                             }
                         }
                     }
@@ -6985,7 +6988,10 @@ fn leave_handshake<T: StaTypes, C: InstanceChannel>(
 /// The join of a station whose request admits `formats`, whose access point took it with `response`, which came with `meta`.
 fn associated<T: StaTypes, C: InstanceChannel>(
     join: &mut Join<T, C>,
-    formats: Set<oer_protocols_ieee80211_contracts_lower_mac::PhyFormat>,
+    (formats, unmet): (
+        Set<oer_protocols_ieee80211_contracts_lower_mac::PhyFormat>,
+        UnmetHe,
+    ),
     response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
     meta: T::RxMeta,
     key: AssociationKey,
@@ -6994,7 +7000,7 @@ fn associated<T: StaTypes, C: InstanceChannel>(
         &join.access_point,
         join.erp,
         response,
-        (formats, join.phy),
+        (formats, join.phy, unmet),
         join.channel,
     ) {
         Ok(associated) => associated,

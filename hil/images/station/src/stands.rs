@@ -8,8 +8,8 @@ use oer::station::{
 };
 use oer::time::{Clock, Instant};
 use oer_hil_services_station::{
-    Akm, Beacons, LinkStands, Linked, Management, Observer, Protection, Read, Refusals, Stands,
-    Transition, Why,
+    Akm, Beacons, HeDemand, LinkStands, Linked, Management, Observer, Protection, Read, Refusals,
+    Stands, Transition, Why,
 };
 use oer_portable_memory_hand_over::exchange::Asking;
 use oer_portable_memory_hand_over::one_context::Latest;
@@ -130,6 +130,10 @@ pub fn linked(link: &Link) -> Linked {
                     station::FrameProtection::Unprotected => Management::Unprotected,
                 },
             },
+        },
+        demand: match link.demand {
+            station::HeDemand::Met => HeDemand::Met,
+            station::HeDemand::Disregarded => HeDemand::Disregarded,
         },
     }
 }

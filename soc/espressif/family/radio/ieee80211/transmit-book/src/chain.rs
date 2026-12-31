@@ -1,9 +1,7 @@
 //! The book's value of a chain out.
 
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, IndexOctet};
 use oer_protocols_ieee80211_contracts_lower_mac::ChainLength;
-
-use crate::buffers::Place;
 
 /// The book's value of a chain out: the engine's queue `Q` it went from, how many frames the book gave, and
 /// the buffer of the last of them. Only the book makes it; a device carries it as its generic `C`, plain data, from the
@@ -16,7 +14,7 @@ use crate::buffers::Place;
 pub struct Chain<Q, const N: usize> {
     queue: Q,
     count: ChainLength,
-    last: Place<N>,
+    last: IndexOctet<N>,
 }
 
 impl<Q: Copy, const N: usize> Chain<Q, N> {
@@ -25,7 +23,7 @@ impl<Q: Copy, const N: usize> Chain<Q, N> {
         Self {
             queue,
             count: ChainLength::ZERO,
-            last: Place::of(first),
+            last: IndexOctet::of(first),
         }
         .joined(first)
     }
@@ -35,7 +33,7 @@ impl<Q: Copy, const N: usize> Chain<Q, N> {
         Self {
             queue: self.queue,
             count: self.count.increment(),
-            last: Place::of(at),
+            last: IndexOctet::of(at),
         }
     }
 
