@@ -18,7 +18,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Questio
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange, LetGo};
 use oer_portable_memory_placement::{Ground, pinned};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
@@ -28,7 +28,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy};
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
-use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
+use oer_protocols_ieee80211_core_controller::permission::kind;
 use oer_protocols_ieee80211_core_controller::station::{
     Connected, Link, StationAlone, StationAsk, StationFailure, StationParts, StationPolicy,
     StationRefusal, StationRefused, StationTold,
@@ -49,6 +49,7 @@ use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
+use crate::asks::{InWork, Permit, give, woken_or};
 use crate::controller::{Above, Beside, StationLanes, turn};
 use crate::heard::ControllerUnits;
 use crate::radio::{self, RadioTicket};
@@ -268,52 +269,6 @@ pub struct Policies<C: InstanceChannel> {
     pub radio: &'static RadioPolicy,
 }
 
-/// A question of one kind that is in work, and nothing between two: whoever asks the next has the end, which
-/// the answer brought back.
-enum InWork<'e, Q, A> {
-    Nothing,
-    Out(Asked<'e, Q, A>),
-}
-
-/// An answer, or the question that nobody answers, and the end to ask by.
-type Answered<'e, Q, A> = (Result<A, LetGo<Q>>, Asking<'e, Q, A>);
-
-impl<'e, Q, A> InWork<'e, Q, A> {
-    /// What came of the question, if one is in work; else `cx` is woken by it.
-    fn answer(&mut self, cx: &mut Context<'_>) -> Option<Answered<'e, Q, A>> {
-        match core::mem::replace(self, Self::Nothing) {
-            Self::Nothing => None,
-            Self::Out(asked) => match asked.poll(cx) {
-                Ok(answered) => Some(answered),
-                Err(asked) => {
-                    *self = Self::Out(asked);
-                    None
-                }
-            },
-        }
-    }
-}
-
-/// The application's permission of one kind.
-enum Permit<'id, Kind> {
-    Here(Permission<'id, Kind>),
-    /// Its command is in work.
-    Out,
-}
-
-impl<'id, Kind> Permit<'id, Kind> {
-    const fn is_here(&self) -> bool {
-        matches!(self, Self::Here(_))
-    }
-
-    fn take(&mut self) -> Option<Permission<'id, Kind>> {
-        match core::mem::replace(self, Self::Out) {
-            Self::Here(permission) => Some(permission),
-            Self::Out => None,
-        }
-    }
-}
-
 /// Whether the application was told where the station stands.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Say {
@@ -494,13 +449,6 @@ where
 
     fn retired(&mut self, retired: Retired<'id, Ticket<X>, PermitsOf<'id, 'p, X>, Down<'p, X>>) {
         *self.life = Life::Retired(retired);
-    }
-}
-
-/// Answer the question that lies there: it stayed in its place while its command was in work.
-fn give<Q, A>(end: &mut Answering<'_, Q, A>, answer: A) {
-    if let Some(reply) = end.try_next() {
-        reply.give(answer);
     }
 }
 
@@ -770,22 +718,6 @@ async fn tells<K>(answers: &mut Answers<'_, K>, book: &mut Book) {
             book.say = Say::Told;
         }
         Poll::Ready(())
-    })
-    .await;
-}
-
-/// Wait until this task is polled again, or until `time`. Whoever has something for it was given its waker
-/// before.
-async fn woken_or(time: impl Future<Output = ()>) {
-    pinned!(mut time = time);
-    let mut asleep = false;
-    // The first `Ready` ends the wait: `time` is not polled after its end.
-    poll_fn(|cx| {
-        if asleep || time.as_mut().poll(cx).is_ready() {
-            return Poll::Ready(());
-        }
-        asleep = true;
-        Poll::Pending
     })
     .await;
 }

@@ -29,6 +29,7 @@ use oer_protocols_radio_contracts_installation::PoolPath;
 
 pub mod access_point;
 pub mod both;
+pub mod clients;
 pub mod failing;
 pub mod permission;
 mod radio;
