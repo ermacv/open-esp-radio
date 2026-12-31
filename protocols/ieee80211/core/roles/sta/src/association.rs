@@ -4,7 +4,7 @@
 use oer_portable_values_bounded::Set;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
+    Channel, HeBssColor, Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{
     HePeer, NegotiatedPhy, PeerFormat, PhyMode,
@@ -515,6 +515,13 @@ impl StaAssociatedPeerError {
 }
 
 impl StaAssociatedPeer {
+    /// Its network has the color `color` from now on; without HE it has none.
+    pub(crate) const fn hears_color(&mut self, color: HeBssColor) {
+        if let PeerFormat::He { he, .. } = &mut self.format {
+            he.association = he.association.in_color(color);
+        }
+    }
+
     /// What the station's rate control knows of its access point.
     pub const fn rate_peer(
         &self,

@@ -96,10 +96,10 @@ pub enum PeerFormat {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HePeer {
     pub capabilities: HeCapabilities,
-    /// What its HE elements say of the link, the BSS color among it.
+    /// What its HE elements said of the link as it was made.
     pub state: HePeerState,
     /// What the station's MAC follows of the association: `state`, the AID and
-    /// the peer's Minimum MPDU Start Spacing.
+    /// the peer's Minimum MPDU Start Spacing, in the color that the BSS has now.
     pub association: HeAssociation,
 }
 

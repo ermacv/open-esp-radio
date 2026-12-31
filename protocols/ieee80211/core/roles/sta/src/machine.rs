@@ -87,9 +87,9 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_values_bounded::{Member, Set};
 use oer_portable_values_power::{Dbm, Decibels};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ActiveChannel, FrameRoom, Ieee80211Capabilities, InstanceChannel, InterfaceProtection,
-    ManagementTxPlan, PhyFormat, RxMetadata, Station as StationRole, StationHe, StationReceive,
-    SupportedEdca, SupportedFilter,
+    ActiveChannel, FrameRoom, HeBssColor, Ieee80211Capabilities, InstanceChannel,
+    InterfaceProtection, ManagementTxPlan, PhyFormat, RxMetadata, Station as StationRole,
+    StationHe, StationReceive, SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
@@ -150,7 +150,7 @@ use {
             AssociationCapabilities, AssociationRequest, OpenAuthenticationRequest, SelectedRsn,
             StaManagementFrame, StaManagementSubtype,
         },
-        station_beacon::{HtOperationSaid, StaBeaconFrame, parse_sta_beacon},
+        station_beacon::{HeOperationSaid, HtOperationSaid, StaBeaconFrame, parse_sta_beacon},
         station_power_save::StaPowerManagement,
     },
 };
@@ -871,10 +871,10 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     epochs: LinkEpochs,
     /// Who holds the connected link.
     link: LinkCustody<C::Caps>,
-    /// Whether the port holds an HE BSS or association the station set
+    /// The HE BSS or association that the port holds of the station's
     /// ([`StationCommand::He`]), which it sets `Off` at its leave; every join
     /// sets the port's HE state again before authentication.
-    he: bool,
+    he: HeldHe,
     past: Past,
 }
 
@@ -898,6 +898,14 @@ impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
         pmksa: MaybeUninit::uninit(),
         tx_agreements: MaybeUninit::uninit(),
     };
+}
+
+/// What the port holds of an HE BSS of the station's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HeldHe {
+    None,
+    /// One of this color, as the port was told last.
+    Of(HeBssColor),
 }
 
 /// Where the station's link with its access point is.
@@ -1908,14 +1916,19 @@ fn bss_data<K: Ieee80211Capabilities>(
         edca,
         protection: associated.protection,
         widest: associated.widest(channel),
-        color: associated
-            .format
-            .he()
-            .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
-                he.association.color().transmit_color()
-            }),
+        color: color_of(associated),
         own: unicast(rate),
     }
+}
+
+/// The color of what is sent to `associated`, zero without HE.
+fn color_of(associated: &StaAssociatedPeer) -> oer_protocols_ieee80211_wire::he::BssColor {
+    associated
+        .format
+        .he()
+        .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
+            he.association.color().transmit_color()
+        })
 }
 
 /// The rules of the air behind a beacon of the network on `channel`, which were `rules` before it.
@@ -1927,6 +1940,7 @@ fn bss_data<K: Ieee80211Capabilities>(
 ///   this beacon included.
 /// - **The threshold of time** is the last HE Operation element's that said one (26.2.1), and holds
 ///   for a station that associated as an HE one.
+/// - **The color** is that of the last HE Operation element (26.11.4), which `associated` has already.
 fn ruled<C: InstanceChannel>(
     rules: BssData<C::Caps>,
     beacon: &StaBeaconFrame<'_>,
@@ -1940,10 +1954,13 @@ fn ruled<C: InstanceChannel>(
         next.protection.ht = protection;
     }
     next.widest = associated.widest(channel.channel());
-    if associated.format.he().is_some() {
+    if associated.format.he().is_some()
+        && let HeOperationSaid::Operates { txop_rts, .. } = said.he
+    {
         let threshold = rules.protection.he_txop_rts_threshold;
-        next.protection.he_txop_rts_threshold = threshold.after(said.he_txop_rts);
+        next.protection.he_txop_rts_threshold = threshold.after(txop_rts);
     }
+    next.color = color_of(associated);
     next
 }
 
@@ -2652,7 +2669,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         // The stop rested every key place and the receive rule, and left
         // the values as before the start.
         self.keys.rest();
-        self.he = false;
+        self.he = HeldHe::None;
         // A command on its way ends yet, and its ticket comes back: then the station gives them all
         // ([`StaFinalOutput::Permits`]).
         self.link = LinkCustody::None;
@@ -2780,7 +2797,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                         .map(|policy| Occupied::fill(tx_agreements, Negotiator::new(policy))),
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
-                    he: false,
+                    he: HeldHe::None,
                     past: Past::NONE,
                 },
             ),
@@ -2883,6 +2900,21 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             }
             LinkCustody::Ending => None,
         }
+    }
+
+    /// The next word that the port is owed of the network's color: another one than it was told, once a beacon of the
+    /// network named it.
+    fn owe_color(&mut self) -> Option<Command<T, C::Caps>> {
+        let State::Associated(Associated { member, .. }) = &self.state else {
+            return None;
+        };
+        let color = member.peer.associated.format.he()?.association.color();
+        if self.he == HeldHe::Of(color) {
+            return None;
+        }
+        let command = self.courier.he(StationHe::Color(color))?;
+        self.he = HeldHe::Of(color);
+        Some(command)
     }
 
     /// The next word that the engine is owed about the station's transmit agreements: what a TID has, at
@@ -3149,6 +3181,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             // this call: a station that left asks for its link back before
             // it owes anything that needs it.
             if let Some(command) = self.owe_link() {
+                return Some(StaAction::Command(command));
+            }
+            if let Some(command) = self.owe_color() {
                 return Some(StaAction::Command(command));
             }
             if let Some(command) = self.owe_agreement(now) {
@@ -3441,8 +3476,8 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     epochs: &'s mut LinkEpochs,
     /// Who holds the connected link.
     link: &'s mut LinkCustody<C::Caps>,
-    /// Whether the port holds an HE association the station set.
-    he: &'s mut bool,
+    /// The HE BSS or association that the port holds of the station's.
+    he: &'s mut HeldHe,
     past: &'s mut Past,
 }
 
@@ -5039,6 +5074,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let associated = &mut member.peer.associated;
             let said = beacon.observation.operation;
             associated.width.hears(said.ht, said.class);
+            if let HeOperationSaid::Operates { color, .. } = said.he {
+                associated.hears_color(HeBssColor::named(color));
+            }
             member.bss = ruled(member.bss, &beacon, member.channel, associated);
             let from = match beacon.observation.tim.map(|tim| tim.group) {
                 // Its group's frames come behind this beacon: they are over well before the next one.
@@ -5315,10 +5353,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                 }
             }
-            LeaveStep::NeedStop if *self.he => {
+            LeaveStep::NeedStop if matches!(self.he, HeldHe::Of(_)) => {
                 let he = self.courier.he(StationHe::Off);
                 if he.is_some() {
-                    *self.he = false;
+                    *self.he = HeldHe::None;
                 }
                 he.map(Owed::Command)
             }
@@ -6530,7 +6568,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             // (`libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`): an HE20 join's
             // HE BSS with the color the scan heard, `Off` for any other.
             JoinStep::NeedHe => {
-                use oer_protocols_ieee80211_contracts_lower_mac::HeBssColor;
                 let he = if matches!(join.phy, NegotiatedPhy::He { .. }) {
                     match oer_protocols_ieee80211_wire::he::parse_he_operation(
                         join.access_point.he_operation_ie_bytes(),
@@ -6552,7 +6589,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 };
                 let command = self.courier.he(he);
                 if command.is_some() {
-                    *self.he = matches!(he, StationHe::Bss(_));
+                    *self.he = match he {
+                        StationHe::Bss(color) => HeldHe::Of(color),
+                        _ => HeldHe::None,
+                    };
                     join.step = JoinStep::NeedConfigure;
                 }
                 command.map(Owed::Command)
@@ -6692,11 +6732,16 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
                 AssociationOwes::He => {
                     let format = &association.peer.associated.format;
-                    let he = format
-                        .he()
-                        .map_or(StationHe::Off, |he| StationHe::He(he.association));
+                    let (he, held) = match format.he() {
+                        Some(he) => (
+                            StationHe::He(he.association),
+                            HeldHe::Of(he.association.color()),
+                        ),
+                        None => (StationHe::Off, HeldHe::None),
+                    };
                     let command = self.courier.he(he);
                     if command.is_some() {
+                        *self.he = held;
                         *owes = AssociationOwes::Link;
                     }
                     command.map(Owed::Command)

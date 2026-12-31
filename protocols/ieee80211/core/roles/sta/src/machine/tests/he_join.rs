@@ -947,7 +947,7 @@ fn a_restarted_station_sets_no_he_off_for_an_association_of_its_last_run() {
         assert!(he_settings(&seen).is_empty(), "{seen:?}");
         // The port's stop ended the receive rule too: nothing is owed.
         assert_eq!(seen, []);
-        assert!(!world.station.he);
+        assert_eq!(world.station.he, HeldHe::None);
     });
 }
 
@@ -1333,6 +1333,78 @@ fn the_threshold_of_time_follows_the_beacons_that_name_one() {
             }
         });
     }
+}
+
+/// The HE Operation element of the association with the color information `color`.
+fn colored(color: u8) -> [u8; HE_OPERATION.len()] {
+    let mut element = HE_OPERATION;
+    element[6] = color;
+    element
+}
+
+/// The network's color is the one that its HE Operation element named last (IEEE Std 802.11-2024, 26.11.4): what is
+/// sent carries it, disabled or not, and the port is told of each change once, of the disabled one too.
+#[test]
+fn the_color_follows_the_beacons_that_name_one() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{HeBssColor, PhyFormat, StationHe};
+    use oer_protocols_ieee80211_wire::he::BssColorInformation;
+    let of = |color| HeBssColor::named(BssColorInformation::from_bytes([color]));
+    installed(|mint| {
+        let (mut world, _) = associating(mint, prefer(), &access_point_beacon(PhyFormat::He));
+        world.receive(at(31), &response(&[&HE_CAPABILITY, &colored(5)]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let _joined = world.take();
+        told(&mut world);
+        assert_eq!(rules(&world).color.get(), 5);
+        // What the beacon names, or that it has no HE Operation element; the color that is sent from there on; how
+        // often the engine is told of other rules; what the port is told.
+        let rows: [(Option<u8>, u8, usize, Option<u8>); 7] = [
+            (Some(5), 5, 0, None),
+            (None, 5, 0, None),
+            // It counts down to another one: the use of the old one is disabled.
+            (Some(0x80 | 5), 5, 0, Some(0x80 | 5)),
+            (Some(0x80 | 5), 5, 0, None),
+            (Some(6), 6, 1, Some(6)),
+            (None, 6, 0, None),
+            (Some(0x40 | 6), 6, 0, Some(0x40 | 6)),
+        ];
+        for (turn, (says, sent, rules_told, port_told)) in rows.into_iter().enumerate() {
+            let mut frame = access_point_beacon(PhyFormat::Ht);
+            if let Some(color) = says {
+                frame = with_element(&frame, &colored(color));
+            }
+            let now = at(40 + turn as u32);
+            world.receive(now, &frame);
+            world.run(now);
+            assert_eq!(rules(&world).color.get(), sent, "{turn}");
+            assert_eq!(told(&mut world), rules_told, "{turn}");
+            let expected: Vec<_> = port_told
+                .map(|color| StationHe::Color(of(color)))
+                .into_iter()
+                .collect();
+            assert_eq!(he_settings(&world.take()), expected, "{turn}");
+        }
+    });
+}
+
+/// A station that associated as an HT one has no color, whatever the beacons say.
+#[test]
+fn an_ht_station_takes_no_color() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    installed(|mint| {
+        let ht = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        let (mut world, _) = associating(mint, ht, &access_point_beacon(PhyFormat::Ht));
+        world.receive(at(31), &response(&[]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let _joined = world.take();
+        let frame = with_element(&access_point_beacon(PhyFormat::Ht), &colored(6));
+        world.receive(at(40), &frame);
+        world.run(at(40));
+        assert_eq!(rules(&world).color.get(), 0);
+        assert_eq!(he_settings(&world.take()), []);
+    });
 }
 
 /// A station that associated as an HT one goes by no threshold of time, whatever the beacons say.
