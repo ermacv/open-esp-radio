@@ -23,7 +23,7 @@
 //! hart then makes its own interrupt context and executor
 //! ([`SecondaryHandoff::adopt`]). The image's `main` takes
 //! the chip for its first right ([`Handoff`]) and its hart's
-//! routes and lines ([`adoption::run`]), binds its interrupts through the
+//! routes and lines ([`Entered::adopt`]), binds its interrupts through the
 //! [`Router`](oer_soc_espressif_family_interrupt_table::Router) it gets back and enables
 //! interrupts ([`Adopted::enable_interrupts`]). The chip HAL selects the
 //! chip through the platform port (`oer-soc-espressif-family-contracts-platform`), whose
@@ -41,7 +41,6 @@
 //! the chip HAL's fatal-path proof), built for size whatever the image's level is, since
 //! they lie in SRAM and nobody waits for a crash; the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
-pub mod adoption;
 #[doc(hidden)]
 pub mod boot_stage;
 pub mod crash_stack;
@@ -138,11 +137,15 @@ impl<P> Handoff<P> {
     }
 
     /// The program's rights, whose first takes the chip, and the boot hart, which
-    /// [`adoption::run`] adopts.
+    /// [`Entered::adopt`] adopts.
     pub fn into_parts(self) -> (__placement::Rights<__placement::Program>, Entered<P>) {
         (self.rights, self.entered)
     }
 }
+
+/// The console did not take a line of a report whole, so what it reports stays.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Refused;
 
 /// The boot hart at the runtime's entry: its interrupts are disabled and it has no
 /// interrupt context yet.
@@ -177,7 +180,7 @@ impl<P> Entered<P> {
     /// Before that, the previous boot's record is reported through `early`, and
     /// what the chip read after an exception, beside it, by `beside`.
     #[cfg(target_arch = "riscv32")]
-    pub(crate) fn adopt<
+    pub fn adopt<
         I,
         C: oer_soc_espressif_family_interrupt_table::Controller,
         T: oer_soc_espressif_family_interrupt_table::Table,
@@ -188,7 +191,7 @@ impl<P> Entered<P> {
         interrupts: I,
         controller: impl FnOnce(I, oer_portable_machine_riscv::OnHart<BOOT_HART>) -> C,
         early: &mut E,
-        beside: impl FnOnce(&mut E, &trap::PreviousException, &[u8]) -> Result<(), adoption::Refused>,
+        beside: impl FnOnce(&mut E, &trap::PreviousException, &[u8]) -> Result<(), Refused>,
     ) -> Adopted<C, T> {
         // This start comes up whether or not the last one's end was said: a record that stays, for
         // whichever reason, is the next start's to say, with the number of the start it ended.
@@ -274,7 +277,7 @@ impl<
     /// image's, for bindings made later. Stack-install authority ends, while
     /// the returned hart token authorizes local executor startup.
     ///
-    /// Safe at any point after [`adoption::run`]: adoption silenced every
+    /// Safe at any point after [`Entered::adopt`]: adoption silenced every
     /// source and disabled every line, and a source is routed again only by
     /// binding its entry, after its handler holds its part. The vectors are the
     /// adoption's, the routes and the lines the router's: each has one writer, so

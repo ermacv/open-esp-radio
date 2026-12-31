@@ -13,7 +13,7 @@ pub const LINES: oer_soc_espressif_family_interrupt_table::Lines = crate::vector
 pub use crate::stacks::{VectorTable, VectorTables, vector_tables};
 
 /// Declare the image's interrupt table, once per image, and hand its
-/// `INTERRUPT_TABLE` to [`adoption::run`](crate::adoption::run):
+/// `INTERRUPT_TABLE` to [`Entered::adopt`](crate::Entered::adopt):
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_runtime::interrupt_table! {

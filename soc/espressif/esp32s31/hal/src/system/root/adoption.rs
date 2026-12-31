@@ -1,4 +1,6 @@
-//! Owned adapters of the family adoption driver. Startup order is not HAL policy.
+//! The takeover of the ground that the bootstrap left, without a cold boot: from the root's
+//! unstarted parts to the program's devices. A watchdog is armed at each step: the bootstrap's,
+//! which it handed over fed, until the program's own is.
 use super::rights::{ClockCounter, ConsoleEvents, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
     AddressFuseRegisters, BrownoutOn, CoreControlRegisters, EntropyRegisters, Group0, Group1,
@@ -21,22 +23,29 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::WatchdogPlaced;
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
-use oer_soc_espressif_family_boot::adoption::Port;
+use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
 use oer_soc_espressif_family_contracts_platform::HartLine;
 use oer_soc_espressif_family_interrupt_table::TableRight;
 
-/// The HAL's adoption port over the root's unique parts.
-pub struct RuntimePort;
+/// The root's parts as the runtime's split gives them, no word of them written.
+#[must_use = "the program has its devices of these parts alone"]
+pub struct Unadopted {
+    pub(super) console: EarlyConsole,
+    pub(super) core_control: CoreParts,
+    pub(super) debug: DebugParts,
+    pub(super) watchdogs: WatchdogParts,
+    pub(super) resources: RuntimeResources,
+}
 
 /// Uninstalled fatal/core-control owners.
-pub struct CoreParts {
+pub(super) struct CoreParts {
     pub(super) core: CoreControlRegisters,
     pub(super) uart0: Uart0ClockRegisters,
     pub(super) core_right: Right<super::rights::CoreControl>,
     pub(super) uart0_right: Right<super::rights::Uart0Clock>,
 }
 /// Unpublished per-hart debug observers.
-pub struct DebugParts(
+pub(super) struct DebugParts(
     pub(super) DebugPeripherals,
     pub(super) Right<super::rights::DebugStatus>,
 );
@@ -83,8 +92,8 @@ pub struct HandedOver {
     pub random: Gate,
 }
 
-/// Remaining unstarted resources. Interrupt publication stays after arming.
-pub struct RuntimeResources {
+/// Remaining unstarted resources.
+pub(super) struct RuntimeResources {
     pub(super) clocks: Clocks,
     pub(super) psram: super::ProgramMemory,
     pub(super) rights: super::ProgramRights,
@@ -242,38 +251,42 @@ pub struct Hardware {
     pub cache: L1Cache,
 }
 
-impl Port for RuntimePort {
-    type Console = EarlyConsole;
-    type CoreControl = CoreParts;
-    type Cores = Cores;
-    type Debug = DebugParts;
-    type Resources = RuntimeResources;
-    type Watchdogs = WatchdogParts;
-    type ArmedWatchdogs = Armed;
-    type Output = PlatformParts;
-
-    fn install_core_control(parts: CoreParts) -> Cores {
-        let CoreParts {
-            core,
-            uart0,
-            core_right,
-            uart0_right,
-        } = parts;
-        cores::install((core, core_right), (uart0, uart0_right))
-    }
-    fn publish_debug_status(debug: DebugParts) {
-        crate::system::platform::port::publish_debug_status(debug.0, debug.1);
-    }
-    fn finish(
-        console: EarlyConsole,
-        resources: RuntimeResources,
-        cores: Cores,
-        Armed {
+impl Unadopted {
+    /// Take the ground over: the core-control words installed, the watchdogs armed by
+    /// `arm_watchdogs`, the debug status published, and the devices given. This neither resets nor
+    /// remaps the PSRAM nor starts a second cold boot. The boot hart's interrupts are in what it
+    /// gives and nowhere else, so no interrupt context is made before the program's own watchdog runs.
+    ///
+    /// The core-control words come first: a refusal's fatal path resets the chip by them, and the
+    /// watchdog is what does it where they do not. So `arm_watchdogs` is shown their owner.
+    ///
+    /// # Errors
+    /// [`NoSlowClock`], `arm_watchdogs`'s. The chip can be reset by then, and the bootstrap's
+    /// watchdog is armed, so a refusal never ends in a halt.
+    pub fn adopt(
+        self,
+        arm_watchdogs: impl FnOnce(WatchdogParts, &Cores) -> Result<Armed, NoSlowClock>,
+    ) -> Result<PlatformParts, NoSlowClock> {
+        let Self {
+            console,
+            core_control:
+                CoreParts {
+                    core,
+                    uart0,
+                    core_right,
+                    uart0_right,
+                },
+            debug: DebugParts(debug, debug_right),
+            watchdogs,
+            resources,
+        } = self;
+        let cores = cores::install((core, core_right), (uart0, uart0_right));
+        let Armed {
             watchdogs,
             group0,
             group1,
-        }: Armed,
-    ) -> PlatformParts {
+        } = arm_watchdogs(watchdogs, &cores)?;
+        crate::system::platform::port::publish_debug_status(debug, debug_right);
         let RuntimeResources {
             clocks,
             psram,
@@ -312,7 +325,7 @@ impl Port for RuntimePort {
         };
         let (trng, generator) = entropy;
         let (entropy, random) = EntropyRegisters::taken(trng, generator);
-        PlatformParts {
+        Ok(PlatformParts {
             table,
             psram,
             hart1,
@@ -355,6 +368,6 @@ impl Port for RuntimePort {
                 flash,
                 cache,
             },
-        }
+        })
     }
 }

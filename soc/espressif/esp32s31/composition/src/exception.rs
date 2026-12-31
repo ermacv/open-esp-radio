@@ -17,7 +17,7 @@ use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_contracts_platform::EarlyLog;
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_soc_espressif_family_platform_runtime::adoption::Refused;
+use oer_soc_espressif_family_platform_runtime::Refused;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_runtime::{starts::Start, trap};
 

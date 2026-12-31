@@ -72,6 +72,11 @@ impl SlowClockRate {
     }
 }
 
+/// The bootstrap left no rate of the slow clock that a watchdog's hold, or whatever else counts by
+/// it, can be made of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NoSlowClock;
+
 /// Why a measurement of the slow clock ended without its rate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SlowClockFailure {

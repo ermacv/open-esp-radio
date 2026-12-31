@@ -133,7 +133,7 @@ pub use software_interrupts::SoftwareInterrupts;
 pub(crate) mod rights;
 pub use adoption::{
     Armed, ConsoleAtStart, FlashParts, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts,
-    RuntimePort, RuntimeResources, SystemTimerParts, WatchdogParts, Watchdogs,
+    SystemTimerParts, Unadopted, WatchdogParts, Watchdogs,
 };
 use oer_soc_espressif_family_contracts_platform::HartLine;
 pub use rights::{
@@ -332,8 +332,7 @@ impl Root {
 
     /// Split the claim into unstarted runtime owners. No register access,
     /// global installation, clock adoption or watchdog arming occurs here.
-    /// The family adoption driver consumes these owners; staged images use
-    /// it through the platform-runtime runner. Cold boot is never repeated.
+    /// [`Unadopted::adopt`] consumes these parts. Cold boot is never repeated.
     ///
     /// `speaks` is where the console's writer goes on from: the bootstrap spoke before it. `dma` is
     /// the image's whole DMA memory, as its link gives it: the MAC is held to it.
@@ -341,7 +340,7 @@ impl Root {
         self,
         speaks: oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks,
         dma: core::ops::Range<usize>,
-    ) -> oer_soc_espressif_family_boot::adoption::Owners<RuntimePort> {
+    ) -> Unadopted {
         // Every part the runtime does not take is named here, with who left it as it
         // is. To let one go writes nothing: what ran runs on, and no code reaches its
         // words until a reset.
@@ -480,7 +479,7 @@ impl Root {
             unserved_right: self.unserved_lines,
             clic_enables1: enables1,
         };
-        oer_soc_espressif_family_boot::adoption::Owners {
+        Unadopted {
             console: EarlyConsole::new(usb::parts(usb_serial_jtag), speaks),
             core_control: adoption::CoreParts {
                 core: CoreControlRegisters::new(core_control),
@@ -501,7 +500,7 @@ impl Root {
                 rtc: oer_ip_espressif_rtc_wdt_block::RtcWatchdog::new(lp_wdt),
                 super_watchdog: oer_ip_espressif_rtc_wdt_block::SuperWatchdog::new(lp_wdt_swd),
             },
-            resources: RuntimeResources {
+            resources: adoption::RuntimeResources {
                 clocks: Clocks::received(clock_tree(
                     hp_sys_clkrst_boot_clock,
                     lp_aon_clkrst_cpll,
