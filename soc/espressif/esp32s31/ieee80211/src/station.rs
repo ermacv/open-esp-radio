@@ -139,6 +139,7 @@ pub struct Places<T: Table, const ENGINE: usize> {
     arbiter: Ground<ARBITER>,
     machine: Ground<MACHINE>,
     controller: Ground<CONTROLLER>,
+    program: MaybeUninit<Program<'static, Station, HEARD>>,
 }
 
 impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
@@ -157,6 +158,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             arbiter: zeroed(),
             machine: zeroed(),
             controller: zeroed(),
+            program: MaybeUninit::uninit(),
         }
     }
 }
@@ -272,7 +274,8 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
 
 /// The controller's side.
 pub struct Controller<T: Table> {
-    program: Program<'static, Station, HEARD>,
+    /// It lies in its place until the controller's task begins.
+    program: Occupied<'static, Program<'static, Station, HEARD>>,
     grounds: Grounds<'static, ARBITER, MACHINE, CONTROLLER>,
     told: &'static AtomicWaker,
     level: T::Notify,
@@ -340,34 +343,37 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         level,
         session,
         controller: Controller {
-            program: Program {
-                ends: Ends {
-                    radio: radio::ControllerEnd {
-                        commands: lane.send,
-                        ends: lane.take,
+            program: Occupied::fill(
+                &mut places.program,
+                Program {
+                    ends: Ends {
+                        radio: radio::ControllerEnd {
+                            commands: lane.send,
+                            ends: lane.take,
+                        },
+                        station: station::ControllerEnd {
+                            commands: of_the_station.send,
+                            ends: of_the_station.take,
+                        },
+                        units,
                     },
-                    station: station::ControllerEnd {
-                        commands: of_the_station.send,
-                        ends: of_the_station.take,
+                    rest: AtRest {
+                        radio: RadioTickets::of(lane.tickets),
+                        station: StationTickets::of(of_the_station.tickets),
+                        block,
+                        link: &mut places.facts,
+                        pairwise: &mut places.key,
+                        group: &mut places.group,
+                        curve: ask_curve,
+                        under_the_port,
                     },
-                    units,
+                    answers,
+                    secrets: (secret_answers, ask_token),
+                    making,
+                    rounds: ROUNDS_A_TURN,
+                    down: Release,
                 },
-                rest: AtRest {
-                    radio: RadioTickets::of(lane.tickets),
-                    station: StationTickets::of(of_the_station.tickets),
-                    block,
-                    link: &mut places.facts,
-                    pairwise: &mut places.key,
-                    group: &mut places.group,
-                    curve: ask_curve,
-                    under_the_port,
-                },
-                answers,
-                secrets: (secret_answers, ask_token),
-                making,
-                rounds: ROUNDS_A_TURN,
-                down: Release,
-            },
+            ),
             grounds: Grounds {
                 arbiter: &mut places.arbiter,
                 machine: &mut places.machine,
@@ -412,7 +418,7 @@ impl<T: Table> Controller<T> {
             let (events, drops) = (&mut (), &mut ());
             pinned!(
                 served = application::serve(
-                    program,
+                    program.vacate().0,
                     grounds,
                     (|| settings.config(&identity), &policies),
                     ControllerLent {
