@@ -1,5 +1,6 @@
 //! Typed snapshots of hardware RX counters recovered from the blob decoders.
 
+use crate::registers::multi_bssid_control::{BssColorEnable, PartialBssColorEnable};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_values::CounterRate;
 use oer_portable_values_bounded::bits::U32;
@@ -113,7 +114,19 @@ impl<P: Placement> Mac<P> {
         ReceiveLosses {
             fcs_error: words.read_fcs_error().count(),
             buffer_full: words.read_buffer_full().count(),
-            fifo_overflow: words.read_fifo_overflow().count(),
+            // MEASURE (tasks/763, H2): the color's word, in place of the count: its enable, its partial bit, its number.
+            fifo_overflow: {
+                let word = words.read_multi_bssid_control();
+                (if word.bss_color_enable() == BssColorEnable::Enabled {
+                    0x8000
+                } else {
+                    0
+                }) | (if word.partial_bss_color_enable() == PartialBssColorEnable::Enabled {
+                    0x4000
+                } else {
+                    0
+                }) | u16::try_from(word.bss_color().get()).unwrap_or(0xfff)
+            },
         }
     }
 
