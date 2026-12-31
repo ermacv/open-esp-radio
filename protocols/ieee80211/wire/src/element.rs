@@ -80,6 +80,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         HE_CAPABILITIES = 35,
         /// HE Operation.
         HE_OPERATION = 36,
+        /// BSS Color Change Announcement.
+        BSS_COLOR_CHANGE_ANNOUNCEMENT = 42,
         /// UL MU Power Capabilities.
         UL_MU_POWER_CAPABILITIES = 60,
         /// Rejected Groups.

@@ -319,6 +319,8 @@ Module map:
   the last HE Operation element's: 0 changes nothing and 1023 ends the rule (26.2.1); a station that
   associated without HE has none. The color is the last HE Operation element's too, and what is sent carries it also
   where its use is disabled (26.11.4); the port is told of another one by itself (`StationHe::Color`), once a change.
+  An announced change, in a beacon or in an Action frame, comes with the end of its count, whether the beacon of that
+  time is heard or not (26.17.3.4).
   The basic rates and the short preamble stay the association's.
   Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
