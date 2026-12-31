@@ -36,6 +36,7 @@ pub mod console;
 pub mod encode;
 pub mod esp_idf;
 pub mod exclusion;
+mod flash_window;
 mod harts;
 mod hot;
 pub mod images;
@@ -182,6 +183,7 @@ pub fn build(parent: oer_os_process::Parent, spec: &ImageSpec) -> Result<Built> 
             instrumentation: &instrumentation,
             harts: &harts,
             paint,
+            flash_window: declared.flash_window,
             sections: declared.sections,
             installed: &declared.installed,
             cached_polls: &declared.cached_polls,

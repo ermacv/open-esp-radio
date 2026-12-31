@@ -1489,7 +1489,7 @@ impl<C: InstanceChannel> Link<C> {
         &mut self,
         response: EapolResponse,
         (supplicant, transition): (RsnConnectedSupplicant, PersonalTransition),
-        management: Option<ManagementProtection>,
+        management: ManagementFrames,
         brings: Brings,
     ) {
         let Self::Handshake(handshake) = self else {
@@ -1498,7 +1498,7 @@ impl<C: InstanceChannel> Link<C> {
         let (pmk, spp) = (handshake.pmk.duplicate(), handshake.spp);
         *self = Self::Connected(Connected::new(Standing::Confirms(handshake.deadline)));
         if let Self::Connected(connected) = self {
-            connected.rsn = Some(ConnectedRsn {
+            connected.protected = Protected::Rsn(ConnectedRsn {
                 management,
                 supplicant,
                 transition,
@@ -1535,12 +1535,12 @@ struct Connected<C: InstanceChannel> {
     wake: Owing,
     /// Admission: at most one connected control transmission at a time.
     transmission: Transmission,
-    /// The background scan, if one runs, or a visit of the search for overlapping networks.
-    background: Option<Background<C>>,
+    /// Its absences from its network's channel.
+    background: Absences<C>,
     /// The search for the networks that overlap this one.
     overlaps: Overlaps,
-    /// The supplicant of a protected link and its group key's handshake.
-    rsn: Option<ConnectedRsn>,
+    /// How it is protected.
+    protected: Protected,
 }
 
 impl<C: InstanceChannel> Connected<C> {
@@ -1554,19 +1554,19 @@ impl<C: InstanceChannel> Connected<C> {
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
             transmission: Transmission::Free,
-            background: None,
+            background: Absences::None,
             overlaps: Overlaps::None,
-            rsn: None,
+            protected: Protected::Open,
         }
     }
 
     /// How the link is protected.
     const fn security(&self) -> LinkSecurity {
-        match &self.rsn {
-            None => LinkSecurity::Open,
-            Some(rsn) => LinkSecurity::Rsn {
+        match &self.protected {
+            Protected::Open => LinkSecurity::Open,
+            Protected::Rsn(rsn) => LinkSecurity::Rsn {
                 akm: rsn.supplicant.akm(),
-                management: protection_of(rsn.management.as_ref()),
+                management: rsn.management.protection(),
             },
         }
     }
@@ -1687,14 +1687,14 @@ impl<C: InstanceChannel> Connected<C> {
     /// opens a protected link by itself; behind one that was not delivered the access point may show
     /// yet that it has it.
     fn lets_go(&self) -> Option<LetGo> {
-        match (&self.rsn, self.standing) {
-            (None, _) => Some(LetGo::Now),
-            (Some(rsn), Standing::Confirms(_))
+        match (&self.protected, self.standing) {
+            (Protected::Open, _) => Some(LetGo::Now),
+            (Protected::Rsn(rsn), Standing::Confirms(_))
                 if matches!(rsn.pairwise, PairwiseResponse::None) =>
             {
                 Some(LetGo::AsShown)
             }
-            (Some(_), _) => None,
+            (Protected::Rsn(_), _) => None,
         }
     }
 
@@ -1766,7 +1766,10 @@ fn block_ack_admission<M: SignalMetadata>(qos: PeerQos, peer: &Peer<M>) -> Block
 /// The protection of the connected station's robust management frames:
 /// protected once the association protects management frames.
 fn management_frame_protection<C: InstanceChannel>(connected: &Connected<C>) -> FrameProtection {
-    protection_of(management_protection(connected))
+    match management_protection(connected) {
+        Some(_) => FrameProtection::Protected,
+        None => FrameProtection::Unprotected,
+    }
 }
 
 /// The protection of a link's management frames.
@@ -1774,9 +1777,9 @@ fn management_protection<C: InstanceChannel>(
     connected: &Connected<C>,
 ) -> Option<&ManagementProtection> {
     connected
-        .rsn
-        .as_ref()
-        .and_then(|rsn| rsn.management.as_ref())
+        .protected
+        .rsn()
+        .and_then(|rsn| rsn.management.protects())
 }
 
 /// The beacons of a link that were refused since the last one that verified.
@@ -1784,14 +1787,6 @@ fn refused_beacons<C: InstanceChannel>(connected: &Connected<C>) -> BeaconRefusa
     management_protection(connected).map_or(BeaconRefusals::NONE, |protection| {
         protection.beacons.refused()
     })
-}
-
-/// How a link's management frames go: protected when the association has a `management` protection.
-const fn protection_of(management: Option<&ManagementProtection>) -> FrameProtection {
-    match management {
-        Some(_) => FrameProtection::Protected,
-        None => FrameProtection::Unprotected,
-    }
 }
 
 /// Whether the connected link carries data now: confirmed, home and awake. A
@@ -1894,9 +1889,72 @@ fn link_data<M: SignalMetadata, K: Ieee80211Capabilities>(
     }
 }
 
+/// How a link is protected.
+#[expect(
+    clippy::large_enum_variant,
+    reason = "it lies in the connection's place, sized for it; the station has no allocator"
+)]
+enum Protected {
+    Open,
+    Rsn(ConnectedRsn),
+}
+
+impl Protected {
+    /// What a protected link has; `None` of an open one.
+    const fn rsn(&self) -> Option<&ConnectedRsn> {
+        match self {
+            Self::Open => None,
+            Self::Rsn(rsn) => Some(rsn),
+        }
+    }
+
+    /// The same, to change.
+    const fn rsn_mut(&mut self) -> Option<&mut ConnectedRsn> {
+        match self {
+            Self::Open => None,
+            Self::Rsn(rsn) => Some(rsn),
+        }
+    }
+
+    /// The protection of the management frames, to change; `None` where they go open.
+    const fn management_mut(&mut self) -> Option<&mut ManagementProtection> {
+        match self {
+            Self::Rsn(ConnectedRsn {
+                management: ManagementFrames::Protected(protection),
+                ..
+            }) => Some(protection),
+            Self::Rsn(_) | Self::Open => None,
+        }
+    }
+}
+
+/// How the management frames of a protected link go.
+enum ManagementFrames {
+    /// Open: the two ends agreed on no protection of them.
+    Open,
+    Protected(ManagementProtection),
+}
+
+impl ManagementFrames {
+    /// Their protection, where they have one.
+    const fn protects(&self) -> Option<&ManagementProtection> {
+        match self {
+            Self::Open => None,
+            Self::Protected(protection) => Some(protection),
+        }
+    }
+
+    const fn protection(&self) -> FrameProtection {
+        match self {
+            Self::Open => FrameProtection::Unprotected,
+            Self::Protected(_) => FrameProtection::Protected,
+        }
+    }
+}
+
 /// A protected link's supplicant and its group key's handshake.
 struct ConnectedRsn {
-    management: Option<ManagementProtection>,
+    management: ManagementFrames,
     supplicant: RsnConnectedSupplicant,
     /// What the access point said of its network in a Message 3.
     transition: PersonalTransition,
@@ -1920,7 +1978,7 @@ impl ConnectedRsn {
         protection: EapolProtection,
         group: Option<GroupWord>,
     ) {
-        if let Some(management) = &mut self.management {
+        if let ManagementFrames::Protected(management) = &mut self.management {
             management.install(request.igtk(), request.bigtk());
         }
         self.rekey = Rekey::Send(EapolResponse {
@@ -2057,7 +2115,7 @@ impl ConnectedRsn {
             (NullOutcome::Delivered, RenewalAnswer::Out | RenewalAnswer::Unheard) => None,
         };
         let went = renewal.keys.group;
-        if let Some(management) = &mut self.management {
+        if let ManagementFrames::Protected(management) = &mut self.management {
             management.install(went.igtk(), went.bigtk());
         }
         Some(Renewed { went, newer })
@@ -2233,6 +2291,12 @@ enum Behind {
     Nothing,
     /// The application's scan, which was asked for meanwhile.
     Scan,
+}
+
+/// Whether a connected station visits other channels.
+enum Absences<C: InstanceChannel> {
+    None,
+    Of(Background<C>),
 }
 
 /// A connected station's absences: its background scan, or one visit of its search for overlapping networks.
@@ -3050,9 +3114,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             link:
                 Link::Connected(Connected {
                     standing: Standing::Stands(_),
-                    rsn:
-                        Some(ConnectedRsn {
-                            management: Some(protection),
+                    protected:
+                        Protected::Rsn(ConnectedRsn {
+                            management: ManagementFrames::Protected(protection),
                             ..
                         }),
                     ..
@@ -3076,8 +3140,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             link:
                 Link::Connected(Connected {
                     standing: Standing::Stands(_),
-                    rsn:
-                        Some(ConnectedRsn {
+                    protected:
+                        Protected::Rsn(ConnectedRsn {
                             transition: PersonalTransition::Over,
                             ..
                         }),
@@ -3159,20 +3223,16 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 if let Standing::Confirms(deadline) = connected.standing {
                     return Some(deadline.deadline());
                 }
-                let background =
-                    connected
-                        .background
-                        .as_ref()
-                        .and_then(|background| match background.step {
-                            BackgroundStep::HomeProbe { until }
-                            | BackgroundStep::HomeListen { until } => Some(until),
-                            _ => None,
-                        });
+                let background = match &connected.background {
+                    Absences::Of(Background {
+                        step:
+                            BackgroundStep::HomeProbe { until } | BackgroundStep::HomeListen { until },
+                        ..
+                    }) => Some(*until),
+                    Absences::Of(_) | Absences::None => None,
+                };
                 let room = frame_room(connected, &self.absence, &self.courier);
-                let management = connected
-                    .rsn
-                    .as_ref()
-                    .and_then(|rsn| rsn.management.as_ref())
+                let management = management_protection(connected)
                     .and_then(|management| management.deadline(room));
                 let agreements = agreements_room(connected, &self.absence, &self.courier);
                 let tx_block_ack = self
@@ -3183,8 +3243,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                         SendRoom::Blocked => tx.deadline(),
                     });
                 let renewal = connected
-                    .rsn
-                    .as_ref()
+                    .protected
+                    .rsn()
                     .and_then(ConnectedRsn::renewal_deadline)
                     .map(RsnStaResponseDeadline::deadline);
                 let watch = match &connected.standing {
@@ -3207,7 +3267,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     }
                     Standing::Confirms(_) | Standing::Tells | Standing::Reports => None,
                 };
-                let overlaps = if connected.background.is_some()
+                let overlaps = if matches!(connected.background, Absences::Of(_))
                     || !connected.stands()
                     || connected.is_silent()
                 {
@@ -3487,7 +3547,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             | State::Report(_)
             | State::Finished(_) => return,
         };
-        let Some(background) = &mut connected.background else {
+        let Absences::Of(background) = &mut connected.background else {
             return;
         };
         background.step = if end == LeaseEnd::Cancelled {
@@ -3498,7 +3558,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             } else if let Whose::Overlaps(_) = background.whose {
                 BackgroundStep::Over
             } else if background.skipped >= limit {
-                connected.background = None;
+                connected.background = Absences::None;
                 self.commands
                     .scan_ends(Some(BackgroundScanEnd::CancelledAbsences));
                 return;
@@ -3527,7 +3587,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     ..
                 }) = &mut *state
                     && connected.stands()
-                    && let Some(background) = &mut connected.background
+                    && let Absences::Of(background) = &mut connected.background
                     && background.step == BackgroundStep::AwaitStart
                 {
                     background.step = BackgroundStep::NeedConfigure;
@@ -3729,7 +3789,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     ..
                 }),
                 Done::Command(StaCommand::BackgroundScan),
-            ) if connected.stands() && connected.background.is_none() => {
+            ) if connected.stands() && matches!(connected.background, Absences::None) => {
                 self.begins_scan(connected);
                 Change::Keep
             }
@@ -3738,7 +3798,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     link:
                         Link::Connected(Connected {
                             background:
-                                Some(Background {
+                                Absences::Of(Background {
                                     whose: whose @ Whose::Overlaps(_),
                                     ..
                                 }),
@@ -3965,7 +4025,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return leave_disabled(connected);
         }
         if matches!(done, Done::Tick)
-            && let Some(rsn) = &connected.rsn
+            && let Some(rsn) = connected.protected.rsn()
             && let Some(deadline) = rsn.renewal_deadline()
             && matches!(deadline.poll(now), RsnStaDeadlineEvent::Expired { .. })
         {
@@ -4005,7 +4065,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             connected.transmission = Transmission::Free;
             match sending {
                 Sending::GroupResponse | Sending::PairwiseResponse => {
-                    if let Some(rsn) = connected.rsn.as_mut() {
+                    if let Some(rsn) = connected.protected.rsn_mut() {
                         if matches!(rsn.rekey, Rekey::AwaitSent) {
                             rsn.rekey = Rekey::None;
                         }
@@ -4016,7 +4076,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                 }
                 Sending::RenewalMessage4 => {
-                    if let Some(rsn) = connected.rsn.as_mut()
+                    if let Some(rsn) = connected.protected.rsn_mut()
                         && let Some(renewed) = rsn.renewal_answered(outcome)
                     {
                         self.renewed(rsn, renewed)?;
@@ -4032,7 +4092,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return Ok(());
         }
         let dwell = self.config.dwell;
-        if let Some(background) = &mut connected.background {
+        if let Absences::Of(background) = &mut connected.background {
             background.step = match (background.step, done) {
                 (BackgroundStep::AwaitConfigured, Done::Configured) => BackgroundStep::NeedProbe,
                 (BackgroundStep::AwaitHome, Done::Configured) => BackgroundStep::NeedWake,
@@ -4057,7 +4117,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The application's background scan begins.
     fn begins_scan(&mut self, connected: &mut Connected<C>) {
         self.scan.clear();
-        connected.background = Some(Background {
+        connected.background = Absences::Of(Background {
             whose: Whose::Scan,
             visit: ScanVisit::first(self.config.channels),
             skipped: 0,
@@ -4091,7 +4151,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// networks that is over.
     fn background_done(&mut self, connected: &mut Connected<C>) {
         let interrupted = match &connected.background {
-            Some(Background {
+            Absences::Of(Background {
                 whose: Whose::Overlaps(behind),
                 step: BackgroundStep::Over,
                 skipped,
@@ -4102,29 +4162,29 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     _ => Visited::Cancelled,
                 });
                 match *behind {
-                    Behind::Nothing => connected.background = None,
+                    Behind::Nothing => connected.background = Absences::None,
                     Behind::Scan => self.begins_scan(connected),
                 }
                 return;
             }
-            Some(Background {
+            Absences::Of(Background {
                 whose: Whose::Overlaps(_),
                 ..
             }) => return,
-            Some(Background {
+            Absences::Of(Background {
                 step: BackgroundStep::NeedAbsence,
                 skipped,
                 ..
             }) if *skipped >= self.config.skipped_absences => {
                 Some(BackgroundScanEnd::CancelledAbsences)
             }
-            Some(Background {
+            Absences::Of(Background {
                 step: BackgroundStep::Over,
                 ..
             }) => None,
-            Some(_) | None => return,
+            Absences::Of(_) | Absences::None => return,
         };
-        connected.background = None;
+        connected.background = Absences::None;
         self.commands.scan_ends(interrupted);
     }
 
@@ -4522,7 +4582,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 member,
                 link: Link::Connected(connected),
             }) => {
-                let Some(rsn) = connected.rsn.as_mut() else {
+                let Some(rsn) = connected.protected.rsn_mut() else {
                     return Err(RxDropReason::Protection.into());
                 };
                 let message3 = self.config.policy.message3;
@@ -4688,14 +4748,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     ) -> Result<Change<C>, E::Stop> {
         let frame = management.frame();
         // Before anything reads it, the scan and the search for overlapping networks among them.
-        let believed = match &mut connected.rsn {
-            Some(ConnectedRsn {
-                management: Some(protection),
+        let believed = match &mut connected.protected {
+            Protected::Rsn(ConnectedRsn {
+                management: ManagementFrames::Protected(protection),
                 ..
             }) => protection
                 .beacons
                 .believes(lent.engines.aes(), management, member.bssid)?,
-            Some(_) | None => Believed::Whole,
+            Protected::Rsn(_) | Protected::Open => Believed::Whole,
         };
         match believed {
             Believed::Whole => {}
@@ -4706,11 +4766,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
         }
         let mut switch = None;
-        let disconnect = match connected
-            .rsn
-            .as_mut()
-            .and_then(|rsn| rsn.management.as_mut())
-        {
+        let disconnect = match connected.protected.management_mut() {
             Some(protection) => {
                 match protection.receive(
                     lent.engines.aes(),
@@ -4783,10 +4839,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 None,
             ));
         }
-        let step = connected
-            .background
-            .as_ref()
-            .map(|background| background.step);
+        let step = match &connected.background {
+            Absences::Of(background) => Some(background.step),
+            Absences::None => None,
+        };
         let away = matches!(
             step,
             Some(BackgroundStep::NeedProbe | BackgroundStep::Listen)
@@ -4797,7 +4853,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         );
         let scans = matches!(
             &connected.background,
-            Some(Background {
+            Absences::Of(Background {
                 whose: Whose::Scan,
                 ..
             })
@@ -4831,7 +4887,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // can do no more.
         let open = match management_protection(connected) {
             Some(protection) if protection.beacons.are_protected() => None,
-            protection => open_switch(management, member.bssid, protection_of(protection)),
+            _ => open_switch(
+                management,
+                member.bssid,
+                management_frame_protection(connected),
+            ),
         };
         if let Some(switch) = switch.or(open) {
             self.switches(member, connected, switch, now);
@@ -4845,8 +4905,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // Behind the news of a move a beacon names the channel that it goes to.
         if let (Ok(beacon), Moves::Stays | Moves::Arrived | Moves::Widens { .. }) =
             (&beacon, &connected.moves)
-            && let Some(rsn) = &mut connected.rsn
-            && let Some(protection) = &mut rsn.management
+            && let Protected::Rsn(rsn) = &mut connected.protected
+            && let ManagementFrames::Protected(protection) = &mut rsn.management
             && let Some(what) = protection
                 .beacons
                 .contradicts(beacon, stands, &self.profile.ssid)
@@ -5341,11 +5401,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let Ok(group_word) = self.group_word(group.group()) else {
             return leave_handshake(member, ReasonCode::UNSPECIFIED);
         };
-        let management = handshake.supplicant.group_management().map(|_| {
-            let mut management = ManagementProtection::new();
-            management.install(group.igtk(), group.bigtk());
-            management
-        });
+        let management = match handshake.supplicant.group_management() {
+            Some(_) => {
+                let mut protection = ManagementProtection::new();
+                protection.install(group.igtk(), group.bigtk());
+                ManagementFrames::Protected(protection)
+            }
+            None => ManagementFrames::Open,
+        };
         let response = EapolResponse {
             answer: group.response(),
             protection,
@@ -5501,11 +5564,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return (Change::Keep, ActionProgress::Action(Owed::Command(command)));
         }
         let silent = connected.is_silent();
-        if let Some(management) = connected
-            .rsn
-            .as_mut()
-            .and_then(|rsn| rsn.management.as_mut())
-        {
+        if let Some(management) = connected.protected.management_mut() {
             if silent {
                 management.rests(now);
             } else {
@@ -5637,10 +5696,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         // An access point that protects its beacons is asked by what it alone can answer: it has to while the
         // station is associated (IEEE Std 802.11-2024, 11.13), and anybody can answer a Probe Request.
-        if let Some(ConnectedRsn {
-            management: Some(protection),
+        if let Protected::Rsn(ConnectedRsn {
+            management: ManagementFrames::Protected(protection),
             ..
-        }) = &mut connected.rsn
+        }) = &mut connected.protected
             && protection.beacons.are_protected()
         {
             protection.beacons.fell_silent();
@@ -5698,7 +5757,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         {
             return None;
         }
-        let management = connected.rsn.as_mut()?.management.as_mut()?;
+        let management = connected.protected.management_mut()?;
         // The procedure begins with its first Request, which goes now.
         let query = management.turn(now, &self.config.policy.sa_query)?;
         match self.encode_management(
@@ -5779,7 +5838,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return None;
         }
         let standing = connected.standing;
-        let rsn = connected.rsn.as_mut()?;
+        let rsn = connected.protected.rsn_mut()?;
         let (protection, message) = match rsn.pairwise {
             PairwiseResponse::Message2 => (EapolProtection::Pairwise, rsn.supplicant.message2()?),
             PairwiseResponse::Message4(response) => {
@@ -5850,7 +5909,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 rsn.rekey = Rekey::Install(newer, EapolProtection::Pairwise);
                 return Ok(());
             }
-            if let Some(management) = &mut rsn.management {
+            if let ManagementFrames::Protected(management) = &mut rsn.management {
                 management.install(newer.igtk(), newer.bigtk());
             }
         }
@@ -5877,7 +5936,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         pairwise_purpose: TxPurpose,
         engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
-        let rsn = connected.rsn.as_mut()?;
+        let rsn = connected.protected.rsn_mut()?;
         if matches!(rsn.rekey, Rekey::Install(..))
             && let Rekey::Install(request, protection) =
                 core::mem::replace(&mut rsn.rekey, Rekey::None)
@@ -5934,7 +5993,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         until: Instant,
         engines: &mut E,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
-        let rsn = connected.rsn.as_mut()?;
+        let rsn = connected.protected.rsn_mut()?;
         let Rekey::Renewal(Renewal { keys, answer, .. }) = &mut rsn.rekey else {
             return None;
         };
@@ -5984,7 +6043,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         now: Instant,
         arbiter: &Arbiter<'id, C, T::ArbiterPath>,
     ) -> Result<ActionProgress<Owed<T, C>>, StaDisconnectReason> {
-        if !connected.stands() || connected.background.is_some() {
+        if !connected.stands() || matches!(connected.background, Absences::Of(_)) {
             return Ok(ActionProgress::Wait);
         }
         connected.overlaps.turn(now);
@@ -6029,7 +6088,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let Some(channel) = connected.overlaps.visit(now, others, longest) else {
             return Ok(ActionProgress::Wait);
         };
-        connected.background = Some(Background {
+        connected.background = Absences::Of(Background {
             whose: Whose::Overlaps(Behind::Nothing),
             visit: ScanVisit::alone(channel),
             skipped: 0,
@@ -6054,15 +6113,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let bssid = member.bssid;
         let home = member.channel;
         let protection = connected
-            .rsn
-            .as_ref()
+            .protected
+            .rsn()
             .map_or(InterfaceProtection::Open, |rsn| {
                 InterfaceProtection::Ccmp128(rsn.spp)
             });
         let back = self.absence.back();
         let mut owed = None;
         let mut says = None;
-        if let Some(background) = &mut connected.background {
+        if let Absences::Of(background) = &mut connected.background {
             let step = background.step;
             background.step = match step {
                 // The network's own channel: no absence.
@@ -6155,13 +6214,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 Some(command) => owed = Some(Owed::Command(command)),
                 // Its last word is still out: the step waits for its end.
                 None => match (&mut connected.background, is) {
-                    (Some(background), StationIs::Away) => {
+                    (Absences::Of(background), StationIs::Away) => {
                         background.step = BackgroundStep::NeedSleep;
                     }
-                    (Some(background), StationIs::Home) => {
+                    (Absences::Of(background), StationIs::Home) => {
                         background.step = BackgroundStep::NeedWake;
                     }
-                    (None, _) => connected.wake = Owing::Owed,
+                    (Absences::None, _) => connected.wake = Owing::Owed,
                 },
             }
         }
@@ -6227,7 +6286,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             StationIs::Away => (StaPowerManagement::PowerSave, BackgroundStep::AwaitSleep),
         };
         connected.power.null_sent(power, outcome);
-        let Some(background) = &mut connected.background else {
+        let Absences::Of(background) = &mut connected.background else {
             return;
         };
         if background.step != awaits {
@@ -6458,7 +6517,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     return (Change::Keep, ActionProgress::Wait);
                 }
                 match runtime.poll(now, &self.config.policy.association) {
-                    StaAssociationPoll::Transmit(_) => {
+                    Ok(StaAssociationPoll::Transmit(_)) => {
                         let capabilities = self.config.association;
                         let phy = join
                             .phy
@@ -6504,8 +6563,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                             },
                         }
                     }
-                    StaAssociationPoll::Idle => None,
-                    StaAssociationPoll::Failed { failure } => {
+                    Ok(StaAssociationPoll::Idle) => None,
+                    Err(failure) => {
                         return (
                             leave_unkeyed(association_failure(failure)),
                             ActionProgress::Transition,

@@ -217,6 +217,8 @@ mhartid = 0
 # ranges and what lies above the last one an enabled entry without access, as
 # ESP-IDF's invalid regions are. Above the PSRAM lie the flash's and the PSRAM's
 # windows past the data cache, which nothing of ours uses.
+# The row of the flash's window is the whole window here; the bootstrap has it up to its image's end
+# alone, and the program nothing of it unless a probe asks (`oer_build_chip_facts::Pma`).
 # A `region` names a `[memory]` region and takes its bounds and attributes
 # (`internal-sram` the whole internal SRAM, with `sram`'s attributes); a
 # range without one states its bounds, access and cacheability.

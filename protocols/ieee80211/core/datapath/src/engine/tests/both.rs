@@ -967,8 +967,8 @@ fn an_interfaces_peers_share_its_own_banks() {
         }
         let state = around.port.state();
         let running = |of: &InterfaceState| of.agreements.map(|held| held.is_some());
-        assert_eq!(running(&state.station), [true, true]);
-        assert_eq!(running(&state.access_point), [true, false]);
+        assert_eq!(running(&state.station), [true, true, false, false]);
+        assert_eq!(running(&state.access_point), [true, false, false, false]);
     });
 }
 

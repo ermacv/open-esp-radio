@@ -93,9 +93,6 @@ pub enum StaAssociationPoll {
     Idle,
     /// Send this Association Request now.
     Transmit(StaAssociationAttempt),
-    Failed {
-        failure: StaAssociationFailure,
-    },
 }
 
 /// The association of a join: its requests, their deadline and what ends it. It changes where it
@@ -156,24 +153,30 @@ impl StaAssociationRuntime {
         }
     }
 
-    /// Advance to `now`: expire the epoch started at construction, or say when a new request is due.
-    pub fn poll(&mut self, now: Instant, policy: &StaAssociationPolicy) -> StaAssociationPoll {
+    /// Advance to `now`: whether a new request is due.
+    ///
+    /// # Errors
+    ///
+    /// The association is over: the access point did not answer in its time.
+    pub fn poll(
+        &mut self,
+        now: Instant,
+        policy: &StaAssociationPolicy,
+    ) -> Result<StaAssociationPoll, StaAssociationFailure> {
         let epoch = match &mut self.stage {
             AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => epoch,
         };
         if now >= epoch.deadline {
-            return StaAssociationPoll::Failed {
-                failure: StaAssociationFailure::Timeout,
-            };
+            return Err(StaAssociationFailure::Timeout);
         }
         let ordinal = epoch.sent.saturating_add(1);
-        match policy.offset(ordinal) {
+        Ok(match policy.offset(ordinal) {
             Some(offset) if now >= epoch.next_deadline(policy) => {
                 epoch.sent = ordinal;
                 StaAssociationPoll::Transmit(StaAssociationAttempt { ordinal, offset })
             }
             _ => StaAssociationPoll::Idle,
-        }
+        })
     }
 
     /// When the association next needs a poll: the end of a comeback wait,

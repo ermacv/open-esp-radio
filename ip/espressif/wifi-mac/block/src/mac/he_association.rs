@@ -196,6 +196,10 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_bssid_init`
     /// (interface zero: two fresh-read RMWs of `0x2010_4020`), tail-calling
     /// the complete `hal_he_set_power_save(0)` (two RMWs of `0x2010_40a0`).
+    ///
+    /// REDUNDANT: the two bits of the power save. Without `RX_PS_ENABLE`, which neither the vendor nor this sets, the receiver
+    /// stops within no PPDU (`HW_WIFIMAC_DOZE_WITHIN_A_PPDU_20261231`). Whether they do anything else is not known, and so
+    /// they stay.
     fn initialize_interface_zero_he_bssid(&mut self) {
         let words = &mut self.words;
         words.modify_multi_bssid_control(|w| {

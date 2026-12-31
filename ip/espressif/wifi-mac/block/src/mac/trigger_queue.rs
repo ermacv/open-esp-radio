@@ -150,8 +150,6 @@ const _: () = {
 pub enum MacHeTbProgramError {
     /// The limit leaves the traffic identifier out.
     TidNotEligible,
-    /// The chain has no frame.
-    NoFrame,
     /// The queue's part of the table has fewer entries than the chain frames.
     MoreFramesThanLinks,
 }
@@ -169,7 +167,7 @@ pub struct MacHeTbProgram<'l> {
 }
 
 impl<'l> MacHeTbProgram<'l> {
-    /// The chain of `queue` whose MPDUs hold `lengths` octets each, their
+    /// The chain of `queue` whose first MPDU holds `first` octets and the further ones `further` each, their
     /// MSDUs `queued` in all.
     ///
     /// The sum is the caller's. The vendor adds the first frame's length once
@@ -179,24 +177,21 @@ impl<'l> MacHeTbProgram<'l> {
         limit: MacHeTbTidLimit,
         queue: MacHeTbQueue,
         tid: MacHeTid,
-        lengths: &'l [MacHeMpduLength],
+        (first, further): (MacHeMpduLength, &'l [MacHeMpduLength]),
         queued: U32<{ software_bsr::VALUE_WIDTH }>,
     ) -> Result<Self, MacHeTbProgramError> {
         if !limit.holds(tid) {
             return Err(MacHeTbProgramError::TidNotEligible);
         }
-        let [first, further @ ..] = lengths else {
-            return Err(MacHeTbProgramError::NoFrame);
-        };
         let (links, entries) = links_of(limit, queue);
-        if lengths.len() > entries {
+        if further.len() >= entries {
             return Err(MacHeTbProgramError::MoreFramesThanLinks);
         }
         Ok(Self {
             queue,
             links,
             tid,
-            first: *first,
+            first,
             further,
             queued,
         })

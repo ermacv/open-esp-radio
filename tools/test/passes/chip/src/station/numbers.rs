@@ -23,7 +23,7 @@ pub(crate) const LENT: usize = CHAIN + 4;
 pub(crate) const LONG: usize = 4;
 pub(crate) const LONG_OCTETS: usize = 4_992;
 pub(crate) const GROUPS: usize = 2;
-pub(crate) const AGREEMENTS: usize = 1;
+pub(crate) const AGREEMENTS: usize = 4;
 pub(crate) type Layout = StationLayout<GROUPS, AGREEMENTS>;
 /// Whole chains of whole frames last less than an aggregate may.
 pub(crate) const WIDTH: ChannelWidth = ChannelWidth::Mhz40Above;

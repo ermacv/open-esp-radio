@@ -447,7 +447,7 @@ fn authenticated_higher_m3_keeps_ptk_and_answers_with_matching_mac_protection() 
                 else {
                     panic!()
                 };
-                let rsn = connected.rsn.as_mut().unwrap();
+                let rsn = connected.protected.rsn_mut().unwrap();
                 assert_eq!(rsn.supplicant.replay_counter().get(), 3);
             });
         }

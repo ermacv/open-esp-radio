@@ -446,7 +446,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
     (
         "protocols/ieee80211/core/roles/sta/src/machine/commands.rs",
         1,
-        "758/17",
+        "correct: a final refusal of the application's input, which gives the request back: a link ends and begins by the air, so no type of the caller's knows it",
     ),
     (
         "protocols/network/runtime/src/local.rs",
@@ -463,11 +463,7 @@ const ERROR_STATES: &[(&str, usize, &str)] = &[
 /// `…Step`, `…Phase`, `…State`, `…Progress`, `…Poll`, `…Collected` or
 /// `…Selection` with a failure among its variants), by file with their
 /// count of failure variants. The list only shrinks.
-const STATUS_FAILURES: &[(&str, usize, &str)] = &[(
-    "protocols/ieee80211/core/roles/sta/src/join/association.rs",
-    1,
-    "758/17",
-)];
+const STATUS_FAILURES: &[(&str, usize, &str)] = &[];
 /// S5: results dropped or replaced (a statement `.ok();`, an
 /// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`, a refusal let go in an
 /// arm or a pattern of nothing), by file with their count. The list only shrinks; each site is read by the inventory.

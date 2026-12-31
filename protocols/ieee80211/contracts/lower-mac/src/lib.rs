@@ -105,8 +105,8 @@ pub mod monitor;
 pub use contract::MacRxMetadata;
 pub use edca::{EdcaAcParameters, EdcaParameterSet};
 pub use monitor::{
-    ChannelContextId, MonitorFrame, MonitorInjectionBindingError, MonitorInjectionChannelBinding,
-    MonitorInjectionRequest, MonitorTapPoint,
+    ChannelContextId, MonitorFrame, MonitorInjectionChannelBinding, MonitorInjectionRequest,
+    MonitorTapPoint,
 };
 
 mod by_category;

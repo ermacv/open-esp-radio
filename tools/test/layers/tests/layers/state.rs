@@ -867,44 +867,16 @@ pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
         "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference",
     ),
     (
-        "protocols/ieee80211/core/arbiter/src/coordinator.rs::ChannelCoordinator.last_follow",
-        "758/17",
-    ),
-    (
         "protocols/ieee80211/core/arbiter/src/lib.rs::Visit.access_point",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.background",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Connected.rsn",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::ConnectedRsn.management",
-        "758/17",
+        "correct: the channel of the access point beside the station as the lease was granted, absent where none runs; it is never written again",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Scan.access_point",
-        "758/17",
+        "correct: the same word of the last lease, replaced whole by the next one's",
     ),
     (
         "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.group",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.request",
-        "758/17",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine/management.rs::ManagementProtection.response",
-        "758/17",
+        "correct: the network that a Connect joins, absent until the application names one; the next name replaces it, and nothing takes it out",
     ),
     (
         "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",

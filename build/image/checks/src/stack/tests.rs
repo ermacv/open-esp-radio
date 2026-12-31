@@ -777,6 +777,10 @@ fn the_policy_names_each_stack_root_and_its_reserve() {
         base.runtime_environment(),
         [
             (
+                oer_build_chip_facts::FlashWindow::ENVIRONMENT.to_owned(),
+                "closed".to_owned()
+            ),
+            (
                 oer_build_chip_profile::policy::ISR_STACK_GUARDS_ENV.to_owned(),
                 "1".to_owned()
             ),

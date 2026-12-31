@@ -6,7 +6,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_air::{
-    Joining, Levels, Overlap, Rates, Sent, Way, Widening, joining, levels, sent_by,
+    Joining, Levels, Overlap, Rates, Sent, Way, Widening, block_acks, joining, levels, sent_by,
 };
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
@@ -677,6 +677,16 @@ impl Listens {
         let octets = self.octets()?;
         let of = |way| Rates::of(&octets, way).map_err(cut);
         Ok([of(Way::To(station))?, of(Way::From(station))?])
+    }
+
+    /// It ends: the BlockAcks of `station` by the TID, and the rates of the frames to it.
+    pub fn ends_with_block_acks(
+        self,
+        station: Eui48,
+    ) -> Result<(BTreeMap<u8, u64>, Rates), Failure> {
+        let octets = self.octets()?;
+        let to_it = Rates::of(&octets, Way::To(station)).map_err(cut)?;
+        Ok((block_acks(&octets, station).map_err(cut)?, to_it))
     }
 
     /// It ends: the rates of the frames to each of `stations`.

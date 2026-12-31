@@ -30,8 +30,8 @@ use std::path::{Path, PathBuf};
 
 use crate::image_harts::{ImageHart, ImageStack, StackGuard, StackSize};
 use crate::image_sections::ImageSections;
-use oer_build_chip_facts::RegionName;
 use oer_build_chip_facts::stacks::{self, Stack};
+use oer_build_chip_facts::{FlashWindow, RegionName};
 use oer_build_chip_facts::{RuntimeRegion, StandardSection};
 use serde::Deserialize;
 
@@ -101,6 +101,10 @@ pub struct StackPolicy {
     /// HIL asks how deep they went does.
     #[serde(skip)]
     pub stack_paint: StackPaint,
+    /// What the image's program has of the flash's window; not in the policy file
+    /// (`[package.metadata.open-radio] flash-window`).
+    #[serde(skip)]
+    pub flash_window: FlashWindow,
 }
 
 /// The variable that carries the harts whose interrupt stack's guard the image
@@ -750,6 +754,13 @@ impl StackPolicy {
         self
     }
 
+    /// This policy with the image's word of the flash's window.
+    #[must_use]
+    pub const fn with_image_flash_window(mut self, window: FlashWindow) -> Self {
+        self.flash_window = window;
+        self
+    }
+
     /// This policy with the image's stacks painted by its start, or not.
     #[must_use]
     pub const fn with_image_paint(mut self, paint: StackPaint) -> Self {
@@ -829,6 +840,10 @@ impl StackPolicy {
         // stack's choice.
         let mut variables = Vec::new();
         if !self.core.is_empty() {
+            variables.push((
+                FlashWindow::ENVIRONMENT.to_owned(),
+                self.flash_window.name().to_owned(),
+            ));
             variables.push((
                 ISR_STACK_GUARDS_ENV.to_owned(),
                 self.guarded(Stack::Isr).to_string(),
@@ -1339,6 +1354,7 @@ mod tests {
             image: BTreeMap::new(),
             sections: ImageSections::default(),
             stack_paint: StackPaint::Plain,
+            flash_window: FlashWindow::Closed,
         }
     }
     #[test]
@@ -1351,6 +1367,23 @@ mod tests {
             assert!(environment.contains(&(STACK_PAINT_ENV.into(), says.into())));
         }
     }
+    #[test]
+    fn an_image_s_window_goes_to_the_runtime_s_build_and_is_closed_unless_it_asks() {
+        let says = |policy: StackPolicy| {
+            policy
+                .runtime_environment()
+                .into_iter()
+                .filter(|(key, _)| key == FlashWindow::ENVIRONMENT)
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(says(policy()), ["closed"]);
+        assert_eq!(
+            says(policy().with_image_flash_window(FlashWindow::Open)),
+            ["open"]
+        );
+    }
+
     #[test]
     fn the_policy_writes_its_guards_and_a_declining_image_gets_none() {
         let base = profile();

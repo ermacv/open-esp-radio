@@ -93,6 +93,18 @@ pub fn quick(address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
         .collect())
 }
 
+/// [`quick`] datagrams of the class `CS7`, which an access point sends by its highest user priority (RFC 8325, section 4.1, for
+/// one that maps so; TID 7 by the three bits of the precedence else): how many came back.
+pub fn of_the_highest_class(address: Ipv4Addr) -> Result<usize, Failure> {
+    /// `CS7`, the six bits of the class above the two of ECN (RFC 2474, section 3).
+    const CS7: u8 = 0b11_1000 << 2;
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    rustix::net::sockopt::set_ip_tos(&socket, CS7)
+        .map_err(|error| io("a socket's class")(error.into()))?;
+    let trips = series_over(&socket, address, (QUICK.into(), QUICK_PERIOD), QUICK_OCTETS)?;
+    Ok(trips.len())
+}
+
 /// The octets of a datagram's number, which stands first in it.
 const NUMBER: usize = size_of::<u32>();
 
@@ -105,6 +117,15 @@ fn series(
     octets: usize,
 ) -> Result<BTreeMap<u32, Duration>, Failure> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    series_over(&socket, address, (count, period), octets)
+}
+
+fn series_over(
+    socket: &UdpSocket,
+    address: Ipv4Addr,
+    (count, period): (u32, Duration),
+    octets: usize,
+) -> Result<BTreeMap<u32, Duration>, Failure> {
     socket.connect((address, ECHO)).map_err(io("a socket"))?;
     let mut went = BTreeMap::new();
     let mut trips = BTreeMap::new();

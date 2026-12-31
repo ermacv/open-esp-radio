@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 
 use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
-    Way, Ways, Wide, Widening, joining, judge, levels, radiotap, sent_by,
+    Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -260,6 +260,25 @@ fn a_block_ack_names_the_frames_that_were_not_heard() {
     // The one that was missed is heard as it comes again.
     let heard = next.again(Ppdu::In(3), 12);
     assert_eq!(heard.counts(), [5, 0, 5, 0]);
+}
+
+/// The TID stands in the four highest bits of the BA Control field (IEEE Std 802.11-2024, 9.3.1.8.1).
+#[test]
+fn the_block_acks_of_a_station_are_counted_by_their_tid() {
+    let of_tid = |tid: u8| {
+        let mut frame = block_ack(0, 1);
+        frame[17] |= tid << 4;
+        frame
+    };
+    let file = [7, 0, 0]
+        .iter()
+        .fold(File::new(), |file, tid| {
+            file.heard(Ppdu::Alone, &of_tid(*tid), 0)
+        })
+        .heard(Ppdu::Alone, &ack(RECEIVER), 0);
+    let told = |station| block_acks(&file.octets, Eui48::new(station)).unwrap();
+    assert_eq!(told(RECEIVER), [(0, 2), (7, 1)].into());
+    assert_eq!(told(SENDER), [].into());
 }
 
 /// As the stand's router gives them: a number a microsecond, and eight frames of one octet
