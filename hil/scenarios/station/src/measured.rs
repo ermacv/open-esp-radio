@@ -1073,7 +1073,16 @@ fn in_no_count(missing: u64, chains: &BTreeMap<&str, u32>) -> u64 {
 /// Where the counters of the device's MAC stand.
 fn mac_counts(cx: &mut Cx<'_>) -> Result<MacLosses, Failure> {
     match cx.device(DUT)?.call(ReadMac, ANSWER)? {
-        Mac::Counted(counts) => Ok(counts),
+        Mac::Counted(counts) => {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+            let now = now.map_or(0, |now| now.as_secs());
+            // MEASURE (tasks/763, H2): the color's word.
+            cx.measure(
+                "the-word",
+                json!({ "at": now, "enabled": counts.overflows & 0x8000 != 0, "partial": counts.overflows & 0x4000 != 0, "color": counts.overflows & 0x3fff }),
+            );
+            Ok(counts)
+        }
         other => Err(Failure::Fail(format!(
             "the device's MAC counts nothing: {other:?}"
         ))),
