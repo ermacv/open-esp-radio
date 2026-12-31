@@ -258,7 +258,7 @@ fn a_network_without_connections_is_of_the_same_type() {
         );
         let terms = TcpTerms::new(Duration::from_millis(40), REST).unwrap();
         let storage: &mut NoConnections<'_, '_, _, SIZE> =
-            NoConnections::place(Box::leak(Box::new_uninit()));
+            Box::leak(Box::new(NoConnections::uninit()));
         let ((pool, brand), (table, holds)) =
             claim_with_tcp(right, memory, storage, terms, Secret::new([3, 5]));
         let (kept, pool) = Kept::<_, NoSeats, 0>::of(pool, holds);

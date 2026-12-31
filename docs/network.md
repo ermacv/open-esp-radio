@@ -27,7 +27,7 @@ an image. What a composition gives an instance is what its types ask for:
   seat (`SeatStorage`), the table of connections (`ConnectionStorage`) and
   the numbers of blocks of each (`Plan`), the lane that
   stops the service (`StopLane`) and the watch of its address
-  (`ConfigurationWatch`). What has lanes is made where it stays, by its
+  (`ConfigurationWatch`). The blocks and the table hold nothing until they are claimed. What has lanes is made where it stays, by its
   `place`: it carries ends of its own, which never leave the executor, so it
   is no value to move into a static. A place in a region the boot zeroes
   (`Place<N, MaybeUninit<_>>`) asks nothing of its type and leaves nothing
