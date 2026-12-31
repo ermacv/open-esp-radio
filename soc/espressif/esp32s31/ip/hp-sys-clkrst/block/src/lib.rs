@@ -105,7 +105,7 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 /// The states of the modem's register bus, as the word that [`ModemClocks`] writes reads them.
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 pub use psram::PsramControllerClock;
-pub use shares::{Share, Shares, Trunk, holder, node};
+pub use shares::{Reference160Open, Share, Shares, Trunk, holder, node};
 pub use timer_group::{
     TimerGroup0Clock, TimerGroup0Kept, TimerGroup0Lent, TimerGroup0Open, TimerGroup0Running,
     TimerGroup1Clock, TimerGroup1Found, TimerGroup1Open, TimerGroup1Running,
@@ -369,10 +369,11 @@ impl<P: Placement> BootClocks<P> {
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:321-327`.
-    pub fn open_reference_160m(&mut self) {
+    pub fn open_reference_160m(&mut self) -> Reference160Open {
         self.part.modify_ref_160m_ctrl0(|w| {
             w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
         });
+        Reference160Open(())
     }
 
     /// Let the CPU PLL's calibration run: `CPU_PLL_CAL_STOP` cleared.

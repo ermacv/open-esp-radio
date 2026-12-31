@@ -72,8 +72,8 @@ where
     power.tie_baseband_pll();
     gates.open_bbpll_480m();
     active.keep_baseband_pll();
-    clocks.open_reference_160m();
-    clocks.share_out()
+    let last = clocks.open_reference_160m();
+    clocks.share_out(last)
 }
 
 /// The devices the loop works through, lent as long as it runs.

@@ -182,7 +182,7 @@ fn the_160_mhz_reference_s_gate_is_one_bit() {
             .modify_ref_160m_ctrl0(|w| {
                 w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
             });
-        device(&mut memory).open_reference_160m();
+        let _open = device(&mut memory).open_reference_160m();
         assert_eq!(memory, expected);
     }
 }

@@ -7,9 +7,7 @@ use std::vec::Vec;
 use oer_portable_machine_mmio::{Block, ResetLine as _, hook::Hooked};
 use oer_portable_machine_model::{JournalLog, Probe};
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    BootClocks, CryptoClockWords, Reference240,
-};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{CryptoClockWords, Reference240, Trunk};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{
         ClockGate::{self, Disabled, Enabled},
@@ -50,11 +48,10 @@ fn stores(source: CryptoSource, fill: u32, run: impl FnOnce(Wired<'_, '_>)) -> V
     let reference = Reference240Word::new(Block::hooked_at(log, instances::HpSysClkrst));
     let mut memories =
         EccMemories::new(EccMemoryPower::new(Block::hooked_at(log, instances::HpSys)));
-    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+    let (_trunk, shares) = Trunk::handed_over(HpSysClkrstBootClock::new(Block::hooked_at(
         log,
         instances::HpSysClkrst,
-    )))
-    .share_out();
+    )));
     let mut group =
         CryptoClockWords::new(word, Reference240::new(reference)).sharing(shares.crypto);
     let mut clocks = group.on(source);

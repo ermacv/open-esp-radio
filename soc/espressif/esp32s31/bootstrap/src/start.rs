@@ -66,6 +66,7 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     // contract, and no other code of the image begins a series.
     let rights = unsafe { Rights::begin() };
     let Bootstrap {
+        rest: _rest,
         rights,
         mut console,
         mut lp_core,
