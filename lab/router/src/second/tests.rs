@@ -147,3 +147,30 @@ fn it_ends_by_itself_where_nobody_is_there() {
     assert!(box_.scripts[0].starts_with("touch /tmp/oer-second/beat\n"));
     assert!(BEAT * 3 <= SILENCE, "a lost word or two end nothing");
 }
+
+/// What the driver says of each station is told by its names, and one station's lines are not another's.
+#[test]
+fn the_stations_are_told_apart() {
+    struct Dump;
+    impl Remote for Dump {
+        fn run(&mut self, _: &str) -> Result<String> {
+            Ok("\tchannel 13 (2472 MHz), width: 20 MHz, center1: 2472 MHz\n\
+                Station 02:00:00:00:00:01 (on oer-ap)\n\ttx bitrate:\t24.0 MBit/s\n\tMFP:\t\tyes\n\
+                Station 02:00:00:00:00:02 (on oer-ap)\n\ttx bitrate:\t150.0 MBit/s MCS 7 40MHz short GI\n"
+                .to_owned())
+        }
+    }
+    let state = state(&mut Dump).unwrap();
+    assert_eq!(state.width, RouterChannelWidth::Mhz20);
+    let [first, second] = &state.stations[..] else {
+        panic!("two stations");
+    };
+    assert_eq!(first.mac, "02:00:00:00:00:01");
+    assert_eq!(first.says["tx bitrate"], "24.0 MBit/s");
+    assert_eq!(first.says["MFP"], "yes");
+    assert_eq!(
+        second.says["tx bitrate"],
+        "150.0 MBit/s MCS 7 40MHz short GI"
+    );
+    assert_eq!(second.says.len(), 1);
+}

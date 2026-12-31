@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use oer_lab_capture::quote;
 use oer_lab_records::router::RouterChannelWidth;
-use oer_lab_records::second_router::SECOND_ADDRESS;
+use oer_lab_records::second_router::{SECOND_ADDRESS, SecondState, SecondStation};
 use oer_lab_station::serve::{Served, width};
 
 use crate::ssh::{Remote, Result};
@@ -205,6 +205,36 @@ pub fn goes_on(second: &mut dyn Remote, country: &str) -> Result<RouterChannelWi
         .run(&script)
         .map_err(|error| format!("the second router serves no more: {error}"))
         .and_then(|line| width(&line))
+}
+
+/// How wide the network is and what the box's driver knows of each station.
+///
+/// # Errors
+/// It serves none, or what it says is not to be read.
+pub fn state(second: &mut dyn Remote) -> Result<SecondState> {
+    let said = second.run(&format!(
+        "set -e\niw dev {INTERFACE} info | grep '^[[:space:]]*channel '\niw dev {INTERFACE} station dump\n"
+    ))?;
+    let (channel, stations) = said.split_once('\n').unwrap_or((&said, ""));
+    let mut state = SecondState {
+        width: width(channel)?,
+        stations: Vec::new(),
+    };
+    for line in stations.lines() {
+        if let Some(station) = line.strip_prefix("Station ") {
+            let mac = station.split_whitespace().next().unwrap_or_default();
+            state.stations.push(SecondStation {
+                mac: mac.to_owned(),
+                says: std::collections::BTreeMap::new(),
+            });
+        } else if let (Some(station), Some((name, value))) =
+            (state.stations.last_mut(), line.split_once(':'))
+        {
+            let value = value.trim().to_owned();
+            station.says.insert(name.trim().to_owned(), value);
+        }
+    }
+    Ok(state)
 }
 
 /// This host's way to the stations: over the box's wired address.

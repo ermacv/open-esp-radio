@@ -18,7 +18,8 @@ use oer_lab_records::{
         CAPTURE_OCTETS, CaptureWidth, HeldRate, ManagementProtection, RouterChannelWidth,
         RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
     },
-    second_router::SecondServe,
+    second_router::{SecondServe, SecondState},
+    station::{StationAddress, StationProfile, StationSecurity},
     station_link::StationLink,
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -200,6 +201,35 @@ impl Network {
     /// It leaves the air, and its stations are told.
     pub fn goes(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
         off_the_air(cx)
+    }
+
+    /// The laptop joins it by WPA2, until the operation `name` ends.
+    pub fn joined_by_the_laptop(&self, cx: &mut Cx<'_>, name: &str) -> Result<Operating, Failure> {
+        let joins = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Join {
+                    profile: StationProfile {
+                        ssid: self.name.clone(),
+                        passphrase: self.passphrase.clone(),
+                        password_identifier: None,
+                        channel: CHANNEL,
+                        security: StationSecurity::Wpa2,
+                        address: StationAddress::Dhcp,
+                    },
+                },
+            },
+        )?;
+        joins.ready(SERVED)?;
+        Ok(joins)
+    }
+
+    /// What the second router says of its network and of each station there.
+    pub fn second_state(cx: &mut Cx<'_>, name: &str) -> Result<SecondState, Failure> {
+        let given = cx.operate(name, Operation::SecondState)?.finished(READY)?;
+        serde_json::from_value(given.result).map_err(|error| {
+            Failure::NotJudged(Cause::Stand, format!("the second router's word: {error}"))
+        })
     }
 
     /// The laptop is a neighbour without HT on the secondary channel of ours, until the operation ends.
@@ -596,6 +626,31 @@ impl Listens {
         )?;
         listening.ready(READY)?;
         Ok(Self(listening))
+    }
+
+    /// The router at 40 MHz, its own network off, keeping each frame whole but for a long one of data, in the file `name`.
+    pub fn whole_by_the_router(cx: &mut Cx<'_>, name: &str) -> Result<Self, Failure> {
+        let listening = cx.operate(
+            name,
+            Operation::Router {
+                request: RouterOperation::MonitorCapture {
+                    channel: CHANNEL,
+                    width: CaptureWidth::Ht40Below,
+                    octets: WHOLE_REQUEST,
+                },
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// It ends: the rates of the frames to each of `stations`.
+    pub fn ends_with_rates_to(self, stations: &[Eui48]) -> Result<Vec<Rates>, Failure> {
+        let octets = self.octets()?;
+        stations
+            .iter()
+            .map(|station| Rates::of(&octets, Way::To(*station)).map_err(cut))
+            .collect()
     }
 
     /// It ends: what it heard of the joinings of `station`.
