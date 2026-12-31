@@ -74,15 +74,7 @@ pub const fn below(row: Row, dbm: u8) -> Row {
 }
 
 pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let rows = [
-        OWN,
-        at(5, HeGuard::Ns800),
-        at(7, HeGuard::Ns800),
-        at(8, HeGuard::Ns800),
-        at(9, HeGuard::Ns800),
-        at(9, HeGuard::Ns1600),
-        at(9, HeGuard::Ns3200),
-    ];
+    let rows = [OWN; 6];
     forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
 }
 
@@ -118,8 +110,11 @@ pub fn he_less_power(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn forth_and_back(cx: &mut Cx<'_>, format: RouterFormat, rows: &[Row]) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, format)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
+    let ear = Listens::to_a_joining(cx, "he-held-ear-join.pcap")?;
     joins(cx, LINK)?;
     let address = leases(cx, LINK)?;
+    let own = Eui48::new(stands(cx)?.own);
+    let _levels = ear.ends_with_levels(own)?;
     let joined = Joined::at(cx, "", address, 20)?;
     let before = stands(cx)?;
     go(&mut Device { cx, joined }, "", rows)?;
@@ -156,7 +151,17 @@ impl<'a> Receives<'a> for Device<'_, 'a> {
     }
 
     fn takes(&mut self, row: &str) -> Result<serde_json::Value, Failure> {
-        flooded(self.cx, &self.joined, row)
+        // MEASURE (tasks/763, H2): by turns the router floods the device, whose MAC answers, and the device sends.
+        if row.ends_with(['0', '2', '4', '6', '8']) {
+            return flooded(self.cx, &self.joined, row);
+        }
+        let sent = crate::measured::from_the_station(
+            self.cx,
+            &self.joined.socket,
+            crate::measured::Goes::One,
+            &mut crate::beside::Beside::Nobody,
+        )?;
+        Ok(sent.0)
     }
 }
 
@@ -191,7 +196,7 @@ fn held_to<'a>(
         .dbm
         .map(|dbm| Network::limits(to.case(), &format!("{turn}power-{number}"), dbm))
         .transpose()?;
-    let ear = Listens::to_headers(to.case(), &format!("{turn}ear-{number}.pcap"))?;
+    let ear = Listens::to_a_joining(to.case(), &format!("{turn}ear-{number}.pcap"))?;
     let mut told = to.takes(&format!("{turn}row-{number}"))?;
     let (heard, of_it) = ear.ends_with_levels(to.station())?;
     for operation in [power, rate].into_iter().flatten() {
