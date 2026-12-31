@@ -167,6 +167,9 @@ completeness = "partial"
 sources = ["ROM_REV0_PHY_AGC", "ROM_REV0_PHY_ANT_INIT", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"]
 completeness = "unknown"
 
+[review.entity."AGC_ANTENNA_CONTROL.RX_OFDM_ENABLE"]
+sources = ["HW_WIFIBB_OFDM_COMES_BY_ONE_BIT_20261231"]
+
 [review.entity."AGC_ANTENNA_CONTROL.RX_11B_ENABLE"]
 sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_BAND_BIT_HOLDS_THE_RECEPTION_OF_11B_20261231", "HW_WIFIBB_11B_COMES_BY_ONE_BIT_20261231"]
 
@@ -1623,6 +1626,12 @@ description = "Observed source use; the individual hardware meaning is unknown."
 name = "AGC_ANTENNA_CONTROL"
 offset = 0x30
 description = "Shared word updated independently by complete AGC enable/disable, antenna initialization and frequency-band selection bodies."
+
+[[registers.fields]]
+name = "RX_OFDM_ENABLE"
+bits = "4"
+class = "plain"
+description = "Project-assigned name. The receiver takes what is built upon OFDM with it set, and with it cleared nothing of OFDM, HT and HE, while 802.11b comes whole. It is one behind the start; no store of the vendor's to it is known. For HT or for HE alone no switch is known (HW_WIFIBB_OFDM_COMES_BY_ONE_BIT_20261231)."
 
 [[registers.fields]]
 name = "RX_11B_ENABLE"
