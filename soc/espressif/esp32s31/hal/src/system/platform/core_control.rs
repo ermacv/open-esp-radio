@@ -305,78 +305,25 @@ impl<'a> Uart0ClockRegisters<oer_portable_machine_mmio::Host<'a>> {
 #[cfg(any(test, feature = "test-support"))]
 pub const UART0_HOST_SIZE: usize = instances::hp_sys_clkrst::SIZE;
 
-// These implementations expose only the existing typed atoms to family policy.
-// The containment port can only clear an entry; the launch port, whose release
-// writes a nonzero entry, is reached only through `Cores::start_secondary`.
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
-    oer_soc_espressif_family_boot::drivers::cores::Registers
-    for CoreControlRegisters<P, Q, R, S, T>
+#[cfg(test)]
+impl<'a, H: oer_portable_machine_mmio::hook::Hook>
+    CoreControlRegisters<
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::Pmu>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::HpSys>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::HpSysClkrst>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::LpAonClkrst>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::LpSys>,
+    >
 {
-    type Secondary = SecondaryHart;
-    const SECONDARIES: &'static [SecondaryHart] = &Hart::SECONDARIES;
-    fn request_stall(&mut self, hart: SecondaryHart) {
-        self.request_stall(hart.hart());
-    }
-    fn hold(&mut self, hart: SecondaryHart) {
-        self.hold(hart);
-    }
-    fn clear_boot_address(&mut self, hart: SecondaryHart) {
-        self.set_boot_address(hart, 0);
-    }
-}
-
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
-    oer_soc_espressif_family_boot::drivers::cores::RuntimeRegisters
-    for CoreControlRegisters<P, Q, R, S, T>
-{
-    type Hart = Hart;
-    type Stops = [Option<oer_soc_espressif_family_boot::drivers::cores::Stopped>; super::HARTS];
-    const HARTS: &'static [Hart] = &Hart::ALL;
-    const BOOT: Hart = super::BOOT_HART;
-    fn hart(secondary: SecondaryHart) -> Hart {
-        secondary.hart()
-    }
-    fn save_stop(
-        stops: &mut Self::Stops,
-        hart: Hart,
-        stopped: oer_soc_espressif_family_boot::drivers::cores::Stopped,
-    ) {
-        *hart.at_mut(stops) = Some(stopped);
-    }
-    fn fence(&self) {
-        self.order_accesses();
-    }
-    fn held(&self, hart: Hart) -> bool {
-        self.held(hart)
-    }
-    fn is_stalled(&self, hart: Hart) -> bool {
-        self.is_stalled(hart)
-    }
-    fn request_peer_stall(&mut self, hart: Hart) {
-        self.request_stall(hart);
-    }
-    fn request_run(&mut self, hart: Hart) {
-        self.request_run(hart);
-    }
-    fn reset_core(&mut self, hart: Hart) {
-        self.reset_core(hart);
-    }
-}
-
-impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
-    oer_soc_espressif_family_boot::drivers::cores::LaunchRegisters
-    for CoreControlRegisters<P, Q, R, S, T>
-{
-    fn enable_cpu_clock(&mut self, hart: SecondaryHart) {
-        self.enable_cpu_clock(hart);
-    }
-    fn enable_clic_clock(&mut self, hart: SecondaryHart) {
-        self.enable_clic_clock(hart);
-    }
-    fn release_reset(&mut self, hart: SecondaryHart) {
-        self.release_reset(hart);
-    }
-    fn set_boot_address(&mut self, hart: SecondaryHart, entry: u32) {
-        self.set_boot_address(hart, entry);
+    /// Each block over the memory that `hook` has of its instance.
+    pub(crate) fn hooked(hook: &'a H) -> Self {
+        use oer_portable_machine_mmio::Block;
+        Self {
+            stall: PmuCpuStall::new(Block::hooked(hook)),
+            status: HpSysCoreStallStatus::new(Block::hooked(hook)),
+            clocks: HpSysClkrstCore::new(Block::hooked(hook)),
+            reset: LpAonClkrstCoreReset::new(Block::hooked(hook)),
+            system: LpSysCoreControl::new(Block::hooked(hook)),
+        }
     }
 }

@@ -6,7 +6,6 @@ use crate::source::{
 };
 use crate::state::state_code;
 use crate::tree::{every_file, packages, read_toml, root, rust_files};
-use oer_tools_lint::image_code;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -437,12 +436,24 @@ fn silences_a_bool_lint(source: &str) -> bool {
     })
 }
 
-/// The packages outside the two lints: what is not an image's code.
-fn outside_the_bool_lints(path: &str) -> bool {
-    !image_code(path)
+/// The two rules that know a chip's own interrupt table by its path
+/// find it: a rename of the folder that the
+/// rules did not follow would end them silently.
+#[test]
+fn the_rules_of_a_chip_s_table_find_it_and_not_the_family_s() {
+    let tables = ["soc/espressif/esp32s31/interrupt-table"];
+    let packages = packages(&root());
+    for rule in [state_code as fn(&str) -> bool, wifi_path] {
+        let found: Vec<_> = packages
+            .keys()
+            .map(String::as_str)
+            .filter(|path| path.starts_with("soc/") && !path.contains("/radio/") && rule(path))
+            .collect();
+        assert_eq!(found, tables);
+    }
 }
 
-/// The Wi-Fi path, never deferred: every package under
+/// The Wi-Fi path: every package under
 /// `protocols/ieee80211`, every one whose path holds `radio/ieee80211`,
 /// `oer` and a chip's own interrupt table.
 fn wifi_path(path: &str) -> bool {
@@ -461,37 +472,6 @@ pub(crate) fn chip_table(path: &str) -> bool {
     )
 }
 
-/// The two rules that know a chip's own interrupt table by its path
-/// find it: a rename of the folder that the
-/// rules did not follow would end them silently.
-#[test]
-fn the_rules_of_a_chip_s_table_find_it_and_not_the_family_s() {
-    let tables = ["soc/espressif/esp32s31/interrupt-table"];
-    let packages = packages(&root());
-    for rule in [state_code as fn(&str) -> bool, wifi_path] {
-        let found: Vec<_> = packages
-            .keys()
-            .map(String::as_str)
-            .filter(|path| path.starts_with("soc/") && !path.contains("/radio/") && rule(path))
-            .collect();
-        assert_eq!(found, tables);
-    }
-}
-
-/// The packages outside the Wi-Fi path and the tools not yet clean of the
-/// two lints, which expect them at their crate root with the step that
-/// cleans them as the reason: each with its sites of
-/// `struct_excessive_bools` and of `fn_params_excessive_bools` (one Clippy
-/// run on the host, the crate root's expectation of the two lints removed,
-/// the lints as warnings; code built only for the chip is not counted; a
-/// record, not checked) and what cleans it. An entry leaves in the change that cleans
-/// its package; none is added. The list is emptied after the stand
-/// campaign.
-pub(crate) const DEFERRED_BOOL_LINTS: &[(&str, usize, usize, &str)] = &[
-    ("soc/espressif/family/boot", 0, 12, "715/9"),
-    ("soc/espressif/family/drivers/pmu", 1, 0, "715/9"),
-];
-
 /// The packages whose one `bool` parameter is a bit's value: the PAC and the
 /// units (the layer tests' roles `Pac` and `Unit`), whose generated value
 /// forms of a one-bit field take it. Each expects `fn_params_excessive_bools`
@@ -500,9 +480,8 @@ fn bit_parameters(path: &str) -> bool {
     matches!(role(path), Some(Role::Pac | Role::Unit))
 }
 
-/// Whether `file` may expect the bool lints: the crate root of a deferred
-/// package, or of a package whose `bool` parameters are bits (that lint
-/// alone), by `expect` and never `allow`.
+/// Whether `file` may expect a bool lint: the crate root of a package whose
+/// `bool` parameters are bits, that lint alone, by `expect` and never `allow`.
 fn may_expect_a_bool_lint(file: &str, source: &str) -> bool {
     let Some(package) = file
         .strip_suffix("/src/lib.rs")
@@ -511,9 +490,6 @@ fn may_expect_a_bool_lint(file: &str, source: &str) -> bool {
         return false;
     };
     let [structs, _] = bool_lints();
-    let deferred = DEFERRED_BOOL_LINTS
-        .iter()
-        .any(|(entry, ..)| *entry == package);
     let only_parameters = bit_parameters(package) && !source.contains(structs.as_str());
     let expected_only = !["allow(", "warn("].iter().any(|attribute| {
         source.match_indices(attribute).any(|(at, _)| {
@@ -526,7 +502,7 @@ fn may_expect_a_bool_lint(file: &str, source: &str) -> bool {
                 .any(|name| inside.contains(name.as_str()))
         })
     });
-    (deferred || only_parameters) && expected_only
+    only_parameters && expected_only
 }
 
 #[test]
@@ -559,24 +535,6 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
     let [structs, parameters] = bool_lints();
     let expect = |lint: &str| std::format!("#![expect(clippy::{lint}, reason = \"x\")]");
     let allow = |lint: &str| std::format!("#![allow(clippy::{lint})]");
-    // A deferred package's root expects either lint.
-    assert!(may_expect_a_bool_lint(
-        "soc/espressif/family/boot/src/lib.rs",
-        &expect(&structs)
-    ));
-    assert!(may_expect_a_bool_lint(
-        "soc/espressif/family/boot/src/lib.rs",
-        &expect(&parameters)
-    ));
-    // Never by `allow`, and never below the root.
-    assert!(!may_expect_a_bool_lint(
-        "soc/espressif/family/boot/src/lib.rs",
-        &allow(&structs)
-    ));
-    assert!(!may_expect_a_bool_lint(
-        "soc/espressif/family/boot/src/model.rs",
-        &expect(&structs)
-    ));
     // A package whose parameters are bits expects that lint alone.
     assert!(may_expect_a_bool_lint(
         "soc/espressif/esp32s31/pac/src/lib.rs",
@@ -586,12 +544,21 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
         "soc/espressif/esp32s31/pac/src/lib.rs",
         &expect(&structs)
     ));
+    // Never by `allow`, and never below the root.
+    assert!(!may_expect_a_bool_lint(
+        "soc/espressif/esp32s31/pac/src/lib.rs",
+        &allow(&parameters)
+    ));
+    assert!(!may_expect_a_bool_lint(
+        "soc/espressif/esp32s31/pac/src/model.rs",
+        &expect(&parameters)
+    ));
     // A HAL or a driver is no exception: its parameters are not bits.
     assert!(!may_expect_a_bool_lint(
         "soc/espressif/family/radio/ieee80211/transmit-book/src/lib.rs",
         &expect(&parameters)
     ));
-    // A package neither deferred nor of bits expects neither.
+    // Nor is any other package.
     assert!(!may_expect_a_bool_lint(
         "protocols/network/core/src/lib.rs",
         &expect(&parameters)
@@ -626,42 +593,6 @@ fn the_clippy_configuration_holds_the_rules_thresholds() {
     let threshold = |key: &str| config.get(key).and_then(toml::Value::as_integer);
     assert_eq!(threshold("max-struct-bools"), Some(1));
     assert_eq!(threshold("max-fn-params-bools"), Some(0));
-}
-
-/// A row stands as long as its package's root expects one of the two lints:
-/// a row that outlived it would let a new expectation in.
-#[test]
-fn every_deferred_package_still_expects_a_bool_lint() {
-    let root = root();
-    let gone = DEFERRED_BOOL_LINTS
-        .iter()
-        .map(|(path, ..)| *path)
-        .filter(|path| {
-            let source = std::fs::read_to_string(root.join(path).join("src/lib.rs"))
-                .expect("a deferred package's root");
-            !silences_a_bool_lint(&source)
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        gone.is_empty(),
-        "drop the row, its root expects neither: {gone:?}"
-    );
-}
-
-#[test]
-fn every_deferred_package_is_a_package_outside_the_wifi_path_and_the_tools() {
-    let packages = packages(&root());
-    let wrong = DEFERRED_BOOL_LINTS
-        .iter()
-        .map(|(path, ..)| *path)
-        .filter(|path| {
-            !packages.contains_key(*path) || wifi_path(path) || outside_the_bool_lints(path)
-        })
-        .collect::<Vec<_>>();
-    assert!(
-        wrong.is_empty(),
-        "deferred, but no package, on the Wi-Fi path or a tool: {wrong:?}"
-    );
 }
 
 #[test]

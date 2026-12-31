@@ -72,13 +72,14 @@ pub const LP_FAST: fast::Profile = fast::Profile {
 
 /// The timing sweep's waits.
 pub const TUNING_WAITS: flash::TuningWaits = flash::TuningWaits {
-    command: boot::COMMAND_WAIT,
+    command: flash::COMMAND_WAIT,
     idle: flash::IDLE_WAIT,
 };
 
 const _: () = {
-    if !boot::BOOT_BUDGET.admits(flash::IDLE_WAIT) {
-        panic!("the boot budget admits the wait for the flash controllers at rest");
+    if !boot::BOOT_BUDGET.admits(flash::IDLE_WAIT) || !boot::BOOT_BUDGET.admits(flash::COMMAND_WAIT)
+    {
+        panic!("the boot budget admits the flash driver's waits");
     }
 };
 

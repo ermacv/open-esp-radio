@@ -55,8 +55,8 @@ use oer_soc_espressif_family_boot::{
 };
 
 use crate::{
-    Flash, Found, InputTiming, TUNING_PAGE_BYTES, TuningPage, TuningProfile, TuningRegion,
-    TuningWaits, WINDOW, read,
+    Flash, Found, InputTiming, TIMING_CANDIDATES, TUNING_PAGE_BYTES, TuningPage, TuningProfile,
+    TuningRegion, TuningWaits, WINDOW, read,
 };
 
 use super::{FLASH, budget, wait};
@@ -947,32 +947,9 @@ fn a_read_outside_the_flash_or_misaligned_touches_no_word() {
 const PAGES: usize = 16;
 
 /// The pages no candidate reads: the first ones.
-const UNTOUCHED: usize = PAGES - TIMINGS.len();
+const UNTOUCHED: usize = PAGES - TIMING_CANDIDATES.len();
 
 const REGION_ADDRESS: u32 = 0x2_0000;
-
-const fn candidate<const MODE: u32, const NUM: u32, const DUMMY: u32>() -> InputTiming {
-    InputTiming {
-        din_mode: U32::constant::<MODE>(),
-        din_num: U32::constant::<NUM>(),
-        extra_dummy: U32::constant::<DUMMY>(),
-    }
-}
-
-const TIMINGS: [InputTiming; 12] = [
-    candidate::<2, 0, 1>(),
-    candidate::<0, 0, 0>(),
-    candidate::<2, 2, 2>(),
-    candidate::<2, 1, 2>(),
-    candidate::<2, 0, 2>(),
-    candidate::<0, 0, 1>(),
-    candidate::<2, 2, 3>(),
-    candidate::<2, 1, 3>(),
-    candidate::<2, 0, 3>(),
-    candidate::<0, 0, 2>(),
-    candidate::<2, 2, 4>(),
-    candidate::<2, 1, 4>(),
-];
 
 /// A region's pages, zeroed.
 fn region() -> Box<[TuningPage; PAGES]> {
@@ -1024,7 +1001,7 @@ fn sweep_on(board: &Board, mapped: &[TuningPage; PAGES]) -> Result<FlashTiming, 
             },
             TuningProfile {
                 flash: FLASH,
-                timings: &TIMINGS,
+                timings: &TIMING_CANDIDATES,
                 waits: TuningWaits {
                     command: wait("flash-command"),
                     idle: IDLE,
@@ -1110,7 +1087,10 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
         (1, Fetch::Open),
         "one suspension holds the whole sweep"
     );
-    assert_eq!(board.timing(), (TIMINGS[6], TIMINGS[6].extra_dummy));
+    assert_eq!(
+        board.timing(),
+        (TIMING_CANDIDATES[6], TIMING_CANDIDATES[6].extra_dummy)
+    );
     assert_tuning_clock(&board);
     assert!(board.spi0_view().read_spi_mem_ctrl().spi_mem_fdummy_rin());
     // The prefix and the region before the clock moves, then the prefix
@@ -1123,7 +1103,7 @@ fn the_sweep_applies_the_middle_of_the_candidates_that_pass_both_reads() {
             .step_by(64)
             .map(|address| (address, read)),
     );
-    for _ in TIMINGS {
+    for _ in TIMING_CANDIDATES {
         expected.extend(prefix);
     }
     assert_eq!(board.log.answers().transactions.take(), expected);
@@ -1140,9 +1120,13 @@ fn a_candidate_s_dummy_reaches_the_cache_s_reads_only_when_it_is_tried_through_t
         .filter(|pair| pair[0].place() == Place::at(SPI0, offset!(spi_mem_din_num::OFFSET)))
         .map(|pair| pair[1].by(cache_dummy).expect("SPI0's timing word"))
         .collect();
-    let mut expected = vec![0; TIMINGS.len()];
-    expected.extend(TIMINGS.iter().map(|timing| timing.extra_dummy.get()));
-    expected.push(TIMINGS[6].extra_dummy.get());
+    let mut expected = vec![0; TIMING_CANDIDATES.len()];
+    expected.extend(
+        TIMING_CANDIDATES
+            .iter()
+            .map(|timing| timing.extra_dummy.get()),
+    );
+    expected.push(TIMING_CANDIDATES[6].extra_dummy.get());
     assert_eq!(cache_dummies, expected);
 }
 

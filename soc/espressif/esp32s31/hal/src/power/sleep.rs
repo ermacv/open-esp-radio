@@ -507,9 +507,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
 
     fn outcome(&mut self, _: Access<'_>) -> RawOutcome {
         let raw = self.registers.control.read_int_raw();
-        RawOutcome {
-            woke: raw.soc_wakeup_int_raw(),
-            rejected: raw.soc_sleep_reject_int_raw(),
+        match (raw.soc_wakeup_int_raw(), raw.soc_sleep_reject_int_raw()) {
+            (false, false) => RawOutcome::Pending,
+            (true, false) => RawOutcome::Woke,
+            (false, true) => RawOutcome::Rejected,
+            (true, true) => RawOutcome::WokeAndRejected,
         }
     }
 
