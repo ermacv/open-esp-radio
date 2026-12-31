@@ -383,7 +383,11 @@ async fn live<'id, 'w>(
                             Err(refusal) => RateSet::Refused(refusal),
                         }))
                     }
-                    Ask::WatchChannel(micros) => {
+                    Ask::WatchChannel(asked) => {
+                        // MEASURE: the baseband's state in the highest octet.
+                        oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::VHT
+                            .store(asked >> 24, core::sync::atomic::Ordering::SeqCst);
+                        let micros = asked & 0xff_ffff;
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),

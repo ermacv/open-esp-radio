@@ -43,6 +43,11 @@ pub(crate) const CASES: Group = Group::built(
             within: Duration::from_secs(240),
             run: he_aggregates,
         },
+        Case {
+            name: "dsss-by-states",
+            within: Duration::from_secs(120),
+            run: dsss_by_states,
+        },
     ],
 )
 .leasing(&NEEDS);
@@ -310,4 +315,21 @@ fn heard(octets: &[u8], sender: Eui48) -> Result<BTreeMap<String, u64>, Refusal>
         }
     }
     Ok(heard)
+}
+
+/// MEASURE (tasks/772, 24): frames at 1 Mb/s to the access point, in each state of its baseband.
+fn dsss_by_states(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let rate = Rate::Dsss1M;
+    let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+    check(set == RateSet::Set, format!("{set:?}"))?;
+    for (row, state) in [0_u32, 1, 2, 0, 0, 2, 1, 0].into_iter().enumerate() {
+        let watched = oer_hil_services_wifi_port::WatchChannel {
+            micros: state << 24 | 1_000,
+        };
+        cx.device(AP)?.call(watched, STEP)?;
+        let _wrong = at_a_rate(cx, (station, AP), &format!("dsss-{row}-state{state}"))?;
+    }
+    Ok(())
 }
