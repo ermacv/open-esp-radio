@@ -86,6 +86,14 @@ pub(crate) const fn probe(
     Err(Refusal::Role)
 }
 
+/// MEASURE.
+pub(crate) const fn raw(
+    _on: On<'_, '_, '_, '_, '_>,
+    _frame: &oer_hil_services_wifi_port::Raw,
+) -> Result<Rest, Refusal> {
+    Err(Refusal::Role)
+}
+
 /// An access point has no station's rule.
 pub(crate) const fn listens(
     _on: On<'_, '_, '_, '_, '_>,

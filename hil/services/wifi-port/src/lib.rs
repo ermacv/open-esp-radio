@@ -274,6 +274,180 @@ pub enum GroupSent {
 pub struct Probe {
     /// How many, [`MOST_FRAMES`] at the most.
     pub frames: u16,
+    pub measure: Option<Measure>,
+}
+
+/// MEASURE: how a frame goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Goes {
+    /// At 6 Mb/s, and nothing answers it.
+    Alone,
+    /// At 1 Mb/s behind an RTS at 6, from its second address to its first.
+    ByRts,
+    /// At HT MCS 0 of 40 MHz behind a duplicate RTS.
+    ByWideRts,
+}
+
+/// MEASURE: a frame of a [`Cycle`], which the board builds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Raw {
+    /// A Null, `wide` as a duplicate, whose RTS goes from `from` to `to`: 1 000 octets at 1 Mb/s are 8 ms.
+    Reserves {
+        from: [u8; 6],
+        to: [u8; 6],
+        wide: bool,
+        after_millis: u8,
+    },
+    CfEnd {
+        of: [u8; 6],
+    },
+    /// A Basic Trigger of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
+    Trigger {
+        ap: [u8; 6],
+        to: [u8; 6],
+        aid: u16,
+        sense: bool,
+        after_millis: u8,
+    },
+}
+
+impl Raw {
+    pub fn octets(&self) -> heapless::Vec<u8, 72> {
+        let mut octets = heapless::Vec::new();
+        let mut put = |more: &[u8]| {
+            let _fits = octets.extend_from_slice(more);
+        };
+        match self {
+            Self::Reserves { from, to, .. } => {
+                put(&[0x48, 0, 0, 0]);
+                put(to);
+                put(from);
+                put(to);
+                put(&[0, 0]);
+            }
+            Self::CfEnd { of } => {
+                put(&[0xe4, 0, 0, 0]);
+                put(&[0xff; 6]);
+                put(of);
+            }
+            Self::Trigger {
+                ap, to, aid, sense, ..
+            } => {
+                let common = 244_u64 << 4
+                    | u64::from(*sense) << 17
+                    | 1 << 20
+                    | 20 << 28
+                    | 1 << 36
+                    | 0x1ff << 54;
+                let [a, b, c, d, e, ..] = (u64::from(*aid) | 61 << 13 | 60 << 32).to_le_bytes();
+                put(&[0x24, 0, 0, 0]);
+                put(to);
+                put(ap);
+                put(&common.to_le_bytes());
+                put(&[a, b, c, d, e, 1 << 2]);
+                put(&[0xff; 16]);
+            }
+        }
+        octets
+    }
+
+    /// The zeroes behind the octets, how it goes, and how long after the end of the one before.
+    pub const fn goes(&self) -> (u16, Goes, u32) {
+        match self {
+            Self::Reserves {
+                wide: true,
+                after_millis,
+                ..
+            } => (1_476, Goes::ByWideRts, *after_millis as u32 * 1_000),
+            Self::Reserves {
+                wide: false,
+                after_millis,
+                ..
+            } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
+            Self::CfEnd { .. } => (0, Goes::Alone, 0),
+            Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
+        }
+    }
+}
+
+/// MEASURE: whose address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Who {
+    Stranger,
+    Member,
+    Nobody,
+    Ap,
+    /// The board that answers.
+    Third,
+}
+
+/// MEASURE: a reservation, a CF-End and a Trigger, each where it is named, so many times.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Cycle {
+    /// From whom to whom, and whether as a duplicate of 40 MHz.
+    pub reserves: Option<(Who, Who, bool)>,
+    pub ended_by: Option<Who>,
+    /// The Trigger, where there is one: whether it asks for carrier sense.
+    pub trigger: Option<bool>,
+    pub after_millis: u8,
+    pub times: u8,
+}
+
+impl Cycle {
+    /// The identifier of the station that is asked.
+    pub const AID: u16 = 0x123;
+    /// The access point's address, which no board has.
+    pub const AP: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x74];
+
+    const fn address(who: Who, third: [u8; 6]) -> [u8; 6] {
+        match who {
+            Who::Stranger => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x71],
+            Who::Member => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x72],
+            Who::Nobody => [0x02, 0x6f, 0x65, 0x72, 0x00, 0x73],
+            Who::Ap => Self::AP,
+            Who::Third => third,
+        }
+    }
+
+    /// Its frame `at` of three, where the board that answers is `third`.
+    pub const fn frame(&self, at: u8, third: [u8; 6]) -> Option<Raw> {
+        match at {
+            0 => match self.reserves {
+                Some((from, to, wide)) => Some(Raw::Reserves {
+                    from: Self::address(from, third),
+                    to: Self::address(to, third),
+                    wide,
+                    after_millis: self.after_millis,
+                }),
+                None => None,
+            },
+            1 => match self.ended_by {
+                Some(of) => Some(Raw::CfEnd {
+                    of: Self::address(of, third),
+                }),
+                None => None,
+            },
+            _ => match self.trigger {
+                Some(sense) => Some(Raw::Trigger {
+                    ap: Self::AP,
+                    to: [0xff; 6],
+                    aid: Self::AID,
+                    sense,
+                    after_millis: self.after_millis,
+                }),
+                None => None,
+            },
+        }
+    }
+}
+
+/// MEASURE: what a [`Probe`] is in place of its Probe Requests.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Measure {
+    /// How many of its frames ended is the answer.
+    Cycle(Cycle),
+    /// The counts, behind an HE association of this identifier where one is named.
+    Count(Option<u16>),
 }
 
 /// What the station's interface receives from now on.
@@ -332,6 +506,8 @@ pub enum Probed {
     Sent(u16),
     /// Nothing was sent.
     Refused(Refusal),
+    /// MEASURE: the Triggers taken, the answers, their QoS Nulls, the answers withheld.
+    Counts([u16; 4]),
 }
 
 /// Begin an agreement on blocks of frames with peer `at`, whose link has QoS: the board asks for it

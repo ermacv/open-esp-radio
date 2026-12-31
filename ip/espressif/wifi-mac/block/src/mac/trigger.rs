@@ -29,6 +29,8 @@ pub struct MacHeTbStatistics {
     pub transmission_count: u16,
     /// Trigger responses for which the MAC appended a QoS Null frame.
     pub qos_null_count: u16,
+    /// MEASURE: the answers that the channel or a NAV held back.
+    pub withheld: u16,
 }
 
 /// The MAC's last calculation of an answer to a Trigger: its four words, each
@@ -175,6 +177,7 @@ impl<P: Placement> Mac<P> {
             rx_trigger_count: words.read_rx_trigger().count(),
             transmission_count: transmission.count(),
             qos_null_count: transmission.qos_null_count(),
+            withheld: words.read_tb_not_sent().tb_cca_cancel_count(),
         }
     }
 

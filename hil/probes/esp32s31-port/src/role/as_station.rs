@@ -234,6 +234,58 @@ pub(crate) fn probe(
     ))
 }
 
+/// MEASURE: give the engine a frame of the host's.
+pub(crate) fn raw(
+    on: On<'_, '_, '_, '_, '_>,
+    asked: &oer_hil_services_wifi_port::Raw,
+) -> Result<Rest, Refusal> {
+    use oer_hil_services_wifi_port::Goes;
+    let until = on.now.checked_add(PATIENCE).ok_or(Refusal::StepFailed)?;
+    let mut data = flowing(on.engine).ok_or(Refusal::NotUp)?;
+    if let ReceiveRule::Off(off) = data.rule() {
+        let rule = StationReceive::OtherBssManagement;
+        off.set(&rule, InterfaceProtection::Open, on.port);
+    }
+    let (zeroes, goes, _) = asked.goes();
+    let written = asked.octets();
+    let (rate, reserves) = match goes {
+        Goes::Alone => (LegacyRate::Ofdm6M, 0),
+        Goes::ByRts => (LegacyRate::Dsss1M, 1),
+        Goes::ByWideRts => (LegacyRate::Ofdm6M, 2),
+    };
+    let order = FrameOrder {
+        class: FrameClass::Probe,
+        sealed: FrameProtection::Unprotected,
+        plan: ManagementTxPlan::new(rate, NonZeroU8::MIN),
+        until,
+        goes: FrameGoes::Home,
+    };
+    let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
+    let encoded = GivenFrame::encode(block, order, |octets| {
+        let length = written.len().checked_add(zeroes.into())?;
+        let frame = octets.get_mut(..length)?;
+        let every = written.iter().copied().chain(core::iter::repeat(0));
+        for (place, octet) in frame.iter_mut().zip(every) {
+            *place = octet;
+        }
+        Some(frame)
+    });
+    let frame = match encoded {
+        Ok(frame) => frame,
+        Err(block) => {
+            on.port.block_unused(block);
+            return Err(Refusal::StepFailed);
+        }
+    };
+    oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::RESERVES
+        .store(reserves, core::sync::atomic::Ordering::SeqCst);
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
+    Ok(on.engine.command(
+        StationCommand::Frame(ticket, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
 /// Give the engine the ADDBA Request of the station at `own` to its access point, whose first frame is
 /// `first`.
 pub(crate) fn asks(

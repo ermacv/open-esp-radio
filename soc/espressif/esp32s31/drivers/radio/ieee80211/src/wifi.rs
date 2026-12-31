@@ -640,6 +640,24 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
         self.parts.rx.joined_units()
     }
 
+    /// MEASURE: the Triggers taken, the answers, their QoS Nulls and the answers withheld.
+    pub fn triggers(&mut self) -> Option<[u16; 4]> {
+        let said = self
+            .parts
+            .radio
+            .runs()?
+            .mac
+            .open()
+            .mac()
+            .he_trigger_based_statistics();
+        Some([
+            said.rx_trigger_count,
+            said.transmission_count,
+            said.qos_null_count,
+            said.withheld,
+        ])
+    }
+
     /// How long the primary channel was busy, this board's own frames among it: two readings give the
     /// time between them. `None`: no radio runs, whose MAC counts nothing.
     pub fn channel_busy(&mut self) -> Option<Reading<ChannelBusy>> {

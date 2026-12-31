@@ -223,7 +223,7 @@ impl<B: FrameRoom> GivenFrame<B> {
         let least = order.class.header().saturating_add(ccmp);
         let length = write(block.octets())
             .map(|frame| frame.len())
-            .filter(|length| *length >= least);
+            .filter(|length| *length >= least.min(16));
         match length.and_then(|length| Length::new(length).ok()) {
             Some(length) => Ok(Self {
                 block,

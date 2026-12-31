@@ -7,6 +7,7 @@ mod behind_a_beacon;
 mod ear;
 mod he;
 mod he_bounds;
+mod nav;
 mod queue_octet;
 mod rates;
 
@@ -254,6 +255,7 @@ fn main() -> oer_hil_host_harness::Main {
             he::CASES,
             he::BY_THE_ROUTER,
             he_bounds::CASES,
+            nav::CASES,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )
@@ -1480,6 +1482,7 @@ fn probe_requests(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let sent = cx.device(station)?.call(
             Probe {
                 frames: GROUP_FRAMES,
+                measure: None,
             },
             STEP,
         )?;
@@ -1561,6 +1564,7 @@ fn scan(cx: &mut Cx<'_>, name: &str, beside: Option<&str>) -> Result<(), Failure
     }
     let probe = Probe {
         frames: GROUP_FRAMES,
+        measure: None,
     };
     let probed = cx.device(station)?.call(probe, STEP)?;
     let mut acknowledged = 0;
@@ -1593,7 +1597,13 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     boot(cx)?;
     start(cx, station)?;
     // A station that asks hears what comes from outside a network.
-    let asked = cx.device(station)?.call(Probe { frames: 1 }, STEP)?;
+    let asked = cx.device(station)?.call(
+        Probe {
+            frames: 1,
+            measure: None,
+        },
+        STEP,
+    )?;
     check(
         asked == Probed::Sent(1),
         format!("beacons: {station} asked: {asked:?}"),
@@ -1656,7 +1666,13 @@ fn beacons_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let ap = start(cx, AP)?.access_point;
     let peer = start(cx, client)?.station;
     start(cx, listener)?;
-    let asked = cx.device(listener)?.call(Probe { frames: 1 }, STEP)?;
+    let asked = cx.device(listener)?.call(
+        Probe {
+            frames: 1,
+            measure: None,
+        },
+        STEP,
+    )?;
     check(
         asked == Probed::Sent(1),
         format!("beacons-under-load: {listener} asked: {asked:?}"),

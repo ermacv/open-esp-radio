@@ -811,6 +811,93 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
+    /// MEASURE: the frames of the host's, so many times.
+    async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> Probed {
+        // The speaker is linked with the board that answers.
+        let third = role::numbered(0)
+            .ok()
+            .and_then(|peer| self.ends.net.address(peer));
+        let Some(third) = third else {
+            return Probed::Refused(Refusal::NotLinked);
+        };
+        let mut went = 0_u16;
+        for _ in 0..asked.times {
+            for at in 0..3 {
+                let Some(after_micros) = asked.frame(at, third).map(|frame| frame.goes().2) else {
+                    continue;
+                };
+                if after_micros > 0 {
+                    let until = timer
+                        .now()
+                        .saturating_add(Duration::from_micros(after_micros.into()));
+                    while timer.now() < until {
+                        if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                            return Probed::Sent(went);
+                        }
+                    }
+                }
+                let Some(bound) = timer.now().checked_add(BOUND) else {
+                    return Probed::Sent(went);
+                };
+                let Some(frame) = asked.frame(at, third) else {
+                    continue;
+                };
+                match role::raw(self.on(timer.now()), &frame) {
+                    Ok(owed) => self.owed = self.owed.and(owed),
+                    Err(refusal) => return Probed::Refused(refusal),
+                }
+                loop {
+                    let (owed, end) = role::probed(self.on(timer.now()));
+                    self.owed = self.owed.and(owed);
+                    if end.is_some() {
+                        went = went.saturating_add(1);
+                        break;
+                    }
+                    if self.pass(timer, timer.wait_until(bound)).await.ends() {
+                        return Probed::Sent(went);
+                    }
+                }
+            }
+        }
+        Probed::Sent(went)
+    }
+
+    /// MEASURE: an HE association of the identifier, and the counts.
+    fn triggers(&mut self, install: Option<u16>) -> Probed {
+        use oer_protocols_ieee80211_contracts_lower_mac::ControlCommands as _;
+        use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, StationHe, ValueCommand};
+        use oer_protocols_ieee80211_wire::he::{
+            HeOperationFields, HePacketPadding, HePacketPaddings, HePeerState,
+        };
+        if let Some(identifier) = install {
+            let Ok(color) = oer_portable_values_bounded::bits::U8::new(service::COLOR) else {
+                return Probed::Refused(Refusal::StepFailed);
+            };
+            let peer = HePeerState {
+                capability_prefix: [0; 24],
+                packet_padding: HePacketPaddings::all(HePacketPadding::Us16),
+                operation: HeOperationFields::from_bytes([0; 6]).with_bss_color(color),
+                max_co_hosted_bssid_indicator: None,
+            };
+            let association = HeAssociation::new(
+                &peer,
+                oer_protocols_ieee80211_wire::management::AidField::from_bytes(
+                    identifier.to_le_bytes(),
+                ),
+                oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing::NoRestriction,
+            );
+            let Ok(association) = association else {
+                return Probed::Refused(Refusal::StepFailed);
+            };
+            self.port
+                .set_values(ValueCommand::SetHe(StationHe::He(association)));
+        }
+        match self.port.triggers() {
+            Some(counts) => Probed::Counts(counts),
+            None => Probed::Refused(Refusal::NotUp),
+        }
+    }
+
     /// Tell the station's access point that it is in `mode`: whether it heard.
     async fn says_mode(
         &mut self,
@@ -839,6 +926,11 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// Send the Probe Requests of `asked`, each behind the time that the last one's answer has: an
     /// access point answers one at a time.
     async fn probes(&mut self, asked: service::Probe, timer: &RadioTimer<'_>) -> Probed {
+        match asked.measure {
+            Some(service::Measure::Cycle(cycle)) => return self.cycles(&cycle, timer).await,
+            Some(service::Measure::Count(install)) => return self.triggers(install),
+            None => {}
+        }
         if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
             return Probed::Refused(Refusal::Frames);
         }

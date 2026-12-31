@@ -40,6 +40,9 @@
 //! its frames' entries and the queue's program carry the one number.
 
 use core::marker::PhantomData;
+
+/// MEASURE: how the next chain goes: 0 as published, 1 behind an RTS, 2 at 40 MHz behind one.
+pub static RESERVES: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
 use core::mem::MaybeUninit;
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::{RtsErrorDetail, TxErrorDetail};
 use oer_ip_espressif_wifi_mac_block::{
@@ -1311,7 +1314,28 @@ where
             Ppdu::Single(went) => went.protection,
             Ppdu::Aggregate(went) => went.protection,
         };
-        let program = ready.vector.program(protection, settings, powers);
+        // MEASURE: the frame behind an RTS, of 20 MHz or as a duplicate of 40.
+        let rts = Protection::RtsCts {
+            rate: LegacyRate::Ofdm6M,
+        };
+        let (vector, protection) = match (ready.vector, RESERVES.load(core::sync::atomic::Ordering::SeqCst)) {
+            (vector, 0) => (vector, protection),
+            (Vector::Legacy { length, .. }, 2) => (
+                Vector::Ht {
+                    rate: oer_ip_espressif_wifi_mac_block::MacHtRate {
+                        mcs: oer_ip_espressif_wifi_mac_block::MacHtMcs::Mcs0,
+                        guard_interval: oer_ip_espressif_wifi_mac_block::registers::dictionaries::GuardInterval::Normal,
+                        channel_width: oer_ip_espressif_wifi_mac_block::registers::dictionaries::HtChannelWidth::Mhz40,
+                    },
+                    format: oer_ip_espressif_wifi_mac_block::MacHtTxFormat::SingleMpdu,
+                    length: oer_ip_espressif_wifi_mac_block::MacHtLength::of_ampdu(length.get()),
+                    minimum: oer_ip_espressif_wifi_mac_block::MacMinimumMpduLength::octets(U32::ZERO),
+                },
+                rts,
+            ),
+            (vector, _) => (vector, rts),
+        };
+        let program = vector.program(protection, settings, powers);
         mac.start_chain_tx(queue, view.parts.installation, ready.head, program);
         const {
             let longest = TxPsdu::<BYTES>::of(Length::constant::<BYTES>(), TxMic::Ccmp128);
