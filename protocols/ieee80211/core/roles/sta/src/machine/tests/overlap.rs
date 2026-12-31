@@ -3,6 +3,7 @@
 use super::he_join::{ELEMENTS, join};
 use super::lost::ours;
 use super::*;
+use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_wire::ht::{
     HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities, ht_capability_ie, ht_operation_ie,
 };
@@ -195,6 +196,74 @@ fn a_station_that_joins_a_narrowed_network_looks_too() {
         let mut world = linked_to(mint, Width::Mhz40, &narrowed);
         world.receive(at(100), &narrowed);
         assert_eq!(visits(&mut world, at(100 + INTERVAL - 1)).len(), 24);
+    });
+}
+
+/// The port's channel, and how wide the link's frames go.
+fn runs_on(world: &World<'_>) -> (ChannelWidth, Widest) {
+    let link = world.link.as_ref().expect("the link is there");
+    (world.port.on.channel().width(), link.data.bss.widest)
+}
+
+/// The network widens: the port goes to its second channel once, and the link's frames go as wide from there on, by the
+/// last beacon's word. A network that swings moves nothing more, and one of 20 MHz moves nothing at all.
+#[test]
+fn a_link_follows_its_network_as_it_widens() {
+    const NAMES: [u8; 4] = [59, 2, 83, 81];
+    let (narrow, above) = (ChannelWidth::Mhz20, ChannelWidth::Mhz40Above);
+    installed(|mint| {
+        let narrowed = network(narrow, &[&NAMES]);
+        let mut world = linked_to(mint, Width::Mhz40, &narrowed);
+        world.receive(at(100), &narrowed);
+        world.run(at(100));
+        assert_eq!(runs_on(&world).0, narrow);
+        world.take();
+        for (turn, (says, widest, moved)) in [
+            (above, Widest::Channel, 1),
+            (narrow, Widest::Mhz20, 0),
+            (above, Widest::Channel, 0),
+            // Its second channel is on a side that the station has not.
+            (ChannelWidth::Mhz40Below, Widest::Mhz20, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = at(200 + 100 * turn as u32);
+            world.receive(now, &network(says, &[&NAMES]));
+            world.run(now);
+            assert_eq!(runs_on(&world), (above, widest), "{turn}");
+            let retuned = world.take();
+            let retuned = retuned
+                .iter()
+                .filter(|seen| matches!(seen, Seen::Retune(_)));
+            assert_eq!(retuned.count(), moved, "{turn}");
+        }
+        assert!(world.station.is_connected());
+    });
+    installed(|mint| {
+        let mut world = linked_to(mint, Width::Mhz20, &network(narrow, &[]));
+        world.receive(at(100), &network(above, &[&NAMES]));
+        world.run(at(100));
+        assert_eq!(runs_on(&world).0, narrow);
+    });
+}
+
+/// A beacon that says that the group's frames follow is heard out: the port goes half an interval later.
+#[test]
+fn the_group_s_frames_come_before_the_port_goes() {
+    let (narrow, above) = (ChannelWidth::Mhz20, ChannelWidth::Mhz40Above);
+    installed(|mint| {
+        let mut world = linked_to(mint, Width::Mhz40, &network(narrow, &[]));
+        // The TIM of a DTIM beacon with frames of the group.
+        world.receive(at(100), &network(above, &[&[5, 4, 0, 1, 1, 0]]));
+        world.run(at(100));
+        assert_eq!(runs_on(&world).0, narrow);
+        let half = Duration::from_micros(51_200);
+        let mut now = at(100);
+        while runs_on(&world).0 == narrow {
+            now = world.advance();
+        }
+        assert_eq!(now, at(100).saturating_add(half));
     });
 }
 

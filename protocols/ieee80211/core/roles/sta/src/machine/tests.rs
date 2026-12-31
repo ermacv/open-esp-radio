@@ -1500,22 +1500,23 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     /// The radio goes as it was ordered, once its time came: behind what is on the air, and home again
     /// by itself. What is given for the other channel waits for it.
     fn radio_moves(&mut self, now: Instant) -> bool {
-        let (to, next) =
-            match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
-                PortMoves::Ordered(
-                    MoveOrder::Home { to, from: at } | MoveOrder::Bss { to, at },
-                ) if at <= now => (to, PortMoves::Rests),
-                PortMoves::Ordered(MoveOrder::Absence { to, from, back, .. }) if from <= now => {
-                    (to, PortMoves::Away(back))
-                }
-                PortMoves::Away(back) if back <= now => {
-                    (self.arbiter.channel().expect("a run"), PortMoves::Rests)
-                }
-                waits => {
-                    self.port.moves = waits;
-                    return false;
-                }
-            };
+        let (to, next) = match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
+            PortMoves::Ordered(
+                MoveOrder::Home { to, from: at }
+                | MoveOrder::Widens { to, from: at }
+                | MoveOrder::Bss { to, at },
+            ) if at <= now => (to, PortMoves::Rests),
+            PortMoves::Ordered(MoveOrder::Absence { to, from, back, .. }) if from <= now => {
+                (to, PortMoves::Away(back))
+            }
+            PortMoves::Away(back) if back <= now => {
+                (self.arbiter.channel().expect("a run"), PortMoves::Rests)
+            }
+            waits => {
+                self.port.moves = waits;
+                return false;
+            }
+        };
         self.end_transmissions(now);
         self.port.on = to;
         self.seen.push(Seen::Retune(to.channel().number()));
@@ -1532,6 +1533,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             PortMoves::Rests => None,
             PortMoves::Ordered(
                 MoveOrder::Home { from: at, .. }
+                | MoveOrder::Widens { from: at, .. }
                 | MoveOrder::Bss { at, .. }
                 | MoveOrder::Absence { from: at, .. },
             )

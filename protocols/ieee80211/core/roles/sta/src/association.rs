@@ -14,6 +14,7 @@ use oer_protocols_ieee80211_core_upper_mac::protection::{
 };
 use oer_protocols_ieee80211_wire::channel::ChannelWidth;
 use oer_protocols_ieee80211_wire::channel_switch::OperatingClassSaid;
+use oer_protocols_ieee80211_wire::coexistence::HtWidth;
 use oer_protocols_ieee80211_wire::he::{
     HeCapabilities, HeOperation, parse_he_capabilities, parse_he_operation,
 };
@@ -510,6 +511,20 @@ impl StaAssociatedPeer {
         } else {
             Widest::Mhz20
         }
+    }
+
+    /// The channel of `stands`'s primary on which the network runs, where that is not `stands` and the station may send
+    /// there: a wider one, or one on the other side. `None` where the port hears all that comes: a network that narrowed is
+    /// heard on the wider channel as well. An association that is not able of 40 MHz has none.
+    pub fn wider(&self, stands: Channel) -> Option<Channel> {
+        let operates = self.width.operates;
+        if operates == ChannelWidth::Mhz20
+            || operates == stands.width()
+            || self.format.mode().ht_width() != HtWidth::Mhz40
+        {
+            return None;
+        }
+        Channel::new(stands.band(), stands.number(), operates).ok()
     }
 
     /// The peer `access_point`, whose ERP elements ask for `erp`, became by

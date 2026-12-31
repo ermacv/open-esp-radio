@@ -695,6 +695,22 @@ where it has none, those that were run on a board:
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `link` | in [the Espressif policy](../../../../../soc/espressif/family/radio/ieee80211/policy/README.md) | |
 
+## The width of a link
+
+A station is able of a width, and its network runs at one. The first is said in the Association Request and holds for the
+link. The second is each beacon's word, and the link follows it both ways without a new association (IEEE Std 802.11-2024,
+11.15.4.2):
+
+- **The network widens**, or goes to the other side of its primary channel: the port goes to that channel
+  (`UpstreamFact::Widened`), where the station has it, and the link's frames go as wide as the last beacon allows. A beacon that
+  says that frames of the group follow is heard out first: the port goes half an interval behind it.
+- **It narrows**: the link's frames go at 20 MHz, and the port stays where it is, for it hears 20 MHz there as well. So a
+  network that swings moves the port once.
+- **Until the port is there** the access point may send at 40 MHz to a station that hears 20. It sends those frames again.
+- **DSSS and CCK** go in a link that is able of 40 MHz only where the access point allows them at that width, whatever width it
+  runs at (11.15.8).
+- A side on which the station has no channel is not gone to: frames of 40 MHz are not heard then.
+
 ## The search for overlapping networks
 
 A link in the 2.4 GHz band whose station and access point are both able of 40 MHz looks for the networks that stand

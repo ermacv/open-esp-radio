@@ -501,6 +501,92 @@ fn an_absence_behind_a_switch_comes_home_to_the_new_channel() {
     });
 }
 
+/// The upstream widens: the port goes to the wider channel of its primary, at once where nothing was granted, else
+/// behind the absence that was, which loses nothing; and the station's stay goes along. A network that widens again
+/// where the port is moves nothing.
+#[test]
+fn an_upstream_that_widened_is_followed_behind_what_was_granted() {
+    let above = wide(1, ChannelWidth::Mhz40Above);
+    for granted in [false, true] {
+        installed(|mint| {
+            let (arbiter, home, place) = connected(mint);
+            let there = granted.then(|| goes(arbiter, at(0), (11, 10), &home, place));
+            if let Some(there) = &there {
+                arbiter.ready(there);
+            }
+            arbiter.upstream(at(1), UpstreamFact::Widened(above));
+            let mut now = at(1);
+            if granted {
+                assert!(actions(arbiter, at(1)).is_empty(), "the absence is ahead");
+                now = arbiter.poll_deadline().expect("the absence is due");
+                let all = actions(arbiter, now);
+                assert!(
+                    all.iter().any(|action| matches!(
+                        action,
+                        ArbiterAction::Move(MoveOrder::Absence { .. })
+                    )),
+                    "{all:?}"
+                );
+                now = at(26);
+                arbiter.moved(MoveDone::Moved);
+            }
+            let all = actions(arbiter, now);
+            let order = MoveOrder::Widens {
+                to: above,
+                from: now,
+            };
+            assert!(
+                all.iter()
+                    .any(|action| matches!(action, ArbiterAction::Move(is) if *is == order)),
+                "{all:?}"
+            );
+            assert_eq!(all.len(), 1 + usize::from(granted), "{all:?}");
+            arbiter.moved(MoveDone::Moved);
+            assert!(matches!(
+                one(arbiter, at(40)),
+                ArbiterAction::Station(StationNotice::Moved(to)) if to == above
+            ));
+            assert_eq!(arbiter.channel(), Some(above));
+            assert_eq!(arbiter.poll_deadline(), None);
+        });
+    }
+}
+
+/// Our access point beside the station runs on, and is told nothing: the primary channel is the same. A link that is
+/// lost before the port went takes the way with it, whoever runs there.
+#[test]
+fn a_wider_upstream_beside_an_access_point_moves_it_nowhere() {
+    let above = wide(1, ChannelWidth::Mhz40Above);
+    for lost in [false, true] {
+        installed(|mint| {
+            let (arbiter, _home, _place) = connected(mint);
+            arbiter.want_access_point(at(0), channel(1));
+            let _start = one(arbiter, at(0));
+            // One that is on its way up is waited for.
+            arbiter.upstream(at(1), UpstreamFact::Widened(above));
+            assert!(actions(arbiter, at(1)).is_empty());
+            if lost {
+                arbiter.upstream(at(2), UpstreamFact::Lost);
+            }
+            runs(arbiter, 1);
+            let all = actions(arbiter, at(3));
+            if lost {
+                assert!(all.is_empty(), "{all:?}");
+                return;
+            }
+            let [ArbiterAction::Move(MoveOrder::Widens { to, .. })] = &all[..] else {
+                panic!("{all:?}");
+            };
+            assert_eq!(*to, above);
+            arbiter.moved(MoveDone::Moved);
+            assert!(matches!(
+                one(arbiter, at(20)),
+                ArbiterAction::Station(StationNotice::Moved(to)) if to == above
+            ));
+        });
+    }
+}
+
 /// An absence that would reach into the pair's move is off, and one that is out is waited for.
 #[test]
 fn the_pairs_move_and_an_absence_do_not_cross() {

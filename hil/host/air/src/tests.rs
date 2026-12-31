@@ -9,7 +9,7 @@ use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 
 use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
-    Way, Ways, joining, judge, levels, radiotap, sent_by,
+    Way, Ways, Wide, Widening, joining, judge, levels, radiotap, sent_by,
 };
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
@@ -776,4 +776,48 @@ fn a_station_s_absences_and_its_reports_are_told() {
     let reports: Vec<_> = heard.reports.iter().map(|one| &one.channels[..]).collect();
     assert_eq!(reports, [&[9][..]]);
     assert_eq!((heard.frames, heard.wide.len()), (12, 1));
+}
+
+/// The frames of 40 MHz that the access point sent behind its word of that width, and before the station answered one, are
+/// those that it did not hear. What went at 20 MHz, before that word, or behind an answer is none of them.
+#[test]
+fn what_an_access_point_sent_before_the_station_heard_it_wide_is_counted() {
+    let (station, access_point) = (SENDER, RECEIVER);
+    let beacon = |second: u8| {
+        let mut elements = vec![0; 12];
+        elements.extend([0, 1, b'n', 61, 22, 13, second]);
+        elements.extend([0; 20]);
+        between([0x80, 0], access_point, STRANGER, &elements)
+    };
+    let data = |from: [u8; 6], to| between([0x88, 2], from, to, &[0; 40]);
+    let ack = |to: [u8; 6]| [&[0xd4, 0, 0, 0][..], &to, &[0; 4]].concat();
+    let of = |file: &File| Widening::of(&file.octets, Eui48::new(station)).unwrap();
+    let file = File::new()
+        .heard(Ppdu::Alone, &beacon(0), 0)
+        // By this one the access point is known.
+        .heard(Ppdu::Alone, &data(station, access_point), 0)
+        .heard(Ppdu::In(1), &data(access_point, station), 0)
+        .heard(Ppdu::Alone, &beacon(0), 0)
+        .heard(Ppdu::Alone, &beacon(3), 0)
+        .heard(Ppdu::Alone, &data(access_point, station), 0)
+        .heard(Ppdu::Alone, &ack(access_point), 0)
+        .heard(Ppdu::In(2), &data(access_point, station), 0)
+        .heard(Ppdu::In(3), &data(access_point, station), 0);
+    let ms = Duration::from_millis;
+    let deaf = of(&file);
+    assert_eq!(deaf.says, [(ms(0), Wide::No), (ms(4), Wide::Yes)]);
+    assert_eq!((deaf.to_station, deaf.unheard, deaf.heard), (3, 2, None));
+    let file = file
+        // Another station's answer.
+        .heard(Ppdu::Alone, &ack(STRANGER), 0)
+        .heard(Ppdu::In(4), &data(access_point, station), 0)
+        .heard(Ppdu::Alone, &ack(access_point), 0)
+        .heard(Ppdu::In(5), &data(access_point, station), 0)
+        .heard(Ppdu::In(6), &data(station, access_point), 0);
+    let hears = of(&file);
+    assert_eq!((hears.to_station, hears.unheard), (5, 2));
+    assert_eq!(
+        (hears.heard, hears.from_station),
+        (Some(ms(10)), Some(ms(13)))
+    );
 }

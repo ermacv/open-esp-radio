@@ -196,7 +196,7 @@ impl Scripted<'_, '_, '_, '_> {
                     MoveEnds::There | MoveEnds::Stays => NotMoved::Stays(NotBegun::Late),
                 },
             ),
-            RadioWord::Move(Move::Home { to, .. }) => {
+            RadioWord::Move(Move::Home { to, .. } | Move::Widens { to, .. }) => {
                 self.on = Some(to.channel());
                 RadioAnswer::Moved { next_beacon: None }
             }

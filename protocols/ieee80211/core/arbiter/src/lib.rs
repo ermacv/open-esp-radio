@@ -345,6 +345,10 @@ pub enum UpstreamFact<C> {
         /// When the upstream switches.
         at: Instant,
     },
+    /// Its upstream runs wider than the port stands, or on the other side of its primary channel, as this channel
+    /// of the same primary, one of the instance's. Nobody waits for the port there at a time, and nothing rests until it
+    /// goes: what was granted before goes first, and our access point runs on.
+    Widened(C),
     /// It lost its upstream without an announcement.
     Lost,
     /// It has no link and seeks none: its connect came to nothing, or its link is over. An access point
@@ -357,6 +361,8 @@ pub enum UpstreamFact<C> {
 pub enum MoveOrder<C> {
     /// To this channel, from `from` on, and to stay there. No BSS of ours runs.
     Home { to: C, from: Instant },
+    /// To this channel of the same primary, from `from` on, and to stay there. Whatever runs goes on.
+    Widens { to: C, from: Instant },
     /// With our BSS, which announced this switch.
     Bss { to: C, at: Instant },
     /// To this channel for the station alone, and home again: it begins between `from` and `latest`,

@@ -19,6 +19,7 @@ mod pcap;
 pub mod radiotap;
 mod sequence;
 mod tally;
+mod widening;
 
 pub use joining::{Joining, Request, Response, Ways, joining};
 pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};
@@ -26,6 +27,7 @@ pub use overlap::{Overlap, Report};
 pub use pcap::{Record, Records, Refusal};
 pub use radiotap::Fcs;
 pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};
+pub use widening::{Wide, Widening};
 
 #[cfg(test)]
 mod tests;

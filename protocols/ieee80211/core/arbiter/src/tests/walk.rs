@@ -2,7 +2,8 @@
 //! order, by a source of numbers with a seed. The world keeps for itself what each of them is, and
 //! checks at each step:
 //!
-//! - `A1`: one move is out at a time, and it is one that the radio can make: home only without a BSS, a
+//! - `A1`: one move is out at a time, and it is one that the radio can make: home only without a BSS, to a
+//!   wider channel only of the primary that it stands on and behind an absence that was granted, a
 //!   BSS's only as it announced it, an absence elsewhere, behind the station's word, and with its times
 //!   in order;
 //! - `A2`: each place comes back once for each lease, and a lease's start is told before its end;
@@ -122,6 +123,18 @@ impl<'id> World<'id> {
                 self.reached.push("home");
                 if self.bss != Bss::Off {
                     self.fails("A1 the port goes for good under a BSS");
+                }
+            }
+            MoveOrder::Widens { to, .. } => {
+                self.reached.push(match self.bss {
+                    Bss::On(_) => "wider beside a BSS",
+                    Bss::Off | Bss::Starts(_) | Bss::Stops => "wider",
+                });
+                if to.channel().number() != self.home {
+                    self.fails("A1 a wider channel elsewhere");
+                }
+                if matches!(self.absence, Some(Has::Asked(_, Told::Nothing))) {
+                    self.fails("A1 an absence was granted, and waits");
                 }
             }
             MoveOrder::Bss { to, at } => {
@@ -256,7 +269,9 @@ impl<'id> World<'id> {
             self.announced = None;
         }
         let (to, ends) = match order {
-            MoveOrder::Home { to, from: at } | MoveOrder::Bss { to, at } => (Some(to), at),
+            MoveOrder::Home { to, from: at }
+            | MoveOrder::Widens { to, from: at }
+            | MoveOrder::Bss { to, at } => (Some(to), at),
             MoveOrder::Absence { from, .. } if done == MoveDone::NotBegun => (None, from),
             MoveOrder::Absence { back, .. } => (None, back),
         };
@@ -276,7 +291,8 @@ impl<'id> World<'id> {
     fn beacons(&mut self) {
         if let Bss::On(on) = self.bss {
             // The channel is the arbiter's to say: a BSS that runs is where the port stands.
-            assert_eq!(self.arbiter.channel(), Some(channel(on)));
+            let stands = self.arbiter.channel().map(|on| on.channel().number());
+            assert_eq!(stands, Some(on));
             self.arbiter.access_point(AccessPointFact::Running {
                 next_tbtt: Instant::from_micros((self.now / 102_400 + 1) * 102_400),
             });
@@ -365,7 +381,7 @@ impl<'id> World<'id> {
 
     fn act(&mut self, numbers: &mut Numbers) {
         let other = [1, 6, 11][numbers.below(3) as usize];
-        let act = numbers.below(22);
+        let act = numbers.below(23);
         self.path
             .push(format!("{act} on {other} at {}, {:?}", self.now, self.bss));
         let now = self.now();
@@ -446,8 +462,8 @@ impl<'id> World<'id> {
                 );
                 if there && self.order.is_none() {
                     self.link = Link::Up;
-                    self.arbiter
-                        .upstream(now, UpstreamFact::Connected(channel(self.home)));
+                    let on = self.arbiter.channel().expect("it runs");
+                    self.arbiter.upstream(now, UpstreamFact::Connected(on));
                 }
             }
             16 if self.link == Link::Up => self.arbiter.upstream(
@@ -458,6 +474,20 @@ impl<'id> World<'id> {
                     at: now.saturating_add(ms(numbers.below(400) as u32)),
                 },
             ),
+            22 if self.link == Link::Up => {
+                let side = match numbers.below(2) {
+                    0 => ChannelWidth::Mhz40Above,
+                    _ => ChannelWidth::Mhz40Below,
+                };
+                // Channel 1 has none below, and 11 none above.
+                let side = match self.home {
+                    1 => ChannelWidth::Mhz40Above,
+                    11 => ChannelWidth::Mhz40Below,
+                    _ => side,
+                };
+                self.arbiter
+                    .upstream(now, UpstreamFact::Widened(wide(self.home, side)));
+            }
             17 => {
                 let fact = match self.link {
                     Link::None => return,
@@ -550,6 +580,8 @@ fn what_the_arbiter_holds_in_every_order() {
     for must in [
         "home",
         "bss",
+        "wider",
+        "wider beside a BSS",
         "absence",
         "announced",
         "lease",
