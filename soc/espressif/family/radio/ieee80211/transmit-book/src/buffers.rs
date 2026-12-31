@@ -138,6 +138,13 @@ enum Buffer<Q, R, M, L, const N: usize> {
     Block,
 }
 
+impl<Q, R, M, L, const N: usize> Buffer<Q, R, M, L, N> {
+    /// Whether it is out for a queue's frame, the disowned among them.
+    const fn is_lent(&self) -> bool {
+        matches!(self, Self::Lent(_) | Self::Disowned)
+    }
+}
+
 /// Whom a buffer that is taken is for.
 #[derive(Clone, Copy)]
 pub(crate) enum Out<Q> {
@@ -202,6 +209,13 @@ pub(crate) struct Buffers<Q: TxQueue, R, M, L, const N: usize, const QUEUES: usi
     held: Q::Set,
     /// The buffers no queue holds.
     free: Free<N>,
+    /// How many are not out for the network ([`Self::rooms_out`]): the free, those with a frame and the blocks. None in
+    /// new ones, so that they are zeros.
+    ///
+    /// Each buffer says it of itself. It is kept because the engine asks it at each of its rounds while the network
+    /// waits for room, which beside a stream is all the while, and a walk over the buffers is long.
+    /// [`Self::becomes`] alone writes it, with the buffer.
+    home: Length<N>,
 }
 
 impl<Q: TxQueue, R, M, L, const N: usize, const QUEUES: usize> Buffers<Q, R, M, L, N, QUEUES> {
@@ -214,6 +228,7 @@ impl<Q: TxQueue, R, M, L, const N: usize, const QUEUES: usize> Buffers<Q, R, M, 
             first: Next::Nothing,
             count: Length::ZERO,
         },
+        home: Length::ZERO,
     };
 
     /// The memory of the buffer at `at`, to be read as it lies; `None` while it is
@@ -227,9 +242,7 @@ impl<Q: TxQueue, R, M, L, const N: usize, const QUEUES: usize> Buffers<Q, R, M, 
 
     /// The buffers lent for a queue's frames and not come back, the disowned among them.
     pub(crate) fn rooms_out(&self) -> Length<N> {
-        let out =
-            |buffer: &&Buffer<Q, R, M, L, N>| matches!(buffer, Buffer::Lent(_) | Buffer::Disowned);
-        Length::clamped(self.buffers.iter().filter(out).count())
+        Length::clamped(N.saturating_sub(self.home.get()))
     }
 
     pub(crate) const fn free(&self) -> Length<N> {
@@ -385,7 +398,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
 
     /// The buffer at `at` goes off the list that it leaves `from`, is written by `write`, and is on the one that it goes `to`.
     /// `write` is given the buffer, what lies behind it there, and the memory that lay in it. Nothing else puts a
-    /// buffer on a list or takes one off.
+    /// buffer on a list or takes one off, or says how many are out.
     ///
     /// Each of its callers names both, and has the rest of it left out.
     #[inline(always)]
@@ -410,6 +423,8 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
             }
         };
         match from {
+            // A block is out for somebody who encodes, and was counted as it went.
+            From::Out if at.entry(&self.buffers).is_lent() => self.home = self.home.increment(),
             From::Out => {}
             From::Free => {
                 self.free = Free {
@@ -431,6 +446,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
             To::Out(Out::Encoded) => Next::Nothing,
             To::Out(Out::For(queue)) => {
                 self.line(queue, |line| line.lent = line.lent().increment().to_u8());
+                self.home = self.home.decrement();
                 Next::Nothing
             }
             To::Free => {
@@ -536,6 +552,8 @@ where
             }
         }
         assert_eq!(self.queues.map(|line| line.lent), out, "each queue's lent");
+        let lent = self.buffers.iter().filter(|buffer| buffer.is_lent());
+        assert_eq!(self.rooms_out().get(), lent.count(), "how many are out");
         let holds = queues.fold(Q::Set::EMPTY, |mut holds, queue| {
             let place = queue.place();
             if place.read(&lengths) != 0 || place.read(&out) != 0 {

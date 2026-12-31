@@ -1378,7 +1378,7 @@ impl<P: Placement> Mac<P> {
                 pe_disambiguity: ZERO,
                 reserved_one: ONE,
                 doppler: ZERO,
-                descriptor_class_match: ZERO,
+                extended_range: ZERO,
                 apep_length: parameters.apep_length.field(),
                 ampdu_length_valid: match parameters.format {
                     MacHeTxFormat::Smpdu => ZERO,

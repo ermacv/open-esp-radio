@@ -452,3 +452,49 @@ fn a_word_behind_a_pointer_is_awaited() {
     let pointed = [load(A2, 0, A1), load(A0, 0, A2), branch(EQUAL, A0, 0, 2, 0)];
     assert_eq!(polls_of(&pointed), [(0, LoadAddress::Unread, Turns::Wait)]);
 }
+
+/// A state machine whose state is a constant in a register, as the compiler lays `serve` of
+/// `protocols/ieee80211/runtime`: the state 2 reads a word and goes to 1, which reads another and has `then` behind
+/// it, and 0 stores and goes to 2. No one constant turns the branches out of the loop, since each state has its own.
+fn by_a_state(then: u32) -> [u32; 12] {
+    [
+        add(A3, 0, 1),
+        // The turn: which state.
+        branch(EQUAL, A2, 0, 1, 9),
+        branch(EQUAL, A2, A3, 2, 6),
+        load(A0, 0, A1),
+        add(A2, 0, 1),
+        branch(EQUAL, 0, 0, 5, 1),
+        load(A4, 4, A1),
+        then,
+        branch(EQUAL, 0, 0, 8, 1),
+        STORE,
+        add(A2, 0, 2),
+        branch(EQUAL, 0, 0, 11, 1),
+    ]
+}
+
+#[test]
+fn a_state_that_leads_out_ends_the_way_round() {
+    assert_eq!(polls_of(&by_a_state(add(A2, 0, 0))), []);
+}
+
+#[test]
+fn states_that_lead_back_wait() {
+    let waits = |site| (site, LoadAddress::Unread, Turns::Wait);
+    // The state 1 stays, and nothing comes back to 2.
+    assert_eq!(polls_of(&by_a_state(add(A2, 0, 1))), [waits(6)]);
+    // The two take turns.
+    assert_eq!(polls_of(&by_a_state(add(A2, 0, 2))), [waits(3), waits(6)]);
+    // The state is what was read: it may be any.
+    assert_eq!(polls_of(&by_a_state(copy(A2, A4))), [waits(3), waits(6)]);
+}
+
+/// What stood before the loop is known where it is one constant: here the number of the state 1 is 1 or 2, and as
+/// 2 that state reads the first word again.
+#[test]
+fn a_state_whose_number_is_one_of_two_waits() {
+    let mut words = vec![add(A3, 0, 1), branch(EQUAL, A0, 0, 1, 3), add(A3, 0, 2)];
+    words.extend(by_a_state(add(A2, 0, 0)).into_iter().skip(1));
+    assert_eq!(polls_of(&words), [(5, LoadAddress::Unread, Turns::Wait)]);
+}

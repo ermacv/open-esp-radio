@@ -7,10 +7,11 @@ use oer_lab_capture::{
     monitor::{self, Kept},
 };
 use oer_lab_fixture::linux_net::state_dir;
-use oer_lab_laptop::{radio::Radio, serve::Served, shell::Shell};
+use oer_lab_laptop::{radio::Radio, shell::Shell};
 use oer_lab_model::Stand;
 use oer_lab_records::{laptop::LaptopOperation, router::CAPTURE_OCTETS, station::StationJoined};
 use oer_lab_station::client::Client;
+use oer_lab_station::serve::Served;
 use oer_os_process::Parent;
 
 use crate::router::{Capture, Membership, beside_a_run};
@@ -27,6 +28,18 @@ fn radio(parent: Parent, stand: &Stand) -> Result<Radio<Shell>> {
         .ok_or("the stand file's [local_station] names no interface")?;
     let state = state_dir().map_err(|error| error.to_string())?;
     Radio::new(Shell::new(parent)?, interface.expose(), &state)
+}
+
+/// Whose rules a network of ours goes by.
+pub(crate) fn country(stand: &Stand) -> Result<&str> {
+    stand
+        .local_station
+        .as_ref()
+        .and_then(|station| station.country.as_deref())
+        .or_else(|| stand.legacy_bss.as_ref().map(|bss| bss.country.as_str()))
+        .ok_or_else(|| {
+            "the stand file names no country for a network of ours: [legacy_bss].country".to_owned()
+        })
 }
 
 /// Run `operation` until its client stops it.
@@ -65,14 +78,9 @@ pub(crate) fn run(
             channel,
             network,
         } => {
-            let country = stand
-                .local_station
-                .as_ref()
-                .and_then(|station| station.country.as_deref())
-                .or_else(|| stand.legacy_bss.as_ref().map(|bss| bss.country.as_str()))
-                .ok_or("the stand file names no country for the laptop's network: [legacy_bss].country")?;
-            let served = Served::new(ssid, passphrase, *channel, *network, country)?;
-            let hostapd = oer_lab_fixture::hostapd::installed().map_err(|error| error.to_string())?;
+            let served = Served::new(ssid, passphrase, *channel, *network, country(stand)?)?;
+            let hostapd =
+                oer_lab_fixture::hostapd::installed().map_err(|error| error.to_string())?;
             serde_json::to_value(radio(parent, stand)?.serve(
                 &served,
                 &hostapd,

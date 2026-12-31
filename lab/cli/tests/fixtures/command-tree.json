@@ -264,7 +264,8 @@
       "observer"
     ],
     "subcommands": [
-      "listen"
+      "listen",
+      "serve"
     ],
     "flags": [],
     "forwards": false
@@ -281,6 +282,22 @@
       "--width",
       "--seconds",
       "--output"
+    ],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "observer",
+      "serve"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--channel",
+      "--width",
+      "--coexist",
+      "--delay",
+      "--seconds"
     ],
     "forwards": false
   },

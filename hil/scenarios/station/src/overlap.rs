@@ -1,13 +1,15 @@
 //! What a link of 40 MHz does for a network without HT that overlaps it (IEEE Std 802.11-2024, 11.15.5 and 11.15.12), as
 //! the observer hears it: the laptop serves the link's network, and the router is the neighbour.
 
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use oer_hil_host_air::{Overlap, Wide};
+use oer_hil_host_air::{Overlap, Wide, Widening};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
-use oer_hil_services_station::{LinkStands, Security};
+use oer_hil_services_station::{LinkStands, Linked, Security, Stands};
 use oer_lab_records::laptop::{LaptopCoexistence, LaptopServed, SERVED_ADDRESS};
 use oer_lab_records::router::{CaptureWidth, RouterChannelWidth};
+use oer_lab_records::second_router::SECOND_ADDRESS;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
@@ -15,7 +17,7 @@ use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
-pub const CASES: [Case; 3] = [
+pub const CASES: [Case; 4] = [
     Case {
         name: "overlap-search",
         within: Duration::from_secs(480),
@@ -30,6 +32,11 @@ pub const CASES: [Case; 3] = [
         name: "width-follows",
         within: Duration::from_secs(720),
         run: width_follows,
+    },
+    Case {
+        name: "foreign-width-follows",
+        within: Duration::from_secs(720),
+        run: foreign_width_follows,
     },
 ];
 
@@ -213,48 +220,99 @@ fn width_follows(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ended?;
 
     let ear = Listens::whole_by_the_observer(cx, "air.pcap", CaptureWidth::Ht40Below)?;
-    let linked = joins(cx, LINK)?;
-    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
-    let before = stands(cx)?;
-    let lost = traffic::each(address, ECHOES, EACH)?.len();
-    let heard = ear.ends_with_widening(Eui48::new(before.own))?;
-    let now = stands(cx)?;
-    leaves(cx)?;
+    let watched = Watched::of(cx, ear, SERVED_ADDRESS)?;
     let served = serves.end(ENDS)?;
-    let ms = |at: &Duration| at.as_millis();
-    let says = heard.says.iter();
-    cx.measure(
-        "heard",
-        json!({
-            "linked": format!("{linked:?}"),
-            "served": served.result,
-            "says": says.map(|(at, wide)| (ms(at), format!("{wide:?}"))).collect::<Vec<_>>(),
-            "sent_at_40": heard.to_station,
-            "unheard_at_40": heard.unheard,
-            "first_heard_ms": heard.heard.as_ref().map(ms),
-            "first_of_ours_ms": heard.from_station.as_ref().map(ms),
-            "echoes": ECHOES,
-            "echoes_lost": lost,
-        }),
-    );
-    check(
-        now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
-        format!("the link fell: {now:?}"),
-    )?;
-    let [(_, Wide::No), .., (widened, Wide::Yes)] = &heard.says[..] else {
-        return Err(Failure::NotJudged(
-            Cause::Evidence,
-            format!("the network's width, by its beacons: {:?}", heard.says),
-        ));
-    };
-    let Some(followed) = heard.from_station else {
-        return Err(Failure::Fail(format!(
-            "no frame of the station went at 40 MHz behind {widened:?}"
-        )));
-    };
-    let took = followed.saturating_sub(*widened);
-    check(
-        took <= FOLLOWED,
-        format!("the link followed {took:?} behind the word"),
-    )
+    watched.followed(cx, &served.result)
+}
+
+/// The same in a network of the second router's, whose radio and its firmware are others: how soon it sends at 40 MHz is its
+/// own. It looks for others itself, so it comes up at 20 MHz beside the neighbour, and the station reports that one.
+fn foreign_width_follows(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let neighbour = Network::neighbour_by_the_laptop(cx)?;
+    let (network, serves) = Network::of_the_second_router_among_others(cx, "network", INTERVAL)?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
+    joins(cx, LINK)?;
+    std::thread::sleep(NARROWS);
+    leaves(cx)?;
+    neighbour.end(ENDS)?;
+    let ear = Listens::whole_by_the_laptop(cx, "air.pcap")?;
+    let watched = Watched::of(cx, ear, SECOND_ADDRESS)?;
+    let served = serves.end(ENDS)?;
+    watched.followed(cx, &served.result)
+}
+
+/// A link that was watched from its joining on, while a frame went each [`EACH`].
+struct Watched {
+    linked: Linked,
+    before: Stands,
+    now: Stands,
+    heard: Widening,
+    lost: usize,
+}
+
+impl Watched {
+    /// The station joins the network that it was named, and leaves it; its address comes from `server`.
+    fn of(cx: &mut Cx<'_>, ear: Listens, server: Ipv4Addr) -> Result<Self, Failure> {
+        let linked = joins(cx, LINK)?;
+        let address = leases_in(cx, LINK, server)?;
+        let before = stands(cx)?;
+        let lost = traffic::each(address, ECHOES, EACH)?.len();
+        let heard = ear.ends_with_widening(Eui48::new(before.own))?;
+        let now = stands(cx)?;
+        leaves(cx)?;
+        Ok(Self {
+            linked,
+            before,
+            now,
+            heard,
+            lost,
+        })
+    }
+
+    /// Tell what it was, and judge whether the link went to 40 MHz with its network.
+    fn followed(self, cx: &mut Cx<'_>, served: &serde_json::Value) -> Result<(), Failure> {
+        let Self {
+            linked,
+            before,
+            now,
+            heard,
+            lost,
+        } = self;
+        let ms = |at: &Duration| at.as_millis();
+        let says = heard.says.iter();
+        cx.measure(
+            "heard",
+            json!({
+                "linked": format!("{linked:?}"),
+                "served": served,
+                "says": says.map(|(at, wide)| (ms(at), format!("{wide:?}"))).collect::<Vec<_>>(),
+                "sent_at_40": heard.to_station,
+                "unheard_at_40": heard.unheard,
+                "first_heard_ms": heard.heard.as_ref().map(ms),
+                "first_of_ours_ms": heard.from_station.as_ref().map(ms),
+                "echoes": ECHOES,
+                "echoes_lost": lost,
+            }),
+        );
+        check(
+            now.interrupted == before.interrupted && matches!(now.link, LinkStands::Linked(_)),
+            format!("the link fell: {now:?}"),
+        )?;
+        let [(_, Wide::No), .., (widened, Wide::Yes)] = &heard.says[..] else {
+            return Err(Failure::NotJudged(
+                Cause::Evidence,
+                format!("the network's width, by its beacons: {:?}", heard.says),
+            ));
+        };
+        let Some(followed) = heard.from_station else {
+            return Err(Failure::Fail(format!(
+                "no frame of the station went at 40 MHz behind {widened:?}"
+            )));
+        };
+        let took = followed.saturating_sub(*widened);
+        check(
+            took <= FOLLOWED,
+            format!("the link followed {took:?} behind the word"),
+        )
+    }
 }

@@ -6366,6 +6366,12 @@ code = "08d47c62c4fec35258b573c6cf5c4cd3c8825c68b4b53af5fcc8f52666fc5774"
 [[function]]
 artifact = "libpp"
 member = "pp_he.o"
+symbol = "ppCertSetRate"
+code = "1f27e1faa5e7fb2a6efd984e8fc6a5f3e965ce6b28d98bada5598e3805a36b45"
+
+[[function]]
+artifact = "libpp"
+member = "pp_he.o"
 symbol = "ppCheckTxHEAMPDUlength"
 code = "1bd1a95b107e14d7d4dc38300126e395577cf23b788727dbf719b8df39931b70"
 
