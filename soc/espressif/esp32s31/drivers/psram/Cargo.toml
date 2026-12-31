@@ -22,6 +22,7 @@ oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-ms
 oer-ip-espressif-spi-mem-s-block = { path = "../../../../../ip/espressif/spi-mem-s/block" }
 oer-ip-espressif-spi1-mem-s-block = { path = "../../../../../ip/espressif/spi1-mem-s/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
+oer-soc-espressif-esp32s31-drivers-cache = { path = "../cache" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../../portable/values/bounded" }

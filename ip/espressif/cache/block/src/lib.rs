@@ -803,6 +803,11 @@ pub struct Ready<'a, W: Work, P: Placement> {
 }
 
 impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
+    /// The work, given back: no command was started, so the engine has none of its lines.
+    pub fn into_work(self) -> W {
+        self.work
+    }
+
     /// Start the work's command alone, after every store before this call:
     /// what a write-back writes is what its caller stored.
     ///
@@ -838,9 +843,9 @@ impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
     }
 }
 
-/// The engine while its command runs. It keeps the work: one that is let go
-/// before its end, by a wait that ran out, keeps its memory for good, since
-/// the engine may still drop lines of it.
+/// The engine while its command runs. It has the work until [`Running::ended`] gives it back, since
+/// the engine may still drop lines of its memory: who lets this value go before that end has the
+/// memory no more.
 #[must_use = "a running command is awaited to its end"]
 pub struct Running<'a, W: Work, P: Placement> {
     engine: SyncEngine<'a, P>,

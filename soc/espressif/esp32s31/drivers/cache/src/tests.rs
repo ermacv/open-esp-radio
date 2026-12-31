@@ -3,7 +3,8 @@ use std::{
     vec::Vec,
 };
 
-use oer_ip_espressif_cache_block::{LINE_BYTES, registers::Control};
+use bytemuck::Zeroable as _;
+use oer_ip_espressif_cache_block::{Discarded, LINE_BYTES, Line, registers::Control};
 use oer_ip_espressif_cache_model::{self as model, Caches as Model, Core, Fetch, Flag};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
@@ -284,6 +285,67 @@ fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
         );
         assert_eq!(log.answers().started.borrow().len(), endless);
     }
+}
+
+/// Memory for a work to give up, and where it lies.
+fn memory() -> (&'static mut [Line], *const Line) {
+    let memory = std::vec![Line::zeroed(); 4].leak();
+    let start = memory.as_ptr();
+    (memory, start)
+}
+
+/// The engine has the memory when the wait runs out: it comes back once the command has ended,
+/// by the engine that was given back, however many waits ran out before.
+#[test]
+fn a_memory_comes_back_from_an_engine_that_ends_behind_its_wait() {
+    let log = journal(HostIdle::AtFirstRead);
+    log.answers().endless.set(1);
+    let mut cache = L1Cache::new(part(&log));
+    let clock = log.read_time();
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
+    let (memory, start) = memory();
+    let given = Discarded::new(memory).ok().expect("whole lines");
+    let mut left = sync(cache.sync_engine(), given, SYNC, &deadline);
+    for _ in 0..2 {
+        let not_done = left.err().expect("the command does not end");
+        assert_eq!(not_done.failure, WaitFailure::TimedOut("cache-sync"));
+        let Left::Running(running) = not_done.work else {
+            panic!("the engine took the work");
+        };
+        left = finish(running, SYNC, &deadline);
+    }
+    let not_done = left.err().expect("the command does not end");
+    let Left::Running(running) = not_done.work else {
+        panic!("the engine has the work still");
+    };
+    log.answers().caches.answer_all();
+    let back = finish(running, SYNC, &deadline).expect("it ended");
+    assert_eq!(back.into_memory().as_ptr(), start);
+    assert_eq!(log.answers().started.borrow().len(), 1);
+}
+
+/// An engine at work for another takes nothing: the memory is its asker's again at once.
+#[test]
+fn a_busy_engine_gives_the_memory_back_unstarted() {
+    let log = journal(HostIdle::NeverAfterCommand);
+    let mut cache = L1Cache::new(part(&log));
+    let clock = log.read_time();
+    let deadline =
+        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
+    let lines = Lines::cover(Address::new(0x4000_0000), Offset::new(LINE_BYTES)).expect("one line");
+    drop(sync(cache.sync_engine(), WriteBack(lines), SYNC, &deadline));
+    let (memory, start) = memory();
+    let given = Discarded::new(memory).ok().expect("whole lines");
+    let not_done = sync(cache.sync_engine(), given, SYNC, &deadline)
+        .err()
+        .expect("the engine is busy");
+    assert_eq!(not_done.failure, WaitFailure::TimedOut("cache-sync"));
+    let Left::NotStarted(given) = not_done.work else {
+        panic!("the engine is at another work");
+    };
+    assert_eq!(given.into_memory().as_ptr(), start);
+    assert_eq!(log.answers().started.borrow().len(), 1);
 }
 
 #[test]

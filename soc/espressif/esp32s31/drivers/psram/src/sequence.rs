@@ -22,6 +22,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
+use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Divider, ReferenceDividers, Reset};
 use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
 use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
@@ -318,13 +319,13 @@ where
 /// The end of step 7: the lines of `memory` dropped from the data cache, which
 /// served the window before the mapping.
 ///
-/// A wait that runs out keeps the memory: it ends with the engine's state,
-/// since the engine may still drop its lines, and the boot fails.
+/// A wait that runs out ends the start: what is left of the work, the memory with it, is let go,
+/// and the reset gives the memory to the next start.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (the
 /// mapping after the density, then the cache's invalidation).
 fn drop_lines<S, K>(
-    cache: SyncEngine<'_, S>,
+    engine: SyncEngine<'_, S>,
     memory: &'static mut [Line],
     wait: BootWait,
     deadline: &BootDeadline<'_, K>,
@@ -335,10 +336,9 @@ where
 {
     let memory = Discarded::new(memory)
         .map_err(|not_discarded| PsramStartFailure::NotDropped(not_discarded.refused))?;
-    let idle = deadline.carry(wait, cache, |engine| engine.idle())?;
-    let running = deadline.carry(wait, idle.over(memory), |ready| ready.start())?;
-    let memory = deadline.carry(wait, running, |running| running.ended())?;
-    Ok(memory.into_memory())
+    cache::sync(engine, memory, wait, deadline)
+        .map(Discarded::into_memory)
+        .map_err(|not_done| not_done.failure.into())
 }
 
 /// The size of a die of `density`: every density the model names fits the window.

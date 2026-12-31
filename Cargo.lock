@@ -4349,6 +4349,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-cache"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-cache-model",
  "oer-portable-machine-mmio",
@@ -4447,6 +4448,7 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
