@@ -56,9 +56,12 @@
 //!   left of it is refused ([`RxRefusal::NoPlaceToWait`], and [`UnitsInParts::gave_way`] beside it); and
 //!   behind a hole of its agreement the
 //!   window waits no more and begins at it (`FlowingData::windows_moved`);
-//! - a newcomer the reorder retains in the last place makes the agreement
-//!   whose hole is the oldest, of all peers' of every interface, stop waiting: what it retained
-//!   behind the hole goes, and its first unit is the one in the last place;
+//! - the windows of all agreements together retain no more than one window's units
+//!   ([`Parts::MOST_RETAINED`]): a newcomer past that makes the agreement whose hole is the oldest, of all
+//!   peers' of every interface, stop waiting:
+//!   what it retained behind the hole goes;
+//! - so does one that the reorder retains in the last place, for a port of so few places that what is lent beside
+//!   a window takes them all;
 //! - a unit that waited `late` (the composition's policy value) from its
 //!   own moment is refused at the head ([`RxRefusal::Late`]), every late
 //!   head in one round;
@@ -701,6 +704,11 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             // What the unit released, itself among them: a round leaves
             // nothing that was released to the next.
             parts.ready(self, &mut section);
+            // One past what all windows may retain: the oldest hole waits no more, and at least one unit goes.
+            if parts.retained().get() > S::MOST_RETAINED {
+                parts.hole_gives_way(now);
+                parts.ready(self, &mut section);
+            }
         }
         // Behind what this round was given: a hole whose time is over is filled by the frame that
         // just landed, and an agreement that was idle too long by the one that shows it is not.

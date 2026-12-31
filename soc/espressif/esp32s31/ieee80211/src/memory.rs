@@ -114,7 +114,8 @@ pub(crate) const GROUPS: usize = 2;
 /// TID 0 had asked first. It asked for TID 7 first in five of six associations behind a reset of the board. The vendor's
 /// driver gives a station four, of the hardware's eight (`ampdu_alloc_rx_ba_index`, entries 0 to 3).
 ///
-/// Their windows together ask for more places than there are ([`STAGING`]): the oldest hole gives way then.
+/// Their windows together retain no more than one of them: past that the oldest hole gives way, so what the network and
+/// the controller are lent has its places ([`STAGING`]).
 /// Where each frame comes alone every request is declined.
 ///
 /// SOURCE(esp32s31): `HW_S31_ONE_RECEIVE_AGREEMENT_FOR_ALL_TIDS_20261231`.
