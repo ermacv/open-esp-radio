@@ -612,6 +612,19 @@ impl MacHeTxFormat {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeControl(pub u32);
 
+/// Which way an HE PPDU of `interface` goes: a station's to its access point, and any other's from one
+/// (IEEE Std 802.11-2024, 26.11.2).
+///
+/// SOURCE(esp32s31): the vendor's bit is set for interface zero alone, the pair `mac-tx-program`.
+const fn direction(interface: Interface) -> he_su_signal_a1::Uplink {
+    match interface {
+        Interface::Station => he_su_signal_a1::Uplink::Uplink,
+        Interface::AccessPoint | Interface::Context2 | Interface::Context3 => {
+            he_su_signal_a1::Uplink::Downlink
+        }
+    }
+}
+
 /// Semantic inputs for one bounded HE SU queue publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxParameters {
@@ -1350,7 +1363,7 @@ impl<P: Placement> Mac<P> {
             he_su_signal_a1::Whole {
                 format: he_su_signal_a1::Format::HeSu,
                 beam_change: ONE,
-                uplink: he_su_signal_a1::Uplink::Uplink,
+                uplink: direction(parameters.queue.interface),
                 mcs: parameters.rate.mcs.signal_mcs().into(),
                 dcm: parameters.rate.dcm.field(),
                 bss_color: parameters.bss_color.field(),

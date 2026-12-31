@@ -151,11 +151,8 @@ fn given(case: Case) -> Vec<Segment> {
 }
 
 fn flags(segment: &Segment, case: Case) -> Segment {
-    let interface = match case {
-        Case::Ht => 1 << 2,
-        _ => 0,
-    };
-    let lane = case.frame().ends << 4;
+    let frame = case.frame();
+    let (interface, lane) = (frame.interface(), frame.ends << 4);
     let born = program::FILL.wrapping_sub(1024).to_le_bytes();
     super::restated(
         segment,

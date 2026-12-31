@@ -352,8 +352,8 @@ pub struct BssData<K> {
     /// How wide its PPDUs may be: as the channel is while the BSS operates so, else 20 MHz
     /// (IEEE Std 802.11-2024, 11.15.4.2).
     pub widest: Widest,
-    /// The color its HE PPDUs carry: the BSS's while it uses one, else
-    /// [`BssColor::ZERO`].
+    /// The color its HE PPDUs carry: the one that the BSS names, its use disabled or not, and
+    /// [`BssColor::ZERO`] of a BSS without HE.
     pub color: BssColor,
     /// How what the engine writes itself goes: at a rate that every station of the BSS receives
     /// ([`management_rate`](oer_protocols_ieee80211_core_upper_mac::management::management_rate)),

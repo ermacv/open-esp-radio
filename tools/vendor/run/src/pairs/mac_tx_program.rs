@@ -27,8 +27,8 @@
 
 use core::num::NonZeroU16;
 use oer_ip_espressif_wifi_mac_block::registers::{
-    he_buffer_status_control, he_mpdu_length_tail, he_scratch, multi_bssid_control, protection,
-    queue_control, software_bsr, timer,
+    he_buffer_status_control, he_mpdu_length_tail, he_scratch, multi_bssid_control,
+    multi_bssid_control_interface_1, protection, queue_control, software_bsr, timer,
 };
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -96,6 +96,8 @@ pub enum Case {
     He { unwritten: u8 },
     /// An HE SU PPDU of one MPDU, else as [`Self::He`].
     HeAlone,
+    /// The same of an access point's interface.
+    HeOfAnAccessPoint,
     /// The same without software's HE Control, of a traffic identifier. The vendor
     /// arms the queue for a Trigger where the identifier is among those of its
     /// limit, which is three here: 0, 5 and 7.
@@ -104,7 +106,7 @@ pub enum Case {
 
 /// The pair's cases: HE's twice, so that the same steps show that nothing uses
 /// the unwritten octets.
-pub(super) const CASES: [Case; 11] = [
+pub(super) const CASES: [Case; 12] = [
     Case::NonHt(Answer::Ack),
     Case::NonHt(Answer::None),
     Case::NonHt(Answer::BlockAck),
@@ -114,6 +116,7 @@ pub(super) const CASES: [Case; 11] = [
     Case::He { unwritten: 0 },
     Case::He { unwritten: 0xff },
     Case::HeAlone,
+    Case::HeOfAnAccessPoint,
     Case::HeWithoutControl { tid: 1 },
     Case::HeWithoutControl { tid: 0 },
 ];
@@ -167,7 +170,9 @@ pub(super) fn unwritten(case: Case) -> Unwritten {
             Unwritten::Refused
         }
         Case::He { unwritten } => Unwritten::Holds(unwritten),
-        Case::HeAlone | Case::HeWithoutControl { .. } => Unwritten::Holds(0),
+        Case::HeAlone | Case::HeOfAnAccessPoint | Case::HeWithoutControl { .. } => {
+            Unwritten::Holds(0)
+        }
     }
 }
 
@@ -295,6 +300,13 @@ pub(super) struct Frame {
     octets: u32,
 }
 
+impl Frame {
+    /// The interface of the key's octet, in the octet at +18 of the flags: bits 19:18 of the word at +16.
+    pub(super) const fn interface(&self) -> u8 {
+        self.key >> 6 << 2
+    }
+}
+
 impl Case {
     /// The queue that the vendor gives the frame. A beacon has the TID 7, whose queue is voice's.
     ///
@@ -386,6 +398,10 @@ impl Case {
                 ..HE_ALONE
             },
             Self::HeAlone => HE_ALONE,
+            Self::HeOfAnAccessPoint => Frame {
+                key: 0x51,
+                ..HE_ALONE
+            },
             Self::HeWithoutControl { tid } => Frame {
                 tid,
                 he: flag::COLOR | flag::DCM,
@@ -414,7 +430,7 @@ const HE_CONTROL: u32 = 0x1234_5678;
 ///   the PPDU's length at +20 and +22, its MSDU's octets at +34, its marks at +36,
 ///   the count at +38, the peer at +44, the next frame at +48, none, the flags at
 ///   +52;
-/// - the flags': [`Frame`]'s, no cipher, interface or lane behind the key at +16, the identifier at +4, the packet's priority at +32 and its count at +34,
+/// - the flags': [`Frame`]'s, no cipher or lane behind the key at +16, the identifier at +4, the packet's priority at +32 and its count at +34,
 ///   HE's least length at +40, the counts at +42 and +46, HE Control at +60;
 /// - the peer's: HT's least length at +130;
 /// - the first TXOP's: two counts of an end of frame at +64 and +65, the length
@@ -466,7 +482,8 @@ pub(super) fn given_with(case: Case, descriptor: Address<Space>) -> Vec<Segment>
                 (5, unused(3)),
                 (8, &frame.width.to_le_bytes()),
                 (12, &[frame.rate]),
-                (16, &[frame.key, 0, 0, 0]),
+                // The interface in bits 19:18 too, by which HE's direction and color go.
+                (16, &[frame.key, 0, frame.interface(), 0]),
                 (32, &[6]),
                 (34, &PRIORITY_COUNT.to_le_bytes()),
                 (40, &HE_LEAST.to_le_bytes()),
@@ -617,7 +634,10 @@ pub(super) fn program_within(case: Case, timeout: U16<11>) -> Result<Program, St
                 queue: queue(Interface::Station)?,
             }))
         }
-        Case::He { .. } | Case::HeAlone | Case::HeWithoutControl { .. } => {
+        Case::He { .. }
+        | Case::HeAlone
+        | Case::HeOfAnAccessPoint
+        | Case::HeWithoutControl { .. } => {
             let (data_power_primary, data_power_alternate) = code(HE_POWER);
             Program::He(MacHeTxProgram::new(MacHeTxParameters {
                 control,
@@ -641,7 +661,10 @@ pub(super) fn program_within(case: Case, timeout: U16<11>) -> Result<Program, St
                 data_power_primary,
                 data_power_alternate,
                 minimum_mpdu_length: least(HE_LEAST)?,
-                queue: queue(Interface::Station)?,
+                queue: queue(match case {
+                    Case::HeOfAnAccessPoint => Interface::AccessPoint,
+                    _ => Interface::Station,
+                })?,
             }))
         }
     })
@@ -669,6 +692,8 @@ fn run_ours<'c>(
 
 /// `MULTI_BSSID_CONTROL`, which holds the BSS color.
 const BSS_COLOR_WORD: Offset = offset!(multi_bssid_control::OFFSET);
+/// The same of interface one.
+const ACCESS_POINT_COLOR_WORD: Offset = offset!(multi_bssid_control_interface_1::OFFSET);
 /// Queue one's `PROTECTION`, and in it the RTS that software asks for.
 pub(super) const PROTECTION: Offset = offset!(protection::OFFSET + 6 * protection::STRIDE);
 pub(super) const SOFTWARE_RTS: u32 = protection::SOFTWARE_RTS_MASK;
@@ -680,6 +705,9 @@ pub(super) fn gone(case: Case) -> Vec<Gone> {
     match case {
         Case::NonHt(_) | Case::Beacon | Case::Ht | Case::HtAlone | Case::HtUnderRts => Vec::new(),
         Case::He { .. } | Case::HeAlone => vec![color; 2],
+        Case::HeOfAnAccessPoint => {
+            vec![Gone::Read((regions::wifi_mac::REGION, ACCESS_POINT_COLOR_WORD)); 2]
+        }
         Case::HeWithoutControl { tid } => {
             let mut gone = vec![color; 2];
             if LIMIT.contains(&tid) {

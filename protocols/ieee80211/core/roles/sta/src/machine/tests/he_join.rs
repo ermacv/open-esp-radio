@@ -898,10 +898,10 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
     });
 }
 
-/// The data plane's link names the color the Association Response enabled:
-/// its number, and none of a disabled one.
+/// The data plane's link names the color of the Association Response, disabled or not
+/// (IEEE Std 802.11-2024, 26.11.4).
 #[test]
-fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
+fn a_link_s_he_ppdus_take_the_response_s_color_disabled_or_not() {
     use oer_protocols_ieee80211_wire::he::BssColor;
     let link_color = |beacon, elements: &[&[u8]]| {
         installed(|mint| {
@@ -923,7 +923,7 @@ fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
     operation[6] = 0x80 | 5;
     assert_eq!(
         link_color(PhyFormat::He, &[&HE_CAPABILITY, &operation]),
-        BssColor::ZERO
+        BssColor::new(5).unwrap()
     );
 }
 

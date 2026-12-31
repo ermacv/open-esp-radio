@@ -397,10 +397,10 @@ impl<P: Placement> Mac<P> {
     /// condition is read and was not run: his function lies above the library that
     /// the comparison runs.
     ///
-    /// The HE RTS threshold is always disabled: the transmitter protects
-    /// every individually addressed HE PPDU while the access point
-    /// advertises a threshold, and the vendor's threshold table
-    /// (`ic_set_he_rts_threshold_bytes_tab`) is not ported.
+    /// The HE RTS threshold is always disabled: software reckons how long each
+    /// PPDU lasts, and asks for the RTS where the access point's threshold does.
+    /// The vendor's table of thresholds (`ic_set_he_rts_threshold_bytes_tab`)
+    /// is not ported.
     ///
     /// The first identifier of the broadcast units is the network's index in its set, zero outside one, as
     /// `ic_set_sta` passes the node's place in the set.
