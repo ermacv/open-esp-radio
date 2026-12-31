@@ -148,8 +148,3 @@ does not depend on missed beacons.
 radio and a clock may do in any order, and holds at each step that one move is out and that the radio can make it, that
 each place comes home once, that a stay that started may be left for an absence, also where the port went to another
 channel and back, that no deadline is over, and that whatever came the ends bring both places home.
-
-## Known defects
-
-- **No image orders its moves yet.** The controller that carries an order to the radio's lane and its end back is to
-  come; the station's tests run over this arbiter and a radio that they play.

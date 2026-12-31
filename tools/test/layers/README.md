@@ -164,7 +164,7 @@ that hold `unsafe`, and Miri), `sans_io`, `units`, `roles`, `edges`, `protocols`
 `test_support`, `hal`, `state`, `bans`, `lints` and `debts`. `tree` and `source` read the workspace
 for all of them. Any other rule with a reader of its own is a file of `tests/`.
 
-A row of a list of debt names the request that ends it (`758/17`: its task and its own name), or
+A row of a list of debt names the request that ends it (`764/4`: its task and its own name), or
 says behind `correct: ` why it stays (`the_rule_lists_name_their_removers`).
 
 ## Deviation lists

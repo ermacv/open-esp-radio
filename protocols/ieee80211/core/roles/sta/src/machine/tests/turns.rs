@@ -15,6 +15,14 @@ fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Ours> {
     }
 }
 
+/// The scan of a connected station.
+fn scan_of(connected: &mut Connected<Ours>) -> &mut Background<Ours> {
+    match &mut connected.background {
+        Absences::Of(background) => background,
+        Absences::None => panic!("a scan runs"),
+    }
+}
+
 /// The run ends, and of what the arbiter says the station hears that its lease is over alone.
 fn loses_its_lease(world: &mut World<'_>, now: Instant) {
     world.arbiter.ends(ArbiterEnd::PortFailed);
@@ -277,7 +285,8 @@ fn a_scan_ends_at_the_last_absence_that_it_may_lose() {
             while let Some(ArbiterAction::Station(notice)) = world.arbiter.poll_action(at(40)) {
                 world.input(at(40), StaInput::Arbiter(notice));
             }
-            assert_eq!(connected_of(&mut world).background.is_none(), ends);
+            let background = &connected_of(&mut world).background;
+            assert_eq!(matches!(background, Absences::None), ends);
         }
         world.run(at(40));
         let interrupted = Some(BackgroundScanEnd::CancelledAbsences);
@@ -306,10 +315,10 @@ fn a_background_step_waits_for_what_is_out() {
                 .unwrap();
             let connected = connected_of(&mut world);
             connected.transmission = Transmission::Busy;
-            connected.background.as_mut().unwrap().step = step;
+            scan_of(connected).step = step;
             assert!(poll!(world, at(41)).is_none(), "{step:?}");
             let connected = connected_of(&mut world);
-            assert_eq!(connected.background.as_ref().unwrap().step, step);
+            assert_eq!(scan_of(connected).step, step);
             connected.transmission = Transmission::Free;
             assert!(
                 matches!(poll!(world, at(41)), Some(StaAction::Command(_))),
@@ -342,21 +351,15 @@ fn a_background_step_waits_for_the_rule_before_its_own() {
                 .courier
                 .receive(epoch, rule, InterfaceProtection::Open);
             assert!(earlier.is_some());
-            connected_of(&mut world).background.as_mut().unwrap().step = step;
+            scan_of(connected_of(&mut world)).step = step;
             assert!(poll!(world, at(41)).is_none(), "{step:?}");
-            assert_eq!(
-                connected_of(&mut world).background.as_ref().unwrap().step,
-                step
-            );
+            assert_eq!(scan_of(connected_of(&mut world)).step, step);
             world.input(at(42), configured());
             assert!(matches!(
                 poll!(world, at(42)),
                 Some(StaAction::Command(StationCommand::Receive(..)))
             ));
-            assert_ne!(
-                connected_of(&mut world).background.as_ref().unwrap().step,
-                step
-            );
+            assert_ne!(scan_of(connected_of(&mut world)).step, step);
         });
     }
 }
@@ -375,9 +378,9 @@ fn a_tick_ends_no_dwell_before_its_time() {
                 world
                     .command(at(40), 3, StaCommand::BackgroundScan)
                     .unwrap();
-                connected_of(&mut world).background.as_mut().unwrap().step = step;
+                scan_of(connected_of(&mut world)).step = step;
                 world.input(at(now), StaInput::Tick);
-                let background = connected_of(&mut world).background.as_ref().unwrap();
+                let background = scan_of(connected_of(&mut world));
                 assert_eq!(background.step != step, over, "{now}");
             });
         }

@@ -17,7 +17,7 @@ use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::ManagementSubtype,
     management::MANAGEMENT_HEADER_LEN,
-    management_protection::SaQuery,
+    management_protection::{SaQuery, SaQueryTransaction},
 };
 
 use super::beacons::Beacons;
@@ -26,6 +26,29 @@ use super::{Management, StaDisconnectReason};
 /// The access point did not answer an SA Query.
 pub(super) struct SaQueryUnanswered;
 
+/// The station's own Request, while a procedure of it runs.
+#[derive(Clone, Copy)]
+enum Request {
+    /// It is to go, as a frame can: the procedure's present transaction.
+    Owed,
+    /// It went, and the next is not due.
+    Went,
+}
+
+/// The answer to the access point's Request. There is a place for one: a repeat of it asks for the same, and another
+/// that comes meanwhile waits for the peer's retry.
+enum Answer {
+    Nothing,
+    Owed(SaQueryTransaction),
+}
+
+/// The frames to the group.
+enum Group {
+    /// The access point gave no IGTK yet: none is believed.
+    Unverified,
+    Verified(BipReceiver<IgtkKeyId>),
+}
+
 /// Whether the station asks its access point about the association.
 enum Query {
     Idle,
@@ -33,9 +56,9 @@ enum Query {
     /// standard counts its time from its beginning, and leaves that to the station (IEEE Std
     /// 802.11-2024, 11.13).
     Asked([u8; 4]),
-    Running(RunningSaQuery),
+    Running(RunningSaQuery, Request),
     /// It runs, and the station is silent since then: its time stands still.
-    Rests(RunningSaQuery, Instant),
+    Rests(RunningSaQuery, Request, Instant),
 }
 
 /// All management events returned here were authenticated for this BSS.
@@ -49,21 +72,19 @@ pub(super) enum ManagementEvent {
 
 pub(super) struct ManagementProtection {
     // The IGTK becomes usable at the corresponding group-install terminal.
-    group: Option<BipReceiver<IgtkKeyId>>,
+    group: Group,
     pub(super) beacons: Beacons,
     query: Query,
-    request: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
-    response: Option<oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction>,
+    answer: Answer,
 }
 
 impl ManagementProtection {
     pub(super) const fn new() -> Self {
         Self {
-            group: None,
+            group: Group::Unverified,
             beacons: Beacons::Open,
             query: Query::Idle,
-            request: None,
-            response: None,
+            answer: Answer::Nothing,
         }
     }
 
@@ -71,8 +92,8 @@ impl ManagementProtection {
     /// which goes beside it.
     pub(super) fn install(&mut self, igtk: Option<&RsnIgtk>, bigtk: Option<&RsnBigtk>) {
         match (&mut self.group, igtk) {
-            (Some(group), Some(igtk)) => group.rekey(igtk),
-            (None, Some(igtk)) => self.group = Some(BipReceiver::new(igtk)),
+            (Group::Verified(group), Some(igtk)) => group.rekey(igtk),
+            (Group::Unverified, Some(igtk)) => self.group = Group::Verified(BipReceiver::new(igtk)),
             (_, None) => {}
         }
         if let Some(bigtk) = bigtk {
@@ -108,7 +129,10 @@ impl ManagementProtection {
             if header.control().protected() {
                 return None;
             }
-            self.group.as_mut()?.verify(engine, frame).ok()?;
+            let Group::Verified(keys) = &mut self.group else {
+                return None;
+            };
+            keys.verify(engine, frame).ok()?;
             frame
                 .get(MANAGEMENT_HEADER_LEN..frame.len().checked_sub(MANAGEMENT_MIC_ELEMENT_LEN)?)?
         } else {
@@ -159,27 +183,27 @@ impl ManagementProtection {
 
     /// The station is silent at `now`: a procedure that runs rests.
     pub(super) fn rests(&mut self, now: Instant) {
-        if let Query::Running(query) = self.query {
-            self.query = Query::Rests(query, now);
+        if let Query::Running(query, request) = self.query {
+            self.query = Query::Rests(query, request, now);
         }
     }
 
     /// The station is silent no more at `now`: the procedure goes on where it stood.
     pub(super) fn goes_on(&mut self, now: Instant) {
-        if let Query::Rests(query, since) = self.query {
-            self.query = Query::Running(query.delayed(now.saturating_duration_since(since)));
+        if let Query::Rests(query, request, since) = self.query {
+            let query = query.delayed(now.saturating_duration_since(since));
+            self.query = Query::Running(query, request);
         }
     }
 
     /// The frame that goes now, since one can: an answer to the access point before a Request of the
     /// station's, the first of which begins the procedure.
     pub(super) fn turn(&mut self, now: Instant, numbers: &SaQueryNumbers) -> Option<SaQuery> {
-        if self.response.is_none()
+        if let Answer::Nothing = self.answer
             && let Query::Asked(transaction) = self.query
         {
             let query = RunningSaQuery::begin(now, transaction, numbers);
-            self.request = Some(query.transaction());
-            self.query = Query::Running(query);
+            self.query = Query::Running(query, Request::Owed);
         }
         self.pending()
     }
@@ -188,17 +212,16 @@ impl ManagementProtection {
     pub(super) fn received_query(&mut self, query: SaQuery) -> SaQueryMatch {
         match query {
             SaQuery::Request { transaction } => {
-                // One response place is reserved. Retransmissions coalesce;
-                // additional received requests wait for the peer's retry.
-                self.response.get_or_insert(transaction);
+                if let Answer::Nothing = self.answer {
+                    self.answer = Answer::Owed(transaction);
+                }
                 SaQueryMatch::Another
             }
             SaQuery::Response { transaction } => {
-                if let Query::Running(query) | Query::Rests(query, _) = &self.query
+                if let Query::Running(query, _) | Query::Rests(query, ..) = &self.query
                     && query.matches(transaction) == SaQueryMatch::Answered
                 {
                     self.query = Query::Idle;
-                    self.request = None;
                     return SaQueryMatch::Answered;
                 }
                 SaQueryMatch::Another
@@ -216,11 +239,11 @@ impl ManagementProtection {
         now: Instant,
         numbers: &SaQueryNumbers,
     ) -> Result<(), SaQueryUnanswered> {
-        let Query::Running(query) = &mut self.query else {
+        let Query::Running(query, request) = &mut self.query else {
             return Ok(());
         };
         // A Request that did not go yet is the next one. The procedure's time runs all the same.
-        if self.request.is_some() {
+        if let Request::Owed = request {
             return if now >= query.timeout() {
                 Err(SaQueryUnanswered)
             } else {
@@ -229,36 +252,47 @@ impl ManagementProtection {
         }
         match query.step(now, numbers) {
             SaQueryStep::Wait => {}
-            SaQueryStep::Request(transaction) => self.request = Some(transaction),
+            // The procedure keeps its transaction, by which the Request is made.
+            SaQueryStep::Request(_) => *request = Request::Owed,
             SaQueryStep::Unanswered => return Err(SaQueryUnanswered),
         }
         Ok(())
     }
 
     fn pending(&self) -> Option<SaQuery> {
-        self.response
-            .map(|transaction| SaQuery::Response { transaction })
-            .or_else(|| {
-                self.request
-                    .map(|transaction| SaQuery::Request { transaction })
-            })
+        match (&self.answer, &self.query) {
+            (Answer::Owed(transaction), _) => Some(SaQuery::Response {
+                transaction: *transaction,
+            }),
+            (
+                Answer::Nothing,
+                Query::Running(query, Request::Owed) | Query::Rests(query, Request::Owed, _),
+            ) => Some(SaQuery::Request {
+                transaction: query.transaction(),
+            }),
+            (Answer::Nothing, _) => None,
+        }
     }
 
     pub(super) fn submitted(&mut self, query: SaQuery) {
         match query {
-            SaQuery::Request { .. } => self.request = None,
-            SaQuery::Response { .. } => self.response = None,
+            SaQuery::Request { .. } => {
+                if let Query::Running(_, request) | Query::Rests(_, request, _) = &mut self.query {
+                    *request = Request::Went;
+                }
+            }
+            SaQuery::Response { .. } => self.answer = Answer::Nothing,
         }
     }
 
     pub(super) fn deadline(&self, room: super::SendRoom) -> Option<Instant> {
-        let Query::Running(query) = &self.query else {
+        let Query::Running(query, request) = &self.query else {
             return None;
         };
         // A pending request waits for its frame's end. Its absolute timeout
         // still runs; an elapsed retry must not keep the service ready-spinning.
         Some(
-            if self.request.is_some() || room == super::SendRoom::Blocked {
+            if matches!(request, Request::Owed) || room == super::SendRoom::Blocked {
                 query.timeout()
             } else {
                 query.next_deadline()
