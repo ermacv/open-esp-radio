@@ -382,7 +382,12 @@ impl Raw {
             Self::CfEnd { .. } => (0, Goes::Alone, 0),
             Self::Air {
                 air, rest_millis, ..
-            } => (40, Goes::ByAir(air.word()), *rest_millis as u32 * 1_000),
+            } => (
+                // Of 1 538 octets with the FCS where it is to break.
+                if air.unread { 1_508 } else { 40 },
+                Goes::ByAir(air.word()),
+                *rest_millis as u32 * 1_000,
+            ),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
         }
     }
@@ -394,7 +399,8 @@ pub struct Air {
     pub color: u8,
     /// The field as it stands: 127 tells no duration; an even one is its half by 8 us, an odd one 512 us and its half by 128.
     pub txop: u8,
-    /// By LDPC, which our receiver does not open: what the frame says stays unread.
+    /// The frame comes broken behind its whole signal field, for the PPDU's length counts the padding that ends with it
+    /// (HW_WIFIMAC_S_MPDU_BY_ITS_PADDED_LENGTH_BREAKS_20261231): what the frame says stays unread.
     pub unread: bool,
     /// Whether HE_DEFAULT_CONTROL.HE_USE_SOFTWARE_TXOP is set first.
     pub software: bool,
@@ -405,7 +411,7 @@ impl Air {
     pub const fn word(self) -> u32 {
         self.txop as u32 & 0x7f
             | (self.color as u32 & 0x3f) << 8
-            | (self.unread as u32) << 14
+            | (self.unread as u32) << 17
             | (self.software as u32) << 16
             | 1 << 15
     }

@@ -1344,7 +1344,20 @@ where
                     color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
                     format: oer_ip_espressif_wifi_mac_block::MacHeTxFormat::Smpdu,
                     length: oer_ip_espressif_wifi_mac_block::MacHeApepLength::octets(
-                        core::num::NonZeroU16::MIN.saturating_add(u16::try_from(length.get()).unwrap_or(0).saturating_add(3)),
+                        core::num::NonZeroU16::MIN.saturating_add({
+                            // MEASURE: the padding counted, where the PPDU is to break.
+                            let octets = u16::try_from(length.get()).unwrap_or(0);
+                            let broken = oer_ip_espressif_wifi_mac_block::AIR
+                                .load(core::sync::atomic::Ordering::SeqCst)
+                                >> 17
+                                & 1
+                                == 1;
+                            if broken {
+                                octets.next_multiple_of(4).saturating_add(3)
+                            } else {
+                                octets.saturating_add(3)
+                            }
+                        }),
                     ),
                     minimum: oer_ip_espressif_wifi_mac_block::MacMinimumMpduLength::octets(U32::ZERO),
                 },
