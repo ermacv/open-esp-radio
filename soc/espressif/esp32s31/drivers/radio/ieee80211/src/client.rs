@@ -525,7 +525,8 @@ impl<M: MacPlaces, Q> RadioAccess<M, Open<M::WifiMac, Q>> {
         self.resume();
     }
 
-    /// The powers of the channel that the PHY was moved to, the MAC quiet. The vendor writes them
+    /// The powers of the channel, of a MAC that is quiet behind a move of the PHY, or that runs, as its network says of a
+    /// limit: the vendor writes them so too (complete `libnet80211[ieee80211_ioctl.o]::wifi_set_max_tpw`). Behind a move he writes them
     /// (`hal_init_tx_pwr`) behind its MAC's release, so between the two it may answer by the last
     /// channel's; ours goes before the release. The pair `move-powers` holds the difference.
     /// SOURCE: `BLOB_LIBPP_MAC_CHANNEL_SWITCH`; the owner's word, 2026-12-24.

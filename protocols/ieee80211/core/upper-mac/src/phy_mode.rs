@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_wire::ht::{
     HT_CAPABILITY_IE_LEN, HtLocalCapabilities, HtPeerCapabilities, ht_capability_element,
 };
 use oer_protocols_ieee80211_wire::station::{
-    AssociationCapabilities, AssociationPhyElements, HeUlMuPowerCapability, StaPowerCapability,
+    AssociationCapabilities, AssociationPhyElements, HeUlMuPowerCapability,
 };
 
 /// The PHY of one association: a format and a channel width it has.
@@ -142,11 +142,9 @@ pub enum NegotiatedPhy {
         width: Width,
         peer: HtPeerCapabilities,
     },
-    /// HE at 20 MHz, with the HE Power Capability and the HE UL-MU power
-    /// capability its request carries.
+    /// HE at 20 MHz, with the HE UL-MU power capability its request carries.
     He {
         peer: HtPeerCapabilities,
-        power_capability: StaPowerCapability,
         he_ul_mu_power: HeUlMuPowerCapability,
     },
 }
@@ -182,12 +180,10 @@ impl NegotiatedPhy {
             },
             Self::He {
                 peer,
-                power_capability,
                 he_ul_mu_power,
             } => AssociationPhyElements::He {
                 ht_capability: ht_capability_element(local, band, HtWidth::Mhz20, Some(peer)),
                 he_capability: &capabilities.he,
-                power_capability,
                 he_ul_mu_power,
             },
         }

@@ -942,26 +942,30 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let with_he = AssociationPhyElements::He {
         ht_capability: ht,
         he_capability: &he,
-        power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
         he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
     };
-    let carried = |phy, elements: &AssociationCapabilities| {
+    let carried_to = |record: &crate::scan::ScanRecord, phy, elements: &AssociationCapabilities| {
         let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];
         let frame = AssociationRequest {
             source: crate::address::OwnAddress::new(
                 oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
             ),
             ssid: record.ssid_bytes(),
-            access_point: &JoinRecord::of(&record),
+            access_point: &JoinRecord::of(record),
             sequence_number: seq(2),
             listen_interval: crate::management::ListenInterval::new(10),
             phy,
+            power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
             operates: of_every_class(),
             security: &SelectedRsn::OPEN,
             selection: None,
         }
         .encode(&mut output, elements)
         .unwrap();
+        assert_eq!(
+            frame[25] & 1 != 0,
+            record.capability_info.spectrum_management()
+        );
         let mut carried = std::vec::Vec::new();
         let mut rest = &frame[28..];
         while let [id, length, ..] = *rest {
@@ -975,6 +979,7 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
         let ids = carried.iter().map(|(id, _)| *id);
         ids.collect::<std::vec::Vec<_>>()
     };
+    let carried = |phy, elements: &AssociationCapabilities| carried_to(&record, phy, elements);
     let non_ht = carried(AssociationPhyElements::NonHt, &elements);
     assert_eq!(ids(&non_ht), [0, 1, 59, 127]);
     assert_eq!(non_ht[3].1, [0x04]);
@@ -985,6 +990,14 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let he = carried(with_he, &elements);
     assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 127, 221]);
     assert_eq!(he[7].1, [0x04]);
+    // A network that manages the spectrum is told the powers by each station, which sets the bit too.
+    let mut managed = record;
+    managed.capability_info = managed.capability_info.with_spectrum_management(true);
+    let non_ht = carried_to(&managed, AssociationPhyElements::NonHt, &elements);
+    assert_eq!(ids(&non_ht), [0, 1, 33, 59, 127]);
+    assert_eq!(non_ht[2].1, [0, 20]);
+    let he = carried_to(&managed, with_he, &elements);
+    assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 127, 221]);
 }
 
 /// An Open, non-HT Association Request: its header, Capability Information
@@ -1016,6 +1029,7 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::NonHt,
+        power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
         operates: of_every_class(),
         security: &SelectedRsn::OPEN,
         selection: None,
@@ -1078,9 +1092,9 @@ fn the_longest_association_request_has_its_capacity() {
         phy: AssociationPhyElements::He {
             ht_capability: [0; 28],
             he_capability: &elements.he,
-            power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
             he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
         },
+        power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
         operates: of_every_class(),
         security: &security,
         selection: Some(crate::security::overriding::RsnVariant::RsneOverride2),

@@ -322,6 +322,11 @@ Module map:
   An announced change, in a beacon or in an Action frame, comes with the end of its count, whether the beacon of that
   time is heard or not (26.17.3.4).
   The basic rates and the short preamble stay the association's.
+  A network that sets the Spectrum Management bit says the most power that its stations may send at (`NetworkPower`; 11.7.1,
+  11.7.5): the Country element's maximum less the Power Constraint, or what a Transmit Power Envelope says. The port is told
+  so before the first frame to the network, by each beacon that says another, and as the station leaves
+  (`StationCommand::Power`). The request to such a network has the bit too, and the Power Capability element. No other network
+  is asked.
   Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
   arenas), the numbers of every frame and the MAC's transmit queues

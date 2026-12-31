@@ -23,6 +23,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         IBSS_PARAMETER_SET = 6,
         /// Country.
         COUNTRY = 7,
+        /// Power Constraint.
+        POWER_CONSTRAINT = 32,
         /// Power Capability.
         POWER_CAPABILITY = 33,
         /// Channel Switch Announcement.

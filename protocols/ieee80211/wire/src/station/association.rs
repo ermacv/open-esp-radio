@@ -149,12 +149,11 @@ pub enum AssociationPhyElements<'a> {
     Ht {
         ht_capability: [u8; HT_CAPABILITY_IE_LEN],
     },
-    /// HE: the HT Capabilities beside it, its HE Capabilities, the HE Power
-    /// Capability and the HE UL-MU power capability.
+    /// HE: the HT Capabilities beside it, its HE Capabilities and the HE UL-MU
+    /// power capability. Its request has the Power Capability too.
     He {
         ht_capability: [u8; HT_CAPABILITY_IE_LEN],
         he_capability: &'a [u8; 24],
-        power_capability: StaPowerCapability,
         he_ul_mu_power: HeUlMuPowerCapability,
     },
 }
@@ -169,6 +168,9 @@ pub struct AssociationRequest<'a> {
     pub listen_interval: crate::management::ListenInterval,
     /// The PHY elements chosen with the access point.
     pub phy: AssociationPhyElements<'a>,
+    /// The least and the most power that the station can send at on the channel. The request has them where it is one of HE,
+    /// and where the network manages the spectrum, as the station does there (IEEE Std 802.11-2024, 11.7.1, 11.7.2).
+    pub power: StaPowerCapability,
     /// The operating classes of the station, which follows an extended channel switch and says so.
     pub operates: SupportedOperatingClasses,
     /// The security elements this station selected for the access point.
@@ -241,18 +243,16 @@ impl AssociationRequest<'_> {
         let first_rates_len = rates_len.min(SUPPORTED_RATES_ELEMENT_CAPACITY);
         let selected_rsn = self.security;
         let selection = self.selection.map(RsnVariant::selection);
-        let (ht_capability, he_capability, power_capability, he_ul_mu_power) = match &self.phy {
-            AssociationPhyElements::NonHt => (None, None, None, None),
-            AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None, None),
+        let (ht_capability, he_capability, he_ul_mu_power) = match &self.phy {
+            AssociationPhyElements::NonHt => (None, None, None),
+            AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None),
             AssociationPhyElements::He {
                 ht_capability,
                 he_capability,
-                power_capability,
                 he_ul_mu_power,
             } => (
                 Some(ht_capability),
                 Some(*he_capability),
-                Some(*power_capability),
                 Some(*he_ul_mu_power),
             ),
         };
@@ -274,6 +274,9 @@ impl AssociationRequest<'_> {
             .with_ess(true)
             .with_short_preamble(advertised.short_preamble())
             .with_short_slot(advertised.short_slot())
+            // The station manages the spectrum in a network that does (11.7.1). It says the powers that it can send at, and
+            // which channels it can use by its operating classes, for it follows an extended channel switch.
+            .with_spectrum_management(advertised.spectrum_management())
             .with_privacy(matches!(
                 self.security.security().link_protection(),
                 LinkProtection::Ccmp
@@ -304,7 +307,8 @@ impl AssociationRequest<'_> {
             ElementId::EXTENDED_SUPPORTED_RATES.value(),
             extended_rates_len.to_u8(),
         ];
-        let power_capability = power_capability.map(|value| value.encode());
+        let says_power = he_capability.is_some() || advertised.spectrum_management();
+        let power_capability = says_power.then(|| self.power.encode());
         let he_ul_mu_power = he_ul_mu_power.map(|value| value.encode());
         // The Extended Capabilities stand before the WMM element, a vendor-specific one, which is the last
         // (IEEE Std 802.11-2024, Table 9-64). The vendor's HE request has them behind it.
