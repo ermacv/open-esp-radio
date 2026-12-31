@@ -368,7 +368,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                     }
                     (Poll::Ready(Some(Ok(cap))), Goal::Run) => {
                         let channel = self.parts.channel.permitted();
-                        self.parts.powers.tuned(channel, cap);
+                        self.parts.powers.started(channel, cap);
                         let runs = self.opens(parts, way, mac);
                         self.on(Radio::Runs(runs, Stands::OnChannel))
                     }

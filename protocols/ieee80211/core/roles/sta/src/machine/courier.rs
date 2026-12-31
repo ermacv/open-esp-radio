@@ -10,6 +10,7 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     StationEnd, StationIs, StationTickets, Then, TicketOf, Watched, kind,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 
 use super::{StaTxTag, StaTypes};
@@ -71,6 +72,7 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     /// present one.
     receive: Permit<Ticket<kind::Receive, T>, LinkEpoch>,
     he: Permit<Ticket<kind::He, T>, ()>,
+    power: Permit<Ticket<kind::Power, T>, ()>,
     is: Permit<Ticket<kind::Is, T>, StationIs>,
     stop: Permit<Ticket<kind::Stop, T>, ()>,
     /// It goes with the block once the station gave its permits.
@@ -110,6 +112,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             rest: Permit::Home(tickets.rest),
             receive: Permit::Home(tickets.receive),
             he: Permit::Home(tickets.he),
+            power: Permit::Home(tickets.power),
             is: Permit::Home(tickets.is),
             stop: Permit::Home(tickets.stop),
             pairwise: Permit::Home(pairwise),
@@ -301,6 +304,12 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::He(ticket, he))
     }
 
+    /// Send at no more than the network lets the station.
+    pub(super) fn power(&mut self, limit: NetworkPower) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.power.take(())?;
+        Some(StationCommand::Power(ticket, limit))
+    }
+
     /// Say where the station `is`.
     pub(super) fn is(&mut self, is: StationIs, how: SaysHow) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.is.take(is)?;
@@ -341,6 +350,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             StationEnd::Rested(ticket, _) => has.rest.back(ticket).map(|()| Ended::Told),
             StationEnd::Receives(ticket, _) => has.receive.back(ticket).map(Ended::Receives),
             StationEnd::He(ticket, _) => has.he.back(ticket).map(|()| Ended::Told),
+            StationEnd::Power(ticket, _) => has.power.back(ticket).map(|()| Ended::Told),
             StationEnd::Is(ticket, end) => has.is.back(ticket).map(|is| Ended::Is(is, end)),
             StationEnd::Stopped(ticket) => has.stop.back(ticket).map(|()| Ended::Stopped),
         }
@@ -361,6 +371,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 rest: Permit::Home(_),
                 receive: Permit::Home(_),
                 he: Permit::Home(_),
+                power: Permit::Home(_),
                 is: Permit::Home(_),
                 stop: Permit::Home(_),
                 pairwise: Permit::Home(_),
@@ -385,6 +396,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 rest: Permit::Home(rest),
                 receive: Permit::Home(receive),
                 he: Permit::Home(he),
+                power: Permit::Home(power),
                 is: Permit::Home(is),
                 stop: Permit::Home(stop),
                 pairwise: Permit::Home(pairwise),
@@ -402,6 +414,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                     rest,
                     receive,
                     he,
+                    power,
                     is,
                     stop,
                 },

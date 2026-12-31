@@ -21,6 +21,10 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         TIM = 5,
         /// Country.
         COUNTRY = 7,
+        /// Transmit Power Envelope.
+        TRANSMIT_POWER_ENVELOPE = 195,
+        /// Power Constraint.
+        POWER_CONSTRAINT = 32,
         /// Power Capability.
         POWER_CAPABILITY = 33,
         /// Channel Switch Announcement.

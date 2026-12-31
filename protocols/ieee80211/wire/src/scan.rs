@@ -13,6 +13,7 @@ use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
 };
 use crate::management::{BeaconIntervalField, CapabilityInformation};
+use crate::network_power::NetworkPower;
 use crate::protection::{ErpElements, ErpElementsError};
 use crate::tsf::BeaconInterval;
 use oer_protocols_ieee802_wire::IndividualAddress;
@@ -168,6 +169,7 @@ pub struct JoinRecord {
     pub bssid: Bssid,
     pub capability_info: crate::management::CapabilityInformation,
     pub beacon_interval: BeaconInterval,
+    pub power: NetworkPower,
     supported_rates: Stored<8>,
     extended_supported_rates: Stored<EXTENDED_RATES_CAPACITY>,
     /// How the BSS operates by its HT Operation element.
@@ -185,6 +187,7 @@ impl JoinRecord {
             bssid: record.bssid,
             capability_info: record.capability_info,
             beacon_interval: record.beacon_interval,
+            power: record.power,
             supported_rates: record.supported_rates,
             extended_supported_rates: record.extended_supported_rates,
             ht_operation: record.ht_operation(),
@@ -246,6 +249,8 @@ pub struct ScanRecord {
     pub capability_info: crate::management::CapabilityInformation,
     /// The Beacon Interval field (IEEE Std 802.11-2024 9.4.1.3).
     pub beacon_interval: BeaconInterval,
+    /// The most power that the network lets a station send at.
+    pub power: NetworkPower,
     supported_rates: Stored<8>,
     extended_supported_rates: Stored<EXTENDED_RATES_CAPACITY>,
     ht_capability_ie: Option<[u8; HT_CAPABILITY_IE_LEN]>,
@@ -281,6 +286,7 @@ impl ScanRecord {
             information_elements: ElementList::Complete,
             capability_info: crate::management::CapabilityInformation::from_bytes([0; 2]),
             beacon_interval,
+            power: NetworkPower::Unlimited,
             supported_rates: Stored::nothing(),
             extended_supported_rates: Stored::nothing(),
             ht_capability_ie: None,
@@ -651,6 +657,8 @@ impl<'a> ScanFrame<'a> {
         if !elements.is_empty() {
             record.information_elements = ElementList::Truncated;
         }
+        let primary = record.ds_channel.and_then(Result::ok);
+        record.power = NetworkPower::said(self.capability_info, self.elements, (band, primary));
     }
 }
 

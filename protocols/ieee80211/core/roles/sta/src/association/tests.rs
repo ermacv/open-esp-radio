@@ -164,14 +164,11 @@ mod associated_peer {
     /// an HT one.
     #[test]
     fn he_needs_both_of_its_elements() {
-        use super::super::{StaHePower, StaPhyRequest, negotiate};
+        use super::super::{StaPhyRequest, negotiate};
         use oer_portable_values_power::Dbm;
         use oer_protocols_ieee80211_contracts_lower_mac::Width;
-        use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
-        let power = StaHePower {
-            power_capability: StaPowerCapability::new(Dbm::new(-6), Dbm::new(20)).unwrap(),
-            ul_mu_power: HeUlMuPowerCapability::new([20; 10].map(Dbm::new)).unwrap(),
-        };
+        use oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability;
+        let power = HeUlMuPowerCapability::new([20; 10].map(Dbm::new)).unwrap();
         let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
         let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
         let offers = |access_point: &ScanRecord| {
@@ -206,16 +203,11 @@ mod associated_peer {
         let formats = PhyFormat::He.set().union(PhyFormat::Ht.set());
         let request = StaPhyRequest::<TwoBands>::new(formats, Width::Mhz20).unwrap();
         let NegotiatedPhy::He {
-            power_capability,
-            he_ul_mu_power,
+            he_ul_mu_power: power,
             ..
         } = he_mode()
         else {
             panic!("the join is an HE one")
-        };
-        let power = super::super::StaHePower {
-            power_capability,
-            ul_mu_power: he_ul_mu_power,
         };
         let one = [0xfd, 0xff, 0xfd, 0xff];
         let eleven = [0xfa, 0xff, 0xfa, 0xff];
@@ -594,10 +586,9 @@ mod associated_peer {
     /// What a join decided with [`he_access_point`].
     fn he_mode() -> NegotiatedPhy {
         use oer_portable_values_power::Dbm;
-        use oer_protocols_ieee80211_wire::station::{HeUlMuPowerCapability, StaPowerCapability};
+        use oer_protocols_ieee80211_wire::station::HeUlMuPowerCapability;
         NegotiatedPhy::He {
             peer: he_access_point().ht_peer_capabilities().unwrap(),
-            power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
             he_ul_mu_power: HeUlMuPowerCapability::new([20; 10].map(Dbm::new)).unwrap(),
         }
     }

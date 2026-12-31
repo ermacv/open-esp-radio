@@ -131,6 +131,7 @@ use oer_protocols_ieee80211_wire::color_change::ColorChange;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
@@ -149,8 +150,9 @@ use {
         security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation, SaePwe},
         sequence::SequenceNumber,
         station::{
-            AssociationCapabilities, AssociationRequest, OpenAuthenticationRequest, SelectedRsn,
-            StaManagementFrame, StaManagementSubtype,
+            AssociationCapabilities, AssociationRequest, HeUlMuPowerCapability,
+            OpenAuthenticationRequest, SelectedRsn, StaManagementFrame, StaManagementSubtype,
+            StaPowerCapability,
         },
         station_beacon::{HeOperationSaid, HtOperationSaid, StaBeaconFrame, parse_sta_beacon},
         station_power_save::StaPowerManagement,
@@ -614,7 +616,7 @@ pub const STA_FRAME_CAPACITY: usize = {
 /// builds the configuration. They are the scanned primary's because HE is
 /// offered at 20 MHz only: an HE join is on the channel it was scanned on.
 ///
-/// A set without HE has none of them:
+/// A set without HE has the least and the most power alone:
 ///
 /// ```no_run
 /// # use oer_portable_values_bounded::Set;
@@ -623,6 +625,7 @@ pub const STA_FRAME_CAPACITY: usize = {
 /// # };
 /// # use oer_protocols_ieee80211_core_roles_sta::machine::ScanChannel;
 /// # use oer_protocols_ieee80211_testing_model::ModelCaps;
+/// # use oer_protocols_ieee80211_wire::station::StaPowerCapability;
 /// struct WithoutHe;
 /// impl Ieee80211Capabilities for WithoutHe {
 ///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
@@ -630,10 +633,13 @@ pub const STA_FRAME_CAPACITY: usize = {
 ///         ..ModelCaps::CAPS
 ///     };
 /// }
-/// fn scanned(channel: StationChannel<WithoutHe>) -> ScanChannel<StationChannel<WithoutHe>> {
-///     ScanChannel::new(channel)
+/// fn scanned(
+///     channel: StationChannel<WithoutHe>,
+///     power: StaPowerCapability,
+/// ) -> ScanChannel<StationChannel<WithoutHe>> {
+///     ScanChannel::new(channel, power)
 /// }
-/// # let _ = scanned as fn(_) -> _;
+/// # let _ = scanned as fn(_, _) -> _;
 /// ```
 ///
 /// One that has HE does not build without them:
@@ -645,6 +651,7 @@ pub const STA_FRAME_CAPACITY: usize = {
 /// # };
 /// # use oer_protocols_ieee80211_core_roles_sta::machine::ScanChannel;
 /// # use oer_protocols_ieee80211_testing_model::ModelCaps;
+/// # use oer_protocols_ieee80211_wire::station::StaPowerCapability;
 /// struct WithoutHe;
 /// impl Ieee80211Capabilities for WithoutHe {
 ///     const CAPS: LowerMacCapabilities = LowerMacCapabilities {
@@ -652,21 +659,26 @@ pub const STA_FRAME_CAPACITY: usize = {
 ///         ..ModelCaps::CAPS
 ///     };
 /// }
-/// fn scanned(channel: StationChannel<ModelCaps>) -> ScanChannel<StationChannel<ModelCaps>> {
-///     ScanChannel::new(channel)
+/// fn scanned(
+///     channel: StationChannel<ModelCaps>,
+///     power: StaPowerCapability,
+/// ) -> ScanChannel<StationChannel<ModelCaps>> {
+///     ScanChannel::new(channel, power)
 /// }
-/// # let _ = scanned as fn(_) -> _;
+/// # let _ = scanned as fn(_, _) -> _;
 /// ```
 pub struct ScanChannel<C: InstanceChannel> {
     channel: C,
+    /// The least and the most power of a request on it.
+    power: StaPowerCapability,
     /// `None`: the image's set has no HE.
-    he_power: Option<StaHePower>,
+    he_power: Option<HeUlMuPowerCapability>,
 }
 
 impl<C: InstanceChannel> ScanChannel<C> {
-    /// `channel` of a set without HE, whose stations send no power elements of HE. A set that has HE
-    /// does not build with it: [`Self::with_he`].
-    pub const fn new(channel: C) -> Self {
+    /// `channel` of a set without HE, and the least and the most `power` on it, which a network that manages the spectrum
+    /// is told. A set that has HE does not build with it: [`Self::with_he`].
+    pub const fn new(channel: C, power: StaPowerCapability) -> Self {
         const {
             if !C::Caps::CAPS.formats.of(PhyFormat::He).is_empty() {
                 panic!("a set with HE says the powers of each channel");
@@ -674,6 +686,7 @@ impl<C: InstanceChannel> ScanChannel<C> {
         }
         Self {
             channel,
+            power,
             he_power: None,
         }
     }
@@ -688,17 +701,19 @@ impl<C: InstanceChannel> ScanChannel<C> {
         }
         Self {
             channel,
-            he_power: Some(power),
+            power: power.power_capability,
+            he_power: Some(power.ul_mu_power),
         }
     }
 
-    /// The one of the two above that fits the set, for code that is written once for both: `power` is left
-    /// out where the set has no HE.
+    /// The one of the two above that fits the set, for code that is written once for both: what of `power` is HE's is
+    /// left out where the set has no HE.
     pub const fn of_set(channel: C, power: StaHePower) -> Self {
         let he = !C::Caps::CAPS.formats.of(PhyFormat::He).is_empty();
         Self {
             channel,
-            he_power: if he { Some(power) } else { None },
+            power: power.power_capability,
+            he_power: if he { Some(power.ul_mu_power) } else { None },
         }
     }
 
@@ -877,6 +892,9 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     /// ([`StationCommand::He`]), which it sets `Off` at its leave; every join
     /// sets the port's HE state again before authentication.
     he: HeldHe,
+    /// What the port was told last that the network lets the station send at ([`StationCommand::Power`]), nothing behind
+    /// the leave.
+    power: NetworkPower,
     past: Past,
 }
 
@@ -1112,7 +1130,7 @@ impl<C: InstanceChannel> State<C> {
         observation: &BssObservation,
         rsn: SelectedRsn,
         channel: C,
-        phy: NegotiatedPhy,
+        (phy, power): (NegotiatedPhy, StaPowerCapability),
     ) {
         *self = Self::Join(Join {
             access_point: JoinRecord::of(&observation.record),
@@ -1121,6 +1139,7 @@ impl<C: InstanceChannel> State<C> {
             rsn,
             channel,
             phy,
+            power,
             step: JoinStep::NeedLease,
         });
     }
@@ -1336,6 +1355,7 @@ struct Candidate<'s, C: InstanceChannel> {
     rsn: SelectedRsn,
     channel: C,
     phy: NegotiatedPhy,
+    power: StaPowerCapability,
 }
 
 struct Join<C: InstanceChannel> {
@@ -1348,6 +1368,8 @@ struct Join<C: InstanceChannel> {
     /// The PHY the join associates with, on `channel`, decided once from the
     /// access point's scan record with what its request carries.
     phy: NegotiatedPhy,
+    /// The powers that the request says.
+    power: StaPowerCapability,
     step: JoinStep<C>,
 }
 
@@ -1364,6 +1386,8 @@ enum JoinStep<C: InstanceChannel> {
     /// The port's HE state is to be set before authentication: the HE BSS of an HE20 join, `Off`
     /// for another.
     NeedHe,
+    /// What the network lets its stations send at is told before the first frame to it.
+    NeedPower,
     NeedConfigure,
     AwaitConfigured,
     /// The key is what an association behind it goes on with.
@@ -1442,6 +1466,8 @@ struct Membership<C: InstanceChannel> {
     bss: BssData<C::Caps>,
     /// Whether the network counts down to another color.
     recolors: Recolors,
+    /// What the network lets the station send at, as its last beacon says.
+    power: NetworkPower,
 }
 
 /// Another color of an HE network's, as it announces it (IEEE Std 802.11-2024, 26.17.3.4).
@@ -2715,6 +2741,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         // the values as before the start.
         self.keys.rest();
         self.he = HeldHe::None;
+        self.power = NetworkPower::Unlimited;
         // A command on its way ends yet, and its ticket comes back: then the station gives them all
         // ([`StaFinalOutput::Permits`]).
         self.link = LinkCustody::None;
@@ -2843,6 +2870,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
                     he: HeldHe::None,
+                    power: NetworkPower::Unlimited,
                     past: Past::NONE,
                 },
             ),
@@ -2959,6 +2987,20 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         }
         let command = self.courier.he(StationHe::Color(color))?;
         self.he = HeldHe::Of(color);
+        Some(command)
+    }
+
+    /// The next word that the port is owed of what the network lets the station send at.
+    fn owe_power(&mut self) -> Option<Command<T, C::Caps>> {
+        let State::Associated(Associated { member, .. }) = &self.state else {
+            return None;
+        };
+        let limit = member.power;
+        if self.power == limit {
+            return None;
+        }
+        let command = self.courier.power(limit)?;
+        self.power = limit;
         Some(command)
     }
 
@@ -3234,6 +3276,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             if let Some(command) = self.owe_color() {
                 return Some(StaAction::Command(command));
             }
+            if let Some(command) = self.owe_power() {
+                return Some(StaAction::Command(command));
+            }
             if let Some(command) = self.owe_agreement(now) {
                 return Some(StaAction::Command(command));
             }
@@ -3455,6 +3500,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     JoinStep::NeedLease
                     | JoinStep::AwaitStart
                     | JoinStep::NeedHe
+                    | JoinStep::NeedPower
                     | JoinStep::NeedConfigure
                     | JoinStep::AwaitConfigured
                     | JoinStep::Associated(..),
@@ -3496,6 +3542,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 epochs: &mut self.epochs,
                 link: &mut self.link,
                 he: &mut self.he,
+                power: &mut self.power,
                 past: &mut self.past,
             },
             &mut self.state,
@@ -3527,6 +3574,8 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     link: &'s mut LinkCustody<C::Caps>,
     /// The HE BSS or association that the port holds of the station's.
     he: &'s mut HeldHe,
+    /// What the port was told last that the network lets the station send at.
+    power: &'s mut NetworkPower,
     past: &'s mut Past,
 }
 
@@ -3591,9 +3640,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 match join.step {
                     JoinStep::NeedLease | JoinStep::RetryAt(_) => ConnectStep::JoinAsk,
                     JoinStep::AwaitStart => ConnectStep::JoinTune,
-                    JoinStep::NeedHe | JoinStep::NeedConfigure | JoinStep::AwaitConfigured => {
-                        ConnectStep::JoinConfigure
-                    }
+                    JoinStep::NeedHe
+                    | JoinStep::NeedPower
+                    | JoinStep::NeedConfigure
+                    | JoinStep::AwaitConfigured => ConnectStep::JoinConfigure,
                     JoinStep::Authenticate(..) | JoinStep::Sae(_) => ConnectStep::Authenticate,
                     JoinStep::Associate(..) => ConnectStep::Associate,
                     JoinStep::Associated(..) => ConnectStep::StartLink,
@@ -4345,7 +4395,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// that lies in the scan's table. `None`: there is none, and nothing changed.
     fn joins(&mut self, state: &mut State<C>, access_point: Option<C>) -> Option<()> {
         let best = self.best(access_point)?;
-        state.join(best.observation, best.rsn, best.channel, best.phy);
+        state.join(
+            best.observation,
+            best.rsn,
+            best.channel,
+            (best.phy, best.power),
+        );
         self.past.last_join = LastJoin::NoLink;
         Some(())
     }
@@ -4421,6 +4476,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 rsn,
                 channel,
                 phy,
+                power: scanned.power,
             }))
         })
     }
@@ -4845,6 +4901,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     | JoinStep::RetryAt(_)
                     | JoinStep::AwaitStart
                     | JoinStep::NeedHe
+                    | JoinStep::NeedPower
                     | JoinStep::NeedConfigure
                     | JoinStep::AwaitConfigured
                     | JoinStep::Associated(..) => Change::Keep,
@@ -5116,6 +5173,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         if let Ok(beacon) = beacon {
             member.peer.associated.beacons = beacon.observation.interval;
+            member.power = beacon.power(stands.primary());
             if let Some(Ok(switch)) = beacon.observation.channel_switch {
                 self.switches(member, connected, switch, now);
             }
@@ -5419,6 +5477,13 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     *self.he = HeldHe::None;
                 }
                 he.map(Owed::Command)
+            }
+            LeaveStep::NeedStop if *self.power != NetworkPower::Unlimited => {
+                let power = self.courier.power(NetworkPower::Unlimited);
+                if power.is_some() {
+                    *self.power = NetworkPower::Unlimited;
+                }
+                power.map(Owed::Command)
             }
             LeaveStep::NeedStop => {
                 let stop = self.courier.stop();
@@ -6653,6 +6718,19 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         StationHe::Bss(color) => HeldHe::Of(color),
                         _ => HeldHe::None,
                     };
+                    join.step = JoinStep::NeedPower;
+                }
+                command.map(Owed::Command)
+            }
+            JoinStep::NeedPower => {
+                let limit = join.access_point.power;
+                if *self.power == limit {
+                    join.step = JoinStep::NeedConfigure;
+                    return (Change::Keep, ActionProgress::Transition);
+                }
+                let command = self.courier.power(limit);
+                if command.is_some() {
+                    *self.power = limit;
                     join.step = JoinStep::NeedConfigure;
                 }
                 command.map(Owed::Command)
@@ -6730,6 +6808,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         let phy = join
                             .phy
                             .elements(capabilities, join.channel.channel().band());
+                        let power = join.power;
                         let operates = self.operates(join.channel.channel());
                         let address = self.config.address;
                         let listen_interval = self.config.listen_interval.interval();
@@ -6756,6 +6835,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                 sequence_number: UNNUMBERED,
                                 listen_interval,
                                 phy,
+                                power,
                                 operates,
                                 security: rsn,
                                 selection,
@@ -6854,6 +6934,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         } else {
             PeerQos::Qos
         };
+        let power = join.access_point.power;
         let member = || Membership {
             bssid,
             channel,
@@ -6863,6 +6944,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             peer,
             bss: bss_data(&peer, channel.channel(), (edca, rate)),
             recolors: Recolors::No,
+            power,
         };
         if let Some(tx) = self.tx_agreements.as_deref_mut() {
             tx.associate(block_ack_admission(qos, &peer));
