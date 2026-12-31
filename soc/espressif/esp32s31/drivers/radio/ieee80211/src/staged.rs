@@ -588,12 +588,14 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 }
 
-/// MEASURE: how many units came in each format, and the last of HE TB: its receive header and the head of its frame.
-pub static FORMATS: [core::sync::atomic::AtomicU32; 16] =
-    [const { core::sync::atomic::AtomicU32::new(0) }; 16];
-/// MEASURE.
-pub static LAST_TB: [core::sync::atomic::AtomicU32; 28] =
-    [const { core::sync::atomic::AtomicU32::new(0) }; 28];
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: how many units came in each format.
+    pub static FORMATS: [core::sync::atomic::AtomicU32; 16] = zeroed in critical_bss "measured_formats";
+}
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the last of HE TB: its receive header and the head of its frame.
+    pub static LAST_TB: [core::sync::atomic::AtomicU32; 28] = zeroed in critical_bss "measured_last_tb";
+}
 
 fn heard(header: &[u8; HEADER], bytes: &[u8]) {
     use core::sync::atomic::Ordering::SeqCst;
