@@ -49,7 +49,9 @@ or at an address the value analysis knows whole. Each says what ends its loop. T
 **counts** where a register that a later turn reads moves by itself, what a load or a CSR
 gives not counted as its own movement. A load moves the register that its address is made of: so a
 walk of a list by its links counts, and a word whose place stands still does not. Of the ways round, one
-on which two branches ask the opposite of the same registers is none. It **settles** where its instructions are one ring in
+on which two branches ask the opposite of the same registers is none. Nor is one
+that the constants on it turn out of the loop: a state machine whose state lies in a register comes back to a
+load only where its states do. It **settles** where its instructions are one ring in
 which the loaded value is compared with a register that then takes it, and only a difference
 stays in the ring. Every other **waits**; a loop inside one that counts is asked by itself.
 
