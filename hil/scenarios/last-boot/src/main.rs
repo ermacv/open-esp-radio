@@ -7,6 +7,7 @@
 //! and again: each start has to answer. See the README.
 
 mod console;
+mod gates;
 
 use std::time::{Duration, Instant};
 
@@ -79,6 +80,11 @@ const CASES: &[Case] = &[
         name: "the-supply-is-watched",
         within: Duration::from_secs(180),
         run: watched,
+    },
+    Case {
+        name: "the-gates-are-shut-alone",
+        within: Duration::from_secs(180),
+        run: gates::are_shut_alone,
     },
     Case {
         name: "a-stack-s-guard-speaks",

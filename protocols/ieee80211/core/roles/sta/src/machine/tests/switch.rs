@@ -322,7 +322,7 @@ fn an_answer_in_a_silence_ends_the_query() {
 }
 
 /// An Action frame of the access point's to everybody, with this body.
-fn action(body: &[u8]) -> Vec<u8> {
+pub(super) fn action(body: &[u8]) -> Vec<u8> {
     let mut frame = std::vec![0_u8; 24];
     frame[0] = 0xd0;
     frame[4..10].fill(0xff);

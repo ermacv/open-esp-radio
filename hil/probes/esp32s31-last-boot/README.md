@@ -11,6 +11,11 @@ the base module of the HIL agent (`base/boot`).
 It also takes its console off USB and puts it back, at once or over a restart, and says how it
 found it.
 
+It shuts one of the gates that a start leaves open, the 160 MHz reference's, the 240 MHz reference's or
+the bus monitor's, for twelve seconds, and says how they stand. With nothing heard in that time, or as
+long behind it, it keeps its hart until the watchdog resets the chip: a console that a gate killed comes
+back by itself.
+
 A second future has the owner of the cores: by it a program restarts the chip or ends by a
 fault, and nothing else in the image can.
 

@@ -148,6 +148,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
+    let (level_alarm, _group) = chip.timg0_alarm.take();
     let (station, rights) = station::start(
         &hart,
         chip.rights,
@@ -161,7 +162,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             radio: chip.radio,
             reference: shares.radio,
             mac_events: chip.mac_events,
-            alarm: chip.timg0_alarm.take(),
+            alarm: level_alarm,
             ecc: chip.ecc,
             pend_lines: chip.pend_lines,
             cycles: chip.cycles,
@@ -187,12 +188,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
         let both = Harts::Both(hart1.counter(chip.counters));
-        sampler::sampler(
-            SAMPLER.take(memory),
-            chip.timg1_alarm.take(),
-            sample,
-            (&hart, both),
-        )
+        let (ticking, _group) = chip.timg1_alarm.take();
+        sampler::sampler(SAMPLER.take(memory), ticking, sample, (&hart, both))
     };
     #[cfg(not(oer_profile))]
     drop(rights);

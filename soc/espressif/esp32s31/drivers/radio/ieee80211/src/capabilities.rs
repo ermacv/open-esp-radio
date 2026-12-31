@@ -99,6 +99,15 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // which only a broken PPDU was heard, and it is not measured.
         // SOURCE(esp32s31): HW_WIFIMAC_NO_NAV_BY_THE_TXOP_OF_HE_20261231,
         // HW_WIFIMAC_THE_VENDORS_HAS_NO_NAV_BY_THE_TXOP_OF_HE_20261231.
+        // DEPARTURE: IEEE Std 802.11-2024, 26.11.4: while the use of the BSS's color is disabled a station
+        // shall send every HE PPDU by the color that its access point names all the same. What the engine
+        // sends does. The MAC's own answers to a Trigger carry zero then: they take their color from the
+        // MAC's word, whose enable is clear, and the vendor writes the word so. By the owner's word
+        // (2026-12-31) the word stays the vendor's: with the enable set the MAC would go on telling PPDUs
+        // apart by a color that tells nobody any more whose they are. The price: such an answer goes
+        // without a color. The clause has nobody discard an HE SU or MU PPDU for that and names no answer to
+        // a Trigger; whether an access point leaves one out is not measured.
+        // SOURCE(esp32s31): HW_WIFIMAC_COLOR_OF_AN_ANSWER_TO_A_TRIGGER_20261231.
         he: Width::Mhz20.set(),
     },
     rates: RateSupport {

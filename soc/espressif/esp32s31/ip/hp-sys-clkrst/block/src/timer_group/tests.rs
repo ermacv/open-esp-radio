@@ -92,6 +92,18 @@ fn a_group_s_timer_runs_alone_in_one_store() {
             [(ON, OFF, [ON, OFF], reset)]
         );
     }
+    // Shut again it is as its guard leaves it, and it opens as the first time.
+    let (run, shut) = ((ON, OFF, [ON, OFF]), (OFF, OFF, [OFF; 2]));
+    for (fill, _, reset) in FOUND {
+        assert_eq!(
+            zero(fill, |group| drop(group.run_timer().shut().run_timer())),
+            [run, shut, run].map(|(bus, watchdog, timers)| (bus, watchdog, timers, reset))
+        );
+    }
+    let made = one(0, |group| {
+        drop(group.from_reset(|_| {}).run_timer().shut());
+    });
+    assert_eq!(made.last(), Some(&(OFF, OFF, [OFF; 2], Reset::Released)));
     let made = one(0, |group| {
         drop(group.from_reset(|_| {}).run_timer());
     });

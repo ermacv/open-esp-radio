@@ -14,12 +14,16 @@ oer_protocols_host_link_wire::messages! {
     endpoint LeaveUsb = "last-boot/leave-usb" => Leaving;
     endpoint AskConsole = "last-boot/console" => Console;
     endpoint AskBrownout = "last-boot/brownout" => Brownout;
+    endpoint Shut = "last-boot/shut" => Shutting;
+    endpoint AskGates = "last-boot/gates" => Gates;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
     topic Leaving = "last-boot/leaving-usb";
     topic Console = "last-boot/console-is";
     topic Brownout = "last-boot/brownout-is";
+    topic Shutting = "last-boot/shutting";
+    topic Gates = "last-boot/gates-are";
 }
 
 /// End the program.
@@ -177,6 +181,65 @@ pub enum Detector {
     Neither,
 }
 
+/// Shut one gate for [`SHUT_FOR_MS`], and open it again. A program that hears nobody in that time, or
+/// as long behind it, stops feeding its watchdog, which resets the chip.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Shut(pub Gate);
+
+/// A gate that a start leaves open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Gate {
+    /// The 160 MHz reference's. The voltage's loop, which runs from it, is stopped before, for
+    /// the rest of the program.
+    Reference160,
+    /// The 240 MHz reference's, by the end of the crypto clocks that run from it. Nobody opens it
+    /// behind that.
+    Reference240,
+    /// The bus monitor's two.
+    BusMonitor,
+}
+
+/// How long a gate is shut, in milliseconds: the console leaves the bus and comes back in it.
+pub const SHUT_FOR_MS: u32 = 12_000;
+
+/// The gate is shut once this answer had its time to leave.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Shutting;
+
+/// Ask how the gates stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskGates;
+
+/// How a gate stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stands {
+    Open,
+    Shut,
+}
+
+/// Who drives the regulators of the harts and of the LP system.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Drives {
+    /// The voltage monitor's loop, on a chip that carries its calibration.
+    Loop,
+    /// The PMU's register.
+    Register,
+}
+
+/// The gates as the program read them behind its last write of one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Gates {
+    /// The gate that is shut now for the host's sake.
+    pub shut: Option<Gate>,
+    /// The gate of each reference.
+    pub reference_160m: Stands,
+    pub reference_240m: Stands,
+    /// The bus monitor's clocks, a hart's each.
+    pub monitor: [Stands; 2],
+    /// Who drives the regulators.
+    pub voltage: Drives,
+}
+
 oer_protocols_host_link_device::service! {
     /// The requests of the last-boot service.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -186,5 +249,7 @@ oer_protocols_host_link_device::service! {
         LeaveUsb(LeaveUsb) => command leave_usb,
         AskConsole(AskConsole) => command ask_console,
         AskBrownout(AskBrownout) => command ask_brownout,
+        Shut(Shut) => command shut,
+        AskGates(AskGates) => command ask_gates,
     }
 }

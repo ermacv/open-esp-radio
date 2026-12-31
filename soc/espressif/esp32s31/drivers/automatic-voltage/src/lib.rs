@@ -40,7 +40,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_pmu_block as pmu;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{
-    ActivePower, BootPower, CoreSupply, LoopCodes, Plls,
+    ActivePower, BootPower, CoreSupply, Drive, LoopCodes, Plls,
 };
 use oer_soc_espressif_esp32s31_ip_pvt_block as pvt;
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
@@ -146,6 +146,23 @@ impl<P: Placement, Q: Placement, R: Placement> AutomaticVoltage<'_, P, Q, R> {
     /// nothing. The last step of a program that jumps to another and never comes back.
     pub fn hand_off(mut self) {
         self.end = End::LeavesItRunning;
+    }
+
+    /// The loop that another image of this start left running for this one, and `runs_from`, the
+    /// share that it runs from: its guard, whose end is the stop. Writes nothing.
+    ///
+    /// None where the register drives, on a chip without the loop's calibration.
+    pub fn handed_over<'a>(
+        devices: Devices<'a, P, Q, R>,
+        _runs_from: &'a mut Share<node::Reference160, holder::Voltage>,
+    ) -> Option<AutomaticVoltage<'a, P, Q, R>> {
+        match devices.supply.driven_by() {
+            Drive::Register => None,
+            Drive::Loop => Some(AutomaticVoltage {
+                devices,
+                end: End::Stops,
+            }),
+        }
     }
 
     /// The codes and the count now. Writes nothing.
