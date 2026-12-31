@@ -1842,7 +1842,12 @@ fn uplink(asked: u32) -> [service::Window; service::WINDOWS] {
         }
         1 => CONTENDS.store((value >> 14 & 3) << 30 | value & 0x3fff, SeqCst),
         2 => FREE.store(value, SeqCst),
-        3 => STEPPED.store(0, SeqCst),
+        3 => {
+            STEPPED.store(0, SeqCst);
+            for word in &STEPS {
+                word.store(0, SeqCst);
+            }
+        }
         4 => {
             let first = (value as usize & 15).wrapping_mul(32);
             let mut words = STEPS.iter().skip(first).map(|word| word.load(SeqCst));

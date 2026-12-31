@@ -105,6 +105,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             within: Duration::from_secs(120),
             run: |cx| uplink(cx, &MORE),
         },
+        Case {
+            name: "uplink-last",
+            within: Duration::from_secs(90),
+            run: |cx| uplink(cx, &LAST),
+        },
     ],
 )
 .leasing(&NEEDS);
@@ -2140,6 +2145,48 @@ const MORE: [Uplink; 11] = [
     },
 ];
 
+const LAST: [Uplink; 5] = [
+    Uplink {
+        name: "little-acked",
+        asks: LITTLE,
+        behind: Behind::BlockAck,
+        ..SEVEN
+    },
+    Uplink {
+        name: "much-acked",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        ..SEVEN
+    },
+    Uplink {
+        name: "busy-by-15",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        timer: Some(255),
+        waits_for: 15,
+        then: true,
+        ..SEVEN
+    },
+    Uplink {
+        name: "busy-by-0",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        timer: Some(255),
+        waits_for: 0,
+        then: true,
+        ..SEVEN
+    },
+    Uplink {
+        name: "busy-by-2",
+        asks: MUCH,
+        behind: Behind::BlockAck,
+        timer: Some(255),
+        waits_for: 2,
+        then: true,
+        ..SEVEN
+    },
+];
+
 const fn asked(what: u32, value: u32) -> u32 {
     0xf800_0000 | what << 20 | value
 }
@@ -2232,11 +2279,12 @@ fn uplink(cx: &mut Cx<'_>, rows: &[Uplink]) -> Result<(), Failure> {
         let mut sent = Vec::new();
         let mut went = Vec::new();
         let mut timers = Vec::new();
+        let mut bursts_steps = Vec::new();
         let bursts = match row.waits {
             Waits::Nothing | Waits::Alone => 1,
             Waits::Together => 4,
             Waits::Seven if row.then => 1,
-            Waits::Seven => 3,
+            Waits::Seven => 6,
         };
         for _ in 0..bursts {
             // The frame ahead of the eight goes as it is; its number tells theirs.
@@ -2322,17 +2370,42 @@ fn uplink(cx: &mut Cx<'_>, rows: &[Uplink]) -> Result<(), Failure> {
             }
             timers.push(reads(cx, asked(6, 0))?);
             went.push(format!("{:?}", cx.device(speaks)?.wait(posted, STEP)?));
+            if matches!(row.waits, Waits::Seven) {
+                let mut steps = Vec::new();
+                for page in 0..16 {
+                    steps.push(reads(cx, asked(4, page))?);
+                }
+                bursts_steps.push(steps);
+                sets(cx, [asked(3, 0)])?;
+            }
         }
         if row.then {
-            // By an AIFSN of two and no backoff, nothing prepared: while the timer runs, and behind its end.
-            sets(cx, [held & !(1 << 18), asked(1, 2 << 14 | 2 << 10)])?;
-            for rest in [0, 320] {
+            // While the timer runs, and twice behind its end, the last time by the longer AIFSN: the channel is filled.
+            for (rest, aifsn) in [(0, 2), (2_300, 2), (1_000, 15)] {
                 std::thread::sleep(Duration::from_millis(rest));
+                sets(cx, [held & !(1 << 18), asked(1, 2 << 14 | aifsn << 10)])?;
                 timers.push(reads(cx, asked(6, 0))?);
-                let pace = crate::Pace::Every { micros: 5_000 };
-                sent.push(sends(cx, first, 6, pace, row.long, row.category)?);
-                first = first.saturating_add(6);
+                let fills = Raw::Air {
+                    air: Air {
+                        color: 5,
+                        txop: 127,
+                        unread: false,
+                        software: false,
+                    },
+                    to: NOBODYS,
+                    rest_millis: 0,
+                };
+                let probe = Probe {
+                    frames: 0,
+                    measure: Some(Measure::Frames(fills, 110)),
+                };
+                let posted = cx.device(speaks)?.post(probe)?;
+                std::thread::sleep(Duration::from_millis(10));
+                let pace = crate::Pace::Every { micros: 6_300 };
+                sent.push(sends(cx, first, 20, pace, row.long, row.category)?);
+                first = first.saturating_add(20);
                 timers.push(reads(cx, asked(6, 0))?);
+                went.push(format!("{:?}", cx.device(speaks)?.wait(posted, STEP)?));
             }
         } else if row.timer.is_some() {
             for _ in 0..6 {
@@ -2346,7 +2419,7 @@ fn uplink(cx: &mut Cx<'_>, rows: &[Uplink]) -> Result<(), Failure> {
             steps.push(reads(cx, asked(4, page))?);
         }
         let told = serde_json::json!({
-            "laptop": laptop, "ahead": ahead, "sent": sent, "went": went, "timers": timers, "steps": steps,
+            "laptop": laptop, "ahead": ahead, "sent": sent, "went": went, "timers": timers, "steps": steps, "bursts": bursts_steps,
         });
         keep(cx, asks, &format!("uplink/{}", row.name), &told);
     }
