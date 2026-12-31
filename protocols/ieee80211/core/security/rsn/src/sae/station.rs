@@ -159,13 +159,11 @@ impl SaeCommitted {
         Claimed::new(peer.values, peer.rejected_groups, engines).map(SaeClaim)
     }
 
-    /// Compute the keys with the access point's Commit.
-    pub fn keying(self, SaeClaim(claimed): SaeClaim) -> SaeKeying {
+    /// Compute the keys with the access point's Commit. This one stays where it is, and is lent to each step.
+    pub fn keying(&self, SaeClaim(claimed): SaeClaim) -> SaeKeying {
         SaeKeying {
-            own: self.own,
             step: Step::Check(claimed),
             asking: Asking::Owed,
-            asker: self.asker,
         }
     }
 }
@@ -175,14 +173,14 @@ enum Step {
     /// Whether the access point's element is a point.
     Check(Claimed),
     Keys(PeerCommit, KeysPart),
+    /// Nothing: they are made, or never will be.
+    Over,
 }
 
-/// The keys of both Commits, being computed.
+/// The keys of both Commits, being computed: the station's own is lent to each step.
 pub struct SaeKeying {
-    own: OwnCommit,
     step: Step,
     asking: Asking,
-    asker: StationAsker,
 }
 
 impl SaeKeying {
@@ -190,54 +188,43 @@ impl SaeKeying {
         self.asking.into()
     }
 
-    /// The next operation; `None` while one is on its way.
-    pub fn operation(&mut self) -> Option<Operation<'_, StationAsker>> {
+    /// The next operation with the station's Commit `own`; `None` while one is on its way.
+    pub fn operation<'a>(
+        &'a mut self,
+        SaeCommitted { own, asker }: &'a SaeCommitted,
+    ) -> Option<Operation<'a, StationAsker>> {
+        // Once it is over the last operation stays out.
         self.asking.hand_out()?;
-        Some(match &self.step {
-            Step::Check(claimed) => claimed.operation(&self.asker),
-            Step::Keys(peer, part) => part.operation(
-                &self.asker,
-                Commits {
-                    own: &self.own,
-                    peer,
-                },
-            ),
-        })
+        match &self.step {
+            Step::Check(claimed) => Some(claimed.operation(asker)),
+            Step::Keys(peer, part) => Some(part.operation(asker, Commits { own, peer })),
+            Step::Over => None,
+        }
     }
 
-    /// The operation ended.
+    /// The operation ended: the keys, or `None` while another one is owed.
     ///
     /// # Errors
     ///
     /// The exchange is over.
     pub fn completed<E: Engines>(
-        self,
+        &mut self,
+        SaeCommitted { own, .. }: &SaeCommitted,
         completion: Completion<StationAsker>,
         engines: &mut E,
-    ) -> Result<Progress<Self, SaeKeys>, SaeFailure> {
-        let Self {
-            own, step, asker, ..
-        } = self;
-        let step = match step {
+    ) -> Result<Option<SaeKeys>, SaeFailure> {
+        self.step = match core::mem::replace(&mut self.step, Step::Over) {
             Step::Check(claimed) => Step::Keys(claimed.completed(completion)?, KeysPart::new()),
-            Step::Keys(peer, part) => match part.completed(
-                completion,
-                Commits {
-                    own: &own,
-                    peer: &peer,
-                },
-                engines,
-            )? {
-                Progress::Next(part) => Step::Keys(peer, part),
-                Progress::Done(keys) => return Ok(Progress::Done(keys)),
-            },
+            Step::Keys(peer, part) => {
+                match part.completed(completion, Commits { own, peer: &peer }, engines)? {
+                    Progress::Next(part) => Step::Keys(peer, part),
+                    Progress::Done(keys) => return Ok(Some(keys)),
+                }
+            }
+            Step::Over => return Ok(None),
         };
-        Ok(Progress::Next(Self {
-            own,
-            step,
-            asking: Asking::Owed,
-            asker,
-        }))
+        self.asking = Asking::Owed;
+        Ok(None)
     }
 }
 

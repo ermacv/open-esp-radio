@@ -1025,10 +1025,11 @@ impl Client {
         let claim = commit.offered(theirs, &mut software()).unwrap();
         let mut keying = commit.keying(claim);
         loop {
-            let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
-            match keying.completed(completion, &mut software()).unwrap() {
-                Progress::Next(next) => keying = next,
-                Progress::Done(keys) => return keys,
+            let operation = keying.operation(&commit).unwrap();
+            let completion = oer_portable_crypto_software_curve::run(operation);
+            let keys = keying.completed(&commit, completion, &mut software());
+            if let Some(keys) = keys.unwrap() {
+                return keys;
             }
         }
     }
