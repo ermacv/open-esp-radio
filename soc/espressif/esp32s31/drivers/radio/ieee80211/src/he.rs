@@ -1,5 +1,5 @@
-//! What the MAC is told of the HE BSS that the station joins: the contract's three states over the
-//! block's three operations, the vendor's in his order.
+//! What the MAC is told of the HE BSS that the station joins: the contract's four words over the
+//! block's four operations, the vendor's in his order.
 
 use crate::client::OpenMac;
 use crate::places::MacPlaces;
@@ -29,6 +29,10 @@ pub fn set<M: MacPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
         StationHe::He(association) => {
             mac.mac_mut()
                 .install_he_association(associated(&association));
+        }
+        StationHe::Color(color) => {
+            let (color, enabled, partial) = colored(color);
+            mac.mac_mut().set_he_bss_color(enabled, color, partial);
         }
     }
 }

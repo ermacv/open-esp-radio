@@ -1,7 +1,8 @@
 //! The station interface's HE association, which the backend's MAC
 //! follows ([`ValueCommand::SetHe`](crate::ValueCommand::SetHe)).
 //!
-//! It is set in two stages, in the order the pinned vendor station sets it:
+//! A color that the network changes to comes by itself ([`StationHe::Color`]). The association
+//! is set in two stages, in the order the pinned vendor station sets it:
 //! the BSS before authentication ([`StationHe::Bss`],
 //! `libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`), the association after
 //! the Association Response ([`StationHe::He`],
@@ -10,7 +11,7 @@
 use oer_protocols_ieee80211_wire::he::{HeOperation, HePeerState};
 use oer_protocols_ieee80211_wire::management::{AidField, AssociationId};
 
-use oer_protocols_ieee80211_wire::he::{BssColor, MaxCoHostedBssidIndicator};
+use oer_protocols_ieee80211_wire::he::{BssColor, BssColorInformation, MaxCoHostedBssidIndicator};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 
 /// The HE state of the station's interface.
@@ -31,6 +32,10 @@ pub enum StationHe {
     /// station's HE transmissions), the AID and the minimum MPDU start
     /// spacing.
     He(HeAssociation),
+    /// In a standing association: its BSS has this color from now on, as a later HE Operation or an
+    /// announced change says (IEEE Std 802.11-2024, 26.11.4). Nothing else of the association changes, nor
+    /// how the reports of a sounding go. Behind [`Self::Off`] it says nothing.
+    Color(HeBssColor),
 }
 
 /// How the station's reports of a sounding go, as its link allows.
@@ -49,7 +54,7 @@ pub enum SoundingReport {
 /// Disabled subfield says (IEEE 802.11-2024, 9.4.2.248).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BssColorUse {
-    /// The color is disabled: transmissions carry zero.
+    /// The color is disabled: it tells no BSS's PPDUs from another's.
     Disabled,
     /// The color is in use.
     Enabled,
@@ -74,16 +79,21 @@ pub struct HeBssColor {
 }
 
 impl HeBssColor {
-    /// The color `operation` names.
+    /// The color that `operation` names.
     pub const fn of(operation: &HeOperation) -> Self {
+        Self::named(operation.fields.color_information())
+    }
+
+    /// The color that the field `named` holds, of a beacon of the BSS.
+    pub const fn named(named: BssColorInformation) -> Self {
         Self {
-            color: operation.bss_color(),
-            used: if operation.bss_color_enabled() {
-                BssColorUse::Enabled
-            } else {
+            color: BssColor::from_field(named.color()),
+            used: if named.disabled() {
                 BssColorUse::Disabled
+            } else {
+                BssColorUse::Enabled
             },
-            scope: if operation.partial_bss_color() {
+            scope: if named.partial() {
                 BssColorScope::Partial
             } else {
                 BssColorScope::Full
@@ -152,21 +162,8 @@ impl HeAssociation {
         {
             return Err(HeAssociationError::MaxCoHostedBssidIndicator(indicator));
         }
-        let color = peer.bss_color();
         Ok(Self {
-            color: HeBssColor {
-                color,
-                used: if peer.bss_color_enabled() {
-                    BssColorUse::Enabled
-                } else {
-                    BssColorUse::Disabled
-                },
-                scope: if peer.partial_bss_color() {
-                    BssColorScope::Partial
-                } else {
-                    BssColorScope::Full
-                },
-            },
+            color: HeBssColor::named(peer.operation.color_information()),
             association_id,
             minimum_mpdu_start_spacing,
             packet_padding: peer.packet_padding,
@@ -179,6 +176,12 @@ impl HeAssociation {
     /// The BSS color of the Association Response's HE Operation.
     pub const fn color(&self) -> HeBssColor {
         self.color
+    }
+
+    /// The same association in the color `color`.
+    #[must_use]
+    pub const fn in_color(self, color: HeBssColor) -> Self {
+        Self { color, ..self }
     }
 
     /// The station's AID.

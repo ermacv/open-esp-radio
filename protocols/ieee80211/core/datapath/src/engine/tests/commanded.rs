@@ -1039,6 +1039,53 @@ fn a_link_lives_by_its_commands() {
     });
 }
 
+/// Another color of a standing association goes to the port behind the association, and leaves the rest of it and
+/// the report of the link as they are.
+#[test]
+fn another_color_leaves_the_association_and_its_report() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, HeBssColor};
+    use oer_protocols_ieee80211_wire::{
+        he::{BssColorInformation, HeOperationFields, HePacketPaddings, HePeerState},
+        ht::MinimumMpduStartSpacing,
+        management::AidField,
+    };
+    let peer = HePeerState {
+        capability_prefix: [0; 24],
+        packet_padding: HePacketPaddings::default(),
+        operation: HeOperationFields::from_bytes([0, 0, 0, 5, 0xfd, 0xff]),
+        max_co_hosted_bssid_indicator: None,
+    };
+    let association = HeAssociation::new(
+        &peer,
+        AidField::from_bytes([1, 0]),
+        MinimumMpduStartSpacing::NoRestriction,
+    )
+    .unwrap();
+    let color = HeBssColor::named(BssColorInformation::from_bytes([6]));
+    on_open(|engine, mut around| {
+        let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
+        let he = StationCommand::He(tickets().he, StationHe::He(association));
+        let _ = engine.command(he, &mut around.turn());
+        let facts = LinkFacts::Made(data_link());
+        let made = StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts));
+        let _ = engine.command(made, &mut around.turn());
+        assert_eq!(
+            ends(engine, &mut around).0,
+            [End::Linked(Done::Done), End::He(Done::Done)]
+        );
+        let report = around.port.state().values.report;
+        assert!(report.is_some());
+        let he = StationCommand::He(tickets().he, StationHe::Color(color));
+        let _ = engine.command(he, &mut around.turn());
+        assert_eq!(ends(engine, &mut around).0, [End::He(Done::Done)]);
+        let held = around.port.state().values;
+        assert_eq!(held.he, Some(StationHe::He(association.in_color(color))));
+        assert_ne!(held.he, Some(StationHe::He(association)));
+        assert_eq!(held.report, report);
+    });
+}
+
 /// How a link's reports of a sounding go is written as the link is made, behind the HE state, and
 /// then where an end moved the controller, no more.
 #[test]

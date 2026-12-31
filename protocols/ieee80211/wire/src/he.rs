@@ -746,6 +746,14 @@ pub struct HeOperation {
     pub fields: HeOperationFields,
 }
 
+impl HeOperationFields {
+    /// The BSS Color Information field.
+    pub const fn color_information(self) -> BssColorInformation {
+        let [_, _, _, color, ..] = self.to_bytes();
+        BssColorInformation::from_bytes([color])
+    }
+}
+
 impl HeOperation {
     pub const fn bss_color(self) -> BssColor {
         BssColor::from_field(self.fields.bss_color())
@@ -1359,6 +1367,15 @@ oer_portable_values_wire::bitfield! {
         pub partial_bss_color, with_partial_bss_color: bool = 30..31;
         pub bss_color_disabled, with_bss_color_disabled: bool = 31..32;
         pub basic_mcs_nss, with_basic_mcs_nss: {u16} = 32..48;
+    }
+}
+oer_portable_values_wire::bitfield! {
+    /// The BSS Color Information field of an HE Operation element alone, its fourth octet.
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.248 (HE Operation element).
+    pub struct BssColorInformation[1] (little) {
+        pub color, with_color: (u8) = 0..6;
+        pub partial, with_partial: bool = 6..7;
+        pub disabled, with_disabled: bool = 7..8;
     }
 }
 oer_portable_values_wire::bitfield! {

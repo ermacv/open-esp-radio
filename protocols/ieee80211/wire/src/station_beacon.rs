@@ -16,7 +16,7 @@ pub(crate) const FIXED_BEACON_LENGTH: usize = 36;
 
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::channel_switch::{OperatingClass, OperatingClassSaid};
-use crate::he::TxopRtsSaid;
+use crate::he::{BssColorInformation, TxopRtsSaid};
 use crate::ht::HtOperationInfo;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionInformation, HtProtectionMode};
 
@@ -100,12 +100,23 @@ impl HtOperationSaid {
     }
 }
 
+/// What a beacon says of its BSS's color.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum HeColorSaid {
+    /// Nothing: it has no HE Operation element that holds one.
+    #[default]
+    Nothing,
+    /// This: the color, whether its use is disabled, and whether it is partial.
+    Names(BssColorInformation),
+}
+
 /// How the BSS of one beacon operates, by its HT and HE Operation elements and its operating class; its ERP elements
 /// are [`StaBeaconFrame::erp`]'s, for the station to fold.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct StaBeaconOperation {
     pub ht: HtOperationSaid,
     pub he_txop_rts: TxopRtsSaid,
+    pub he_color: HeColorSaid,
     pub class: OperatingClassSaid,
 }
 
@@ -114,6 +125,7 @@ impl StaBeaconOperation {
     pub const SILENT: Self = Self {
         ht: HtOperationSaid::Nothing,
         he_txop_rts: TxopRtsSaid::Unchanged,
+        he_color: HeColorSaid::Nothing,
         class: OperatingClassSaid::Nothing,
     };
 }
@@ -280,14 +292,18 @@ pub fn parse_sta_beacon(
                 operation.class = OperatingClassSaid::Operates(OperatingClass::new(*current));
             }
             // HE Operation Parameters: TXOP Duration RTS Threshold in bits
-            // 13:4 of its first two octets.
-            (ElementId::EXTENSION, [extension, low, high, ..])
+            // 13:4 of its first two octets, and behind the third the color.
+            (ElementId::EXTENSION, [extension, low, high, rest @ ..])
                 if ElementIdExtension::new(*extension) == ElementIdExtension::HE_OPERATION =>
             {
                 operation.he_txop_rts = TxopRtsSaid::from_field(
                     crate::he::HeOperationFields::from_bytes([*low, *high, 0, 0, 0, 0])
                         .rts_threshold(),
                 );
+                if let [_, color, ..] = rest {
+                    operation.he_color =
+                        HeColorSaid::Names(BssColorInformation::from_bytes([*color]));
+                }
             }
             _ => {}
         }

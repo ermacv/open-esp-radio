@@ -134,3 +134,22 @@ fn the_mac_holds_what_an_association_says() {
     assert_ne!(states[0], states[1]);
     assert_eq!(states[1], states[3]);
 }
+
+/// A color that comes later leaves the MAC as an association made in it, whatever else that says.
+#[test]
+fn a_later_color_changes_the_color_alone() {
+    let padding = HePacketPaddings::all(HePacketPadding::Us8);
+    let color = |fields: HeOperationFields| HeBssColor::named(fields.color_information());
+    let states = held(&[
+        associated_as(5, 1, padding),
+        StationHe::Color(color(fields(6))),
+        StationHe::Color(color(fields(6).with_bss_color_disabled(true))),
+        StationHe::Color(color(fields(5))),
+    ]);
+    assert_eq!(states[1], held(&[associated_as(6, 1, padding)])[0]);
+    assert_ne!(
+        states[2], states[1],
+        "a disabled color tells no PPDU's network"
+    );
+    assert_eq!(states[3], states[0]);
+}

@@ -3372,9 +3372,18 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
         self.writes();
         let programmed = match values {
             ValueCommand::SetHe(he) => {
-                self.values.he = Some(he);
-                // The leave has the start's report again, and an association writes some of it anew.
-                self.values.report = None;
+                if let StationHe::Color(color) = he {
+                    // The rest of what the MAC holds of the BSS stands, and the report with it.
+                    self.values.he = self.values.he.map(|held| match held {
+                        StationHe::Bss(_) => StationHe::Bss(color),
+                        StationHe::He(association) => StationHe::He(association.in_color(color)),
+                        StationHe::Off | StationHe::Color(_) => held,
+                    });
+                } else {
+                    self.values.he = Some(he);
+                    // The leave has the start's report again, and an association writes some of it anew.
+                    self.values.report = None;
+                }
                 Programmed::He
             }
             ValueCommand::SetSoundingReport(report) => {

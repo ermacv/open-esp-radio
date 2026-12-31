@@ -2520,6 +2520,12 @@ code = "25f77af3255fa3ae45c48c3f6140dd45c725a1444ae66890e00a265707b3e9b4"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
+symbol = "cnx_sta_color_change_fn_process"
+code = "f87cf0fbacebcc628a9b71fa6cbd87ff6b7899363f8910e7ef127883bf8b86fd"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
 symbol = "esp_wifi_enable_htc_uph"
 code = "4bd41a77ad030882129fece74f2119339d17f283d8769a5b8adb3cf61e5fc471"
 
