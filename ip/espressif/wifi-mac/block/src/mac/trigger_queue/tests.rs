@@ -27,7 +27,16 @@ fn program<'l>(
     tid: MacHeTid,
     lengths: &'l [MacHeMpduLength],
 ) -> Result<MacHeTbProgram<'l>, MacHeTbProgramError> {
-    MacHeTbProgram::new(limit, queue, tid, lengths, U32::constant::<0xa_bcde>())
+    let [first, further @ ..] = lengths else {
+        panic!("a chain has a frame");
+    };
+    MacHeTbProgram::new(
+        limit,
+        queue,
+        tid,
+        (*first, further),
+        U32::constant::<0xa_bcde>(),
+    )
 }
 
 #[test]
@@ -77,10 +86,6 @@ fn a_queue_s_part_of_the_table_is_the_vendor_s_and_no_other_s() {
             assert_eq!(
                 program(limit, queue, tid, &lengths[..entries + 1]),
                 Err(MacHeTbProgramError::MoreFramesThanLinks)
-            );
-            assert_eq!(
-                program(limit, queue, tid, &[]),
-                Err(MacHeTbProgramError::NoFrame)
             );
         }
     }

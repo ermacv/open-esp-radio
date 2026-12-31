@@ -232,11 +232,14 @@ fn run_ours<'c>(
             MacHeMpduLength::new(U32::field::<0>(octets.wrapping_add(AROUND).into()))
         })
         .collect();
+    let [first, further @ ..] = lengths.as_slice() else {
+        return Err("a chain has a frame".to_owned());
+    };
     let program = MacHeTbProgram::new(
         case.limit,
         case.queue,
         case.tid,
-        &lengths,
+        (*first, further),
         U32::field::<0>(queued(case)),
     )
     .map_err(|refused| format!("{refused:?}"))?;
