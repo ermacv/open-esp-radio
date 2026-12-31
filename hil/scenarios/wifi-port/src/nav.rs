@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use oer_hil_host_harness::{Case, Cx, Failure, Group};
 use oer_hil_services_wifi_port::{
-    Cycle, HeGuard, Join, Measure, Probe, Probed, Protection, Rate, Reserves, SetRate, Traffic,
+    Cycle, HeGuard, Key, Measure, Probe, Probed, Protection, Rate, Reserves, SetRate,
 };
 
 use crate::he::{CHANNEL, NEEDS};
-use crate::{AP, STATIONS, STEP, boot, ear, join, keep, start, start_bss};
+use crate::{AP, STATIONS, STEP, ear, keep};
 
 pub(crate) const CASES: Group = Group::built(
     &[(AP, &["access-point", "he"]), ("b", &["he"])],
@@ -26,23 +26,17 @@ const TARGETS: [u8; 5] = [30, 60, 80, 127, 60];
 
 fn headroom(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asked, _] = STATIONS;
-    boot(cx)?;
-    let ap = start(cx, AP)?.access_point;
-    let own = start(cx, asked)?.station;
-    start_bss(cx, AP, Protection::Open)?;
-    for (role, peer) in [(AP, own), (asked, ap)] {
-        let link = Join {
-            at: 0,
-            peer,
-            protection: Protection::Open,
-            traffic: Traffic::Qos,
-            reserves: Reserves::Nothing,
-        };
-        join(cx, role, link)?;
-    }
+    let _open = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    ordinary(cx, (asked, AP), "open-1-to-the-ap")?;
+    ordinary(cx, (AP, asked), "open-2-of-the-ap")?;
+    ordinary(cx, (asked, AP), "open-3-to-the-ap")?;
+    let _none = measured(cx, asked, Measure::Count(Some(Cycle::AID)))?;
+    ordinary(cx, (asked, AP), "open-4-behind-the-identifier")?;
+    let _sealed = crate::he::joined(cx, Protection::Sealed(Key::First), Reserves::Nothing)?;
+    ordinary(cx, (asked, AP), "sealed-1-to-the-ap")?;
     let _none = measured(cx, asked, Measure::Count(Some(Cycle::AID)))?;
     let listening = ear::the_laptop_listens(cx, "headroom.pcap", CHANNEL)?;
-    ordinary(cx, "ordinary-before")?;
+    ordinary(cx, (asked, AP), "ordinary-before")?;
     for (row, target) in TARGETS.into_iter().enumerate() {
         let before = measured(cx, asked, Measure::Count(None))?;
         let cycle = Cycle {
@@ -86,19 +80,18 @@ fn headroom(cx: &mut Cx<'_>) -> Result<(), Failure> {
             }),
         );
     }
-    ordinary(cx, "ordinary-behind")?;
+    ordinary(cx, (asked, AP), "ordinary-behind")?;
     ear::heard(listening).map(|_| ())
 }
 
 /// The control: what the access point counts of 200 frames in HE SU.
-fn ordinary(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
-    let [asked, _] = STATIONS;
+fn ordinary(cx: &mut Cx<'_>, (asked, to): (&str, &str), name: &str) -> Result<(), Failure> {
     let rate = Rate::He {
         mcs: 0,
         guard: HeGuard::Ltf2xNs800,
     };
     let _set = cx.device(asked)?.call(SetRate { rate }, STEP)?;
-    let _wrong = crate::he::at_a_rate(cx, (asked, AP), name)?;
+    let _wrong = crate::he::at_a_rate(cx, (asked, to), name)?;
     let mut formats = Vec::new();
     for at in 32..40 {
         formats.push(measured(cx, AP, Measure::Heard(at))?);
