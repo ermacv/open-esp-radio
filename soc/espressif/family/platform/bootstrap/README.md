@@ -17,8 +17,10 @@ programs the chip's PMA chain (`[pma-chain] ranges` of the chip facts, the
 chain every hart's entry programs, rendered by this package's recipe from
 the chip the port names), without a lock: the ROM's
 entries leave PSRAM unwritable. Each word is written and not read back: what a CSR does not keep of a
-bound, the build refuses. The PMA is configuration the
-runtime inherits; nothing takes it down.
+bound, the build refuses. The flash's window is open up to the end of the image, a symbol of
+this image's link that lies on a bound of the attributes: behind it lie the image's sum, its digest and
+whatever the flash held. The runtime inherits the chain and at its entry closes the window, in which it has
+nothing, by one write; nothing else takes the chain down.
 
 The order of a cold start is the chip's bootstrap's, written in one place (the S31's
 `soc/espressif/esp32s31/bootstrap/src/start.rs`, by its [README](../../../esp32s31/bootstrap/README.md)).

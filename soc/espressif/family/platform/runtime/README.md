@@ -25,7 +25,7 @@ hart's interrupt grant and the image's parts for it into the hart's
 under the image's deadline. It refuses what the hardware did not do and nothing else. The
 entry (`entry.rs`, generated per secondary
 from the facts) masks interrupts first, installs a stack-free fault stub,
-checks PMP, programs the facts' PMA chain, installs `gp`, its
+checks PMP, programs the facts' PMA chain, in which the flash's window is closed, installs `gp`, its
 PSRAM task stack and the FPU and tail-calls `runtime_secondary_main_h<N>`,
 the root the image declares with `secondary_entry!` beside its mailbox (in
 SRAM). The root checks its hart, takes the mailbox once, mints the hart's one

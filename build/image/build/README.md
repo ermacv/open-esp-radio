@@ -210,6 +210,12 @@ passes it to the image linker, which places those levels in SRAM
 ([placement and stacks](../linker/README.md#placement-and-stacks)); the image's
 record (`report.json`) gives each level's bytes as the section `.hot.<N>.text`.
 
+A probe says `[package.metadata.open-radio] flash-window = "open"` where its program reads the
+flash's window. Without the key, and in every example and every image of a scenario, whose build
+refuses it, the window is closed to the program on every hart: the program lies in the PSRAM and has nothing
+there, and a load from the window is an access fault that the next start tells
+(`oer_build_chip_facts::Pma`). The choice goes to the runtime's build in `OPEN_RADIO_FLASH_WINDOW`.
+
 An application package with a radio names the numbers of the radio's memory,
 `[package.metadata.open-radio.radio]`, whose form is [`build/image/radio`](../radio/src/lib.rs)'s: the
 receive window, the longest chain, when the next one is gathered, the ring. The pipeline hands them

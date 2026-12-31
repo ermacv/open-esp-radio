@@ -630,6 +630,31 @@ fn payload_end(chip: &Chip<'_>, region: &str, body: &mut Vec<Statement>) -> Resu
     Ok(())
 }
 
+/// The end of what the image has in the flash's window, on a bound that the memory attributes
+/// name. The octets up to it are the image's own: behind it the packer lays the image's sum and
+/// digest, and then lies whatever the flash held.
+fn flash_end(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
+    let csrs = chip
+        .facts
+        .pma
+        .ok_or("the end of the flash's window needs the family's `[pma]`")?;
+    body.push(Statement::Byte(
+        number(0),
+        family("a flat file holds section contents: one real byte keeps the filling"),
+    ));
+    body.push(Statement::Align(
+        number(csrs.granule),
+        family("`[pma] granule`: an attribute's bound keeps no lower bits"),
+    ));
+    body.push(Statement::Symbol(Symbol::here(
+        &chip.rows.link.symbols.flash_end,
+        family(
+            "the end of the image in the flash's window, for the chain of the memory attributes",
+        ),
+    )));
+    Ok(())
+}
+
 /// One row as the engine's output section, with what its span derives.
 struct Built {
     output: oer_build_link_script::Output,
@@ -754,6 +779,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
             family("the stack takes the rest of its region"),
         )),
         Some(Body::PayloadEnd) => payload_end(chip, region, &mut body)?,
+        Some(Body::FlashEnd) => flash_end(chip, &mut body)?,
         Some(Body::TextsName) => texts_name(chip, &mut body),
         Some(Body::CodeSpans) => code_spans(chip, &mut body)?,
         None => {}

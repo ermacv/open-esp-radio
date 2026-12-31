@@ -84,10 +84,12 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // HW_WIFIMAC_TWO_ENDS_DO_NOT_NARROW_A_CHAIN_20261227, BLOB_MAC_CCA_SND20_20261103.
         // DEPARTURE: IEEE Std 802.11-2024, 10.6.6.6: a Control frame that answers an HT PPDU shall go as
         // wide as that PPDU. The MAC answers one of 40 MHz with 20 MHz, in the primary channel alone, and
-        // no bit that was tried has it do otherwise. By the owner's word (2026-12-30) 40 MHz stays. What it
+        // no bit that was tried has it do otherwise. Under the vendor's firmware it answers so too. By the
+        // owner's word (2026-12-30, and again 2026-12-31) 40 MHz stays. What it
         // costs beside a neighbour on the second channel, who does not hear the answer, is not measured.
         // SOURCE(esp32s31): HW_WIFIMAC_ANSWERS_40_MHZ_IN_THE_PRIMARY_CHANNEL_20261230,
-        // HW_WIFIMAC_ANSWER_WIDTH_HAS_NO_BIT_20261230.
+        // HW_WIFIMAC_ANSWER_WIDTH_HAS_NO_BIT_20261230,
+        // HW_WIFIMAC_THE_VENDORS_ANSWERS_40_MHZ_IN_THE_PRIMARY_CHANNEL_20261231.
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
         he: Width::Mhz20.set(),
     },

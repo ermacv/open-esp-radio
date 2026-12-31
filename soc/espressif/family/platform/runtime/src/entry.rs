@@ -14,6 +14,11 @@ _runtime_start:
     csrr t0, mhartid
     li t1, {boot_hart}
     bne t0, t1, 99f
+    // The flash's window was the bootstrap's: this program has nothing there, and is closed to
+    // it by one write of the hart's memory attributes, unless its image asks for the window.
+"#,
+    include_str!(concat!(env!("OUT_DIR"), "/flash-window.s")),
+    r#"
     la gp, __global_pointer$
     // Leave the bootstrap's SRAM stack first: the copies and clears below
     // own the whole internal SRAM, the bootstrap's stack included.

@@ -466,7 +466,7 @@ const STEPS: &[Step] = &[
         act: Act::WellThen(Way::Unmapped(Window::Flash)),
         cause: (ResetReason::Software, SOFTWARE),
         stood: Place::Somewhere,
-        end: Told::Program(LOAD_ANSWERED),
+        end: Told::RefusedLoad,
         starts: 1,
     },
     Step {

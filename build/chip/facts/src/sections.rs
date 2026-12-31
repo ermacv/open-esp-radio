@@ -159,6 +159,9 @@ pub enum Body {
     TaskStacks,
     /// Up to the region's end.
     RegionEnd,
+    /// The end of what the image has in the flash's window (`[link.symbols] flash-end`), filled up
+    /// to the granule of the memory attributes, whose chain ends the window there.
+    FlashEnd,
     /// The word that holds the name of the image's table of texts
     /// (`[link.symbols] texts-name`).
     TextsName,
@@ -343,6 +346,8 @@ pub struct LinkSymbols {
     pub texts_name: String,
     /// The two marks round the marked hot functions of the levels that an image does not take.
     pub hot_left: [String; 2],
+    /// The end of what the bootstrap's image has in the flash's window.
+    pub flash_end: String,
     /// The table of the ends of each span of the runtime's code.
     pub code_spans: String,
     /// A secondary hart's fault stub, followed by the hart's number.

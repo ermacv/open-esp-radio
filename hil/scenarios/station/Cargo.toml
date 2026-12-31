@@ -19,6 +19,7 @@ oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
 heapless = "0.9.3"
+rustix = { workspace = true, features = ["net"] }
 serde_json = "1"
 
 [lints]

@@ -5,7 +5,7 @@
 use alloc::{format, string::String, vec::Vec};
 
 use oer_build_chip_facts::stacks::{Stack, Symbol, symbol};
-use oer_build_chip_facts::{Pma, Result, TieBreak, Vectors};
+use oer_build_chip_facts::{FlashWindow, Pma, Result, TieBreak, Vectors};
 
 /// Assembly entry instantiations and boot-stack operands. Vector data
 /// is emitted separately as typed Rust; secondary entries are
@@ -51,11 +51,16 @@ pub fn stack_paint(vectors: &Vectors) -> String {
     text
 }
 
-/// The secondary entries' assembly: the PMA program `pma` and one
+/// The secondary entries' assembly: the PMA program of a hart that runs the program alone, by
+/// what the image has of the flash's window, and one
 /// `SECONDARY_ENTRY <hart>, <entry>, <fault>` instantiation of the runtime's entry macro
 /// per secondary hart, expanded after that macro's definition.
-pub fn secondary_assembly(vectors: &Vectors, pma: &Pma) -> String {
-    let mut text = crate::pma::assembly(pma);
+///
+/// # Errors
+///
+/// The family's link rows do not load.
+pub fn secondary_assembly(vectors: &Vectors, pma: &Pma, window: FlashWindow) -> Result<String> {
+    let mut text = crate::pma::assembly(pma, &pma.secondary(window))?;
     // `SECONDARY_ENTRY`'s stack: the top of its hart's task stack.
     add_line!(
         text,
@@ -70,7 +75,7 @@ pub fn secondary_assembly(vectors: &Vectors, pma: &Pma) -> String {
             Vectors::secondary_fault(hart)
         );
     }
-    text
+    Ok(text)
 }
 
 /// The runtime's Rust for each secondary entry: the entry's address
