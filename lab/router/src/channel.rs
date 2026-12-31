@@ -114,6 +114,7 @@ impl StationChannel {
             Best::He(HeBasicSet::To7) => Some("65532"),
             Best::He(HeBasicSet::To9) => Some("65533"),
             Best::He(HeBasicSet::To11) => Some("65534"),
+            Best::He(HeBasicSet::EightStreams) => Some("0"),
         }
     }
 

@@ -114,7 +114,7 @@ pub struct Places<
     C: 'static,
 > {
     blocks: BlockStorage<'static, SIZE, { Shares::POOL }>,
-    table: MaybeUninit<Storage<B>>,
+    table: Storage<B>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<Lanes<B>>,
     stop: MaybeUninit<StopLane>,
@@ -149,7 +149,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: Rea
     clock: C,
     seed: u64,
 ) -> Made<B, P, C> {
-    let table = ConnectionStorage::place(&mut places.table);
+    let table = &mut places.table;
     let secret = Secret::new([seed, !seed]);
     let Born {
         brand,

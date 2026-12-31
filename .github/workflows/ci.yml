@@ -222,19 +222,12 @@ jobs:
               | "-p", .name' <<<"$meta"
           }
           # A package that declares instrumentation classes is checked apart,
-          # with their cfgs, as `cargo fw` builds it.
+          # with their cfgs, as `cargo fw` builds it. The command gives each
+          # image a pass of its own.
           firmware() {
             jq -r '.packages[]
               | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
-              | select(.metadata."open-radio" | (.instrumentation == null and .features == null and .harts == null))
-              | "-p", .name' <<<"$meta"
-          }
-          # An image of two harts takes more rows of the one table, each a token its
-          # start names, so it is checked apart from those of one hart.
-          two_harts() {
-            jq -r '.packages[]
-              | select(.manifest_path | contains("/hil/images/"))
-              | select(.metadata."open-radio".harts != null)
+              | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
           probes() {
@@ -265,7 +258,6 @@ jobs:
           chip --features oer/console,oer/network,oer/second-hart \
             -p oer -p oer-soc-espressif-esp32s31-interrupt-table
           chip $(firmware)
-          chip $(two_harts)
           chip $(probes)
           while read -r flag package; do
             while read -r cell; do
@@ -294,26 +286,6 @@ jobs:
             chip --cfg "$cfg" --target-dir "target/instrumented/$cfg" $(libraries)
           done
           exit "$status"
-      - name: Firmware packages for the chip target
-        run: |
-          # The bootstrap embeds a packed stage-two runtime; an empty one
-          # suffices to type-check it.
-          : > "$RUNNER_TEMP/empty-runtime.bin"
-          export PSRAM_RUNTIME_BIN="$RUNNER_TEMP/empty-runtime.bin"
-          meta=$(cargo metadata --format-version 1 --no-deps --locked)
-          # The clippy step checks the instrumented images, with their cfgs.
-          firmware() {
-            jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
-              | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
-              | select((.metadata."open-radio".harts != null) == $two_harts)
-              | "-p " + .name' --argjson two_harts "$1" <<<"$meta"
-          }
-          # An image of two harts turns a feature of `oer` on, which would hold
-          # for every package of its check: it is checked apart.
-          for two_harts in false true; do
-            cargo check --locked --target riscv32imafc-unknown-none-elf --features oer/esp32s31 $(firmware "$two_harts")
-          done
       - name: Image build
         # Every example and every probe, built as an image
         # with the linked image's checks: its link proves the bounds or fails,

@@ -26,11 +26,14 @@ one finds; the exit code is a failure where any finds something.
 
 **`--chip`** is for the code only the chip's target compiles: an image, a
 probe, the entry, whatever stands under that `cfg`. The passes above run for
-the host and never see it. It is one pass, an image's, over the packages named
+the host and never see it. It is an image's pass alone, over the packages named
 (the host's are refused), for the target of the ESP32-S31, with an empty
 runtime where the bootstrap embeds one. The application entry, what depends on
 it and a package of a family (`soc/<vendor>/family/`) compile only with a chip:
 for those the command checks `oer` beside them with the feature `esp32s31`.
+A program over the entry (`examples/`, `hil/images/`) has a pass to itself, as it is built: Cargo gives
+`oer` the features that all the packages of one call ask for, so an image beside a station's would have
+the radio's rows in its table.
 CI's chip step is made of this command. What its images differ in are options:
 `--features`, `--no-default-features`, `--cfg <name>` (as `cargo fw cfgs`
 prints them) with a `--target-dir` of its own, `--message-format`, and more for

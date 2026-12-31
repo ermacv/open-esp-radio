@@ -16,6 +16,13 @@ speed = []
 one-hart = []
 default = ["one-hart"]
 
+# The program starts by the library's start of one hart. A build without that start has the library alone, which an
+# image with a start of its own takes.
+[[bin]]
+name = "oer-hil-images-station"
+path = "src/main.rs"
+required-features = ["one-hart"]
+
 [dependencies]
 oer = { path = "../../../oer", features = ["station"] }
 oer-hil-services-station = { path = "../../services/station" }

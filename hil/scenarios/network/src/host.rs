@@ -1,7 +1,6 @@
 //! The host: its core, its port, and the pump between them and the wire.
 
 use std::collections::VecDeque;
-use std::mem::MaybeUninit;
 use std::num::NonZeroU16;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -192,9 +191,9 @@ pub fn with_host_of<D: Device, C: Case<D>>(
     with_local_network(|right| {
         let mut table = LeaseTable::<1>::new(terms());
         let mut blocks = BlockStorage::<SIZE, POOL>::uninit();
-        let mut storage = MaybeUninit::uninit();
+        let mut storage = ConnectionStorage::uninit();
         let table_of_tcp: &mut ConnectionStorage<'_, '_, _, SIZE, 1, GIVEN, WINDOW, 16, 1, 1> =
-            ConnectionStorage::place(&mut storage);
+            &mut storage;
         let ((pool, brand), (tcp, _)) = claim_with_tcp(
             right,
             &mut blocks,

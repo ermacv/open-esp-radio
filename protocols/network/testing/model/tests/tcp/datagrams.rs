@@ -20,7 +20,7 @@ fn send(way: Way, datagrams: &[(u16, usize)]) -> (Vec<Option<Undelivered>>, Vec<
     with_local_network(|right| {
         let mut storage = BlockStorage::<SIZE, POOL>::uninit();
         let table: &mut ConnectionStorage<'_, '_, _, SIZE, 1, 8, 8, 16, 1, 1> =
-            ConnectionStorage::place(Box::leak(Box::new_uninit()));
+            Box::leak(Box::new(ConnectionStorage::uninit()));
         let terms = TcpTerms::new(Duration::from_millis(40), Duration::from_millis(60_000));
         let ((pool, brand), (table, _)) = claim_with_tcp(
             right,

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use oer_hil_host_air::{Request as Asked, Response};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
-use oer_hil_services_station::{Request, Security};
+use oer_hil_services_station::{HeDemand, Request, Security};
 use oer_lab_records::router::{
     HeBasicSet, RouterChannelWidth, RouterFormat, RouterSecurity, RouterStation,
 };
@@ -18,7 +18,7 @@ use crate::network::{Listens, NEEDS, Network};
 use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves, traffic};
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
     Case {
         name: "he-basic-0-7",
         within: Duration::from_secs(240),
@@ -33,6 +33,11 @@ const CASES: [Case; 4] = [
         name: "he-basic-0-11",
         within: Duration::from_secs(240),
         run: basic_to_11,
+    },
+    Case {
+        name: "he-basic-eight-streams",
+        within: Duration::from_secs(240),
+        run: basic_eight_streams,
     },
     Case {
         name: "ht",
@@ -69,11 +74,21 @@ const WITHOUT_HE: Asked = Asked {
 };
 
 fn basic_to_7(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    joined_by(cx, demanding(HeBasicSet::To7), Some(0xfffc), RateFormat::He)
+    joined_by(
+        cx,
+        demanding(HeBasicSet::To7),
+        Some(0xfffc),
+        (RateFormat::He, HeDemand::Met),
+    )
 }
 
 fn basic_to_9(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    joined_by(cx, demanding(HeBasicSet::To9), Some(0xfffd), RateFormat::He)
+    joined_by(
+        cx,
+        demanding(HeBasicSet::To9),
+        Some(0xfffd),
+        (RateFormat::He, HeDemand::Met),
+    )
 }
 
 /// The network demands HE-MCS 10 and 11, which the station has not.
@@ -82,7 +97,18 @@ fn basic_to_11(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         demanding(HeBasicSet::To11),
         Some(0xfffe),
-        RateFormat::Ht,
+        (RateFormat::Ht, HeDemand::Met),
+    )
+}
+
+/// The network demands eight streams, which neither the station nor its access point has: the image's policy disregards
+/// it (IEEE Std 802.11-2024, 26.17.1), and says so of the link.
+fn basic_eight_streams(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    joined_by(
+        cx,
+        demanding(HeBasicSet::EightStreams),
+        Some(0),
+        (RateFormat::He, HeDemand::Disregarded),
     )
 }
 
@@ -91,7 +117,7 @@ fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         RouterFormat::Ht(RouterChannelWidth::Mhz20),
         None,
-        RateFormat::Ht,
+        (RateFormat::Ht, HeDemand::Met),
     )
 }
 
@@ -110,12 +136,12 @@ const PERMILLE: u64 = 1_000;
 const KNOWS: Duration = Duration::from_millis(500);
 
 /// The station joins a network of `format` with `by`, and carries traffic there. `demands` is what the network has to say
-/// of its basic HE set.
+/// of its basic HE set, and `demand` what the station has to say of the link.
 fn joined_by(
     cx: &mut Cx<'_>,
     format: RouterFormat,
     demands: Option<u16>,
-    by: RateFormat,
+    (by, demand): (RateFormat, HeDemand),
 ) -> Result<(), Failure> {
     let network = Network::of(cx, RouterSecurity::Wpa3, format)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
@@ -138,6 +164,10 @@ fn joined_by(
         "behind-the-lease",
         json!({ "the_router": stood, "its_chains": chains }),
     );
+    check(
+        linked.demand == demand,
+        format!("the station says of the demand: {:?}", linked.demand),
+    )?;
     let he = by == RateFormat::He;
     asked(heard.request, if he { WITH_HE } else { WITHOUT_HE })?;
     answered(heard.response, demands)?;

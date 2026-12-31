@@ -24,6 +24,17 @@ The kind of a row:
 
 The layers tests are `tools/test/layers/tests/`, named by file and function; `layers/` is one
 program, a file for each family of rules.
+What the checks of a request leave to the daily run, for they read the packages that it changed:
+
+- **a test of another package that compiles these sources.** It is cheap to run and easy to find:
+  `git grep -l 'include_str!(".*<the package's path>/src/'`. For `portable/machine/riscv`,
+  `portable/machine/mmio` and the staged runtime it is `cargo test -p oer-build-image-stack`, which a
+  request to them runs too;
+- **code that only the chip compiles.** `cargo lint --chip -p` of the package shows it, for one without an
+  instrumentation's `cfg` and with its own features alone;
+- **an image that takes apart what the package grew by a feature**, and the size of what an image moves at the
+  level of speed: the images alone show these, and they are the daily run's.
+
 A list that "only shrinks" is a test's table of existing sites: a new site
 fails it, and so does a stale entry.
 
