@@ -36,6 +36,7 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::scan::ScanRecord;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use std::boxed::Box;
@@ -3967,7 +3968,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
         let join = || Join {
             overriding: crate::scan::Overriding::Nothing,
             rsn: select_association_rsn(&access_point, world.station.policy().unwrap()).unwrap(),
-            access_point,
+            access_point: oer_protocols_ieee80211_wire::scan::JoinRecord::of(&access_point),
             erp: observation.erp,
             channel: world.station.config.channels.first.channel,
             phy: NegotiatedPhy::NonHt,

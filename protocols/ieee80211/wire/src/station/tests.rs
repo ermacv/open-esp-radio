@@ -951,7 +951,8 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
             source: crate::address::OwnAddress::new(
                 oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
             ),
-            access_point: &record,
+            ssid: record.ssid_bytes(),
+            access_point: &JoinRecord::of(&record),
             sequence_number: seq(2),
             listen_interval: crate::management::ListenInterval::new(10),
             phy,
@@ -1010,7 +1011,8 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         source: crate::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        access_point: &record,
+        ssid: record.ssid_bytes(),
+        access_point: &JoinRecord::of(&record),
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::NonHt,
@@ -1069,7 +1071,8 @@ fn the_longest_association_request_has_its_capacity() {
         source: crate::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        access_point: &record,
+        ssid: record.ssid_bytes(),
+        access_point: &JoinRecord::of(&record),
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::He {

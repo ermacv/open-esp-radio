@@ -533,14 +533,6 @@ impl<'c, K: Ieee80211Capabilities> Going<'c, K> {
         Self { id, single, manner }
     }
 
-    /// The one of `going` that `record` is of.
-    pub(crate) fn of<'g>(going: &'g [Option<Self>], record: &Frame) -> Option<&'g Self> {
-        let What::Own(id, _) = record.what else {
-            return None;
-        };
-        going.iter().flatten().find(|going| going.id == id)
-    }
-
     /// Its next transmission after `attempts`; `None` when it is not to go any more at `now`.
     pub(crate) fn stage(&self, attempts: u8, now: Instant) -> Option<SingleAt<'c, K>> {
         (!self.manner.over(attempts, now)).then_some(self.single)
@@ -577,12 +569,12 @@ enum Contends<'p, K> {
 }
 
 /// The publication of an interface's own list, asked by the port of its head's record.
-struct Publication<'p, 'r, 'c, K, D, Q> {
+struct Publication<'p, 'r, 'c, K, D, Q, G> {
     policy: ProtectionPolicy,
     /// Whether the key whose packet number a frame has is installed.
     keyed: Q,
-    /// The frames of the interface's lines, as they go now.
-    going: &'p [Option<Going<'c, K>>],
+    /// How the frame of a record goes now, of the interface's lines.
+    going: G,
     /// The head, once the port asked of it.
     head: Head,
     color: BssColor,
@@ -603,8 +595,13 @@ enum Head {
     Over,
 }
 
-impl<'c, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool> Publish<'c, Frame, K>
-    for Publication<'_, '_, 'c, K, D, Q>
+impl<
+    'c,
+    K: Ieee80211Capabilities,
+    D: BackoffSource,
+    Q: Fn(&Frame) -> bool,
+    G: Fn(&Frame) -> Option<Going<'c, K>>,
+> Publish<'c, Frame, K> for Publication<'_, '_, 'c, K, D, Q, G>
 {
     fn first(
         &mut self,
@@ -613,7 +610,7 @@ impl<'c, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool> Publ
     ) -> Option<Ppdu<SinglePpdu<'c, K>, AggregatePpdu<'c, K>>> {
         self.head = Head::Over;
         // As data: under the key whose packet number it has, or not at all.
-        let going = Going::of(self.going, head).filter(|_| (self.keyed)(head))?;
+        let going = (self.going)(head).filter(|_| (self.keyed)(head))?;
         let stage = going.stage(head.tries().singles(), self.now)?;
         let (_, protection) = alone(self.policy, stage, head.psdu);
         self.head = Head::Goes(going.id, protection);
@@ -648,7 +645,7 @@ impl<'c, K: Ieee80211Capabilities, D: BackoffSource, Q: Fn(&Frame) -> bool> Publ
         head: &'f Frame,
         _rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
-        match Going::of(self.going, head) {
+        match (self.going)(head) {
             Some(going) => match self.contention {
                 Contends::Draws(contending) => going.lifetime(contending, self.now),
                 Contends::AsABeacon => RemainingLifetime::covering(going.left(self.now)),
@@ -663,8 +660,8 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     DataPlane<'_, K, X, I, COUNT>
 {
     /// Publish the head of the interface's own list `own` behind the open gate, or withdraw
-    /// it when it is not to go any more. `going` are the frames of the interface's lines
-    /// that may go; `installed` is the key that a peer has now.
+    /// it when it is not to go any more. `going` says how the frame of a record goes, one of the
+    /// interface's lines that may go; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
         'id,
         'c,
@@ -679,7 +676,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         _gate: &OpenGate<'_, 'id>,
         own: OwnList,
         (going, installed): (
-            &[Option<Going<'c, K>>],
+            impl Fn(&Frame) -> Option<Going<'c, K>>,
             impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
         ),
         starting: &mut Turns<'_, D>,

@@ -100,7 +100,7 @@ impl Overriding {
             // As an RSNXE that no record has room for.
             record.information_elements = ElementList::Truncated;
         }
-        let own = *record;
+        let own = record.kept_rsn();
         let taken = [
             (RsnParameters::RsneOverride2, RsnVariant::RsneOverride2),
             (RsnParameters::RsneOverride, RsnVariant::RsneOverride),
@@ -111,7 +111,7 @@ impl Overriding {
             select_association_rsn(record, policy).ok().map(|_| variant)
         });
         let variant = taken.unwrap_or_else(|| {
-            *record = own;
+            record.keep_rsn(own);
             RsnVariant::Rsne
         });
         Ok(Self::By {
