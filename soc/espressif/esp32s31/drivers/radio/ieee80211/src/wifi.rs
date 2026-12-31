@@ -688,6 +688,33 @@ fn vht() -> (u32, u32) {
     (measured_word(CONTROL), measured_word(AGC))
 }
 
+/// MEASURE: the third word, as it stands. In state 3 its bit 18 is cleared and its bit 19 set, and otherwise both are as they
+/// were found.
+#[cfg(target_arch = "riscv32")]
+fn the_third() -> u32 {
+    use core::sync::atomic::{AtomicU32, Ordering};
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    const WORD: usize = 0x2010_7858;
+    const BITS: u32 = 0b11 << 18;
+    /// The two bits as they were found, and that they were.
+    static FOUND: AtomicU32 = AtomicU32::new(0);
+    let word = measured_word(WORD);
+    let mut found = FOUND.load(Ordering::SeqCst);
+    if found == 0 {
+        found = 1 | word & BITS;
+        FOUND.store(found, Ordering::SeqCst);
+    }
+    let wanted = if VHT.load(Ordering::SeqCst) == 3 {
+        0b10 << 18
+    } else {
+        found & BITS
+    };
+    if word & BITS != wanted {
+        measure_word(WORD, word & !BITS | wanted);
+    }
+    measured_word(WORD)
+}
+
 /// MEASURE: the sounding's words of the MAC as the port looked last.
 pub static SOUNDING: [core::sync::atomic::AtomicU32; 8] =
     [const { core::sync::atomic::AtomicU32::new(0) }; 8];
@@ -1253,8 +1280,9 @@ where
             let mut words = runs.mac.open().mac().sounding();
             #[cfg(target_arch = "riscv32")]
             {
-                let [.., control, agc, _] = &mut words;
+                let [.., control, agc, third] = &mut words;
                 (*control, *agc) = vht();
+                *third = the_third();
             }
             for (place, word) in SOUNDING.iter().zip(words) {
                 place.store(word, core::sync::atomic::Ordering::SeqCst);
