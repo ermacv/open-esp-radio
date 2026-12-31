@@ -66,16 +66,20 @@ fn a_key_names_its_entry_and_the_field_holds_it() {
     assert_eq!(MacTxKey::entry(last).field().get(), 24);
 }
 
-/// An S-MPDU is one A-MPDU subframe whose padding counts: a PSDU of 28
-/// octets is 32 of APEP, one of 25 to 27 the same.
+/// An S-MPDU is one A-MPDU subframe whose padding does not count, at every
+/// remainder of its PSDU by four: the MPDU, its FCS and the delimiter.
 #[test]
-fn an_he_single_s_length_is_its_filled_psdu_and_a_delimiter() {
+fn an_he_single_s_length_is_its_psdu_and_a_delimiter() {
     for (mpdu, apep) in [
         (0, 8),
-        (21, 32),
-        (23, 32),
+        (21, 29),
+        (22, 30),
+        (23, 31),
         (24, 32),
-        (25, 36),
+        (249, 257),
+        (250, 258),
+        (251, 259),
+        (252, 260),
         (2_304, 2_312),
     ] {
         let mpdu = Length::<2304>::new(mpdu).expect("the buffer holds it");
@@ -108,8 +112,8 @@ fn the_longest_buffer_s_psdu_fills_the_length() {
     assert_eq!(MacHtLength::of_psdu(ht).get(), 65_535);
     let ht = TxPsdu::of(Length::<2_304>::constant::<100>(), TxMic::None);
     assert_eq!(MacHtLength::of_psdu(ht).get(), 104);
-    let he = TxPsdu::of(Length::<65_516>::constant::<65_516>(), TxMic::Ccmp128);
-    assert_eq!(MacHeApepLength::of_smpdu(he).get(), 65_532);
+    let he = TxPsdu::of(Length::<65_519>::constant::<65_519>(), TxMic::Ccmp128);
+    assert_eq!(MacHeApepLength::of_smpdu(he).get(), 65_535);
 }
 
 /// HE's lanes hold the octets asked, HT's no fewer than the vendor's least.
