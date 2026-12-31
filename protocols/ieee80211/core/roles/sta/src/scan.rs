@@ -235,6 +235,10 @@ impl<'r, const N: usize> ScanTable<'r, N> {
         let Some(frame) = ScanFrame::parse(frame) else {
             return Ok(ScanObservation::Ignored);
         };
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the networks lie in a store of fixed size, and this fills its free place"
+        )]
         let heard = self.free.insert(BssObservation {
             record: ScanRecord::new(frame.bssid(), frame.beacon_interval()),
             channel: receive_channel.primary(),

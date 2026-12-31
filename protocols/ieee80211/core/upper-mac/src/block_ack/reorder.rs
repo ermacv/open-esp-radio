@@ -420,6 +420,10 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 
     /// The MPDU at `distance` from the window's start, taken out.
     fn take_at(&mut self, distance: u16) -> Option<RxReorderMpdu<SLOT_CAPACITY>> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the window's MPDUs lie in a store of fixed size, and this empties a place of it"
+        )]
         let slot = self.position(distance).slot(&mut self.slots).take()?;
         Some(RxReorderMpdu {
             sequence: self.next_sequence.wrapping_add(distance),

@@ -842,6 +842,10 @@ impl<
         let place = self.bound.iter_mut().find(|place| {
             matches!(&***place, Some(bound) if matches!(bound.side, Served::Copies(_)) && bound.rests())
         })?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the sockets lie in a store of fixed size, and this empties a place of it"
+        )]
         match place.take() {
             Some(Bound {
                 side: Served::Copies(service),
@@ -862,6 +866,10 @@ impl<
         let place = self.bound.iter_mut().find(|place| {
             matches!(&***place, Some(bound) if matches!(bound.side, Served::Lends(_)) && bound.rests())
         })?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the sockets lie in a store of fixed size, and this empties a place of it"
+        )]
         match place.take() {
             Some(Bound {
                 side: Served::Lends(service),

@@ -132,6 +132,10 @@ impl<'a, 'p, Q, T, N: QueueNotify> Line<'a, 'p, Q, T, N> {
     /// # Errors
     ///
     /// The worker let the question go: there is no answer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the asking end is given away for the question it asks, and put back"
+    )]
     pub async fn call(&mut self, question: Q) -> Result<&T, LetGo<()>> {
         self.settled().await;
         self.end = match self.end.take() {
@@ -152,6 +156,10 @@ impl<'a, 'p, Q, T, N: QueueNotify> Line<'a, 'p, Q, T, N> {
     }
 
     /// Waits until no question is in work.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a poll gives the asking end away and puts it back before it ends"
+    )]
     async fn settled(&mut self) {
         poll_fn(|cx| match self.end.take() {
             Some(End::Asked(asked)) => match asked.poll(cx) {

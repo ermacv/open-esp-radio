@@ -41,6 +41,10 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Line<'a, Q, A, N, M> {
     /// The worker let the question go: it is given back.
     pub async fn call(&mut self, question: Q) -> Result<A, LetGo<Q>> {
         self.came().await;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the asking end is given away for the question it asks, and put back"
+        )]
         if let Some(End::Free(end)) = self.end.take() {
             self.end = Some(End::Asked(end.ask(question)));
         }
@@ -53,6 +57,10 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Line<'a, Q, A, N, M> {
 
     /// What came of the question in work, and the end free again; `None` when
     /// it is free already.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a poll gives the asking end away and puts it back before it ends"
+    )]
     async fn came(&mut self) -> Option<Result<A, LetGo<Q>>> {
         poll_fn(|cx| match self.end.take() {
             Some(End::Asked(asked)) => match asked.poll(cx) {

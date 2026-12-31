@@ -694,13 +694,16 @@ pub fn give<const H: u8, const T: u8>(asked: Ring, on: &OnHart<H>) -> Rung {
         entered: Span::NONE,
     };
     let (mut stores, mut reads, mut entered) = (Times::new(), Times::new(), Times::new());
-    let mut before = None;
+    // As the lines stand once the other hart is in its first state.
+    let mut before = [[0; ip::COUNT]; 2];
     for round in 1..=asked.rounds {
         if !until(STEP, || side.ready.load(SeqCst) == round) {
             rung.stopped = true;
             break;
         }
-        let before = before.get_or_insert_with(|| lines.stand());
+        if round == 1 {
+            before = lines.stand();
+        }
         // The hart is in its state by then, asleep if it sleeps.
         until(MICRO.wrapping_mul(2), || false);
         let twice = matches!(asked.state, State::Inside);
@@ -753,7 +756,7 @@ pub fn give<const H: u8, const T: u8>(asked: Ring, on: &OnHart<H>) -> Rung {
         if round == asked.rounds {
             // A second entry has its time, and then the lines are looked at.
             until(QUIET, || false);
-            rung.differing = differing(before, &lines.stand());
+            rung.differing = differing(&before, &lines.stand());
         }
         side.over.store(round, SeqCst);
     }

@@ -700,4 +700,7 @@ pub trait TxPort<
     /// told of it ([`Publish::key`]). What the hardware reads is not touched, the
     /// frames of a chain out: so it is never refused, whatever is on the air.
     fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, &mut [u8]));
+
+    /// Lend the first of those alone, as [`Self::rewrite`] lends each; nothing where none waits.
+    fn rewrite_head(&mut self, queue: Q, write: impl FnOnce(&mut R, &mut [u8]));
 }

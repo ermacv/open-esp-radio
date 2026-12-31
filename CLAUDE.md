@@ -299,8 +299,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `disallowed_methods` and `disallowed_types` are never allowed or
   expected at a crate root or for a module: a site expects one only at the
   method's or the type's own home, with its reason, and a site of debt
-  expects it at the site, naming the request that removes it. The root
-  `clippy.toml` holds the bans; there is no other. A table is read by its index
+  expects it at the site, naming the request that removes it. The methods
+  that fill or empty an `Option` are banned with them, and a site expects
+  that ban, with its reason, where an owner is given away by a destructor
+  or a poll, or where the `Option` is a place of a store of fixed size. The
+  root `clippy.toml` holds the bans; there is no other. A table is read by its index
   through `oer_portable_values_bounded::Index`, whose read reduces the index below
   the table's length where it reads: it is the one site that expects
   `clippy::indexing_slicing`, with that proof as its reason, and no crate

@@ -1125,19 +1125,18 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             };
             // What one arrival lets go is of one agreement, so of one sender: looked up once for the run.
             let mut of_it = handle;
-            loop {
+            next = loop {
                 let outside = both(others, agreements.retained());
                 self.next_in_order(section, &mut sender, of_it, outside);
-                next = agreements.pop_ready();
-                let same = next.take_if(|unit| {
-                    let header = section.round.unit(&*unit).head.header();
-                    header.is_some_and(|header| sender.sent(header))
-                });
-                match same {
-                    Some(unit) => of_it = unit,
-                    None => break,
+                let Some(unit) = agreements.pop_ready() else {
+                    break None;
+                };
+                let header = section.round.unit(&unit).head.header();
+                if !header.is_some_and(|header| sender.sent(header)) {
+                    break Some(unit);
                 }
-            }
+                of_it = unit;
+            };
         }
     }
 

@@ -479,14 +479,21 @@ impl StagedPlaces {
     }
 }
 
+/// Whether a round serviced the ring.
+enum Ring {
+    /// No unit was asked for yet.
+    Unread,
+    /// The places that its one service staged into.
+    Read(StagedPlaces),
+}
+
 /// One round over the port's receive.
 #[must_use = "a round is closed: its close returns every unit not taken"]
 pub struct Round<'p, 'id, P: ReceivePort<'id>> {
     port: &'p mut P,
     seal: Sealed,
     reclaimed: usize,
-    /// What the one service of the ring staged; none before the first unit is asked for.
-    staged: Option<StagedPlaces>,
+    ring: Ring,
     /// How many of them were given.
     next: u8,
     /// The units to go back at the close: those staged and not given, and those released.
@@ -518,7 +525,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             port,
             seal,
             reclaimed,
-            staged: None,
+            ring: Ring::Unread,
             next: 0,
             back: PlaceSet::EMPTY,
             brand: PhantomData,
@@ -536,19 +543,27 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         let Self {
             port,
             seal,
-            staged,
+            ring,
             next,
             back,
             ..
         } = self;
-        let staged = match staged {
-            Some(staged) => staged,
-            None => {
-                let staged = staged.insert(StagedPlaces::EMPTY);
-                port.round_service(seal, staged);
-                // One not asked for goes back at the close.
-                *back = back.union(staged.all);
-                staged
+        let mut first = false;
+        let staged = loop {
+            match ring {
+                // The port writes them where they stay.
+                Ring::Unread => {
+                    *ring = Ring::Read(StagedPlaces::EMPTY);
+                    first = true;
+                }
+                Ring::Read(staged) => {
+                    if first {
+                        port.round_service(seal, staged);
+                        // One not asked for goes back at the close.
+                        *back = back.union(staged.all);
+                    }
+                    break staged;
+                }
             }
         };
         let place = staged.at(*next)?;
@@ -565,9 +580,9 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// Whether the ring stands for a unit over several buffers that has no place: one that waits in the
     /// last of them ([`UnitHandle::Last`]) stops all that is received. Quiet before the ring was serviced.
     pub fn stands(&mut self) -> Signal {
-        match self.staged {
-            Some(_) => self.port.round_stands(&self.seal),
-            None => Signal::Quiet,
+        match self.ring {
+            Ring::Read(_) => self.port.round_stands(&self.seal),
+            Ring::Unread => Signal::Quiet,
         }
     }
 

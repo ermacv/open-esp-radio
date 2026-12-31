@@ -1192,6 +1192,10 @@ where
     fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, &mut [u8])) {
         self.transmit(|port| port.rewrite(queue, write));
     }
+
+    fn rewrite_head(&mut self, queue: Q, write: impl FnOnce(&mut R, &mut [u8])) {
+        self.transmit(|port| port.rewrite_head(queue, write));
+    }
 }
 
 impl<

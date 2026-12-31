@@ -100,8 +100,8 @@ pub struct LendingLanes<
     lanes: SocketLanes<'a, 'm, B, SIZE, RECEIVED, CREDITS>,
     lent: Queue<Lent<'m, B, H>, RECEIVED>,
     // Made when the lanes are split.
-    lane: Option<LentLane<'a, 'm, B, H, RECEIVED>>,
-    service: Option<LendingService<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>>,
+    lane: MaybeUninit<LentLane<'a, 'm, B, H, RECEIVED>>,
+    service: MaybeUninit<LendingService<'a, 'm, B, SIZE, RECEIVED, CREDITS, H>>,
 }
 
 impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
@@ -119,15 +119,15 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, 
         } = place.write(Self {
             lanes: SocketLanes::empty(),
             lent: Queue::empty(),
-            lane: None,
-            service: None,
+            lane: MaybeUninit::uninit(),
+            service: MaybeUninit::uninit(),
         });
         let (tells, hears) = lent.split();
-        let lane = &*lane.insert(LentLane { tells, hears });
+        let lane = &*lane.write(LentLane { tells, hears });
         let RestingLanes { side, service: end } = lanes.split();
         RestingLendingLanes {
             side,
-            service: service.insert(LendingService {
+            service: service.write(LendingService {
                 end,
                 lent: LentEnd(lane),
             }),

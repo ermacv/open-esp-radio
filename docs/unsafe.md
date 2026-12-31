@@ -40,7 +40,7 @@ it:
 - The one `clippy.toml` (`one_clippy_configuration_serves_the_tree`) is the
   catalogue the bans read: direct `core::mem::{zeroed, transmute}` and their
   `std` counterparts and the methods only their home calls, each with its
-  reason; the methods that panic, plain; the assertion macros; the types. A
+  reason; those that fill or empty an `Option`; the methods that panic, plain; the assertion macros; the types. A
   field's value is `oer_portable_values_bounded::bits::U32<WIDTH>`, which
   no constructor truncates, so no ban is needed for it (the `bits`
   module's compile-fail examples show the refusal).
@@ -51,7 +51,9 @@ it:
   host line's (code built only for the
   chip, under `cfg_attr(target_arch = "riscv32", …)`). `disallowed_methods`
   is expected at a banned method's own home, with its reason, or at a site of
-  debt, naming its step; never at a crate root. The
+  debt, naming its step; that of a method which fills or empties an `Option`,
+  where an owner is given away by a destructor or a poll, or where the `Option`
+  is a place of a store of fixed size; never at a crate root. The
   compiler holds that a silence says its reason and that its lint still
   fires; a layer test holds that no code but a test's switches off the lints
   that ask for it, or a group at once

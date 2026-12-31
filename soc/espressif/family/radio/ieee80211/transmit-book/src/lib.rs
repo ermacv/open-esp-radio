@@ -721,6 +721,30 @@ where
             self.device.unready(hardware);
         }
     }
+
+    /// Lend the frame at `at`, which waits, to `write`; the one that lies behind it.
+    fn lends<K, const BYTES: usize>(
+        &mut self,
+        at: Index<N>,
+        write: impl FnOnce(&mut R, &mut [u8]),
+    ) -> Option<Index<N>>
+    where
+        D: Device<N, BYTES, H, Chain<Q, N>, K>,
+    {
+        let Lying {
+            frame: lies,
+            behind,
+        } = self.book.buffers.frame_mut(at)?;
+        let Lies {
+            memory,
+            laid,
+            record,
+            ..
+        } = lies;
+        self.device
+            .rewrite((at, *laid), memory, |mpdu| write(record, mpdu));
+        behind
+    }
 }
 
 impl<Q, R, D, K, const N: usize, const BYTES: usize, const H: usize, const QUEUES: usize>
@@ -994,25 +1018,17 @@ where
         // The chain's frames, which the hardware reads, are the first: those
         // that wait are after them.
         let out = self.out::<K, BYTES>(queue);
-        let book = &mut *self.book;
-        let mut next = book.waits(queue, out);
+        let mut next = self.book.waits(queue, out);
         while let Some(at) = next {
-            let Some(Lying {
-                frame: lies,
-                behind,
-            }) = book.buffers.frame_mut(at)
-            else {
-                break;
-            };
-            next = behind;
-            let Lies {
-                memory,
-                laid,
-                record,
-                ..
-            } = lies;
-            self.device
-                .rewrite((at, *laid), memory, |mpdu| write(record, mpdu));
+            next = self.lends::<K, BYTES>(at, &mut write);
+        }
+    }
+
+    fn rewrite_head(&mut self, queue: Q, write: impl FnOnce(&mut R, &mut [u8])) {
+        self.touches_what_waits::<K, BYTES>(queue);
+        let out = self.out::<K, BYTES>(queue);
+        if let Some(at) = self.book.waits(queue, out) {
+            self.lends::<K, BYTES>(at, write);
         }
     }
 }

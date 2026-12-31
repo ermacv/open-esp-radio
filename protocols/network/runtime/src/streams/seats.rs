@@ -634,6 +634,10 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
                     .iter()
                     .any(|place| matches!(place, Some(end) if end.lanes.role.get() == Role::Serves(number)))
             };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the listeners lie in a store of fixed size, and this empties a place of it"
+            )]
             if place.is_some()
                 && !served()
                 && let Some(listener) = place.take()

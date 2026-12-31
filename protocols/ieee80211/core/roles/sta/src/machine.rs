@@ -2908,9 +2908,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         if let Some(reason) = reason {
             return Err(StaProfileRefused { profile, reason });
         }
-        if let Some(previous) = self.profile.replace(profile) {
+        if let Some(previous) = &self.profile {
             self.pmksa.forget_context(&previous.ssid);
         }
+        self.profile = Some(profile);
         self.past = Past::NONE;
         Ok(())
     }
