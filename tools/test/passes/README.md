@@ -58,8 +58,8 @@ MAC up and starts the port, all by the product's own code, and nothing of that c
 The devices are the models of the driver's tests
 ([the MAC's](../../../ip/espressif/wifi-mac/model/src/lib.rs)). They stay on the computer: the evaluator gives them each
 access of a register, and what they do is no instruction of the count. The memory that the MAC reaches lies with them.
-A case says what the air does by a call of an empty function: a frame lands, the air ends what is published, the MAC
-interrupts. The evaluator then enters the program's own handler.
+A case says what the air does by a call of an empty function: a frame lands, the air ends what is published and says
+whether that was anything, the MAC interrupts. The evaluator then enters the program's own handler.
 
 Its network answers a buffer in the call that grants it and says how many frames wait, as the product's does. The
 radio's session is not in it, which answers at the start alone.
@@ -87,10 +87,13 @@ makes otherwise than the one that an image has: the cases above cost 1 to 4 % mo
 The names of these begin with `station`: a program with a socket, the network's service, both ends of the bridge, the
 engine of a station and the chip's port, with the numbers of the station's image. `station received 4` is some of what
 `port`, `bridge` and `network` count apart, and the wakes and turns between them, which those cases choose and this one
-does not.
+does not. **The data's level is the product's own**, [`level::serve`](../../../protocols/ieee80211/runtime/src/station_alone/level.rs):
+beside the data's turn a pass has the wait, the look at what came, the commands and their ends, and the installation's
+machine. The machine starts the port. One rate stands for the family's rate control, and the timer's registers are not in it.
 
 | Case | What one is |
 |---|---|
+| nothing | A wake of the level for which nobody has anything: one pass, and the wait behind it |
 | received 1, 4, 8 at once | So many datagrams that one interrupt tells of, from their landing until a program read them |
 | received 8 and 8 meanwhile | Eight, and eight more that land as the network takes the first |
 | received 48 behind | So many, eight an interrupt, that land before the network has its turn: they take every place of the staging, the ring is left with the last of them, and most wait for the network until it reads. So does a hart that is short of time find them |

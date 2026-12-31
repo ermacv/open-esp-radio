@@ -10,7 +10,8 @@ use oer_portable_values_bounded::Index;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AccessPointReceive, GateNow, InterfaceProtection, InterfaceRights, LinkMetric,
-    PhyRate, ReceiveRule as Rule, Running, SupportedFilter, TransmitGate,
+    PhyRate, RadioPort as _, ReceiveRule as Rule, StartPoll, StopRight, Stopped, SupportedChannel,
+    SupportedFilter, TransmitGate,
 };
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -37,8 +38,9 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
 use crate::numbers::{AGREEMENTS, BUFFERS, GROUPS, STAGING, WINDOW};
-use crate::port::{ChipPort, MPDU, PortLent, PortRoom};
-use crate::says::{airs, interrupts, lands, mark, over};
+use crate::port::{Caps, ChipPort, MPDU, PortLent, PortRoom};
+use crate::radio::Session;
+use crate::says::{Air, airs, interrupts, lands, mark, over};
 
 #[allow(dead_code, reason = "each of the two programs has cases of its own")]
 #[path = "../../program/src/cases/around.rs"]
@@ -144,18 +146,34 @@ impl Way {
 }
 
 /// A case, `way` with so many clients linked, over `network`.
+/// The rights of an installation of the access point's.
+pub(crate) type OfTheLife<'id> = (
+    Stopped<'id>,
+    StopRight<'id>,
+    InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
+    TransmitGate<'id>,
+);
+
 pub(crate) fn play<'id, N: Played>(
     port: &mut ChipPort<'_, 'id>,
-    (data, gate): (
-        InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
-        TransmitGate<'id>,
-    ),
-    running: Running<'id>,
+    (stopped, _, data, gate): OfTheLife<'id>,
+    (mut session, channel): (Session<'_>, SupportedChannel<Caps>),
     network: &mut N,
     (way, linked): (Way, u8),
 ) -> ! {
-    let mut now = Instant::from_micros(1);
     let mut cx = Context::from_waker(Waker::noop());
+    // The port looks for the MAC's ready edge by this time, which a turn of the loop moves.
+    let mut now = Instant::from_micros(1);
+    let mut starting = port.start(stopped, channel, now);
+    let running = loop {
+        now = now.saturating_add(Duration::from_micros(10));
+        starting = match port.poll_start(starting, &mut cx, now) {
+            Ok(StartPoll::Running(running)) => break running,
+            Ok(StartPoll::Pending(starting)) => starting,
+            Err(_) => panic!("the port starts"),
+        };
+        session.answers(&mut cx);
+    };
     let mut room = Box::new(MaybeUninit::uninit());
     let mut fragments = [const { FragmentContext::new() }; 3];
     let mut engine: oer_portable_memory_placement::Occupied<'_, Engine<'_, '_, '_>> = Engine::place(
@@ -218,6 +236,16 @@ pub(crate) fn play<'id, N: Played>(
                 mark(3);
                 owed = data::turn(&mut engine, owed, came, &mut turn!());
             }
+        };
+    }
+    // The air ends what is published, and the level goes on until nothing is left.
+    macro_rules! ends {
+        () => {
+            if airs() == Air::Nothing {
+                panic!("a chain is published");
+            }
+            interrupts();
+            passes!();
         };
     }
     let EngineData::Rested(rested) = engine.data() else {
@@ -305,9 +333,7 @@ pub(crate) fn play<'id, N: Played>(
         lands(&addba_of_first());
         interrupts();
         passes!();
-        airs();
-        interrupts();
-        passes!();
+        ends!();
     }
     // The links are read behind the bridge.
     passes!();
@@ -361,16 +387,12 @@ pub(crate) fn play<'id, N: Played>(
                 lands(&frames[0]);
                 interrupts();
                 passes!();
-                airs();
-                interrupts();
-                passes!();
+                ends!();
             }
             Way::Sent | Way::SentTogether(_) => {
                 network.waits(together);
                 passes!();
-                airs();
-                interrupts();
-                passes!();
+                ends!();
             }
         }
         if number > WARM {

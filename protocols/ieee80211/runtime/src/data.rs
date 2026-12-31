@@ -37,6 +37,12 @@
 //! go for something else that came, and no signal is lost with it. And each has a section that
 //! takes it, so none stands for good and keeps the task from waiting: its level's CPU is the
 //! application's while it waits.
+//!
+//! **What [`wait`] answers is what the pass behind it is over**: the sources are not asked twice. Each fact in it stands
+//! until its section took it, whoever asks meanwhile: `tx` until a settlement finds no ended chain, `rx` until a
+//! round took what lies there, `needs_stop` until the stop is asked, `sends` until an intake took the network's word and its
+//! answers, `receives` until a receive round begins. What comes behind the answer is in none of them, and the
+//! next [`wait`] asks each source before it waits, so it is late by one pass and not lost.
 
 use core::future::{pending, poll_fn};
 use core::task::{Context, Poll};
@@ -115,6 +121,15 @@ impl Came {
     }
 }
 
+/// What came by now, whatever it is.
+pub async fn look<'id>(
+    port: &mut impl PortWake<'id>,
+    network: &mut impl NetworkWake,
+    timer: &impl Timer,
+) -> Came {
+    poll_fn(|cx| Poll::Ready(Came::poll(port, network, cx, timer.now()))).await
+}
+
 /// Wait until a pass may have work: a source has something, a round is `owed`, the engine's or
 /// the port's deadline came, or its task was woken. What came may be nothing, when time alone
 /// did or somebody else woke: a turn over it calls no section, and what else its caller has
@@ -149,9 +164,7 @@ where
     // What came already asks for no deadline: it goes over all that waits by the clock.
     // Nothing here changes what the engine reads.
     let reading = engine.reading();
-    let came = poll_fn(|cx| Poll::Ready(Came::poll(port, network, cx, timer.now())))
-        .await
-        .worked_on(reading);
+    let came = look(port, network, timer).await.worked_on(reading);
     if owed == Rest::Round || !came.is_empty() {
         return came;
     }
