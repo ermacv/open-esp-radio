@@ -513,7 +513,7 @@ impl Listens {
             .collect()
     }
 
-    fn octets(self) -> Result<Vec<u8>, Failure> {
+    pub fn octets(self) -> Result<Vec<u8>, Failure> {
         let given = self.0.end(END)?;
         std::fs::read(&given.file).map_err(|error| {
             Failure::NotJudged(Cause::Stand, format!("{}: {error}", given.file.display()))

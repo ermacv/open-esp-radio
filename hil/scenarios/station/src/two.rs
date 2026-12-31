@@ -56,11 +56,18 @@ pub fn main() -> Main {
 }
 
 /// The cases with a phone as the second station, and one board.
-const WITH_A_PHONE: [Case; 1] = [Case {
-    name: "the-router-to-a-phone-too",
-    within: Duration::from_secs(480),
-    run: to_a_phone_too,
-}];
+const WITH_A_PHONE: [Case; 2] = [
+    Case {
+        name: "the-router-to-a-phone-too",
+        within: Duration::from_secs(480),
+        run: to_a_phone_too,
+    },
+    Case {
+        name: "a-phone-is-the-access-point",
+        within: Duration::from_secs(240),
+        run: of_a_phone,
+    },
+];
 
 const PHONE_NEEDS: [Need; 4] = {
     let [router, laptop, air] = NEEDS;
@@ -430,3 +437,80 @@ const TO_THEM: Duration = LASTS.saturating_add(Duration::from_millis(500));
 /// How long a device may take to answer behind its time, and the router to end its count.
 const BEHIND: Duration = Duration::from_secs(10);
 const END: Duration = Duration::from_secs(40);
+
+/// MEASURE (tasks/772, 7): a script for the phone, over `adb`'s standard input, and what it printed.
+fn the_phone(script: &str) -> Result<String, Failure> {
+    use std::io::Write as _;
+    use std::process::{Command, Stdio};
+    let wrong = |why: String| Failure::NotJudged(Cause::Stand, why);
+    let mut shell = Command::new("adb")
+        .arg("shell")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| wrong(format!("adb: {error}")))?;
+    if let Some(mut input) = shell.stdin.take() {
+        input
+            .write_all(script.as_bytes())
+            .map_err(|error| wrong(format!("adb: {error}")))?;
+    }
+    let said = shell
+        .wait_with_output()
+        .map_err(|error| wrong(format!("adb: {error}")))?;
+    Ok(String::from_utf8_lossy(&said.stdout).into_owned())
+}
+
+/// MEASURE: the phone's access point, stopped as this goes.
+struct Hotspot;
+
+impl Drop for Hotspot {
+    fn drop(&mut self) {
+        let _said = the_phone("cmd wifi stop-softap </dev/null >/dev/null 2>&1\nexit 0\n");
+    }
+}
+
+/// MEASURE: a network of a phone's own, and what it does with a station that says it is an SU beamformee. No address and no
+/// name of the phone's is told.
+fn of_a_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_station::{Connect, NameNetwork, Named, Read, ReadRefused};
+    use std::io::Read as _;
+    const NAME: &str = "oer-hil-softap";
+    let mut random = [0_u8; 12];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut file| file.read_exact(&mut random))
+        .map_err(|error| Failure::NotJudged(Cause::Stand, error.to_string()))?;
+    let password: String = random.iter().map(|octet| format!("{octet:02x}")).collect();
+    let ear = Listens::to_a_joining(cx, "phone.pcap")?;
+    let _hotspot = Hotspot;
+    let said = the_phone(&format!(
+        "a=$(ip -o link | cut -d: -f2 | sort)\n\
+         cmd wifi start-softap {NAME} wpa2 {password} -b 2 -f 2472 </dev/null >/dev/null 2>&1; echo started=$?\n\
+         sleep 6\n\
+         for i in $(ip -o link | cut -d: -f2 | sort); do case \"$a\" in *$i*) ;; *) echo new-interface \
+         inet=$(ip -o -4 addr show dev $i | wc -l) inet6=$(ip -o -6 addr show dev $i | wc -l);; esac; done\nexit 0\n"
+    ))?;
+    cx.measure("phone-says", json!(said));
+    let long = |_| Failure::Defect("a name is too long".to_owned());
+    let named = NameNetwork {
+        name: heapless::Vec::from_slice(NAME.as_bytes()).map_err(long)?,
+        password: heapless::Vec::from_slice(password.as_bytes()).map_err(long)?,
+        security: Security::Wpa2,
+    };
+    let taken = cx.device(DUT)?.call(named, Duration::from_secs(20))?;
+    check(matches!(taken, Named::Taken { .. }), format!("{taken:?}"))?;
+    let connected = cx.device(DUT)?.call(Connect, Duration::from_secs(40))?;
+    cx.measure("connected", json!(format!("{connected:?}")));
+    for second in 0..3 {
+        std::thread::sleep(Duration::from_secs(12));
+        let refused = cx.device(DUT)?.call(ReadRefused, Duration::from_secs(5))?;
+        let stands = cx.device(DUT)?.call(Read, Duration::from_secs(5))?;
+        cx.measure(
+            format!("behind-{second}"),
+            json!({ "words": format!("{refused:?}"), "link": format!("{:?}", stands.link),
+                "address": stands.address.is_some(), "interrupted": stands.interrupted }),
+        );
+    }
+    let _file = ear.octets()?;
+    Ok(())
+}
