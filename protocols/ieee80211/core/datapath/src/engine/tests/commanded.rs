@@ -1604,6 +1604,140 @@ fn a_station_says_that_it_leaves_and_that_it_is_back() {
     });
 }
 
+/// How the station's word goes that it leaves or is back.
+fn how(around: &Beside<'_>) -> SaysHow {
+    SaysHow {
+        plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::new(2).unwrap()),
+        until: Instant::from_micros(around.micros).saturating_add(LONG),
+    }
+}
+
+/// The access point sends until it has heard that the station sleeps. What comes before that was acknowledged, so it goes to the
+/// network, and is no hole of its agreement; so does what comes behind the word, by the same agreement.
+#[test]
+fn what_comes_as_the_station_leaves_is_taken() {
+    on_open(|engine, mut around| {
+        around.port.land(&receive::addba(0), receive::meta());
+        let _ = engine.received(&mut around.turn());
+        answers(engine, &mut around, VOICE, Air::Ack);
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Away, how(&around)),
+            &mut around.turn(),
+        );
+        for (number, tag) in [(0, 7), (1, 8)] {
+            // The first while its word waits behind the chain on the air.
+            around
+                .port
+                .land(&receive::qos_data(number, tag), receive::meta());
+            let _ = engine.received(&mut around.turn());
+            answers(engine, &mut around, BEST_EFFORT, Air::Ack);
+        }
+        assert_eq!(receive::tags(&around), [7, 8]);
+        let refused = engine.interface().unwrap().refusals();
+        assert_eq!(refused, RxRefusals::default());
+    });
+}
+
+/// Behind the word that it sleeps nothing of the engine's goes, for each frame of it would say that the station is awake
+/// (IEEE Std 802.11-2024, 11.2.3.2): an agreement that is asked for then is answered from the word that it is back on.
+#[test]
+fn the_engine_answers_nothing_behind_the_word_that_it_leaves() {
+    on_open(|engine, mut around| {
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Away, how(&around)),
+            &mut around.turn(),
+        );
+        answers(engine, &mut around, VOICE, Air::Ack);
+        around.port.land(&receive::addba(0), receive::meta());
+        let _ = engine.received(&mut around.turn());
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let kinds = |around: &Beside<'_>| -> Vec<(u8, u8)> {
+            sent(around).iter().map(|mpdu| (mpdu[0], mpdu[1])).collect()
+        };
+        assert_eq!(kinds(&around), [(0xc8, 0x11)]);
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Home, how(&around)),
+            &mut around.turn(),
+        );
+        answers(engine, &mut around, VOICE, Air::Ack);
+        answers(engine, &mut around, VOICE, Air::Ack);
+        let went = kinds(&around);
+        assert_eq!(went[..2], [(0xc8, 0x11), (0xc8, 0x01)]);
+        assert!(went[2..].contains(&(0xd0, 0x00)), "{went:?}");
+        assert!(went[2..].contains(&(0x88, 0x01)), "{went:?}");
+    });
+}
+
+/// A link that its controller held refuses on: the leaving opens nothing.
+#[test]
+fn a_held_link_refuses_as_the_station_leaves_too() {
+    on_open(|engine, mut around| {
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Away, how(&around)),
+            &mut around.turn(),
+        );
+        around.port.land(&receive::qos_data(0, 7), receive::meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(receive::tags(&around).is_empty());
+        assert_eq!(engine.interface().unwrap().refusals().link_held, 1);
+    });
+}
+
+/// One that is held as the station leaves refuses from then on: a farewell means it.
+#[test]
+fn a_link_held_behind_the_leaving_refuses() {
+    on_open(|engine, mut around| {
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Away, how(&around)),
+            &mut around.turn(),
+        );
+        linked(&mut *engine, |peer| {
+            let _ = peer.hold(&mut around.turn());
+        });
+        around.port.land(&receive::qos_data(0, 7), receive::meta());
+        let _ = engine.received(&mut around.turn());
+        assert!(receive::tags(&around).is_empty());
+        assert_eq!(engine.interface().unwrap().refusals().link_held, 1);
+    });
+}
+
+/// A silence around a move takes what comes, and does so of a station that leaves meanwhile. Its end lets nothing of ours go:
+/// that is the word's that the station is back.
+#[test]
+fn a_silence_that_ends_leaves_the_station_away() {
+    on_open(|engine, mut around| {
+        let _ = engine.command(StationCommand::Rest(tickets().rest), &mut around.turn());
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Away, how(&around)),
+            &mut around.turn(),
+        );
+        around.port.land(&receive::qos_data(0, 7), receive::meta());
+        let _ = engine.received(&mut around.turn());
+        assert_eq!(receive::tags(&around), [7]);
+        around.net.offer(1, UP0, DESTINATION);
+        let _ = engine.offered(&mut around.turn());
+        let _ = engine.command(
+            StationCommand::Release(tickets().release, LetGo::FromRest),
+            &mut around.turn(),
+        );
+        let data = |around: &Beside<'_>| sent(around).iter().filter(|mpdu| mpdu[0] == 0x88).count();
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(data(&around), 0);
+        let _ = engine.command(
+            StationCommand::Is(tickets().is, StationIs::Home, how(&around)),
+            &mut around.turn(),
+        );
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(data(&around), 1);
+    });
+}
+
 /// A farewell that is not sent ends its link all the same, and says so once the link's key is gone.
 #[test]
 fn a_farewell_that_does_not_go_ends_its_link_too() {

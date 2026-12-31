@@ -253,6 +253,12 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
   `Rest` ends with its release, with the move, whose silence takes its place, or with the link. The silence behind a
   move ends with any frame of the access point's that came on the new channel, or with the link. What waits in either
   ends by its own time.
+- **A station that leaves for a while takes what still comes** (`HeldFor::Leaves`). From its controller's `StationIs::Away` on
+  its own data rests; its word that it sleeps goes behind what is on the air, and the access point sends until it has heard
+  that. The MAC acknowledges those frames, so one that was refused would be sent by nobody again and would be a hole of its
+  agreement. A link that was held before refuses on, and one that is held behind it refuses from then. Behind the word nothing
+  of the engine's goes until the station is back: each frame of it would say that the station is awake (IEEE Std 802.11-2024,
+  11.2.3.2).
 - **A wider channel of the same primary is no other place** (`Leaves::Widens`). The gate shuts for the retune, so a chain on
   the air ends first; behind it nobody is silent, a BSS of ours runs on, and what was laid for the stay goes. Links, numbers
   and agreements are as they were. How wide a frame goes from there on is the BSS's rules' to say (`BssData::widest`).

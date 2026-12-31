@@ -470,6 +470,10 @@ enum HeldFor {
     /// it verified it (IEEE Std 802.11-2024, 12.7.6.5), so a frame that the key verifies says that it has
     /// it.
     Went,
+    /// That the station, which carried, is back on its channel. Its own data rests from its word that it leaves on; what the
+    /// controller gives and what the engine says of the station's sleep goes. What comes is taken: the access point sends
+    /// until it has heard that the station sleeps, and the MAC has acknowledged that, so nobody sends it again.
+    Leaves,
     /// The end of a silence around a move of the network: nothing of the station's goes on the BSS's
     /// channel, its data as little as its controller's frames and the engine's own. What comes is taken
     /// as it was before. Behind it the link is as it says.
@@ -494,6 +498,8 @@ enum Behind {
     Held,
     /// Held as [`HeldFor::Went`].
     Went,
+    /// Held as [`HeldFor::Leaves`].
+    Leaves,
 }
 
 impl Carriage {
@@ -509,7 +515,7 @@ impl Carriage {
         match self {
             Self::Carrying
             | Self::Held {
-                waits: HeldFor::Silence(_, Behind::Carries),
+                waits: HeldFor::Leaves | HeldFor::Silence(_, Behind::Carries | Behind::Leaves),
                 ..
             } => Carrying::Carrying,
             Self::Held { .. } => Carrying::Held,
@@ -533,10 +539,32 @@ impl Carriage {
         match self {
             Self::Carrying => *self = Self::held(now),
             Self::Held { waits, .. } => match waits {
-                HeldFor::Went => *waits = HeldFor::Word,
+                HeldFor::Went | HeldFor::Leaves => *waits = HeldFor::Word,
                 HeldFor::Silence(_, behind) => *behind = Behind::Held,
                 HeldFor::Word | HeldFor::Came(_) => {}
             },
+        }
+    }
+
+    /// The station leaves its channel for a while from `now` on ([`HeldFor::Leaves`]). A link that was held stays so, and
+    /// goes on refusing.
+    const fn leaves(&mut self, now: Instant) {
+        match self {
+            Self::Carrying => {
+                *self = Self::Held {
+                    since: now,
+                    waits: HeldFor::Leaves,
+                }
+            }
+            Self::Held {
+                waits: HeldFor::Silence(_, behind @ Behind::Carries),
+                ..
+            } => *behind = Behind::Leaves,
+            Self::Held {
+                waits: HeldFor::Leaves | HeldFor::Silence(_, Behind::Leaves),
+                ..
+            } => {}
+            Self::Held { .. } => self.hold(now),
         }
     }
 
@@ -545,7 +573,9 @@ impl Carriage {
         if let Self::Held { waits, .. } = self {
             match waits {
                 HeldFor::Silence(_, behind) => *behind = Behind::Went,
-                HeldFor::Word | HeldFor::Came(_) | HeldFor::Went => *waits = HeldFor::Went,
+                HeldFor::Word | HeldFor::Came(_) | HeldFor::Went | HeldFor::Leaves => {
+                    *waits = HeldFor::Went;
+                }
             }
         }
     }
@@ -577,6 +607,7 @@ impl Carriage {
                 match waits {
                     HeldFor::Word | HeldFor::Came(_) => Behind::Held,
                     HeldFor::Went => Behind::Went,
+                    HeldFor::Leaves => Behind::Leaves,
                     HeldFor::Silence(_, behind) => behind,
                 },
             ),
@@ -612,6 +643,10 @@ impl Carriage {
             Behind::Went => Self::Held {
                 since,
                 waits: HeldFor::Went,
+            },
+            Behind::Leaves => Self::Held {
+                since,
+                waits: HeldFor::Leaves,
             },
         };
         true
@@ -4361,6 +4396,13 @@ impl<Pace> Kept<Pace> {
                     self.carriage,
                     Carriage::Held {
                         waits: HeldFor::Went,
+                        ..
+                    }
+                ),
+                matches!(
+                    self.carriage,
+                    Carriage::Held {
+                        waits: HeldFor::Leaves | HeldFor::Silence(_, Behind::Leaves),
                         ..
                     }
                 ),
