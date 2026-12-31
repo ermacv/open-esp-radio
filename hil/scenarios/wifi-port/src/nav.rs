@@ -1100,7 +1100,6 @@ fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = turns::comes(&mut guest, "vendors-", &network, "he20")?;
     let own = joined.own.octets();
     guest.case().measure("vendors/own", serde_json::json!(own));
-    guest.ask("SPEAK 60000", STEP)?;
     let none = Cycle {
         reserves: None,
         ended_by: None,
@@ -1112,6 +1111,7 @@ fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
         after_millis: 0,
         times: 100,
     };
+    guest.ask("SPEAK 4000", STEP)?;
     let row = |cx: &mut Cx<'_>, name: &str, cycle: Cycle| -> Result<Vec<u8>, Failure> {
         let listening = ear::the_laptop_listens(cx, &format!("vendors-{name}.pcap"), CHANNEL)?;
         let went = cx.device(speaks)?.call(cycles(cycle), STEP)?;
@@ -1142,6 +1142,15 @@ fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
         .measure("vendors/color", serde_json::json!(color));
     for (name, cycle) in [
         (
+            "rts-8288",
+            Cycle {
+                reserves: Some((Stranger, Third, false)),
+                rest_millis: 0,
+                after_millis: 12,
+                ..none
+            },
+        ),
+        (
             "foreign-4096",
             Cycle {
                 airs: [air(FOREIGN, LONG, true), None],
@@ -1163,15 +1172,6 @@ fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         ),
         (
-            "rts-8288",
-            Cycle {
-                reserves: Some((Stranger, Third, false)),
-                rest_millis: 0,
-                after_millis: 12,
-                ..none
-            },
-        ),
-        (
             "foreign-4096-again",
             Cycle {
                 airs: [air(FOREIGN, LONG, true), None],
@@ -1179,6 +1179,14 @@ fn the_vendors_nav(cx: &mut Cx<'_>) -> Result<(), Failure> {
             },
         ),
     ] {
+        // The one before is over, and the link stands.
+        std::thread::sleep(Duration::from_secs(2));
+        let level = guest.ask("LEVEL", STEP)?;
+        guest.case().measure(
+            format!("vendors/{name}/level"),
+            serde_json::json!(format!("{level:?}")),
+        );
+        guest.ask("SPEAK 4000", STEP)?;
         let _heard = row(guest.case(), name, cycle)?;
     }
     let level = guest.ask("LEVEL", STEP)?;
