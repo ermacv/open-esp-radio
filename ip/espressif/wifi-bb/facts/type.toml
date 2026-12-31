@@ -180,9 +180,24 @@ accuracy = "exact"
 [review.entity."AGC_ANTENNA_CONTROL.AGC_DISABLE"]
 sources = ["ROM_REV0_PHY_BASEBAND_NAMES_20261228", "ESP_IDF_4D59230D_S31_SLEEP_PHY_20261228", "S31_MMIO_DECLARED_20107030"]
 
-[review.entity."AGC_ANTENNA_CONTROL.BITS_6_10_OPAQUE"]
-sources = ["S31_MMIO_USE_20107030", "S31_MMIO_DECLARED_20107030"]
-accuracy = "exact"
+[review.entity."AGC_ANTENNA_CONTROL.BITS_0_2_OPAQUE"]
+sources = ["HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231"]
+completeness = "partial"
+
+[review.entity."AGC_ANTENNA_CONTROL.BIT_3_OPAQUE"]
+sources = ["HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231"]
+completeness = "partial"
+
+[review.entity."AGC_ANTENNA_CONTROL.BITS_6_7_OPAQUE"]
+sources = ["HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231"]
+completeness = "partial"
+
+[review.entity."AGC_ANTENNA_CONTROL.BIT_8_OPAQUE"]
+sources = ["HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231"]
+completeness = "partial"
+
+[review.entity."AGC_ANTENNA_CONTROL.BITS_9_10_OPAQUE"]
+sources = ["HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231"]
 completeness = "partial"
 
 [review.entity."AGC_ANTENNA_CONTROL.BITS_18_28_OPAQUE"]
@@ -745,8 +760,76 @@ accuracy = "exact"
 sources = ["ROM_REV0_PHY_AGC"]
 accuracy = "exact"
 
+[review.entity."WORD_085C_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_085C_CHANGING.BITS_6_29_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."RX_FREQUENCY_OFFSET_0"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."RX_FREQUENCY_OFFSET_0.VALUE"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08A8_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08A8_CHANGING.BITS_1_31_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08AC_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08AC_CHANGING.BITS_0_11_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08BC_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08BC_CHANGING.BITS_0_26_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."RX_FREQUENCY_OFFSET_1"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."RX_FREQUENCY_OFFSET_1.VALUE"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08C4_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08C4_CHANGING.BITS_0_19_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08D0_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
+[review.entity."WORD_08D0_CHANGING.BITS_28_29_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
+
 [review.entity."WORD_08B8_OPAQUE"]
 sources = ["ROM_REV0_PHY_CFO_SPUR_CONTROLS"]
+
+[review.entity."WORD_08B8_OPAQUE.BITS_0_27_CHANGING"]
+sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
+completeness = "partial"
 
 [review.entity."WORD_08B8_OPAQUE.BITS_29_31_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_201078B8"]
@@ -1653,10 +1736,34 @@ class = "plain"
 description = "The automatic gain control stands: phy_disable_agc sets it, phy_enable_agc clears it, and ESP-IDF calls it FECOEX_AGC_DIS. Instruction-exact AGC disable/enable gate."
 
 [[registers.fields]]
-name = "BITS_6_10_OPAQUE"
-bits = "10:6"
+name = "BITS_0_2_OPAQUE"
+bits = "2:0"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Each turned over by itself changed nothing in the reception of HE SU, nor did it let LDPC or 1x HE-LTF in (HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231)."
+
+[[registers.fields]]
+name = "BIT_3_OPAQUE"
+bits = "3"
+class = "plain"
+description = "Zero behind the start. Set, 802.11b comes whole and OFDM, HT and HE hardly: 24, 38 and 5 of 200 frames (HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231). What it is for is not known."
+
+[[registers.fields]]
+name = "BITS_6_7_OPAQUE"
+bits = "7:6"
+class = "plain"
+description = "As BITS_0_2_OPAQUE: each turned over by itself changed nothing that was looked at."
+
+[[registers.fields]]
+name = "BIT_8_OPAQUE"
+bits = "8"
+class = "plain"
+description = "Zero behind the start. Set, nothing is received: no frame of 802.11b, OFDM, HT or HE (HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231). What it is for is not known."
+
+[[registers.fields]]
+name = "BITS_9_10_OPAQUE"
+bits = "10:9"
+class = "plain"
+description = "As BITS_0_2_OPAQUE: each turned over by itself changed nothing that was looked at."
 
 [[registers.fields]]
 name = "BITS_18_28_OPAQUE"
@@ -2736,6 +2843,28 @@ write-range = { min = 0x0, max = 0x7 }
 description = "Preserved from the second sampled high byte during phy_nrx_freq_set. These three bits do not affect the RV32 variable shift used for the quotient, which consumes only bits 28:24. Their physical role remains unknown. SOURCE: VENDOR_NRX_QUOTIENT_SHIFT."
 
 [[registers]]
+name = "WORD_085C_CHANGING"
+offset = 0x85c
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "BITS_6_29_CHANGING"
+bits = "29:6"
+class = "read-only"
+description = "0x7500 behind 168 of 170 frames of OFDM and HT, of two boards, at every power and rate, and 0x7600 behind the other two; in silence it changes. It tells neither the sender nor the level. What it is is not known."
+
+[[registers]]
+name = "RX_FREQUENCY_OFFSET_0"
+offset = 0x888
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "14:0"
+class = "read-only"
+description = "Project-assigned name. Signed. Behind a PPDU of OFDM or HT it is the offset between the sender's frequency and ours, the number that the receive header has as CLOCK_OFFSET: equal in 169 of 170 frames. It goes with the sender and not with the level. Its unit is not known. Between frames it changes by itself; behind an 802.11b frame it tells nothing of it."
+
+[[registers]]
 name = "WORD_0890_OPAQUE"
 offset = 0x890
 description = "Complete phy_bb_reg_init and phy_hemu_ru26_good_res both clear bit 25 then set bit 24 through separate fresh-read RMWs."
@@ -2772,6 +2901,28 @@ bits = "31:0"
 class = "write-only"
 
 [[registers]]
+name = "WORD_08A8_CHANGING"
+offset = 0x8a8
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "BITS_1_31_CHANGING"
+bits = "31:1"
+class = "read-only"
+description = "Behind a frame its upper half is some 640 to 1 170 at -44 to -6 dBm and up to 2 160 at +4, and in silence it is of any size. What it measures is not known."
+
+[[registers]]
+name = "WORD_08AC_CHANGING"
+offset = 0x8ac
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "BITS_0_11_CHANGING"
+bits = "11:0"
+class = "read-only"
+description = "Behind a frame of OFDM or HT its median is 40 to 42 at -44 to -6 dBm, whoever sent it and by whichever rate, and 101 to 162 at -11 dBm of one board and at +4 to +5 of the other, where a frame is too strong; in silence it is mostly above 2 000. It does not fall with the level as a level would. What it measures is not known."
+
+[[registers]]
 name = "WORD_08B8_OPAQUE"
 offset = 0x8b8
 description = "Complete phy_bb_cfo_cfg replaces bits 31:29 with the observed constant pattern while preserving bits 28:0; the hardware field meaning remains unknown."
@@ -2780,6 +2931,45 @@ description = "Complete phy_bb_cfo_cfg replaces bits 31:29 with the observed con
 name = "BITS_29_31_OPAQUE"
 bits = "31:29"
 class = "plain"
+
+[[registers.fields]]
+name = "BITS_0_27_CHANGING"
+bits = "27:0"
+class = "read-only"
+description = "The hardware changes it by itself, in silence too (HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231). Behind a frame at -44 to -6 dBm its median was some 0.7 to 0.9 million, at -11 dBm of the other board 1.4 and at +4 to +5 dBm 2.9 to 4.4. What it measures is not known (HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231)."
+
+[[registers]]
+name = "WORD_08BC_CHANGING"
+offset = 0x8bc
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "BITS_0_26_CHANGING"
+bits = "26:0"
+class = "read-only"
+description = "Signed by its look. Behind a frame of OFDM or HT it lies near zero, a few thousand, for either sender. What it measures is not known."
+
+[[registers]]
+name = "RX_FREQUENCY_OFFSET_1"
+offset = 0x8c0
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "VALUE"
+bits = "14:0"
+class = "read-only"
+description = "Project-assigned name. As RX_FREQUENCY_OFFSET_0, equal to CLOCK_OFFSET of the receive header in 170 of 170 frames. How it differs from the other is not known: in silence the two differ at times."
+
+[[registers]]
+name = "WORD_08C4_CHANGING"
+offset = 0x8c4
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "BITS_0_19_CHANGING"
+bits = "19:0"
+class = "read-only"
+description = "Behind a frame of OFDM or HT it goes with the sender: 0x8200 for the one whose CLOCK_OFFSET is 372 and 0x4100 for the one of 182, a little more at times; the level and the rate do not change it. What it is in its own unit is not known."
 
 [[registers]]
 name = "POST_INIT_RX_CONTROL"
@@ -2799,6 +2989,17 @@ bits = "13:7"
 class = "plain"
 description = "Second fresh-read update replaces bits 13:7 with 0x17."
 write-range = { min = 0x0, max = 0x7f }
+
+[[registers]]
+name = "WORD_08D0_CHANGING"
+offset = 0x8d0
+description = "A word that the hardware changes by itself, a reading of the receiver's. SOURCE: HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231, HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231."
+
+[[registers.fields]]
+name = "BITS_28_29_CHANGING"
+bits = "29:28"
+class = "read-only"
+description = "It changes seldom: one sampling of two saw it. What it is is not known."
 
 [[registers]]
 name = "WORD_08DC_OPAQUE"
@@ -3276,7 +3477,7 @@ description = "The name is that of the ROM's function which writes it; what it d
 name = "BITS_6_31_OPAQUE"
 bits = "31:6"
 class = "plain"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Bits 18:6 hold a write and 31:19 do not. Each of the held turned over by itself changed nothing in the reception of HE SU, nor did it let LDPC or 1x HE-LTF in (HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231). The individual hardware meaning is unknown."
 
 [[registers]]
 name = "WORD_0CE8_OPAQUE"

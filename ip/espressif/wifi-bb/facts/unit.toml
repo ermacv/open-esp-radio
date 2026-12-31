@@ -86,8 +86,8 @@ registers = ["WORD_0800_OPAQUE", "WORD_080C_OPAQUE", "WORD_0830_OPAQUE", "WORD_0
 sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
 
 [undivided]
-registers = ["WORD_00DC_OPAQUE", "WORD_01D4_OPAQUE", "WORD_0414_OPAQUE", "WORD_0418_OPAQUE", "WORD_0C2C_OPAQUE"]
-reason = "Observed in vendor sources for bit-use coverage only: no transaction or read-safe snapshot reaches these words."
+registers = ["WORD_00DC_OPAQUE", "WORD_01D4_OPAQUE", "WORD_0414_OPAQUE", "WORD_0418_OPAQUE", "WORD_0C2C_OPAQUE", "WORD_085C_CHANGING", "RX_FREQUENCY_OFFSET_0", "WORD_08A8_CHANGING", "WORD_08AC_CHANGING", "WORD_08BC_CHANGING", "RX_FREQUENCY_OFFSET_1", "WORD_08C4_CHANGING", "WORD_08D0_CHANGING"]
+reason = "Observed in vendor sources for bit-use coverage, or read by a measuring build as what the hardware changes by itself: no transaction or read-safe snapshot reaches these words."
 
 [[narrowings]]
 name = "set_wifi_max_gain_index_low_bits"
