@@ -2902,7 +2902,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."ERSU_AND_VHT_CONTROL.BSR_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_INIT"]
+sources = ["HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231", "BLOB_LIBPP_HAL_HE_BSR_INIT"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -2971,7 +2971,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_DEFAULT_CONTROL.BSR_UPDATE_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_INIT", "BLOB_LIBPP_HAL_HE_BSR_DEBUG"]
+sources = ["HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231", "BLOB_LIBPP_HAL_HE_BSR_INIT", "BLOB_LIBPP_HAL_HE_BSR_DEBUG"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -3626,7 +3626,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HARDWARE_BSR%s.VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_HE_BSR_STATUS"]
+sources = ["HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_HAL_HE_BSR_STATUS"]
 provenance = "observed"
 
 [review.entity."HARDWARE_BSR%s.BITS_20_31_OPAQUE"]
@@ -3639,7 +3639,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."SOFTWARE_BSR%s.VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "BLOB_LIBPP_DBG_READ_TX_PPDU", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
+sources = ["HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "BLOB_LIBPP_DBG_READ_TX_PPDU", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
 
 [review.entity."SOFTWARE_BSR%s.BITS_20_31_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104D78"]
@@ -4935,7 +4935,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_CONTROL%s.VALUE"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX"]
+sources = ["HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231", "BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX"]
 provenance = "observed"
 
 [review.entity."HT_SIGNAL%s"]
@@ -5277,7 +5277,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."HE_CONTROL_CONFIG%s.SOFTWARE_HE_CONTROL_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"]
+sources = ["HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231", "BLOB_LIBPP_HAL_HE_TX", "BLOB_LIBNET80211_HE_CONTROL_TX", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231"]
 
 [review.entity."TX_QUEUE_INFORMATION_Q3"]
 sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
@@ -10749,7 +10749,7 @@ description = "Complete dbg_tb_ignore_cca_enable clears this bit and logs \"tb i
 name = "BSR_ENABLE"
 bits = "15"
 class = "plain"
-description = "Complete hal_he_bsr_init sets this bit; complete hal_he_bsr_ctrl controls it."
+description = "Complete hal_he_bsr_init sets this bit; complete hal_he_bsr_ctrl controls it. Clear, no frame carries a buffer status of the MAC's."
 
 [[registers.fields]]
 name = "VHT_BW_SIGNALING_RTS"
@@ -10824,7 +10824,7 @@ description = "Complete dbg_read_bsr_info names bit 26 TX_ACK_ENABLED_AMPDU_EN."
 name = "BSR_UPDATE_ENABLE"
 bits = "27"
 class = "plain"
-description = "Complete hal_he_bsr_init sets bit 27 through a separate fresh-read RMW; complete dbg_read_bsr_info names it BSR_UPDATE_EN."
+description = "Complete hal_he_bsr_init sets bit 27 through a separate fresh-read RMW; complete dbg_read_bsr_info names it BSR_UPDATE_EN. Clear, a frame that goes leaves the queue's HARDWARE_BSR and valid bit as they were."
 
 [[registers.fields]]
 name = "TB_STOP_OPTION"
@@ -11698,6 +11698,7 @@ description = "WDEVTXQBSR_HW[0-7]."
 name = "VALUE"
 bits = "19:0"
 class = "read-only"
+description = "What waits in the queue, in octets: the last value written to SOFTWARE_BSR, or zero once a frame of the queue went with BSR_UPDATE_ENABLE set."
 
 [[registers.fields]]
 name = "BITS_20_31_OPAQUE"
@@ -11708,7 +11709,7 @@ class = "read-only"
 name = "SOFTWARE_BSR%s"
 offset = 0xd78
 dim = { count = 8, stride = 0x8 }
-description = "WDEVTXQBSR_SW[0-7]. The debug decoder reads all eight low-twenty-bit values. Complete blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb independently prove write semantics for logical queues zero through three: preserve bits 31:20 and replace VALUE with the first linked frame-state's +0x22 halfword, once for each linked frame, before publishing the queue-ready bit. Complete dbg_read_tx_ppdu names that halfword msdu_len. Rev0 open HIL programmed 47104 for logical queue two with the exact ROM sequence, then observed VALUE zero immediately after validity became visible. Treat reads as live hardware state rather than durable software-write readback until a Trigger HIL resolves whether the value was consumed or rejected."
+description = "WDEVTXQBSR_SW[0-7]. The debug decoder reads all eight low-twenty-bit values. Complete blob and ROM libpp[hal_mac_tx.o]::mac_tx_set_tb and rom[]::mac_tx_set_tb independently prove write semantics for logical queues zero through three: preserve bits 31:20 and replace VALUE with the first linked frame-state's +0x22 halfword, once for each linked frame, before publishing the queue-ready bit. Complete dbg_read_tx_ppdu names that halfword msdu_len. Rev0 open HIL programmed 47104 for logical queue two with the exact ROM sequence, then observed VALUE zero immediately after validity became visible. A value that is written is at once in HARDWARE_BSR, and the word reads zero."
 
 [[registers.fields]]
 name = "VALUE"
@@ -13901,7 +13902,7 @@ description = "Per-queue control word at 0x20105518-logical_queue*0x7c. Complete
 name = "SOFTWARE_HE_CONTROL_ENABLE"
 bits = "28"
 class = "plain"
-description = "Use the software HE_CONTROL word instead of the hardware-generated HE-Control value. Clear, the MAC writes a value of its own into the place that the frame has for one. The vendor's station gives the place to QoS Data of the TIDs let go for a Trigger and to a QoS Null, and a value of the software to a change of the operating mode alone; its flag for the power headroom gives the place and no value (BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231). In HE SU the value was the buffer status (HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30). AN ASSUMPTION: that in an answer to a Trigger it is, or may be, the power headroom; no record of such an answer exists, and no word, counter or message says it."
+description = "Use the software HE_CONTROL word instead of the hardware-generated HE-Control value. Clear, the MAC writes the buffer status there in an aggregate of a queue that is prepared for a Trigger, and else the HE_CONTROL word as it stands; the frame needs a place for it. The vendor's station gives the place to QoS Data of the TIDs let go for a Trigger and to a QoS Null, and a value of the software to a change of the operating mode alone; its flag for the power headroom gives the place and no value (BLOB_LIBNET80211_HE_CONTROL_PLACE_20261231). In HE SU the value was the buffer status (HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30). AN ASSUMPTION: that in an answer to a Trigger it is, or may be, the power headroom; no record of such an answer exists, and no word, counter or message says it."
 
 [[registers]]
 name = "TX_QUEUE_INFORMATION_Q3"
