@@ -287,7 +287,7 @@ fn a_station_that_may_not_ask_loses_a_silent_access_point_too() {
         assert_eq!(world.advance(), at(7_000));
         asked(&world);
         let State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
             ..
         }) = &mut world.station.state
         else {

@@ -66,7 +66,7 @@ fn message3(replay: u64, nonce: Nonce, ptk: &Ptk) -> Packet {
 }
 
 fn begin(
-    connected: &mut RsnConnectedSupplicant,
+    connected: &mut Connected,
     frame: &Packet,
     supplicant_nonce: Nonce,
 ) -> Result<RsnTxFrame<512>, RsnConnectedSupplicantError<Infallible>> {
@@ -82,7 +82,7 @@ fn begin(
 /// The renewal a Message 3 gives, or why it gives none; a repeat gives
 /// `None`.
 fn renew(
-    connected: &mut RsnConnectedSupplicant,
+    connected: &mut Connected,
     frame: Packet,
 ) -> Result<Option<RsnPairwiseKeys>, RsnConnectedSupplicantError<Infallible>> {
     connected

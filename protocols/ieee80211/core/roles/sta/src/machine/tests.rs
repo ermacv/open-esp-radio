@@ -2558,7 +2558,7 @@ fn a_station_of_an_open_network_refuses_eapol() {
         assert!(matches!(
             world.station.state,
             State::Associated(Associated {
-                link: Link::Connected(_),
+                link: Link::Open(_) | Link::Rsn(_, RsnStep::Connected(..)),
                 ..
             })
         ));
@@ -3172,7 +3172,7 @@ fn a_message2_that_was_not_sent_is_heard_of_at_once() {
                 matches!(
                     world.station.state,
                     State::Associated(Associated {
-                        link: Link::Handshake(_),
+                        link: Link::Rsn(_, RsnStep::Handshake(_)),
                         ..
                     })
                 ),
@@ -3877,7 +3877,7 @@ fn associated_is_the_first_action_after_the_association_response() {
                 assert!(matches!(
                     world.station.state,
                     State::Associated(Associated {
-                        link: Link::Handshake(_),
+                        link: Link::Rsn(_, RsnStep::Handshake(_)),
                         ..
                     })
                 ));
@@ -4365,13 +4365,12 @@ fn a_message3_that_comes_again_is_answered_once_it_counts_on() {
             Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
         )));
         let State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Rsn(_, RsnStep::Connected(_, rsn)),
             ..
         }) = &mut world.station.state
         else {
             panic!()
         };
-        let rsn = connected.protected.rsn_mut().unwrap();
         assert_eq!(rsn.supplicant.replay_counter().get(), 3);
     });
 }
@@ -4770,10 +4769,10 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
         let (mut world, ptk) = wpa2_associated_by::<2>(mint, &advertised_beacon);
         match &world.station.state {
             State::Associated(Associated {
-                link: Link::Handshake(handshake),
+                link: Link::Rsn(kept, RsnStep::Handshake(_)),
                 ..
             }) => {
-                assert!(handshake.supplicant.group_management().is_some())
+                assert!(kept.association.group_management().is_some())
             }
             _ => panic!("expected handshake"),
         }
