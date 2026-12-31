@@ -1,4 +1,4 @@
-//! The link of the port and the radio's session: what the port, on the radio's
+//! The link of the port and the radio's session: what the port, on the data's
 //! level, asks of the session, on the application's, and the one thing the
 //! session tells the port unasked.
 //!

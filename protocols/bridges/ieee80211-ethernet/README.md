@@ -7,7 +7,7 @@ other: this crate joins the two, and a composition builds it.
 
 | Part | What it is |
 | --- | --- |
-| `Radio` | the network as the engine sees it, on the radio's level |
+| `Radio` | the network as the engine sees it, on the data's level |
 | `Both` | two `Radio`s as one network, for an engine that is a station and an access point |
 | `Port` | the engine as the network sees it, on the application's level: `FramePort`, `PortWakes`, `FrameSource` |
 | `Lanes`, `Marks` | what lies between them, in places that the composition gives, with the wakes that it names: it knows on which harts and levels the two ends lie |
@@ -32,7 +32,7 @@ composition keeps no list of peers beside the engine's, and one that says anothe
 
 - Both run on one hart, by their type: one task serves them.
 - The buffers that the engine may lend at once are the lesser network's room, for all of them may go to one interface.
-- Either network wakes the radio's task (`RadioEnd`), and a received unit asks the room of its own network alone: what one
+- Either network wakes the data's task (`RadioEnd`), and a received unit asks the room of its own network alone: what one
   does not read holds nothing of the other's.
 - Each network is taken down by itself, through `Both::station` and `Both::access_point`.
 - **A buffer that one network does not answer holds its access category for the other's peers too**: the air is one,

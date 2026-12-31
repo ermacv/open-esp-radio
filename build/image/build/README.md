@@ -228,7 +228,7 @@ happened and execution cost: values and events collected by the image),
 `debug-control` (knobs that force execution paths), `fault-injection` (a
 one-shot fault on a real path, nothing else), `cpu-load` (each hart's
 idle account, two clock reads and three stores a wake, and hart 0's cycles and
-instructions by who ran it, two reads of its counters an entry of the radio's
+instructions by who ran it, two reads of its counters an entry of the data's
 level and of its handlers) and `profile` (who called the code that a sampler of the program
 counter interrupted: one store at the entry of every row's interrupt, and four octets of
 SRAM a hart). The

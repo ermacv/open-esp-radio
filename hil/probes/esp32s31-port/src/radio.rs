@@ -1,6 +1,6 @@
 //! The radio of the probe, on two levels: the PHY and Wi-Fi's level are the radio's session's, a
 //! task of the application's level; the MAC, the receive ring and the transmit half are the port's,
-//! the radio level's task. Here lie the split of the radio between the two and what a cold start of
+//! the data level's task. Here lie the split of the radio between the two and what a cold start of
 //! the MAC takes.
 
 use oer_ip_espressif_wifi_mac_block::MacAddress;
@@ -22,14 +22,14 @@ use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
 };
 use oer_soc_espressif_esp32s31_platform_board as board;
 
-/// The radio level's one timer: TIMG0 T0's deadline, read on the
+/// The data level's one timer: TIMG0 T0's deadline, read on the
 /// application's clock.
 pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTimer<
     oer_soc_espressif_esp32s31_composition::start::SystemClock,
 >;
 /// The level's timer beside the settle counter at the adopted CPU
 /// rate: what the MAC's cold preparation takes.
-pub(crate) type RadioTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
+pub(crate) type DataTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
     't,
     TaskTimer,
     oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,

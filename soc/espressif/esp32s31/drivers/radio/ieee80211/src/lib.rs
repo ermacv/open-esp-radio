@@ -88,7 +88,7 @@ pub const RX_AMSDU_IN_AMPDU: bool = false;
 /// lost on a board.
 ///
 /// A departure from the vendor, by decision: its `hal_init` stores one. A full frame in aggregates of
-/// sixteen at HT40 took the radio's level 17 400 cycles for 32 300, and 20 700 with four; one of them
+/// sixteen at HT40 took the data's level 17 400 cycles for 32 300, and 20 700 with four; one of them
 /// lies some half a millisecond longer in the middle, and a lone frame, a beacon and the group's no
 /// longer at all.
 ///

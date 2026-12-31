@@ -165,7 +165,7 @@ fn channel() -> Channel {
     Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap()
 }
 
-/// What wakes the radio's level for its network, as a composition joins the two.
+/// What wakes the data's level for its network, as a composition joins the two.
 struct Wakes<'a, 'p, C, H>(&'a mut Radio<'p, C, H>);
 
 impl<C: CopyPlace, H: Stands> NetworkWake for Wakes<'_, '_, C, H> {
@@ -275,7 +275,7 @@ macro_rules! unlinks {
     }};
 }
 
-/// The radio's level works until nothing is left, and hears of what comes by `$cx`.
+/// The data's level works until nothing is left, and hears of what comes by `$cx`.
 macro_rules! pass {
     ($engine:expr, $radio:expr, $port:expr, $cx:expr) => {{
         let mut owed = Rest::Event;

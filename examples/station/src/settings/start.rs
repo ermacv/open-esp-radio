@@ -44,6 +44,6 @@ pub const PHY: StaPhyRequest<Caps> = match StaPhyRequest::new(station::FORMATS, 
 
 const _: () = {
     if crate::network::COPIES != station::COPIES {
-        panic!("the pool has a block for each place that the radio's level copies into");
+        panic!("the pool has a block for each place that the data's level copies into");
     }
 };

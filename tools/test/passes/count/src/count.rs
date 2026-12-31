@@ -97,7 +97,7 @@ pub(crate) struct Case {
     pub(crate) network: u64,
     /// Those of the network's service, where a case has it over the bridge.
     pub(crate) service: u64,
-    /// The wakes over the bridge: of the radio's level, and of the network.
+    /// The wakes over the bridge: of the data's level, and of the network.
     pub(crate) wakes: [u64; 2],
     pub(crate) accesses: [u64; 2],
     /// The rounds of the level.

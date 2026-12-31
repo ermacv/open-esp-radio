@@ -62,7 +62,7 @@ pub struct NetworkReady {
     pub receives: Signal,
 }
 
-/// What wakes the radio's level task for the network.
+/// What wakes the data's level task for the network.
 pub trait NetworkWake {
     /// What the network has now; a signal not raised registers the waker. Each stands
     /// until the engine took what it says: `sends` by an intake ([`Sends::raised`],

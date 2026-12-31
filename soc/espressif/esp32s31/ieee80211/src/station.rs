@@ -181,7 +181,7 @@ type CurveAnswer<A> = Answering<'static, Question<A>, Completion<A>>;
 
 /// The radio, put together: each part for its task.
 pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
-    /// For [`radio_level`](crate::radio_level).
+    /// For [`data_level`](crate::data_level).
     pub level: Start<T, ENGINE, PORT>,
     pub session: Session<T>,
     pub controller: Controller<T>,
@@ -191,7 +191,7 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub asks: Asks,
     /// The application's end for the secret of a network.
     pub secrets: Asker<'static>,
-    /// The application's end for what the radio's level counted.
+    /// The application's end for what the data's level counted.
     pub counted: CountedAsks<T>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
@@ -217,7 +217,7 @@ pub struct Controller<T: Table> {
 }
 
 /// Put the radio together in `places` and `uncached`, over `dma`: nothing of it runs. `notify` pends the
-/// radio's level.
+/// data's level.
 pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     LaneRights {
         radio: of_radio,

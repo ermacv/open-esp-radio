@@ -73,8 +73,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         console_usb,
         wake,
         ecc,
-        radio,
-        radio_alarm,
+        data,
+        data_alarm,
         wifi,
     } = irq;
     let time = Time::start(chip.system_timer)?;
@@ -89,8 +89,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &hart,
         chip.rights,
         station::Rows {
-            radio,
-            radio_alarm,
+            data,
+            data_alarm,
             wifi,
             ecc,
         },

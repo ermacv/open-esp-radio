@@ -1,4 +1,4 @@
-//! A chain on a free air while the network, below the radio's level on its hart, still holds buffers of the queue.
+//! A chain on a free air while the network, below the data's level on its hart, still holds buffers of the queue.
 
 use super::*;
 use crate::network::BelowTheLevel;
@@ -9,7 +9,7 @@ const VOICE: WmmUserPriority = WmmUserPriority::ALL[6];
 type Engine<'r, 'id> = StationEngine<'r, 'id, 8>;
 type Two<'r, 'id> = ApEngine<'r, 'id, 2, 3, 8>;
 
-/// The tests' network, on the hart of the radio's level.
+/// The tests' network, on the hart of the data's level.
 struct Below<'n, G>(&'n mut Net<G>);
 
 impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
@@ -67,7 +67,7 @@ impl<G, const PEERS: usize> Receives<ModelLent, PEERS> for Below<'_, G> {
     }
 }
 
-/// An intake of `$engine`, or its section `$does`, whose network runs below the radio's level.
+/// An intake of `$engine`, or its section `$does`, whose network runs below the data's level.
 macro_rules! intake {
     ($engine:expr, $around:expr) => {
         intake!($engine, $around, offered)

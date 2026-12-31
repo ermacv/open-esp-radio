@@ -796,7 +796,7 @@ next packet number, LLC/SNAP) is written over the Ethernet header, by
 buffer that comes back unused draws none. That `MSDU` octets fit behind the longest front
 is checked at compile time.
 
-**On one hart a chain waits for its buffers.** Where the network runs below the radio's level on its hart (`Sends::Stands`,
+**On one hart a chain waits for its buffers.** Where the network runs below the data's level on its hart (`Sends::Stands`,
 `BelowTheLevel`), a chain of best effort or background that is not whole stays on a free air while the network holds
 buffers of its queue (`Form::Whole`). A chain's end that falls into a turn of the network would else find the few frames
 that are written and send them, and the next chain would be as short.

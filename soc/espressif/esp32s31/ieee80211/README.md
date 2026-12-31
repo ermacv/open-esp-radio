@@ -11,14 +11,14 @@ line of an interrupt.
 
 | Task | Level | What it does |
 | --- | --- | --- |
-| `radio_level` | the radio's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the station |
+| `data_level` | the data's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the station |
 | `Session::run` | the application's | the PHY, the temperature sensor's use, Wi-Fi's power and clocks: all of it off until the port asks for its MAC |
 | `Controller::run` | the application's | the station's machine, its joins and its policy, the answers to what the application asks (`Asks`), and the secret of a network made of its password (`Asker`), by 16 rounds of a pre-shared key a turn |
 | `curve` | the application's | the engine of P-256 that SAE asks, a handshake before a password's token |
 
 `place` makes all of them of the image's places, once, and touches no register. Each of the image's sources
 has its row in the [interrupt table](../interrupt-table/README.md), which this package knows as `Table`: how
-the radio's level is told, and the closed line of the MAC's handler.
+the data's level is told, and the closed line of the MAC's handler.
 
 ## An installation
 
@@ -73,7 +73,7 @@ The two sizes that hang on the image's table, the engine's and the port's, are c
 ## What it does not do
 
 - HE: the port's set is HT at 20 and 40 MHz (`Caps`).
-- A frame that is not lent to the network is copied on the radio's level into one of four places of the
+- A frame that is not lent to the network is copied on the data's level into one of four places of the
   network's: an A-MSDU joined in the last of the long places, an MSDU of fragments, and any frame while
   the network holds as many units as it is lent. Of an A-MSDU of more MSDUs than places are free the rest
   follows as they come back, and what of it did not go in 20 ms is lost.

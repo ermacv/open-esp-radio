@@ -1,4 +1,4 @@
-//! What the radio's task says on its lane at each pass with work, and what a line costs it there:
+//! What the data's task says on its lane at each pass with work, and what a line costs it there:
 //! the cycles of the whole call, its clock's read among them. The lane is off until the host asks.
 
 use oer_hil_agent::lanes::{Lane, Said};

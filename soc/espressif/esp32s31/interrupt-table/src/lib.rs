@@ -46,7 +46,7 @@ pub type Runner<'w> = oer_soc_espressif_esp32s31_composition::start::Runner<
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_executor: 2; radio: 4; profile: 5; }
+    contexts { app: 1; data_plane: 2; radio: 4; profile: 5; }
     /// Hart 0's executor's wake (thread mode).
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     #[cfg(feature = "console")]
@@ -58,13 +58,13 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     /// The curve's engine: it tells its owner of an end.
     ecc: EccToken = station::EccPart => oer_soc_espressif_esp32s31_composition::crypto::ecc_interrupt, line 43, context app, hart 0, Hardware;
     #[cfg(feature = "station")]
-    /// The radio's level: its one task.
-    radio: RadioTask = oer_soc_espressif_family_interrupt_table::TaskPart => station::RadioLevel, line 17, context radio_executor, hart 0, Task;
+    /// The data's level: its one task.
+    data: DataTask = oer_soc_espressif_family_interrupt_table::TaskPart => station::DataLevel, line 17, context data_plane, hart 0, Task;
     #[cfg(feature = "station")]
     /// The timer of that task.
-    radio_alarm: RadioAlarmToken = station::RadioAlarmPart => station::radio_alarm, with here, line 18, context radio, hart 0, Hardware;
+    data_alarm: DataAlarmToken = station::DataAlarmPart => station::data_alarm, with here, line 18, context radio, hart 0, Hardware;
     #[cfg(feature = "station")]
-    /// The MAC: its handler latches and pends the radio's task.
+    /// The MAC: its handler latches and pends the data's task.
     wifi: WifiToken = station::WifiPart => station::wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
     #[cfg(oer_profile)]
     /// The sampler of the program counter (TIMG1 T0).

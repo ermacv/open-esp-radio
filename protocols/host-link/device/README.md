@@ -76,7 +76,7 @@ log!(lane, Info, "ipv4 {}/{}", Ipv4(address), prefix);
 - The line has the time of its writer's clock; the lanes are not sorted among each other.
 
 What a line costs is measured by the case `lines` of the scenario
-[`wifi-port`](../../../hil/scenarios/wifi-port/README.md): the radio's task says it under traffic.
+[`wifi-port`](../../../hil/scenarios/wifi-port/README.md): the data's task says it under traffic.
 
 The link goes on in the sequence of the frames that the carrier's early writer said before the
 stream, and tells once, behind the Hello, how many lines that one lost.

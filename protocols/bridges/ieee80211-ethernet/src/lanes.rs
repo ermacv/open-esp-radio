@@ -230,7 +230,7 @@ impl<const PEERS: usize> Default for Marks<PEERS> {
 /// The lanes of one interface, for an engine of `PEERS` peers and frames of `MSDU` octets behind
 /// their Ethernet header, which lends `BUFFERS` buffers `B` at once and received units `L`.
 ///
-/// `N` tells the radio's task and `M` the network's: which wake crosses there is the
+/// `N` tells the data's task and `M` the network's: which wake crosses there is the
 /// composition's to know, and so is where this lies and where the network runs, `H`.
 pub struct Lanes<
     B,

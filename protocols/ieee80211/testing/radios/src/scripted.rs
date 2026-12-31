@@ -1,4 +1,4 @@
-//! A radio's level of the test's own: it runs, moves, halts and releases as the radio's lane says and does
+//! A data level of the test's own: it runs, moves, halts and releases as the radio's lane says and does
 //! what the station's commands ask, one at a time, so that a test may have it do one between any two reads.
 
 use std::vec::Vec;

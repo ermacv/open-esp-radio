@@ -1,7 +1,7 @@
 //! The cases of a station on one hart: a program with a socket, the network's service, the bridge, the engine of a
 //! station and the chip's port, whole.
 //!
-//! **The order is one hart's.** The radio's level lies above the network and is due as something wakes it: the MAC's
+//! **The order is one hart's.** The data's level lies above the network and is due as something wakes it: the MAC's
 //! interrupt, or the network's end of the bridge. The network calls its port through [`Cut`], which runs the level
 //! behind each call that made it due, in the middle of the network's turn, as the hart's software line would. What the
 //! entry of the level costs is the executor's and not in it. The network's service runs as something woke it, and its
@@ -202,10 +202,10 @@ type OfStation<'r, 'p, 'id> =
 type Section<'t, 'p, 'id, 'n, B> =
     Turn<'t, ChipPort<'p, 'id>, (NetRadio<'n, B>, (), Controller, NoDraw)>;
 
-/// The radio's level is due.
+/// The data's level is due.
 static DUE: AtomicBool = AtomicBool::new(false);
 
-/// What wakes the radio's level.
+/// What wakes the data's level.
 struct OfRadio;
 impl QueueNotify for OfRadio {
     fn register(&self, _: &mut Context<'_>) {}
@@ -227,7 +227,7 @@ impl QueueNotify for OfNetwork {
     }
 }
 
-/// The network's port, whose calls the radio's level cuts into.
+/// The network's port, whose calls the data's level cuts into.
 struct Cut<'a, P, L> {
     port: P,
     level: &'a RefCell<L>,
@@ -320,7 +320,7 @@ impl<P: FrameSource, L: FnMut()> FrameSource for Cut<'_, P, L> {
     }
 }
 
-/// What wakes the radio's level for its network, as a composition joins the two.
+/// What wakes the data's level for its network, as a composition joins the two.
 struct Wakes<'a, 't, B>(&'a mut NetRadio<'t, B>);
 
 impl<'t, B: Brand + 't> NetworkWake for Wakes<'_, 't, B> {
@@ -672,7 +672,7 @@ fn station<'id, B: Brand>(
     };
     let _ = tid.tx_agreement(BlockAckWindow::constant::<{ CHAIN as u16 }>(), &mut turn!());
 
-    // The radio's level until nothing is left, and how many rounds it had.
+    // The data's level until nothing is left, and how many rounds it had.
     let rounds = Cell::new(0_u32);
     let level = RefCell::new(|| {
         let mut cx = Context::from_waker(Waker::noop());

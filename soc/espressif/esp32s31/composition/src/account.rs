@@ -21,7 +21,7 @@ pub struct HartWindow {
 pub struct HartSpent {
     /// All that its two counters counted.
     pub all: Work,
-    /// Of it the radio's level, without the handlers that came over it, and those handlers.
+    /// Of it the data's level, without the handlers that came over it, and those handlers.
     pub level: Spent,
     pub handlers: Spent,
     /// How long it waited for an interrupt.

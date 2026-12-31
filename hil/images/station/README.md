@@ -10,7 +10,7 @@ depends on [`oer`](../../../oer/README.md) with the features `console` and `stat
 | the standing | what the station and the network say of themselves, kept for the console |
 | the console | the [station service](../../services/station/README.md): the host names the network, connects, disconnects, ends the radio and reads |
 
-The radio's level runs beside them, below the interrupt handlers.
+The data's level runs beside them, below the interrupt handlers.
 
 `start.rs` alone names the chip. It has three functions: `start` makes everything and places it; `runs` and
 `users` hold the futures in their frames for good, the radio's and its users'.

@@ -38,7 +38,7 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> End<'_, Q, A, N, M> {
 
 type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
-/// The station's ends that the host's commands need. `N` tells the radio's level.
+/// The station's ends that the host's commands need. `N` tells the data's level.
 ///
 /// `I` is the account of the console's hart, where the network has one of its own.
 pub struct Commands<'d, K, H: Hears, N, C, I> {

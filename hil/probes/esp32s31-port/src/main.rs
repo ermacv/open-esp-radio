@@ -41,7 +41,7 @@ mod channel {
     };
 }
 
-/// The clock of the radio level's timer.
+/// The clock of the data level's timer.
 #[cfg(target_arch = "riscv32")]
 pub(crate) type LevelClock = oer_soc_espressif_esp32s31_composition::start::SystemClock;
 

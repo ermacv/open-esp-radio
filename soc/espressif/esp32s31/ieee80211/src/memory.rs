@@ -65,13 +65,13 @@ use crate::parts::Sources;
 
 /// What the radio takes of the interrupt table of its image.
 pub trait Table: 'static {
-    /// How a task below it, or beside it, wakes the radio's level.
+    /// How a task below it, or beside it, wakes the data's level.
     type Notify: QueueNotify + 'static;
     /// The line of the MAC's handler, closed.
     type Line<'h>: ClosedLine;
-    /// Where the network's task runs: below the radio's level on its hart, or on the other.
+    /// Where the network's task runs: below the data's level on its hart, or on the other.
     type Network: Stands;
-    /// Where the radio's level copies a frame for the network that it cannot lend.
+    /// Where the data's level copies a frame for the network that it cannot lend.
     type Copied: CopyPlace + Send + 'static;
     /// What the image hears of the engine's decisions; `()` nothing.
     type Heard: Hears;
@@ -346,7 +346,7 @@ pub const fn checks_the_network_s_place<T: Table>() {
     }
 }
 
-/// What the radio's level and the network write between them: the lanes, and what is said without one. The network
+/// What the data's level and the network write between them: the lanes, and what is said without one. The network
 /// may run on another hart, so it lies in memory that no cache serves, in a static of the image's.
 pub struct Bridge<T: Table> {
     pub(crate) lanes: MaybeUninit<NetLanes<T>>,

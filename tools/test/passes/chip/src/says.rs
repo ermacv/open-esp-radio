@@ -2,7 +2,7 @@
 //! count begins and ends, and what the air and the MAC do. And the table of a program's cases.
 
 /// The evaluator reads the number: 1 a go begins, 2 it ends, 3 a round of the level; over the bridge 4 a wake
-/// of the radio's level and 5 one of the network, 6 the network's own turn begins and 7 it ends.
+/// of the data's level and 5 one of the network, 6 the network's own turn begins and 7 it ends.
 #[inline(never)]
 pub(crate) fn mark(of: u32) {
     core::hint::black_box(of);
