@@ -657,50 +657,37 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     }
 }
 
-/// MEASURE: 0, the baseband as the start leaves it; 1, its VHT bit set; 2, bit 5 of 0x7030 cleared too; 4, that one
-/// cleared alone.
+/// MEASURE: which of the two lists is read.
 pub static VHT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
 
-/// MEASURE: the two words, as they stand behind the write.
+/// MEASURE: eight words of the baseband, read and never written.
 #[cfg(target_arch = "riscv32")]
-fn vht() -> (u32, u32) {
-    use core::sync::atomic::{AtomicU32, Ordering};
-    use oer_portable_machine_mmio::{measure_word, measured_word};
-    const CONTROL: usize = 0x2010_7ce4;
-    const AGC: usize = 0x2010_7030;
-    const BIT: u32 = 1 << 5;
-    /// The two bits as they were found, 0x100 beside them.
-    static FOUND: AtomicU32 = AtomicU32::new(0);
-    let state = VHT.load(Ordering::SeqCst);
-    let [control, agc] = [CONTROL, AGC].map(measured_word);
-    let mut found = FOUND.load(Ordering::SeqCst);
-    if found == 0 {
-        found = 0x100 | (control & BIT) | (agc & BIT) >> 1;
-        FOUND.store(found, Ordering::SeqCst);
+fn neighbours() -> [u32; 8] {
+    const FIRST: [usize; 8] = [
+        0x2010_783c,
+        0x2010_784c,
+        0x2010_7878,
+        0x2010_787c,
+        0x2010_7880,
+        0x2010_7884,
+        0x2010_7888,
+        0x2010_78a0,
+    ];
+    const SECOND: [usize; 8] = [
+        0x2010_78c0,
+        0x2010_78d4,
+        0x2010_78f8,
+        0x2010_78fc,
+        0x2010_7858,
+        0x2010_7030,
+        0x2010_7ce4,
+        0x2010_783c,
+    ];
+    match VHT.load(core::sync::atomic::Ordering::SeqCst) {
+        1 => SECOND,
+        _ => FIRST,
     }
-    let wanted_control = if matches!(state, 1 | 2) {
-        BIT
-    } else {
-        found & BIT
-    };
-    let wanted_agc = if matches!(state, 2 | 4) {
-        0
-    } else {
-        (found << 1) & BIT
-    };
-    if control & BIT != wanted_control {
-        measure_word(CONTROL, control & !BIT | wanted_control);
-    }
-    if agc & BIT != wanted_agc {
-        measure_word(AGC, agc & !BIT | wanted_agc);
-    }
-    (measured_word(CONTROL), measured_word(AGC))
-}
-
-/// MEASURE: the third word, read and never written.
-#[cfg(target_arch = "riscv32")]
-fn the_third() -> u32 {
-    oer_portable_machine_mmio::measured_word(0x2010_7858)
+    .map(oer_portable_machine_mmio::measured_word)
 }
 
 /// MEASURE: the sounding's words of the MAC as the port looked last.
@@ -1268,9 +1255,7 @@ where
             let mut words = runs.mac.open().mac().sounding();
             #[cfg(target_arch = "riscv32")]
             {
-                let [.., control, agc, third] = &mut words;
-                (*control, *agc) = vht();
-                *third = the_third();
+                words = neighbours();
             }
             for (place, word) in SOUNDING.iter().zip(words) {
                 place.store(word, core::sync::atomic::Ordering::SeqCst);

@@ -2066,13 +2066,3 @@ pub fn measured_word(address: usize) -> u32 {
         core::ptr::with_exposed_provenance::<u32>(address).read_volatile()
     }
 }
-
-/// MEASURE: the same, written.
-#[cfg(target_arch = "riscv32")]
-pub fn measure_word(address: usize, value: u32) {
-    #[expect(unsafe_code, reason = "a measuring branch")]
-    // SAFETY: as at [`measured_word`].
-    unsafe {
-        core::ptr::with_exposed_provenance_mut::<u32>(address).write_volatile(value)
-    }
-}
