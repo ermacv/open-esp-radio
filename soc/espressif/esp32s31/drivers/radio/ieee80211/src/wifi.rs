@@ -1251,12 +1251,13 @@ where
     /// it, by `cx`.
     fn poll_facts(&mut self, cx: &mut Context<'_>, _: Instant) -> Facts {
         if let Some(runs) = self.parts.radio.runs() {
-            #[cfg_attr(not(target_arch = "riscv32"), expect(unused_mut))]
-            let mut words = runs.mac.open().mac().sounding();
+            #[cfg(not(target_arch = "riscv32"))]
+            let words = runs.mac.open().mac().sounding();
             #[cfg(target_arch = "riscv32")]
-            {
-                words = neighbours();
-            }
+            let words = {
+                let _the_clock_is_on = runs;
+                neighbours()
+            };
             for (place, word) in SOUNDING.iter().zip(words) {
                 place.store(word, core::sync::atomic::Ordering::SeqCst);
             }
