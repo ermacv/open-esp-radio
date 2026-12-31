@@ -28,26 +28,25 @@ extern crate std;
 
 use core::cell::Cell;
 
+use oer_ip_espressif_cache_block::registers::{
+    Control,
+    dictionaries::{IbusAccess, L1CacheMap},
+    l1_cache_freeze_ctrl as freeze, l1_icache_ctrl, l1_icache0_autoload_ctrl,
+    l1_icache0_preload_ctrl, l1_icache1_autoload_ctrl, l1_icache1_preload_ctrl, lock_ctrl,
+    sync_ctrl,
+};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{BlockWords, Read, Region, RunInstant, Write, offset};
 use oer_portable_time_values::Duration;
-use oer_soc_espressif_esp32s31_pac::{
-    cache::{
-        CacheBoot, dictionaries::IbusAccess, l1_cache_freeze_ctrl as freeze, l1_icache_ctrl,
-        l1_icache0_autoload_ctrl, l1_icache0_preload_ctrl, l1_icache1_autoload_ctrl,
-        l1_icache1_preload_ctrl, lock_ctrl, sync_ctrl,
-    },
-    dictionaries::L1CacheMap,
-};
 
 #[cfg(test)]
 mod tests;
 
-/// One of the chip's cores, each with its own instruction cache.
+/// One of the cores, each with its own instruction cache.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Core {
-    /// The boot hart's.
+    /// The first.
     Zero,
     /// The second.
     One,
@@ -85,6 +84,8 @@ pub enum Command {
     Writeback,
     /// Lines dropped.
     Invalidate,
+    /// Dirty lines written back, then all of them dropped.
+    WritebackInvalidate,
     /// Any other the engine has, or several at once.
     Other,
 }
@@ -198,7 +199,7 @@ impl Caches {
             return None;
         }
         let mut image = block.image();
-        let words = CacheBoot::host(&mut image).ok()?;
+        let words = Control::host(&mut image).ok()?;
         if write.offset == offset!(l1_icache_ctrl::OFFSET) {
             let gates = words.read_l1_icache_ctrl();
             self.bus(Core::Zero, gates.l1_icache_shut_ibus0());
@@ -244,12 +245,13 @@ impl Caches {
         });
     }
 
-    fn command<P: Placement>(&self, write: &Write, words: &CacheBoot<P>) -> Option<Started> {
+    fn command<P: Placement>(&self, write: &Write, words: &Control<P>) -> Option<Started> {
         let bits = write.word & sync_ctrl::COMMANDS;
         let command = match bits {
             0 => return None,
             sync_ctrl::WRITEBACK_ENA_MASK => Command::Writeback,
             sync_ctrl::INVALIDATE_ENA_MASK => Command::Invalidate,
+            sync_ctrl::WRITEBACK_INVALIDATE_ENA_MASK => Command::WritebackInvalidate,
             _ => Command::Other,
         };
         self.engine.set(Engine::Started {

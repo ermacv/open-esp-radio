@@ -1,5 +1,6 @@
-# Imported by `cargo registers import` from the pinned vendor SVD and
-# ESP-IDF headers (registers/import.toml).
+# The registers of the caches: imported from the pinned vendor SVD and
+# ESP-IDF headers, with the curated refinements merged in. This file is the
+# source of truth; what it cites is in sources.toml.
 
 [type]
 name = "CACHE"
@@ -110,6 +111,9 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WOR
 
 [review.entity."LEVEL_SPLIT1"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
+
+[review.entity."SYNC_CTRL.WRITEBACK_INVALIDATE_ENA"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WRITEBACK_INVALIDATE_DROPS_FLASH_LINES_20261231"]
 
 [[registers]]
 name = "L1_ICACHE_CTRL"
@@ -1252,7 +1256,7 @@ description = "Configures whether to enable the write-back operation. Hardware w
 name = "WRITEBACK_INVALIDATE_ENA"
 bits = "3"
 class = "self-clearing"
-description = "Configures whether to enable the write-back invalidation operation. Hardware will clear it once the operation has finished.\\\\1: Enable\\\\"
+description = "Configures whether to enable the write-back invalidation operation. Hardware will clear it once the operation has finished.\\\\1: Enable\\\\ On the stand it drops the lines of the flash's window too, none of which is dirty."
 
 [[registers.fields]]
 name = "SYNC_DONE"
@@ -5190,3 +5194,11 @@ description = "How a cache picks among the buses that wait for it."
 width = 2
 values = [{ name = "HOLD_UNTIL_FETCHED", value = 0x0, description = "Round robin; the bus is held until its fetch ends.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }, { name = "RELEASE_AFTER_REQUEST", value = 0x1, description = "Round robin; the bus is released once its request is issued.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }, { name = "RANDOM", value = 0x2, description = "Random. The vendor's loader sets this one.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }, { name = "RANDOM_3", value = 0x3, description = "Random, told of together with 2.", sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"] }]
 sources = ["ESP_IDF_4D80C1B2_S31_CACHE_ARBITRATION"]
+
+[[flags]]
+name = "L1_CACHE_MAP"
+flag = "L1_CACHE"
+description = "The L1 caches one sync command acts on."
+width = 6
+bits = [{ name = "INSTRUCTION_0", bit = 0, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }, { name = "INSTRUCTION_1", bit = 1, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }, { name = "DATA", bit = 4, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }]
+sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"]

@@ -63,6 +63,9 @@ pub struct TypeFile {
     /// Value lists that fields of one meaning share, by the sources' word.
     #[serde(default)]
     pub dictionaries: Vec<Dictionary>,
+    /// Sets of named bits that fields of the type hold.
+    #[serde(default)]
+    pub flags: Vec<FlagSet>,
 }
 
 /// A value list several fields of the type refer to: one meaning, stated by
@@ -379,12 +382,15 @@ pub struct Field {
     /// The dictionary is the chip's, not the type's.
     #[serde(skip)]
     pub chip_dictionary: bool,
-    /// The chip's flag set the field holds: `flags = "NAME"`.
+    /// The flag set the field holds, the type's or the chip's: `flags = "NAME"`.
     #[serde(default, rename = "flags")]
     pub declared_flags: Option<String>,
     /// The flag set, resolved.
     #[serde(skip)]
     pub flags: Option<FlagSet>,
+    /// The flag set is the chip's, rendered in the root's `dictionaries`.
+    #[serde(skip)]
+    pub chip_flags: bool,
     #[serde(default)]
     pub write_range: Option<WriteRange>,
     #[serde(default)]

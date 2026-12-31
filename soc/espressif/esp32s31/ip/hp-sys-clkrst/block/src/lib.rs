@@ -63,6 +63,9 @@ pub type FlashControllerPlaced = At<instances::Spi0>;
 /// and resets.
 pub type PsramControllerPlaced = At<instances::Memspi2>;
 
+/// The place of the caches (`ip/espressif/cache`), whose clocks and resets this block has ([`CacheClock`]).
+pub type CachesPlaced = At<instances::Cache>;
+
 /// The place of the command port to the flash (`ip/espressif/spi1-mem-c`), which [`FlashControllerClock`] clocks and
 /// resets with the controller beside it.
 pub type FlashPortPlaced = At<instances::Spi1>;

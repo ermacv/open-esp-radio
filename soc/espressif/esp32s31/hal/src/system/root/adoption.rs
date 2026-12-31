@@ -1,10 +1,11 @@
 //! Owned adapters of the family adoption driver. Startup order is not HAL policy.
 use super::rights::{ClockCounter, ConsoleEvents, Cpu1Line, Hart1Mail, Hart1Work};
 use super::{
-    AddressFuseRegisters, BrownoutOn, CacheCounters, CoreControlRegisters, EntropyRegisters,
-    Group0, Group1, InterruptBlocks, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1,
-    RadioParts, ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
+    AddressFuseRegisters, BrownoutOn, CoreControlRegisters, EntropyRegisters, Group0, Group1,
+    InterruptBlocks, L1Cache, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioParts,
+    ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
+use crate::peripherals::cache::CacheCounters;
 use crate::peripherals::entropy::Generator;
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
 pub use crate::peripherals::system_timer::Gate;
@@ -15,7 +16,6 @@ use crate::system::cores::{self, Cores};
 use oer_ip_espressif_rtc_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_portable_machine_mmio::Shut;
 use oer_portable_memory_placement::Right;
-use oer_soc_espressif_esp32s31_ip_cache_block::L1Cache;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Found,
 };

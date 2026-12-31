@@ -110,13 +110,13 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLO
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "HIL_OPEN_HE_BSSID_LIFECYCLE_2026_07_30"]
 
 [review.entity."MULTI_BSSID_CONTROL.BSSID_SELECT"]
-sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_C5_MAC_OF_A_VHT_STATION_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
 [review.entity."MULTI_BSSID_CONTROL.HE_BSSID_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG"]
+sources = ["BLOB_LIBPP_HAL_HE_BSSID_LIFECYCLE", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_C5_MAC_OF_A_VHT_STATION_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -1215,13 +1215,13 @@ provenance = "observed"
 sources = ["BLOB_LIBPP_HARDWARE_STATISTICS_20261228", "S31_MMIO_DECLARED_201043A0"]
 
 [review.entity."TB_TRANSMISSION"]
-sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224"]
+sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_TRIGGER_ANSWERS_20261224", "HW_WIFIMAC_NO_ANSWER_TO_A_TRIGGER_RECEIVED_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
 
 [review.entity."TB_TRANSMISSION.COUNT"]
-sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS"]
+sources = ["BLOB_LIBPP_HAL_HE_TB_DIAGNOSTICS", "HW_WIFIMAC_NO_ANSWER_TO_A_TRIGGER_RECEIVED_20261231"]
 provenance = "observed"
 
 [review.entity."TB_TRANSMISSION.QOS_NULL_COUNT"]
@@ -5147,7 +5147,7 @@ provenance = "observed"
 accuracy = "exact"
 
 [review.entity."HE_SU_SIGNAL_A2_LENGTH%s.APEP_LENGTH"]
-sources = ["BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29"]
+sources = ["BLOB_LIBPP_PP_HE_AMPDU_LENGTH", "BLOB_LIBPP_PP_HE_SMPDU_LENGTH", "BLOB_LIBPP_HAL_HE_TX", "HIL_VENDOR_HE20_MCS9_SU_2026_07_29", "HIL_VENDOR_HE20_MCS0_DCM_RAW_2026_07_29", "HIL_VENDOR_HE_CONTROL_INSERTION_2026_07_30", "HIL_OPEN_HE_CONTROL_METADATA_2026_07_30", "HIL_OPEN_HE20_MCS0_DCM_SMPDU_2026_07_29", "HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -6374,7 +6374,7 @@ write-range = { min = 0x0, max = 0xffff }
 name = "ASSOCIATION_ID"
 bits = "26:16"
 class = "plain"
-description = "Eleven-bit AID printed by dbg_read_rx_misc."
+description = "Eleven-bit AID printed by dbg_read_rx_misc. The ESP32-C5 keeps the AID of a VHT station in the same place (BLOB_C5_MAC_OF_A_VHT_STATION_20261231)."
 write-range = { min = 0x0, max = 0x7ff }
 
 [[registers.fields]]
@@ -6459,7 +6459,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "HE_BSSID_ENABLE"
 bits = "31"
 class = "plain"
-description = "Complete hal_he_bssid_init sets bit 31 for interface zero before clearing BSSID_SELECT; hal_he_bssid_deinit clears it, and dbg_read_rx_misc names it HE_BSSID_EN."
+description = "Complete hal_he_bssid_init sets bit 31 for interface zero before clearing BSSID_SELECT; hal_he_bssid_deinit clears it, and dbg_read_rx_misc names it HE_BSSID_EN. It is not HE's alone: the ESP32-C5 sets it for a VHT station too, by a function named a workaround for a VHT reception without an Ack (BLOB_C5_MAC_OF_A_VHT_STATION_20261231)."
 
 [[registers.fields]]
 name = "BIT_17_OPAQUE"
@@ -13647,7 +13647,7 @@ description = "Set exactly when descriptor byte 0x2f bits 6:3 equal seven."
 name = "APEP_LENGTH"
 bits = "27:11"
 class = "plain"
-description = "The HE APEP byte count, of seventeen bits: the vendor stores it whole and its dump reads 27:11 as one value (BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227); a length above 65535 has not been seen on air. It is produced by libpp[pp_he.o]::ppCalTxHEAMPDULength or libpp[pp_he.o]::ppCalTxHESMPDULength and copied by libpp[hal_mac_tx.o]::mac_tx_set_hesig. For A-MPDU, DMA metadata byte seven bit zero contributes the four-byte hardware HE-Control insertion without changing the low fourteen-bit MPDU length. The qualified S-MPDU value is 32 bytes: four-byte delimiter plus 24-byte MPDU, four-byte hardware FCS slot and alignment."
+description = "The HE APEP byte count, of seventeen bits: the vendor stores it whole and its dump reads 27:11 as one value (BLOB_LIBPP_HE_SIG_A2_BY_THE_STANDARD_20261227); a length above 65535 has not been seen on air. With a length of zero nothing was heard to go (HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231). It is produced by libpp[pp_he.o]::ppCalTxHEAMPDULength or libpp[pp_he.o]::ppCalTxHESMPDULength and copied by libpp[hal_mac_tx.o]::mac_tx_set_hesig. For A-MPDU, DMA metadata byte seven bit zero contributes the four-byte hardware HE-Control insertion without changing the low fourteen-bit MPDU length. The qualified S-MPDU value is 32 bytes: four-byte delimiter plus 24-byte MPDU, four-byte hardware FCS slot and alignment."
 write-range = { min = 0x0, max = 0x1ffff }
 
 [[registers.fields]]

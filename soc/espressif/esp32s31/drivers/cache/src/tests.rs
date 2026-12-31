@@ -3,16 +3,13 @@ use std::{
     vec::Vec,
 };
 
+use oer_ip_espressif_cache_block::registers::Control;
+use oer_ip_espressif_cache_model::{self as model, Caches as Model, Core, Fetch, Flag};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, BlockWords, JournalLog, Read, Write, host_idle::HostIdle,
 };
-use oer_soc_espressif_esp32s31_ip_cache_model::{
-    self as model, Caches as Model, Core, Fetch, Flag,
-};
-use oer_soc_espressif_esp32s31_pac::{
-    cache::CacheBoot, hp_sys_clkrst::HpSysClkrstCacheClock, instances,
-};
+use oer_soc_espressif_esp32s31_pac::{hp_sys_clkrst::HpSysClkrstCacheClock, instances};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 use oer_soc_espressif_family_boot::wait::BootBudget;
@@ -59,8 +56,8 @@ fn journal(ends: HostIdle) -> JournalLog<Stand> {
 }
 
 /// The part of the caches the bootstrap owns.
-fn part(log: &JournalLog<Stand>) -> CacheBoot<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
-    CacheBoot::new(Block::hooked_at(log, instances::Cache))
+fn part(log: &JournalLog<Stand>) -> Control<Hooked<'_, JournalLog<Stand>, instances::Cache>> {
+    Control::new(Block::hooked_at(log, instances::Cache))
 }
 
 const BUDGET: BootBudget = match BootBudget::below(Duration::from_secs(1), Duration::from_secs(9)) {
@@ -108,7 +105,7 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
     let over = |log: &mut Log, left: Left, run: &dyn Fn(&Log)| {
         log.lend(instances::Cache, |block| {
             let mut image = block.image();
-            let mut words = CacheBoot::host(&mut image).expect("host memory holds it");
+            let mut words = Control::host(&mut image).expect("host memory holds it");
             words.modify_l1_dcache_ctrl(|w| {
                 w.set_l1_dcache_shut_dbus1();
             });
@@ -130,7 +127,7 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
             || FromFacts,
             |log| {
                 over(log, left, &|log| {
-                    let words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
+                    let words = Control::new(Block::hooked_at(log, instances::Cache));
                     let mut clock_word = CacheClock::new(clocks_of(log));
                     let start = take(&mut L1Cache::new(words), &mut clock_word);
                     assert_eq!(start, CachesStart::Kept);
@@ -144,7 +141,7 @@ fn a_take_opens_the_clocks_then_writes_the_two_arbitrations() {
                             .set_reg_cpu_cache_cpu_clk_force_on()
                             .set_reg_mspi_cache_sys_clk_force_on();
                     });
-                    let mut words = CacheBoot::new(Block::hooked_at(log, instances::Cache));
+                    let mut words = Control::new(Block::hooked_at(log, instances::Cache));
                     words.modify_l1_icache_ctrl(|w| {
                         w.set_l1_icache_arbitration(CacheArbitration::Random);
                     });
@@ -291,7 +288,7 @@ fn the_second_core_s_bus_is_opened_over_a_cache_at_rest() {
     let log = journal(HostIdle::NeverAfterCommand);
     // Shut, as the chip's start leaves it.
     part(&log).modify_l1_icache_ctrl(|w| {
-        w.set_l1_icache_shut_ibus1(oer_soc_espressif_esp32s31_ip_cache_block::IbusAccess::Disabled);
+        w.set_l1_icache_shut_ibus1(oer_ip_espressif_cache_block::IbusAccess::Disabled);
     });
     let caches = &log.answers().caches;
     assert_eq!(caches.fetch(Core::One), Fetch::Shut);

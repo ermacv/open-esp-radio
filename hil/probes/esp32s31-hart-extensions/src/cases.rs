@@ -734,7 +734,7 @@ pub fn read(at: Index<{ REGISTERS.len() }>) -> Record {
     recorded(result, words, record)
 }
 
-const _: () = if LINE != oer_soc_espressif_esp32s31_ip_cache_block::LINE_BYTES {
+const _: () = if LINE != oer_ip_espressif_cache_block::LINE_BYTES {
     panic!("the service's line is the caches'");
 };
 const SRAM_WORDS: usize = ((LINE + 2 * SIDE) / 4) as usize;

@@ -219,8 +219,8 @@ never both. The dictionary's enum has no `register_bits()`: its fields lie at
 several positions.
 
 A definition lives in the narrowest place that holds all its fields. One
-type's fields name a dictionary of that type, and its enum lives in the type
-module's `dictionaries`. Fields of several types name a definition of the
+type's fields name a dictionary or a flag set of that type (its file's `[[dictionaries]]` and
+`[[flags]]`), which lives in the type module's `dictionaries`. Fields of several types name a definition of the
 chip: the root's `definitions` names one file of `[[dictionaries]]`
 and `[[flags]]`, rendered once in the PAC root's `dictionaries`. A field looks
 in its type, then in the chip. A name is defined once: in a type or in the
@@ -228,7 +228,7 @@ chip, never both, and a flag set's name and flag name are distinct from every
 other name.
 
 A field whose value is any union of named bits holds a flag set: `flags =
-"NAME"` names a `[[flags]]` entry of the chip, which has a `name` for the set,
+"NAME"` names a `[[flags]]` entry of the type or of the chip, which has a `name` for the set,
 a `flag` for one member, a `description`, a `width`, its `bits` (each a
 `name`, a `bit` below the width and `sources`) and its `sources`. No two flags
 share a bit. The field is `plain`, of the set's width, with no values and no

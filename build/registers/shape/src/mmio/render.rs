@@ -7,8 +7,8 @@ use oer_portable_values_bounded::{Index, Length};
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    BlockType, Definitions, Dictionary, Field, FieldClass, Integer, ONE_BIT, Register, bits,
-    parse_bits,
+    BlockType, Definitions, Dictionary, Field, FieldClass, FlagSet, Integer, ONE_BIT, Register,
+    bits, parse_bits,
     source::{Arithmetic, DMA_REGION, StoredWhole, VendorNarrowing},
 };
 use crate::{
@@ -58,7 +58,7 @@ pub enum Setter {
     /// A typed address of the field's placement: `oer_portable_memory_dma::DmaRef` of its
     /// target layout, or the window's `DmaWindowAddress`.
     Pointer,
-    /// The chip's flag set the field holds.
+    /// The flag set the field holds.
     Flags,
 }
 
@@ -311,7 +311,7 @@ impl FieldPlan<'_> {
         }
     }
 
-    /// The chip's flag set the field holds, as seen from the type module
+    /// The flag set the field holds, the type's or the chip's, as seen from the type module
     /// or from the register module.
     pub fn flags_type(&self, module: Option<&str>) -> String {
         let name = self
@@ -321,8 +321,10 @@ impl FieldPlan<'_> {
             .map(|flags| names::camel(&flags.name))
             .unwrap_or_default();
         match module {
-            Some(_) => format!("super::dictionaries::{name}"),
-            None => format!("super::super::dictionaries::{name}"),
+            Some(_) if self.field.chip_flags => format!("super::dictionaries::{name}"),
+            None if self.field.chip_flags => format!("super::super::dictionaries::{name}"),
+            Some(_) => format!("dictionaries::{name}"),
+            None => format!("super::dictionaries::{name}"),
         }
     }
 
@@ -2130,16 +2132,18 @@ pub(crate) fn render_values(
     output.push_str("}\n\n");
 }
 
-/// The type's dictionaries, one enum each, in its `dictionaries` module.
+/// The type's dictionaries, one enum each, and its flag sets, in its `dictionaries` module.
 pub fn render_dictionaries(output: &mut String, block: &BlockType) -> Result<(), Error> {
     let dictionaries = &block.file.dictionaries;
-    if dictionaries.is_empty() {
+    let flags = &block.file.flags;
+    if dictionaries.is_empty() && flags.is_empty() {
         return Ok(());
     }
     output.push_str(
         "/// Value lists fields of one meaning share, each with its sources.\npub mod dictionaries {\n",
     );
     render_dictionary_enums(output, &block.file.header.name, dictionaries)?;
+    render_flag_sets(output, flags);
     output.push_str("}\n\n");
     Ok(())
 }
@@ -2157,7 +2161,14 @@ pub fn render_chip_definitions(
         "/// The chip's value lists and flag sets that fields of several types\n/// share, each with its sources.\npub mod dictionaries {\n",
     );
     render_dictionary_enums(output, "chip", &definitions.dictionaries)?;
-    for flags in &definitions.flags {
+    render_flag_sets(output, &definitions.flags);
+    output.push_str("}\n\n");
+    Ok(())
+}
+
+/// One enum of the flags and one set per flag set, with their sources.
+fn render_flag_sets(output: &mut String, sets: &[FlagSet]) {
+    for flags in sets {
         let set = names::camel(&flags.name);
         let flag = names::camel(&flags.flag);
         push_doc(output, &clean(&flags.description), "");
@@ -2213,8 +2224,6 @@ pub fn render_chip_definitions(
             ),
         );
     }
-    output.push_str("}\n\n");
-    Ok(())
 }
 
 /// One enum per dictionary, with its sources and conversions.

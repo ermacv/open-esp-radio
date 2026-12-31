@@ -1,0 +1,23 @@
+[package]
+name = "oer-ip-espressif-cache-model"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The host model of Espressif's caches: the engines' idle flags, each cache's freeze and its done flag, the sync engine's commands to their end, and what never answers when a test says so"
+
+[dependencies]
+oer-ip-espressif-cache-block = { path = "../block" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
+
+[dev-dependencies]
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

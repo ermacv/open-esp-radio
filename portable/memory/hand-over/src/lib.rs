@@ -41,7 +41,7 @@ pub use oer_portable_memory_waker::AtomicWaker;
 pub use latch::{Latch, LatchRaise, LatchSet, LatchTake};
 pub use lossy::{Came, LossyQueue, LossyReceiver, LossySender, Sent, Wish};
 pub use queue::{
-    AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
+    AffineSpscNext, AffineSpscQueue, AffineSpscReceiver, AffineSpscSendPermit, AffineSpscSender,
     AffineSpscTryReceiveError, AffineSpscTrySendError, Circulating, Circulation, CirculationRaise,
     CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, HandedIn, Lender, Lending,
     Lent, Scope, Ticket, Whole, generation,

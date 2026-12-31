@@ -5,7 +5,10 @@
 //! attempt that failed only as it is given up, so nobody would hear that the password is wrong.
 
 use embassy_futures::select::{Either, select};
-use oer::station::{ConnectEnd, Connected, LinkStands, Standing};
+use oer::host_link::{Text, text};
+use oer::station::{
+    ConnectEnd, Connected, LinkStands, ReasonCode, StaDisconnectReason, Standing, StationFailure,
+};
 use oer::time::{Duration, Instant, Timer};
 use oer_portable_memory_hand_over::exchange::{Asked, Asking};
 
@@ -82,6 +85,27 @@ pub async fn stays(
             Ok((Err(_), _)) => return,
             Err(waits) => waits,
         };
+    }
+}
+
+/// The few reasons that somebody at the board can do something about.
+pub fn word(why: StationFailure) -> Text {
+    match why {
+        StationFailure::Radio(_) | StationFailure::RadioOff(_) => text!("the radio failed"),
+        StationFailure::NotTaken(_) => text!("the station was busy"),
+        StationFailure::Station(why) => match why {
+            StaDisconnectReason::NotFound { .. } => text!("the network is not there"),
+            StaDisconnectReason::Lost => text!("the network is gone"),
+            // By WPA2 the access point alone sees that the keys are not the same: it waits for a Message 2 that verifies, and
+            // then ends the association so. By WPA3 the station sees it too.
+            StaDisconnectReason::Sae(_)
+            | StaDisconnectReason::HandshakeFailed
+            | StaDisconnectReason::Peer {
+                reason_code: ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT,
+            } => text!("the password was not taken"),
+            StaDisconnectReason::Peer { .. } => text!("the access point ended it"),
+            _ => text!("the join came to nothing"),
+        },
     }
 }
 

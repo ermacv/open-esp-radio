@@ -257,6 +257,66 @@ fn a_queue_of_depth_one_keeps_the_first_word_until_it_is_received() {
     assert_eq!(receiver.try_receive(), Ok(9));
 }
 
+/// The next value is looked at where it lies as often as it is asked, and its cell is the producer's once it is let
+/// go or taken, not before: each value is dropped once.
+#[test]
+fn the_next_value_stays_in_its_cell_until_it_is_let_go() {
+    let dropped = Cell::new(0);
+    let mut queue = AffineSpscQueue::<_, 1, Cell<usize>>::of_words();
+    let (sender, mut receiver) = queue.split();
+    assert!(receiver.try_next().is_none());
+    let sends = |id| sender.try_send(Tells(id, &dropped)).is_ok();
+    assert!(sends(1));
+    // Let be, it is the next one still.
+    for _ in 0..2 {
+        let next = receiver.try_next().expect("it lies there");
+        assert_eq!(next.look(|value| value.0), 1);
+    }
+    assert!(!sends(2), "its cell is not free, and 2 is dropped");
+    assert_eq!(dropped.replace(0), 1);
+    receiver.try_next().expect("it lies there").let_go();
+    assert_eq!(dropped.replace(0), 1, "once");
+    assert!(sends(3));
+    let taken = receiver.try_next().expect("the next").take();
+    assert_eq!((taken.0, dropped.get()), (3, 0));
+    assert!(sends(4), "the cell is free behind a take");
+    drop(taken);
+    drop(queue);
+    assert_eq!(dropped.get(), 2, "3 by its taker, 4 with the queue");
+}
+
+/// A value whose destructor unwinds as it is let go is not dropped again, and the next one comes.
+#[test]
+fn a_value_that_unwinds_as_it_is_let_go_is_gone() {
+    struct Unwinds(bool);
+    impl Drop for Unwinds {
+        fn drop(&mut self) {
+            assert!(!self.0, "the destructor of the test's value");
+        }
+    }
+    let mut queue = AffineSpscQueue::<Unwinds, 2>::new();
+    let (sender, mut receiver) = queue.split();
+    for unwinds in [true, false] {
+        assert!(sender.try_send(Unwinds(unwinds)).is_ok());
+    }
+    let next = receiver.try_next().expect("the first");
+    let let_go = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| next.let_go()));
+    assert!(let_go.is_err());
+    let next = receiver.try_next().expect("the second");
+    assert!(!next.look(|value| value.0));
+    next.let_go();
+    assert!(receiver.is_empty());
+}
+
+/// Counts its drops.
+struct Tells<'a>(u8, &'a Cell<usize>);
+
+impl Drop for Tells<'_> {
+    fn drop(&mut self) {
+        self.1.set(self.1.get() + 1);
+    }
+}
+
 // Two producers would write one cell at once; the cell's word is the one whose
 // end a derived copy could copy.
 assert_not_impl_any!(AffineSpscSender<'static, (), 1>: Sync);
@@ -265,3 +325,7 @@ assert_not_impl_any!(AffineSpscSender<'static, (), 1, Cell<usize>>: Clone, Copy)
 // Two consumers would read one value twice.
 assert_not_impl_any!(AffineSpscReceiver<'static, (), 1>: Sync);
 assert_not_impl_any!(AffineSpscReceiver<'static, (), 1, Cell<usize>>: Clone, Copy);
+
+// What is next lends its value by a shared reference, which may not cross.
+assert_not_impl_any!(AffineSpscNext<'static, Cell<u8>, 1>: Sync);
+assert_not_impl_any!(AffineSpscNext<'static, (), 1>: Clone, Copy);

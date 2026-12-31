@@ -398,6 +398,8 @@ enum Way {
     /// So many datagrams, [`TOLD`] an interrupt, that all land before the network has its turn, and more than there
     /// are places: until a program read them.
     Behind(u16),
+    /// As [`Self::Behind`], but the first is lost and comes as the last.
+    Hole(u16),
     /// So many datagrams that a program gives at once, until the air has ended each of them.
     Sent(u16),
 }
@@ -825,11 +827,17 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
     for go in 1..=WARM + COUNTED {
         now.set(now.get().saturating_add(Duration::from_millis(1)));
         match way {
-            Way::Received(at_once) | Way::Meanwhile(at_once) | Way::Behind(at_once) => {
+            Way::Received(at_once)
+            | Way::Meanwhile(at_once)
+            | Way::Behind(at_once)
+            | Way::Hole(at_once) => {
                 let mut frames = |count| -> Vec<_> {
                     (0..count).map(|_| next(EtherType::IPV4, &text)).collect()
                 };
-                let first = frames(at_once);
+                let mut first = frames(at_once);
+                if let Way::Hole(_) = way {
+                    first.rotate_left(1);
+                }
                 let mut left = at_once;
                 if let Way::Meanwhile(_) = way {
                     meanwhile.replace(frames(at_once));
@@ -839,7 +847,7 @@ fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
                     mark(1);
                 }
                 match way {
-                    Way::Behind(_) => {
+                    Way::Behind(_) | Way::Hole(_) => {
                         for told in first.chunks(TOLD) {
                             arrive(told);
                             runs(level);
@@ -891,6 +899,8 @@ cases! {
     station_received_8_at_once: Way::Received(8), 1, 8_u16;
     station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
     station_received_48_behind: Way::Behind(48), 1, 48_u16;
+    station_received_24_behind: Way::Behind(24), 1, 24_u16;
+    station_received_24_behind_a_hole: Way::Hole(24), 1, 24_u16;
     station_sent_1: Way::Sent(1), 1, 1_u16;
     station_sent_4_at_once: Way::Sent(4), 1, 4_u16;
     station_sent_32_at_once: Way::Sent(32), 1, 32_u16;

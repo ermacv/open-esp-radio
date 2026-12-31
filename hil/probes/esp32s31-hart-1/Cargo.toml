@@ -27,7 +27,7 @@ oer-portable-values-wire = { path = "../../../portable/values/wire" }
 oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
 oer-protocols-network-wire = { path = "../../../protocols/network/wire" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["min_const_generics"] }
-oer-soc-espressif-esp32s31-ip-cache-block = { path = "../../../soc/espressif/esp32s31/ip/cache/block" }
+oer-ip-espressif-cache-block = { path = "../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }

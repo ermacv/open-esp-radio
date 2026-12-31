@@ -27,8 +27,8 @@ use oer_portable_machine_mmio::{At, Shut};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock;
 
 use oer_portable_memory_placement::{Place, Program, Right, Rights};
-use oer_soc_espressif_esp32s31_ip_cache_block::{L1Cache, counters::CacheCounters};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CachesPlaced;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, CacheClock, FlashControllerClock, PsramControllerClock, VoltageMonitorClock,
 };
@@ -48,6 +48,7 @@ use oer_soc_espressif_esp32s31_pac::{
 
 use crate::{
     peripherals::{
+        cache::CacheCounters,
         efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
         entropy::{EntropyRegisters, Generator},
         reset_cause::{ResetCauseRegisters, ResetCauses},
@@ -71,6 +72,8 @@ use crate::{
 pub type MainWatchdog0 = ShutWatchdog<At<instances::Timg0>>;
 /// Timer group one's main watchdog.
 pub type MainWatchdog1 = ShutWatchdog<At<instances::Timg1>>;
+/// The L1 caches' device.
+pub type L1Cache = oer_ip_espressif_cache_block::L1Cache<CachesPlaced>;
 /// The brownout detector, off or being set up.
 pub type BrownoutDetector =
     oer_ip_espressif_lp_ana_block::BrownoutDetector<At<instances::LpAnaPeri>>;
