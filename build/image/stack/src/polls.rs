@@ -9,8 +9,11 @@
 //! is asked of the registers it carries: one that moves by itself from turn
 //! to turn ends the loop whatever the load reads. So does a branch that
 //! constants, of the loop itself and from before it, turn out of it ([`Ring::is_spent`]): it is
-//! passed for a few turns at most. What a load or a CSR gives
-//! moves nothing by itself, so a poll up to a deadline waits. An atomic update made of
+//! passed for a few turns at most; and a branch that only leaves it by what another on the way found
+//! of the same registers ([`Ring::is_refuted`]) is passed at none. What a load or a CSR gives
+//! moves nothing by itself, so a poll up to a deadline waits. **A load whose address is made of what it gives**
+//! moves it: that is a walk of a list by its links, whose next turn reads another place whatever stands there. As
+//! with a count that goes round its bound, that the walk ends is the list's to say, and is not looked at. An atomic update made of
 //! `lr` and `sc` does neither: it goes round only where the word [changed](Turns::Change)
 //! since the turn before read it, so a word that stands still is read twice.
 //!
@@ -230,7 +233,7 @@ fn reads(instruction: Instruction) -> impl Iterator<Item = Reg> {
 
 /// The registers whose value at `site` a later turn of `part` still reads, written in
 /// `part`, and which move by themselves there: what a write of theirs is made of leads
-/// back to them past no load and no CSR.
+/// back to them past no CSR, and past a load by its address alone.
 fn moving(
     code: &Code,
     forward: &Graph,
@@ -268,10 +271,15 @@ fn moving(
     // What each register's writes are made of.
     let mut made: BTreeMap<Reg, BTreeSet<Reg>> = BTreeMap::new();
     for instruction in part.iter().filter_map(|at| code.get(at)).copied() {
-        if instruction.memory() == Memory::None && instruction.csr().is_none() {
-            for register in writes(instruction) {
-                made.entry(register).or_default().extend(reads(instruction));
+        let of: BTreeSet<Reg> = match load_base(instruction) {
+            Some(base) => [base].into(),
+            None if instruction.memory() == Memory::None && instruction.csr().is_none() => {
+                reads(instruction).collect()
             }
+            None => continue,
+        };
+        for register in writes(instruction) {
+            made.entry(register).or_default().extend(&of);
         }
     }
     live.remove(&site)
@@ -585,11 +593,78 @@ impl Ring<'_> {
                 cycle(self.forward, self.backward, at, &past).is_empty()
             })
     }
+
+    /// What the ring finds of two registers as it goes from the branch at `from` to `to`: the comparison that
+    /// holds of them there. None where `from` is no branch, or goes to `to` either way.
+    fn finds(&self, from: Address<Image>, to: Address<Image>) -> Option<(Comparison, Reg, Reg)> {
+        let Flow::Branch {
+            comparison,
+            left,
+            right,
+            offset,
+        } = self.code.get(&from)?.flow()
+        else {
+            return None;
+        };
+        let taken = Address::new(from.get().wrapping_add(offset.as_u32()));
+        let (after, _) = self
+            .code
+            .range((Bound::Excluded(from), Bound::Unbounded))
+            .next()?;
+        if taken == *after {
+            return None;
+        }
+        let holds = if to == taken {
+            comparison
+        } else {
+            comparison.opposite()
+        };
+        Some((holds, left, right))
+    }
+
+    /// Whether the node `at` is a branch that no turn of the ring passes: on every way round to it another
+    /// branch found the opposite of what it stays in the ring for, of the same registers, which nothing on the way
+    /// writes.
+    fn is_refuted(&self, at: Address<Image>) -> bool {
+        let mut stays = self
+            .forward
+            .get(&at)
+            .into_iter()
+            .flatten()
+            .filter(|to| self.part.contains(to));
+        let (Some(&to), None) = (stays.next(), stays.next()) else {
+            return false;
+        };
+        let Some((needs, left, right)) = self.finds(at, to) else {
+            return false;
+        };
+        let mut seen = BTreeSet::new();
+        let mut work = vec![at];
+        while let Some(to) = work.pop() {
+            for &from in self.backward.get(&to).into_iter().flatten() {
+                if !self.part.contains(&from)
+                    || self.finds(from, to) == Some((needs.opposite(), left, right))
+                {
+                    continue;
+                }
+                let written = self.code.get(&from).is_none_or(|&from| {
+                    writes(from).any(|register| register == left || register == right)
+                });
+                if from == at || written {
+                    return false;
+                }
+                if seen.insert(from) {
+                    work.push(from);
+                }
+            }
+        }
+        true
+    }
 }
 
 /// What ends the loops through `site` past the nodes `open` lets through, or nothing where
 /// there is none. The nodes that write a register which moves by itself, and the branches that
-/// are passed for a few turns at most, are taken out until a loop is left in which there is
+/// are passed for a few turns at most or at none, are taken out until a loop is left in which there is
 /// neither, or no loop.
 fn turns(
     code: &Code,
@@ -615,7 +690,7 @@ fn turns(
         let spent: BTreeSet<_> = part
             .iter()
             .copied()
-            .filter(|&at| ring.is_spent(at))
+            .filter(|&at| ring.is_spent(at) || ring.is_refuted(at))
             .collect();
         if moving.is_empty() && spent.is_empty() {
             return Some(if turns_on_a_change(code, forward, &part, site) {
