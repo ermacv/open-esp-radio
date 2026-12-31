@@ -3798,6 +3798,7 @@ version = "0.1.0"
 dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "oer-portable-values-power",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-contracts-security",

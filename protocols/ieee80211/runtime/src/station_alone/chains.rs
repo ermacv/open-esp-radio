@@ -2,7 +2,7 @@
 //! hears nothing has no code and no octet of it.
 
 use oer_portable_records_contracts_events::EventSink;
-use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
+use oer_protocols_ieee80211_contracts_lower_mac::{JoinedUnits, MacCounts};
 use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
 use oer_protocols_ieee80211_core_datapath::events::{DataEvent, DataLoss};
 
@@ -38,6 +38,8 @@ pub struct Counted<H: Hears> {
     pub in_parts: Option<UnitsInParts>,
     /// The units that the port joined of several buffers, since the level began.
     pub joined: JoinedUnits,
+    /// Where the MAC's own counters stand; `None` while no radio runs.
+    pub mac: Option<MacCounts>,
     /// The word of the program's own sink.
     pub heard: H::Word,
 }
