@@ -6,9 +6,7 @@
 macro_rules! passes {
     (
         impl [$($lives:lifetime),*] over $Engine:ty, $Lanes:ty;
-        takes |$engine:ident, $lanes:ident, $taken:ident, $turn:ident| $takes:expr;
-        gives |$ended:ident| $gives:expr;
-        linked $linked:expr
+        linked |$engine:ident| $linked:expr
     ) => {
         /// The level, a pass at a time.
         struct Passes<'a, 'p, 'r, 'u, 'id, E, L, W> {
@@ -69,9 +67,9 @@ macro_rules! passes {
                     draws: &mut Nobody,
                     now: self.now,
                 };
-                let ($engine, $lanes, $turn) = (&mut self.engine, &mut self.lanes, &mut turn);
-                let $taken = self.owed;
-                let owed = $takes;
+                let owed = self
+                    .lanes
+                    .take_commands(&mut *self.engine, self.owed, &mut turn);
                 let mut others = Others {
                     parties: &mut self.parties,
                     end: |_| {},
@@ -86,10 +84,10 @@ macro_rules! passes {
                     &mut others,
                     cx,
                 );
-                let ($engine, $lanes, $turn) = (&mut self.engine, &mut self.lanes, &mut turn);
-                let $ended = served.data;
-                let (owed, roles) = $gives;
-                self.owed = owed;
+                let given = self
+                    .lanes
+                    .give_ends(&mut *self.engine, served.data, &mut turn);
+                self.owed = given.data;
                 self.until = served.until;
                 let gave = self.up.gave();
                 let stops = core::mem::take(&mut self.parties.network_stops);
@@ -102,7 +100,7 @@ macro_rules! passes {
                 let mut acted = came != radio::Came::default()
                     || [
                         served.controller,
-                        roles,
+                        given.controller,
                         gave,
                     ]
                     .into_iter()

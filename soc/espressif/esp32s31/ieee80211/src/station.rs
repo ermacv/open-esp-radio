@@ -32,11 +32,11 @@ use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::TxBlockAckPolicy;
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits};
+use oer_protocols_ieee80211_runtime::level::Up;
 use oer_protocols_ieee80211_runtime::secret::Asker;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
     self, AtRest, Ends, Grounds, Lent as Lending, Policies, Program,
 };
-use oer_protocols_ieee80211_runtime::station_alone::level::Up;
 use oer_protocols_ieee80211_runtime::{curve, radio, station};
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
