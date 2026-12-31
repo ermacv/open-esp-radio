@@ -80,13 +80,18 @@ fn the_two_short_readings_are_the_whole_one_s() {
         read_answered(numbered, |mac| mac.hang_statistics()),
         whole.hang
     );
+    let losses = read_answered(numbered, |mac| mac.receive_losses());
     assert_eq!(
-        read_answered(numbered, |mac| mac.receive_buffer_full_count()),
-        whole.primary.buffer_full
+        (losses.fcs_error, losses.buffer_full, losses.fifo_overflow),
+        (
+            whole.primary.fcs_error,
+            whole.primary.buffer_full,
+            whole.primary.fifo_overflow
+        )
     );
 }
 
-/// The hang counters are three reads, the starvation counter one, and nothing is
+/// The hang counters are three reads, what was received and not given three, and nothing is
 /// written.
 #[test]
 fn the_short_readings_read_no_other_word() {
@@ -94,13 +99,15 @@ fn the_short_readings_read_no_other_word() {
         numbered,
         |mac| {
             let _ = mac.hang_statistics();
-            let _ = mac.receive_buffer_full_count();
+            let _ = mac.receive_losses();
         },
         |mac| {
             let _ = mac.words.read_hang();
             let _ = mac.words.read_rx_tx_hang();
             let _ = mac.words.read_rx_tx_panic();
+            let _ = mac.words.read_fcs_error();
             let _ = mac.words.read_buffer_full();
+            let _ = mac.words.read_fifo_overflow();
         },
     );
 }

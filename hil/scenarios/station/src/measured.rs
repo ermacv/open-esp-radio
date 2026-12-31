@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use oer_hil_host_air::{self as air, Rates};
 use oer_hil_host_harness::{Cause, Cx, Failure, check};
 use oer_hil_services_station::{
-    Chains, Counts, DatagramsMoved, LinkStands, MoveDatagrams, MoveStream, Moved, ReadChains,
-    Security, Spent, StreamMoved, StreamWay, Way,
+    Chains, Counts, DatagramsMoved, LinkStands, Mac, MacLosses, MoveDatagrams, MoveStream, Moved,
+    ReadChains, ReadMac, Security, Spent, StreamMoved, StreamWay, Way,
 };
 use oer_lab_records::router::{CaptureWidth, RouterChannelWidth, RouterSecurity};
 use oer_lab_records::station_link::{Bitrate, StationLink};
@@ -902,11 +902,13 @@ pub fn to_the_station(
     offered: (u64, u16),
     beside: &mut Beside,
 ) -> Result<Taken, Failure> {
+    let before = mac_counts(cx)?;
     cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(moves(Way::FromTheHost))?;
     let whole = LASTS.saturating_add(Duration::from_millis(500));
     let (_, unsent) = while_it_goes(cx, beside, || paced(socket, offered, whole))?;
     let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
+    let mac = mac_counts(cx)?.since(&before);
     owners(cx, moved.spent, frames(&moved))?;
     Ok(Taken {
         of: moved.next.into(),
@@ -918,6 +920,11 @@ pub fn to_the_station(
             "missing": moved.next.saturating_sub(moved.datagrams),
             "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
             "refused": format!("{:?}", moved.refused),
+            "mac_meanwhile": {
+                "spoiled": mac.spoiled,
+                "without_a_buffer": mac.without_a_buffer,
+                "overflows": mac.overflows,
+            },
         }),
         refused: moved.refused,
     })
@@ -1061,6 +1068,16 @@ fn in_no_count(missing: u64, chains: &BTreeMap<&str, u32>) -> u64 {
         .map(|(_, count)| u64::from(*count))
         .sum();
     missing.saturating_sub(told)
+}
+
+/// Where the counters of the device's MAC stand.
+fn mac_counts(cx: &mut Cx<'_>) -> Result<MacLosses, Failure> {
+    match cx.device(DUT)?.call(ReadMac, ANSWER)? {
+        Mac::Counted(counts) => Ok(counts),
+        other => Err(Failure::Fail(format!(
+            "the device's MAC counts nothing: {other:?}"
+        ))),
+    }
 }
 
 /// The chains that the device sent since its radio began.

@@ -16,6 +16,7 @@ use oer_protocols_ieee802_wire::Eui48;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
+use oer_portable_values_counter::Reading;
 use oer_protocols_ieee80211_wire::frame::{
     DecodedHeader, FrameControl, FrameControlFields, FrameType,
 };
@@ -273,6 +274,27 @@ pub struct JoinedUnits {
     pub three: u16,
     /// Those of either that were lent, to the network or the controller.
     pub lent: u16,
+}
+
+/// Counts [`MacCounts::spoiled`].
+pub enum SpoiledFrames {}
+/// Counts [`MacCounts::without_a_buffer`].
+pub enum FramesWithoutABuffer {}
+/// Counts [`MacCounts::overflows`].
+pub enum StoreOverflows {}
+
+/// Where the MAC's own counters of what it received and did not give stand. Each has sixteen bits and goes on from
+/// its last value to zero, so one reading says nothing: the reader takes the difference of two ([`Reading::since`]), often
+/// enough that no counter goes round between them. They are of one run of the MAC, whose start has them
+/// at any value: two readings with a stop between them have no difference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacCounts {
+    /// The frames whose FCS was wrong.
+    pub spoiled: Reading<SpoiledFrames, u16>,
+    /// Those that found no buffer.
+    pub without_a_buffer: Reading<FramesWithoutABuffer, u16>,
+    /// How often the store within the MAC, before the buffers, was full.
+    pub overflows: Reading<StoreOverflows, u16>,
 }
 
 /// What comes after a round.

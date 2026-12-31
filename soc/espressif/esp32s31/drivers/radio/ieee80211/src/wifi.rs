@@ -59,8 +59,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Agreement, AgreementSlot, Behind, ChainKey, ControlCommands, Facts, Front, FrontLength,
     GatePort, GroupSlot, HardwareIs, Ieee80211Capabilities, InstalledGroup, InstalledPairwise,
     InterfaceProtection, InterfaceRole, JoinedUnits, Laying, LayingBlock, Layout, LinkCommands,
-    NoBuffer, NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake, Prepared,
-    Publish, Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits,
+    MacCounts, NoBuffer, NotLaid, PLACES, PairwiseSlot, PlaceSet, PortBase, PortRates, PortWake,
+    Prepared, Publish, Published, QueueNow, ReceiveOff, ReceivePort, Receiving, Rest, RingUnits,
     RxCryptoStatus, RxHead, RxHeader, SentOf, Settlement, Signal, Staged, StagedPlaces, Start,
     SupportedBlockAck, SupportedChannel, Taken, TsfRunning, TsfStopped, TxContender, TxPort,
     TxQueue, TxQueuePlace, TxTypes, ValueCommand, data::Sealed,
@@ -638,6 +638,23 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     /// The units that it joined of several buffers since its parts were made.
     pub fn joined_units(&self) -> JoinedUnits {
         self.parts.rx.joined_units()
+    }
+
+    /// Where the MAC's counters of what it received and did not give stand, read now. `None`: no radio runs.
+    pub fn mac_counts(&self) -> Option<MacCounts> {
+        let losses = self
+            .parts
+            .radio
+            .run()?
+            .mac
+            .readings()
+            .mac()
+            .receive_losses();
+        Some(MacCounts {
+            spoiled: Reading::new(losses.fcs_error),
+            without_a_buffer: Reading::new(losses.buffer_full),
+            overflows: Reading::new(losses.fifo_overflow),
+        })
     }
 
     /// How long the primary channel was busy, this board's own frames among it: two readings give the

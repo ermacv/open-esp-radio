@@ -34,6 +34,8 @@ oer_protocols_host_link_wire::messages! {
     topic StreamMoved = "station/stream-moved";
     endpoint ReadChains = "station/read-chains" => Chains;
     topic Chains = "station/chains";
+    endpoint ReadMac = "station/read-mac" => Mac;
+    topic Mac = "station/mac";
 }
 
 /// The network of the next [`Connect`]. Its secret is made of the password before the answer. The password
@@ -341,6 +343,42 @@ impl Counts {
     }
 }
 
+/// Ask where the MAC's own counters of what it received and did not give stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadMac;
+
+/// The answer to [`ReadMac`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Mac {
+    Counted(MacLosses),
+    /// No radio runs, whose MAC would count.
+    NoRadio,
+    Unserved,
+}
+
+/// The MAC's counters of what it received and did not give. Each goes on from its last value to zero: of two readings of
+/// one run of the radio the difference says something ([`Self::since`]), one alone nothing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct MacLosses {
+    /// The frames whose FCS was wrong, and those that found no buffer.
+    pub spoiled: u16,
+    pub without_a_buffer: u16,
+    /// How often the store within the MAC was full.
+    pub overflows: u16,
+}
+
+impl MacLosses {
+    /// What was counted behind `before`, an earlier reading of the same run.
+    #[must_use]
+    pub const fn since(&self, before: &Self) -> Self {
+        Self {
+            spoiled: self.spoiled.wrapping_sub(before.spoiled),
+            without_a_buffer: self.without_a_buffer.wrapping_sub(before.without_a_buffer),
+            overflows: self.overflows.wrapping_sub(before.overflows),
+        }
+    }
+}
+
 /// Move numbered datagrams one way over the UDP port of the echo, as fast as they go, which echoes nothing
 /// meanwhile. The first four octets of each are its number, the most significant first.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -544,12 +582,13 @@ oer_protocols_host_link_device::service! {
         MoveDatagrams(MoveDatagrams) => command move_datagrams,
         MoveStream(MoveStream) => command move_stream,
         ReadChains(ReadChains) => command read_chains,
+        ReadMac(ReadMac) => command read_mac,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Counts;
+    use super::{Counts, MacLosses};
 
     #[test]
     fn what_was_refused_before_the_datagrams_is_not_told_with_them() {
@@ -566,6 +605,24 @@ mod tests {
         let meanwhile = now.since(&before);
         assert_eq!((meanwhile.no_place_to_wait, meanwhile.replayed), (7, 0));
         assert_eq!(meanwhile.for_want_of_room(), 8);
+    }
+
+    #[test]
+    fn the_mac_s_counters_go_round_between_two_readings() {
+        let of = |spoiled, without_a_buffer| MacLosses {
+            spoiled,
+            without_a_buffer,
+            overflows: 4,
+        };
+        let meanwhile = of(2, 9).since(&of(u16::MAX, 7));
+        assert_eq!(
+            (
+                meanwhile.spoiled,
+                meanwhile.without_a_buffer,
+                meanwhile.overflows
+            ),
+            (3, 2, 0)
+        );
     }
 
     #[test]

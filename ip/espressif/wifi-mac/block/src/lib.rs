@@ -61,7 +61,7 @@ pub use mac::{
     MacTxDetail, MacTxEnd, MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram,
     MacTxProtection, MacTxPtiCount, MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex,
     MacTxQueueOwnership, MacTxQueuePending, MacTxQueueSettings, MacTxTimedOut, MacTxTimeout,
-    PartialRu, PrimaryStatistics, Priorities, Pti, ReceivePolicy, ReceiveStatistics,
+    PartialRu, PrimaryStatistics, Priorities, Pti, ReceiveLosses, ReceivePolicy, ReceiveStatistics,
     StationAccessPointPlan, StationPolicyMode, TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES,
     TransmitStatistics, TxMic, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable, TxPsdu,
     interface_index,

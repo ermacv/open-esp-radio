@@ -7,12 +7,12 @@ pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 /// A set of formats.
 pub use oer_portable_values_bounded::Set;
 pub use oer_portable_values_power::Decibels;
-/// What the engine refused of what it received, by its reasons.
-pub use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
 /// Channels of an application, of a country's domain.
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelRefused, ChannelWidth, PhyFormat, Width,
 };
+/// What the engine refused of what it received, by its reasons.
+pub use oer_protocols_ieee80211_contracts_lower_mac::{JoinedUnits, MacCounts};
 /// How visits of other channels lie beside the link.
 pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 /// What follows a failure of the radio, and one of the station.

@@ -91,6 +91,7 @@ impl<T: Table> Reads<StationPort<'_, '_, '_, T>, Engine<'_, '_, '_, '_, T>, T::H
                 refused: engine.interface().map(|flowing| flowing.refusals()),
                 in_parts: engine.interface().map(|flowing| flowing.units_in_parts()),
                 joined: port.joined_units(),
+                mac: port.mac_counts(),
                 heard: heard.word(),
             });
         }

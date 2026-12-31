@@ -8,8 +8,9 @@ use oer::station::{
 use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_station::{
     Beside, ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
-    Disconnected, EndRadio, LostFrames, MoveDatagrams, MoveStream, Moved, NameNetwork, Named,
-    RadioEnded, ReadChains, ReadRefused, Refused, Security, Spent, StreamMoved, Streamed,
+    Disconnected, EndRadio, LostFrames, Mac, MacLosses, MoveDatagrams, MoveStream, Moved,
+    NameNetwork, Named, RadioEnded, ReadChains, ReadMac, ReadRefused, Refused, Security, Spent,
+    StreamMoved, Streamed,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::Asking;
@@ -253,6 +254,19 @@ impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_,
             Some(counted) => H::chains(counted.heard)
                 .map_or(Chains::NotCounted, |sent| Chains::Counted(chains(&sent))),
             None => Chains::Unserved,
+        }
+    }
+
+    async fn read_mac(&mut self, ReadMac: ReadMac) -> Mac {
+        match self.counted.ask(()).await {
+            Some(counted) => counted.mac.map_or(Mac::NoRadio, |mac| {
+                Mac::Counted(MacLosses {
+                    spoiled: mac.spoiled.count(),
+                    without_a_buffer: mac.without_a_buffer.count(),
+                    overflows: mac.overflows.count(),
+                })
+            }),
+            None => Mac::Unserved,
         }
     }
 }
