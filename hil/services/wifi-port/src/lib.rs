@@ -286,6 +286,8 @@ pub enum Goes {
     ByRts,
     /// At HT MCS 0 of 40 MHz behind a duplicate RTS.
     ByWideRts,
+    /// In an HE PPDU whose signal field is this one's: [`Air::word`].
+    ByAir(u32),
 }
 
 /// MEASURE: a frame of a [`Cycle`], which the board builds.
@@ -300,6 +302,12 @@ pub enum Raw {
     },
     CfEnd {
         of: [u8; 6],
+    },
+    /// A Null for nobody in an HE PPDU that reserves by its signal field.
+    Air {
+        air: Air,
+        to: [u8; 6],
+        rest_millis: u8,
     },
     /// A Basic Trigger of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
     Trigger {
@@ -322,6 +330,13 @@ impl Raw {
                 put(&[0x48, 0, 0, 0]);
                 put(to);
                 put(from);
+                put(to);
+                put(&[0, 0]);
+            }
+            Self::Air { to, .. } => {
+                put(&[0x48, 0, 0, 0]);
+                put(to);
+                put(to);
                 put(to);
                 put(&[0, 0]);
             }
@@ -365,8 +380,31 @@ impl Raw {
                 ..
             } => (976, Goes::ByRts, *after_millis as u32 * 1_000),
             Self::CfEnd { .. } => (0, Goes::Alone, 0),
+            Self::Air {
+                air, rest_millis, ..
+            } => (40, Goes::ByAir(air.word()), *rest_millis as u32 * 1_000),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
         }
+    }
+}
+
+/// MEASURE (tasks/772, 23): what an HE PPDU says in its signal field.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Air {
+    pub color: u8,
+    /// The field as it stands: 127 tells no duration; an even one is its half by 8 us, an odd one 512 us and its half by 128.
+    pub txop: u8,
+    /// By LDPC, which our receiver does not open: what the frame says stays unread.
+    pub unread: bool,
+}
+
+impl Air {
+    /// The word of the probe: TXOP in 6:0, the color in 13:8, LDPC in 14, and 15 set.
+    pub const fn word(self) -> u32 {
+        self.txop as u32 & 0x7f
+            | (self.color as u32 & 0x3f) << 8
+            | (self.unread as u32) << 14
+            | 1 << 15
     }
 }
 
@@ -387,6 +425,9 @@ pub struct Cycle {
     /// From whom to whom, and whether as a duplicate of 40 MHz.
     pub reserves: Option<(Who, Who, bool)>,
     pub ended_by: Option<Who>,
+    /// The reservations by a signal field, ahead of the CF-End, the first of them so long behind the cycle before.
+    pub airs: [Option<Air>; 2],
+    pub rest_millis: u8,
     /// The Trigger, where there is one: whether it asks for carrier sense.
     pub trigger: Option<bool>,
     pub after_millis: u8,
@@ -421,7 +462,23 @@ impl Cycle {
                 }),
                 None => None,
             },
-            1 => match self.ended_by {
+            1 | 2 => {
+                let [first, second] = self.airs;
+                let (air, rest_millis) = if at == 1 {
+                    (first, self.rest_millis)
+                } else {
+                    (second, 0)
+                };
+                match air {
+                    Some(air) => Some(Raw::Air {
+                        air,
+                        to: Self::address(Who::Nobody, third),
+                        rest_millis,
+                    }),
+                    None => None,
+                }
+            }
+            3 => match self.ended_by {
                 Some(of) => Some(Raw::CfEnd {
                     of: Self::address(of, third),
                 }),

@@ -1333,6 +1333,23 @@ where
                 },
                 rts,
             ),
+            (Vector::Legacy { length, .. }, 3) => (
+                Vector::He {
+                    rate: oer_ip_espressif_wifi_mac_block::MacHeRate {
+                        mcs: oer_ip_espressif_wifi_mac_block::MacHeMcs::Mcs0,
+                        guard_interval_and_ltf: oer_ip_espressif_wifi_mac_block::registers::he_su_signal_a1::GiLtf::TwoLtf800ns,
+                        fec_coding: oer_ip_espressif_wifi_mac_block::registers::dictionaries::FecCoding::Bcc,
+                        dcm: oer_ip_espressif_wifi_mac_block::MacHeDcm::Off,
+                    },
+                    color: oer_protocols_ieee80211_wire::he::BssColor::ZERO,
+                    format: oer_ip_espressif_wifi_mac_block::MacHeTxFormat::Smpdu,
+                    length: oer_ip_espressif_wifi_mac_block::MacHeApepLength::octets(
+                        core::num::NonZeroU16::MIN.saturating_add(u16::try_from(length.get()).unwrap_or(0).saturating_add(3)),
+                    ),
+                    minimum: oer_ip_espressif_wifi_mac_block::MacMinimumMpduLength::octets(U32::ZERO),
+                },
+                Protection::None,
+            ),
             (vector, _) => (vector, rts),
         };
         let program = vector.program(protection, settings, powers);

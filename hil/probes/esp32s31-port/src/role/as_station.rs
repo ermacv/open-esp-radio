@@ -252,7 +252,12 @@ pub(crate) fn raw(
         Goes::Alone => (LegacyRate::Ofdm6M, 0),
         Goes::ByRts => (LegacyRate::Dsss1M, 1),
         Goes::ByWideRts => (LegacyRate::Ofdm6M, 2),
+        Goes::ByAir(_) => (LegacyRate::Ofdm6M, 3),
     };
+    oer_ip_espressif_wifi_mac_block::AIR.store(
+        if let Goes::ByAir(air) = goes { air } else { 0 },
+        core::sync::atomic::Ordering::SeqCst,
+    );
     let order = FrameOrder {
         class: FrameClass::Probe,
         sealed: FrameProtection::Unprotected,

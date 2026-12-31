@@ -3,25 +3,53 @@
 
 use std::time::Duration;
 
-use oer_hil_host_harness::{Case, Cx, Failure, Group};
+use oer_hil_host_harness::{Case, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
-    Cycle, Join, Measure, Move, Moved, Probe, Probed, Protection, Reserves, Stay, Traffic,
-    Who::{self, Ap, Stranger, Third},
+    Air, COLOR, Cycle, Join, Measure, Move, Moved, Probe, Probed, Protection, Reserves, Stay,
+    Traffic,
+    Who::{self, Ap, Nobody, Stranger, Third},
     Width,
 };
+use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
 use crate::he::{CHANNEL, NEEDS};
 use crate::{AP, STATIONS, STEP, boot, check, ear, join, keep, start};
 
 pub(crate) const CASES: Group = Group::built(
     &[(AP, &["he"]), ("b", &["he"]), ("c", &["he"])],
-    &[Case {
-        name: "two-navs",
-        within: Duration::from_secs(420),
-        run: two_navs,
-    }],
+    &[
+        Case {
+            name: "two-navs",
+            within: Duration::from_secs(420),
+            run: two_navs,
+        },
+        Case {
+            name: "navs-whole",
+            within: Duration::from_secs(180),
+            run: navs_whole,
+        },
+    ],
 )
 .leasing(&NEEDS);
+
+/// MEASURE: the case that speaks on the second channel leases both.
+pub(crate) const ON_BOTH: Group = Group::built(
+    &[(AP, &["he"]), ("b", &["he"]), ("c", &["he"])],
+    &[Case {
+        name: "navs-second",
+        within: Duration::from_secs(90),
+        run: navs_second,
+    }],
+)
+.leasing(&BOTH_NEEDS);
+
+const BOTH: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, ChannelWidth::Mhz40Below) {
+    Ok(channel) => channel,
+    Err(_) => panic!("the boards' channel has one below it"),
+};
+const BOTH_NEEDS: [Need; 2] = ear::needs_the_laptop(BOTH);
+/// The second channel of the boards' own.
+const SECOND: u8 = crate::HOME - 4;
 
 const TIMES: u8 = 100;
 
@@ -70,8 +98,223 @@ fn two_navs(cx: &mut Cx<'_>) -> Result<(), Failure> {
     rows(cx, "two-navs-40.pcap", &WIDE, AP)
 }
 
+/// MEASURE (tasks/772, 23): a reservation of 4 096 us by the signal field of an HE PPDU, of the network's color or of
+/// another; read, the frame in it says a Duration, and unread, by LDPC, it says nothing.
+const fn air(color: u8, txop: u8, unread: bool) -> Option<Air> {
+    Some(Air {
+        color,
+        txop,
+        unread,
+    })
+}
+const FOREIGN: u8 = 0x2a;
+/// 512 us and 28 times 128.
+const LONG: u8 = 57;
+/// 512 us and 12 times 128: 2 048.
+const SHORT: u8 = 25;
+const NOBODY: Option<Air> = None;
+const THEIRS: Option<Air> = air(FOREIGN, LONG, true);
+const OWNS: Option<Air> = air(COLOR, LONG, true);
+
+/// The reservations, the CF-End behind them, and whether the Trigger asks for carrier sense.
+type Whole = (&'static str, [Option<Air>; 2], Option<Who>, bool);
+
+const WHOLE: [Whole; 17] = [
+    ("none", [NOBODY; 2], None, true),
+    ("none-stranger-ends", [NOBODY; 2], Some(Stranger), true),
+    ("theirs", [THEIRS, NOBODY], None, true),
+    ("theirs-no-sense", [THEIRS, NOBODY], None, false),
+    (
+        "theirs-untold",
+        [air(FOREIGN, 127, true), NOBODY],
+        None,
+        true,
+    ),
+    (
+        "theirs-read",
+        [air(FOREIGN, LONG, false), NOBODY],
+        None,
+        true,
+    ),
+    ("theirs-colorless", [air(0, LONG, true), NOBODY], None, true),
+    ("owns", [OWNS, NOBODY], None, true),
+    (
+        "theirs-stranger-ends",
+        [THEIRS, NOBODY],
+        Some(Stranger),
+        true,
+    ),
+    ("theirs-ap-ends", [THEIRS, NOBODY], Some(Ap), true),
+    ("owns-stranger-ends", [OWNS, NOBODY], Some(Stranger), true),
+    ("owns-ap-ends", [OWNS, NOBODY], Some(Ap), true),
+    ("both", [THEIRS, OWNS], None, true),
+    ("both-stranger-ends", [THEIRS, OWNS], Some(Stranger), true),
+    ("both-ap-ends", [THEIRS, OWNS], Some(Ap), true),
+    (
+        "theirs-short-owns-long",
+        [air(FOREIGN, SHORT, true), OWNS],
+        None,
+        true,
+    ),
+    ("again-none", [NOBODY; 2], None, true),
+];
+
+fn navs_whole(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    // The Trigger behind the reservations: whether it is answered says how the stranger's stands.
+    answers(cx, "navs-answers.pcap", &WHOLE, AP)?;
+    // The frames of the board that is asked, one always waiting: how long behind a reservation the next goes says how long
+    // either stands.
+    let listening = ear::the_laptop_listens(cx, "navs-own.pcap", CHANNEL)?;
+    for (name, airs, ended_by, _) in WHOLE {
+        let own = Cycle {
+            reserves: None,
+            ended_by: None,
+            airs: [None; 2],
+            rest_millis: 0,
+            trigger: Some(true),
+            after_millis: 0,
+            times: 250,
+        };
+        let reserved = Cycle {
+            airs,
+            ended_by,
+            rest_millis: 8,
+            trigger: None,
+            times: 40,
+            ..own
+        };
+        // A name for each row of the capture: a CF-End of the board that is told by nothing else.
+        let going = cx.device(AP)?.post(cycles(reserved))?;
+        let mut went = Vec::new();
+        for _ in 0..3 {
+            went.push(format!("{:?}", cx.device(asks)?.call(cycles(own), STEP)?));
+        }
+        let reserved = cx.device(AP)?.wait(going, STEP)?;
+        keep(
+            cx,
+            asks,
+            &format!("own/{name}"),
+            &serde_json::json!({ "went": went, "reserved": format!("{reserved:?}") }),
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ear::heard(listening).map(|_| ())?;
+    let _idle = cx.device(speaks)?;
+    Ok(())
+}
+
+/// MEASURE: the board that is asked is 40 MHz wide, and the speaker reserves in its second channel alone; then, from new
+/// boots, in both boards' own.
+fn navs_second(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    for (what, spoken) in [("second", SECOND), ("primary", CHANNEL.primary())] {
+        meet_with(cx, Width::Mhz40, spoken)?;
+        let listening = ear::the_laptop_listens(cx, &format!("navs-{what}.pcap"), CHANNEL)?;
+        let idle = Cycle {
+            reserves: None,
+            ended_by: None,
+            airs: [None; 2],
+            rest_millis: 0,
+            trigger: None,
+            after_millis: 0,
+            times: 100,
+        };
+        for (how, reserves) in [
+            ("none", None),
+            // 8 448 us, one behind the other.
+            (
+                "air",
+                Some(Cycle {
+                    airs: [air(FOREIGN, 125, true), NOBODY],
+                    rest_millis: 4,
+                    ..idle
+                }),
+            ),
+            (
+                "rts",
+                Some(Cycle {
+                    reserves: Some((Stranger, Nobody, false)),
+                    after_millis: 2,
+                    ..idle
+                }),
+            ),
+        ] {
+            let going = match reserves {
+                Some(cycle) => Some(cx.device(speaks)?.post(cycles(cycle))?),
+                None => None,
+            };
+            std::thread::sleep(Duration::from_millis(50));
+            let before = count(cx, None)?;
+            let asked = Cycle {
+                trigger: Some(true),
+                after_millis: 2,
+                times: 50,
+                ..idle
+            };
+            let went = cx.device(AP)?.call(cycles(asked), STEP)?;
+            let after = count(cx, None)?;
+            let reserved = match going {
+                Some(going) => Some(cx.device(speaks)?.wait(going, STEP)?),
+                None => None,
+            };
+            let [taken, answers, nulls, withheld] =
+                std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
+            keep(
+                cx,
+                asks,
+                &format!("second/{what}-{how}"),
+                &serde_json::json!({
+                    "taken": taken, "answers": answers, "nulls": nulls, "withheld": withheld,
+                    "went": format!("{went:?}"), "reserved": format!("{reserved:?}"),
+                }),
+            );
+        }
+        ear::heard(listening).map(|_| ())?;
+    }
+    Ok(())
+}
+
+fn answers(cx: &mut Cx<'_>, file: &str, rows: &[Whole], sends: &str) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    let listening = ear::the_laptop_listens(cx, file, CHANNEL)?;
+    for &(name, airs, ended_by, sense) in rows {
+        let before = count(cx, None)?;
+        let cycle = Cycle {
+            reserves: None,
+            ended_by,
+            airs,
+            rest_millis: 8,
+            trigger: Some(sense),
+            after_millis: 0,
+            times: 50,
+        };
+        let went = cx.device(sends)?.call(cycles(cycle), STEP)?;
+        let after = count(cx, None)?;
+        let [taken, answers, nulls, withheld] =
+            std::array::from_fn(|at| after[at].wrapping_sub(before[at]));
+        keep(
+            cx,
+            asks,
+            &format!("whole/{name}"),
+            &serde_json::json!({
+                "taken": taken, "answers": answers, "nulls": nulls, "withheld": withheld,
+                "went": format!("{went:?}"),
+            }),
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    ear::heard(listening).map(|_| ())
+}
+
 /// Every board afresh, on its channel, linked. One that moves behind its link is silent until it hears its access point.
 fn meet(cx: &mut Cx<'_>, width: Width) -> Result<(), Failure> {
+    meet_with(cx, width, CHANNEL.primary())
+}
+
+/// The same, the speaker on `spoken`, 20 MHz wide where that is not the boards' own.
+fn meet_with(cx: &mut Cx<'_>, width: Width, spoken: u8) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     boot(cx)?;
     let third = start(cx, AP)?.station;
@@ -79,9 +322,10 @@ fn meet(cx: &mut Cx<'_>, width: Width) -> Result<(), Failure> {
     let _speaker = start(cx, speaks)?;
     if width == Width::Mhz40 {
         for role in [AP, asks, speaks] {
+            let elsewhere = role == speaks && spoken != CHANNEL.primary();
             let wide = Move {
-                to: CHANNEL.primary(),
-                width,
+                to: if elsewhere { spoken } else { CHANNEL.primary() },
+                width: if elsewhere { Width::Mhz20 } else { width },
                 stay: Stay::Home,
             };
             let moved = cx.device(role)?.call(wide, STEP)?;
@@ -124,6 +368,8 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Fa
                 let cycle = Cycle {
                     reserves,
                     ended_by: None,
+                    airs: [None; 2],
+                    rest_millis: 0,
                     trigger: None,
                     after_millis: 0,
                     times: TIMES,
@@ -137,6 +383,8 @@ fn rows(cx: &mut Cx<'_>, file: &str, rows: &[Row], sends: &str) -> Result<(), Fa
         let cycle = Cycle {
             reserves: None,
             ended_by,
+            airs: [None; 2],
+            rest_millis: 0,
             trigger: Some(sense),
             after_millis: 2,
             times: TIMES,

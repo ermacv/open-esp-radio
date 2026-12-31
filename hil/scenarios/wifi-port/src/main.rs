@@ -256,6 +256,7 @@ fn main() -> oer_hil_host_harness::Main {
             he::BY_THE_ROUTER,
             he_bounds::CASES,
             nav::CASES,
+            nav::ON_BOTH,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
         ],
     )

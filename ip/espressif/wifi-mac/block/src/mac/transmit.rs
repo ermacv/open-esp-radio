@@ -598,6 +598,11 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 23): the reservation that an HE PPDU makes by its signal field.
+    pub static AIR: core::sync::atomic::AtomicU32 = zeroed in critical_bss "air";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE: by how many steps of the gain table a queue's data goes weaker.
     pub static WEAKER: core::sync::atomic::AtomicU32 = zeroed in critical_bss "weaker";
 }
@@ -1372,6 +1377,9 @@ impl<P: Placement> Mac<P> {
 
         // MEASURE: what the PPDU is, in place of an HE SU one of the rate asked for.
         let shape = SHAPE.load(core::sync::atomic::Ordering::SeqCst);
+        // MEASURE: a reservation by the signal field: TXOP in 6:0, the color in 13:8, LDPC in 14, and 15 where it is one.
+        let air = AIR.load(core::sync::atomic::Ordering::SeqCst);
+        let reserves = air >> 15 & 1 == 1;
         // MEASURE: one of the six unnamed bits of the word before HE-SIG-A1, and as it was behind it.
         let held = VHT_BITS.load(core::sync::atomic::Ordering::SeqCst);
         if matches!(shape, 11..=16) || held != 0 {
@@ -1405,7 +1413,11 @@ impl<P: Placement> Mac<P> {
                 uplink: he_su_signal_a1::Uplink::Uplink,
                 mcs: parameters.rate.mcs.signal_mcs().into(),
                 dcm: parameters.rate.dcm.field(),
-                bss_color: parameters.bss_color.field(),
+                bss_color: if reserves {
+                    U32::field::<8>(air)
+                } else {
+                    parameters.bss_color.field()
+                },
                 reserved_one: ONE,
                 spatial_reuse: parameters.spatial_reuse.field(),
                 bandwidth: if matches!(shape, 6 | 8..=16) {
@@ -1420,14 +1432,22 @@ impl<P: Placement> Mac<P> {
                 },
                 nsts_and_midamble_periodicity:
                     he_su_signal_a1::NstsAndMidamblePeriodicity::OneStreamNoMidamble.into(),
-                txop_low: U32::constant::<0x3f>(),
+                txop_low: if reserves {
+                    U32::field::<0>(air)
+                } else {
+                    U32::constant::<0x3f>()
+                },
             },
         );
         self.words.store_he_su_signal_a2_length(
             bank,
             he_su_signal_a2_length::Whole {
-                txop_high: ONE,
-                fec_coding: if matches!(shape, 2 | 3) {
+                txop_high: if reserves && air >> 6 & 1 == 0 {
+                    ZERO
+                } else {
+                    ONE
+                },
+                fec_coding: if matches!(shape, 2 | 3) || reserves && air >> 14 & 1 == 1 {
                     FecCoding::Ldpc
                 } else {
                     parameters.rate.fec_coding
