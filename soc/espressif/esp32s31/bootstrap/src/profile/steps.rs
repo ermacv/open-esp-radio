@@ -278,8 +278,11 @@ pub(crate) fn publish(
     code: &[u8],
     deadline: &Deadline<'_>,
 ) -> Result<(), BootFailure> {
-    let lines = cache::Lines::cover(code.as_ptr() as u32, code.len() as u32)
-        .map_err(super::lines_refused)?;
+    let lines = cache::Lines::cover(
+        Address::new(code.as_ptr() as u32),
+        Offset::new(code.len() as u32),
+    )
+    .map_err(super::lines_refused)?;
     Ok(cache::publish(
         &mut caches.device,
         lines,

@@ -17,6 +17,12 @@ use oer_ip_espressif_cache_block::{
     *,
 };
 use oer_portable_machine_mmio::{Fence, Placement};
+use oer_portable_values_address_space::{Address, Offset};
+
+/// The lines of the `bytes` octets from `start`.
+fn cover(start: u32, bytes: u32) -> Result<Lines, LinesRefused> {
+    Lines::cover(Address::new(start), Offset::new(bytes))
+}
 
 /// The tests' instance of the block.
 struct Unit;
@@ -236,7 +242,7 @@ fn done<W: Work>(work: W) -> (model::Started, W) {
 
 #[test]
 fn each_work_runs_its_command_alone_over_its_caches_and_its_lines() {
-    let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
+    let lines = cover(0x4000_0010, 0x100).expect("a range of lines");
     let data = L1CacheMap::EMPTY.with(Cache::Data);
     assert_eq!(
         done(WriteBack(lines)),
@@ -319,7 +325,7 @@ fn memory_no_command_takes_is_given_back() {
 #[test]
 fn an_engine_with_a_command_running_is_given_back() {
     on_caches(HostIdle::NeverAfterCommand, |log| {
-        let lines = Lines::cover(0, 1).expect("one line");
+        let lines = cover(0, 1).expect("one line");
         let mut device = device(log);
         if let Ok(idle) = device.sync_engine().idle() {
             assert!(idle.over(WriteBack(lines)).start().is_ok());
@@ -343,8 +349,11 @@ fn a_range_widens_outward_to_whole_lines() {
         (0x4000_003f, 1, 0x4000_0000, 64),
         (0x4000_0040, 65, 0x4000_0040, 128),
     ] {
-        let lines = Lines::cover(start, len).expect("a range of lines");
-        assert_eq!((lines.start(), lines.bytes()), (first, bytes));
+        let lines = cover(start, len).expect("a range of lines");
+        assert_eq!(
+            (lines.start(), lines.bytes()),
+            (Address::new(first), Offset::new(bytes))
+        );
     }
 }
 
@@ -356,9 +365,9 @@ fn a_range_no_command_takes_is_refused() {
         (u32::MAX - 32, 16, LinesRefused::Overflow),
         (0, 1 << 28, LinesRefused::TooLarge),
     ] {
-        assert_eq!(Lines::cover(start, len), Err(refused));
+        assert_eq!(cover(start, len), Err(refused));
     }
-    assert!(Lines::cover(0, (1 << 28) - 64).is_ok());
+    assert!(cover(0, (1 << 28) - 64).is_ok());
 }
 
 /// What a write-back writes is in memory before its command starts, and what
@@ -367,7 +376,7 @@ fn a_range_no_command_takes_is_refused() {
 #[test]
 fn a_command_starts_behind_a_fence_and_its_end_has_one() {
     use oer_portable_machine_model::Entry;
-    let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
+    let lines = cover(0x4000_0010, 0x100).expect("a range of lines");
     on_caches(
         HostIdle::AfterEachCommand(model::ONE_LINE_WRITTEN_BACK),
         |log| {

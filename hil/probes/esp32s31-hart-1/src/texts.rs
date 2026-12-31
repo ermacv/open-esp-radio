@@ -13,6 +13,7 @@ use oer_ip_espressif_cache_block::{Discarded, DropInstructions, Line, Lines, Wor
 use oer_portable_machine_riscv::{HartCycles, cycle32, instret64};
 use oer_portable_memory_hot::uncached;
 use oer_portable_memory_placement::{Next, Place, Rights, zeroed::zeroed};
+use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::Ticks;
 use oer_portable_values_wire::{aligned_words, aligned_words_mut, octets_of_word};
@@ -31,7 +32,7 @@ type Held = [Line; LINES];
 /// Looks at the cache's engine until its work ended: far above what so few lines take.
 const LOOKS: u32 = 1_000_000;
 /// The octets of a loop's code that are thrown out of the instruction cache: more than the longest has.
-const LOOP: u32 = 2_048;
+const LOOP: Offset = Offset::new(2_048);
 
 type Last = crate::image::BeforeTexts;
 type OfNearTo = Next<Next<Next<Next<Last>>>>;
@@ -91,8 +92,8 @@ fn done<W: Work>(cache: &mut L1Cache, work: W) -> Option<W> {
 
 /// Write the lines of `memory` back, and have the cache hold none of them.
 fn throw_out(cache: &mut L1Cache, memory: &mut &'static mut [Line]) -> Option<()> {
-    let octets = u32::try_from(size_of_val(&**memory)).ok()?;
-    let start = u32::try_from(memory.as_ptr().addr()).ok()?;
+    let octets = Offset::of_usize(size_of_val(&**memory))?;
+    let start = Address::of_usize(memory.as_ptr().addr())?;
     done(cache, WriteBack(Lines::cover(start, octets).ok()?))?;
     let given = match Discarded::new(core::mem::take(memory)) {
         Ok(given) => given,
@@ -478,7 +479,7 @@ pub fn goes(cache: &mut L1Cache, memories: &mut Memories, asked: Text) -> Option
             throw_out(cache, to)?;
         }
         if asked.code == Code::PsramCold {
-            let start = u32::try_from(begins(asked.form)).ok()?;
+            let start = Address::of_usize(begins(asked.form))?;
             done(cache, DropInstructions(Lines::cover(start, LOOP).ok()?))?;
         }
         let text = bytemuck::cast_slice::<_, u8>(from).get(from_at.clone())?;

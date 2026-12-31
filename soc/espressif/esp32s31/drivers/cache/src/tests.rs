@@ -3,12 +3,13 @@ use std::{
     vec::Vec,
 };
 
-use oer_ip_espressif_cache_block::registers::Control;
+use oer_ip_espressif_cache_block::{LINE_BYTES, registers::Control};
 use oer_ip_espressif_cache_model::{self as model, Caches as Model, Core, Fetch, Flag};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{
     Answers, BlockWords, JournalLog, Read, Write, host_idle::HostIdle,
 };
+use oer_portable_values_address_space::{Address, Offset};
 use oer_soc_espressif_esp32s31_pac::{hp_sys_clkrst::HpSysClkrstCacheClock, instances};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
@@ -243,7 +244,8 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
-        let lines = Lines::cover(0x4000_0010, 0x100).expect("a range of lines");
+        let lines = Lines::cover(Address::new(0x4000_0010), Offset::new(LINE_BYTES))
+            .expect("a range of lines");
         publish(&mut cache, lines, SYNC, &deadline).expect("each command ends");
         let started = log.answers().started.borrow();
         assert_eq!(
@@ -252,9 +254,9 @@ fn code_is_written_back_twice_then_dropped_from_the_instruction_caches() {
                 .map(|one| (one.command, one.start, one.bytes))
                 .collect::<Vec<_>>(),
             [
-                (model::Command::Writeback, 0x4000_0000, 0x140),
-                (model::Command::Writeback, 0x4000_0000, 0x140),
-                (model::Command::Invalidate, 0x4000_0000, 0x140),
+                (model::Command::Writeback, 0x4000_0000, 0x80),
+                (model::Command::Writeback, 0x4000_0000, 0x80),
+                (model::Command::Invalidate, 0x4000_0000, 0x80),
             ]
         );
         let [data, again, instruction] = started.as_slice() else {
@@ -274,7 +276,8 @@ fn a_command_that_never_ends_is_a_named_timeout_and_nothing_follows() {
         let clock = log.read_time();
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&clock, BUDGET);
-        let lines = Lines::cover(0x4000_0000, 64).expect("one line");
+        let lines =
+            Lines::cover(Address::new(0x4000_0000), Offset::new(LINE_BYTES)).expect("one line");
         assert_eq!(
             publish(&mut cache, lines, SYNC, &deadline),
             Err(WaitFailure::TimedOut("cache-sync"))

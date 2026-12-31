@@ -390,7 +390,7 @@ fn drop_lines(
     address: Address<Image>,
     deadline: &BootDeadline<'_, Cycles, SinceBegun>,
 ) -> Option<()> {
-    let lines = WriteBackAndDrop(Lines::cover(address.get(), PAGE_BYTES.get()).ok()?);
+    let lines = WriteBackAndDrop(Lines::cover(address, PAGE_BYTES).ok()?);
     cache::sync(caches.sync_engine(), lines, cache::SYNC, deadline)
         .map(drop)
         .ok()
