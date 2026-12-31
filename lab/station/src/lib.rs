@@ -4,5 +4,6 @@
 
 pub mod client;
 pub mod ping;
+pub mod serve;
 
 pub type Result<T> = std::result::Result<T, String>;

@@ -27,6 +27,7 @@ pub mod client;
 pub mod credentials;
 pub mod mac;
 pub mod router;
+pub mod second;
 pub mod ssh;
 pub mod station;
 pub mod station_wpa2;

@@ -164,8 +164,9 @@ the air, shared at least.
   radio switched off, no network and no client of ours on it. A capture on it follows the rules of
   the router's below; an access point and a client need a lease that holds the air.
 - **The air observer.** It is a resource when the stand file has an `[air_observer]`: an OpenWrt host of its own, reached
-  over SSH as the router is, whose radio listens and never sends. So it hears a channel on which the router serves and
-  the laptop takes part. Its end state: it answers, and no capture of ours is on it. One that is switched off closes the
+  over SSH as the router is, whose radio listens, and sends for as long as it is the second router
+  ([`Operation::SecondRouter`](../router/README.md#the-second-router)), under a lease that holds the router and the air as well. So it hears a channel on which the router serves and
+  the laptop takes part. Its end state: it answers, and no capture of ours is on it, nor what makes it an access point. One that is switched off closes the
   air to nobody, and is asked again as the service starts. It hears no HE frame, and misses
   some of the others (`Operation::Observe`).
 - **The phone.** It is a resource when the stand file names a `[phone]`
