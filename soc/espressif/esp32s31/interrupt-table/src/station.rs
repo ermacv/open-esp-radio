@@ -141,7 +141,7 @@ pub(crate) type RadioRun = impl core::future::Future<Output = Infallible>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) DataLevel: DataTask, Esp32s31 {
-        start: Occupied<'static, RadioStart>, future: RadioRun, output: Infallible,
+        start: Occupied<'static, RadioStart>, future: RadioRun,
     } = radio_run;
 }
 
