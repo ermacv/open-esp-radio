@@ -253,7 +253,7 @@ fn the_reproduce_command_names_the_profile_and_the_chips_signatures() {
         .find(|line| line.contains("Reproduce JSON"))
         .unwrap();
     assert!(
-        command.contains(" --analysis-profile register-inventory --max-work-units 1000000000 --signatures target/register-signatures/fixture/idf-function-signatures.toml "),
+        command.contains(" --analysis-profile register-inventory --max-work-units 10000000000 --signatures target/register-signatures/fixture/idf-function-signatures.toml "),
         "{command}"
     );
     assert!(!command.contains("--isa"), "{command}");
@@ -546,6 +546,7 @@ fn call_accounting_unions_sites_and_arguments_before_address_expansion() {
             base: 0x1000,
             stride: 4,
             count: Some(2),
+            parameter: None,
         }),
     );
     let report = run(vec![record.clone()], None, 0);
@@ -708,6 +709,90 @@ fn missing_reads_and_invalid_bit_partitions_fail_explicitly() {
     assert!(check_records(&[read(vec![], vec![], 0, 0)], &BTreeMap::new()).is_err());
 }
 
+/// A store of one to the word that parameter 2 of `synthetic` picks from 0x1000 on.
+fn picked_by_a_parameter() -> RegisterAccess {
+    located(
+        constant(1),
+        None,
+        Some(IndexedAddress {
+            base: 0x1000,
+            stride: 4,
+            count: None,
+            parameter: Some(2),
+        }),
+    )
+}
+
+/// The report of [`picked_by_a_parameter`] by what its callers give: values, and where a chain of them stops.
+fn settled(values: &[u32], stops: &[Stop]) -> Report {
+    let declared = declared_words(&[0x1000, 0x1004, 0x1008].map(|address| DeclaredRegister {
+        address,
+        width_bits: 32,
+        name: format!("WORD{address:X}"),
+        template: format!("WORD{address:X}"),
+        reset_value: Some(0),
+        reset_mask: None,
+        reserved: None,
+        fields: vec![],
+    }));
+    let (inputs, regions) = (inputs(), regions());
+    let access = picked_by_a_parameter();
+    let mut check = Accumulator::new("esp32s31", &inputs, assumptions(), &regions, &declared, &[])
+        .expect("the chip has a policy");
+    check.observe(&access).expect("a store");
+    let root = (b"synthetic".to_vec(), 2);
+    assert_eq!(check.parameters(), std::slice::from_ref(&root));
+    let values = values.iter().map(|value| Origin::Value {
+        value: Leaf::Constant { value: *value },
+        chain: vec![],
+    });
+    let stops = stops.iter().map(|stop| Origin::Unknown {
+        chain: vec![],
+        stop: stop.clone(),
+    });
+    let walked = Walked {
+        origins: values.chain(stops).collect(),
+        shared: vec![],
+    };
+    check
+        .settle(&BTreeMap::from([(root, walked)]))
+        .expect("the values are the index's");
+    check.finish(summary(&[access]))
+}
+
+#[test]
+fn the_values_that_every_caller_gives_prove_the_words_and_no_other() {
+    let report = settled(&[0, 2], &[]);
+    let words: Vec<_> = report
+        .words
+        .iter()
+        .map(|word| (word.address, word.violation_bits))
+        .collect();
+    assert_eq!(words, [(0x1000, 1), (0x1008, 1)]);
+    assert!(report.unbound_indices.is_empty(), "nothing is left to tell");
+}
+
+#[test]
+fn a_caller_that_says_nothing_leaves_the_other_words_told_with_its_reason() {
+    let report = settled(&[1], &[Stop::NoCaller]);
+    assert_eq!(report.words.len(), 1);
+    assert_eq!(report.words[0].address, 0x1004);
+    let [index] = report.unbound_indices.as_slice() else {
+        panic!("{:?}", report.unbound_indices);
+    };
+    assert_eq!(index.known, BTreeSet::from([1]));
+    assert_eq!(
+        index.without_field.keys().copied().collect::<Vec<_>>(),
+        [0x1000, 0x1008]
+    );
+    let text = report.render("fixture");
+    assert!(text.contains("known values: {1}"), "{text}");
+    assert!(
+        text.contains("not known: has no caller in the binaries"),
+        "{text}"
+    );
+}
+
 #[test]
 fn unresolved_addresses_and_indexed_boundaries_are_visible() {
     let unresolved = located(constant(1), None, None);
@@ -718,13 +803,34 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
             base: 0x1000,
             stride: 4,
             count: None,
+            parameter: None,
         }),
     );
     let report = run(vec![unresolved, indexed], Some(0), 0);
     assert_eq!(report.address_limits.len(), 2);
     assert_eq!(report.address_limits[0].compared_addresses, 0);
-    assert_eq!(report.address_limits[1].compared_addresses, 1);
-    assert_eq!(report.words[0].violation_bits, 1);
+    assert_eq!(report.address_limits[1].compared_addresses, 0);
+    // Nothing shows that the index comes to the word: it is told, and is no violation.
+    assert!(report.words.is_empty());
+    assert_eq!(report.violations(), 0);
+    let told = &report.unbound_indices[0];
+    assert_eq!((told.site, told.run_words), (16, 1));
+    assert_eq!(told.without_field, BTreeMap::from([(0x1000, 1)]));
+    let text = report.render("fixture");
+    assert!(text.contains("UNBOUND INDEX"), "{text}");
+    assert!(text.contains(" 0x00001000:0x00000001"), "{text}");
+    // A bit that has its field is nothing to tell.
+    let named = located(
+        constant(1),
+        None,
+        Some(IndexedAddress {
+            base: 0x1000,
+            stride: 4,
+            count: None,
+            parameter: None,
+        }),
+    );
+    assert!(run(vec![named], Some(0), 1).unbound_indices.is_empty());
     let bounded = located(
         constant(1),
         None,
@@ -732,6 +838,7 @@ fn unresolved_addresses_and_indexed_boundaries_are_visible() {
             base: 0x1000,
             stride: 4,
             count: Some(2),
+            parameter: None,
         }),
     );
     let report = run(vec![bounded], Some(0), 0);

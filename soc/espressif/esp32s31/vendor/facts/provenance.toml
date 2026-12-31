@@ -7224,6 +7224,12 @@ code = "5f2264d0fc780f5d55a10c59c567906ced8732a611e61e02659df5d020821e8a"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "Uart_Init"
+code = "ef7a22dae6ce712b448f4f00ce8e1cf6386ce6f781d50fc719a19c9e1a617e55"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "_esp_rom_spiflash_read"
 code = "42536fdbd1d2457de1a25fb840f8fee290d39654cd69400de5160af7a2db6cdd"
 
@@ -7236,8 +7242,20 @@ code = "31706fea8d84d63c8d72aeaef0b6cc3dd9d67c67c3ff4f26d83ad3d5a811589b"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "esp_rom_spi_cmd_start"
+code = "cc4941695edf507f945d0c9efa5a1c20b23a5134fde64810482e77660a11ecb0"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "esp_rom_spi_reset_rw_mode"
 code = "c82a007f9031d46f69a1a31aeed2e582c576b5a9ad908c0a9e6dda1c71eb538f"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "esp_rom_spi_set_address_bit_len"
+code = "69cdc0a2f16b6f8568fa9f894699fb7ac63123de0d707280fc296d5c65ee1c5b"
 
 [[function]]
 artifact = "rom"
@@ -7902,6 +7920,12 @@ code = "ff7100582ce51628363d13571590491a95473ba34a3e39032d12dc1f25109431"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "phy_get_i2c_hostid_"
+code = "f66fb467f8a096d9ff8c70706334217ff87b57f83219bdebf872db05ebe16bbc"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "phy_get_i2c_mst0_mask"
 code = "fa710d37ed11d4c839824e61974db4b869afb222eb3689107823ea19ec517b43"
 
@@ -7952,6 +7976,12 @@ artifact = "rom"
 member = ""
 symbol = "phy_get_rfcal_rxiq_data"
 code = "79cad9a6ce67dfe5d24b71b5b8626f76f159f83567c5c818c5c1b05f24251f43"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "phy_get_romfuncs"
+code = "8705d5448fa939e73bcb4951b89f9033b1aaf50302b96c3975758a217340028e"
 
 [[function]]
 artifact = "rom"
@@ -8820,6 +8850,12 @@ code = "cb205d81838180b72a63c9fe96b0647c22f9115f26f66719ad028e9d6d73ac53"
 [[function]]
 artifact = "rom"
 member = ""
+symbol = "rom_phyFuns"
+code = "fd6675d3c6508efecc0cdc736fcb3faf1c8c095e7964263ca13f1b43e302a5d5"
+
+[[function]]
+artifact = "rom"
+member = ""
 symbol = "rtc_get_reset_reason"
 code = "23716506b47854199f93a751c4b5125c4911edf6e285e0f1cfffe5bae60db8d7"
 
@@ -8906,6 +8942,18 @@ artifact = "rom"
 member = ""
 symbol = "tsf_hal_set_tsf_time_deviation_sync_enable"
 code = "e5cb96e0163b11fd608f9c65ba8c83b78b309ed4f5aff3cd903a9447c0476cb0"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "uart_hal_clk_source_sel"
+code = "4861ac8486994f78de7ab2d0bb1190fb02ddebf103ccae580794ca3297dc52dc"
+
+[[function]]
+artifact = "rom"
+member = ""
+symbol = "uart_serial_init"
+code = "6324769d47f8dded415bcd9745dd6635f97af5ca4b8feab64dad846b6542781d"
 
 [[function]]
 artifact = "rom"

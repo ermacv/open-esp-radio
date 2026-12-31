@@ -34,6 +34,16 @@ pub(crate) type Sym<'a> = (&'a str, u32, u32, u8, u16);
 /// An RV32 executable at `base`: one loaded `.text` of `code`, the
 /// `symbols`, and with `tables` a `.rodata` and a `.data`.
 pub(crate) fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) -> Vec<u8> {
+    let tables: &[_] = if tables {
+        &[(".rodata", 2), (".data", 3)]
+    } else {
+        &[]
+    };
+    image_with(base, code, symbols, tables)
+}
+
+/// The same, with a section of three words of each name and flags of `tables`, the second word 0x2334.
+fn image_with(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: &[(&str, u32)]) -> Vec<u8> {
     let put = |b: &mut Vec<u8>, value: u32| b.extend_from_slice(&value.to_le_bytes());
     let place = |b: &mut Vec<u8>, bytes: &[u8]| {
         while !b.len().is_multiple_of(4) {
@@ -52,8 +62,8 @@ pub(crate) fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) 
         [1, 1, 6, base, 256, (code.len() * 4) as u32, 0, 0, 4, 0],
     ];
     let mut names = b"\0.text\0".to_vec();
-    if tables {
-        for (name, flags) in [(".rodata", 2), (".data", 3)] {
+    {
+        for &(name, flags) in tables {
             let name_offset = names.len() as u32;
             names.extend_from_slice(name.as_bytes());
             names.push(0);
@@ -82,7 +92,7 @@ pub(crate) fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) 
     let mut strings = vec![0];
     let mut syms = vec![0; 16];
     let mut all = symbols.to_vec();
-    if tables {
+    if let [_, _] = tables {
         all.push(("ro_callbacks", headers[2][3], 12, 1, 2));
         all.push(("rw_callbacks", headers[3][3], 12, 1, 3));
     }
@@ -121,6 +131,32 @@ pub(crate) fn image(base: u32, code: &[u32], symbols: &[Sym<'_>], tables: bool) 
         }
     }
     b
+}
+
+/// The unwinder's records hold the address of every function, and no call goes through them.
+#[test]
+fn an_unwind_record_takes_no_address() {
+    let symbols = [("entry", 0x1000, 4, 2, 1), ("target", 0x2334, 0, 0, 0xfff1)];
+    for (section, found) in [(".rodata", 1), (".eh_frame", 0)] {
+        let input = crate::sets::synthetic(image_with(
+            0x1000,
+            &[0x0000_8067],
+            &symbols,
+            &[(section, 2)],
+        ));
+        let inputs = std::slice::from_ref(&input);
+        let mut meter = Work::new(u64::MAX);
+        let targets = Targets::capture(
+            inputs,
+            Names::Reached(&[b"target".to_vec()].into()),
+            &mut meter,
+        )
+        .expect("the image's symbols");
+        let mut scan = StoredScan::default();
+        scan.scan_data(inputs, &targets, &mut meter)
+            .expect("the image's data");
+        assert_eq!(scan.references.len(), found, "{section}");
+    }
 }
 
 #[test]

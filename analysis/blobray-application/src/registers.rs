@@ -600,6 +600,7 @@ mod tests {
             base: 0x2010_f400,
             stride: 0x10,
             count,
+            parameter: count.is_none().then_some(0),
         };
         // A bounded index reaches the range at index one though its base
         // lies outside; the constant store outside the range is skipped.

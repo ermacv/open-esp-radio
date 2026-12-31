@@ -161,31 +161,43 @@ pub enum Target {
 /// declared arrays like an unbounded index.
 const MAX_ENUMERATED_INDICES: u32 = 64;
 
-/// The addresses the progression touches: each index of a bound up to
+/// The addresses of one progression.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Reached {
+    /// Those that the vendor's code and the model show it to reach.
+    proven: Vec<u32>,
+    /// Declared words beyond them on its way, of which nothing shows that its index comes there.
+    beyond: Vec<u32>,
+}
+
+/// The addresses of the progression. Proven are each index of a bound up to
 /// [`MAX_ENUMERATED_INDICES`]; otherwise, inside the bound when there is
 /// one, the elements of each declared array whose stride is the
-/// progression's and that has its base as an element, and the run of
-/// declared words the progression meets from its base on until the first
-/// word no register declares (per-queue registers declared one by one).
+/// progression's and that has its base as an element. Beyond them lies the run of
+/// declared words that the progression meets from its base on until the first
+/// word no register declares: an index that nothing bounds may reach any of them or none.
 fn addresses(
     indexed: IndexedAddress,
     arrays: &[Vec<u32>],
     declared: &BTreeMap<u32, DeclaredWord>,
-) -> Vec<u32> {
+) -> Reached {
     let stride = i64::from(indexed.stride);
     let at = |index: i64| (i64::from(indexed.base) + stride * index) as u32;
     if let Some(count) = indexed
         .count
         .filter(|count| *count <= MAX_ENUMERATED_INDICES)
     {
-        return (0..i64::from(count)).map(at).collect();
+        return Reached {
+            proven: (0..i64::from(count)).map(at).collect(),
+            beyond: Vec::new(),
+        };
     }
     let inside = |index: i64| {
         indexed
             .count
             .is_none_or(|count| (0..i64::from(count)).contains(&index))
     };
-    let mut addresses: Vec<u32> = arrays
+    let proven: BTreeSet<u32> = arrays
         .iter()
         .filter(|array| {
             i64::from(array[1] - array[0]) == stride.abs() && array.contains(&indexed.base)
@@ -201,19 +213,21 @@ fn addresses(
     } else {
         &[1]
     };
+    let mut run = BTreeSet::new();
     if is_declared(indexed.base) {
-        addresses.push(indexed.base);
+        run.insert(indexed.base);
         for direction in directions {
             let mut index = *direction;
             while inside(index) && index.abs() <= i64::from(MAX_RUN) && is_declared(at(index)) {
-                addresses.push(at(index));
+                run.insert(at(index));
                 index += direction;
             }
         }
     }
-    addresses.sort_unstable();
-    addresses.dedup();
-    addresses
+    Reached {
+        beyond: run.difference(&proven).copied().collect(),
+        proven: proven.into_iter().collect(),
+    }
 }
 
 /// Elements of a declared run followed from a progression's base, each way.

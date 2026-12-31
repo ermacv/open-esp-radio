@@ -166,3 +166,7 @@ description = "SOURCE: s31-c (queue #3261) and s31-b (queue #3262) rev0, tasks/7
 [[sources]]
 id = "S31_MMU_TABLE_GEOMETRY"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/ext_mem_defs.h:85 (SOC_MMU_ENTRY_NUM): the flash and PSRAM MMU tables each contain 1024 entries. The page size is selected by the boot profile; physical-page widths are in MMU_ITEM_CONTENT.PADDR."
+
+[[sources]]
+id = "ROM_REV0_NO_CALL_FOR_MEMSPI2_20261231"
+description = "Searched with Blobray in the pinned ROM, sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87: which controller its functions of the SPI flash are called for, at 0x20500000 + 4096 * number. esp_rom_spi_set_rd_cmd_bit_len and esp_rom_spi_set_address_bit_len are called with 0 and 1 alone; esp_rom_spi_cmd_config, esp_rom_spi_cmd_start, esp_rom_spi_set_op_mode and esp_rom_spi_reset_rw_mode have no caller in the ROM. So nothing of the ROM shows that a bit of the words CMD, USER and MISC of number 2, this block, which the header reserves, is used. ESP-IDF 4d80c1b2 calls those four in components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h by the number of its caller, which was not followed for every caller."

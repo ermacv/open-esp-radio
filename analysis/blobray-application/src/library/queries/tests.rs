@@ -134,3 +134,93 @@ fn all_three_queries_count_blocked_functions_gaps_and_partial_causes_identically
         assert_eq!(blocks, [1; 3]);
     }
 }
+
+/// `entry` calls `first` with 5 in a0 and `second` with 7 in a1; `lonely` is called by nobody.
+#[test]
+fn the_callers_of_several_parameters_are_walked_together() {
+    let code: [u32; 11] = [
+        0x0000_8067, // first: ret
+        0x0000_8067, // second: ret
+        0x0000_8067, // lonely: ret
+        0x0050_0513, // entry: li a0, 5
+        0x0000_0097, // auipc ra, first
+        0x0000_80e7, // jalr ra
+        0x0070_0593, // li a1, 7
+        0x0000_0097, // auipc ra, second
+        0x0000_80e7, // jalr ra
+        0x0000_8067, // ret
+        0x0000_0013, // nop
+    ];
+    let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
+    let text = object.add_section(Vec::new(), b".text".to_vec(), SectionKind::Text);
+    let bytes: Vec<u8> = code.iter().flat_map(|word| word.to_le_bytes()).collect();
+    object.append_section_data(text, &bytes, 4);
+    let [first, second, ..] = [
+        ("first", 0, 4),
+        ("second", 4, 4),
+        ("lonely", 8, 4),
+        ("entry", 12, 32),
+    ]
+    .map(|(name, value, size)| {
+        object.add_symbol(Symbol {
+            name: name.into(),
+            value,
+            size,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(text),
+            flags: SymbolFlags::None,
+        })
+    });
+    for (offset, symbol) in [(16, first), (28, second)] {
+        object
+            .add_relocation(
+                text,
+                object::write::Relocation {
+                    offset,
+                    symbol,
+                    addend: 0,
+                    flags: object::RelocationFlags::Elf {
+                        r_type: object::elf::R_RISCV_CALL_PLT,
+                    },
+                },
+            )
+            .expect("a call's relocation");
+    }
+    let input = crate::sets::synthetic(object.write().expect("the object is written"));
+    let root = |name: &str, parameter| (name.as_bytes().to_vec(), parameter);
+    let roots = [root("first", 0), root("second", 1), root("lonely", 0)];
+    let found = origins_of_parameters(
+        std::slice::from_ref(&input),
+        Assumptions::default(),
+        &roots,
+        &crate::sets::Riscv,
+        &mut Work::new(u64::MAX),
+    )
+    .expect("the object is analyzed");
+    let only = |root: &ParameterRoot| match found[root].origins.as_slice() {
+        [only] => only.clone(),
+        several => panic!("{several:?}"),
+    };
+    for (root, wanted) in [(&roots[0], 5), (&roots[1], 7)] {
+        assert!(
+            matches!(
+                only(root),
+                parameter_origins::Origin::Value {
+                    value: parameter_origins::Leaf::Constant { value },
+                    ..
+                } if value == wanted
+            ),
+            "{:?}",
+            only(root)
+        );
+    }
+    assert!(matches!(
+        only(&roots[2]),
+        parameter_origins::Origin::Unknown {
+            stop: parameter_origins::Stop::NoCaller,
+            ..
+        }
+    ));
+}

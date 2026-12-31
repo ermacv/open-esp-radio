@@ -115,6 +115,14 @@ fn accesses(
                 .map_err(|error| Error::new(ErrorCode::InvalidRequest, error.to_string()))
         },
     )?;
+    let origins = library::origins_of_parameters(
+        executables,
+        assumptions,
+        &check.parameters(),
+        &oer_analysis_blobray_application::sets::Riscv,
+        &mut control,
+    )?;
+    check.settle(&origins)?;
     let resources = AnalysisResources::new(
         profile,
         limits,

@@ -2,7 +2,10 @@
 //! masks are deliberately not evidence of read use.
 use super::{DeclaredWord, Function, Region, Target, region_of};
 use crate::Result;
-use oer_analysis_blobray_application::library::Assumptions;
+use oer_analysis_blobray_application::{
+    library::{Assumptions, ParameterRoot},
+    parameter_origins::{Leaf, Origin, Site, Stop, Walked},
+};
 use oer_analysis_blobray_domain::{
     IndexedAddress, ReadPrecision, ReadUses, RegisterAccess, RegisterAccessSummary, RegisterMask,
     RegisterMaskKind, StoredBits, StoredBitsSource,
@@ -77,6 +80,28 @@ pub struct AddressLimit {
     pub compared_addresses: usize,
 }
 
+/// An access whose index nothing bounds, and the bits without a field that it would use in the declared words on the
+/// way of its progression. It is shown to reach none of those words, so they are no violation. A word that the vendor
+/// does reach by such an index is told by its row alone.
+#[derive(Debug, Serialize)]
+pub struct UnboundIndex {
+    pub function: Function,
+    pub symbol: serde_json::Value,
+    pub record: u64,
+    /// The access's offset in its function.
+    pub site: u64,
+    pub target: IndexedAddress,
+    /// The values that its callers give it, where it is a parameter of the function: the words that they reach are
+    /// proven, and compared as any other.
+    pub known: BTreeSet<u32>,
+    /// Why there may be others.
+    pub stops: BTreeSet<String>,
+    /// The declared words of the run that no array of the model gives to the progression.
+    pub run_words: usize,
+    /// Of them those with a used bit that has no field, and the bits.
+    pub without_field: BTreeMap<u32, u32>,
+}
+
 /// One pinned input, named by its role and the digest of the analyzed bytes.
 #[derive(Clone, Debug, Serialize)]
 pub struct Input {
@@ -104,6 +129,7 @@ pub struct Report {
     pub corpus: Corpus,
     pub words: Vec<Word>,
     pub address_limits: Vec<AddressLimit>,
+    pub unbound_indices: Vec<UnboundIndex>,
     pub coverage_gaps: Vec<RegisterAccess>,
     pub resolved_indexed_reads: read_policy::Accounting,
     pub all_reads: read_policy::Accounting,
@@ -112,11 +138,11 @@ pub struct Report {
 /// The native inventory run's name in its report.
 pub const PROFILE: &str = "register-inventory";
 
-/// The work the native inventory run may spend: 10⁹ units, a bound on a run
+/// The work the native inventory run may spend: 10¹⁰ units, a bound on a run
 /// rather than a measured need.
 pub const LIMITS: oer_analysis_riscv_model::OperationLimits =
     oer_analysis_riscv_model::OperationLimits {
-        work_units: 1_000_000_000,
+        work_units: 10_000_000_000,
     };
 
 /// The chip's IDF function contracts, relative to the repository root, which
@@ -269,6 +295,10 @@ impl Report {
                 .filter(|word| word.whole_word_bits != 0)
                 .count(),
         ));
+        text.push_str(&format!(
+            "  an index that nothing bounds, which reaches no word for certain and is no violation: {} accesses\n",
+            self.unbound_indices.len(),
+        ));
         // The name, the limit and the chip's IDF contracts are what the
         // native run used (`inventory::run`).
         let mut command = format!(
@@ -303,7 +333,7 @@ impl Report {
         }
         text.push_str(&command);
         text.push('\n');
-        text.push_str("  Corpus: every function of the listed pinned vendor binaries; static may-accesses in owned MMIO ranges.\n  Excludes firmware outputs, non-binary sources, accesses outside these ranges, and RAM layouts.\n  Blocked/gap code and unresolved addresses cannot establish absence; large/unbounded indexed accesses compare only declared arrays/runs.\n  Named diagnostic calls in the cited fixed list do not count as use; all other sinks and Exact/May do. Read-selection does not. A use of more than half of a word at once names no bit and is listed apart. Unknown is neither use nor absence.\n");
+        text.push_str("  Corpus: every function of the listed pinned vendor binaries; static may-accesses in owned MMIO ranges.\n  Excludes firmware outputs, non-binary sources, accesses outside these ranges, and RAM layouts.\n  Blocked/gap code and unresolved addresses cannot establish absence; large/unbounded indexed accesses compare only the declared array of their stride that holds their base; the other declared words on their way are listed under UNBOUND INDEX.\n  Named diagnostic calls in the cited fixed list do not count as use; all other sinks and Exact/May do. Read-selection does not. A use of more than half of a word at once names no bit and is listed apart. Unknown is neither use nor absence.\n");
         self.resolved_indexed_reads
             .render(&mut text, "resolved/indexed MMIO");
         self.all_reads
@@ -357,6 +387,42 @@ impl Report {
             {
                 render_evidence(&mut text, evidence);
             }
+        }
+        for index in &self.unbound_indices {
+            text.push_str(&format!(
+                "\nUNBOUND INDEX {}::{} record {} site {:#x}: {:#010x} {} {:#x} * {}{}\n    symbol: {}\n",
+                index.function.0,
+                index.function.1,
+                index.record,
+                index.site,
+                index.target.base,
+                if index.target.stride < 0 { '-' } else { '+' },
+                index.target.stride.unsigned_abs(),
+                index
+                    .target
+                    .parameter
+                    .map_or_else(|| "index".to_owned(), |parameter| format!("a{parameter}")),
+                index
+                    .target
+                    .count
+                    .map_or_else(String::new, |count| format!(", below {count}")),
+                index.symbol,
+            ));
+            if !index.known.is_empty() {
+                text.push_str(&format!("  known values: {:?}\n", index.known));
+            }
+            for stop in &index.stops {
+                text.push_str(&format!("  not known: {stop}\n"));
+            }
+            text.push_str(&format!(
+                "  {} of the {} declared words on its way have a used bit without a field:",
+                index.without_field.len(),
+                index.run_words,
+            ));
+            for (word, bits) in &index.without_field {
+                text.push_str(&format!(" {word:#010x}:{bits:#010x}"));
+            }
+            text.push('\n');
         }
         for word in self.words.iter().filter(|word| word.may_only_bits != 0) {
             text.push_str(&format!(
@@ -421,6 +487,8 @@ pub struct Accumulator<'a> {
     arrays: &'a [Vec<u32>],
     words: BTreeMap<u32, Word>,
     address_limits: Vec<AddressLimit>,
+    /// Each with its access, until [`Accumulator::settle`].
+    unbound_indices: Vec<(RegisterAccess, UnboundIndex)>,
     coverage_gaps: Vec<RegisterAccess>,
     all_reads: read_policy::Accounting,
     resolved_indexed_reads: read_policy::Accounting,
@@ -451,13 +519,88 @@ impl<'a> Accumulator<'a> {
             arrays,
             words: BTreeMap::new(),
             address_limits: Vec::new(),
+            unbound_indices: Vec::new(),
             coverage_gaps: Vec::new(),
             all_reads: read_policy::Accounting::default(),
             resolved_indexed_reads: read_policy::Accounting::default(),
         })
     }
 
+    /// The parameters whose callers may say what an unbound index is.
+    pub fn parameters(&self) -> Vec<ParameterRoot> {
+        self.unbound_indices
+            .iter()
+            .filter_map(|(access, index)| {
+                let RegisterAccess::Observation { function, .. } = access else {
+                    return None;
+                };
+                Some((function.name.clone()?, index.target.parameter?))
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Tell each unbound index by the values that its callers give it. The word that a value reaches is proven and
+    /// compared as any other. An index whose every value is known is unbound no longer.
+    pub fn settle(&mut self, origins: &BTreeMap<ParameterRoot, Walked>) -> Result<()> {
+        for (access, mut index) in std::mem::take(&mut self.unbound_indices) {
+            let walked = match &access {
+                RegisterAccess::Observation { function, .. } => function
+                    .name
+                    .clone()
+                    .zip(index.target.parameter)
+                    .and_then(|root| origins.get(&root)),
+                _ => None,
+            };
+            match walked {
+                None => {
+                    index
+                        .stops
+                        .insert("the index is no parameter of the function".to_owned());
+                }
+                Some(walked) => {
+                    for origin in &walked.origins {
+                        match origin {
+                            Origin::Value {
+                                value: Leaf::Constant { value },
+                                ..
+                            } => {
+                                index.known.insert(*value);
+                            }
+                            Origin::Value { chain, .. } => {
+                                index.stops.insert(stopped(chain, "gives an address"));
+                            }
+                            Origin::Unknown { chain, stop } => {
+                                index.stops.insert(stopped(chain, &reason(stop)));
+                            }
+                        }
+                    }
+                }
+            }
+            let reached: Vec<u32> = index
+                .known
+                .iter()
+                .map(|value| index.target.at(*value).get())
+                .collect();
+            for address in &reached {
+                index.without_field.remove(&(address & !3));
+            }
+            self.fold(&access, Some(reached))?;
+            if !index.stops.is_empty() && !index.without_field.is_empty() {
+                self.unbound_indices.push((access, index));
+            }
+        }
+        Ok(())
+    }
+
     pub fn observe(&mut self, access: &RegisterAccess) -> Result<()> {
+        self.fold(access, None)
+    }
+
+    /// Fold `access` into the words that it reaches, or into those of `settled` alone, where an earlier fold of it has
+    /// told the rest.
+    fn fold(&mut self, access: &RegisterAccess, settled: Option<Vec<u32>>) -> Result<()> {
         let RegisterAccess::Observation {
             function,
             record,
@@ -507,9 +650,11 @@ impl<'a> Accumulator<'a> {
         if load {
             let reads = reads.as_ref().ok_or("load without reads")?;
             validate_reads(reads, full)?;
-            self.all_reads.observe(reads, full, policy);
-            if address.is_some() || indexed.is_some() {
-                self.resolved_indexed_reads.observe(reads, full, policy);
+            if settled.is_none() {
+                self.all_reads.observe(reads, full, policy);
+                if address.is_some() || indexed.is_some() {
+                    self.resolved_indexed_reads.observe(reads, full, policy);
+                }
             }
         } else {
             validate_stored(stored.as_deref(), full)?;
@@ -525,13 +670,25 @@ impl<'a> Accumulator<'a> {
             (None, Some(_)) => return Err("zero indexed stride".into()),
             (None, None) => None,
         };
-        let addresses = match target {
-            Some(Target::Address(address)) => vec![address],
+        let super::Reached {
+            proven: addresses,
+            beyond,
+        } = match target {
+            Some(Target::Address(address)) => super::Reached {
+                proven: vec![address],
+                beyond: vec![],
+            },
             Some(Target::Indexed(indexed)) => super::addresses(indexed, arrays, declared),
-            None => vec![],
+            None => super::Reached::default(),
         };
-        if target.is_none()
-            || matches!(target, Some(Target::Indexed(i)) if i.count.is_none_or(|n| n > super::MAX_ENUMERATED_INDICES))
+        let first = settled.is_none();
+        let (addresses, beyond) = match settled {
+            Some(addresses) => (addresses, Vec::new()),
+            None => (addresses, beyond),
+        };
+        if first
+            && (target.is_none()
+                || matches!(target, Some(Target::Indexed(i)) if i.count.is_none_or(|n| n > super::MAX_ENUMERATED_INDICES)))
         {
             address_limits.push(AddressLimit {
                 function: function.clone(),
@@ -541,16 +698,53 @@ impl<'a> Accumulator<'a> {
                 compared_addresses: addresses.len(),
             });
         }
-        for address in addresses {
+        let evidence_at = |address: u32| -> Result<Vec<_>> {
             if address.checked_add(u32::from(width) - 1).is_none() {
                 return Err("MMIO access wraps address space".into());
             }
             let (reset, known) = access_reset(address, full, declared);
-            let evidence = if load {
+            Ok(if load {
                 read_evidence(reads.as_ref().ok_or("load without reads")?, policy)
             } else {
                 store_evidence(stored.as_deref(), *mask, full, reset, known)
-            };
+            })
+        };
+        if let (Some(Target::Indexed(target)), false) = (target, beyond.is_empty()) {
+            let mut without_field: BTreeMap<u32, u32> = BTreeMap::new();
+            for address in &beyond {
+                for (used, _, kind) in evidence_at(*address)? {
+                    let named = matches!(kind, EvidenceKind::Exact | EvidenceKind::May)
+                        && !takes_the_word_whole(width, used);
+                    if !named {
+                        continue;
+                    }
+                    for (word, bits) in lanes(*address, width, used) {
+                        let fields = declared.get(&word).map_or(0, |word| word.fields);
+                        if bits & !fields != 0 {
+                            *without_field.entry(word).or_default() |= bits & !fields;
+                        }
+                    }
+                }
+            }
+            if !without_field.is_empty() {
+                self.unbound_indices.push((
+                    access.clone(),
+                    UnboundIndex {
+                        function: function.clone(),
+                        symbol: symbol.clone(),
+                        record: *record,
+                        site: offset,
+                        target,
+                        known: BTreeSet::new(),
+                        stops: BTreeSet::new(),
+                        run_words: beyond.len(),
+                        without_field,
+                    },
+                ));
+            }
+        }
+        for address in addresses {
+            let evidence = evidence_at(address)?;
             let mut previous_word = None;
             for byte in 0..u32::from(width) {
                 let byte_address = address + byte;
@@ -680,6 +874,11 @@ impl<'a> Accumulator<'a> {
             },
             words: self.words.into_values().collect(),
             address_limits: self.address_limits,
+            unbound_indices: self
+                .unbound_indices
+                .into_iter()
+                .map(|(_, index)| index)
+                .collect(),
             coverage_gaps: self.coverage_gaps,
             all_reads: self.all_reads,
             resolved_indexed_reads: self.resolved_indexed_reads,
@@ -722,6 +921,47 @@ fn merge_evidence(evidence: &mut Vec<Evidence>) {
 /// use too, so the report lists each.
 const fn takes_the_word_whole(width: u8, bits: u32) -> bool {
     width == 4 && bits.count_ones() > u32::BITS / 2
+}
+
+/// `why`, and the call at which the chain of callers ended.
+fn stopped(chain: &[Site], why: &str) -> String {
+    match chain.last() {
+        None => why.to_owned(),
+        Some(site) => format!(
+            "{}+{:#x} {why}",
+            String::from_utf8_lossy(site.caller.name.as_deref().unwrap_or(b"?")),
+            site.offset
+        ),
+    }
+}
+
+/// Why a chain of callers says no value.
+fn reason(stop: &Stop) -> String {
+    match stop {
+        Stop::Expression { cause } => format!("gives a value that is not known ({cause:?})"),
+        Stop::EntryStack { .. } => "gives an address on its stack".to_owned(),
+        Stop::EntryRegister { register } => {
+            format!("gives its entry's register x{register}")
+        }
+        Stop::NoRegisterState => "has no state of its registers there".to_owned(),
+        Stop::UnnamedCaller => "has no name".to_owned(),
+        Stop::NoCaller => "has no caller in the binaries".to_owned(),
+        Stop::AddressTaken { references } => {
+            format!("has its address taken, {} times", references.len())
+        }
+        Stop::Cycle => "is reached from itself".to_owned(),
+    }
+}
+
+/// The bits of an access of `width` octets at `address`, by the word each lies in.
+fn lanes(address: u32, width: u8, bits: u32) -> impl Iterator<Item = (u32, u32)> {
+    (0..u32::from(width)).map(move |byte| {
+        let place = address + byte;
+        (
+            place & !3,
+            ((bits >> (byte * 8)) & 0xff) << ((place & 3) * 8),
+        )
+    })
 }
 
 fn width_mask(width: u8) -> Result<u32> {

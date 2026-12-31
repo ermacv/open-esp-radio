@@ -320,6 +320,8 @@ impl ReadKnown {
                 zero: (a.zero & b.zero) | (a.one & b.one),
                 one: (a.zero & b.one) | (a.one & b.zero),
             },
+            // A comparison answers 0 or 1.
+            Lt | Ltu => Self { zero: !1, one: 0 },
             Add | Sub if b.constant_value() == Some(0) => a,
             Add if a.constant_value() == Some(0) => b,
             Shl | Shr | Sar | RotateLeft | RotateRight | BitExtract
@@ -2009,6 +2011,12 @@ impl<'f, 'a> IndexedAddresses<'f, 'a> {
             base: constant,
             stride: coefficient as i32,
             count,
+            parameter: match facts.value_expression(index) {
+                Some(Expression::EntryRegister { register }) => {
+                    register.checked_sub(10).filter(|parameter| *parameter < 8)
+                }
+                _ => None,
+            },
         }))
     }
 }
@@ -2235,6 +2243,17 @@ mod tests {
     }
 
     #[test]
+    fn a_comparison_is_zero_or_one_wherever_it_is_shifted() {
+        let unknown = ReadKnown::default();
+        for op in [IntegerOp::Lt, IntegerOp::Ltu] {
+            let answer = ReadKnown::integer(op, unknown, unknown);
+            assert_eq!((answer.zero, answer.one), (!1, 0));
+            let placed = ReadKnown::integer(IntegerOp::Shl, answer, ReadKnown::constant(30));
+            assert_eq!((placed.zero, placed.one), (!(1 << 30), 0));
+        }
+    }
+
+    #[test]
     fn an_address_of_one_scaled_index_is_an_indexed_progression() {
         // A shifted index: `(index + 0x2010f40) << 4`.
         assert_eq!(
@@ -2248,6 +2267,7 @@ mod tests {
                 base: 0x2010_f404,
                 stride: 0x10,
                 count: None,
+                parameter: Some(0),
             })
         );
         // A descending vector: `index * -0x7c + base`.
@@ -2261,6 +2281,7 @@ mod tests {
                 base: 0x2010_54fc,
                 stride: -0x7c,
                 count: None,
+                parameter: Some(1),
             })
         );
         // A masked index bounds the progression; `sh2add` scales it.
@@ -2279,6 +2300,7 @@ mod tests {
                 base: 0x2010_3ff8,
                 stride: 4,
                 count: Some(8),
+                parameter: None,
             })
         );
         // The same index twice is still one index.
@@ -2342,6 +2364,7 @@ mod tests {
                 base: 0x2010_0000,
                 stride: 1,
                 count: Some(256),
+                parameter: None,
             })
         );
     }
@@ -2397,6 +2420,7 @@ mod tests {
                 base: 0x2010_0000,
                 stride: 1 << 14,
                 count: Some(8),
+                parameter: None,
             })
         );
         let units = count.spent();

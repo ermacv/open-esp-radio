@@ -658,7 +658,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_CONTROL_FRAME_DUMP%s"]
-sources = ["BLOB_MAC_CONTROL_FRAME_DUMP_20261103", "ESP_IDF_4D80C1B2_WIFI_CONTROL_FILTER_MASKS"]
+sources = ["BLOB_MAC_CONTROL_FRAME_DUMP_20261103", "ESP_IDF_4D80C1B2_WIFI_CONTROL_FILTER_MASKS", "S31_MAC_INDEX_BOUNDS_20261231"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -918,7 +918,7 @@ completeness = "complete"
 [review.entity."RX_BLOCK_ACK_ENTRY%s_CONTROL"]
 # Vendor publication layout and bounded HW11 quiet/staging observations only;
 # HW11 does not establish live agreement acceptance or opaque-bit evolution.
-sources = ["BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "HIL_OPEN_RX_BLOCK_ACK_DIRECT_BANK_2026_07_30", "HW11_S31_BLOCK_ACK_20261027", "BLOB_MAC_BA_CALLER_CONTEXT_20261104", "BLOB_MAC_BA_SCALAR_ARRAY_CONTRACT_20261104"]
+sources = ["BLOB_LIBPP_HAL_MAC_RX_BLOCK_ACK", "HIL_OPEN_RX_BLOCK_ACK_DIRECT_BANK_2026_07_30", "HW11_S31_BLOCK_ACK_20261027", "BLOB_MAC_BA_CALLER_CONTEXT_20261104", "BLOB_MAC_BA_SCALAR_ARRAY_CONTRACT_20261104", "S31_MAC_INDEX_BOUNDS_20261231"]
 accuracy = "bounded"
 completeness = "partial"
 
@@ -3506,7 +3506,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."QUEUE_CONTROL%s"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29", "S31_MAC_INDEX_BOUNDS_20261231"]
 accuracy = "exact"
 completeness = "complete"
 
