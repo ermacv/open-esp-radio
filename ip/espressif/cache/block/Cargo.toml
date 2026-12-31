@@ -1,0 +1,28 @@
+[package]
+name = "oer-ip-espressif-cache-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Espressif's caches: the L1 caches' autoload, each core's instruction bus and cache suspended by a guard, the sync engine's commands and the access counters, over the registers their facts give, bound to no chip"
+readme = "README.md"
+
+[dependencies]
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics"] }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
+
+[build-dependencies]
+oer-build-registers-shape = { path = "../../../../build/registers/shape" }
+
+[dev-dependencies]
+oer-ip-espressif-cache-model = { path = "../model" }
+oer-ip-espressif-testing-words = { path = "../../testing/words" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../portable/machine/model" }
+
+[lints]
+workspace = true

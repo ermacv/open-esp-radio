@@ -9,6 +9,7 @@ use core::mem::MaybeUninit;
 
 use bytemuck::Pod;
 use oer_hil_services_hart_1::{Code, Form, GOES, Side, TEXT, Text, TextLies, TextLines, Texts};
+use oer_ip_espressif_cache_block::{Discarded, DropInstructions, Line, Lines, Work, WriteBack};
 use oer_portable_machine_riscv::{HartCycles, cycle32, instret64};
 use oer_portable_memory_hot::uncached;
 use oer_portable_memory_placement::{Next, Place, Rights, zeroed::zeroed};
@@ -16,9 +17,7 @@ use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::Ticks;
 use oer_portable_values_wire::{aligned_words, aligned_words_mut, octets_of_word};
 use oer_protocols_network_wire::checksum::Checksum;
-use oer_soc_espressif_esp32s31_ip_cache_block::{
-    Discarded, DropInstructions, L1Cache, Line, Lines, Work, WriteBack,
-};
+use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_family_platform_runtime::placed_static;
 
 /// The lines of one text, whose first octet lies up to a word past a line's.

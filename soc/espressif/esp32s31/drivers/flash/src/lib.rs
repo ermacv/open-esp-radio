@@ -42,6 +42,7 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_cache_block::{CORE_0, Suspended};
 use oer_ip_espressif_spi_mem_c_block::{
     self as spi0, ChipSelectAround, FlashController, FlashMmuPage, SetUp,
 };
@@ -52,7 +53,6 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_ip_cache_block::{CORE_0, Suspended};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     ClockGate, FlashClock, FlashControllerClock,

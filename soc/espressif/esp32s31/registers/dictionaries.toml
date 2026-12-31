@@ -32,14 +32,6 @@ values = [{ name = "RUNNING", value = 0x0, description = "The watchdog runs.", s
 sources = ["ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT", "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"]
 
 [[flags]]
-name = "L1_CACHE_MAP"
-flag = "L1_CACHE"
-description = "The L1 caches one sync command acts on."
-width = 6
-bits = [{ name = "INSTRUCTION_0", bit = 0, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }, { name = "INSTRUCTION_1", bit = 1, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }, { name = "DATA", bit = 4, sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"] }]
-sources = ["ESP_IDF_4D80C1B2_S31_ROM_CACHE_MAP"]
-
-[[flags]]
 name = "PMU_WAKE_SOURCES"
 flag = "PMU_WAKE_SOURCE"
 description = "What wakes the HP system from the PMU's sleep, one bit a source."
