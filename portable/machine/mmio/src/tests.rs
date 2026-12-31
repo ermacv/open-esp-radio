@@ -1,4 +1,4 @@
-use super::{At, Block, Host, Instance, NotOneSplit, Reader, Registers, Words};
+use super::{At, Block, Divided, Host, Instance, Registers, Words};
 use oer_portable_values_bounded::Index;
 
 /// A block of four consecutive words.
@@ -101,6 +101,10 @@ fn an_indexed_access_reaches_the_element_its_index_names() {
     assert_eq!(memory, [0, 0, 0, 7]);
 }
 
+impl Divided for Four {
+    type Division = (Low, High);
+}
+
 struct Low;
 impl Words for Low {
     const OWNED: &'static [usize] = &[0, 4];
@@ -114,43 +118,41 @@ impl Words for High {
 }
 
 #[test]
-fn split_parts_write_their_own_words_and_read_observed_ones() {
+fn divided_parts_write_their_own_words_and_read_observed_ones() {
     let mut memory = [0_u32; 4];
     let block = Block::<Host<'_>, Four>::host(&mut memory).expect("four words");
-    let (mut low, mut high) = block.split::<Low, High>();
+    let (mut low, mut high) = block.divide();
     low.write::<4>(1);
     high.write::<8>(2);
     assert_eq!(low.read::<8>(), 2);
-    let block = Block::try_join(low, high).expect("parts of one split");
+    let block = Block::<_, Four>::join((low, high));
     assert_eq!(block.read::<4>(), 1);
     drop(block);
     assert_eq!(memory, [0, 1, 2, 0]);
 }
 
+/// The type does not tell two memories apart: the parts join over the first's, and every handle that
+/// then reaches one word reads what the others wrote.
 #[test]
-fn parts_of_two_host_blocks_do_not_join() {
+fn parts_of_two_host_blocks_join_over_the_first_s_memory() {
     let mut first = [0_u32; 4];
     let mut second = [0_u32; 4];
-    let (low, high) = Block::<Host<'_>, Four>::host(&mut first)
+    let (low, mut high) = Block::<Host<'_>, Four>::host(&mut first)
         .expect("four words")
-        .split::<Low, High>();
+        .divide();
     let (other_low, other_high) = Block::<Host<'_>, Four>::host(&mut second)
         .expect("four words")
-        .split::<Low, High>();
-    // The refused parts come back and join with their own siblings.
-    let Err(NotOneSplit {
-        first: low,
-        second: other_high,
-    }) = Block::try_join(low, other_high)
-    else {
-        panic!("a part of another block's split joined");
-    };
-    let mut block = Block::try_join(low, high).expect("parts of one split");
-    block.write::<12>(3);
-    drop(block);
-    drop(Block::try_join(other_low, other_high).expect("parts of one split"));
-    assert_eq!(first, [0, 0, 0, 3]);
-    assert_eq!(second, [0; 4]);
+        .divide();
+    let mut crossed = Block::<_, Four>::join((low, other_high));
+    crossed.write::<12>(3);
+    assert_eq!(high.read::<12>(), 3);
+    high.write::<12>(4);
+    assert_eq!(crossed.read::<12>(), 4);
+    let mut other = Block::<_, Four>::join((other_low, high));
+    other.write::<0>(5);
+    drop((crossed, other));
+    assert_eq!(first, [0, 0, 0, 4]);
+    assert_eq!(second, [5, 0, 0, 0]);
 }
 
 #[test]
@@ -244,6 +246,16 @@ fn two_sides_cover_a_block_only_when_each_word_has_exactly_one() {
     assert!(!sides_cover(&[0, 4], &[0, 4], &[12]));
 }
 
+/// Four words of which two channels share the last, their trigger.
+struct Channels;
+impl Registers for Channels {
+    type Sharing = super::sharing::Owned;
+    const WORDS: &'static [usize] = &[0, 4, 8, 12];
+}
+impl Divided for Channels {
+    type Division = (FirstChannel, SecondChannel, Status);
+}
+
 /// The first channel's pair of words; it enables its channel with bit 0 of
 /// the shared trigger word at byte 12.
 struct FirstChannel;
@@ -271,9 +283,8 @@ impl Words for Status {
 #[test]
 fn divided_parts_store_only_their_own_trigger_bits() {
     let mut memory = [0_u32; 4];
-    let block = Block::<Host<'_>, Four>::host(&mut memory).expect("four words");
-    let (mut first, mut second, mut status) =
-        block.divide::<(FirstChannel, SecondChannel, Status)>();
+    let block = Block::<Host<'_>, Channels>::host(&mut memory).expect("four words");
+    let (mut first, mut second, mut status) = block.divide();
     first.write::<0>(0x11);
     second.write::<4>(0x22);
     status.write::<8>(0x33);
@@ -288,8 +299,8 @@ fn divided_parts_store_only_their_own_trigger_bits() {
     drop((first, second, status));
     assert_eq!(memory, [0x11, 0x22, 0x33, 0b0001]);
 
-    let block = Block::<Host<'_>, Four>::host(&mut memory).expect("four words");
-    let (first, mut second, status) = block.divide::<(FirstChannel, SecondChannel, Status)>();
+    let block = Block::<Host<'_>, Channels>::host(&mut memory).expect("four words");
+    let (first, mut second, status) = block.divide();
     second.write_trigger::<12>(u32::MAX);
     drop((first, second, status));
     assert_eq!(memory, [0x11, 0x22, 0x33, 0b0110]);
@@ -297,32 +308,19 @@ fn divided_parts_store_only_their_own_trigger_bits() {
 
 #[test]
 fn a_reader_reads_the_words_it_took_over_in_every_copy() {
-    let mut memory = [1_u32, 2, 3, 4];
-    let block = Block::<Host<'_>, Four>::host(&mut memory).expect("four words");
-    let (low, high) = block.split::<Low, High>();
-    let reader: Reader<Host<'_>, Four, Low> = low.into_reader();
-    let copy = reader;
-    let mut high = high;
-    high.write::<8>(9);
-    assert_eq!(reader.read::<4>(), 2);
-    assert_eq!(
-        copy.read::<8>(),
-        9,
-        "an observed word shows its owner's write"
-    );
-    drop(high);
-
     let mut whole = [5_u32, 6, 7, 8];
     let reader = Block::<Host<'_>, Four>::host(&mut whole)
         .expect("four words")
         .into_reader::<Low>();
     let index = Index::<2>::new(1).expect("index 1 of 2");
+    let copy = reader;
     assert_eq!(reader.read_indexed::<0, 4, 2>(index), 6);
+    assert_eq!(copy.read::<8>(), 7, "a word it observes");
 }
 
 #[test]
 fn the_division_checks_accept_only_disjoint_owners_and_trigger_bits() {
-    use super::{PartWords, owned_disjoint, owners_cover, parts_listed, triggers_disjoint};
+    use super::{PartWords, owned_disjoint, parts_listed, triggers_disjoint};
     const FIRST: PartWords = (&[0], &[8], &[(12, 0b0001)]);
     const SECOND: PartWords = (&[4], &[8], &[(12, 0b0110)]);
     const BLOCK: &[usize] = &[0, 4, 8, 12];
@@ -344,8 +342,6 @@ fn the_division_checks_accept_only_disjoint_owners_and_trigger_bits() {
         !triggers_disjoint(&[FIRST, (&[12], &[], &[])]),
         "no part owns a trigger word"
     );
-    assert!(owners_cover(BLOCK, &[0, 4], &[8, 12]));
-    assert!(!owners_cover(BLOCK, &[0], &[4, 12]));
 }
 
 /// A shared block of two words.
@@ -464,4 +460,49 @@ fn a_host_block_covers_the_shared_bytes_its_parts_observe() {
     let mut memory = [0_u32, 0, 0x7f];
     let block = Block::<Host<'_>, Observing>::host(&mut memory).unwrap();
     assert_eq!(block.read_byte::<8>(), 0x7f);
+}
+
+/// A block of words, a shared trigger word and byte registers in four parts, one of which only observes:
+/// all of them come back as the block, which is then divided again.
+#[test]
+fn four_parts_come_back_as_the_block_and_are_made_of_it_again() {
+    struct Mixed;
+    impl super::Registers for Mixed {
+        type Sharing = super::sharing::Owned;
+        const WORDS: &'static [usize] = &[0, 4, 8, 12];
+        const BYTES: &'static [usize] = &[16, 17];
+    }
+    impl Divided for Mixed {
+        type Division = (FirstChannel, SecondChannel, Bytes, Watcher);
+    }
+    struct Bytes;
+    impl Words for Bytes {
+        const OWNED: &'static [usize] = &[8];
+        const OBSERVED: &'static [usize] = &[];
+        const OWNED_BYTES: &'static [usize] = &[16, 17];
+    }
+    struct Watcher;
+    impl Words for Watcher {
+        const OWNED: &'static [usize] = &[];
+        const OBSERVED: &'static [usize] = &[0, 8];
+        const OBSERVED_BYTES: &'static [usize] = &[17];
+    }
+    let mut memory = [0_u32; 5];
+    let mut block = Block::<Host<'_>, Mixed>::host(&mut memory).expect("five words");
+    for round in 1..=2 {
+        let (mut first, mut second, mut bytes, watcher) = block.divide();
+        first.write::<0>(round);
+        second.write_trigger::<12>(u32::MAX);
+        bytes.write_byte::<17>(round);
+        assert_eq!(
+            (watcher.read::<0>(), watcher.read_byte::<17>()),
+            (round, round)
+        );
+        block = Block::join((first, second, bytes, watcher));
+        // The whole block writes what no part had: another part's bit of the trigger.
+        assert_eq!(block.read::<12>(), 0b0110);
+        block.write::<12>(0);
+    }
+    drop(block);
+    assert_eq!(memory, [2, 0, 0, 0, 0x200]);
 }

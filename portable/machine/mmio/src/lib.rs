@@ -18,16 +18,15 @@
 //!   claims). The PAC asserts at compile time that the claimed blocks list
 //!   disjoint words ([`check::disjoint_blocks`]). [`Block::host`] places a
 //!   block in host memory instead, for tests of the rendered accessors.
-//! - **Who may write a word.** [`Block::split`] divides a block into two
-//!   [`Part`]s whose owned word lists ([`Words`]) are disjoint, again at
-//!   compile time; a part writes only its owned words and also reads the
-//!   words it observes. Joining parts of device registers is checked by
-//!   their type; host parts are checked to lie over the same memory.
-//!   [`Block::divide`] makes up to four parts, which may also share a
+//! - **Who may write a word.** [`Block::divide`] makes a block into the two to
+//!   four [`Part`]s that its type says ([`Divided`]). Their owned word lists
+//!   ([`Words`]) are disjoint, again at compile time; a part writes only its
+//!   owned words and also reads the words it observes. Parts may share a
 //!   write-trigger word, each storing only its own bits ([`Words::TRIGGERS`],
-//!   [`Part::write_trigger`]); joined parts own every word of the block.
-//! - **Who may only read.** [`Block::into_reader`] and [`Part::into_reader`]
-//!   give up every write for a `Copy` [`Reader`] of the listed words.
+//!   [`Part::write_trigger`]). [`Block::join`] takes every part and gives the
+//!   block back.
+//! - **Who may only read.** [`Block::into_reader`] gives up every write for a
+//!   `Copy` [`Reader`] of the listed words.
 //! - **Who may share a block.** A block whose words list [`SharedRegisters`]
 //!   (the generator's shared blocks: side-effect-free reads, write-trigger
 //!   strobes and one-field registers stored whole) is written through
@@ -111,7 +110,7 @@ mod sealed {
         fn order(&self, fence: Fence) {
             fence.run();
         }
-        /// A second handle on the same placement, for the parts of a split.
+        /// A second handle on the same placement, for the parts of a division.
         fn duplicate(&self) -> Self;
         /// The placement as a read-only handle, which it is copied into.
         fn reading(self) -> Self::Reading;
@@ -144,6 +143,8 @@ mod sealed {
         const BYTES: &'static [super::PartBytes];
         /// Make the parts over `place`.
         fn parts<P: super::Placement, R: super::Registers>(place: P) -> Self::Parts<P, R>;
+        /// The placement the parts lie over: the first part's.
+        fn place<P: super::Placement, R: super::Registers>(parts: Self::Parts<P, R>) -> P;
     }
 
     /// The token only this crate makes: claims are built by
@@ -161,7 +162,8 @@ mod sealed {
 /// A checked word, used only for the duration of one access. Every caller
 /// proves its offset against its authority in an inline const block; array
 /// indices are bounded by Index. Placements are sealed and originate in the
-/// fixed-register claim or an exclusive, extent-checked host borrow.
+/// fixed-register claim or in an extent-checked borrow of host memory, which
+/// every handle on that memory comes from.
 struct DeviceWord(*mut u32);
 
 #[expect(
@@ -171,19 +173,32 @@ struct DeviceWord(*mut u32);
 impl DeviceWord {
     #[inline(always)]
     fn load(self) -> u32 {
-        // SAFETY: the private callers check this aligned word belongs to
-        // their Block, Part or Reader. An instance's words satisfy assume_owned's
-        // device-register promise. Host words stay within their live borrow;
-        // host authorities are !Send/!Sync, so no CPU access races this load.
+        // SAFETY: the private callers check this aligned word is one of the
+        // register list their Block, Part or Reader is of. An instance's words
+        // satisfy assume_owned's device-register promise. A host word lies in
+        // the memory that a Block::host of the same list borrowed for the
+        // lifetime every handle on it carries, and whose extent it checked
+        // against that list: so it does for a block joined from parts of two
+        // memories, whose handle is one of the two. The u32s there are
+        // initialized. Every handle on that memory is !Send and !Sync, so no
+        // access of another thread races this load.
         unsafe { self.0.read_volatile() }
     }
 
     #[inline(always)]
     fn store(self, value: u32) {
-        // SAFETY: only Block and Part writers call this, for words or trigger
-        // bits they own. Shared fixed blocks only store whole device words;
-        // device accesses are outside Rust memory. Host writers are confined
-        // to one thread and retain their exclusive, extent-checked borrow.
+        // SAFETY: the private callers check this aligned word is one of the
+        // register list their Block, Part or Copies is of. An instance's words
+        // satisfy assume_owned's device-register promise: a store to them is
+        // outside Rust memory. A host word is valid for a store as it is for a
+        // load (`load`): it lies in the memory that a Block::host of the same
+        // list borrowed mutably, and that borrow lasts as long as any handle
+        // on the memory. Several handles may reach one host word, a block
+        // joined from parts of two memories and a part that stayed among them.
+        // That is sound: each is a raw pointer copied from the one borrow, no
+        // reference to the memory is made while one lives, any u32 is a valid
+        // value, and all of them are !Send and !Sync, so their stores and
+        // loads follow one another on one thread.
         unsafe { self.0.write_volatile(value) }
     }
 }
@@ -225,8 +240,9 @@ impl DeviceByte {
 
     #[inline(always)]
     fn store(self, value: u32) {
-        // SAFETY: only Block and Part writers call this, for byte registers
-        // they own, as for a word (`DeviceWord::store`): a shared block's
+        // SAFETY: the private callers check this byte register is one of the
+        // register list their Block or Part is of. It is valid for a store as a
+        // word is (`DeviceWord::store`), whoever else reaches it: a shared block's
         // store through `&self` writes a whole byte it lists, as a shared
         // word store does. The value's low byte is the register's whole
         // value.
@@ -1039,48 +1055,6 @@ impl<P: Placement, R: Registers> Block<P, R> {
             .store(OFFSET.wrapping_add(STRIDE.wrapping_mul(index.get())), value)
     }
 
-    /// Divide the block into a part owning `A`'s words and one owning `B`'s.
-    ///
-    /// The two owned lists are disjoint and the block lists every word of
-    /// both parts, checked at compile time; each part may also read the
-    /// words it observes. It is the division into the two parts `(A, B)`.
-    pub fn split<A: Words, B: Words>(self) -> (Part<P, R, A>, Part<P, R, B>) {
-        self.divide::<(A, B)>()
-    }
-
-    /// Divide the block into the parts of `D`, a tuple of two to four
-    /// [`Words`]: one [`Part`] per element, in order.
-    ///
-    /// Checked at compile time: the block lists every word of every part,
-    /// no two parts own the same word, and a shared write-trigger word
-    /// ([`Words::TRIGGERS`]) is owned by no part and gives each part its own
-    /// bits, disjoint from every other part's.
-    pub fn divide<D: Division>(self) -> D::Parts<P, R> {
-        const {
-            if !(parts_listed(R::WORDS, D::WORDS)) {
-                panic!("the block lists every word of its parts");
-            };
-            if !(owned_disjoint(D::WORDS)) {
-                panic!("the parts of a block own disjoint words");
-            };
-            if !(triggers_disjoint(D::WORDS)) {
-                panic!(
-                    "a shared trigger word is owned by no part and its parts' bits are disjoint"
-                );
-            };
-            if !(bytes_listed(R::BYTES, D::BYTES)) {
-                panic!("the block lists every byte register of its parts");
-            };
-            if !(owned_bytes_disjoint(D::BYTES)) {
-                panic!("the parts of a block own disjoint byte registers");
-            };
-            if !(shared_bytes_listed(R::OBSERVED_SHARED_BYTES, D::BYTES)) {
-                panic!("the block lists every observed shared byte of its parts");
-            };
-        };
-        D::parts(self.place)
-    }
-
     /// The block as a [`Reader`] of the words `W` lists, giving up every
     /// write: no word the block lists is written again.
     pub fn into_reader<W: Words>(self) -> Reader<P, R, W> {
@@ -1113,6 +1087,104 @@ pub type PartBytes = (&'static [usize], &'static [usize], &'static [usize]);
 /// The parts one [`Block::divide`] makes: a tuple of two to four [`Words`].
 pub trait Division: sealed::Divides {}
 
+/// A block whose words several parts hold. Its type says its one division, so
+/// whoever holds a part of each kind holds every part there is.
+pub trait Divided: Registers {
+    /// Its parts, in order.
+    type Division: Division;
+}
+
+/// Every part of a block of `R`: one [`Part`] per element of its
+/// [`Division`](Divided::Division), in order.
+pub type Parts<P, R> = <<R as Divided>::Division as sealed::Divides>::Parts<P, R>;
+
+impl<P: Placement, R: Divided> Block<P, R> {
+    /// The block as its parts.
+    ///
+    /// Checked at compile time: the block lists every word of every part,
+    /// no two parts own the same word, and a shared write-trigger word
+    /// ([`Words::TRIGGERS`]) is owned by no part and gives each part its own
+    /// bits, disjoint from every other part's.
+    pub fn divide(self) -> Parts<P, R> {
+        const {
+            if !(parts_listed(R::WORDS, <R::Division as sealed::Divides>::WORDS)) {
+                panic!("the block lists every word of its parts");
+            };
+            if !(owned_disjoint(<R::Division as sealed::Divides>::WORDS)) {
+                panic!("the parts of a block own disjoint words");
+            };
+            if !(triggers_disjoint(<R::Division as sealed::Divides>::WORDS)) {
+                panic!(
+                    "a shared trigger word is owned by no part and its parts' bits are disjoint"
+                );
+            };
+            if !(bytes_listed(R::BYTES, <R::Division as sealed::Divides>::BYTES)) {
+                panic!("the block lists every byte register of its parts");
+            };
+            if !(owned_bytes_disjoint(<R::Division as sealed::Divides>::BYTES)) {
+                panic!("the parts of a block own disjoint byte registers");
+            };
+            if !(shared_bytes_listed(
+                R::OBSERVED_SHARED_BYTES,
+                <R::Division as sealed::Divides>::BYTES,
+            )) {
+                panic!("the block lists every observed shared byte of its parts");
+            };
+        };
+        <R::Division as sealed::Divides>::parts(self.place)
+    }
+
+    /// The block again, from every part of its division.
+    ///
+    /// The parts are the proof: a part is made by [`Self::divide`] alone, and a
+    /// block of `R` is divided in one way, so no other part is out. With a
+    /// part missing it does not compile:
+    ///
+    /// ```compile_fail,E0308
+    /// use oer_portable_machine_mmio::{Block, Divided, Host, Registers, Words};
+    /// struct Pair;
+    /// impl Registers for Pair {
+    ///     type Sharing = oer_portable_machine_mmio::sharing::Owned;
+    ///     const WORDS: &'static [usize] = &[0, 4];
+    ///     const BYTES: &'static [usize] = &[8];
+    /// }
+    /// impl Divided for Pair {
+    ///     type Division = (Low, High, Byte);
+    /// }
+    /// struct Low;
+    /// impl Words for Low {
+    ///     const OWNED: &'static [usize] = &[0];
+    ///     const OBSERVED: &'static [usize] = &[];
+    /// }
+    /// struct High;
+    /// impl Words for High {
+    ///     const OWNED: &'static [usize] = &[4];
+    ///     const OBSERVED: &'static [usize] = &[];
+    /// }
+    /// struct Byte;
+    /// impl Words for Byte {
+    ///     const OWNED: &'static [usize] = &[];
+    ///     const OBSERVED: &'static [usize] = &[];
+    ///     const OWNED_BYTES: &'static [usize] = &[8];
+    /// }
+    /// let mut memory = [0_u32; 3];
+    /// let (low, high, byte) = Block::<Host<'_>, Pair>::host(&mut memory).unwrap().divide();
+    /// let block = Block::<_, Pair>::join((low, high)); // the byte's owner is still out
+    /// # let _ = byte;
+    /// ```
+    ///
+    /// Two blocks of one type may stand over two host memories, which their
+    /// types do not tell apart. Parts of both join too, over the first part's
+    /// memory: a test that mixes them reads the wrong words.
+    pub fn join(parts: Parts<P, R>) -> Self {
+        Self {
+            place: <R::Division as sealed::Divides>::place(parts),
+            registers: PhantomData,
+            sharing: PhantomData,
+        }
+    }
+}
+
 macro_rules! divisions {
     ($($part:ident),+) => {
         impl<$($part: Words),+> sealed::Divides for ($($part,)+) {
@@ -1131,6 +1203,11 @@ macro_rules! divisions {
                 };)+
                 drop(place);
                 ($($part,)+)
+            }
+
+            fn place<P: Placement, R: Registers>(parts: Self::Parts<P, R>) -> P {
+                let (Part { place, .. }, ..) = parts;
+                place
             }
         }
 
@@ -1250,19 +1327,6 @@ const fn trigger_mask(mut triggers: &[(usize, u32)], word: usize) -> u32 {
         triggers = rest;
     }
     0
-}
-
-/// Whether the parts `first` and `second` own every word of `block`: then
-/// no other part of the block's division owns or triggers any word.
-const fn owners_cover(block: &[usize], first: &[usize], second: &[usize]) -> bool {
-    let mut words = block;
-    while let [word, rest @ ..] = words {
-        if !contains(first, *word) && !contains(second, *word) {
-            return false;
-        }
-        words = rest;
-    }
-    true
 }
 
 impl<P: Placement, R: SharedRegisters> Block<P, R> {
@@ -1390,82 +1454,6 @@ impl<P: Placement, R: LentRegisters> Block<P, R> {
     }
 }
 
-impl<I: Instance, R: Registers> Block<At<I>, R> {
-    /// The block again, from the two parts of one split.
-    ///
-    /// The parts are of the one split there is: device-register blocks come
-    /// only from claims of disjoint, non-empty word lists, so at most one
-    /// block of this type exists at a time, and its split made the only
-    /// parts of this type.
-    ///
-    /// Together they own every word of the block, checked at compile time, so
-    /// no third part of a division is still out.
-    pub fn join<A: Words, B: Words>(first: Part<At<I>, R, A>, second: Part<At<I>, R, B>) -> Self {
-        const {
-            if !(owners_cover(R::WORDS, A::OWNED, B::OWNED)) {
-                panic!("the joined parts own every word of the block");
-            };
-        };
-        let Part { place, .. } = first;
-        drop(second);
-        Self {
-            place,
-            registers: PhantomData,
-            sharing: PhantomData,
-        }
-    }
-}
-
-impl<'a, R: Registers> Block<Host<'a>, R> {
-    /// The block again, from the two parts of one split.
-    ///
-    /// Blocks over different host memory share a type, so the parts are
-    /// checked to lie over the same memory; parts of two blocks are refused
-    /// and returned. Together they own every word of the block, checked at
-    /// compile time.
-    #[expect(
-        clippy::type_complexity,
-        reason = "the refusal returns both parts unchanged"
-    )]
-    pub fn try_join<A: Words, B: Words>(
-        first: Part<Host<'a>, R, A>,
-        second: Part<Host<'a>, R, B>,
-    ) -> Result<Self, NotOneSplit<Part<Host<'a>, R, A>, Part<Host<'a>, R, B>>> {
-        const {
-            if !(owners_cover(R::WORDS, A::OWNED, B::OWNED)) {
-                panic!("the joined parts own every word of the block");
-            };
-        };
-        // Each host block borrows its memory mutably, so two blocks with
-        // words never share a base: equal bases mean the parts of one split.
-        if first.place.base != second.place.base {
-            return Err(NotOneSplit { first, second });
-        }
-        let Part { place, .. } = first;
-        drop(second);
-        Ok(Self {
-            place,
-            registers: PhantomData,
-            sharing: PhantomData,
-        })
-    }
-}
-
-/// Two parts given to a join that come from different splits; both are
-/// returned unchanged.
-pub struct NotOneSplit<F, S> {
-    /// The first part given.
-    pub first: F,
-    /// The second part given.
-    pub second: S,
-}
-
-impl<F, S> core::fmt::Debug for NotOneSplit<F, S> {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str("NotOneSplit")
-    }
-}
-
 /// The words of a block one [`Part`] owns (reads and writes) and observes
 /// (reads only), as byte offsets; an array lists every element.
 pub trait Words {
@@ -1490,7 +1478,7 @@ pub trait Words {
     ///
     /// ```
     /// use oer_portable_values_bounded::Index;
-    /// use oer_portable_machine_mmio::{Block, Host, Part, Registers, Words};
+    /// use oer_portable_machine_mmio::{Block, Divided, Host, Registers, Words};
     /// // A line's other bytes; a shared block holds its pending bytes.
     /// struct Lines;
     /// impl Registers for Lines {
@@ -1498,6 +1486,9 @@ pub trait Words {
     ///     const WORDS: &'static [usize] = &[];
     ///     const BYTES: &'static [usize] = &[1, 5];
     ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// impl Divided for Lines {
+    ///     type Division = (Router, Observer);
     /// }
     /// struct Router;
     /// impl Words for Router {
@@ -1515,7 +1506,7 @@ pub trait Words {
     /// }
     /// let mut memory = [0_u32; 2];
     /// let block = Block::<Host<'_>, Lines>::host(&mut memory).unwrap();
-    /// let (mut router, observer) = block.split::<Router, Observer>();
+    /// let (mut router, observer) = block.divide();
     /// // It reads a pending byte it observes and writes a byte it owns.
     /// let pending = router.read_byte_indexed::<0, 4, 2>(Index::constant::<1>());
     /// router.write_byte_indexed::<1, 4, 2>(Index::constant::<1>(), 1);
@@ -1524,7 +1515,7 @@ pub trait Words {
     ///
     /// ```compile_fail,E0080
     /// use oer_portable_values_bounded::Index;
-    /// use oer_portable_machine_mmio::{Block, Host, Part, Registers, Words};
+    /// use oer_portable_machine_mmio::{Block, Divided, Host, Registers, Words};
     /// // A line's other bytes; a shared block holds its pending bytes.
     /// struct Lines;
     /// impl Registers for Lines {
@@ -1532,6 +1523,9 @@ pub trait Words {
     ///     const WORDS: &'static [usize] = &[];
     ///     const BYTES: &'static [usize] = &[1, 5];
     ///     const OBSERVED_SHARED_BYTES: &'static [usize] = &[0, 4];
+    /// }
+    /// impl Divided for Lines {
+    ///     type Division = (Router, Observer);
     /// }
     /// struct Router;
     /// impl Words for Router {
@@ -1549,7 +1543,7 @@ pub trait Words {
     /// }
     /// let mut memory = [0_u32; 2];
     /// let block = Block::<Host<'_>, Lines>::host(&mut memory).unwrap();
-    /// let (mut router, observer) = block.split::<Router, Observer>();
+    /// let (mut router, observer) = block.divide();
     /// // A pending byte is the shared block's: the part only reads it.
     /// router.write_byte_indexed::<0, 4, 2>(Index::constant::<1>(), 1);
     /// # let _ = observer;
@@ -1587,9 +1581,9 @@ const fn all_listed(mut list: &[usize], words: &[usize]) -> bool {
     true
 }
 
-/// One part of a split [`Block`]: it writes only the words `W` owns and
+/// One part of a divided [`Block`]: it writes only the words `W` owns and
 /// reads those and the words `W` observes.
-#[must_use = "a part must be joined with its sibling to recover the block"]
+#[must_use = "every part is needed to join the block again"]
 pub struct Part<P: Placement, R: Registers, W: Words> {
     place: P,
     words: PhantomData<fn() -> (R, W)>,
@@ -1737,20 +1731,10 @@ impl<P: Placement, R: Registers, W: Words> Part<P, R, W> {
         };
         self.place.store(OFFSET, value & mask)
     }
-
-    /// The part as a [`Reader`] of the words it owns and observes, giving
-    /// up every write: no word the part owns is written again.
-    pub fn into_reader(self) -> Reader<P, R, W> {
-        Reader {
-            place: self.place.reading(),
-            words: PhantomData,
-        }
-    }
 }
 
 /// Read-only authority over the words `W` owns and observes of one block,
-/// made only by giving up a [`Block`]'s or a [`Part`]'s writes
-/// ([`Block::into_reader`], [`Part::into_reader`]).
+/// made only by giving up a [`Block`]'s writes ([`Block::into_reader`]).
 ///
 /// It is `Copy`: every copy only reads, and no owner writes the words it
 /// took over. Over device registers it is `Send` and `Sync`; over host

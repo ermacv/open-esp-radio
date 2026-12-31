@@ -212,6 +212,25 @@ fn a_snapshot_keeps_a_field_by_the_caller_s_value_and_drops_it_otherwise() {
     assert!(!dropped.error() && dropped.done());
 }
 
+/// A block divided into its owners is joined from them, though they split a trigger word that none of
+/// them owns, and is divided again.
+#[test]
+fn a_block_is_joined_from_its_owners_and_divided_again() {
+    let mut memory = [0_u32; 0x10];
+    let (mut low, mut high) = etm::etm_host(&mut memory).expect("memory holds the block");
+    low.modify_ch1_event(|w| {
+        w.set_id(9);
+    });
+    high.modify_ch2_event(|w| {
+        w.set_id(7);
+    });
+    let (low, high) = etm::etm_divide(etm::etm_join((low, high)));
+    assert_eq!(
+        (low.read_ch1_event().id(), high.read_ch2_event().id()),
+        (9, 7)
+    );
+}
+
 #[test]
 fn every_owner_reaches_its_words_with_the_accessors_of_their_classes() {
     behaviour();

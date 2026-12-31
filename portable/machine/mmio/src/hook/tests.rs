@@ -71,6 +71,17 @@ impl Hook for Last {
     }
 }
 
+impl crate::Divided for Words {
+    type Division = (Words, Observer);
+}
+
+/// The part beside the words' owner, which only reads.
+struct Observer;
+impl crate::Words for Observer {
+    const OWNED: &'static [usize] = &[];
+    const OBSERVED: &'static [usize] = &[0];
+}
+
 /// A fence asked of a block, of a part of one or of a copy of a shared one
 /// reaches the hook as it was asked.
 #[test]
@@ -90,12 +101,7 @@ fn a_fence_reaches_the_hook_from_every_holder_of_a_block() {
     let copies = Block::<Hooked<'_, _, Unit<1>>, Events>::hooked(&hook).into_copies();
     copies.order(Fence::MemoryThenDevice);
     assert_eq!(hook.call.get(), Call::Fence(Fence::MemoryThenDevice));
-    struct Observer;
-    impl crate::Words for Observer {
-        const OWNED: &'static [usize] = &[];
-        const OBSERVED: &'static [usize] = &[0];
-    }
-    let (part, _) = block.split::<Words, Observer>();
+    let (part, _) = block.divide();
     part.order(Fence::DeviceThenMemory);
     assert_eq!(hook.call.get(), Call::Fence(Fence::DeviceThenMemory));
 }
