@@ -32,6 +32,7 @@ use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::phone::PhoneOperation;
 use oer_lab_records::readiness::Readiness;
 use oer_lab_records::router::{CaptureWidth, RouterOperation};
+use oer_lab_records::second_router::SecondServe;
 use oer_lab_records::waiting::Waiting;
 use serde::{Deserialize, Serialize};
 
@@ -322,6 +323,9 @@ pub enum Operation {
         width: CaptureWidth,
         octets: u16,
     },
+    /// The second router, which observes the air else, is an access point until the client stops it; the lease must hold the
+    /// observer, the router and the air. `Reply::Ready` once it serves. Result: `SecondServed`.
+    SecondRouter { request: SecondServe },
     /// An operation on the lab's phone; the lease must hold the phone.
     Phone { request: PhoneOperation },
     /// Probe the equipment the stand reaches over SSH (the lab router, the

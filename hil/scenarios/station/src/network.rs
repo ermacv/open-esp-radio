@@ -18,6 +18,7 @@ use oer_lab_records::{
         CAPTURE_OCTETS, CaptureWidth, HeldRate, ManagementProtection, RouterChannelWidth,
         RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
     },
+    second_router::SecondServe,
     station_link::StationLink,
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -199,6 +200,50 @@ impl Network {
     /// It leaves the air, and its stations are told.
     pub fn goes(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
         off_the_air(cx)
+    }
+
+    /// The laptop is a neighbour without HT on the secondary channel of ours, until the operation ends.
+    pub fn neighbour_by_the_laptop(cx: &mut Cx<'_>) -> Result<Operating, Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            "neighbour",
+            Operation::Laptop {
+                request: LaptopOperation::Serve {
+                    ssid: network.name,
+                    passphrase: network.passphrase,
+                    channel: SECONDARY,
+                    network: LaptopNetwork::Dsss,
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok(serves)
+    }
+
+    /// One of the second router's by WPA2, 40 MHz wide where the air allows it: it looks for others before it is wide, and asks
+    /// its stations for them each `scan_seconds`.
+    pub fn of_the_second_router_among_others(
+        cx: &mut Cx<'_>,
+        name: &str,
+        scan_seconds: u16,
+    ) -> Result<(Self, Operating), Failure> {
+        let network = Self::drawn()?;
+        let serves = cx.operate(
+            name,
+            Operation::SecondRouter {
+                request: SecondServe {
+                    ssid: network.name.clone(),
+                    passphrase: network.passphrase.clone(),
+                    channel: CHANNEL,
+                    width: RouterChannelWidth::Mhz40Below,
+                    security: RouterSecurity::Wpa2(ManagementProtection::Offered),
+                    coexistence: RouterCoexistence::Heeded { scan_seconds },
+                    delay_ms: 0,
+                },
+            },
+        )?;
+        serves.ready(SERVED)?;
+        Ok((network, serves))
     }
 
     /// It leaves the air, and nobody is told. `name` is the operation's, one a case.
@@ -419,6 +464,22 @@ impl Listens {
                 request: LaptopOperation::Listen {
                     channel: CHANNEL,
                     width: CaptureWidth::Ht20,
+                    octets: WHOLE_REQUEST,
+                },
+            },
+        )?;
+        listening.ready(READY)?;
+        Ok(Self(listening))
+    }
+
+    /// The laptop at 40 MHz, keeping each frame whole but for a long one of data, in the file `name`.
+    pub fn whole_by_the_laptop(cx: &mut Cx<'_>, name: &str) -> Result<Self, Failure> {
+        let listening = cx.operate(
+            name,
+            Operation::Laptop {
+                request: LaptopOperation::Listen {
+                    channel: CHANNEL,
+                    width: CaptureWidth::Ht40Below,
                     octets: WHOLE_REQUEST,
                 },
             },
