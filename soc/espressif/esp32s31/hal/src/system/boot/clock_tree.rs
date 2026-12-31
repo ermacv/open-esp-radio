@@ -3,7 +3,7 @@
 
 use super::CpuProfile;
 use crate::system::radio_parts::RadioParts;
-use oer_portable_machine_mmio::{At, On, Placement};
+use oer_portable_machine_mmio::{At, On, Placement, Places};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -78,13 +78,13 @@ pub struct RunningClocks {
 }
 
 /// The words of the harts' clock and of the CPU PLL, all that move them, lent together.
-pub struct HartsClock<'a> {
+pub struct HartsClock<'a, P: Placement = At<instances::Pmu>> {
     pub clocks: &'a mut BootClocks,
     pub divider: &'a mut CpllDivider,
     pub gates: &'a mut PllGates,
     pub power: &'a mut BootPower,
     /// The PLLs' power in the active state.
-    pub active: ActivePower<Plls, On<'a, At<instances::Pmu>>>,
+    pub active: ActivePower<Plls, On<'a, P>>,
 }
 
 impl RunningClocks {
@@ -100,7 +100,10 @@ impl RunningClocks {
     ///     let _harts = clocks.harts();
     /// }
     /// ```
-    pub fn harts<'a>(&'a mut self, radio: &'a mut RadioParts) -> HartsClock<'a> {
+    pub fn harts<'a, P: Places>(
+        &'a mut self,
+        radio: &'a mut RadioParts<P>,
+    ) -> HartsClock<'a, P::At<instances::Pmu>> {
         let SharedClockTree {
             trunk,
             divider,
