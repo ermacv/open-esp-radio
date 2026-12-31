@@ -561,7 +561,7 @@ fn receiver_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 channel: CHANNEL.primary(),
                 network: LaptopNetwork::Ht {
                     width: RouterChannelWidth::Mhz20,
-                    security: RouterSecurity::Wpa2,
+                    security: RouterSecurity::Wpa3,
                     coexistence: LaptopCoexistence::Ignored,
                     beacons: LaptopBeacons::Open,
                     name: LaptopName::Unsaid,
