@@ -8,6 +8,8 @@
 //! It is written over the interrupt table of the image ([`Table`]), which says which line and which level a
 //! source has, so it names no line and no token. See the README.
 
+#[cfg(feature = "access-point")]
+pub mod access_point;
 mod draws;
 mod memory;
 mod numbers;

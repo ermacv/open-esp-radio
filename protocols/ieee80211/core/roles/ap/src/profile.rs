@@ -49,6 +49,16 @@ impl ApSecurity {
     }
 }
 
+/// How a network of ours shows that it has WPA3.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shown {
+    /// What a client that came by SAE is told of the whole network. The word
+    /// [`Over`](PersonalTransition::Over) is the application's alone to give ([`ApSecurity`]).
+    pub transition: PersonalTransition,
+    /// How it shows the pre-shared key and SAE, where it has both.
+    pub overriding: RsnOverriding,
+}
+
 /// How many clients a network admits: one to the `CLIENTS` places the access
 /// point has.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

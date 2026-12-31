@@ -266,6 +266,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 
 ## Limits
 
+- **Two of its clients cannot reach each other.** What a client sends goes to the access point's own network, a
+  frame to a group too, and none of it goes back into the air (`Interface::AccessPoint` of the
+  [bridge](../../../../bridges/ieee80211-ethernet/README.md)).
 - The group keys are not renewed while a run lasts, a client that leaves
   included.
 - The access point does not listen around itself. A 40 MHz network in 2.4 GHz neither looks for overlapping ones
