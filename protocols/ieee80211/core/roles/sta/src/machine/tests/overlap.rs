@@ -248,6 +248,29 @@ fn a_link_follows_its_network_as_it_widens() {
     });
 }
 
+/// A way there that did not begin is asked for again by the next beacon that says the width, and by none that does not.
+#[test]
+fn a_way_that_did_not_begin_is_asked_for_by_the_next_beacon() {
+    let (narrow, above) = (ChannelWidth::Mhz20, ChannelWidth::Mhz40Above);
+    installed(|mint| {
+        let mut world = linked_to(mint, Width::Mhz40, &network(narrow, &[]));
+        for (now, refused, says, stands) in [
+            (at(100), true, above, narrow),
+            (at(200), false, narrow, narrow),
+            (at(300), false, above, above),
+        ] {
+            if refused {
+                world.switches.on(Switch::RefuseMove);
+            }
+            world.receive(now, &network(says, &[]));
+            world.run(now);
+            assert!(!world.switches.has(Switch::RefuseMove), "it was ordered");
+            assert_eq!(runs_on(&world).0, stands);
+        }
+        assert!(world.station.is_connected());
+    });
+}
+
 /// A beacon that says that the group's frames follow is heard out: the port goes half an interval later.
 #[test]
 fn the_group_s_frames_come_before_the_port_goes() {

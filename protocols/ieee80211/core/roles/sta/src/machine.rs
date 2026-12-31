@@ -1585,17 +1585,13 @@ enum Moves<C: InstanceChannel> {
     Told(C),
     /// The port went, and the access point was not heard there yet: until it is the station says nothing.
     Arrived,
-    /// It stays on its primary channel, and runs on a second one that the port does not hear.
-    Widens(Widens<C>),
-}
-
-/// How far the port's way to a wider channel is, or to the other side of its primary one.
-#[derive(Clone, Copy)]
-enum Widens<C: InstanceChannel> {
-    /// The arbiter is to hear of it from then on: what the beacon announced to the group comes first.
-    Announced { target: C, from: Instant },
-    /// It did, and the port goes there.
-    Told(C),
+    /// It stays on its primary channel, and runs on a second one that the port does not hear, as its last beacon said. The
+    /// arbiter is to hear of it from `from` on: what the beacon announced to the group comes first. Each beacon says it
+    /// anew until the port is there.
+    Widens {
+        target: C,
+        from: Instant,
+    },
 }
 
 /// The silence that a network asks of its stations until it goes: nothing of theirs may go meanwhile
@@ -1632,7 +1628,7 @@ impl<C: InstanceChannel> Moves<C> {
     /// first one alone is news.
     fn announced(&mut self, target: C, mode: ChannelSwitchMode, at: Instant) {
         let known = match self {
-            Self::Stays | Self::Arrived | Self::Widens(_) => false,
+            Self::Stays | Self::Arrived | Self::Widens { .. } => false,
             Self::Announced { target: known, .. } | Self::Told(known) => *known == target,
         };
         if !known {
@@ -1645,30 +1641,20 @@ impl<C: InstanceChannel> Moves<C> {
     fn widens(&mut self, target: Option<C>, from: Instant) {
         match (&*self, target) {
             (Self::Announced { .. } | Self::Told(_) | Self::Arrived, _) => {}
-            (Self::Widens(Widens::Told(known)), Some(target)) if *known == target => {}
-            (Self::Widens(Widens::Announced { target: known, .. }), Some(target))
-                if *known == target => {}
-            (Self::Stays | Self::Widens(_), Some(target)) => {
-                *self = Self::Widens(Widens::Announced { target, from });
+            (Self::Widens { target: known, .. }, Some(target)) if *known == target => {}
+            (Self::Stays | Self::Widens { .. }, Some(target)) => {
+                *self = Self::Widens { target, from };
             }
-            (Self::Widens(Widens::Announced { .. }), None) => *self = Self::Stays,
-            // The port is on its way, and hears the network there as well.
-            (Self::Stays | Self::Widens(Widens::Told(_)), None) => {}
+            (Self::Stays | Self::Widens { .. }, None) => *self = Self::Stays,
         }
     }
 
     /// The port went to `to` from a channel of this primary number.
     fn went(&mut self, to: C, from: Channel) {
-        let on_its_primary = to.channel().primary() == from.primary();
-        match self {
-            _ if !on_its_primary => *self = Self::Arrived,
-            Self::Widens(Widens::Told(target)) if *target == to => *self = Self::Stays,
-            // What was heard since is still to be done.
-            Self::Stays
-            | Self::Arrived
-            | Self::Announced { .. }
-            | Self::Told(_)
-            | Self::Widens(_) => {}
+        if to.channel().primary() != from.primary() {
+            *self = Self::Arrived;
+        } else if matches!(self, Self::Widens { target, .. } if *target == to) {
+            *self = Self::Stays;
         }
     }
 }
@@ -3202,7 +3188,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                             SendRoom::Free | SendRoom::Blocked => ProbeGoes::Now,
                         };
                         let widens = match connected.moves {
-                            Moves::Widens(Widens::Announced { from, .. }) => Some(from),
+                            Moves::Widens { from, .. } => Some(from),
                             _ => None,
                         };
                         crate::time::earliest(
@@ -4849,7 +4835,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             stands.band(),
         );
         // Behind the news of a move a beacon names the channel that it goes to.
-        if let (Ok(beacon), Moves::Stays | Moves::Arrived | Moves::Widens(_)) =
+        if let (Ok(beacon), Moves::Stays | Moves::Arrived | Moves::Widens { .. }) =
             (&beacon, &connected.moves)
             && let Some(rsn) = &mut connected.rsn
             && let Some(protection) = &mut rsn.management
@@ -5485,12 +5471,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Standing::Confirms(deadline) => deadline.deadline(),
             Standing::Tells | Standing::Reports | Standing::Stands(_) => self.lasts(now),
         };
-        if let (Standing::Stands(_), Moves::Widens(Widens::Announced { target, from })) =
+        if let (Standing::Stands(_), Moves::Widens { target, from }) =
             (&connected.standing, &connected.moves)
             && *from <= now
         {
             let target = *target;
-            connected.moves = Moves::Widens(Widens::Told(target));
+            connected.moves = Moves::Stays;
             arbiter.upstream(now, UpstreamFact::Widened(target));
         }
         if let (Standing::Stands(_), Moves::Announced { target, mode, at }) =

@@ -541,6 +541,9 @@ fn an_upstream_that_widened_is_followed_behind_what_was_granted() {
                 "{all:?}"
             );
             assert_eq!(all.len(), 1 + usize::from(granted), "{all:?}");
+            // The upstream says it with each beacon: once more on the way changes nothing.
+            arbiter.upstream(now, UpstreamFact::Widened(above));
+            assert!(actions(arbiter, now).is_empty());
             arbiter.moved(MoveDone::Moved);
             assert!(matches!(
                 one(arbiter, at(40)),

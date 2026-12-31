@@ -347,7 +347,8 @@ pub enum UpstreamFact<C> {
     },
     /// Its upstream runs wider than the port stands, or on the other side of its primary channel, as this channel
     /// of the same primary, one of the instance's. Nobody waits for the port there at a time, and nothing rests until it
-    /// goes: what was granted before goes first, and our access point runs on.
+    /// goes: what was granted before goes first, and our access point runs on. It is said by each beacon until the port is
+    /// there: a way that did not begin, or that was dropped with a link or a move, is not ordered again without it.
     Widened(C),
     /// It lost its upstream without an announcement.
     Lost,

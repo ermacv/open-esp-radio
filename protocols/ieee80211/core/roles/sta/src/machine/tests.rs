@@ -473,6 +473,8 @@ enum Switch {
     HoldConfigured,
     /// The end of a link waits for the test.
     HoldUnlinked,
+    /// The next move of the radio does not begin.
+    RefuseMove,
 }
 
 /// The switches that are on.
@@ -1500,6 +1502,13 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
     /// The radio goes as it was ordered, once its time came: behind what is on the air, and home again
     /// by itself. What is given for the other channel waits for it.
     fn radio_moves(&mut self, now: Instant) -> bool {
+        if matches!(self.port.moves, PortMoves::Ordered(_))
+            && self.switches.take(Switch::RefuseMove)
+        {
+            self.port.moves = PortMoves::Rests;
+            self.arbiter.moved(MoveDone::NotBegun);
+            return true;
+        }
         let (to, next) = match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
             PortMoves::Ordered(
                 MoveOrder::Home { to, from: at }
