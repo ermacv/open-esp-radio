@@ -247,29 +247,31 @@ impl MacHeApepLength {
     }
 
     /// The S-MPDU of the PSDU a lay of the installation made: its delimiter's
-    /// four octets, and the PSDU filled to a multiple of four.
+    /// four octets and the PSDU as it is, no more than an aggregate counts of
+    /// its last subframe. That subframe's padding to four octets is the MAC's:
+    /// it goes in behind the reckoning of the PSDU's length, as far as that
+    /// has room (IEEE Std 802.11-2024, 10.12.6). Counted here, the PPDU was
+    /// broken on the air where the padding ended with the PSDU.
     ///
-    /// SOURCE(esp32s31): complete `libpp[pp_he.o]::ppCalTxHESMPDULength` (`0x58`
-    /// bytes), which rounds the MPDU with its FCS up to four, and complete
-    /// `libpp[pp_he.o]::ppCalSubFrameLength` (`0x3e` bytes), which adds the
-    /// delimiter.
+    /// SOURCE(esp32s31): HW_WIFIMAC_S_MPDU_BY_ITS_PADDED_LENGTH_BREAKS_20261231. The vendor counts
+    /// the padding: complete `libpp[pp_he.o]::ppCalTxHESMPDULength` (`0x58`
+    /// bytes).
     ///
     /// A buffer of one octet more than the length holds does not build:
     ///
     /// ```compile_fail,E0080
     /// use oer_ip_espressif_wifi_mac_block::{MacHeApepLength, TxMic, TxPsdu};
     /// use oer_portable_values_bounded::Length;
-    /// let _ = MacHeApepLength::of_smpdu(TxPsdu::<65_517>::of(Length::ZERO, TxMic::None));
+    /// let _ = MacHeApepLength::of_smpdu(TxPsdu::<65_520>::of(Length::ZERO, TxMic::None));
     /// ```
     pub const fn of_smpdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
         const {
-            if TxPsdu::<BYTES>::MAX > u16::MAX as usize - 7 {
+            if TxPsdu::<BYTES>::MAX > u16::MAX as usize - 4 {
                 panic!("the APEP length holds the S-MPDU of every PSDU of the buffer");
             }
         };
-        // At most seven octets more than the PSDU, which fits by the check.
-        let filled = psdu.octets().saturating_add(3) & !3;
-        let [low, high, ..] = filled.to_le_bytes();
+        // Four octets more than the PSDU, which fits by the check.
+        let [low, high, ..] = psdu.octets().to_le_bytes();
         // The delimiter's four octets are one and three more.
         Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_add(3)))
     }

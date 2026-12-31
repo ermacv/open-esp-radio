@@ -59,6 +59,7 @@ pub mod he_co_hosted;
 pub mod he_leave;
 pub mod he_packet_padding;
 pub mod he_rts_threshold;
+pub mod he_smpdu_length;
 pub mod interface_edca;
 pub mod interface_end;
 pub mod iq_est_enable;
@@ -1283,6 +1284,8 @@ pub enum Paired {
     /// `rx11AXRate2AMPDULimit`'s longest HE aggregate of a rate against the
     /// longest ours makes.
     HeAmpduLength,
+    /// `ppCalTxHESMPDULength`, the length of a frame that goes alone in HE, against ours.
+    HeSmpduLength,
     /// `hal_he_set_bss_color`, the last call of the vendor's leave of an HE network, against our leave.
     HeLeave,
     /// `hal_he_set_packet_padding_us`, the packet padding of the five constellations, against ours.
@@ -1381,7 +1384,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 70] = [
+    pub const ALL: [Self; 71] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1409,6 +1412,7 @@ impl Paired {
         Self::DcoOneStep,
         Self::AmpduDelimiters,
         Self::HeAmpduLength,
+        Self::HeSmpduLength,
         Self::HeLeave,
         Self::HePacketPadding,
         Self::SoundingReport,
@@ -1484,6 +1488,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.name,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.name,
             Self::HeAmpduLength => he_ampdu_length::PAIR.name,
+            Self::HeSmpduLength => he_smpdu_length::PAIR.name,
             Self::HeLeave => he_leave::PAIR.name,
             Self::HePacketPadding => he_packet_padding::PAIR.name,
             Self::SoundingReport => sounding_report::PAIR.name,
@@ -1560,6 +1565,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.vendor,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.vendor,
             Self::HeAmpduLength => he_ampdu_length::PAIR.vendor,
+            Self::HeSmpduLength => he_smpdu_length::PAIR.vendor,
             Self::HeLeave => he_leave::PAIR.vendor,
             Self::HePacketPadding => he_packet_padding::PAIR.vendor,
             Self::SoundingReport => sounding_report::PAIR.vendor,
@@ -1638,6 +1644,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.standing(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.standing(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.standing(),
+            Self::HeSmpduLength => he_smpdu_length::PAIR.standing(),
             Self::HeLeave => he_leave::PAIR.standing(),
             Self::HePacketPadding => he_packet_padding::PAIR.standing(),
             Self::SoundingReport => sounding_report::PAIR.standing(),
@@ -1714,6 +1721,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.differences.len(),
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.differences.len(),
             Self::HeAmpduLength => he_ampdu_length::PAIR.differences.len(),
+            Self::HeSmpduLength => he_smpdu_length::PAIR.differences.len(),
             Self::HeLeave => he_leave::PAIR.differences.len(),
             Self::HePacketPadding => he_packet_padding::PAIR.differences.len(),
             Self::SoundingReport => sounding_report::PAIR.differences.len(),
@@ -1790,6 +1798,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.starts,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.starts,
             Self::HeAmpduLength => he_ampdu_length::PAIR.starts,
+            Self::HeSmpduLength => he_smpdu_length::PAIR.starts,
             Self::HeLeave => he_leave::PAIR.starts,
             Self::HePacketPadding => he_packet_padding::PAIR.starts,
             Self::SoundingReport => sounding_report::PAIR.starts,
@@ -1866,6 +1875,7 @@ impl Paired {
             Self::DcoOneStep => dco_control::ONE_STEP.start,
             Self::AmpduDelimiters => ampdu_delimiters::PAIR.start,
             Self::HeAmpduLength => he_ampdu_length::PAIR.start,
+            Self::HeSmpduLength => he_smpdu_length::PAIR.start,
             Self::HeLeave => he_leave::PAIR.start,
             Self::HePacketPadding => he_packet_padding::PAIR.start,
             Self::SoundingReport => sounding_report::PAIR.start,
@@ -2018,6 +2028,9 @@ impl Paired {
                 })
             }
             Self::HeAmpduLength => report(&he_ampdu_length::PAIR, image, functions, hold, |case| {
+                format!("{case:?}")
+            }),
+            Self::HeSmpduLength => report(&he_smpdu_length::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
             Self::HeLeave => report(&he_leave::PAIR, image, functions, hold, |case| {

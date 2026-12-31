@@ -44,6 +44,11 @@ pub(crate) const CASES: Group = Group::built(
             run: he_aggregates,
         },
         Case {
+            name: "lone-he-frames",
+            within: Duration::from_secs(240),
+            run: lone_he_frames,
+        },
+        Case {
             name: "he-dual-carriers",
             within: Duration::from_secs(300),
             run: he_dual_carriers,
@@ -250,6 +255,28 @@ fn both_aggregate(
     Ok(())
 }
 
+/// Frames alone at HE-MCS 0, short and full, both ways, in an open BSS and in a sealed one: each that is acknowledged came
+/// whole. The subframe's padding ends with the PSDU in the open full one, of 1 538 octets with its FCS, and in the sealed
+/// short one, of 254: a sender that counts it into the PPDU's length has neither acknowledged.
+fn lone_he_frames(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let mut wrong = Vec::new();
+    for (bss, protection) in [
+        ("open", Protection::Open),
+        ("sealed", Protection::Sealed(Key::First)),
+    ] {
+        joined(cx, protection, Reserves::Nothing)?;
+        for (from, to) in [(AP, station), (station, AP)] {
+            goes_at(cx, from, 0, HeGuard::Ltf2xNs800)?;
+            for long in [Long::Short, Long::Full] {
+                let name = format!("lone-{bss}-{long:?}");
+                wrong.extend(alone(cx, (from, to), long, &name)?);
+            }
+        }
+    }
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
 /// The access point and the first station, from new boots, linked with QoS; their addresses.
 pub(crate) fn joined(
     cx: &mut Cx<'_>,
@@ -292,10 +319,20 @@ fn goes_on(cx: &mut Cx<'_>, role: &str, (mcs, guard, carriers): At) -> Result<()
     check(set == RateSet::Set, format!("{role}: {rate:?}: {set:?}"))
 }
 
-/// [`FRAMES`] full frames of one board to the other. How many are acknowledged is a measure; each that is came whole.
+/// [`FRAMES`] full frames of one board to the other ([`alone`]).
 pub(crate) fn at_a_rate(
     cx: &mut Cx<'_>,
+    ways: (&str, &str),
+    name: &str,
+) -> Result<Option<String>, Failure> {
+    alone(cx, ways, Long::Full, name)
+}
+
+/// [`FRAMES`] frames so long of one board to the other. How many are acknowledged is a measure; each that is came whole.
+fn alone(
+    cx: &mut Cx<'_>,
     (from, to): (&str, &str),
+    long: Long,
     name: &str,
 ) -> Result<Option<String>, Failure> {
     take(cx, to)?;
@@ -303,7 +340,7 @@ pub(crate) fn at_a_rate(
         to: 0,
         first: 0,
         frames: FRAMES,
-        long: Long::Full,
+        long,
         pace: Pace::AtOnce,
         category: Category::BestEffort,
     };
