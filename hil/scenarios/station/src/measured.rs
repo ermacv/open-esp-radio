@@ -206,9 +206,12 @@ fn both_ways_in(
     let joined = Joined::to(cx, wide)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
     let chains = own_chains(cx)?;
+    let ear = Listens::by_the_observer(cx, "both.pcap", wide.capture())?;
     let both = both_ways(cx, &joined.socket, (offered, device), &mut Beside::Nobody)?;
     let now = own_chains(cx)?;
     let echoes = echoes.ended()?;
+    let heard = ear.ends_with_rates(air::Way::From(joined.own))?;
+    cx.measure("rates-from-the-station", json!(heard.told()));
     let behind = Network::link(cx, "both-end", joined.own)?;
     cx.measure("both-ways", both.told.clone());
     cx.measure("echoes", spread(&echoes));
