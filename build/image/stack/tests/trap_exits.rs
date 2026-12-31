@@ -67,6 +67,21 @@ fn s31() -> Vectors {
 /// The one line of each hart that the fixture's interrupt table has no row for.
 const UNSERVED_LINE: u32 = 47;
 
+/// The file modules that the crate root `source` declares with no `#[path]` before them: rustc
+/// would look for them beside a memfd.
+fn file_modules_without_a_path(source: &str) -> Vec<&str> {
+    let mut before = "";
+    let mut found = Vec::new();
+    for line in source.lines() {
+        let is_file = line.trim_start_matches("pub ").starts_with("mod ") && line.ends_with(';');
+        if is_file && !before.starts_with("#[path = ") {
+            found.push(line);
+        }
+        before = line;
+    }
+    found
+}
+
 /// A program that assembles `chip`'s generated vectors and `vectors`, with a row for every
 /// line but [`UNSERVED_LINE`]: the handlers of the rows alone are defined, so that a line
 /// without one does not link unless its entry is left out.
@@ -91,14 +106,14 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     );
     let vectors = held("vectors.s", vectors.as_bytes());
     // The product's modules, compiled in and held: `oer-portable-machine-riscv`'s
-    // crate root names its four file modules by their memfds.
-    let cause = held(
-        "cause.rs",
-        include_str!("../../../../portable/machine/riscv/src/cause.rs").as_bytes(),
-    );
+    // crate root names its file modules by their memfds.
     let clic = held(
         "clic.rs",
         include_str!("../../../../portable/machine/riscv/src/clic.rs").as_bytes(),
+    );
+    let cause = held(
+        "cause.rs",
+        include_str!("../../../../portable/machine/riscv/src/cause.rs").as_bytes(),
     );
     let hart = held(
         "hart.rs",
@@ -110,14 +125,19 @@ fn runtime_built(vectors: &str, chip: &Vectors, trace: bool) -> Vec<u8> {
     );
     let mut architecture = include_str!("../../../../portable/machine/riscv/src/lib.rs").to_owned();
     for (module, held) in [
-        ("mod cause;\n", &cause),
         ("pub mod clic;\n", &clic),
+        ("mod cause;\n", &cause),
         ("mod hart;\n", &hart),
         ("mod instructions;\n", &instructions),
     ] {
         assert_eq!(architecture.matches(module).count(), 1, "{module}");
         architecture = architecture.replace(module, &format!("#[path = {:?}]\n{module}", held.1));
     }
+    let unnamed = file_modules_without_a_path(&architecture);
+    assert!(
+        unnamed.is_empty(),
+        "oer-portable-machine-riscv has file modules that this fixture does not hold: {unnamed:?}"
+    );
     let riscv = held("riscv.rs", architecture.as_bytes());
     let volatile = held(
         "volatile.rs",

@@ -20,6 +20,10 @@ const HOST: [&str; 8] = [
     "hil/scenarios/",
 ];
 
+/// The roots of the programs over the application entry: each turns on the
+/// features of `oer` that it needs.
+const PROGRAMS: [&str; 2] = ["examples/", "hil/images/"];
+
 /// The chip of the application entry the pass for the chip selects, as the
 /// image pipeline does from the board, and the target its images are built
 /// for (`soc/espressif/esp32s31/facts/chip.toml`; a test compares them).
@@ -86,6 +90,14 @@ struct Package {
 }
 
 impl Package {
+    /// Whether it is a program over the application entry. Cargo gives a
+    /// package the features that all the packages of one call ask of it, so
+    /// such a program beside another has parts of `oer` that it never asked
+    /// for: it is checked alone, as it is built.
+    fn is_checked_alone(&self) -> bool {
+        PROGRAMS.iter().any(|root| self.path.starts_with(root))
+    }
+
     /// Whether it compiles for the chip only beside the application entry
     /// with a chip: the entry and what depends on it take the chip from the
     /// entry's feature, a package of the family from the port that chip's HAL
@@ -288,9 +300,10 @@ pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal
     })
 }
 
-/// Cargo's arguments of the pass for the chip over the packages `named`,
+/// Cargo's arguments of each pass for the chip over the packages `named`,
 /// which are an image's code: the code alone, for the chip's target, with the
-/// lints of all code and an image's own. Where one of them needs a chip, the
+/// lints of all code and an image's own. A program over the application entry
+/// has a pass to itself, the others share the first. Where one of them needs a chip, the
 /// application entry is checked beside them with it. `features` are the
 /// caller's own, `more` what it gives after `--`.
 ///
@@ -298,12 +311,12 @@ pub fn passes(workspace: &Workspace, named: &[String]) -> Result<Passes, Refusal
 ///
 /// [`Refusal::Unnamed`] without a name, [`Refusal::Package`] for a name the
 /// workspace does not have, [`Refusal::Host`] for the host's code.
-pub fn chip_pass(
+pub fn chip_passes(
     workspace: &Workspace,
     named: &[String],
     features: &[String],
     more: &[String],
-) -> Result<Vec<String>, Refusal> {
+) -> Result<Vec<Vec<String>>, Refusal> {
     let chosen = workspace.chosen(named)?;
     if chosen.is_empty() {
         return Err(Refusal::Unnamed);
@@ -311,7 +324,25 @@ pub fn chip_pass(
     if let Some(host) = chosen.iter().find(|package| !image_code(&package.path)) {
         return Err(Refusal::Host(host.name.clone()));
     }
-    let mut packages: Vec<&str> = named.iter().map(String::as_str).collect();
+    let (alone, together): (Vec<&Package>, Vec<&Package>) = chosen
+        .iter()
+        .partition(|package| package.is_checked_alone());
+    Ok((!together.is_empty())
+        .then_some(together)
+        .into_iter()
+        .chain(alone.into_iter().map(|package| vec![package]))
+        .map(|chosen| chip_pass(workspace, &chosen, features, more))
+        .collect())
+}
+
+/// One pass for the chip, over the packages `chosen`.
+fn chip_pass(
+    workspace: &Workspace,
+    chosen: &[&Package],
+    features: &[String],
+    more: &[String],
+) -> Vec<String> {
+    let mut packages: Vec<&str> = chosen.iter().map(|package| package.name.as_str()).collect();
     let mut features = features.to_vec();
     if chosen.iter().any(|package| package.needs_chip()) {
         if !packages.contains(&ENTRY) {
@@ -332,12 +363,12 @@ pub fn chip_pass(
     arguments.push(String::from("--"));
     arguments.extend(workspace.image_flags());
     arguments.extend_from_slice(more);
-    Ok(arguments)
+    arguments
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CHIP, Passes, Refusal, TARGET, chip_pass, image_code, passes, workspace};
+    use super::{CHIP, Passes, Refusal, TARGET, chip_passes, image_code, passes, workspace};
 
     const METADATA: &str = r#"{
         "workspace_root": "/r",
@@ -454,28 +485,28 @@ mod tests {
         let workspace_ = workspace(METADATA.as_bytes()).expect("the metadata");
         // One that names no chip is checked alone, by the caller's features.
         assert_eq!(
-            chip_pass(&workspace_, &split("oer-portable-values-bounded"), &[], &[]),
-            Ok(split(&format!(
+            chip_passes(&workspace_, &split("oer-portable-values-bounded"), &[], &[]),
+            Ok(vec![split(&format!(
                 "{image} -p oer-portable-values-bounded {RULES}"
-            )))
+            ))])
         );
         assert_eq!(
-            chip_pass(
+            chip_passes(
                 &workspace_,
                 &split("oer-portable-values-bounded"),
                 &split("one"),
                 &split("--force-warn clippy::todo")
             ),
-            Ok(split(&format!(
+            Ok(vec![split(&format!(
                 "{image} --features one -p oer-portable-values-bounded {RULES} \
                  --force-warn clippy::todo"
-            )))
+            ))])
         );
         assert_eq!(
-            chip_pass(&workspace_, &split("oer"), &split("oer/console"), &[]),
-            Ok(split(&format!(
+            chip_passes(&workspace_, &split("oer"), &split("oer/console"), &[]),
+            Ok(vec![split(&format!(
                 "{image} --features oer/console,oer/esp32s31 -p oer {RULES}"
-            )))
+            ))])
         );
         // What depends on the entry, and a package of the family.
         for (path, dependency) in [
@@ -483,19 +514,48 @@ mod tests {
             ("soc/espressif/family/platform/x", "other"),
         ] {
             assert_eq!(
-                chip_pass(&with("x", path, dependency), &split("x"), &[], &[]),
-                Ok(split(&format!(
+                chip_passes(&with("x", path, dependency), &split("x"), &[], &[]),
+                Ok(vec![split(&format!(
                     "{image} --features oer/esp32s31 -p x -p oer {RULES}"
-                ))),
+                ))]),
                 "{path}"
             );
         }
     }
 
+    /// Two images of one call would have each other's parts of `oer`.
+    #[test]
+    fn a_program_over_the_entry_is_checked_for_the_chip_by_itself() {
+        let programs = METADATA.replace(
+            r#""packages": ["#,
+            r#""packages": [
+            { "name": "log", "manifest_path": "/r/examples/log/Cargo.toml", "dependencies": [{ "name": "oer" }] },
+            { "name": "station", "manifest_path": "/r/hil/images/station/Cargo.toml", "dependencies": [{ "name": "oer" }] },"#,
+        );
+        let workspace = workspace(programs.as_bytes()).expect("the metadata");
+        let image =
+            "clippy --no-deps --target riscv32imafc-unknown-none-elf --features oer/esp32s31";
+        assert_eq!(
+            chip_passes(
+                &workspace,
+                &split("log oer oer-portable-values-bounded station"),
+                &[],
+                &[]
+            ),
+            Ok(vec![
+                split(&format!(
+                    "{image} -p oer -p oer-portable-values-bounded {RULES}"
+                )),
+                split(&format!("{image} -p log -p oer {RULES}")),
+                split(&format!("{image} -p station -p oer {RULES}")),
+            ])
+        );
+    }
+
     #[test]
     fn the_pass_for_the_chip_takes_an_images_packages_by_name() {
         let workspace_ = workspace(METADATA.as_bytes()).expect("the metadata");
-        let refused = |named: &str| chip_pass(&workspace_, &split(named), &[], &[]).unwrap_err();
+        let refused = |named: &str| chip_passes(&workspace_, &split(named), &[], &[]).unwrap_err();
         assert_eq!(refused(""), Refusal::Unnamed);
         assert_eq!(refused("oer-x"), Refusal::Package("oer-x".into()));
         assert_eq!(

@@ -3,7 +3,7 @@
 //! (`[workspace.lints]`) over every target of the packages named; then each
 //! package's code, without its tests, is held by the rules of all code
 //! (`[workspace.metadata.open-radio.code-lints]`), an image's with its own
-//! too (`image-lints`). With `--chip` it is one pass, an image's, for the
+//! too (`image-lints`). With `--chip` it is an image's pass alone, for the
 //! chip's target: the code the host's passes do not compile. This program
 //! reads the workspace and starts Cargo; what the passes are is the library
 //! beside it.
@@ -14,7 +14,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser, Subcommand};
 use oer_os_process::{Parent, Program};
-use oer_tools_lint::{chip_pass, passes, workspace};
+use oer_tools_lint::{chip_passes, passes, workspace};
 
 #[derive(Parser)]
 #[command(about = "Clippy's passes: the rules of all code and tests, of code alone, of an image's")]
@@ -82,13 +82,25 @@ fn cargo(parent: Parent, arguments: &[String], cli: &Cli) -> Program {
     command
 }
 
-/// The pass for the chip: its code is compiled by nothing the host runs.
+/// The passes for the chip: its code is compiled by nothing the host runs. Each runs whatever one
+/// before it finds; whether all are clean.
 fn chip(
     parent: Parent,
     workspace: &oer_tools_lint::Workspace,
     cli: &Cli,
-) -> oer_os_process::Result<()> {
-    let mut pass = chip_pass(workspace, &cli.packages, &cli.features, &cli.more)?;
+) -> oer_os_process::Result<bool> {
+    let mut clean = true;
+    for pass in chip_passes(workspace, &cli.packages, &cli.features, &cli.more)? {
+        if let Err(error) = chip_pass(parent, pass, cli) {
+            eprintln!("lint: {error}");
+            clean = false;
+        }
+    }
+    Ok(clean)
+}
+
+/// One pass for the chip.
+fn chip_pass(parent: Parent, mut pass: Vec<String>, cli: &Cli) -> oer_os_process::Result<()> {
     let mut own = Vec::new();
     if cli.no_default_features {
         own.push(String::from("--no-default-features"));
@@ -135,8 +147,11 @@ fn run(parent: Parent, cli: &Cli) -> oer_os_process::Result<ExitCode> {
         None => {}
     }
     if cli.chip {
-        chip(parent, &workspace, cli)?;
-        return Ok(ExitCode::SUCCESS);
+        return Ok(if chip(parent, &workspace, cli)? {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
     }
     let passes = passes(&workspace, &cli.packages)?;
     let mut clean = true;
