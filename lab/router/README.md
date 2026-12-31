@@ -392,6 +392,7 @@ host cut off from it the box was in its known state within 60 s.
 | A frame with a VLAN tag that goes in at one port of the first router comes out at the others: 9 of them reached the laptop on the port beside, though the tag's interface was on the one port alone. Its switch passes them on without the processor | the stand sends no tagged frame |
 | An interface for a tag on the second box's wired port cut the box off at once, until it was restarted | no tag is put on a port of either router |
 | Behind that nothing that the laptop sent to the box alone arrived, though its broadcasts did and the box's frames came back, for as long as the box had its own wired address. The way opened with another address of the box, which it keeps until it is restarted | the first router's switch may remember an address at the wrong port, and not forget it: the first router is restarted then, or the box has another address |
+| As its network widens from 20 to 40 MHz, it sends every station that is in it OFDM at 24 Mbit/s from the beacon that says so on, and says 24.0 MBit/s of them itself: the device and the laptop alike, before either sent anything at 40 MHz. Both have HT of 40 MHz once they join again | a figure of its rates is taken of a network whose width stands, by a station that joined it so |
 
 `kmod-netem` is installed on the box: a case may ask for a way that is longer by up to 200 ms.
 
