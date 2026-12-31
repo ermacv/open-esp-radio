@@ -27,6 +27,7 @@ impl<P: Placement> BusMonitorClock<P> {
     }
 
     /// Close both. What the monitor kept stays in it, and is read once they are open again.
+    /// Nothing else runs from them (HW_S31_REFERENCES_SHUT_ALONE_20261231).
     pub fn close(&mut self) {
         self.word.modify_busmon_ctrl0(|word| {
             word.clear_reg_busmon_core0_clk_en()

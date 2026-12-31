@@ -7,7 +7,7 @@ use oer_portable_machine_model::{Direction, Entry, EntryIndex, JournalLog, Probe
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, VoltageMonitorClock};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Trunk, VoltageMonitorClock};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
@@ -254,6 +254,41 @@ fn a_hand_off_leaves_the_loop_running_and_writes_nothing() {
     assert!(answered.is_ok());
     assert_eq!(log.accesses().len(), before, "no access behind the start");
     assert_eq!(told(&log), START);
+}
+
+/// The next program has the guard of a loop that runs, and none where the register drives.
+#[test]
+fn a_loop_handed_over_is_stopped_by_the_next_program_s_guard() {
+    let taken = |log: &Log| {
+        let clocks = || HpSysClkrstBootClock::new(Block::hooked_at(log, instances::HpSysClkrst));
+        let (_trunk, mut shares) = Trunk::handed_over(clocks());
+        let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
+        let mut monitor = VoltageMonitor::new(PvtLoop::new(Block::hooked_at(log, instances::Pvt)));
+        let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(Block::hooked_at(
+            log,
+            instances::HpSysClkrst,
+        )));
+        let before = log.accesses().len();
+        let running = AutomaticVoltage::handed_over(
+            Devices {
+                supply: &mut supply,
+                monitor: &mut monitor,
+                clock: &mut clock,
+            },
+            &mut shares.voltage,
+        );
+        assert!(
+            log.accesses()[before..]
+                .iter()
+                .all(|access| access.direction == Direction::Read)
+        );
+        running.is_some()
+    };
+    let (log, _) = run_to(10_000, |_, running| running.hand_off());
+    assert!(taken(&log));
+    let told = told(&log);
+    assert_eq!((&told[..7], &told[7..]), (&START[..], &STOP[..]));
+    assert!(!taken(&log), "the register drives behind the stop");
 }
 
 #[test]

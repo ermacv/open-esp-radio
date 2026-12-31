@@ -150,7 +150,7 @@ pub struct Reference160Shut {
 impl<P: Placement> Trunk<P> {
     /// Shut the gate of the 160 MHz reference: its two holders gave their shares back, so nobody
     /// runs from it. The 480 MHz PLL behind it runs on, and the console with it, which has its
-    /// share of that PLL and none here (HW_S31_REFERENCES_SHUT_ALONE_TODO).
+    /// share of that PLL and none here (HW_S31_REFERENCES_SHUT_ALONE_20261231).
     pub fn shut_reference_160m(
         &mut self,
         radio: Share<node::Reference160, holder::Radio>,

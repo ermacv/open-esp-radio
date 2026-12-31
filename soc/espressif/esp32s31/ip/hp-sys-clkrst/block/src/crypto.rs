@@ -86,7 +86,7 @@ mod tests;
 /// Its one holder is the group of the crypto clocks, which opens its gate when it is
 /// their source and shuts it at its end. It is open behind a reset, for nobody.
 ///
-/// SOURCE: HW_S31_REFERENCES_SHUT_ALONE_TODO (nothing else that a program has runs from it).
+/// SOURCE: HW_S31_REFERENCES_SHUT_ALONE_20261231 (nothing else that a program has runs from it).
 /// The vendor's revisions differ: in ESP-IDF 4d59230d a cold start shuts the gate where the harts
 /// do not run from it (`esp_clk_tree.c`, `esp_clk_tree_initialize`), and in v6.1 the same line is
 /// commented out.
