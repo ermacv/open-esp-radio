@@ -2,14 +2,15 @@
 //! bootstrap, which lends each to the driver that uses it.
 
 use super::CpuProfile;
-use oer_portable_machine_mmio::{At, Placement};
+use crate::system::radio_parts::RadioParts;
+use oer_portable_machine_mmio::{At, On, Placement};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, ClockGate, Reference160Shut, Share, Shares, Trunk, holder, node,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, MemoryPllDivider};
-use oer_soc_espressif_esp32s31_ip_pmu_block::BootPower;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The clock tree's boot devices, which the bootstrap lends to the CPU
@@ -76,23 +77,30 @@ pub struct RunningClocks {
     tree: SharedClockTree,
 }
 
-/// The words of the harts' clock and of the CPU PLL, lent.
+/// The words of the harts' clock and of the CPU PLL, all that move them, lent together.
 pub struct HartsClock<'a> {
     pub clocks: &'a mut BootClocks,
     pub divider: &'a mut CpllDivider,
     pub gates: &'a mut PllGates,
     pub power: &'a mut BootPower,
+    /// The PLLs' power in the active state.
+    pub active: ActivePower<Plls, On<'a, At<instances::Pmu>>>,
 }
 
 impl RunningClocks {
     /// The harts' clock, which every code of the program runs from and which nobody holds a share of:
-    /// the CPU clock's driver takes it down to the crystal and brings it back. It asks for the PLLs'
-    /// power too, which a program has while its radio is at rest ([`RadioParts::pll_power`]). A
-    /// settle counted in cycles is longer meanwhile and never shorter
+    /// the CPU clock's driver takes it down to the crystal and brings it back. It is lent for the radio's
+    /// parts, so for as long as they are at rest: the PLLs' power lies in a word of theirs, and a
+    /// radio that runs has them. A settle counted in cycles is longer meanwhile and never shorter
     /// ([`CycleCounter`](crate::system::cycles::CycleCounter)).
     ///
-    /// [`RadioParts::pll_power`]: crate::system::radio_parts::RadioParts::pll_power
-    pub const fn harts(&mut self) -> HartsClock<'_> {
+    /// ```compile_fail,E0061
+    /// use oer_soc_espressif_esp32s31_hal::system::boot::RunningClocks;
+    /// fn under_a_radio(clocks: &mut RunningClocks) {
+    ///     let _harts = clocks.harts();
+    /// }
+    /// ```
+    pub fn harts<'a>(&'a mut self, radio: &'a mut RadioParts) -> HartsClock<'a> {
         let SharedClockTree {
             trunk,
             divider,
@@ -105,6 +113,7 @@ impl RunningClocks {
             divider,
             gates,
             power,
+            active: radio.pll_power(),
         }
     }
 

@@ -122,8 +122,8 @@ fn codes(dividers: Option<BusDividers>) -> [u8; 4] {
 impl Owners {
     /// Tell how the harts' clock stands, and what went wrong on the way there.
     pub fn tell_harts(&mut self, told: &Told, trouble: Option<Trouble>, timer: &Timer<'_>) {
-        let power = self.parts.pll_power().keeps_cpu_pll();
-        let harts = self.clocks.harts();
+        let harts = self.clocks.harts(&mut self.parts);
+        let power = harts.active.keeps_cpu_pll();
         let pair = harts.divider.dividers();
         let root = root_flag(harts.clocks.root());
         let [first, second] = power;
@@ -168,13 +168,14 @@ impl Owners {
             divider,
             gates,
             power,
-        } = self.clocks.harts();
+            mut active,
+        } = self.clocks.harts(&mut self.parts);
         let devices = CpuClockDevices {
             clocks,
             divider,
             gates,
             power,
-            active: &mut self.parts.pll_power(),
+            active: &mut active,
             supply: &mut self.core_voltage.supply,
         };
         let deadline = BootDeadline::start(timer, BOOT_BUDGET);
@@ -189,13 +190,14 @@ impl Owners {
             divider,
             gates,
             power,
-        } = self.clocks.harts();
+            mut active,
+        } = self.clocks.harts(&mut self.parts);
         let devices = CpuClockDevices {
             clocks,
             divider,
             gates,
             power,
-            active: &mut self.parts.pll_power(),
+            active: &mut active,
             supply: &mut self.core_voltage.supply,
         };
         let profile = CpuProfile::DEFAULT.clock();

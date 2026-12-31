@@ -10,7 +10,7 @@
 //! each giving its own fields and nothing else:
 //!
 //! - [`Plls`]: the bootstrap's (the HAL's `Root::into_bootstrap`), and a program's while its radio
-//!   is at rest (the HAL's `RadioParts::pll_power`), which
+//!   is at rest (the HAL's `RunningClocks::harts`), which
 //!   sets the state's three words, keeps the PLLs it runs on powered and puts the
 //!   radio's bit at rest;
 //! - [`Radio`]: the radio domain's (the HAL's `Root::into_runtime`), which
