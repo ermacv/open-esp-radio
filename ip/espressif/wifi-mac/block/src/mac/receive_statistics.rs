@@ -44,7 +44,10 @@ pub struct PrimaryStatistics {
     pub rts_interrupt: u16,
 }
 
-/// Baseband and normal-RX decoder error counters, each of ten bits: they go on from `0x3ff` to zero.
+/// Baseband and normal-RX decoder error counters, each of ten bits. `nrx_he_unsupported` stands at `0x3ff` and does not
+/// go on from there; how the others end was not seen.
+///
+/// SOURCE(esp32s31): HW_WIFIMAC_REFUSED_BY_THE_SIGNAL_FIELD_20261231.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DecodeErrorStatistics {
     pub brx_agc: U32<10>,

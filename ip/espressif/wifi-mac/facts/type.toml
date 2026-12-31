@@ -8047,6 +8047,7 @@ class = "read-only"
 [[registers]]
 name = "NRX_HE_UNSUPPORTED"
 offset = 0x33c
+description = "HE PPDUs that the receiver refuses by their signal field: it rose by one for each frame by LDPC, with 1x HE-LTF and of HE ER SU at 106 tones. It stands at 1 023 and does not go on from there. SOURCE: HW_WIFIMAC_REFUSED_BY_THE_SIGNAL_FIELD_20261231."
 
 [[registers.fields]]
 name = "COUNT"
