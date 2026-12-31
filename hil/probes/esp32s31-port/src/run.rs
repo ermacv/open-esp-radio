@@ -2,6 +2,7 @@
 //! they stay, started and stopped as the host asks by the contract's life, and driven by the
 //! runtime's pump all the while.
 
+use core::convert::Infallible;
 use core::{
     future::{pending, poll_fn},
     mem::MaybeUninit,
@@ -71,11 +72,11 @@ pub(crate) struct Around {
 
 /// Serve the host's commands for good: the port's parts and the engine's memory in their places, and
 /// over them one installation behind the other, each until the host asks for the next.
-pub(crate) async fn serve(
+pub(crate) fn serve(
     (around, lines, hart): (&mut Around, &mut Lines, &OnHart<0>),
     memory: Memory,
     waits: &TaskTimer,
-) -> ! {
+) -> impl Future<Output = Infallible> {
     let Memory {
         seen,
         link,
@@ -95,91 +96,94 @@ pub(crate) async fn serve(
         key,
         words,
     } = memory;
-    let Around {
-        wifi_line,
-        identity,
-        cycles,
-        clock,
-        work,
-    } = around;
-    let (sources, mac) = radio::cold(*identity);
-    let Some(channel) = channel(crate::channel::CHANNEL) else {
-        // The domain permits the channel.
-        failed(work).await
-    };
-    let mut parts = ProbeParts::build(
-        of_port.lay(),
-        (
-            rx,
-            RestParts {
-                ring,
-                at,
-                line: wifi_line.closed(hart),
-            },
-        ),
-        (
-            Cold {
-                platform: sources,
-                mac,
-                ready_within: radio::READY_WITHIN,
-            },
-            PhyTargets(crate::transmit_targets()),
-            radio::power_limits(),
-        ),
-        (seen, link),
-        (*cycles, *clock),
-        channel,
-    );
-    let mut installation = MaybeUninit::uninit();
-    let mut installation = TxInstallation::claim(&mut installation, arena, table);
-    let mut over = Over {
-        identity: *identity,
-        channel,
-        cycles: *cycles,
-        lines,
-        waits,
-        fragments,
-    };
-    let ends = Ends::place(ends.lay(), (*identity, net_end(radios)), (net, key), words);
-    let mut commands = work;
-    let mut released: u32 = 0;
-    loop {
-        let reply = {
-            let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
-            let (ground, air, over, ends) = (&mut *ground, &mut *air, &mut over, &mut *ends);
-            pinned!(
-                run = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
-                    let Install {
-                        key,
-                        stopped,
-                        right,
-                        data,
-                        gate,
-                    } = mint.into_pools();
-                    let tx = TxSide {
-                        book,
-                        installation,
-                        air: Air::build(air.lay()),
-                    };
-                    let mut port = ProbePort::over(Rights::new(key), tx, parts);
-                    pinned!(
-                        run = engine_over(
-                            &mut port,
-                            (data, gate, stopped, right),
-                            (ground, ends),
-                            commands,
-                            over
-                        )
-                    );
-                    run.await
-                })
-            );
-            run.await
+    // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
+    async move {
+        let Around {
+            wifi_line,
+            identity,
+            cycles,
+            clock,
+            work,
+        } = around;
+        let (sources, mac) = radio::cold(*identity);
+        let Some(channel) = channel(crate::channel::CHANNEL) else {
+            // The domain permits the channel.
+            failed(work).await
         };
-        released = released.saturating_add(1);
-        commands = reply.answer(Reply::Host(Answer::Reinstalled(Reinstalled::Released {
-            released,
-        })));
+        let mut parts = ProbeParts::build(
+            of_port.lay(),
+            (
+                rx,
+                RestParts {
+                    ring,
+                    at,
+                    line: wifi_line.closed(hart),
+                },
+            ),
+            (
+                Cold {
+                    platform: sources,
+                    mac,
+                    ready_within: radio::READY_WITHIN,
+                },
+                PhyTargets(crate::transmit_targets()),
+                radio::power_limits(),
+            ),
+            (seen, link),
+            (*cycles, *clock),
+            channel,
+        );
+        let mut installation = MaybeUninit::uninit();
+        let mut installation = TxInstallation::claim(&mut installation, arena, table);
+        let mut over = Over {
+            identity: *identity,
+            channel,
+            cycles: *cycles,
+            lines,
+            waits,
+            fragments,
+        };
+        let ends = Ends::place(ends.lay(), (*identity, net_end(radios)), (net, key), words);
+        let mut commands = work;
+        let mut released: u32 = 0;
+        loop {
+            let reply = {
+                let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
+                let (ground, air, over, ends) = (&mut *ground, &mut *air, &mut over, &mut *ends);
+                pinned!(
+                    run = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
+                        let Install {
+                            key,
+                            stopped,
+                            right,
+                            data,
+                            gate,
+                        } = mint.into_pools();
+                        let tx = TxSide {
+                            book,
+                            installation,
+                            air: Air::build(air.lay()),
+                        };
+                        let mut port = ProbePort::over(Rights::new(key), tx, parts);
+                        pinned!(
+                            run = engine_over(
+                                &mut port,
+                                (data, gate, stopped, right),
+                                (ground, ends),
+                                commands,
+                                over
+                            )
+                        );
+                        run.await
+                    })
+                );
+                run.await
+            };
+            released = released.saturating_add(1);
+            commands = reply.answer(Reply::Host(Answer::Reinstalled(Reinstalled::Released {
+                released,
+            })));
+        }
     }
 }
 

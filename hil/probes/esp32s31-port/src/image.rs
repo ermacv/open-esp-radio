@@ -165,22 +165,17 @@ oer_soc_espressif_family_platform_executor::level_task! {
 #[define_opaque(RadioRun)]
 fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
     async move {
-        // Kept whole where it lies between the waits.
-        let (mut start, _place) = start.vacate();
-        let timer = LevelTimer::new(start.clock);
-        pinned!(
-            body = async {
-                pinned!(
-                    served = run::serve(
-                        (&mut start.around, &mut start.lines, own.hart()),
-                        start.memory,
-                        &timer,
-                    )
-                );
-                served.await
-            }
-        );
-        let mut alarm = start.alarm.on(own.hart());
+        let (start, _place) = start.vacate();
+        let RadioStart {
+            mut around,
+            mut lines,
+            mut alarm,
+            memory,
+            clock,
+        } = start;
+        let timer = LevelTimer::new(clock);
+        pinned!(body = run::serve((&mut around, &mut lines, own.hart()), memory, &timer));
+        let mut alarm = alarm.on(own.hart());
         level::drive(&timer, &mut alarm, body).await
     }
 }

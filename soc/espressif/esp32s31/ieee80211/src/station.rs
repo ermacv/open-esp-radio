@@ -3,7 +3,6 @@
 
 use crate::memory::{Caps, HEARD, LENT, MPDU, MSDU, STAGING};
 use crate::numbers::WINDOW;
-use crate::parts::Identity;
 use crate::port::{CountedAsks, Laid, Laying, Meta, laid};
 use crate::session::{Found, RfPolicy, Session};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
@@ -30,11 +29,11 @@ use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{BankShare, TxBlockAckPolicy};
-use oer_protocols_ieee80211_runtime::secret::Asker;
+use oer_protocols_ieee80211_runtime::secret::{self, Asker};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_runtime::station_alone::application::{
-    self, ArbiterOf, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent as ControllerLent,
-    MachineOf, Policies, Program,
+    self, Answers, ArbiterOf, AtRest, Composed, ControllerOf, Desk, Ends, Grounds,
+    Lent as ControllerLent, MachineOf, Policies, Program,
 };
 use oer_protocols_ieee80211_wire::address::OwnAddress;
 use oer_protocols_ieee80211_wire::rates::SupportedRate;
@@ -210,9 +209,9 @@ pub struct Settings {
 
 impl Settings {
     /// What each station is built of.
-    fn config(&self, identity: &Identity) -> StaConfig<On> {
+    fn config(&self, address: OwnAddress) -> StaConfig<On> {
         StaConfig {
-            address: OwnAddress::new(identity.addresses.station),
+            address,
             channels: self.scan.channels,
             wide_channels: self.wide_channels,
             dwell: self.dwell,
@@ -271,6 +270,7 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub level: Start<T, ENGINE, PORT>,
     pub session: Session<T>,
     pub controller: Controller<T>,
+    pub controller_ends: ControllerEnds,
     /// The questions for the curve's engine, for [`curve`](crate::curve).
     pub curve: CurveAnswers,
     /// The application's ends.
@@ -283,14 +283,23 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub net: &'static mut NetPort<T>,
 }
 
+/// What the controller hears by and answers. It stays where its task has it: the controller's future borrows it.
+pub struct ControllerEnds {
+    ends: Ends<'static, Station, HEARD>,
+    answers: Answers<'static, Caps>,
+}
+
 /// The controller's side.
 pub struct Controller<T: Table> {
-    program: Program<'static, Station, HEARD>,
+    rest: AtRest<'static, Station>,
+    secrets: (secret::Answers<'static>, secret::Curve<'static>),
+    making: &'static mut MaybeUninit<secret::Making<'static>>,
     grounds: Grounds<'static, ARBITER, MACHINE, CONTROLLER>,
     told: &'static AtomicWaker,
     level: T::Notify,
     settings: &'static Settings,
-    identity: Identity,
+    /// The station's.
+    address: OwnAddress,
 }
 
 /// Put the radio together in `places` and `uncached`, over `dma`: nothing of it runs. `notify` pends the
@@ -353,35 +362,33 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     Made {
         level,
         session,
-        controller: Controller {
-            program: Program {
-                ends: Ends {
-                    radio: radio::ControllerEnd {
-                        commands: lane.send,
-                        ends: lane.take,
-                    },
-                    station: station::ControllerEnd {
-                        commands: of_the_station.send,
-                        ends: of_the_station.take,
-                    },
-                    units,
+        controller_ends: ControllerEnds {
+            ends: Ends {
+                radio: radio::ControllerEnd {
+                    commands: lane.send,
+                    ends: lane.take,
                 },
-                rest: AtRest {
-                    radio: RadioTickets::of(lane.tickets),
-                    station: StationTickets::of(of_the_station.tickets),
-                    block,
-                    link: &mut places.facts,
-                    pairwise: &mut places.key,
-                    group: &mut places.group,
-                    curve: ask_curve,
-                    under_the_port,
+                station: station::ControllerEnd {
+                    commands: of_the_station.send,
+                    ends: of_the_station.take,
                 },
-                answers,
-                secrets: (secret_answers, ask_token),
-                making,
-                rounds: ROUNDS_A_TURN,
-                down: Release,
+                units,
             },
+            answers,
+        },
+        controller: Controller {
+            rest: AtRest {
+                radio: RadioTickets::of(lane.tickets),
+                station: StationTickets::of(of_the_station.tickets),
+                block,
+                link: &mut places.facts,
+                pairwise: &mut places.key,
+                group: &mut places.group,
+                curve: ask_curve,
+                under_the_port,
+            },
+            secrets: (secret_answers, ask_token),
+            making,
             grounds: Grounds {
                 arbiter: &mut places.arbiter,
                 machine: &mut places.machine,
@@ -390,7 +397,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             told,
             level: notify(),
             settings,
-            identity,
+            address: OwnAddress::new(identity.addresses.station),
         },
         curve: (curve, (token, ())),
         asks,
@@ -405,17 +412,20 @@ impl<T: Table> Controller<T> {
     /// random octets.
     pub fn run(
         self,
+        ControllerEnds { ends, answers }: &mut ControllerEnds,
         engines: &mut impl Engines,
         random: &mut impl RandomSource,
         timer: &impl Timer,
     ) -> impl Future<Output = ()> {
         let Self {
-            program,
+            rest,
+            secrets,
+            making,
             grounds,
             told,
             level,
             settings,
-            identity,
+            address,
         } = self;
         async move {
             let policies = Policies {
@@ -426,9 +436,17 @@ impl<T: Table> Controller<T> {
             let (events, drops) = (&mut (), &mut ());
             pinned!(
                 served = application::serve(
-                    program,
+                    Program {
+                        ends,
+                        answers,
+                        rest,
+                        secrets,
+                        making,
+                        rounds: ROUNDS_A_TURN,
+                        down: Release,
+                    },
                     grounds,
-                    (|| settings.config(&identity), &policies),
+                    (|| settings.config(address), &policies),
                     ControllerLent {
                         engines,
                         random,

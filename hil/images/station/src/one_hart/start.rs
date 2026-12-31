@@ -144,7 +144,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
             time.clock,
         ),
         &SETTINGS,
-    )?;
+    );
     let (writer, rights) = rights.next();
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
@@ -168,6 +168,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let station::Parts {
         session,
         controller,
+        mut controller_ends,
         curve,
         asks,
         secrets,
@@ -205,7 +206,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
     match runs(
-        (session, controller, curves),
+        (session, (controller, &mut controller_ends), curves),
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
@@ -267,9 +268,9 @@ struct Beside<'a, C, I> {
 
 /// The radio's futures lie here, and none of them ends.
 fn runs<C: Clock, I: Idles>(
-    (session, controller, curves): (
+    (session, (controller, ends), curves): (
         station::Session,
-        station::Controller,
+        (station::Controller, &mut station::ControllerEnds),
         Pin<&mut impl Future<Output = ()>>,
     ),
     (engines, random): (&mut impl Engines, &mut Random),
@@ -277,7 +278,7 @@ fn runs<C: Clock, I: Idles>(
     beside: Beside<'_, C, I>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
-    pinned!(control = controller.run(engines, random, timer));
+    pinned!(control = controller.run(ends, engines, random, timer));
     users((radio, control, curves), timer, beside)
 }
 

@@ -14,7 +14,7 @@ use core::future::Future;
 use core::task::{Context, Poll};
 
 use oer_protocols_host_link_wire::{
-    Credit, Full, Head, Hello, Message, Opens, PLACE, Refusal, RejectReason, Request,
+    Credit, Endpoint, Full, Head, Hello, Message, Opens, PLACE, Refusal, RejectReason, Request,
     RequestNumber, Sent, write_answer, write_event, write_sent,
 };
 
@@ -103,6 +103,17 @@ impl<'f> Frame<'f> {
 }
 
 impl<'f> Frame<'f> {
+    /// As [`Self::write`], where `message` is the answer of the endpoint `E`: its own type of it, or another
+    /// that is the same message by its key.
+    pub fn answer<E: Endpoint, M: Message>(self, message: &M) -> Written<'f> {
+        const {
+            if M::KEY.to_u64() != <E::Response<'static> as Message>::KEY.to_u64() {
+                panic!("an endpoint is answered with its own message");
+            }
+        }
+        self.write(message)
+    }
+
     /// The request is refused.
     pub(crate) fn refuse(self, reason: RejectReason) -> Written<'f> {
         let request = self.request;

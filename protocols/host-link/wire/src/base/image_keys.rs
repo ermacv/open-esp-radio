@@ -1,11 +1,11 @@
 //! What an image serves: the keys of its endpoints and of their responses.
 
-use postcard_schema::Schema;
+use postcard_schema::{Schema, schema::NamedType};
 use serde::{Deserialize, Serialize};
 
 use oer_portable_values_bounded::Length;
 
-use crate::Key;
+use crate::{Key, Message};
 
 /// Keys one [`ImageKeyPage`] carries.
 pub const IMAGE_KEYS_PER_PAGE: usize = 48;
@@ -85,26 +85,37 @@ impl<'a> ImageKeySet<'a> {
         }
     }
 
-    pub fn page(&self, first: u16) -> ImageKeyPage {
-        let length = self
-            .keys
-            .len()
-            .saturating_sub(usize::from(first))
-            .min(IMAGE_KEYS_PER_PAGE);
-        let mut keys = heapless::Vec::from_array([Key([0; 8]); IMAGE_KEYS_PER_PAGE]);
-        for (slot, key) in keys
-            .iter_mut()
-            .zip(self.keys.iter().skip(usize::from(first)))
-        {
-            *slot = *key;
-        }
-        keys.truncate(length);
-        ImageKeyPage {
+    /// Those from `first` on that a page takes, from where they lie.
+    pub fn page(&self, first: u16) -> ImageKeysTold<'a> {
+        let rest = match self.keys.split_at_checked(usize::from(first)) {
+            Some((_, rest)) => rest,
+            None => &[],
+        };
+        ImageKeysTold {
             first,
             total: self.count.to_u16(),
-            keys,
+            keys: match rest.first_chunk::<IMAGE_KEYS_PER_PAGE>() {
+                Some(page) => page,
+                None => rest,
+            },
         }
     }
+}
+
+/// [`ImageKeyPage`] as the device writes it: the keys go from where they lie into the frame.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct ImageKeysTold<'a> {
+    first: u16,
+    total: u16,
+    keys: &'a [Key],
+}
+
+impl Schema for ImageKeysTold<'_> {
+    const SCHEMA: &'static NamedType = ImageKeyPage::SCHEMA;
+}
+
+impl Message for ImageKeysTold<'_> {
+    const PATH: &'static str = ImageKeyPage::PATH;
 }
 
 /// FNV-1a 64 over the keys in order.
@@ -456,6 +467,14 @@ mod tests {
         check.finish()
     }
 
+    /// The page as the host reads it of a frame that `told` was written into.
+    fn heard(told: &ImageKeysTold<'_>) -> ImageKeyPage {
+        assert_eq!(ImageKeysTold::KEY, ImageKeyPage::KEY);
+        let mut place = [0; crate::PLACE];
+        let payload = postcard::to_slice(told, &mut place).unwrap();
+        crate::read(payload).unwrap()
+    }
+
     #[test]
     fn the_pages_of_a_set_pass_the_check_of_its_hello() {
         let keys = ascending(100);
@@ -464,7 +483,7 @@ mod tests {
         let mut check = ImageKeysCheck::new(hello);
         let mut received = heapless::Vec::<Key, 128>::new();
         while let Some(first) = check.next_first() {
-            let page = set.page(first);
+            let page = heard(&set.page(first));
             check.accept(&page).unwrap();
             received.extend_from_slice(&page.keys).unwrap();
         }

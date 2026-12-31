@@ -533,9 +533,9 @@ struct FrameCell<T, B, const CLIENTS: usize> {
 /// The commands of an access point that were taken and have not ended, a place a ticket. What a
 /// command does lies with what it changes.
 ///
-/// What it has a client lies in a place of its own each, so that no frame has them all.
+/// What it has a frame and a client lies in a place of its own each, so that no frame of a call has them all.
 pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
-    frames: [FrameCell<T::Bss, B, CLIENTS>; GIVEN_FRAMES],
+    frames: [Occupied<'r, FrameCell<T::Bss, B, CLIENTS>>; GIVEN_FRAMES],
     pub(super) bss: BssIs<K>,
     start: Place<Started<T::Bss, K>>,
     protection: Place<(TicketOf<bss_kind::Protection, T::Bss>, Done)>,
@@ -551,9 +551,10 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     watches: PeerSet<CLIENTS>,
 }
 
-/// The places of an [`AccessPointLane`] and of its clients.
+/// The places of an [`AccessPointLane`], of its frames and of its clients.
 pub struct AccessPointLaneRoom<'r, T: AccessPointTickets, B, K: 'static, const CLIENTS: usize> {
     lane: MaybeUninit<AccessPointLane<'r, T, B, K, CLIENTS>>,
+    frames: [MaybeUninit<FrameCell<T::Bss, B, CLIENTS>>; GIVEN_FRAMES],
     clients: [MaybeUninit<ClientCell<T>>; CLIENTS],
 }
 
@@ -563,6 +564,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> Roomed
     type Room = AccessPointLaneRoom<'r, T, B, K, CLIENTS>;
     const EMPTY: Self::Room = AccessPointLaneRoom {
         lane: MaybeUninit::uninit(),
+        frames: [const { MaybeUninit::uninit() }; GIVEN_FRAMES],
         clients: [const { MaybeUninit::uninit() }; CLIENTS],
     };
 }
@@ -572,17 +574,22 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
     // Of its own, so that the frames of an engine's making do not add up in one.
     #[inline(never)]
     pub(super) fn new(room: &'r mut RoomOf<Self>) -> Occupied<'r, Self> {
-        let AccessPointLaneRoom { lane, clients } = room;
+        let AccessPointLaneRoom {
+            lane,
+            frames,
+            clients,
+        } = room;
         Occupied::fill(
             lane,
             Self {
-                frames: [const {
-                    FrameCell {
+                frames: frames.each_mut().map(|place| {
+                    let empty = FrameCell {
                         to: FrameTo::Nobodys,
                         place: FramePlace::Free,
                         rooms: EmptyRooms::NONE,
-                    }
-                }; GIVEN_FRAMES],
+                    };
+                    Occupied::fill(place, empty)
+                }),
                 bss: BssIs::Nothing,
                 start: Place::Free,
                 protection: Place::Free,
@@ -873,7 +880,7 @@ step! {
                     rest = linked.hold(turn);
                 }
                 let keys = core::mem::replace(&mut frame.before, FrameKeys::NONE);
-                *at.slot(&mut engine.parts.lane().frames) = FrameCell {
+                **at.slot(&mut engine.parts.lane().frames) = FrameCell {
                     to,
                     place: FramePlace::Behind(ticket, frame),
                     rooms: EmptyRooms::NONE,

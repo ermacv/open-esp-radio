@@ -173,8 +173,8 @@ use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
 use crate::overlap::{self, Overlaps, REPORT_CAPACITY, Visited};
 use crate::policy::{StaPolicy, UnmetHe};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Done as DataDone, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo, LinkFacts,
-    NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent, Watched,
+    Done as DataDone, EmptyLinkRoom, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo,
+    LinkFacts, LinkRoom, NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent, Watched,
 };
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
 
@@ -1073,12 +1073,31 @@ enum Change<C: InstanceChannel> {
 }
 
 impl<C: InstanceChannel> State<C> {
-    /// The access point took the station, as `member` says. The link is open: what a protected one is, is written behind it
-    /// into its field ([`Link::begins`]).
-    #[inline(always)]
-    fn associated(&mut self, member: impl FnOnce() -> Membership<C>) {
+    /// The access point `bssid` on `channel` took the station, as its `association` says: its own frames go at `rate`. The
+    /// link is open: what a protected one is, is written behind it into its field ([`Link::begins`]).
+    ///
+    /// Of its own, over a state that has nothing to let go: so the membership is made where it stays, field by field, and
+    /// not beside the state and moved there, however much it holds.
+    #[inline(never)]
+    fn associated(
+        &mut self,
+        (bssid, channel, rate, qos): (Bssid, C, LegacyRate, PeerQos),
+        association_id: AidField,
+        peer: &Peer,
+        edca: SupportedEdca<C::Caps>,
+    ) {
+        *self = Self::Idle;
         *self = Self::Associated(Associated {
-            member: member(),
+            member: Membership {
+                bssid,
+                channel,
+                rate,
+                association_id,
+                qos,
+                peer: *peer,
+                bss: bss_data(peer, channel.channel(), (edca, rate)),
+                recolors: Recolors::No,
+            },
             link: Link::Open(Connected::new(Standing::Tells)),
         });
     }
@@ -2012,12 +2031,15 @@ fn ruled<C: InstanceChannel>(
 /// The data plane's state of the link of the station `own` to the access point that it is associated `of`: its
 /// header template, what its rate controller is made of, the network's rules of the air, the retry of the transmit
 /// agreements `tx` and the access point's A-MPDU limits; no agreement is
-/// operational yet.
-fn link_data<C: InstanceChannel>(
+/// operational yet. It is laid in `room`.
+// Of its own, so that it is written into the room and into no place before it.
+#[inline(never)]
+fn link_made<C: InstanceChannel>(
+    room: EmptyLinkRoom<C::Caps>,
     own: OwnAddress,
     of: &Associated<C>,
     tx: Option<&Negotiator>,
-) -> oer_protocols_ieee80211_core_datapath::plane::DataLink<C::Caps> {
+) -> LinkRoom<C::Caps> {
     let member = &of.member;
     let peer = &member.peer;
     let associated = &peer.associated;
@@ -2028,7 +2050,7 @@ fn link_data<C: InstanceChannel>(
     } else {
         DataLinkEnds::to_access_point(own, member.bssid, member.qos)
     };
-    oer_protocols_ieee80211_core_datapath::plane::DataLink {
+    let made = LinkFacts::Made(oer_protocols_ieee80211_core_datapath::plane::DataLink {
         bss: member.bss,
         peer: oer_protocols_ieee80211_core_datapath::plane::PeerLink {
             ends,
@@ -2050,7 +2072,8 @@ fn link_data<C: InstanceChannel>(
             peer: associated.rate_peer(),
             metric: peer.metric,
         },
-    }
+    });
+    Occupied::fill(room, made)
 }
 
 /// The keys of a connected station's link, to change.
@@ -2911,9 +2934,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             LinkCustody::None => {
                 let associated = associated?;
                 let (own, tx) = (self.config.address, self.tx_agreements.as_deref());
-                let facts = || LinkFacts::Made(link_data(own, associated, tx));
+                let made = |room| link_made(room, own, associated, tx);
                 let bss = associated.member.bss;
-                let command = self.courier.link(facts)?;
+                let command = self.courier.link(made)?;
                 self.link = LinkCustody::Lent {
                     data: DataGoes::NotYet,
                     bss,
@@ -2939,7 +2962,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     return None;
                 }
                 // What the engine starts from now on goes by what the access point announced.
-                let command = self.courier.link(|| LinkFacts::Follows(member.bss))?;
+                let command = self
+                    .courier
+                    .link(|room| Occupied::fill(room, LinkFacts::Follows(member.bss)))?;
                 *bss = member.bss;
                 Some(command)
             }
@@ -6854,23 +6879,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         } else {
             PeerQos::Qos
         };
-        let member = || Membership {
-            bssid,
-            channel,
-            rate,
-            association_id,
-            qos,
-            peer,
-            bss: bss_data(&peer, channel.channel(), (edca, rate)),
-            recolors: Recolors::No,
-        };
+        let own = (bssid, channel, rate, qos);
         if let Some(tx) = self.tx_agreements.as_deref_mut() {
             tx.associate(block_ack_admission(qos, &peer));
         }
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk.duplicate(),
             AssociationKey::Open => {
-                state.associated(member);
+                state.associated(own, association_id, &peer, edca);
                 return Change::Keep;
             }
         };
@@ -6924,7 +6940,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     supplicant: RsnStaHandshake::new(nonce),
                     deadline,
                 };
-                state.associated(member);
+                state.associated(own, association_id, &peer, edca);
                 if let State::Associated(associated) = state {
                     associated.link.begins(kept, handshake);
                 }

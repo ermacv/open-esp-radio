@@ -6,6 +6,7 @@ use oer_portable_crypto_contracts_engine::curve::{
     self, FieldElement, Kind, LEN, MAP_LEN, Point, Request, Scalar, Step,
 };
 use oer_portable_machine_riscv::HartCycles;
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::Duration;
@@ -104,12 +105,11 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
             None => core::future::pending().await,
         }
     };
-    let Either::First(completion) = select(
-        engine.start(step.ask((), &Asker).into_operation()).ended(),
-        limit,
-    )
-    .await
-    else {
+    let first = {
+        pinned!(ended = engine.start(step.ask((), &Asker).into_operation()).ended());
+        select(ended, limit).await
+    };
+    let Either::First(completion) = first else {
         return Err(Operated::LetGo);
     };
     let taken = pace.cycles.sample().since(start);
