@@ -5130,9 +5130,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let associated = &mut member.peer.associated;
             let said = beacon.observation.operation;
             associated.width.hears(said.ht, said.class);
-            if let HeOperationSaid::Operates { color, .. } = said.he {
-                associated.hears_color(HeBssColor::named(color));
-            }
+            // MEASURE (tasks/763, H2): deaf to the color of a beacon's HE Operation.
             member.bss = ruled(member.bss, &beacon, member.channel, associated);
             if let Some(change) = beacon.observation.color_change {
                 member.recolored(change, now);
