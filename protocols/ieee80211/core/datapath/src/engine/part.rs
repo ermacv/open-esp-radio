@@ -424,6 +424,11 @@ pub trait Parts<
     /// The buffers that no loan takes: one an interface, for what it writes itself.
     const OWN_BLOCKS: usize;
 
+    /// The most units that the receive agreements of all its interfaces retain together: one receive window, as one
+    /// agreement alone may. A port's places are that many, those that the network and the controllers are lent, and
+    /// one through which the ring is read, so no hole takes what is theirs.
+    const MOST_RETAINED: usize;
+
     /// Whose a peer of the radio is, and its name there.
     type Whose;
 
@@ -1527,6 +1532,7 @@ where
     P::Denial: Copy,
 {
     const OWN_BLOCKS: usize = own::own_blocks::<Station>();
+    const MOST_RETAINED: usize = WINDOW;
 
     type Whose = PeerOf<Station, 1>;
 
@@ -1696,6 +1702,7 @@ where
     P::Denial: Copy,
 {
     const OWN_BLOCKS: usize = own::own_blocks::<AccessPoint>();
+    const MOST_RETAINED: usize = WINDOW;
 
     type Whose = Member<CLIENTS>;
 
@@ -1949,6 +1956,7 @@ where
     P::Denial: Copy,
 {
     const OWN_BLOCKS: usize = own::own_blocks::<Station>() + own::own_blocks::<AccessPoint>();
+    const MOST_RETAINED: usize = WINDOW;
 
     type Whose = Whose<CLIENTS>;
 

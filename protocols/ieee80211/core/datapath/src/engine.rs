@@ -3854,8 +3854,8 @@ impl<
 {
     /// The engine's relations, a station's
     /// ([`EngineOfStation::GEOMETRY`]), and that its peers are the station's one, the
-    /// clients and the group. Each interface's window leaves a place free; both windows' frames together
-    /// need not: where they and the loans fill every place, the oldest hole of both gives way.
+    /// clients and the group. Each interface's window leaves a place free, and both windows together
+    /// retain no more than one of them: past that the oldest hole of both gives way.
     pub const GEOMETRY: EngineFits = {
         if let Some(refusal) = engine_refusal(
             (P::STAGING, STAGING),

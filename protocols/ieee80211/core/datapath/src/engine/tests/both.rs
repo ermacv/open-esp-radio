@@ -1127,6 +1127,40 @@ fn both_rest_at_the_radios_stop_and_flow_again() {
     });
 }
 
+/// Both interfaces' reorders together retain no more than one window, though places are free: past that the oldest hole
+/// gives way, whichever interface's it is.
+#[test]
+fn both_interfaces_together_retain_one_window() {
+    for station_first in [true, false] {
+        crate::model::running_on::<Layout, 8, _>(|run| {
+            let mut slot = Ground::<RoomOf<BothEngine<'_, '_, 8, 8, 3>>>::new();
+            let (engine, mut around, _) = both(run, &mut slot);
+            around.port.land(&addba(0), meta());
+            around.port.land(&to_own(CLIENT_A, addba(0)), meta());
+            let _ = engine.received(&mut around.turn());
+            around.told.unread();
+            let mut land = |of_station: bool, number: u16| {
+                let tag = number as u8 + if of_station { 0 } else { 100 };
+                let frame = qos_data(number, tag);
+                let frame = if of_station {
+                    frame
+                } else {
+                    to_own(CLIENT_A, frame)
+                };
+                around.port.land(&frame, meta());
+                let _ = engine.received(&mut around.turn());
+                (tags(&around), engine.rx_held())
+            };
+            // Number 0 of each is lost.
+            assert_eq!(land(station_first, 1), (vec![], (0, 1)));
+            assert_eq!(land(station_first, 2), (vec![], (0, 2)));
+            assert_eq!(land(!station_first, 1), (vec![], (0, 3)));
+            let first = if station_first { [1, 2] } else { [101, 102] };
+            assert_eq!(land(!station_first, 2), (first.to_vec(), (0, 2)));
+        });
+    }
+}
+
 /// Both interfaces' reorders retain in the port's one set of places. The frame that takes the
 /// last one makes the oldest hole give way, whichever interface's it is.
 #[test]

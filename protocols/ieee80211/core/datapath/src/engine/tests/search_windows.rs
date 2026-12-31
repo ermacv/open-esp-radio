@@ -1,9 +1,10 @@
-//! Every order of a station engine's receive under four agreements, whose windows ask for more places than there are:
+//! Every order of a station engine's receive under four agreements, whose windows together ask for more places than one:
 //! frames of four TIDs with a hole before each, the holes' own frames, and a management frame among them; the
 //! network's return of what it was lent, room for a copy, the holes' gap and the head's bound.
 //!
 //! [`super::search_rx`] has one window and every other thing that may come between. What is asked here is what more windows
-//! add: that the holes of all of them at once stop nothing, and that what comes for a controller passes them.
+//! add: that all of them retain no more than one, that their holes stop nothing, and that what comes for a controller
+//! never waits for them. The places are the product's sum: a window, what the network and the controller are lent, and one.
 //!
 //! The world has its own record, of what arrived and what went. The four TIDs differ in nothing, so one has its first
 //! frame only behind the one before it.
@@ -19,6 +20,8 @@ const TIDS: usize = MODEL_AGREEMENTS;
 const NUMBERS: u16 = 3;
 /// The receive window of each.
 const WINDOW: usize = 3;
+/// The places: one window, a unit of the network's, one of the controller's, and one through which the ring is read.
+const PLACES: usize = WINDOW + 3;
 
 /// The microseconds that a world's clock goes on meanwhile, one a turn: the round of the bound, and the one that then reads.
 const TURNS: u64 = 3;
@@ -52,15 +55,16 @@ enum Move {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Fact {
-    /// Each TID had a frame behind a hole at once.
-    AHoleInEveryWindow,
+    /// As many TIDs as units may be retained had a frame behind a hole at once.
+    HolesInManyWindows,
     /// A hole gave way for a place, and others stood.
     OneOfTheHolesGaveWay,
     /// The hole's own frame came behind that, and was refused.
     ItsFrameCameLate,
     /// The hole's own frame came in time, while others stood.
     OneOfTheHolesWasFilled,
-    /// The controller read a management frame while every other place was taken.
+    /// The controller read a management frame while the windows retained all that they may and the network had all
+    /// that it is lent.
     ManagementPassed,
     /// The holes' time ended them.
     ReleasedByTheGap,
@@ -183,7 +187,7 @@ impl<'w, 'id, const P: usize> World<'w, 'id, P> {
         let holed = self.holed();
         let read = self.around.told.frames.len();
         let reads = self.engine.reading() == Reading::Reads;
-        let taken = self.around.port.places_held();
+        let full = self.engine.rx_held().1 == WINDOW && !self.around.net.lent.is_empty();
         self.owed = match action {
             Move::Data(tid, number) => {
                 self.left.data -= 1;
@@ -228,7 +232,7 @@ impl<'w, 'id, const P: usize> World<'w, 'id, P> {
         let still = self.holed();
         let passed = action == Move::Management && self.around.told.frames.len() > read;
         let facts = [
-            (Fact::AHoleInEveryWindow, still == TIDS),
+            (Fact::HolesInManyWindows, still == WINDOW),
             (
                 Fact::OneOfTheHolesGaveWay,
                 matches!(action, Move::Data(_, 1..)) && still < holed && retained > 0,
@@ -238,7 +242,7 @@ impl<'w, 'id, const P: usize> World<'w, 'id, P> {
                 Fact::OneOfTheHolesWasFilled,
                 matches!(action, Move::Data(_, 0)) && still < holed && still > 0,
             ),
-            (Fact::ManagementPassed, passed && taken + 1 == P),
+            (Fact::ManagementPassed, passed && full),
             (Fact::ReleasedByTheGap, action == Move::Gap && still < holed),
         ];
         self.reached.extend(
@@ -247,10 +251,8 @@ impl<'w, 'id, const P: usize> World<'w, 'id, P> {
                 .filter(|(_, is)| *is)
                 .map(|(fact, _)| fact),
         );
-        // What comes for a controller is read in the round that it came in, whatever holes stand. Where the network has all that it
-        // takes and every other place is behind a hole, it waits for the network, as behind any that takes nothing.
-        let full = !self.around.net.lent.is_empty() && self.around.net.copy_room == 0;
-        if action == Move::Management && reads && !passed && !(taken >= P && full) {
+        // What comes for a controller is read in the round that it came in, whatever holes stand and whatever the network has.
+        if action == Move::Management && reads && !passed {
             self.problems.push("a management frame waits for a hole");
         }
         self.check();
@@ -287,9 +289,11 @@ impl<'w, 'id, const P: usize> World<'w, 'id, P> {
         let (waiting, retained) = self.engine.rx_held();
         // The controller has read by the next turn what it was lent.
         let lent = self.around.net.lent.len() + self.around.told.up.len();
-        // A unit that the network has comes back. Without one a hole gives way.
-        if self.around.port.places_held() >= P && waiting == 0 && lent == 0 {
-            self.problems.push("holes have every place");
+        if retained > WINDOW {
+            self.problems.push("the windows retain more than one");
+        }
+        if self.around.port.places_held() >= P && waiting == 0 {
+            self.problems.push("holes and loans have every place");
         }
         if self.around.port.places_held() != waiting + retained + lent {
             self.problems.push("a place is nobody's");
@@ -461,7 +465,7 @@ const LEFT: Left = Left {
 };
 
 const ALL: [Fact; 6] = [
-    Fact::AHoleInEveryWindow,
+    Fact::HolesInManyWindows,
     Fact::OneOfTheHolesGaveWay,
     Fact::ItsFrameCameLate,
     Fact::OneOfTheHolesWasFilled,
@@ -469,16 +473,16 @@ const ALL: [Fact; 6] = [
     Fact::ReleasedByTheGap,
 ];
 
-/// Five places, and a window of three for each of four TIDs. The short run has every order of the first 5 moves.
+/// A window of three for each of four TIDs, and its places. The short run has every order of the first 5 moves.
 #[test]
 fn every_order_with_holes_in_four_windows_goes_on() {
-    run::<5>(LEFT, Reach::Moves(5), 40_000, &ALL[..1]);
+    run::<PLACES>(LEFT, Reach::Moves(5), 40_000, &ALL);
 }
 
 #[test]
 #[ignore = "the full run"]
 fn every_order_with_holes_in_four_windows_whole() {
-    run::<5>(
+    run::<PLACES>(
         Left {
             data: 5,
             copies: 0,
