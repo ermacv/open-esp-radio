@@ -17,7 +17,7 @@ use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
-pub const CASES: [Case; 5] = [
+pub const CASES: [Case; 3] = [
     Case {
         name: "overlap-search",
         within: Duration::from_secs(480),
@@ -33,6 +33,10 @@ pub const CASES: [Case; 5] = [
         within: Duration::from_secs(720),
         run: width_follows,
     },
+];
+
+/// Those with the second router, for an image that is near to it.
+pub const FOREIGN: [Case; 2] = [
     Case {
         name: "foreign-width-follows",
         within: Duration::from_secs(720),

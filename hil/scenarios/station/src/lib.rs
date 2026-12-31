@@ -235,7 +235,9 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::OVERLAP_NEEDS),
-            Group::built(&[("dut", &["speed"])], &foreign::CASES).leasing(&network::OVERLAP_NEEDS),
+            Group::built(&[("dut", &["near"])], &overlap::FOREIGN).leasing(&network::OVERLAP_NEEDS),
+            Group::built(&[("dut", &["speed", "near"])], &foreign::CASES)
+                .leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["speed"])], &SPEED).leasing(&network::HEARD_NEEDS),
             Group::built(&[("dut", &["speed"])], at_40).leasing(&network::HEARD_NEEDS),
         ],

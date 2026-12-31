@@ -8,7 +8,7 @@ use oer_hil_host_air::Rates;
 use oer_hil_host_harness::{Case, Cx, Failure, check};
 use oer_hil_services_station::{LinkStands, Security, StreamWay};
 use oer_lab_records::router::RouterCoexistence;
-use oer_lab_records::second_router::SECOND_ADDRESS;
+use oer_lab_records::second_router::{SECOND_ADDRESS, SecondState};
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ use crate::measured::{
     Goes, LASTS, OCTETS, Wide, difference, from_the_station, own_chains, socket_to, spread,
     streams, to_the_station,
 };
-use crate::network::{Listens, Network};
+use crate::network::{Listens, Network, text};
 use crate::overlap::ENDS;
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
@@ -133,6 +133,7 @@ fn network_of(
         cx.measure(
             &name,
             json!({
+                "it_hears_the_device": heard_at(&to, own),
                 "went": told,
                 "its_chains": difference(&chains, &now),
                 "frames_to_it": frames(&to_it),
@@ -158,4 +159,14 @@ fn frames(rates: &Rates) -> Value {
     let mut told = rates.told();
     told.retain(|(kind, ..)| ["Data ", "BlockAck "].iter().any(|of| kind.starts_with(of)));
     json!(told)
+}
+
+/// How loud the access point hears `station`, by its own word.
+fn heard_at(state: &SecondState, station: Eui48) -> Option<&str> {
+    state
+        .stations
+        .iter()
+        .find(|one| one.mac == text(station))
+        .and_then(|one| one.says.get("signal"))
+        .map(String::as_str)
 }

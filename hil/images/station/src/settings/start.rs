@@ -2,15 +2,26 @@
 
 use oer::esp32s31::station::{self, Caps, On, RfPolicy, Scan, Settings};
 use oer::station::{
-    ArbiterPolicy, Decibels, ScanEnds, StaPhyRequest, StationListenInterval, Width,
+    ArbiterPolicy, Decibels, Mbm, ScanEnds, StaPhyRequest, StationListenInterval, Width,
 };
 use oer::time::Duration;
 
 use crate::place;
 
-/// Nothing is sent less than the domain, the board and the PHY allow.
+/// The most that is sent: what the domain, the board and the PHY allow, and with the feature `near` 3 dBm.
+///
+/// The stand's second router lies close to the board. At 40 MHz it hears a station of 17 dBm at -26 to -34 dBm and misses its
+/// acknowledgments: it sent 43 of 100 frames again, and 25 Mbit/s came of 40. At 3 dBm it hears it at -42 to -44, sent one of a
+/// hundred again, and all 40 came. SOURCE: runs 1798729438084566947 and 1798729619023026266 of the board s31-c, channel 13
+/// with 9, 2026-12-31.
+const MOST: Option<Mbm> = if cfg!(feature = "near") {
+    Some(Mbm::new(300))
+} else {
+    None
+};
+
 static SCAN: Scan<{ super::CHANNELS.len() }> =
-    match station::scanned(&super::DOMAIN, super::CHANNELS, None) {
+    match station::scanned(&super::DOMAIN, super::CHANNELS, MOST) {
         Ok(scan) => scan,
         Err(_) => panic!("the domain or the chip refuses a channel, or the cap its powers"),
     };

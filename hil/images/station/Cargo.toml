@@ -12,6 +12,8 @@ description = "The HIL image of a Wi-Fi station: it joins the network that the h
 ## For the figures of speed: the chains that the station sent are counted, and the time that hart 0 waits, and a
 ## run may ask for the hart's profile.
 speed = []
+## For a network whose access point is as near as the stand's second router: nothing is sent above 3 dBm.
+near = []
 ## The start of an image whose network shares hart 0 with the radio. One with a start of its own leaves it out.
 one-hart = []
 default = ["one-hart"]

@@ -704,7 +704,7 @@ fn off_the_air(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// An address as the router's tools write it.
-fn text(station: Eui48) -> String {
+pub fn text(station: Eui48) -> String {
     station
         .octets()
         .map(|octet| format!("{octet:02x}"))
