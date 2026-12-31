@@ -12,15 +12,15 @@ use oer_soc_espressif_esp32s31_pac::{hp_system::hp_cpu_corestalled_st, instances
 use oer_soc_espressif_esp32s31_testing_models::{facts, regions};
 
 use super::{
-    BOOT_HART, CoreControlRegisters, CoreState, Hart, STALL_POLLS, SecondaryHart, Stopped,
+    BOOT_HART, CoreControlRegisters, CoreState, Hart, Polls, STALL_POLLS, SecondaryHart, Stopped,
     Unconfirmed,
 };
+use crate::system::cores::tests::launch::entry;
 
 const SECOND: SecondaryHart = {
     let [hart] = Hart::SECONDARIES;
     hart
 };
-const ENTRY: u32 = 0x2f00_1000;
 
 /// What the status reads, one after the other, of whichever hart is asked. A read behind the last
 /// fails the test.
@@ -88,7 +88,7 @@ fn the_boot_stalls_and_holds_the_second_hart_before_it_clears_its_entry() {
         |words| {
             words.request_stall(SECOND.hart());
             words.hold(SECOND);
-            words.set_boot_address(SECOND, 0);
+            words.clear_boot_address(SECOND);
         },
     );
 }
@@ -98,7 +98,7 @@ fn a_release_confirms_the_run_and_writes_the_boot_word_last() {
     // What is asked behind the reset, which took it down: here a stall request of the other hart.
     let ours = Log::new(Script(RefCell::new(VecDeque::from([true, false]))));
     ours.fill(0);
-    let answer = Words::hooked(&ours).release_into(SECOND, ENTRY, 3, || {
+    let answer = Words::hooked(&ours).release_into(SECOND, entry(), Polls::new(3), || {
         Words::hooked(&ours).request_stall(BOOT_HART);
     });
     assert_eq!(answer, Ok(()));
@@ -113,7 +113,7 @@ fn a_release_confirms_the_run_and_writes_the_boot_word_last() {
         words.release_reset(SECOND);
         words.request_stall(BOOT_HART);
         words.order_accesses();
-        words.set_boot_address(SECOND, ENTRY);
+        words.set_boot_address(SECOND, entry());
         words.order_accesses();
     });
     assert_eq!(ours.entries(), expected.entries());
@@ -124,7 +124,11 @@ fn an_unconfirmed_run_writes_no_clock_reset_or_boot_word() {
     is_made_of(
         &[true; 3],
         Err(Unconfirmed),
-        |words| words.release_into(SECOND, ENTRY, 3, || panic!("the hart has no clock")),
+        |words| {
+            words.release_into(SECOND, entry(), Polls::new(3), || {
+                panic!("the hart has no clock")
+            })
+        },
         |words| {
             words.request_run(SECOND.hart());
             words.order_accesses();
@@ -142,7 +146,7 @@ fn a_retired_boot_word_is_zero_behind_a_fence() {
         (),
         |words| words.retire_boot_address(SECOND),
         |words| {
-            words.set_boot_address(SECOND, 0);
+            words.clear_boot_address(SECOND);
             words.order_accesses();
         },
     );
@@ -162,7 +166,7 @@ fn a_stall_is_confirmed_by_the_last_allowed_read_and_only_that_is_fenced() {
             }
         }
     };
-    let stall = |polls| move |words: &mut Words<'_>| words.stall(SECOND.hart(), polls);
+    let stall = |polls| move |words: &mut Words<'_>| words.stall(SECOND.hart(), Polls::new(polls));
     is_made_of(&[false, false, true], Ok(()), stall(3), stalled(3, true));
     // No fourth read, though it would have confirmed.
     is_made_of(
@@ -172,11 +176,11 @@ fn a_stall_is_confirmed_by_the_last_allowed_read_and_only_that_is_fenced() {
         stalled(3, false),
     );
     is_made_of(&[], Err(Unconfirmed), stall(0), stalled(0, false));
-    let polls = usize::try_from(STALL_POLLS).expect("it fits");
+    let polls = usize::try_from(STALL_POLLS.0).expect("it fits");
     is_made_of(
         &std::vec![false; polls],
         Err(Unconfirmed),
-        stall(STALL_POLLS),
+        stall(STALL_POLLS.0),
         stalled(polls, false),
     );
 }
@@ -186,7 +190,7 @@ fn a_run_waits_for_the_status_to_fall() {
     is_made_of(
         &[true, false],
         Ok(()),
-        |words| words.run(SECOND.hart(), 2),
+        |words| words.run(SECOND.hart(), Polls::new(2)),
         |words| {
             words.request_run(SECOND.hart());
             words.order_accesses();
@@ -225,7 +229,7 @@ fn a_parked_hart_is_asked_to_stall_and_held_with_no_confirmation() {
 
 #[test]
 fn a_stop_leaves_its_own_hart_alone_and_does_not_stall_one_that_is_held() {
-    let stop = |this| move |words: &mut Words<'_>| words.stop_others(this, 2);
+    let stop = |this| move |words: &mut Words<'_>| words.stop_others(this, Polls::new(2));
     is_made_of(
         &[false, true],
         Ok([Some(Stopped::Stalled), None]),
@@ -241,7 +245,7 @@ fn a_stop_leaves_its_own_hart_alone_and_does_not_stall_one_that_is_held() {
     );
     let held = |words: &mut Words<'_>| {
         words.hold(SECOND);
-        words.stop_others(BOOT_HART, 2)
+        words.stop_others(BOOT_HART, Polls::new(2))
     };
     is_made_of(&[], Ok([None, Some(Stopped::Held)]), held, |words| {
         words.hold(SECOND);
@@ -264,7 +268,7 @@ fn a_reset_clears_the_entry_before_the_other_hart_s_pulse_from_either_hart() {
         (),
         |words| words.prepare_reset(BOOT_HART),
         |words| {
-            words.set_boot_address(SECOND, 0);
+            words.clear_boot_address(SECOND);
             words.reset_core(SECOND.hart());
             words.request_stall(SECOND.hart());
         },
@@ -274,7 +278,7 @@ fn a_reset_clears_the_entry_before_the_other_hart_s_pulse_from_either_hart() {
         (),
         |words| words.prepare_reset(SECOND.hart()),
         |words| {
-            words.set_boot_address(SECOND, 0);
+            words.clear_boot_address(SECOND);
             words.reset_core(BOOT_HART);
             words.request_run(BOOT_HART);
         },
@@ -284,6 +288,6 @@ fn a_reset_clears_the_entry_before_the_other_hart_s_pulse_from_either_hart() {
         &[],
         (),
         |words| words.clear_boot_addresses(),
-        |words| words.set_boot_address(SECOND, 0),
+        |words| words.clear_boot_address(SECOND),
     );
 }

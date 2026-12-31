@@ -14,11 +14,15 @@ staged::app_descriptor!(
 const RUNTIME_ENTRY: usize = staged::runtime_entry(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
 // The harts the runtime uses: the bootstrap opens a used secondary's
 // instruction bus to the cache before the handoff.
-const RUNTIME_HARTS: u32 = staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
+const RUNTIME_HARTS: staged::UsedHarts =
+    staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
 // The image is here, so here its length is counted against the boot's budget.
 const _: () = {
     let image = include_bytes!(env!("PSRAM_RUNTIME_BIN"));
-    if !profile::is_in_time_unread(image.len(), staged::runtime_zeroed(image)) {
+    let Some(octets) = staged::runtime_staged(image) else {
+        panic!("what an image takes fits 32 bits");
+    };
+    if !profile::is_in_time_unread(octets) {
         panic!("a start of this image that nobody reads fits the boot's budget");
     }
 };
@@ -68,6 +72,7 @@ const _: () = {
         let resources = start::Resources {
             layout: &LAYOUT,
             payload: &RUNTIME_PAYLOAD,
+            harts: RUNTIME_HARTS,
             tuning_reference: &FLASH_TUNING_REFERENCE,
             flash_capacity: FLASH_CAPACITY,
             flash_image: FLASH_IMAGE,
@@ -77,6 +82,6 @@ const _: () = {
         // this chip and layout and packed into this build; its entry and
         // harts above are read from the same bytes. The reset entry calls
         // this once, on hart 0.
-        unsafe { start::run::<RUNTIME_ENTRY, RUNTIME_HARTS>(resources) }
+        unsafe { start::run::<RUNTIME_ENTRY>(resources) }
     }
 };

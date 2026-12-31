@@ -68,12 +68,12 @@ pub use crate::system::platform::{BOOT_HART, HARTS, Hart, SecondaryHart};
 mod launch;
 mod steps;
 #[cfg(test)]
-mod tests;
+pub(in crate::system) mod tests;
 
 pub use launch::LaunchPermit;
 pub use oer_soc_espressif_family_contracts_platform::{RomClock, SecondaryEntry};
 use steps::Unconfirmed;
-pub use steps::{CoreState, STALL_POLLS, Stopped};
+pub use steps::{CoreState, Polls, STALL_POLLS, Stopped};
 
 /// Keeps a value on the hart that made it: not `Send`.
 type ThisHart = PhantomData<*const ()>;
@@ -411,7 +411,7 @@ pub fn stop_the_world<'a>(fatal: &Fatal<'a>) -> Result<StopTheWorld<'a>, StopErr
 fn stop_with<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement, G>(
     cell: &ClaimCell<CoreControlRegisters<P, Q, R, S, T>, G>,
     hart: Hart,
-    polls: u32,
+    polls: Polls,
 ) -> Result<[Option<Stopped>; HARTS], StopError> {
     match cell.hold(key(hart), |words| words.stop_others(hart, polls)) {
         Ok(Held { value, first: true }) => value.map_err(|Unconfirmed| StopError::Unconfirmed),

@@ -22,9 +22,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    ReferenceDivider, ReferenceDividers, Reset,
-};
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Divider, ReferenceDividers, Reset};
 use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
 use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
 use oer_soc_espressif_family_boot::{
@@ -167,8 +165,8 @@ const FEEDBACK: U32<5> = const {
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`.
 const REFERENCE_DIVIDERS: ReferenceDividers = ReferenceDividers {
-    reference_25m: ReferenceDivider::from_code(19),
-    reference_50m: ReferenceDivider::from_code(9),
+    reference_25m: Divider::by::<20>(),
+    reference_50m: Divider::by::<10>(),
 };
 
 /// The PSRAM MMU's window: the chip facts' rendered base

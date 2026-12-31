@@ -15,6 +15,7 @@ use oer_soc_espressif_esp32s31_pac::{
     ownership::{CoreControlPeripherals, Uart0ClockPeripherals},
     pmu::{PmuCpuStall, cpu_stall_sw::HpcoreSwStallCode},
 };
+use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 #[cfg(test)]
 mod tests;
@@ -72,13 +73,22 @@ impl Uart0ClockRegisters {
 impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     CoreControlRegisters<P, Q, R, S, T>
 {
-    /// Make the selected secondary's ROM jump to `entry`; zero keeps it waiting in the ROM.
+    /// Make the selected secondary's ROM jump to `entry`.
     ///
     /// SOURCE: pinned rev0 ROM `ets_set_appcpu_boot_addr` (Blobray
     /// function-records): one whole-word store of the argument, then return.
-    pub(crate) fn set_boot_address(&mut self, hart: SecondaryHart, entry: u32) {
+    pub(crate) fn set_boot_address(&mut self, hart: SecondaryHart, entry: SecondaryEntry) {
         self.system.modify_boot_addr_hp_core(hart.index(), |word| {
-            word.set_boot_addr_hp_core(entry);
+            word.set_boot_addr_hp_core(entry.address());
+        });
+    }
+
+    /// Leave the selected secondary's ROM no entry: a zero keeps it waiting there.
+    ///
+    /// SOURCE: as [`Self::set_boot_address`].
+    pub(crate) fn clear_boot_address(&mut self, hart: SecondaryHart) {
+        self.system.modify_boot_addr_hp_core(hart.index(), |word| {
+            word.set_boot_addr_hp_core(0);
         });
     }
 

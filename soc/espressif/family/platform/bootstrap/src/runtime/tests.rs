@@ -133,7 +133,7 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
         |_| {},
     )
     .expect("valid image");
-    assert_eq!(staged.payload_len(), payload.len());
+    assert_eq!(staged.payload().len(), payload.len());
     let staged = stage_in_blocks::<5>(
         &LAYOUT,
         &payload,
@@ -143,7 +143,7 @@ fn a_stage_in_small_blocks_copies_what_one_block_copies() {
         |_| {},
     )
     .expect("valid image");
-    assert_eq!(staged.payload_len(), payload.len());
+    assert_eq!(staged.payload().len(), payload.len());
     assert_eq!(whole, blocks);
 }
 
@@ -208,9 +208,11 @@ fn stage_copies_payload_clears_only_bss_and_reports_in_order() {
     let mut progress = Vec::new();
     let staged =
         staged_in_time(&LAYOUT, &payload, psram, |step| progress.push(step)).expect("valid image");
-    assert_eq!(staged.load_address(), expected_address);
-    assert_eq!(staged.payload_len(), payload.len());
-    assert_eq!(staged.entry(), LAYOUT.psram.origin() as usize + 512 + 48);
+    assert_eq!(staged.payload().as_ptr().addr(), expected_address);
+    assert_eq!(
+        staged.entry(),
+        Address::new(LAYOUT.psram.origin() + 512 + 48)
+    );
     assert_eq!(staged.payload, payload);
     // End the payload loan before inspecting the rest of the region.
     let _ = staged;
@@ -238,14 +240,17 @@ fn a_staged_image_is_published_once_by_its_own_range_and_stays_the_image_to_ente
     let entry = staged.entry();
     let mut asked = Vec::new();
     let published = staged
-        .publish(|start, bytes| {
-            asked.push((start, bytes));
+        .publish(|copied| {
+            asked.push((copied.as_ptr().addr(), copied.len()));
             Ok::<_, WaitFailure>(())
         })
         .expect("the publication ended");
     assert_eq!(asked, [(start, payload.len())]);
     let image = published.image();
-    assert_eq!((image.load_address(), image.entry()), (start, entry));
+    assert_eq!(
+        (image.payload().as_ptr().addr(), image.entry()),
+        (start, entry)
+    );
     assert_eq!(image.payload, payload);
 }
 
@@ -256,7 +261,7 @@ fn a_failed_publication_is_its_own_failure_and_leaves_no_image_to_enter() {
     let psram: &mut [u8] = bytemuck::cast_slice_mut(&mut words);
     let staged = staged_in_time(&LAYOUT, &payload, psram, |_| {}).expect("valid image");
     let failure = staged
-        .publish(|_, _| Err(WaitFailure::TimedOut("cache-sync")))
+        .publish(|_| Err(WaitFailure::TimedOut("cache-sync")))
         .expect_err("nothing to enter");
     assert_eq!(failure, WaitFailure::TimedOut("cache-sync"));
 }
@@ -457,10 +462,25 @@ fn a_failure_is_told_by_its_reason_and_what_it_observed() {
 
 #[test]
 fn the_used_harts_are_a_constant_of_the_payload() {
-    const SHORT: u32 = runtime_harts(&[0; 4]);
-    assert_eq!(SHORT, 0, "a stand-in payload opens no secondary");
+    const SHORT: UsedHarts = runtime_harts(&[0; 4]);
+    assert_eq!(
+        SHORT,
+        UsedHarts::NONE,
+        "a stand-in payload opens no secondary"
+    );
     let payload = image();
-    assert_eq!(runtime_harts(&payload), 1);
+    assert_eq!(runtime_harts(&payload), UsedHarts::of_word(1));
+}
+
+#[test]
+fn what_a_start_writes_is_the_copy_and_the_octets_behind_it() {
+    let payload = image();
+    // The image's bounds name 16 octets to zero.
+    assert_eq!(
+        runtime_staged(&payload),
+        Offset::of_usize(payload.len() + 16)
+    );
+    assert_eq!(runtime_staged(&[0; 4]), Some(Offset::WORD));
 }
 
 /// A console that keeps the values of each line.
@@ -500,8 +520,10 @@ fn a_start_s_lines_have_what_each_step_found() {
     let mut heard = Heard::default();
     let rate = SlowClockRate::counted(
         oer_portable_values_counter::Hertz::constant::<40_000_000>(),
-        oer_portable_values_bounded::bits::U32::<15>::constant::<1024>(),
-        oer_portable_values_bounded::bits::U32::<25>::constant::<301_176>(),
+        oer_soc_espressif_family_boot::slow_clock::Counted {
+            slow: oer_portable_values_bounded::bits::U32::<15>::constant::<1024>(),
+            crystal: oer_portable_values_bounded::bits::U32::<25>::constant::<301_176>(),
+        },
     )
     .expect("a count");
     slow_clock_measured(&mut heard, rate);

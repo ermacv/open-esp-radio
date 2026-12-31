@@ -94,7 +94,9 @@ pub use crypto::{
     AesClock, AesLine, CryptoClockWords, CryptoClocks, CryptoClocksOn, CryptoSource, CryptoViews,
     EccClock, EccLine, Reference240, ShaClock, ShaLine,
 };
-pub use flash::{FlashClock, FlashControllerClock, FlashControllerResets, ResetLine};
+pub use flash::{
+    FlashClock, FlashClockSource, FlashControllerClock, FlashControllerResets, ResetLine,
+};
 pub use modem::ModemClocks;
 /// A clock gate's two states, as [`FlashClock`] holds its three.
 pub use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
@@ -153,8 +155,47 @@ pub enum MemDivider {
     Half,
 }
 
+/// An integer divider whose field holds the divisor minus one, eight bits of it.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Divider(u8);
+
+impl Divider {
+    /// The divider by `DIVISOR`; one that the field does not hold does not compile.
+    ///
+    /// ```compile_fail,E0080
+    /// use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Divider;
+    /// const BY_NOTHING: Divider = Divider::by::<0>();
+    /// ```
+    #[must_use]
+    pub const fn by<const DIVISOR: u16>() -> Self {
+        const {
+            if DIVISOR == 0 || DIVISOR > 256 {
+                panic!("the field holds divisors from 1 to 256");
+            }
+        }
+        let [code, _] = DIVISOR.wrapping_sub(1).to_le_bytes();
+        Self(code)
+    }
+
+    /// The divider whose field reads `code`.
+    #[must_use]
+    pub const fn from_code(code: u8) -> Self {
+        Self(code)
+    }
+
+    /// The code of its field.
+    const fn code(self) -> u8 {
+        self.0
+    }
+
+    /// `rate` behind it; `None` where that is no whole hertz.
+    const fn behind(self, rate: Hertz) -> Option<Hertz> {
+        rate.divided(NonZeroU32::MIN.saturating_add(self.0 as u32))
+    }
+}
+
 /// The integer divider of every branch the CPU root feeds: each branch
-/// divides its source by its code plus one, with the fractional parts zero.
+/// divides its source, with the fractional parts zero.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-762`
@@ -162,10 +203,10 @@ pub enum MemDivider {
 /// fields hold the integer divisor minus one).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct BusDividers {
-    pub cpu: u8,
+    pub cpu: Divider,
     pub mem: MemDivider,
-    pub sys: u8,
-    pub apb: u8,
+    pub sys: Divider,
+    pub apb: Divider,
 }
 
 /// The rates of the branches the CPU's root feeds.
@@ -179,28 +220,24 @@ pub struct ClockRates {
 
 /// The rates `dividers` give from `root`: the CPU divides the
 /// root, the memory and system clocks divide the CPU clock, the APB clock
-/// divides the system clock, each by its code plus one. `None` where a branch is
+/// divides the system clock. `None` where a branch is
 /// left with no whole hertz.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:664-762`
 /// (integer dividers and the CPU -> memory/system -> APB clock tree).
 pub const fn rates(root: Hertz, dividers: BusDividers) -> Option<ClockRates> {
-    /// `rate` behind a divider of `code`.
-    const fn behind(rate: Hertz, code: u8) -> Option<Hertz> {
-        rate.divided(NonZeroU32::MIN.saturating_add(code as u32))
-    }
-    let Some(cpu) = behind(root, dividers.cpu) else {
+    let Some(cpu) = dividers.cpu.behind(root) else {
         return None;
     };
     let mem = match dividers.mem {
         MemDivider::Same => Some(cpu),
-        MemDivider::Half => behind(cpu, 1),
+        MemDivider::Half => Divider::by::<2>().behind(cpu),
     };
-    let (Some(mem), Some(sys)) = (mem, behind(cpu, dividers.sys)) else {
+    let (Some(mem), Some(sys)) = (mem, dividers.sys.behind(cpu)) else {
         return None;
     };
-    match behind(sys, dividers.apb) {
+    match dividers.apb.behind(sys) {
         Some(apb) => Some(ClockRates { cpu, mem, sys, apb }),
         None => None,
     }
@@ -229,10 +266,10 @@ pub const RESET_ROOT: CpuRoot = CpuRoot::Xtal;
 /// `components/esp_hw_support/port/esp32s31/rtc_clk.c:159-182,535-540`
 /// (dividers 1, 2, 3 and 2, through `rtc_clk_cpu_set_to_default_config`).
 pub const RESET_DIVIDERS: BusDividers = BusDividers {
-    cpu: 0,
+    cpu: Divider::by::<1>(),
     mem: MemDivider::Half,
-    sys: 2,
-    apb: 1,
+    sys: Divider::by::<3>(),
+    apb: Divider::by::<2>(),
 };
 
 /// The boot clock words of `HP_SYS_CLKRST`.
@@ -266,14 +303,14 @@ impl<P: Placement> BootClocks<P> {
             && sys.reg_sys_clk_div_numerator().get() == 0
             && apb.reg_apb_clk_div_numerator().get() == 0;
         let dividers = BusDividers {
-            cpu: cpu.reg_cpu_clk_div_num(),
+            cpu: Divider::from_code(cpu.reg_cpu_clk_div_num()),
             mem: if clocks.read_mem_freq_ctrl0().reg_mem_clk_div_num() {
                 MemDivider::Half
             } else {
                 MemDivider::Same
             },
-            sys: sys.reg_sys_clk_div_num(),
-            apb: apb.reg_apb_clk_div_num(),
+            sys: Divider::from_code(sys.reg_sys_clk_div_num()),
+            apb: Divider::from_code(apb.reg_apb_clk_div_num()),
         };
         whole.then_some(dividers)
     }
@@ -284,7 +321,7 @@ impl<P: Placement> BootClocks<P> {
         let clocks = &mut self.part;
         let zero = U32::constant::<0>();
         clocks.modify_cpu_freq_ctrl0(|w| {
-            w.set_reg_cpu_clk_div_num(dividers.cpu)
+            w.set_reg_cpu_clk_div_num(dividers.cpu.code())
                 .set_reg_cpu_clk_div_numerator(zero)
                 .set_reg_cpu_clk_div_denominator(zero);
         });
@@ -292,12 +329,12 @@ impl<P: Placement> BootClocks<P> {
             w.assign_reg_mem_clk_div_num(dividers.mem == MemDivider::Half);
         });
         clocks.modify_sys_freq_ctrl0(|w| {
-            w.set_reg_sys_clk_div_num(dividers.sys)
+            w.set_reg_sys_clk_div_num(dividers.sys.code())
                 .set_reg_sys_clk_div_numerator(zero)
                 .set_reg_sys_clk_div_denominator(zero);
         });
         clocks.modify_apb_freq_ctrl0(|w| {
-            w.set_reg_apb_clk_div_num(dividers.apb)
+            w.set_reg_apb_clk_div_num(dividers.apb.code())
                 .set_reg_apb_clk_div_numerator(zero)
                 .set_reg_apb_clk_div_denominator(zero);
         });
@@ -394,10 +431,10 @@ impl<P: Placement> BootClocks<P> {
     /// (the 500-MHz reference from MPLL).
     pub fn set_memory_pll_references(&mut self, dividers: ReferenceDividers) {
         self.part.modify_ref_25m_ctrl0(|w| {
-            w.set_reg_ref_25m_clk_div_num(dividers.reference_25m.0);
+            w.set_reg_ref_25m_clk_div_num(dividers.reference_25m.code());
         });
         self.part.modify_ref_50m_ctrl0(|w| {
-            w.set_reg_ref_50m_clk_div_num(dividers.reference_50m.0);
+            w.set_reg_ref_50m_clk_div_num(dividers.reference_50m.code());
         });
         self.part.modify_ref_500m_ctrl0(|w| {
             w.set_reg_ref_500m_sel(RegRef500mSel::Mpll);
@@ -405,26 +442,11 @@ impl<P: Placement> BootClocks<P> {
     }
 }
 
-/// A divider of one of the memory PLL's references: the code of its field
-/// (`REF_25M_CTRL0.REG_REF_25M_CLK_DIV_NUM`, `REF_50M_CTRL0.
-/// REG_REF_50M_CLK_DIV_NUM`), the divisor minus one. Every code of the
-/// field's eight bits is one: the model names no narrower range.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReferenceDivider(u8);
-
-impl ReferenceDivider {
-    /// The divider whose field code is `code` (the divisor minus one).
-    #[must_use]
-    pub const fn from_code(code: u8) -> Self {
-        Self(code)
-    }
-}
-
 /// The dividers of the memory PLL's 25-MHz and 50-MHz references.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ReferenceDividers {
     /// The 25-MHz reference's divider.
-    pub reference_25m: ReferenceDivider,
+    pub reference_25m: Divider,
     /// The 50-MHz reference's divider.
-    pub reference_50m: ReferenceDivider,
+    pub reference_50m: Divider,
 }

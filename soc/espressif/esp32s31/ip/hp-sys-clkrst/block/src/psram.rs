@@ -2,21 +2,15 @@
 //! [`PsramControllerClock`], which goes with the controller to its driver.
 
 use oer_portable_machine_mmio::Placement;
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
-    hp_sys_clkrst::HpSysClkrstPsramClock,
+    hp_sys_clkrst::{HpSysClkrstPsramClock, psram_ctrl0::RegPsramClkSrcSel},
 };
 
 use crate::Placed;
 
 #[cfg(test)]
 mod tests;
-
-/// The PSRAM controller's clock source code of the memory PLL.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `psram_ctrlr_ll.h:414-433`: source 1 is MPLL.
-const PSRAM_MEMORY_PLL_SOURCE: U32<2> = U32::constant::<1>();
 
 /// The word of the PSRAM controller's clock and reset.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -55,7 +49,7 @@ impl<P: Placement> PsramControllerClock<P> {
     /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:414-433`.
     pub fn select_memory_pll(&mut self) {
         self.part.modify_psram_ctrl0(|w| {
-            w.set_reg_psram_clk_src_sel(PSRAM_MEMORY_PLL_SOURCE);
+            w.set_reg_psram_clk_src_sel(RegPsramClkSrcSel::Mpll.into());
         });
     }
 

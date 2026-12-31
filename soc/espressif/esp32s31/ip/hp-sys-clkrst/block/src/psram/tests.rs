@@ -29,7 +29,10 @@ fn the_psram_controller_s_resets_move_together_and_its_clocks_open() {
     assert_eq!(psram.reg_psram_sys_clk_en(), ClockGate::Enabled);
     assert_eq!(psram.reg_psram_pll_clk_en(), ClockGate::Enabled);
     assert_eq!(psram.reg_psram_core_clk_en(), ClockGate::Enabled);
-    assert_eq!(psram.reg_psram_clk_src_sel(), PSRAM_MEMORY_PLL_SOURCE);
+    assert_eq!(
+        psram.reg_psram_clk_src_sel_variant(),
+        Some(RegPsramClkSrcSel::Mpll)
+    );
     drop(view);
     let mut word = device(&mut memory);
     word.reset_controller(Reset::Released);

@@ -70,10 +70,43 @@ pub const fn entry_of(image: &[u8]) -> Option<u32> {
     word_of(image, offset_of!(Header, entry))
 }
 
-/// The used-hart mask of an image's header, readable in a constant. `None`
+/// The harts an image uses, as its header's word names them: a bit a hart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UsedHarts(u32);
+
+impl UsedHarts {
+    /// No hart: what an image too short to hold a header uses.
+    pub const NONE: Self = Self(0);
+
+    /// The harts of the header's word `harts`.
+    pub const fn of_word(harts: u32) -> Self {
+        Self(harts)
+    }
+
+    /// Whether the image uses the hart of number `hart`.
+    pub const fn uses(self, hart: u32) -> bool {
+        match self.0.checked_shr(hart) {
+            Some(from) => from & 1 == 1,
+            None => false,
+        }
+    }
+
+    /// Whether every hart used has a number below `harts`.
+    pub const fn lie_below(self, harts: u32) -> bool {
+        match self.0.checked_shr(harts) {
+            Some(beyond) => beyond == 0,
+            None => true,
+        }
+    }
+}
+
+/// The harts an image uses by its header, readable in a constant. `None`
 /// for an image too short to hold it.
-pub const fn harts_of(image: &[u8]) -> Option<u32> {
-    word_of(image, offset_of!(Header, harts))
+pub const fn harts_of(image: &[u8]) -> Option<UsedHarts> {
+    match word_of(image, offset_of!(Header, harts)) {
+        Some(harts) => Some(UsedHarts::of_word(harts)),
+        None => None,
+    }
 }
 
 /// The octets that the bootstrap zeroes behind an image's payload, by its header, readable in a
@@ -177,10 +210,30 @@ mod tests {
             bytes[offset_of!(Header, harts)] = 0b11;
             bytes
         };
-        const HARTS: Option<u32> = harts_of(&IMAGE);
-        assert_eq!(HARTS, Some(0b11));
-        assert_eq!(harts_of(&image(0)), Some(0b11));
+        const HARTS: Option<UsedHarts> = harts_of(&IMAGE);
+        assert_eq!(HARTS, Some(UsedHarts::of_word(0b11)));
+        assert_eq!(harts_of(&image(0)), Some(UsedHarts::of_word(0b11)));
         assert_eq!(harts_of(&IMAGE[..offset_of!(Header, harts) + 3]), None);
+    }
+
+    #[test]
+    fn a_hart_is_used_by_its_own_bit_and_none_lies_beyond_the_word() {
+        for (word, zero, one, last) in [
+            (0, false, false, false),
+            (0b01, true, false, false),
+            (0b10, false, true, false),
+            (1 << 31, false, false, true),
+        ] {
+            let harts = UsedHarts::of_word(word);
+            assert_eq!(
+                (harts.uses(0), harts.uses(1), harts.uses(31), harts.uses(32)),
+                (zero, one, last, false)
+            );
+        }
+        let second = UsedHarts::of_word(0b10);
+        assert!(!second.lie_below(0) && !second.lie_below(1) && second.lie_below(2));
+        assert!(UsedHarts::NONE.lie_below(0));
+        assert!(UsedHarts::of_word(u32::MAX).lie_below(32));
     }
 
     #[test]
