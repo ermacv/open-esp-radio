@@ -23,7 +23,7 @@ access point as it likes, so ours announces what a board has shown and no more.
 | | |
 | --- | --- |
 | HE to one user at 20 MHz | whole: every rate both ways, aggregates to the longest PPDU, the RTS, extended range, dual carriers |
-| Answers to an access point's Trigger | the MAC gives them by itself, without data: a QoS Null with a true power headroom. Data in an answer was not seen |
+| Answers to an access point's Trigger | the MAC gives them by itself, a QoS Null with a true power headroom, and with data where a queue is prepared for it, which ours never is |
 | HE to several users at once | nothing on the stand sends it often enough to ask |
 | Not had | the reception of LDPC, of 1x HE-LTF and of VHT; 106 tones; an NDP of our own |
 | Departures of the hardware | answers to 40 MHz go in the primary channel alone, the second channel is not sensed, HE's TXOP sets no NAV |
@@ -51,8 +51,8 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
 
 | Ability | State | What is known | What is not | Vendor | Ours |
 | --- | --- | --- | --- | --- | --- |
-| Basic Trigger and buffer status poll (BSRP) | **seen** | Answered by itself with a QoS Null, 200 of 200, to one station and among several (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`, `HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224`). It tells the count of queue 0 as TID 0's, or, where TIDs are let go for a Trigger, zero for each (`HW_WIFIMAC_WHAT_AN_ANSWER_TO_A_TRIGGER_HOLDS_20261231`) | The size told where a chain waits in a prepared queue. An access point of ours takes no answer (`HW_WIFIMAC_NO_ANSWER_TO_A_TRIGGER_RECEIVED_20261231`) | yes | by the format |
-| A Trigger answered with data (uplink OFDMA) | **part** | A queue is prepared and its words hold (`HW_WIFIMAC_HE_WORDS_20261224`) | Whether it answers: no queue with data has been asked | yes | no |
+| Basic Trigger and buffer status poll (BSRP) | **seen** | Answered by itself with a QoS Null, 200 of 200, to one station and among several (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`, `HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224`). It tells the count of queue 0 as TID 0's, or, where TIDs are let go for a Trigger, zero for each (`HW_WIFIMAC_WHAT_AN_ANSWER_TO_A_TRIGGER_HOLDS_20261231`); where a chain waits in a prepared queue, that queue's count (`HW_WIFIMAC_QUEUE_SIZE_IN_AN_ANSWER_WITH_DATA_20261231`) | An access point of ours takes no answer (`HW_WIFIMAC_NO_ANSWER_TO_A_TRIGGER_RECEIVED_20261231`) | yes | by the format |
+| A Trigger answered with data (uplink OFDMA) | **seen** | Queues 0 to 3, once prepared: as many whole frames as have room, the rest by the next Trigger or by the queue's own turn, with one end (`HW_WIFIMAC_A_TRIGGER_ANSWERED_WITH_DATA_20261231`, `HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231`). Nothing of ours prepares a queue | Sealed frames, two queues at once, an access point that is not ours | yes | no |
 | MU-RTS | **seen** | Answered with a CTS (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`) | By a foreign access point | yes | by the format |
 | MU-BAR | **seen** | Answered where the TIDs are let go for a Trigger, with a QoS Null where no agreement is open (the same) | By a foreign access point | yes | by the format |
 | NDP feedback report | **part** | Answered by itself (`HW_WIFIMAC_NDP_FEEDBACK_REPORT_20261231`) | How the MAC is told to say that something waits: the bit stood at zero in every row | yes | no |
@@ -64,7 +64,7 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
 | Downlink MU-MIMO | **not asked** | The vendor writes nothing for it | The same | yes | not looked at |
 | Uplink MU-MIMO | **not asked** | The vendor announces the form of a part of the band | What the MAC needs | yes | no |
 | BlockAck to several stations, as the answer to our frames | **not asked** | The vendor expects the MAC to take our part by the identifier (`BLOB_LIBPP_MULTI_STA_BA_CHECK`) | Whether it does | | |
-| MU EDCA | **not asked** | The timers are the MAC's, the windows the software's (`BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG`) | What starts a timer | | |
+| MU EDCA | **seen** | The MAC starts the timer behind an acknowledged answer with data and holds a prepared queue back by its AIFSN; the windows are the software's (`HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231`). Nothing of ours writes the element's values | Of queues 0, 1 and 3 | yes | no |
 
 ## HE: the rest
 
@@ -73,7 +73,7 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
 | The answer to a sounding (beamformee) | **part** | An announcement at an ordinary rate is taken (`HW_WIFIMAC_NDP_ANNOUNCEMENT_TAKEN_20261231`); one in VHT is not heard (`HW_WIFIMAC_NO_ANNOUNCEMENT_HEARD_IN_VHT_20261231`) | Whether a report goes, and what a beam brings: nobody on the stand sounds in HE at an ordinary rate | yes | yes |
 | Channel quality report (CQI) | **not asked** | A kind of the same report, by the access point's request | Whether it goes | yes | no |
 | An NDP of our own | **not had** | A length of zero sends nothing (`HW_WIFIMAC_NO_PPDU_OF_NO_OCTETS_20261231`) | Another way: the vendor's code has none | | |
-| Buffer status in our own frames | **part** | The MAC writes a BSR Control into an aggregate of a queue prepared for a Trigger, and never touches the QoS Control (`HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231`, `HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231`). We say "not known" there, which the standard admits | Whether an access point makes use of it | yes | no |
+| Buffer status in our own frames | **part** | The MAC writes a BSR Control into an aggregate of a queue prepared for a Trigger, and writes the QoS Control's size in an answer to a Trigger alone (`HW_WIFIMAC_QUEUE_SIZE_IN_AN_ANSWER_WITH_DATA_20261231`, `HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231`, `HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231`). We say "not known" there, which the standard admits | Whether an access point makes use of it | yes | no |
 | Operating mode control | **not asked** | A word of the software's goes in the HE Control as it stands | The exchange with an access point | yes | no |
 | BSS colour in what we send | **used** | As asked for (`HW_WIFIMAC_HE_SU_AT_EVERY_MCS_20261230`) | | | |
 | A collision of colours | **seen** | The map at once; the collision at the end of a time, from a number of frames on, with a raw interrupt (`HW_WIFIMAC_COLOR_MAP_AND_COLLISION_20261231`). Nothing of ours reads it | | | |
@@ -127,4 +127,4 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
   (`he_sniffer_params` of its driver). It reads no answer to a TRS and none without octets, as the NDP feedback report is.
 - **A weak link.** What extended range, dual carriers and STBC are worth is measured where a frame nearly fails. The boards
   stand 30 cm apart.
-- **Words without a name.** Of 1 131 fields in the MAC's facts 292 have none. An ability may lie in one of them.
+- **Words without a name.** Of 1 131 fields in the MAC's facts 288 have none. An ability may lie in one of them.

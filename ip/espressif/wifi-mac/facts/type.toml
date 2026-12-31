@@ -3517,7 +3517,7 @@ sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."QUEUE_CONTROL%s.TRIGGER_BASED_ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["HW_WIFIMAC_A_TRIGGER_ANSWERED_WITH_DATA_20261231", "HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."QUEUE_CONTROL%s.MU_EDCA_TIMER_SELECT"]
 sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "BLOB_LIBPP_HAL_MAC_TX", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
@@ -3567,7 +3567,7 @@ completeness = "complete"
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29"]
 
 [review.entity."CONFIG%s.CONTENTION_WINDOW"]
-sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29"]
+sources = ["HW_WIFIMAC_BACKOFF_GOES_ON_BEHIND_AN_ANSWER_20261231", "BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29"]
 
 [review.entity."CONFIG%s.INTERFACE"]
 sources = ["BLOB_LIBPP_HAL_MAC_TX", "BLOB_LIBCOEX_PTI_TABLE", "HIL_OPEN_AUTH_PTI_2026_07_29"]
@@ -3639,7 +3639,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."SOFTWARE_BSR%s.VALUE"]
-sources = ["HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "BLOB_LIBPP_DBG_READ_TX_PPDU", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
+sources = ["HW_WIFIMAC_QUEUE_SIZE_IN_AN_ANSWER_WITH_DATA_20261231", "HW_WIFIMAC_BUFFER_STATUS_COUNTS_20261231", "BLOB_LIBPP_HAL_HE_BSR_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "BLOB_LIBPP_DBG_READ_TX_PPDU", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_TB_QUEUE_PUBLICATION_2026_07_30"]
 
 [review.entity."SOFTWARE_BSR%s.BITS_20_31_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104D78"]
@@ -3718,22 +3718,22 @@ provenance = "reviewed"
 sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.TIMER_8TU"]
-sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.ENABLE"]
-sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.RESET"]
 sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.CURRENT_COUNT_8TU"]
-sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.REACHED"]
-sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.AIFS"]
-sources = ["BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
+sources = ["HW_WIFIMAC_MU_EDCA_TIMER_AND_AIFSN_20261231", "BLOB_LIBPP_HAL_HE_MU_EDCA_DEBUG", "BLOB_LIBPP_MAC_TX_SET_TB", "ROM_REV0_MAC_TX_SET_TB", "HIL_OPEN_HE_QUEUE_SCHEDULING_BASELINE_2026_07_29"]
 
 [review.entity."TIMER%s.BITS_23_31_OPAQUE"]
 sources = ["S31_MMIO_DECLARED_20104DBC"]
@@ -5286,15 +5286,15 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."TX_QUEUE_INFORMATION_Q3.TRIGGER_BASED_PACKET_COUNT"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
 [review.entity."TX_QUEUE_INFORMATION_Q3.LAST_TX_WAS_TRIGGER_BASED"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
-[review.entity."TX_QUEUE_INFORMATION_Q3.BITS_25_31_OPAQUE"]
-sources = ["S31_MMIO_AUDIT_201053B0", "S31_MMIO_DECLARED_201053B0"]
+[review.entity."TX_QUEUE_INFORMATION_Q3.TRIGGER_BASED_PPDU_COUNT"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "S31_MMIO_AUDIT_201053B0", "S31_MMIO_DECLARED_201053B0"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -5451,15 +5451,15 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."TX_QUEUE_INFORMATION_Q2.TRIGGER_BASED_PACKET_COUNT"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
 [review.entity."TX_QUEUE_INFORMATION_Q2.LAST_TX_WAS_TRIGGER_BASED"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
-[review.entity."TX_QUEUE_INFORMATION_Q2.BITS_25_31_OPAQUE"]
-sources = ["S31_MMIO_AUDIT_2010542C", "S31_MMIO_DECLARED_2010542C"]
+[review.entity."TX_QUEUE_INFORMATION_Q2.TRIGGER_BASED_PPDU_COUNT"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "S31_MMIO_AUDIT_2010542C", "S31_MMIO_DECLARED_2010542C"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -5529,15 +5529,15 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."TX_QUEUE_INFORMATION_Q1.TRIGGER_BASED_PACKET_COUNT"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
 [review.entity."TX_QUEUE_INFORMATION_Q1.LAST_TX_WAS_TRIGGER_BASED"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
-[review.entity."TX_QUEUE_INFORMATION_Q1.BITS_25_31_OPAQUE"]
-sources = ["S31_MMIO_AUDIT_201054A8", "S31_MMIO_DECLARED_201054A8"]
+[review.entity."TX_QUEUE_INFORMATION_Q1.TRIGGER_BASED_PPDU_COUNT"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "S31_MMIO_AUDIT_201054A8", "S31_MMIO_DECLARED_201054A8"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -5607,15 +5607,15 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."TX_QUEUE_INFORMATION_Q0.TRIGGER_BASED_PACKET_COUNT"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
 [review.entity."TX_QUEUE_INFORMATION_Q0.LAST_TX_WAS_TRIGGER_BASED"]
-sources = ["BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "BLOB_LIBPP_DBG_DUMP_TXQ_TXINFO"]
 provenance = "observed"
 
-[review.entity."TX_QUEUE_INFORMATION_Q0.BITS_25_31_OPAQUE"]
-sources = ["S31_MMIO_AUDIT_20105524", "S31_MMIO_DECLARED_20105524"]
+[review.entity."TX_QUEUE_INFORMATION_Q0.TRIGGER_BASED_PPDU_COUNT"]
+sources = ["HW_WIFIMAC_ENDS_OF_AN_ANSWER_WITH_DATA_20261231", "S31_MMIO_AUDIT_20105524", "S31_MMIO_DECLARED_20105524"]
 accuracy = "exact"
 completeness = "partial"
 
@@ -11888,16 +11888,19 @@ class = "plain"
 name = "CURRENT_COUNT_8TU"
 bits = "17:10"
 class = "plain"
+description = "What is left of the time. The MAC sets it to TIMER_8TU as an answer with data to a Trigger is acknowledged."
 
 [[registers.fields]]
 name = "REACHED"
 bits = "18"
 class = "plain"
+description = "The timer does not run."
 
 [[registers.fields]]
 name = "AIFS"
 bits = "22:19"
 class = "plain"
+description = "The AIFSN by which a queue that is prepared for a Trigger waits while the timer runs. Zero: it does not go until the timer's end."
 
 [[registers.fields]]
 name = "BITS_23_31_OPAQUE"
@@ -13925,10 +13928,10 @@ bits = "20"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_25_31_OPAQUE"
+name = "TRIGGER_BASED_PPDU_COUNT"
 bits = "31:25"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Project-assigned name. In how many PPDUs that answered a Trigger the chain went, unanswered ones too."
 
 [[registers]]
 name = "TX_BLOCK_ACK_BITMAP_HIGH_Q3"
@@ -14120,10 +14123,10 @@ bits = "20"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_25_31_OPAQUE"
+name = "TRIGGER_BASED_PPDU_COUNT"
 bits = "31:25"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Project-assigned name. In how many PPDUs that answered a Trigger the chain went, unanswered ones too."
 
 [[registers]]
 name = "TX_BLOCK_ACK_BITMAP_HIGH_Q2"
@@ -14211,10 +14214,10 @@ bits = "20"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_25_31_OPAQUE"
+name = "TRIGGER_BASED_PPDU_COUNT"
 bits = "31:25"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Project-assigned name. In how many PPDUs that answered a Trigger the chain went, unanswered ones too."
 
 [[registers]]
 name = "TX_BLOCK_ACK_BITMAP_HIGH_Q1"
@@ -14302,10 +14305,10 @@ bits = "20"
 class = "read-only"
 
 [[registers.fields]]
-name = "BITS_25_31_OPAQUE"
+name = "TRIGGER_BASED_PPDU_COUNT"
 bits = "31:25"
 class = "read-only"
-description = "Observed source use; the individual hardware meaning is unknown."
+description = "Project-assigned name. In how many PPDUs that answered a Trigger the chain went, unanswered ones too."
 
 [[registers]]
 name = "TX_BLOCK_ACK_BITMAP_HIGH_Q0"
