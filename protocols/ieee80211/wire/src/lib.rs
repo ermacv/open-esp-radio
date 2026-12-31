@@ -58,6 +58,7 @@ pub mod ht;
 pub mod management;
 pub mod management_protection;
 pub mod monitor_injection;
+pub mod multiple_bssid;
 pub mod phy;
 pub mod protection;
 pub mod rates;
