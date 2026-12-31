@@ -37,3 +37,20 @@ pub struct SecondServed {
     pub began: RouterChannelWidth,
     pub ended: RouterChannelWidth,
 }
+
+/// What the second router says of the network that it serves, as it is asked.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecondState {
+    pub width: RouterChannelWidth,
+    pub stations: Vec<SecondStation>,
+}
+
+/// One of its stations.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecondStation {
+    pub mac: String,
+    /// Each line of `iw … station dump`, by its name: what the driver knows of the station and counted of it.
+    pub says: std::collections::BTreeMap<String, String>,
+}

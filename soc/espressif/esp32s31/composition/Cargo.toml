@@ -42,7 +42,6 @@ oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over"
 oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }
 oer-portable-time-values = { path = "../../../../portable/time/values" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
-static_cell.workspace = true
 oer-soc-espressif-family-platform-executor = { path = "../../family/platform/executor", features = ["chip"] }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 

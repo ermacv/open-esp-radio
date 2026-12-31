@@ -471,11 +471,8 @@ const STATUS_FAILURES: &[(&str, usize, &str)] = &[(
 /// S5: results dropped or replaced (a statement `.ok();`, an
 /// `unwrap_or_default()`, an `unwrap_or_else(|_| …)`, a refusal let go in an
 /// arm or a pattern of nothing), by file with their count. The list only shrinks; each site is read by the inventory.
-const DROPPED_RESULTS: &[(&str, usize, &str)] = &[(
-    "soc/espressif/family/platform/bootstrap/src/startup.rs",
-    1,
-    "761/4",
-)];
+const DROPPED_RESULTS: &[(&str, usize, &str)] =
+    &[("soc/espressif/esp32s31/bootstrap/src/start.rs", 1, "761/4")];
 /// S5: values bound to a name that says they are unused (`let _name = …;`),
 /// by file and name with their count, so a rename is a new entry. A dropped
 /// result names the step that writes its code last; a correct binding says

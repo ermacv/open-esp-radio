@@ -69,10 +69,6 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/family/platform/bootstrap/src/stage_word.rs:crate::stage_word:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
 "soc/espressif/family/platform/bootstrap/src/stage_word.rs:crate::stage_word:retained-slot:retained_static:2" = { owner = "soc/espressif/family/platform/bootstrap", stays = "mechanism" }
 
-# soc/espressif/family/platform/bootstrap/src/startup.rs
-"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-entry:run:1" = { owner = "soc/espressif/family/platform/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
-"soc/espressif/family/platform/bootstrap/src/startup.rs:crate::startup::run:terminal-reference:reset_all:1" = { owner = "soc/espressif/family/platform/bootstrap", stays = "mechanism" }
-
 # soc/espressif/family/platform/runtime/src/crash_stack.rs
 "soc/espressif/family/platform/runtime/src/crash_stack.rs:crate::crash_stack:retained-slot:retained_static:1" = { owner = "soc/espressif/family/platform/runtime", stays = "mechanism" }
 
@@ -193,9 +189,12 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate::bootstrap_main:terminal-entry:bootstrap_main:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
 "soc/espressif/esp32s31/bootstrap/src/entry.rs:crate:terminal-binding:panic_handler:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["rust-panic"], stays = "language" }
 
-# soc/espressif/esp32s31/bootstrap/src/profile/startup.rs
-"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/bootstrap", stays = "mechanism" }
-"soc/espressif/esp32s31/bootstrap/src/profile/startup.rs:crate::profile::startup::impl BootProfile for S31::reset_all:terminal-reference:reset_all:1" = { owner = "soc/espressif/esp32s31/bootstrap", stays = "mechanism" }
+# soc/espressif/esp32s31/bootstrap/src/profile/steps.rs
+"soc/espressif/esp32s31/bootstrap/src/profile/steps.rs:crate::profile::steps:retained-slot:retained_static:1" = { owner = "soc/espressif/esp32s31/bootstrap", stays = "mechanism" }
+
+# soc/espressif/esp32s31/bootstrap/src/start.rs
+"soc/espressif/esp32s31/bootstrap/src/start.rs:crate::start::run:terminal-entry:run:1" = { owner = "soc/espressif/esp32s31/bootstrap", classes = ["configuration-boot"], leaves = "761/4" }
+"soc/espressif/esp32s31/bootstrap/src/start.rs:crate::start::run:terminal-reference:reset_all:1" = { owner = "soc/espressif/esp32s31/bootstrap", stays = "mechanism" }
 
 # soc/espressif/family/platform/runtime/src/placement.rs
 "soc/espressif/family/platform/runtime/src/placement.rs:crate::placement::__exception_handler:terminal-reference:handle:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["cpu-exception"], stays = "hardware" }

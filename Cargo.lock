@@ -4222,6 +4222,7 @@ dependencies = [
  "oer-ip-espressif-systimer-access-order",
  "oer-ip-espressif-tsens-driver",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
@@ -4247,6 +4248,7 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
+ "oer-soc-espressif-family-memory-map",
  "oer-soc-espressif-family-platform-bootstrap",
  "oer-soc-espressif-family-starts",
 ]
@@ -4283,7 +4285,6 @@ dependencies = [
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
  "oer-tools-test-ui-cases",
- "static_cell",
 ]
 
 [[package]]
@@ -5927,15 +5928,6 @@ name = "static_assertions"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
-
-[[package]]
-name = "static_cell"
-version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0530892bb4fa575ee0da4b86f86c667132a94b74bb72160f58ee5a4afec74c23"
-dependencies = [
- "portable-atomic",
-]
 
 [[package]]
 name = "strsim"

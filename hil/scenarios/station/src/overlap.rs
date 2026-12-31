@@ -5,11 +5,11 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use oer_hil_host_air::{Overlap, Wide, Widening};
-use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
+use oer_hil_host_harness::{Case, Cause, Cx, Failure, Operation, check};
 use oer_hil_services_station::{LinkStands, Linked, Security, Stands};
-use oer_lab_records::laptop::{LaptopCoexistence, LaptopServed, SERVED_ADDRESS};
-use oer_lab_records::router::{CaptureWidth, RouterChannelWidth};
-use oer_lab_records::second_router::SECOND_ADDRESS;
+use oer_lab_records::laptop::{LaptopCoexistence, LaptopOperation, LaptopServed, SERVED_ADDRESS};
+use oer_lab_records::router::{CaptureWidth, EchoCount, RouterChannelWidth};
+use oer_lab_records::second_router::{SECOND_ADDRESS, SecondStation};
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
@@ -17,7 +17,7 @@ use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
-pub const CASES: [Case; 4] = [
+pub const CASES: [Case; 5] = [
     Case {
         name: "overlap-search",
         within: Duration::from_secs(480),
@@ -37,6 +37,11 @@ pub const CASES: [Case; 4] = [
         name: "foreign-width-follows",
         within: Duration::from_secs(720),
         run: foreign_width_follows,
+    },
+    Case {
+        name: "foreign-width-two",
+        within: Duration::from_secs(900),
+        run: foreign_width_two,
     },
 ];
 
@@ -239,6 +244,128 @@ fn foreign_width_follows(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let watched = Watched::of(cx, ear, SECOND_ADDRESS)?;
     let served = serves.end(ENDS)?;
     watched.followed(cx, &served.result)
+}
+
+/// How often the network's width is asked for while it is waited to widen, and the longest that this may take.
+const LOOKS: usize = 40;
+/// A look: so many echoes, three seconds of them, and one more until the last is back.
+const LOOK: u32 = 1_000;
+/// The same while the rates of a width are heard.
+const HEARD: u32 = 5_000;
+
+/// Two stations in the second router's network as it widens under them, ours and the laptop's, and both once more as they join
+/// it wide. The router listens. Nothing of the access point's is judged: what it sends each of them at is told, and what it
+/// says of them itself. By that a fault of one station is told from one of the access point's.
+fn foreign_width_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let neighbour = Network::neighbour_by_the_laptop(cx)?;
+    let (network, serves) = Network::of_the_second_router_among_others(cx, "network", INTERVAL)?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
+    joins(cx, LINK)?;
+    std::thread::sleep(NARROWS);
+    neighbour.end(ENDS)?;
+
+    let own = stands(cx)?;
+    let laptop = network.joined_by_the_laptop(cx, "laptop-joins")?;
+    let address = leases_in(cx, LINK, SECOND_ADDRESS)?;
+    let ear = Listens::whole_by_the_router(cx, "narrow.pcap")?;
+    let mut phase = Phase::of(cx, "narrow", (address, LOOK))?;
+    let mut widens = false;
+    for look in 0..LOOKS {
+        let next = Phase::of(cx, &format!("look-{look}"), (address, LOOK))?;
+        widens = next.width != RouterChannelWidth::Mhz20;
+        if widens {
+            break;
+        }
+        phase = next;
+    }
+    if !widens {
+        return Err(Failure::NotJudged(
+            Cause::Evidence,
+            "the network did not widen".to_owned(),
+        ));
+    }
+    phase.tells(cx, "narrow", ear, own.own)?;
+    let ear = Listens::whole_by_the_router(cx, "widened.pcap")?;
+    let widened = Phase::of(cx, "widened", (address, HEARD))?;
+    widened.tells(cx, "widened", ear, own.own)?;
+    let now = stands(cx)?;
+
+    leaves(cx)?;
+    laptop.end(ENDS)?;
+    joins(cx, LINK)?;
+    let laptop = network.joined_by_the_laptop(cx, "laptop-joins-again")?;
+    let address = leases_in(cx, LINK, SECOND_ADDRESS)?;
+    let ear = Listens::whole_by_the_router(cx, "joined-wide.pcap")?;
+    let joined = Phase::of(cx, "joined-wide", (address, HEARD))?;
+    joined.tells(cx, "joined-wide", ear, own.own)?;
+    leaves(cx)?;
+    laptop.end(ENDS)?;
+    serves.end(ENDS)?;
+    check(
+        now.interrupted == own.interrupted && matches!(now.link, LinkStands::Linked(_)),
+        format!("the link fell: {now:?}"),
+    )
+}
+
+/// What went on in the network while echoes went to our station and pings to the laptop, and what the access point said of
+/// both behind that.
+struct Phase {
+    width: RouterChannelWidth,
+    stations: Vec<SecondStation>,
+    lost: usize,
+}
+
+impl Phase {
+    fn of(
+        cx: &mut Cx<'_>,
+        name: &str,
+        (address, echoes): (Ipv4Addr, u32),
+    ) -> Result<Self, Failure> {
+        let pings = Operation::Laptop {
+            request: LaptopOperation::Ping {
+                address: SECOND_ADDRESS,
+                count: EchoCount::Ten,
+            },
+        };
+        let pings = cx.operate(&format!("{name}-pings"), pings)?;
+        let lost = traffic::each(address, echoes, EACH)?.len();
+        pings.finished(ENDS)?;
+        let state = Network::second_state(cx, &format!("{name}-state"))?;
+        Ok(Self {
+            width: state.width,
+            stations: state.stations,
+            lost,
+        })
+    }
+
+    /// Tell it, with the rates that `ear` heard. The laptop's station is the one that is not `own`.
+    fn tells(self, cx: &mut Cx<'_>, name: &str, ear: Listens, own: [u8; 6]) -> Result<(), Failure> {
+        let address = |station: &SecondStation| {
+            let mut octets = [0; 6];
+            for (octet, text) in octets.iter_mut().zip(station.mac.split(':')) {
+                *octet = u8::from_str_radix(text, 16).unwrap_or(0);
+            }
+            octets
+        };
+        let who: Vec<_> = self.stations.iter().map(address).collect();
+        let heard =
+            ear.ends_with_rates_to(&who.iter().copied().map(Eui48::new).collect::<Vec<_>>())?;
+        let mut told = serde_json::Map::new();
+        for ((station, who), rates) in self.stations.into_iter().zip(who).zip(heard) {
+            let name = if who == own { "ours" } else { "laptop" };
+            let mut frames = rates.told();
+            frames.retain(|(kind, ..)| kind.starts_with("Data"));
+            told.insert(
+                name.to_owned(),
+                json!({ "it_says": station.says, "frames_to_it": frames }),
+            );
+        }
+        cx.measure(
+            name,
+            json!({ "width": self.width, "echoes_lost": self.lost, "stations": told }),
+        );
+        Ok(())
+    }
 }
 
 /// A link that was watched from its joining on, while a frame went each [`EACH`].

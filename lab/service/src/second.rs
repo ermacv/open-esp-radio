@@ -43,6 +43,13 @@ pub(crate) fn run(
     }
 }
 
+/// What it says of the network that it serves.
+pub(crate) fn state(parent: Parent, stand: &Stand) -> Result<serde_json::Value> {
+    let (mut second, _) = crate::observer::host(parent, stand)?;
+    let state = second::state(&mut second)?;
+    serde_json::to_value(state).map_err(|error| error.to_string())
+}
+
 /// The network that is asked for, or why there is none such.
 fn network_of(asked: &SecondServe, channels: &[u8], country: &str) -> Result<Served> {
     if !channels.contains(&asked.channel) {

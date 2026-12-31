@@ -14,7 +14,7 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
 use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
-use oer_soc_espressif_esp32s31_hal::peripherals::efuse::{MeasuredSupply, SupplyFuseRegisters};
+use oer_soc_espressif_esp32s31_hal::peripherals::efuse::MeasuredSupply;
 use oer_soc_espressif_esp32s31_hal::system::{boot, root::ProgramRight};
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
 use oer_soc_espressif_esp32s31_knowledge::{
@@ -282,11 +282,9 @@ pub struct Caches {
     pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CacheClock,
 }
 
-/// The PSRAM's owners as the bootstrap holds them until its bring-up: its devices, and
-/// beside them the word of the supply that the chip's maker measured.
+/// What the PSRAM's bring-up takes: its devices, and the sensor that is read beside the search.
 pub struct PsramOwners {
     pub parts: boot::PsramParts,
-    pub supply_fuses: SupplyFuseRegisters,
     /// What tells how warm the die is at the search of the read point.
     pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::ShutSensor<
         oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlacement,
@@ -714,6 +712,4 @@ pub const fn cpu_clock_failure(
 mod tests;
 
 #[cfg(target_arch = "riscv32")]
-mod startup;
-#[cfg(target_arch = "riscv32")]
-pub use startup::S31;
+pub(crate) mod steps;
