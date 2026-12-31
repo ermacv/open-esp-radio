@@ -1741,49 +1741,77 @@ fn answers_read(cx: &mut Cx<'_>) -> Result<(), Failure> {
     meet(cx, Width::Mhz20)?;
     const S2: u32 = software(2, 6_400);
     const NONE: &[u32] = &[];
+    const EIGHT: &[u32] = &[
+        software(0, 160),
+        software(1, 320),
+        software(2, 480),
+        software(3, 640),
+        software(4, 800),
+        software(5, 960),
+        software(6, 1_024),
+        software(7, 1_280),
+        valid(255, 0),
+    ];
+    const EIGHT_TIDS: &[u32] = &[
+        software(0, 160),
+        software(1, 320),
+        software(2, 480),
+        software(3, 640),
+        software(4, 800),
+        software(5, 960),
+        software(6, 1_024),
+        software(7, 1_280),
+        valid(255, 0xff),
+    ];
     for (name, kind, target, words) in [
-        ("bsrp-empty", 4_u8, 60_u8, NONE),
-        ("bsrp-counts", 4, 60, &[S0, S1, S2, S3, valid(15, 0)]),
+        ("eight", 4_u8, 60_u8, EIGHT),
+        ("eight-tids", 4, 60, EIGHT_TIDS),
+        ("q0", 4, 60, &[S0, valid(1, 0)]),
+        ("q0-not-valid", 4, 60, &[S0]),
+        ("q0-tid-0", 4, 60, &[S0, valid(1, 1)]),
         (
-            "bsrp-counts-tids",
+            "q0-prepared-tid-0",
             4,
             60,
-            &[S0, S1, S2, S3, valid(15, 0xff)],
+            &[S0, control(0, 0), valid(1, 1)],
         ),
+        ("q2", 4, 60, &[S2, valid(4, 0)]),
+        ("q2-tid-0", 4, 60, &[S2, valid(4, 1)]),
+        ("q2-prepared", 4, 60, &[S2, control(2, 0), valid(4, 0)]),
+        ("q3-tid-5", 4, 60, &[S3, valid(8, 0x20)]),
+        ("q2-software-tid-5", 4, 60, &[S2, valid(4, 0), empty(0x15)]),
         (
-            "bsrp-prepared",
+            "tids-sequence-21",
             4,
             60,
-            &[
-                S0,
-                S1,
-                S2,
-                S3,
-                control(0, 7),
-                control(1, 5),
-                control(2, 0),
-                control(3, 1),
-                valid(15, 0xff),
-            ],
+            &[S0, S1, S2, S3, valid(15, 0xff), empty(0x20)],
         ),
         (
-            "bsrp-one-prepared",
+            "tids-sequence-22",
             4,
             60,
-            &[S2, control(2, 0), valid(4, 1)],
+            &[S0, S1, S2, S3, valid(15, 0xff), empty(0x40)],
         ),
-        ("basic-empty", 0, 60, NONE),
         (
-            "basic-counts-tids",
-            0,
+            "tids-minds-valid",
+            4,
             60,
-            &[S0, S1, S2, S3, valid(15, 0xff)],
+            &[S0, S1, S2, S3, valid(15, 0xff), options(0x041, 1)],
         ),
-        ("basic-at-80-dbm", 0, 30, NONE),
-        ("basic-at-30-dbm", 0, 80, NONE),
-        ("basic-at-the-most", 0, 127, NONE),
-        ("bsrp-at-the-most", 4, 127, NONE),
-        ("feedback", 7, 60, NONE),
+        (
+            "tids-single",
+            4,
+            60,
+            &[S0, S1, S2, S3, valid(15, 0xff), options(0x1d1, 1)],
+        ),
+        ("at-80", 4, 30, NONE),
+        ("at-50", 4, 60, NONE),
+        ("at-45", 4, 65, NONE),
+        ("at-40", 4, 70, NONE),
+        ("at-35", 4, 75, NONE),
+        ("at-30", 4, 80, NONE),
+        ("at-20", 4, 90, NONE),
+        ("at-the-most", 4, 127, NONE),
     ] {
         sets(cx, PLAIN.iter().chain(words).copied())?;
         let listening = ear::the_laptop_listens(cx, &format!("answers-{name}.pcap"), CHANNEL)?;
@@ -1798,7 +1826,7 @@ fn answers_read(cx: &mut Cx<'_>) -> Result<(), Failure> {
             target,
             after_millis: 2,
         };
-        let went = speaks_so(cx, frame, 100)?;
+        let went = speaks_so(cx, frame, 60)?;
         ear::heard(listening).map(|_| ())?;
         let behind = looks(cx)?;
         let told = serde_json::json!({ "laptop": set, "went": went, "behind": behind });

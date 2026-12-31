@@ -843,8 +843,8 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                     continue;
                 };
                 match self.sends_raw(&frame, timer).await {
-                    Ok(true) => went = went.saturating_add(1),
-                    Ok(false) => return Probed::Sent(went),
+                    Ok(Some(_)) => went = went.saturating_add(1),
+                    Ok(None) => return Probed::Sent(went),
                     Err(refusal) => return Probed::Refused(refusal),
                 }
             }
@@ -857,7 +857,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         frame: &service::Raw,
         timer: &DataTimer<'_>,
-    ) -> Result<bool, Refusal> {
+    ) -> Result<Option<FrameEnd>, Refusal> {
         let after_micros = frame.goes().2;
         if after_micros > 0 {
             let until = timer
@@ -865,12 +865,12 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 .saturating_add(Duration::from_micros(after_micros.into()));
             while timer.now() < until {
                 if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
         }
         let Some(bound) = timer.now().checked_add(BOUND) else {
-            return Ok(false);
+            return Ok(None);
         };
         let owed = role::raw(self.on(timer.now()), frame)?;
         self.owed = self.owed.and(owed);
@@ -878,10 +878,10 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             let (owed, end) = role::probed(self.on(timer.now()));
             self.owed = self.owed.and(owed);
             if end.is_some() {
-                return Ok(true);
+                return Ok(end);
             }
             if self.pass(timer, timer.wait_until(bound)).await.ends() {
-                return Ok(false);
+                return Ok(None);
             }
         }
     }
@@ -956,8 +956,9 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                 let mut went = 0_u16;
                 for _ in 0..times {
                     match self.sends_raw(&frame, timer).await {
-                        Ok(true) => went = went.saturating_add(1),
-                        Ok(false) => break,
+                        Ok(Some(FrameEnd::Delivered)) => went = went.saturating_add(0x101),
+                        Ok(Some(_)) => went = went.saturating_add(1),
+                        Ok(None) => break,
                         Err(refusal) => return Probed::Refused(refusal),
                     }
                 }

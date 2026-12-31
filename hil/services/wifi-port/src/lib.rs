@@ -427,7 +427,8 @@ impl Raw {
                     | length << 4
                     | u64::from(*sense) << 17
                     | training
-                    | 20 << 28
+                    // The access point's power: 20 dBm.
+                    | 40 << 28
                     | if feedback { 0 } else { 1 << 36 }
                     | 0x1ff << 54;
                 let unit = match (feedback, units) {
@@ -649,7 +650,7 @@ impl Cycle {
 pub enum Measure {
     /// How many of its frames ended is the answer.
     Cycle(Cycle),
-    /// The frame, so many times.
+    /// The frame, so many times: those that ended in 7:0, those of them that were acknowledged in 15:8.
     Frames(Raw, u8),
     /// The counts, behind an HE association of this identifier where one is named.
     Count(Option<u16>),
