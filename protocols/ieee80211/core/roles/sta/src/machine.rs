@@ -127,8 +127,10 @@ use oer_protocols_ieee80211_wire::channel_switch::{
     ChannelSwitch, ChannelSwitchMode, SupportedOperatingClasses, parse_channel_switch_action,
 };
 use oer_protocols_ieee80211_wire::coexistence::{BssCoexistence, Coexistence};
+use oer_protocols_ieee80211_wire::color_change::ColorChange;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
+use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
@@ -1438,6 +1440,51 @@ struct Membership<C: InstanceChannel> {
     /// The network's rules of the air: the association's, and what its beacons announced since the link
     /// stands. The engine is told each change ([`StationCommand::Link`]).
     bss: BssData<C::Caps>,
+    /// Whether the network counts down to another color.
+    recolors: Recolors,
+}
+
+/// Another color of an HE network's, as it announces it (IEEE Std 802.11-2024, 26.17.3.4).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Recolors {
+    No,
+    /// It has this one from then on, whether the beacon of that time is heard or not.
+    At(BssColor, Instant),
+}
+
+impl Recolors {
+    const fn at(self) -> Option<Instant> {
+        match self {
+            Self::No => None,
+            Self::At(_, at) => Some(at),
+        }
+    }
+}
+
+impl<C: InstanceChannel> Membership<C> {
+    /// The network says at `now` that it goes to another color, so many of its beacons from now.
+    fn recolored(&mut self, change: ColorChange, now: Instant) {
+        if self.peer.associated.format.he().is_some() {
+            let at = now.saturating_add(change.ends_in(self.peer.associated.beacons));
+            self.recolors = Recolors::At(change.color(), at);
+        }
+    }
+
+    /// The count to an announced color is over by `now`: the network has it.
+    fn takes_announced_color(&mut self, now: Instant) {
+        let Recolors::At(color, at) = self.recolors else {
+            return;
+        };
+        if at > now {
+            return;
+        }
+        self.recolors = Recolors::No;
+        let associated = &mut self.peer.associated;
+        if let Some(he) = associated.format.he() {
+            associated.hears_color(he.association.color().changed_to(color));
+            self.bss.color = color_of(associated);
+        }
+    }
 }
 
 /// How far the link of an association is.
@@ -1922,13 +1969,11 @@ fn bss_data<K: Ieee80211Capabilities>(
 }
 
 /// The color of what is sent to `associated`, zero without HE.
-fn color_of(associated: &StaAssociatedPeer) -> oer_protocols_ieee80211_wire::he::BssColor {
+fn color_of(associated: &StaAssociatedPeer) -> BssColor {
     associated
         .format
         .he()
-        .map_or(oer_protocols_ieee80211_wire::he::BssColor::ZERO, |he| {
-            he.association.color().transmit_color()
-        })
+        .map_or(BssColor::ZERO, |he| he.association.color().transmit_color())
 }
 
 /// The rules of the air behind a beacon of the network on `channel`, which were `rules` before it.
@@ -3180,6 +3225,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             // The link's change comes first, also after a transition of
             // this call: a station that left asks for its link back before
             // it owes anything that needs it.
+            if let State::Associated(Associated { member, .. }) = &mut self.state {
+                member.takes_announced_color(now);
+            }
             if let Some(command) = self.owe_link() {
                 return Some(StaAction::Command(command));
             }
@@ -3339,10 +3387,11 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 link: Link::Rsn(_, RsnStep::Handshake(Handshake { deadline, .. })),
                 ..
             }) => Some(deadline.deadline()),
-            State::Associated(Associated { link, .. }) => {
+            State::Associated(Associated { member, link }) => {
                 let connected = link.seen()?;
+                let recolors = member.recolors.at();
                 if let Standing::Confirms(deadline) = connected.standing {
-                    return Some(deadline.deadline());
+                    return crate::time::earliest(Some(deadline.deadline()), recolors);
                 }
                 let background = match &connected.background {
                     Absences::Of(Background {
@@ -3398,7 +3447,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 let absences = crate::time::earliest(background, overlaps);
                 crate::time::earliest(
                     crate::time::earliest(crate::time::earliest(absences, watch), management),
-                    crate::time::earliest(tx_block_ack, renewal),
+                    crate::time::earliest(crate::time::earliest(tx_block_ack, renewal), recolors),
                 )
             }
             State::Join(Join {
@@ -4874,7 +4923,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 return Ok(Change::Keep);
             }
         }
-        let mut switch = None;
+        let (mut switch, mut color) = (None, None);
         let disconnect = match connected.protected.management_mut() {
             Some(protection) => {
                 match protection.receive(
@@ -4897,6 +4946,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                     Some(ManagementEvent::Switch(announced)) => {
                         switch = Some(announced);
+                        None
+                    }
+                    Some(ManagementEvent::Color(announced)) => {
+                        color = Some(announced);
                         None
                     }
                     Some(ManagementEvent::BlockAck(action)) => {
@@ -4996,14 +5049,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // can do no more.
         let open = match management_protection(connected.seen()) {
             Some(protection) if protection.beacons.are_protected() => None,
-            _ => open_switch(
+            _ => open_action(
                 management,
                 member.bssid,
                 management_frame_protection(connected.seen()),
             ),
         };
-        if let Some(switch) = switch.or(open) {
+        if let Some(switch) = switch.or_else(|| parse_channel_switch_action(open?).ok().flatten()) {
             self.switches(member, connected, switch, now);
+        }
+        if let Some(change) = color.or_else(|| ColorChange::of_action(open?)) {
+            member.recolored(change, now);
         }
         let beacon = parse_sta_beacon(
             frame,
@@ -5078,6 +5134,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 associated.hears_color(HeBssColor::named(color));
             }
             member.bss = ruled(member.bss, &beacon, member.channel, associated);
+            if let Some(change) = beacon.observation.color_change {
+                member.recolored(change, now);
+            }
+            let associated = &member.peer.associated;
             let from = match beacon.observation.tim.map(|tim| tim.group) {
                 // Its group's frames come behind this beacon: they are over well before the next one.
                 Some(BufferedTraffic::Buffered) => {
@@ -6802,6 +6862,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             qos,
             peer,
             bss: bss_data(&peer, channel.channel(), (edca, rate)),
+            recolors: Recolors::No,
         };
         if let Some(tx) = self.tx_agreements.as_deref_mut() {
             tx.associate(block_ack_admission(qos, &peer));
@@ -7024,14 +7085,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     }
 }
 
-/// The switch that an Action frame of the access point at `bssid` announces in the open. Where the link
+/// The body of an Action frame of the access point at `bssid` that came in the open. Where the link
 /// has management frames under this `protection`, only one of a category that is never protected is
 /// taken so: it is as good as an open beacon (IEEE Std 802.11-2024, 9.4.1.11).
-fn open_switch(
-    management: Management<'_>,
+fn open_action<'a>(
+    management: Management<'a>,
     bssid: Bssid,
     protection: FrameProtection,
-) -> Option<ChannelSwitch> {
+) -> Option<&'a [u8]> {
     let header = management.header();
     let &[category, ..] = header.body() else {
         return None;
@@ -7045,7 +7106,7 @@ fn open_switch(
     {
         return None;
     }
-    parse_channel_switch_action(header.body()).ok()?
+    Some(header.body())
 }
 
 /// The rate of a frame to a network that the station has no link to yet: its band's lowest.

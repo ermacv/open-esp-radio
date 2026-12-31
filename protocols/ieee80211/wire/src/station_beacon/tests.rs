@@ -47,6 +47,7 @@ fn decodes_dtim_group_and_partial_virtual_bitmap_for_local_aid() {
             primary: None,
             edca: None,
             channel_switch: None,
+            color_change: None,
         })
     );
 }
@@ -461,4 +462,25 @@ fn a_beacon_names_its_primary_channel() {
         assert_eq!(named(elements, Band::Ghz2_4), primary, "{elements:?}");
     }
     assert_eq!(named(&[&[3, 1, 36]], Band::Ghz5), Some(Some(36)));
+}
+
+/// The count and the color of a BSS that goes to another one, beside what it says of the present one.
+#[test]
+fn a_beacon_announces_another_color() {
+    let mut elements = std::vec![255, 7, 36, 0, 0, 0, 0x80 | 5, 0xfc, 0xff];
+    elements.extend_from_slice(&[255, 3, 42, 2, 41]);
+    let frame = beacon(&elements);
+    let observation = parse_sta_beacon(&frame, Eui48::new(BSSID), aid(1), Band::Ghz2_4)
+        .unwrap()
+        .observation;
+    let change = observation.color_change.unwrap();
+    assert_eq!(change.color().get(), 41);
+    assert_eq!(
+        change.ends_in(observation.interval),
+        oer_portable_time_values::Duration::from_micros(204_800)
+    );
+    assert!(matches!(
+        observation.operation.he,
+        HeOperationSaid::Operates { color, .. } if color == names(5, false, true)
+    ));
 }

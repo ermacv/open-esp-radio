@@ -16,6 +16,7 @@ pub(crate) const FIXED_BEACON_LENGTH: usize = 36;
 
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
 use crate::channel_switch::{OperatingClass, OperatingClassSaid};
+use crate::color_change::ColorChange;
 use crate::he::{BssColorInformation, HeOperationFields, TxopRtsSaid};
 use crate::ht::HtOperationInfo;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionInformation, HtProtectionMode};
@@ -72,6 +73,8 @@ pub struct StaBeaconObservation {
     pub channel_switch: Option<
         Result<crate::channel_switch::ChannelSwitch, crate::channel_switch::ChannelSwitchError>,
     >,
+    /// The other color that the BSS counts down to, if the beacon announces one.
+    pub color_change: Option<ColorChange>,
 }
 
 /// What a beacon's HT Operation element says of the BSS's operation. What a station goes by is the
@@ -219,6 +222,7 @@ pub fn parse_sta_beacon(
     let mut operation = StaBeaconOperation::default();
     let mut primary = None;
     let mut edca = None;
+    let mut color_change = None;
     let mut remaining = elements;
     while !remaining.is_empty() {
         let element = remaining;
@@ -303,6 +307,7 @@ pub fn parse_sta_beacon(
                     color: fields.color_information(),
                 };
             }
+            (ElementId::EXTENSION, body) => color_change = color_change.or(ColorChange::of(body)),
             _ => {}
         }
     }
@@ -319,6 +324,7 @@ pub fn parse_sta_beacon(
             primary,
             edca,
             channel_switch,
+            color_change,
         },
         elements,
         erp: ErpElements::parse(elements),

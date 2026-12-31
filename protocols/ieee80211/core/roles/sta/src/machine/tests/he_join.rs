@@ -1388,6 +1388,96 @@ fn the_color_follows_the_beacons_that_name_one() {
     });
 }
 
+/// The access point's announcement that it has `color` in `left` of its beacons.
+const fn announced(left: u8, color: u8) -> [u8; 5] {
+    [255, 3, 42, left, color]
+}
+
+/// An associated station of the network of color 5, which has told all that it had to.
+fn of_color_5<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    let (mut world, _) = associating(mint, prefer(), &access_point_beacon(PhyFormat::He));
+    world.receive(at(31), &response(&[&HE_CAPABILITY, &colored(5)]));
+    world.run(at(31));
+    assert!(world.station.is_connected());
+    let _joined = world.take();
+    told(&mut world);
+    world
+}
+
+/// The network counts down to another color, its own disabled meanwhile. The station sends by the old one until the count
+/// is over, and by the new one from then on, though no beacon is heard any more (IEEE Std 802.11-2024, 26.17.3.4). The
+/// engine and the port are told once, at that time.
+#[test]
+fn an_announced_color_comes_with_the_end_of_its_count() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{HeBssColor, PhyFormat, StationHe};
+    use oer_protocols_ieee80211_wire::he::BssColorInformation;
+    let of = |color| HeBssColor::named(BssColorInformation::from_bytes([color]));
+    // The interval of its beacons is 100 time units.
+    let interval = Duration::from_micros(102_400);
+    for lost in 0..3 {
+        installed(|mint| {
+            let mut world = of_color_5(mint);
+            let first = at(100);
+            for left in (1 + lost..=3).rev() {
+                let now = first.saturating_add(interval.saturating_mul(u64::from(3 - left)));
+                let mut frame =
+                    with_element(&access_point_beacon(PhyFormat::Ht), &colored(0x80 | 5));
+                frame = with_element(&frame, &announced(left, 41));
+                world.receive(now, &frame);
+                world.run(now);
+                assert_eq!(rules(&world).color.get(), 5, "{left} left");
+            }
+            let ends = first.saturating_add(interval.saturating_mul(3));
+            let before = ends.checked_sub(Duration::from_micros(1)).unwrap();
+            world.run(before);
+            assert_eq!(
+                he_settings(&world.take()),
+                [StationHe::Color(of(0x80 | 5))],
+                "{lost} lost"
+            );
+            assert_eq!(rules(&world).color.get(), 5);
+            assert!(world.station.poll_deadline().is_some_and(|at| at <= ends));
+            world.run(ends);
+            assert_eq!(he_settings(&world.take()), [StationHe::Color(of(41))]);
+            assert_eq!(rules(&world).color.get(), 41);
+            assert_eq!(told(&mut world), 1);
+            // The beacon of the new color is no news, and what a later one names goes before the announcement.
+            for (now, color, port) in [(410, 41, None), (510, 6, Some(6))] {
+                let frame = with_element(&access_point_beacon(PhyFormat::Ht), &colored(color));
+                world.receive(at(now), &frame);
+                world.run(at(now));
+                assert_eq!(rules(&world).color.get(), color);
+                let expected: Vec<_> = port
+                    .map(|color| StationHe::Color(of(color)))
+                    .into_iter()
+                    .collect();
+                assert_eq!(he_settings(&world.take()), expected);
+            }
+        });
+    }
+}
+
+/// An Action frame of its access point announces it as well, by the interval of the beacons before it.
+#[test]
+fn an_action_frame_announces_a_color_too() {
+    installed(|mint| {
+        let mut world = of_color_5(mint);
+        let mut body = std::vec![31, 0];
+        body.extend_from_slice(&announced(2, 41));
+        let mut theirs = super::switch::action(&body);
+        theirs[16] ^= 2;
+        world.receive(at(100), &theirs);
+        world.run(at(400));
+        assert_eq!(rules(&world).color.get(), 5);
+        world.receive(at(400), &super::switch::action(&body));
+        world.run(at(604));
+        assert_eq!(rules(&world).color.get(), 5);
+        world.run(at(605));
+        assert_eq!(rules(&world).color.get(), 41);
+    });
+}
+
 /// A station that associated as an HT one has no color, whatever the beacons say.
 #[test]
 fn an_ht_station_takes_no_color() {
@@ -1400,6 +1490,7 @@ fn an_ht_station_takes_no_color() {
         assert!(world.station.is_connected());
         let _joined = world.take();
         let frame = with_element(&access_point_beacon(PhyFormat::Ht), &colored(6));
+        let frame = with_element(&frame, &announced(0, 41));
         world.receive(at(40), &frame);
         world.run(at(40));
         assert_eq!(rules(&world).color.get(), 0);
