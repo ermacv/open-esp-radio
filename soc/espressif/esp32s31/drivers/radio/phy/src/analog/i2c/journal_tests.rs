@@ -459,7 +459,7 @@ fn each_configuration_operation_makes_the_vendor_s_steps() {
             Write(rfpll::restart_high::ADDRESS, 0x68),
             Write(rfpll::dcode_ckgen_reset::ADDRESS, 0xa8),
             Write(rfpll::charge_pump_calibration_enable::ADDRESS, 0x5a),
-            Write(rfpll::capacitor_search_enable::ADDRESS, 0x44),
+            Write(rfpll::capacitor_override::ADDRESS, 0x44),
             Write(rfpll::byte_15_opaque::ADDRESS, 0x08),
             Write(sdm::low::ADDRESS, 0x00),
             Write(rfpll::byte_0d_opaque::ADDRESS, 0x0a),

@@ -22,10 +22,10 @@ const INITIAL_SATURATION_GAIN: u32 = 0x0008_1825;
 /// SOURCE(esp32s31): BLOB_LIBPHY_PHY_REG_UPDATE_NEW.
 const POST_INITIALIZATION_SATURATION_GAIN: u32 = 0x0818_212d;
 
-/// The last index that `phy_set_rx_gain_table` lets the gain control begin with.
+/// The greatest ceiling that `phy_set_rx_gain_table` gives the gain control.
 ///
 /// SOURCE(esp32s31): BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE.
-const LAST_INITIAL_GAIN: GainIndex = Index::constant::<0x4c>();
+const GREATEST_CEILING: GainIndex = Index::constant::<0x4c>();
 
 impl<P: Placement> Agc<P> {
     /// Apply complete rev0 ROM `phy_disable_agc`.
@@ -110,7 +110,7 @@ impl<P: Placement> Agc<P> {
     pub fn initialize_limits(&mut self, last: GainIndex) {
         let limit = U32::from(last.retreat());
         self.modify_rx_gain_limit_control(|w| {
-            w.set_initial_gain_index(limit);
+            w.set_gain_index_ceiling(limit);
         });
         self.modify_agc_gain_limit_low(|w| {
             w.set_initial_gain_index(limit);
@@ -223,21 +223,21 @@ impl<P: Placement> Agc<P> {
     }
 
     /// Publish both final limits of complete pinned `phy_set_rx_gain_table`, of a table whose last
-    /// index is `last`, by a fresh read-modify-write each: the greatest index is `last`, the initial
-    /// one `last` too, but at most [`LAST_INITIAL_GAIN`].
+    /// index is `last`, by a fresh read-modify-write each: the greatest index is `last`, the ceiling
+    /// `last` too, but at most [`GREATEST_CEILING`].
     ///
     /// SOURCE(esp32s31): BLOB_LIBPHY_PHY_SET_RX_GAIN_TABLE.
     pub fn configure_rx_gain_limits(&mut self, last: GainIndex) {
         self.modify_agc_shared_control(|w| {
             w.set_wifi_max_gain_index(U32::from(last));
         });
-        let initial = if last.get() < LAST_INITIAL_GAIN.get() {
+        let ceiling = if last.get() < GREATEST_CEILING.get() {
             last
         } else {
-            LAST_INITIAL_GAIN
+            GREATEST_CEILING
         };
         self.modify_rx_gain_limit_control(|w| {
-            w.set_initial_gain_index(U32::from(initial));
+            w.set_gain_index_ceiling(U32::from(ceiling));
         });
     }
 

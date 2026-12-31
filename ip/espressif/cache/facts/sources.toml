@@ -82,3 +82,7 @@ description = "SOURCE: ESP-IDF fff9895c82d744c7237be8847347bdd1b07c6643 componen
 id = "HW_S31_WRITEBACK_INVALIDATE_DROPS_FLASH_LINES_20261231"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-a, the probe esp32s31-flash-reset at fbf08fcaa (tasks/715), its scenario's case load-with-the-bus-shut, run flash-reset-1798677709487411267, 2026-12-31. One entry of the flash's MMU mapped one page of the flash and then another. Loads through the window before a drop still read the first page (the lines were kept); after SYNC_CTRL.WRITEBACK_INVALIDATE_ENA over the page's 256 bytes in the data cache (SYNC_MAP bit 4) they read the second, all 64 words as the command port read them. So the command drops lines of the window that are not dirty. Twice, of two pairs of pages. Not asked: a dirty line, and a line of the PSRAM."
+
+[[sources]]
+id = "S31_CACHE_FAIL_TRACER_IS_FOR_THE_INTERRUPT_20261231"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_system/port/soc/esp32s31/cache_err_int.c:70-80 (file sha256 396f0ffbbb551ad37c3069b60728af16fd6a784e24ad22aca78dc60cd39fa62b): the set-up of the cache's error interrupt sets TRACE_ENA.L1_CACHE_TRACE_ENA before it clears and enables that interrupt, so that it takes effect. No other caller of cache_ll_l1_enable_fail_tracer was found in ESP-IDF for this chip. A run of tasks/744 on s31-c, 2026-12-24, read the word 1 under the vendor's image and 0 under ours."

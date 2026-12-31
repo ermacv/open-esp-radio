@@ -147,8 +147,7 @@ const SDM_LOW: Setting = setting!(sdm::low, Value::Fixed(0x00));
 
 const RFPLL_RESTART_HIGH: Setting = setting!(rfpll::restart_high, Value::Fixed(0x68));
 const RFPLL_DCODE_CKGEN_RESET: Setting = setting!(rfpll::dcode_ckgen_reset, Value::Fixed(0xa8));
-const RFPLL_CAPACITOR_SEARCH: Setting =
-    setting!(rfpll::capacitor_search_enable, Value::Fixed(0x44));
+const RFPLL_CAPACITOR_OVERRIDE: Setting = setting!(rfpll::capacitor_override, Value::Fixed(0x44));
 const RFPLL_0D: Setting = setting!(rfpll::byte_0d_opaque, Value::Fixed(0x0a));
 const RFPLL_CHARGE_PUMP: Setting =
     setting!(rfpll::charge_pump_calibration_enable, Value::ChargePump);
@@ -312,7 +311,7 @@ pub(super) const STAGE_ONE: [Setting; 26] = [
     RFPLL_RESTART_HIGH,
     RFPLL_DCODE_CKGEN_RESET,
     RFPLL_CHARGE_PUMP,
-    RFPLL_CAPACITOR_SEARCH,
+    RFPLL_CAPACITOR_OVERRIDE,
     RFPLL_15,
     SDM_LOW,
     RFPLL_0D,
@@ -347,7 +346,7 @@ const STAGE_TWO: [(Setting, Setting); 22] = [
     (RFPLL_RESTART_HIGH, BBTOP_0C.any()),
     (RFPLL_DCODE_CKGEN_RESET, BBTOP_0D.any()),
     (RFPLL_CHARGE_PUMP, BBTOP_0E.any()),
-    (RFPLL_CAPACITOR_SEARCH, BBTOP_0F.any()),
+    (RFPLL_CAPACITOR_OVERRIDE, BBTOP_0F.any()),
     (RFPLL_0D, SDM_LOW),
     (RFPLL_15, SDM_LOW),
     (BBPLL_OC_REF_DIV, SDM_LOW),
@@ -375,7 +374,7 @@ const COMMAND_MEMORY: [Setting; 45] = [
     TXRF_RC_1,
     RFPLL_RESTART_HIGH,
     RFPLL_DCODE_CKGEN_RESET,
-    RFPLL_CAPACITOR_SEARCH,
+    RFPLL_CAPACITOR_OVERRIDE,
     RFPLL_0D,
     RFPLL_CHARGE_PUMP,
     RFPLL_15,

@@ -161,7 +161,7 @@ fn the_initialization_s_two_parts_take_parameter_121_less_one_then_pulse_the_for
         },
         |bb| {
             bb.agc.modify_rx_gain_limit_control(|w| {
-                w.set_initial_gain_index(U32::constant::<0x3f>());
+                w.set_gain_index_ceiling(U32::constant::<0x3f>());
             });
             bb.agc.modify_agc_gain_limit_low(|w| {
                 w.set_initial_gain_index(U32::constant::<0x3f>());
@@ -203,7 +203,7 @@ fn the_gain_limits_take_the_last_index_and_the_limit_clamped_to_0x4c() {
                     w.set_wifi_max_gain_index(seven(index));
                 });
                 bb.agc.modify_rx_gain_limit_control(|w| {
-                    w.set_initial_gain_index(seven(limit));
+                    w.set_gain_index_ceiling(seven(limit));
                 });
             },
         );
@@ -378,7 +378,7 @@ fn the_limits_of_the_first_index_are_the_last_of_seven_bits() {
         assert_eq!(
             bb.agc
                 .read_rx_gain_limit_control()
-                .initial_gain_index()
+                .gain_index_ceiling()
                 .get(),
             0x7f
         );

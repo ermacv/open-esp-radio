@@ -31,6 +31,9 @@ sources = ["VENDOR_PHY_ANALOG_INITIALIZATION_CODES"]
 [review.entity."BYTE_15_OPAQUE.BITS_0_7_OPAQUE"]
 sources = ["VENDOR_PHY_ANALOG_INITIALIZATION_CODES"]
 
+[review.entity."RFPLL_CAPACITOR_OVERRIDE.RFPLL_CAPACITOR_OVERRIDE"]
+sources = ["BLOB_LIBPHY_PHY_RFPLL_CHANNEL", "S31_RFPLL_CAPACITOR_WHOSE_20261231"]
+
 [[registers]]
 name = "RFPLL_RESTART_HIGH"
 offset = 0x0
@@ -126,16 +129,16 @@ class = "plain"
 description = "High bit of the calibrated RFPLL capacitor value."
 
 [[registers]]
-name = "RFPLL_CAPACITOR_SEARCH_ENABLE"
+name = "RFPLL_CAPACITOR_OVERRIDE"
 offset = 0xb
 width = 8
 read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0x40, sources = ["HIL_S31_R1_ANALOG_CAPTURE"] }
 
 [[registers.fields]]
-name = "RFPLL_CAPACITOR_SEARCH_ENABLE"
+name = "RFPLL_CAPACITOR_OVERRIDE"
 bits = "6"
 class = "plain"
-description = "RFPLL capacitor-search enable bit."
+description = "Set: the PLL takes the capacitor that the program writes into CAPACITOR_LOW and CAPACITOR_HIGH. Clear: the one that its own calibration finds."
 
 [[registers]]
 name = "RFPLL_CAPACITOR_SEARCH_STATUS"
@@ -145,10 +148,10 @@ read-safe = { epoch = "r1-calibrated-radio", comparison-mask = 0xc, sources = ["
 
 [[registers.fields]]
 name = "RFPLL_CAPACITOR_SEARCH_STATUS"
-values = [{ name = "ACCEPTED", value = 0, description = "The search counts the candidate into its average, in either direction.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }, { name = "ENDS_DESCENT", value = 1, description = "The second candidate that reads it ends the search downwards; upwards it counts for nothing.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }, { name = "ENDS_ASCENT", value = 2, description = "The second candidate that reads it ends the search upwards; downwards it counts for nothing.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }]
+values = [{ name = "ACCEPTED", value = 0, description = "The search counts the candidate into its average, in either direction.", sources = ["BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }, { name = "TOO_SMALL", value = 1, description = "The capacitor is below the band that serves: the ROM adds two to it. The second candidate that reads so ends a search downwards.", sources = ["S31_RFPLL_CAPACITOR_WHOSE_20261231", "BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }, { name = "TOO_LARGE", value = 2, description = "The capacitor is above that band: the ROM takes two off it. The second candidate that reads so ends a search upwards.", sources = ["S31_RFPLL_CAPACITOR_WHOSE_20261231", "BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"] }]
 bits = "3:2"
 class = "plain"
-description = "RFPLL capacitor-search status field."
+description = "Where the capacitor in use stands against the band that serves. Code 3 the vendor's code tells from 0 alone."
 
 [[registers]]
 name = "RFPLL_CHARGE_PUMP_LOCK_STATUS"
