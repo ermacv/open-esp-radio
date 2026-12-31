@@ -16,14 +16,14 @@ use std::task::Wake;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Operation};
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
-use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant};
+use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant, QueueNotify};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Install, PhyRate, PortPools, RxMeta, StationChannel,
+    Install, PhyRate, PortPools, RxMeta, Signal, StationChannel,
 };
 use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
@@ -72,7 +72,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -171,10 +171,16 @@ fn runs<'f>(clock: &VirtualClock, tasks: &mut [Pin<&mut (dyn Future<Output = ()>
 
 /// The network behind the station: it sends nothing, and keeps each unit that it is lent until somebody lets
 /// go of it, which wakes nobody.
-struct Keeps<'k>(&'k RefCell<Vec<LentData<ModelLent, 1>>>);
+struct Keeps<'k> {
+    units: &'k RefCell<Vec<LentData<ModelLent, 1>>>,
+    /// Raised as its room grew, until a receive round begins.
+    room: &'k Cell<Signal>,
+}
 
 impl Receives<ModelLent, 1> for Keeps<'_> {
-    fn round_begins(&mut self) {}
+    fn round_begins(&mut self) {
+        self.room.set(Signal::Quiet);
+    }
     type Cell<'n>
         = &'n mut Self
     where
@@ -197,7 +203,7 @@ impl Receives<ModelLent, 1> for Keeps<'_> {
 
 impl LendsUnit<ModelLent, 1> for &mut Keeps<'_> {
     fn lend(self, data: LentData<ModelLent, 1>) {
-        self.0.borrow_mut().push(data);
+        self.units.borrow_mut().push(data);
     }
 }
 
@@ -227,7 +233,10 @@ impl Sends<ModelRoom, 1, MSDU> for Keeps<'_> {
 
 impl NetworkWake for Keeps<'_> {
     fn poll_ready(&mut self, _: &mut Context<'_>) -> NetworkReady {
-        NetworkReady::default()
+        NetworkReady {
+            receives: self.room.get(),
+            ..NetworkReady::default()
+        }
     }
 }
 
@@ -237,6 +246,10 @@ struct World {
     air: RefCell<Air>,
     says: Cell<bool>,
     kept: RefCell<Vec<LentData<ModelLent, 1>>>,
+    /// What that network raised of its room.
+    room: Cell<Signal>,
+    /// Whether its room grows as the next pass begins.
+    grows: Cell<bool>,
     gate: Gate,
     asked: Asked,
 }
@@ -293,6 +306,25 @@ fn data() -> Vec<u8> {
     frame
 }
 
+/// What wakes the data's level. A pass registers with it first of all, behind the end of the wait: there the network's
+/// room may grow, and wakes nobody.
+struct Told<'a> {
+    told: &'a AtomicWaker,
+    world: &'a World,
+}
+
+impl QueueNotify for Told<'_> {
+    fn register(&self, cx: &mut Context<'_>) {
+        QueueNotify::register(self.told, cx);
+        if self.world.grows.take() {
+            self.world.room.set(Signal::Raised);
+        }
+    }
+    fn notify(&self) {
+        QueueNotify::notify(self.told);
+    }
+}
+
 /// The data's level: one installation behind the other over `air`, what each showed in `shown`.
 struct Radio<'p, T> {
     lane: radio::RadioEnd<'p, OfRadio<T>, PortOn>,
@@ -326,7 +358,10 @@ async fn data_level<T: Once>(
                 // The station has its block for the program's life, one of this port's too.
                 let mut port = Port::new(install.key, port_on(1)).behind(installation, 1);
                 world.gate.passes(0).await;
-                let mut behind = Keeps(&world.kept);
+                let mut behind = Keeps {
+                    units: &world.kept,
+                    room: &world.room,
+                };
                 let mut fragments = [const { FragmentContext::new() }; 3];
                 let mut place = MaybeUninit::uninit();
                 let mut engine = DataEngine::<'_, '_, T>::place(
@@ -380,7 +415,7 @@ async fn data_level<T: Once>(
                             reads: &mut &world.asked,
                         },
                         up,
-                        (told, controller),
+                        (&Told { told, world }, controller),
                         &clock,
                     )
                     .await;
@@ -507,6 +542,10 @@ enum Does {
     /// The level is asked of its engine, and has answered this often.
     Asks,
     HasAnswered(u32),
+    /// The level is woken for nothing, and the network's room grows between the end of its wait and its pass.
+    Grows,
+    /// A receive round has begun since.
+    HasTakenIt,
 }
 
 /// The software's curve.
@@ -615,6 +654,8 @@ fn with_secrets<T: Once>(
         air: RefCell::new(Air::new(Network::Open, Duration::ZERO)),
         says: Cell::new(false),
         kept: RefCell::default(),
+        room: Cell::new(Signal::Quiet),
+        grows: Cell::new(false),
         gate: Gate {
             open: Cell::new(true),
             waits: [const { AtomicWaker::new() }; 2],
@@ -727,6 +768,14 @@ fn with_secrets<T: Once>(
                 waits.expect("a level that sleeps waits for it").wake();
             }
             Does::HasAnswered(often) => assert_eq!(world.asked.answered.get(), often),
+            Does::Grows => {
+                world.grows.set(true);
+                level_told.wake();
+            }
+            Does::HasTakenIt => {
+                assert!(!world.grows.get(), "a pass began");
+                assert_eq!(world.room.get(), Signal::Quiet, "a round took the word");
+            }
         };
         let owner = pin!(async {
             curve::serve(&mut Software, &mut (token, ())).await;
@@ -838,6 +887,23 @@ fn a_question_of_the_engine_is_answered_by_a_level_that_rests() {
             clock.wait_until(clock.now().saturating_add(ms(1))).await;
             does(Does::HasAnswered(often));
         }
+        stops(asks).await;
+    });
+}
+
+/// What comes between the end of a wait and the pass behind it is not in what that pass is over, and wakes nobody: the
+/// level sees it before it waits again.
+#[test]
+fn what_comes_between_a_wait_and_its_pass_is_not_lost() {
+    station_of::<Grown>(By::Product, async |asks, clock, does| {
+        let (_, asks) = connects(asks, true).await;
+        clock.wait_until(clock.now().saturating_add(ms(5))).await;
+        does(Does::Grows);
+        // The time goes on only where every task rests.
+        clock
+            .wait_until(clock.now().saturating_add(Duration::from_micros(1)))
+            .await;
+        does(Does::HasTakenIt);
         stops(asks).await;
     });
 }
