@@ -403,14 +403,23 @@ impl Raw {
                 kind,
                 ..
             } => {
+                // An NFRP, 7: 34 for an answer of 52 us behind L-SIG, two 4x HE-LTF at 3.2 us, and a user field that
+                // names the first identifier of eighteen (IEEE Std 802.11-2024, 9.3.1.22.9, 27.3.18).
+                let feedback = *kind == 7;
+                let (length, training) = if feedback {
+                    (34_u64, 2 << 20 | 1 << 23)
+                } else {
+                    (244, 1 << 20)
+                };
                 let common = u64::from(*kind)
-                    | 244_u64 << 4
+                    | length << 4
                     | u64::from(*sense) << 17
-                    | 1 << 20
+                    | training
                     | 20 << 28
-                    | 1 << 36
+                    | if feedback { 0 } else { 1 << 36 }
                     | 0x1ff << 54;
-                let [a, b, c, d, e, ..] = (u64::from(*aid) | 61 << 13 | 60 << 32).to_le_bytes();
+                let unit = if feedback { 0 } else { 61 << 13 };
+                let [a, b, c, d, e, ..] = (u64::from(*aid) | unit | 60 << 32).to_le_bytes();
                 put(&[0x24, 0, 0, 0]);
                 put(to);
                 put(ap);

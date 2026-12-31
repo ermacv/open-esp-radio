@@ -24,6 +24,11 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "feedback",
+            within: Duration::from_secs(60),
+            run: feedback,
+        },
+        Case {
             name: "status",
             within: Duration::from_secs(120),
             run: status,
@@ -1308,4 +1313,55 @@ pub(crate) fn status_of_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
         STEP,
     )?;
     Ok(())
+}
+
+/// MEASURE (tasks/772, 21): Triggers for the NDP feedback report (NFRP) to eighteen identifiers from the one named on, the
+/// asked board's among them or not, and with a queue below and over the threshold of 256 octets; its MAC counts.
+fn feedback(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let listening = ear::the_laptop_listens(cx, "feedback.pcap", CHANNEL)?;
+    const OWN: u16 = Cycle::AID;
+    for (name, aid, kind, words) in [
+        ("basic", OWN, 0_u8, &[][..]),
+        ("first", OWN, 7, &[]),
+        ("last-of-eighteen", OWN - 17, 7, &[]),
+        ("one-below", OWN - 18, 7, &[]),
+        ("one-above", OWN + 1, 7, &[]),
+        ("waits-128", OWN, 7, &[software(2, 128), valid(4, 1)]),
+        ("waits-512", OWN, 7, &[software(2, 512), valid(4, 1)]),
+        ("waits-64k", OWN, 7, &[software(2, 65_600), valid(4, 1)]),
+        ("waits-64k-not-valid", OWN, 7, &[software(2, 65_600)]),
+        ("first-again", OWN, 7, &[]),
+    ] {
+        for micros in PLAIN.iter().chain(words) {
+            let _set = cx
+                .device(asks)?
+                .call(WatchChannel { micros: *micros }, STEP)?;
+        }
+        let ahead = cx.device(asks)?.call(READ, STEP)?;
+        let frame = Raw::Trigger {
+            ap: Cycle::AP,
+            to: [0xff; 6],
+            aid,
+            sense: false,
+            kind,
+            after_millis: 2,
+        };
+        let went = cx.device(speaks)?.call(
+            Probe {
+                frames: 0,
+                measure: Some(Measure::Frames(frame, 100)),
+            },
+            STEP,
+        )?;
+        let behind = cx.device(asks)?.call(READ, STEP)?;
+        keep(
+            cx,
+            asks,
+            &format!("feedback/{name}"),
+            &serde_json::json!({ "went": format!("{went:?}"), "ahead": ahead, "behind": behind }),
+        );
+    }
+    ear::heard(listening).map(|_| ())
 }

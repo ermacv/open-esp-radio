@@ -1736,9 +1736,18 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
             0x2010_43a4,
             0x2010_43a8,
             0x2010_4394,
+            // The last Trigger and its answer.
+            0x2010_44f4,
+            0x2010_44f8,
+            0x2010_44fc,
+            0x2010_4500,
+            0x2010_450c,
+            0x2010_4510,
+            0x2010_4514,
+            0x2010_4518,
         ])
         .map(measured_word);
-    for window in told.iter_mut().take(12) {
+    for window in told.iter_mut().take(16) {
         window.lasted = words.next().unwrap_or(0);
         window.busy = words.next().unwrap_or(0);
     }
