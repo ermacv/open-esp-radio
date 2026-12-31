@@ -5158,8 +5158,14 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     let offered = ht_access_point(Some(ChannelWidth::Mhz40Below));
     let ht40 = request::<WideCaps>(PHY_NON_HT_AND_HT, Width::Mhz40);
     let decided = |request: &_, access_point: &_, wide: &[_]| {
-        negotiate(request, Some(test_he_power()), access_point, wide, scanned)
-            .map(|(channel, phy)| (channel, phy.mode()))
+        negotiate(
+            request,
+            (Some(test_he_power()), UnmetHe::Binding),
+            access_point,
+            wide,
+            scanned,
+        )
+        .map(|(channel, phy)| (channel, phy.mode()))
     };
     assert_eq!(
         decided(&ht40, &offered, &[below]),
@@ -5232,7 +5238,7 @@ fn an_ht_join_needs_the_basic_ht_rates_of_the_network() {
         offered.set_ht_operation_ie(Some(operation));
         negotiate(
             &request::<WideCaps>(formats, Width::Mhz40),
-            Some(test_he_power()),
+            (Some(test_he_power()), UnmetHe::Binding),
             &offered,
             &[below],
             scanned,

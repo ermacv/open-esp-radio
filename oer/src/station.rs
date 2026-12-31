@@ -24,7 +24,7 @@ pub use oer_protocols_ieee80211_core_controller::{
 pub use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
-    association::{StaPhyRequest, StaPhyRequestError},
+    association::{HeDemand, StaPhyRequest, StaPhyRequestError},
     join::{
         association::StaAssociationPolicy,
         sae::{StaSaeFailure, StaSaePolicy},
@@ -34,7 +34,7 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
         BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds, StaDisconnectReason,
         StaProfile, StaSecurity,
     },
-    policy::StaPolicy,
+    policy::{StaPolicy, UnmetHe},
     request::StationListenInterval,
 };
 /// The secrets of a network, and how an access point is asked about an association.
