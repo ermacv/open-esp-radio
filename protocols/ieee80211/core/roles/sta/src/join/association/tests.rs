@@ -28,7 +28,7 @@ fn begin(now: Instant) -> StaAssociationRuntime {
 }
 
 fn transmit(runtime: &mut StaAssociationRuntime, now: Instant) -> StaAssociationAttempt {
-    let StaAssociationPoll::Transmit(attempt) = runtime.poll(now, &POLICY) else {
+    let Ok(StaAssociationPoll::Transmit(attempt)) = runtime.poll(now, &POLICY) else {
         panic!("the request is due");
     };
     attempt
@@ -75,9 +75,9 @@ fn association_runtime_owns_epoch_schedule_and_timeout() {
 
     for millis in 0..=1_000 {
         match runtime.poll(at(millis), &POLICY) {
-            StaAssociationPoll::Idle => {}
-            StaAssociationPoll::Transmit(attempt) => attempts.push((millis, attempt)),
-            StaAssociationPoll::Failed { failure } => {
+            Ok(StaAssociationPoll::Idle) => {}
+            Ok(StaAssociationPoll::Transmit(attempt)) => attempts.push((millis, attempt)),
+            Err(failure) => {
                 assert_eq!(failure, StaAssociationFailure::Timeout);
                 timed_out_at = Some(millis);
                 break;
@@ -95,9 +95,7 @@ fn association_runtime_owns_epoch_schedule_and_timeout() {
     // Asked again it says the same.
     assert_eq!(
         runtime.poll(at(1_001), &POLICY),
-        StaAssociationPoll::Failed {
-            failure: StaAssociationFailure::Timeout
-        }
+        Err(StaAssociationFailure::Timeout)
     );
 }
 
@@ -107,7 +105,7 @@ fn the_next_deadline_is_the_next_request_or_the_epoch_deadline() {
     assert_eq!(runtime.next_deadline(&POLICY), at(5));
     transmit(&mut runtime, at(5));
     assert_eq!(runtime.next_deadline(&POLICY), at(165));
-    assert_eq!(runtime.poll(at(164), &POLICY), StaAssociationPoll::Idle);
+    assert_eq!(runtime.poll(at(164), &POLICY), Ok(StaAssociationPoll::Idle));
     for request in 1..7 {
         transmit(&mut runtime, at(5 + request * 160));
     }
@@ -185,7 +183,7 @@ fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
     for millis in 1..=1_126 {
         assert_eq!(
             runtime.poll(at(millis), &POLICY),
-            StaAssociationPoll::Idle,
+            Ok(StaAssociationPoll::Idle),
             "comeback has not elapsed"
         );
     }

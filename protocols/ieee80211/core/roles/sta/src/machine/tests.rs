@@ -4370,7 +4370,7 @@ fn a_message3_that_comes_again_is_answered_once_it_counts_on() {
         else {
             panic!()
         };
-        let rsn = connected.rsn.as_mut().unwrap();
+        let rsn = connected.protected.rsn_mut().unwrap();
         assert_eq!(rsn.supplicant.replay_counter().get(), 3);
     });
 }

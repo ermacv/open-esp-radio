@@ -390,11 +390,17 @@ pub struct ChannelCoordinator<C> {
     /// lost upstream may have stopped it. One that stopped by itself is wanted
     /// again by its owner's word alone.
     wanted: bool,
-    /// When the access point last announced a move to where the station
-    /// joins.
-    last_follow: Option<Instant>,
-    /// The interval the next move to where the station joins waits for.
-    follow_interval: Duration,
+    /// The access point's moves to where the station joins.
+    follows: Follows,
+}
+
+/// The access point's moves to where the station joins, and how soon the next may be.
+#[derive(Clone, Copy, Debug)]
+enum Follows {
+    /// It announced none yet: the first waits for nothing.
+    Never,
+    /// It announced the last at `at`, and the next waits for `interval` behind it.
+    Since { at: Instant, interval: Duration },
 }
 
 impl<C: InstanceChannel> ChannelCoordinator<C> {
@@ -404,18 +410,18 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
             upstream: Upstream::None,
             access_point: AccessPoint::Stopped(Home::None),
             wanted: false,
-            last_follow: None,
-            follow_interval: policy.min_follow_interval,
+            follows: Follows::Never,
         }
     }
 
     /// A join the access point moved for failed: the next follow waits
     /// twice as long, up to the policy's ceiling.
     pub fn follow_failed(&mut self) {
-        self.follow_interval = self
-            .follow_interval
-            .saturating_mul(2)
-            .lesser(self.policy.max_follow_interval);
+        if let Follows::Since { interval, .. } = &mut self.follows {
+            *interval = interval
+                .saturating_mul(2)
+                .lesser(self.policy.max_follow_interval);
+        }
     }
 
     /// The station, beside the running access point, joins on a channel
@@ -423,8 +429,8 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
     /// the policy decides how soon again. This inspection changes no state: the arbiter
     /// commits the announcement only after its complete schedule fits.
     pub fn station_joining_away(&self, now: Instant) -> JoinAway {
-        if let Some(last) = self.last_follow {
-            let retry_at = last.saturating_add(self.follow_interval);
+        if let Follows::Since { at, interval } = self.follows {
+            let retry_at = at.saturating_add(interval);
             if now < retry_at {
                 return JoinAway::TooSoon { retry_at };
             }
@@ -436,7 +442,11 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
 
     /// Commit the follow whose announcement and timeout the arbiter admitted.
     pub(super) fn follow_announced(&mut self, now: Instant) {
-        self.last_follow = Some(now);
+        let interval = match self.follows {
+            Follows::Never => self.policy.min_follow_interval,
+            Follows::Since { interval, .. } => interval,
+        };
+        self.follows = Follows::Since { at: now, interval };
     }
 
     /// Its owner wants the access point to run: on the upstream's channel beside a connected station,
@@ -492,7 +502,9 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
 
     /// The station connected to the upstream on `channel`.
     pub fn station_connected(&mut self, channel: C) -> Option<CoordinatorAction<C>> {
-        self.follow_interval = self.policy.min_follow_interval;
+        if let Follows::Since { interval, .. } = &mut self.follows {
+            *interval = self.policy.min_follow_interval;
+        }
         self.upstream = Upstream::Connected(channel);
         self.start_if_wanted()
     }

@@ -635,3 +635,22 @@ fn an_sa_query_asks_for_a_turn_only_where_it_can_use_one() {
     let next = management.deadline(SendRoom::Free).unwrap();
     assert!(next < at(1_024));
 }
+
+/// One answer to the access point's SA Query has a place: another Request that comes before it went waits for the
+/// peer's retry, and once it went nothing is owed.
+#[test]
+fn a_second_sa_query_request_does_not_take_the_place_of_the_answer_to_the_first() {
+    use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryMatch;
+    use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
+    let of = |identifier: u16| SaQueryTransaction::from_bytes([0; 2]).with_identifier(identifier);
+    let mut protection = ManagementProtection::new();
+    for identifier in [1, 1, 2] {
+        let transaction = of(identifier);
+        let heard = protection.received_query(SaQuery::Request { transaction });
+        assert_eq!(heard, SaQueryMatch::Another);
+    }
+    let answer = SaQuery::Response { transaction: of(1) };
+    assert_eq!(protection.turn(at(0), &SA_QUERY), Some(answer));
+    protection.submitted(answer);
+    assert_eq!(protection.turn(at(0), &SA_QUERY), None);
+}

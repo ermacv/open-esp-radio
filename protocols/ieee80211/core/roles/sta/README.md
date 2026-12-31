@@ -331,7 +331,8 @@ Module map:
   and their retry policy;
 - `association`: association capability selection from the scan record;
 - `power_save`: what the access point knows of the station's power state and
-  the TIM's decision;
+  the TIM's decision. **The station does not sleep**: it tells its access point that it is away where it visits another
+  channel, and its radio receives all the while;
 - `link_monitor`: how long a silent access point is waited for (`StaLinkPolicy`);
 - the station's SAE PMKSA cache, `oer_protocols_ieee80211_core_security_rsn::pmksa::PmksaCache` keyed
   by BSSID and SSID, owned by the station across connections;
@@ -812,11 +813,3 @@ again until something came to it.
 None of these normal lifecycle paths adds fail-stop behavior.
 
 Module tests exercise stale handshake and rule ends and what is said of a group key.
-
-## Known defects
-
-**Behaviour**
-
-- **No modem sleep.** Only `power_save.rs` is in the machine: the station
-  tells its access point its power state, and never sleeps. No power save
-  on hardware.
