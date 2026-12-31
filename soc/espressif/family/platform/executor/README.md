@@ -44,7 +44,8 @@ table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
 `LevelPlace`, whose operations name who may call each) is one static: the
 stage (`Empty`, `Started` with the start, `Running`, `Ended`), the storage of
 the future, the slot of the line's pend and the one-slot hand-over of the end, which carries
-the output.
+the output. A task that never ends names no output in `level_task!`: its place has no such hand-over, and `Running::ended`
+of it does not build.
 
 - `bind` takes the entry's token: the router gives the closed line's pend, which goes to the slot once, and its control (enable,
   disable, clear). The owner's handle, `LevelLine`, holds the place's owner
