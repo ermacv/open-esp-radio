@@ -54,6 +54,11 @@ pub(crate) const CASES: Group = Group::built(
             run: formats,
         },
         Case {
+            name: "receiver-bits",
+            within: Duration::from_secs(900),
+            run: receiver_bits,
+        },
+        Case {
             name: "refusals",
             within: Duration::from_secs(120),
             run: refusals,
@@ -394,6 +399,85 @@ fn refusals(cx: &mut Cx<'_>) -> Result<(), Failure> {
         keep(cx, AP, &format!("{name}/came"), &came);
     }
     ear::heard(listening).map(|_| ())
+}
+
+/// MEASURE (tasks/772, 26, 5): each bit of two words of the baseband turned over by itself at the receiver, with frames of
+/// the two shapes and of HE SU sent to it, and put back.
+fn receiver_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let rows = (0..=3_u32)
+        .chain(6..=10)
+        .map(|bit| (0_u32, bit))
+        .chain((6..=31).map(|bit| (1, bit)));
+    beside(cx, "bits-none-before")?;
+    for (place, bit) in rows {
+        let name = format!("bits-{place}-{bit:02}");
+        let turn = oer_hil_services_wifi_port::WatchChannel {
+            micros: 0xf000_0000 | place << 22 | bit,
+        };
+        let there = cx.device(AP)?.call(turn, STEP)?;
+        keep(cx, AP, &format!("{name}/there"), &there);
+        let beside_it = beside(cx, &name);
+        let back = cx.device(AP).and_then(|device| device.call(turn, STEP));
+        let whole = match back {
+            Ok(back) => {
+                keep(cx, AP, &format!("{name}/back"), &back);
+                few(cx, 0, &format!("{name}/su-behind"))
+            }
+            Err(error) => Err(error),
+        };
+        if beside_it.is_err() || !matches!(whole, Ok(FEW)) {
+            cx.measure(
+                format!("{name}/lost"),
+                serde_json::json!(format!("{beside_it:?} {whole:?}")),
+            );
+            joined(cx, Protection::Open, Reserves::Nothing)?;
+        }
+    }
+    beside(cx, "bits-none-behind")?;
+    let _off = cx.device(station)?;
+    Ok(())
+}
+
+const FEW: u16 = 20;
+
+/// LDPC, 1x HE-LTF and HE SU to the access point, beside what stands there.
+fn beside(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+    for (shape, code) in [("ldpc", 2), ("ltf1x", 1), ("su", 0)] {
+        few(cx, code, &format!("{name}/{shape}"))?;
+    }
+    Ok(())
+}
+
+/// A few full frames of a shape at HE-MCS 0: how many came whole.
+fn few(cx: &mut Cx<'_>, code: u32, name: &str) -> Result<u16, Failure> {
+    let [station, _] = STATIONS;
+    let shaped = |shape: u32| oer_hil_services_wifi_port::WatchChannel {
+        micros: shape << 24 | 10,
+    };
+    goes_at(cx, station, 0, HeGuard::Ltf2xNs800)?;
+    let _before = cx.device(station)?.call(shaped(code), STEP)?;
+    let _before = cx.device(AP)?.call(shaped(0), STEP)?;
+    take(cx, AP)?;
+    let send = Send {
+        to: 0,
+        first: 0,
+        frames: FEW,
+        long: Long::Full,
+        pace: Pace::AtOnce,
+        category: Category::BestEffort,
+    };
+    let sent = settled(station, cx.device(station)?.call(send, STEP)?)?;
+    let received = take(cx, AP)?;
+    let came = cx.device(AP)?.call(shaped(0), STEP)?;
+    keep(cx, AP, &format!("{name}/came"), &came);
+    let [of, ..] = received.from;
+    cx.measure(
+        format!("{name}/whole"),
+        serde_json::json!([sent.acknowledged, of.whole, of.mismatched]),
+    );
+    Ok(of.whole)
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.

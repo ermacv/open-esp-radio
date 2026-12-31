@@ -390,40 +390,51 @@ async fn live<'id, 'w>(
                         use core::sync::atomic::Ordering::SeqCst;
                         use oer_ip_espressif_wifi_mac_block::SHAPE;
                         use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::TOLD;
-                        // MEASURE: the shape of the PPDUs in the highest octet; what came of each format.
-                        SHAPE.store(asked >> 24, SeqCst);
-                        let since =
-                            left.zip(radio.port.channel_busy())
-                                .map(|((at, first), last)| {
-                                    let lasted = timer.now().saturating_duration_since(at);
-                                    let busy =
-                                        CHANNEL_BUSY_RATE.time_down(last.since(first).wide());
-                                    (lasted.record_micros(), busy.record_micros())
-                                });
-                        let mut watched = radio.watches(asked & 0xff_ffff, timer).await;
-                        if let ChannelWatched::Watched(windows) = &mut watched {
-                            for (window, [count, first, last]) in windows.iter_mut().zip(&TOLD) {
-                                window.lasted = count.swap(0, SeqCst);
-                                window.busy = first.swap(0, SeqCst);
-                                last.store(0, SeqCst);
-                            }
-                            // Behind the eight formats, the receiver's fourteen counts by twos, as they rose.
-                            let counts = radio.port.receive_counts();
-                            if let Some((was, now)) = counted.zip(counts) {
-                                let rose = |(was, now): (&u32, &u32)| now.wrapping_sub(*was);
-                                let mut rises = was.iter().zip(&now).map(rose);
-                                for window in windows.iter_mut().skip(8).take(7) {
-                                    window.lasted = rises.next().unwrap_or(0);
-                                    window.busy = rises.next().unwrap_or(0);
+                        // MEASURE: 0xf0 in the highest octet turns one bit of the receiver's over: its place in 23:22, the word
+                        // of the place in 13:5, its number in 4:0. Read and written with nothing between, in the task that
+                        // makes the PHY's procedures too.
+                        if asked >> 24 == 0xf0 {
+                            let mut windows = [service::Window::default(); service::WINDOWS];
+                            let [told, ..] = &mut windows;
+                            (told.lasted, told.busy) = turned(asked);
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(windows)))
+                        } else {
+                            // MEASURE: the shape of the PPDUs in the highest octet; what came of each format.
+                            SHAPE.store(asked >> 24, SeqCst);
+                            let since =
+                                left.zip(radio.port.channel_busy())
+                                    .map(|((at, first), last)| {
+                                        let lasted = timer.now().saturating_duration_since(at);
+                                        let busy =
+                                            CHANNEL_BUSY_RATE.time_down(last.since(first).wide());
+                                        (lasted.record_micros(), busy.record_micros())
+                                    });
+                            let mut watched = radio.watches(asked & 0xff_ffff, timer).await;
+                            if let ChannelWatched::Watched(windows) = &mut watched {
+                                for (window, [count, first, last]) in windows.iter_mut().zip(&TOLD)
+                                {
+                                    window.lasted = count.swap(0, SeqCst);
+                                    window.busy = first.swap(0, SeqCst);
+                                    last.store(0, SeqCst);
+                                }
+                                // Behind the eight formats, the receiver's fourteen counts by twos, as they rose.
+                                let counts = radio.port.receive_counts();
+                                if let Some((was, now)) = counted.zip(counts) {
+                                    let rose = |(was, now): (&u32, &u32)| now.wrapping_sub(*was);
+                                    let mut rises = was.iter().zip(&now).map(rose);
+                                    for window in windows.iter_mut().skip(8).take(7) {
+                                        window.lasted = rises.next().unwrap_or(0);
+                                        window.busy = rises.next().unwrap_or(0);
+                                    }
+                                }
+                                if let ([.., told], Some((lasted, busy))) = (windows, since) {
+                                    (told.lasted, told.busy) = (lasted, busy);
                                 }
                             }
-                            if let ([.., told], Some((lasted, busy))) = (windows, since) {
-                                (told.lasted, told.busy) = (lasted, busy);
-                            }
+                            counted = radio.port.receive_counts();
+                            left = radio.port.channel_busy().map(|busy| (timer.now(), busy));
+                            Reply::Host(Answer::ChannelWatched(watched))
                         }
-                        counted = radio.port.receive_counts();
-                        left = radio.port.channel_busy().map(|busy| (timer.now(), busy));
-                        Reply::Host(Answer::ChannelWatched(watched))
                     }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),
@@ -1310,4 +1321,25 @@ const fn ended(settled: &Settled) -> u16 {
     } else {
         settled.acknowledged.saturating_add(settled.lost)
     }
+}
+
+/// MEASURE (tasks/772, 26): the bit that `asked` names turned over, where its place allows it: the word before and behind.
+/// Bit 31 of the place's field unused; 0x0020_0000 reads alone.
+fn turned(asked: u32) -> (u32, u32) {
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    let (word, bit) = ((asked >> 5 & 0x1ff) as usize, 1_u32 << (asked & 31));
+    let (address, allowed) = match asked >> 22 & 3 {
+        // The antenna, the gain control's switch and the bits beside them stay out, and the two proven switches.
+        0 => (0x2010_7030, 0x0000_07cf),
+        // The channel's width, 4:0, and VHT_SUPPORT, 5, stay out.
+        1 => (0x2010_7ce4, 0xffff_ffc0),
+        // The receiver's block, up to 0x20107bff.
+        2 if word < 256 => (0x2010_7800_usize.wrapping_add(word.wrapping_mul(4)), !0),
+        _ => return (0, 0),
+    };
+    let before = measured_word(address);
+    if asked & 0x0020_0000 == 0 && bit & allowed != 0 {
+        measure_word(address, before ^ bit);
+    }
+    (before, measured_word(address))
 }
