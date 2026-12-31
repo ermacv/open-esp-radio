@@ -320,6 +320,8 @@ impl ReadKnown {
                 zero: (a.zero & b.zero) | (a.one & b.one),
                 one: (a.zero & b.one) | (a.one & b.zero),
             },
+            // A comparison answers 0 or 1.
+            Lt | Ltu => Self { zero: !1, one: 0 },
             Add | Sub if b.constant_value() == Some(0) => a,
             Add if a.constant_value() == Some(0) => b,
             Shl | Shr | Sar | RotateLeft | RotateRight | BitExtract
