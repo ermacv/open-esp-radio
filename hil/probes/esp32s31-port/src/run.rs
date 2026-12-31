@@ -906,7 +906,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
                     place.map_or(0, |word| word.load(core::sync::atomic::Ordering::SeqCst))
                 };
                 let [a, b, c, d] = word(from).to_le_bytes();
-                let [e, f, g, h] = word(from + 1).to_le_bytes();
+                let [e, f, g, h] = word(from.wrapping_add(1)).to_le_bytes();
                 return Probed::Counts([[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes));
             }
             None => {}
