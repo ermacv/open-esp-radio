@@ -3,6 +3,7 @@
 use super::he_join::{ELEMENTS, join};
 use super::lost::ours;
 use super::*;
+use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_wire::ht::{
     HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities, ht_capability_ie, ht_operation_ie,
 };
@@ -60,12 +61,17 @@ fn neighbour(last: u8, number: u8, elements: &[u8]) -> Vec<u8> {
 
 /// A station linked at `width` at the 31st millisecond, which has the channels 1 to 13.
 fn linked_at<'id>(mint: Mint<'id, TestPools>, width: Width) -> World<'id> {
+    linked_to(mint, width, &wide(&[]))
+}
+
+/// The same to the network of this beacon.
+fn linked_to<'id>(mint: Mint<'id, TestPools>, width: Width, network: &[u8]) -> World<'id> {
     let mut world = World::new(mint, 3);
     world.station.config.association = &ELEMENTS;
     let on = active(Channel::ghz2_4(HOME, ChannelWidth::Mhz40Above).unwrap());
     world.station.config.wide_channels = std::vec![on].leak();
     world.station.profile.as_mut().expect("the profile").phy = request(PHY_NON_HT_AND_HT, width);
-    join(&mut world, 0, 1, &wide(&[]));
+    join(&mut world, 0, 1, network);
     let response = with_element(&open_association_response(), &capability(true));
     world.receive(at(31), &response);
     world.run(at(31));
@@ -178,6 +184,109 @@ fn the_search_goes_by_what_the_last_beacon_says() {
         let mut world = linked_at(mint, Width::Mhz20);
         world.receive(at(100), &wide(&[&TAKES]));
         assert_eq!(visits(&mut world, far(10)), []);
+    });
+}
+
+/// A network that is able of 40 MHz and runs at 20 as it is joined: the station says that it is able too, and has the
+/// duty that goes with that. Whoever is silent there lets the network widen over a neighbour that the station alone hears.
+#[test]
+fn a_station_that_joins_a_narrowed_network_looks_too() {
+    installed(|mint| {
+        let narrowed = network(ChannelWidth::Mhz20, &[&TAKES]);
+        let mut world = linked_to(mint, Width::Mhz40, &narrowed);
+        world.receive(at(100), &narrowed);
+        assert_eq!(visits(&mut world, at(100 + INTERVAL - 1)).len(), 24);
+    });
+}
+
+/// The port's channel, and how wide the link's frames go.
+fn runs_on(world: &World<'_>) -> (ChannelWidth, Widest) {
+    let link = world.link.as_ref().expect("the link is there");
+    (world.port.on.channel().width(), link.data.bss.widest)
+}
+
+/// The network widens: the port goes to its second channel once, and the link's frames go as wide from there on, by the
+/// last beacon's word. A network that swings moves nothing more, and one of 20 MHz moves nothing at all.
+#[test]
+fn a_link_follows_its_network_as_it_widens() {
+    const NAMES: [u8; 4] = [59, 2, 83, 81];
+    let (narrow, above) = (ChannelWidth::Mhz20, ChannelWidth::Mhz40Above);
+    installed(|mint| {
+        let narrowed = network(narrow, &[&NAMES]);
+        let mut world = linked_to(mint, Width::Mhz40, &narrowed);
+        world.receive(at(100), &narrowed);
+        world.run(at(100));
+        assert_eq!(runs_on(&world).0, narrow);
+        world.take();
+        for (turn, (says, widest, moved)) in [
+            (above, Widest::Channel, 1),
+            (narrow, Widest::Mhz20, 0),
+            (above, Widest::Channel, 0),
+            // Its second channel is on a side that the station has not.
+            (ChannelWidth::Mhz40Below, Widest::Mhz20, 0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = at(200 + 100 * turn as u32);
+            world.receive(now, &network(says, &[&NAMES]));
+            world.run(now);
+            assert_eq!(runs_on(&world), (above, widest), "{turn}");
+            let retuned = world.take();
+            let retuned = retuned
+                .iter()
+                .filter(|seen| matches!(seen, Seen::Retune(_)));
+            assert_eq!(retuned.count(), moved, "{turn}");
+        }
+        assert!(world.station.is_connected());
+    });
+    installed(|mint| {
+        let mut world = linked_to(mint, Width::Mhz20, &network(narrow, &[]));
+        world.receive(at(100), &network(above, &[&NAMES]));
+        world.run(at(100));
+        assert_eq!(runs_on(&world).0, narrow);
+    });
+}
+
+/// A way there that did not begin is asked for again by the next beacon that says the width, and by none that does not.
+#[test]
+fn a_way_that_did_not_begin_is_asked_for_by_the_next_beacon() {
+    let (narrow, above) = (ChannelWidth::Mhz20, ChannelWidth::Mhz40Above);
+    installed(|mint| {
+        let mut world = linked_to(mint, Width::Mhz40, &network(narrow, &[]));
+        for (now, refused, says, stands) in [
+            (at(100), true, above, narrow),
+            (at(200), false, narrow, narrow),
+            (at(300), false, above, above),
+        ] {
+            if refused {
+                world.switches.on(Switch::RefuseMove);
+            }
+            world.receive(now, &network(says, &[]));
+            world.run(now);
+            assert!(!world.switches.has(Switch::RefuseMove), "it was ordered");
+            assert_eq!(runs_on(&world).0, stands);
+        }
+        assert!(world.station.is_connected());
+    });
+}
+
+/// A beacon that says that the group's frames follow is heard out: the port goes half an interval later.
+#[test]
+fn the_group_s_frames_come_before_the_port_goes() {
+    let (narrow, above) = (ChannelWidth::Mhz20, ChannelWidth::Mhz40Above);
+    installed(|mint| {
+        let mut world = linked_to(mint, Width::Mhz40, &network(narrow, &[]));
+        // The TIM of a DTIM beacon with frames of the group.
+        world.receive(at(100), &network(above, &[&[5, 4, 0, 1, 1, 0]]));
+        world.run(at(100));
+        assert_eq!(runs_on(&world).0, narrow);
+        let half = Duration::from_micros(51_200);
+        let mut now = at(100);
+        while runs_on(&world).0 == narrow {
+            now = world.advance();
+        }
+        assert_eq!(now, at(100).saturating_add(half));
     });
 }
 

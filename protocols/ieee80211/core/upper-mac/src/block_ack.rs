@@ -108,7 +108,7 @@ pub use recipient::{
     RxBlockAckNegotiation, RxBlockAckSession,
 };
 pub use reorder::{
-    AdmittedMpdu, MAX_RX_REORDER_WINDOW, Passage, Received, RxReorderBuffer, RxReorderError,
+    AdmittedMpdu, Holds, MAX_RX_REORDER_WINDOW, Passage, Received, RxReorderBuffer, RxReorderError,
     RxReorderMoved, RxReorderMpdu, Stay,
 };
 

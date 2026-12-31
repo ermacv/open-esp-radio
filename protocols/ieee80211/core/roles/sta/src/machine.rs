@@ -122,7 +122,7 @@ use oer_protocols_ieee80211_core_upper_mac::qos::AcAdmission;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::action::ActionCategory;
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::channel::{Band, Channel, Ghz2_4Primary};
+use oer_protocols_ieee80211_wire::channel::{Band, Channel, ChannelWidth, Ghz2_4Primary};
 use oer_protocols_ieee80211_wire::channel_switch::{
     ChannelSwitch, ChannelSwitchMode, SupportedOperatingClasses, parse_channel_switch_action,
 };
@@ -132,6 +132,7 @@ use oer_protocols_ieee80211_wire::frame::{FrameProtection, ManagementSubtype};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
+use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 use {
     crate::{
         scan::{BssObservation, Overriding, ScanRoom, ScanTable},
@@ -1584,6 +1585,13 @@ enum Moves<C: InstanceChannel> {
     Told(C),
     /// The port went, and the access point was not heard there yet: until it is the station says nothing.
     Arrived,
+    /// It stays on its primary channel, and runs on a second one that the port does not hear, as its last beacon said. The
+    /// arbiter is to hear of it from `from` on: what the beacon announced to the group comes first. Each beacon says it
+    /// anew until the port is there.
+    Widens {
+        target: C,
+        from: Instant,
+    },
 }
 
 /// The silence that a network asks of its stations until it goes: nothing of theirs may go meanwhile
@@ -1620,11 +1628,38 @@ impl<C: InstanceChannel> Moves<C> {
     /// first one alone is news.
     fn announced(&mut self, target: C, mode: ChannelSwitchMode, at: Instant) {
         let known = match self {
-            Self::Stays | Self::Arrived => false,
+            Self::Stays | Self::Arrived | Self::Widens { .. } => false,
             Self::Announced { target: known, .. } | Self::Told(known) => *known == target,
         };
         if !known {
             *self = Self::Announced { target, mode, at };
+        }
+    }
+
+    /// A beacon says that the network runs on `target`, of our primary channel; `None`: on no more than the port
+    /// hears. A move of the network goes before it.
+    fn widens(&mut self, target: Option<C>, from: Instant) {
+        match (&*self, target) {
+            (Self::Announced { .. } | Self::Told(_) | Self::Arrived, _) => {}
+            (Self::Widens { target: known, .. }, Some(target)) if *known == target => {}
+            (Self::Stays | Self::Widens { .. }, Some(target)) => {
+                *self = Self::Widens { target, from };
+            }
+            (Self::Stays | Self::Widens { .. }, None) => *self = Self::Stays,
+        }
+    }
+
+    /// The port went to `to` from a channel of this primary number.
+    fn went(&mut self, to: C, from: Channel) {
+        match self {
+            _ if to.channel().primary() != from.primary() => *self = Self::Arrived,
+            Self::Widens { target, .. } if *target == to => *self = Self::Stays,
+            // What was heard since is still to be done.
+            Self::Stays
+            | Self::Arrived
+            | Self::Announced { .. }
+            | Self::Told(_)
+            | Self::Widens { .. } => {}
         }
     }
 }
@@ -3157,9 +3192,16 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                             SendRoom::Blocked if !connected.is_silent() => ProbeGoes::Later,
                             SendRoom::Free | SendRoom::Blocked => ProbeGoes::Now,
                         };
+                        let widens = match connected.moves {
+                            Moves::Widens { from, .. } => Some(from),
+                            _ => None,
+                        };
                         crate::time::earliest(
-                            watch.deadline(goes, &self.config.policy.link),
-                            connected.rests.until(),
+                            crate::time::earliest(
+                                watch.deadline(goes, &self.config.policy.link),
+                                connected.rests.until(),
+                            ),
+                            widens,
                         )
                     }
                     Standing::Confirms(_) | Standing::Tells | Standing::Reports => None,
@@ -3536,6 +3578,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 match &mut *state {
                     State::Join(join) => join.channel = channel,
                     State::Associated(Associated { member, link }) => {
+                        let from = member.channel.channel();
                         member.channel = channel;
                         match link {
                             // No beacon says it before the link stands.
@@ -3544,7 +3587,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                     member.peer.associated.widest(channel.channel());
                             }
                             Link::Connected(connected) => {
-                                connected.moves = Moves::Arrived;
+                                connected.moves.went(channel, from);
+                                if from.primary() == channel.channel().primary() {
+                                    let associated = &member.peer.associated;
+                                    member.bss.widest = associated.widest(channel.channel());
+                                }
                                 self.past.linked(channel.channel());
                             }
                         }
@@ -4793,7 +4840,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             stands.band(),
         );
         // Behind the news of a move a beacon names the channel that it goes to.
-        if let (Ok(beacon), Moves::Stays | Moves::Arrived) = (&beacon, &connected.moves)
+        if let (Ok(beacon), Moves::Stays | Moves::Arrived | Moves::Widens { .. }) =
+            (&beacon, &connected.moves)
             && let Some(rsn) = &mut connected.rsn
             && let Some(protection) = &mut rsn.management
             && let Some(what) = protection
@@ -4856,6 +4904,18 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let said = beacon.observation.operation;
             associated.width.hears(said.ht, said.class);
             member.bss = ruled(member.bss, &beacon, member.channel, associated);
+            let from = match beacon.observation.tim.map(|tim| tim.group) {
+                // Its group's frames come behind this beacon: they are over well before the next one.
+                Some(BufferedTraffic::Buffered) => {
+                    now.saturating_add(beacon.observation.interval.span().divided::<2>())
+                }
+                Some(BufferedTraffic::Clear) | None => now,
+            };
+            let wider = associated
+                .wider(stands)
+                .and_then(|wider| self.tuned(wider))
+                .filter(|wider| wider.channel().width() != ChannelWidth::Mhz20);
+            connected.moves.widens(wider, from);
             if connected.power.beacon(beacon.observation.tim) == PowerSaveDecision::SendActive
                 && connected.transmission != Transmission::Waking
             {
@@ -5416,6 +5476,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Standing::Confirms(deadline) => deadline.deadline(),
             Standing::Tells | Standing::Reports | Standing::Stands(_) => self.lasts(now),
         };
+        if let (Standing::Stands(_), Moves::Widens { target, from }) =
+            (&connected.standing, &connected.moves)
+            && *from <= now
+        {
+            let target = *target;
+            connected.moves = Moves::Stays;
+            arbiter.upstream(now, UpstreamFact::Widened(target));
+        }
         if let (Standing::Stands(_), Moves::Announced { target, mode, at }) =
             (&connected.standing, &connected.moves)
         {

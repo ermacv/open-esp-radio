@@ -95,6 +95,7 @@ and its retune is a request of the machine above.
 |---|---|---|---|---|
 | `Move::Station` | home | the order's channel, and home again | in its window, before `back` | `Moved`, at home |
 | `Move::Home` | home | the order's channel | in its window | `Moved`, there |
+| `Move::Widens` | home | the order's channel, of the same primary | in its window | `Moved`, there |
 | `Move::Bss` | home | the announced channel | from the announced switch on | `Moved`, there, with the next target time |
 
 - **An order brings the permit of the run with the channel it stands on** (`Stands`), and the

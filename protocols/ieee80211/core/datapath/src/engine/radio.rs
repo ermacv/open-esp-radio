@@ -124,6 +124,9 @@ pub enum Leaves {
     Station,
     /// For good: all that runs has the new channel, and no BSS does.
     Home,
+    /// For a channel of the same primary, where it stays: who runs on that primary goes on, and hears its peers as
+    /// before.
+    Widens,
     /// For good, with the BSS that announced it.
     Bss(Announced),
 }

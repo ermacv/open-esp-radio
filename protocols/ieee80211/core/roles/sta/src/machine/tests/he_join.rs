@@ -932,6 +932,8 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let non_ht = Some((scanned, PhyMode::NON_HT));
     let ht20 = Some((scanned, PhyMode::ht(Width::Mhz20)));
     let ht40 = Some((below, PhyMode::ht(Width::Mhz40)));
+    // Able of 40 MHz in a network that runs at 20.
+    let able = Some((scanned, PhyMode::ht(Width::Mhz40)));
     let he20 = Some((scanned, PhyMode::HE));
     type Row = (
         StaPhyRequest<WideCaps>,
@@ -948,7 +950,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         ),
         (
             request(PHY_NON_HT_AND_HT, Width::Mhz40),
-            [non_ht, ht20, ht40, ht20, ht40],
+            [non_ht, able, ht40, able, ht40],
         ),
         (
             request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20),
@@ -956,7 +958,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         ),
         (
             request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz40),
-            [non_ht, ht20, ht40, he20, he20],
+            [non_ht, able, ht40, he20, he20],
         ),
         (
             request(PHY_NONE.union(PHY_HE), Width::Mhz20),
@@ -964,7 +966,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         ),
         (
             request(PHY_HT.union(PHY_HE), Width::Mhz40),
-            [None, ht20, ht40, he20, he20],
+            [None, able, ht40, he20, he20],
         ),
         (
             request(PHY_HT.union(PHY_HE), Width::Mhz20),

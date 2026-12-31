@@ -253,6 +253,9 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
   `Rest` ends with its release, with the move, whose silence takes its place, or with the link. The silence behind a
   move ends with any frame of the access point's that came on the new channel, or with the link. What waits in either
   ends by its own time.
+- **A wider channel of the same primary is no other place** (`Leaves::Widens`). The gate shuts for the retune, so a chain on
+  the air ends first; behind it nobody is silent, a BSS of ours runs on, and what was laid for the stay goes. Links, numbers
+  and agreements are as they were. How wide a frame goes from there on is the BSS's rules' to say (`BssData::widest`).
 - **A stay has a name** (`Stay`), which is the engine's alone: what it wrote for one stay is over behind it.
 - **A BSS leaves its channel by its own word alone.** `Leaves::Bss` takes the `Announced` that its last
   switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are

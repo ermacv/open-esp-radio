@@ -83,6 +83,9 @@ pub enum Move<C> {
     },
     /// The radio's home moves. No BSS of ours runs.
     Home { to: C, window: Window },
+    /// The radio's home becomes `to`, which has the primary channel that it stands on: whatever runs there
+    /// goes on, a BSS of ours too.
+    Widens { to: C, window: Window },
     /// It moves with our BSS.
     Bss(BssMove<C>),
 }
@@ -90,14 +93,16 @@ pub enum Move<C> {
 impl<C: Copy> Move<C> {
     const fn to(&self) -> C {
         match self {
-            Self::Station { to, .. } | Self::Home { to, .. } => *to,
+            Self::Station { to, .. } | Self::Home { to, .. } | Self::Widens { to, .. } => *to,
             Self::Bss(bss) => bss.to,
         }
     }
 
     const fn window(&self) -> Window {
         match self {
-            Self::Station { window, .. } | Self::Home { window, .. } => *window,
+            Self::Station { window, .. }
+            | Self::Home { window, .. }
+            | Self::Widens { window, .. } => *window,
             Self::Bss(bss) => Window {
                 not_before: bss.announced.begins(),
                 not_after: bss.not_after,
@@ -109,6 +114,7 @@ impl<C: Copy> Move<C> {
         match self {
             Self::Station { .. } => Leaves::Station,
             Self::Home { .. } => Leaves::Home,
+            Self::Widens { .. } => Leaves::Widens,
             Self::Bss(bss) => Leaves::Bss(bss.announced),
         }
     }
@@ -117,7 +123,7 @@ impl<C: Copy> Move<C> {
     fn is_over(&self, now: Instant) -> bool {
         match self {
             Self::Station { back, .. } => *back <= now,
-            Self::Home { .. } | Self::Bss(_) => false,
+            Self::Home { .. } | Self::Widens { .. } | Self::Bss(_) => false,
         }
     }
 }
@@ -559,7 +565,11 @@ impl<'m, 'id, C: Copy> AskOpen<'m, 'id, C> {
                         mover.at = At::Away { permit, home, back };
                         return Step::Rests(Rests::Away { back });
                     }
-                    Opens::There(Move::Home { to, .. } | Move::Bss(BssMove { to, .. })) => to,
+                    Opens::There(
+                        Move::Home { to, .. }
+                        | Move::Widens { to, .. }
+                        | Move::Bss(BssMove { to, .. }),
+                    ) => to,
                     Opens::Home => home,
                     Opens::Stayed(why) => {
                         let stands = Stands { permit, on: home };

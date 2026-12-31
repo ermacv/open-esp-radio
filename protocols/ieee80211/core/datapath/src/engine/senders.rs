@@ -203,9 +203,16 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
         }
     }
 
+    /// Whether a frame of `header` is of it to this interface too: what [`Senders::of`] finds of it is this.
+    pub(super) fn sent(&self, header: &RxHeader) -> bool {
+        header.transmitter == self.from.address.get() && header.receiver == self.from.own
+    }
+
     /// EAPOL of it came, for its controller.
-    pub(super) const fn eapol_came(&mut self, now: Instant) {
+    pub(super) fn eapol_came(&mut self, now: Instant) {
         self.carriage.eapol_came(now);
+        // A frame behind it goes by what the link is from here on.
+        self.from.held = HeldData::of::<I>(*self.carriage, self.from.protection);
     }
 
     /// The frontier of its protected management frames; none without a key.

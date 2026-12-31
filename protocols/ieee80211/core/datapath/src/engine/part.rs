@@ -1372,7 +1372,7 @@ fn group_now<const GROUPS: usize, const PEERS: usize>(
 const fn air_of_the_station(leaves: Option<&Leaves>) -> Air {
     match leaves {
         Some(Leaves::Station) => Air::Away,
-        Some(Leaves::Home | Leaves::Bss(_)) | None => Air::Here,
+        Some(Leaves::Home | Leaves::Widens | Leaves::Bss(_)) | None => Air::Here,
     }
 }
 
@@ -1401,7 +1401,9 @@ fn radio_is_of<
     let clock = access_point.clock.is();
     let (air, next) = match leaves {
         Some(Leaves::Station) => (Air::Away, None),
-        Some(Leaves::Home | Leaves::Bss(_)) | None => lane.stands(leaves, clock, now),
+        Some(Leaves::Home | Leaves::Widens | Leaves::Bss(_)) | None => {
+            lane.stands(leaves, clock, now)
+        }
     };
     access_point.radio = Radio { air, stay };
     if air != Air::Here {
@@ -2762,7 +2764,7 @@ impl<
 
     /// The radio is where it left for by `leaves`, on its `stay`, at `now`. A station that moved for good
     /// is silent there until it hears its access point: nothing should go to one whose presence is not
-    /// known (IEEE Std 802.11-2024, 11.8.8.2).
+    /// known (IEEE Std 802.11-2024, 11.8.8.2). Behind a wider channel of the same primary it is: it was heard there.
     fn station_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) {
         self.radio = Radio {
             air: air_of_the_station(leaves),

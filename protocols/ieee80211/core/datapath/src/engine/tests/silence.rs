@@ -32,18 +32,22 @@ fn releases<'id>(engine: &mut Station<'_, 'id>, around: &mut Beside<'id>) {
 
 /// The port moves for good, the station's link with it.
 fn moves<'id>(engine: &mut Station<'_, 'id>, around: &mut Beside<'id>) {
+    moves_as(engine, around, Leaves::Home);
+}
+
+fn moves_as<'id>(engine: &mut Station<'_, 'id>, around: &mut Beside<'id>, leaves: Leaves) {
     let EngineGate::Open(open) = engine.gate_now() else {
         panic!("the gate is open");
     };
     let turn = around.turn();
-    let _ = open.leaves(&Leaves::Home, turn.port, turn.now).unwrap();
+    let _ = open.leaves(&leaves, turn.port, turn.now).unwrap();
     let _ = engine.round(&mut around.turn());
     let live = around.live.take().expect("the radio runs");
     let EngineGate::Shut(shut) = engine.gate_now() else {
         panic!("the gate is shut");
     };
     let turn = around.turn();
-    let there = Arrival::There(Leaves::Home);
+    let there = Arrival::There(leaves);
     let _ = shut.arrives(&there, &live, turn.port, turn.now);
     around.live = Some(live);
     let _ = engine.round(&mut around.turn());
@@ -141,6 +145,25 @@ fn a_station_is_silent_on_a_new_channel_until_it_hears_its_access_point() {
                 answers(engine, &mut around, VOICE, Air::Ack);
             }
             assert_eq!(sent(&around).len(), 3);
+        });
+    }
+}
+
+/// Behind a move to a wider channel of the same primary nothing is silent: what every writer has goes at once. What the
+/// station was asked to keep back it keeps.
+#[test]
+fn a_station_goes_on_as_its_channel_widens() {
+    for (rests_on, sends) in [(false, 3), (true, 0)] {
+        on_open(|engine, mut around| {
+            if rests_on {
+                rests(engine, &mut around);
+            }
+            moves_as(engine, &mut around, Leaves::Widens);
+            wants(engine, &mut around);
+            for _ in 0..2 * usize::from(!rests_on) {
+                answers(engine, &mut around, VOICE, Air::Ack);
+            }
+            assert_eq!(sent(&around).len(), sends);
         });
     }
 }

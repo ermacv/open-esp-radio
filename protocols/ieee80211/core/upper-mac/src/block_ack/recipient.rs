@@ -4,7 +4,8 @@
 //! This module allocates no frame backing and never reads a clock.
 
 use super::{
-    AdmittedMpdu, Passage, RxReorderBuffer, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
+    AdmittedMpdu, Holds, Passage, RxReorderBuffer, RxReorderError, RxReorderMoved, RxReorderMpdu,
+    Stay,
 };
 use crate::sequence::SequenceSpace;
 use oer_portable_time_values::{Duration, Instant, Monotonic, NonZeroDuration};
@@ -452,7 +453,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         if passage == Passage::AtOnce {
             // With no hole open nothing is held, and none opens here.
             if self.gap != GapWait::Idle {
-                self.gap = GapWait::of_another_hole(self.reorder.occupied(), next);
+                self.gap = GapWait::of_another_hole(self.reorder.holds(), next);
             }
         }
         passage
@@ -542,19 +543,16 @@ impl GapWait {
     /// traffic postpones nothing.
     fn after(&mut self, moved: &RxReorderMoved, next: Instant) {
         let went_on = moved.released != Length::ZERO || moved.missing != 0;
-        if went_on || moved.held == Length::ZERO || *self == Self::Idle {
-            *self = Self::of_another_hole(moved.held, next);
+        if went_on || moved.holds == Holds::Nothing || *self == Self::Idle {
+            *self = Self::of_another_hole(moved.holds, next);
         }
     }
 
-    /// The wait at a window's new start, which holds `held` behind it: with none no hole is open.
-    const fn of_another_hole(
-        held: Length<{ super::MAX_RX_REORDER_WINDOW }>,
-        next: Instant,
-    ) -> Self {
-        match held.get() {
-            0 => Self::Idle,
-            _ => Self::Until(next),
+    /// The wait at a window's new start, which `holds` some behind it or none: with none no hole is open.
+    const fn of_another_hole(holds: Holds, next: Instant) -> Self {
+        match holds {
+            Holds::Nothing => Self::Idle,
+            Holds::Mpdus => Self::Until(next),
         }
     }
 }

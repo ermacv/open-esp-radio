@@ -5,7 +5,9 @@ use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use oer_hil_host_air::{Joining, Levels, Overlap, Rates, Sent, Way, joining, levels, sent_by};
+use oer_hil_host_air::{
+    Joining, Levels, Overlap, Rates, Sent, Way, Widening, joining, levels, sent_by,
+};
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
@@ -447,16 +449,38 @@ impl Listens {
         name: &str,
         width: CaptureWidth,
     ) -> Result<Self, Failure> {
+        Self::kept_by_the_observer(cx, name, (width, CAPTURE_OCTETS))
+    }
+
+    fn kept_by_the_observer(
+        cx: &mut Cx<'_>,
+        name: &str,
+        (width, octets): (CaptureWidth, u16),
+    ) -> Result<Self, Failure> {
         let listening = cx.operate(
             name,
             Operation::Observe {
                 channel: CHANNEL,
                 width,
-                octets: CAPTURE_OCTETS,
+                octets,
             },
         )?;
         listening.ready(READY)?;
         Ok(Self(listening))
+    }
+
+    /// The same with each frame whole, but for a long one of data.
+    pub fn whole_by_the_observer(
+        cx: &mut Cx<'_>,
+        name: &str,
+        width: CaptureWidth,
+    ) -> Result<Self, Failure> {
+        Self::kept_by_the_observer(cx, name, (width, WHOLE_REQUEST))
+    }
+
+    /// It ends: how the network widened under the link of `station`, by a capture whose beacons are whole.
+    pub fn ends_with_widening(self, station: Eui48) -> Result<Widening, Failure> {
+        Widening::of(&self.octets()?, station).map_err(cut)
     }
 
     /// It ends: what `station` did for the networks that overlap its own.

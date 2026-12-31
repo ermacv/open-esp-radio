@@ -73,7 +73,12 @@ const QUICK_OCTETS: usize = 56;
 /// `count` datagrams, ten a second, each with its number: the numbers of those that did not come back while
 /// the series went, or within a second of it.
 pub fn steady(address: Ipv4Addr, count: u32) -> Result<Vec<u32>, Failure> {
-    let trips = series(address, count, PERIOD, NUMBER)?;
+    each(address, count, PERIOD)
+}
+
+/// The same, one each `period`.
+pub fn each(address: Ipv4Addr, count: u32, period: Duration) -> Result<Vec<u32>, Failure> {
+    let trips = series(address, count, period, NUMBER)?;
     Ok((0..count)
         .filter(|number| !trips.contains_key(number))
         .collect())
