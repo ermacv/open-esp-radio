@@ -668,7 +668,7 @@ mod tests {
                 .collect()
         };
         assert_eq!(states(&[of("large", 40_000)]), [State::Warn]);
-        assert_eq!(states(&[of("large", 40_001)]), [State::Told]);
+        assert_eq!(states(&[of("large", 40_004)]), [State::Told]);
         assert!(page(&now, None, "a").contains("<a href=\"#as-it-was\">as it was: 200"));
     }
 

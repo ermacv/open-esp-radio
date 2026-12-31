@@ -95,7 +95,7 @@ impl Generics {
             .chain(&plain)
             .map(|(name, code)| Definition {
                 name: name.clone(),
-                code: code.clone(),
+                code: *code,
             })
             .collect();
         largest.sort_by(|a, b| b.code.bytes.cmp(&a.code.bytes).then(a.name.cmp(&b.name)));
