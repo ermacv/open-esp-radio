@@ -461,39 +461,21 @@ fn the_phone(script: &str) -> Result<String, Failure> {
     Ok(String::from_utf8_lossy(&said.stdout).into_owned())
 }
 
-/// MEASURE: the phone's access point, stopped as this goes.
-struct Hotspot;
-
-impl Drop for Hotspot {
-    fn drop(&mut self) {
-        let _said = the_phone("cmd wifi stop-softap </dev/null >/dev/null 2>&1\nexit 0\n");
-    }
-}
-
 /// MEASURE: a network of a phone's own, and what it does with a station that says it is an SU beamformee. No address and no
 /// name of the phone's is told.
 fn of_a_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     use oer_hil_services_station::{Connect, NameNetwork, Named, Read, ReadRefused};
-    use std::io::Read as _;
-    const NAME: &str = "oer-hil-softap";
-    let mut random = [0_u8; 12];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(&mut random))
-        .map_err(|error| Failure::NotJudged(Cause::Stand, error.to_string()))?;
-    let password: String = random.iter().map(|octet| format!("{octet:02x}")).collect();
+    // The owner opens the network by hand, with a name and a password for this alone; they come by the environment and are
+    // told nowhere.
+    let given = |name: &str| {
+        std::env::var(name)
+            .map_err(|_| Failure::NotJudged(Cause::Stand, format!("{name} is not given")))
+    };
+    let (name, password) = (given("OER_PHONE_NAME")?, given("OER_PHONE_PASSWORD")?);
     let ear = Listens::to_a_joining(cx, "phone.pcap")?;
-    let _hotspot = Hotspot;
-    let said = the_phone(&format!(
-        "a=$(ip -o link | cut -d: -f2 | sort)\n\
-         cmd wifi start-softap {NAME} wpa2 {password} -b 2 -f 2472 </dev/null >/dev/null 2>&1; echo started=$?\n\
-         sleep 6\n\
-         for i in $(ip -o link | cut -d: -f2 | sort); do case \"$a\" in *$i*) ;; *) echo new-interface \
-         inet=$(ip -o -4 addr show dev $i | wc -l) inet6=$(ip -o -6 addr show dev $i | wc -l);; esac; done\nexit 0\n"
-    ))?;
-    cx.measure("phone-says", json!(said));
     let long = |_| Failure::Defect("a name is too long".to_owned());
     let named = NameNetwork {
-        name: heapless::Vec::from_slice(NAME.as_bytes()).map_err(long)?,
+        name: heapless::Vec::from_slice(name.as_bytes()).map_err(long)?,
         password: heapless::Vec::from_slice(password.as_bytes()).map_err(long)?,
         security: Security::Wpa2,
     };
@@ -502,7 +484,14 @@ fn of_a_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let connected = cx.device(DUT)?.call(Connect, Duration::from_secs(40))?;
     cx.measure("connected", json!(format!("{connected:?}")));
     for second in 0..3 {
-        std::thread::sleep(Duration::from_secs(12));
+        // The phone sends to the board, where it gave it an address.
+        if let Some([a, b, c, e]) = cx.device(DUT)?.call(Read, Duration::from_secs(5))?.address {
+            let _said = the_phone(&format!(
+                "ping -q -c 900 -i 0.01 -s 1400 -w 12 {a}.{b}.{c}.{e} </dev/null >/dev/null 2>&1\nexit 0\n"
+            ))?;
+        } else {
+            std::thread::sleep(Duration::from_secs(12));
+        }
         let refused = cx.device(DUT)?.call(ReadRefused, Duration::from_secs(5))?;
         let stands = cx.device(DUT)?.call(Read, Duration::from_secs(5))?;
         cx.measure(
