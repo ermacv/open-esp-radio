@@ -1,6 +1,6 @@
 //! A radio with a station alone, as the two tasks of a program that has one.
 //!
-//! [`level`] is the task of the data's level: a pass over the port, the engine and the lanes, and the wait
+//! [`level`](crate::level) is the task of the data's level: a pass over the port, the engine and the lanes, and the wait
 //! for the next one. [`application`] is the task that has the radio's controller, on the application's
 //! level, and what an application asks it by.
 //!
@@ -12,4 +12,3 @@
 
 pub mod application;
 pub mod chains;
-pub mod level;

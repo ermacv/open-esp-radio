@@ -9,7 +9,7 @@
 //!
 //! A pass takes the commands before its turn over the data and gives the ends up behind it
 //! ([`crate::data`]). What wakes the level's task for a command, and the station for an end, is the
-//! composition's: neither function waits.
+//! composition's: neither operation waits.
 
 use oer_portable_memory_hand_over::{
     CirculationRaise, CirculationReceive, CirculationSend, CirculationTake, Ticket,
@@ -20,6 +20,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     StationWord, Surrounds, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
+
+use crate::level::{EndsGiven, RolesLanes};
 
 /// The ticket of a station's command.
 pub type StationTicket<Lane> = Ticket<Lane, STATION_COMMANDS>;
@@ -54,11 +56,7 @@ impl<Lane, B, K> ControllerEnd<'_, Lane, B, K> {
     }
 }
 
-/// Take every command that lies in the lane: what they and what was `owed` leave to do. It is
-/// called in every state of the data: a command of a stopped one ends at once.
-///
-/// Longest run: a command a kind, since a ticket comes back with [`give_ends`] alone.
-pub fn take_commands<
+impl<
     'r,
     'id: 'r,
     Lane,
@@ -71,12 +69,8 @@ pub fn take_commands<
     const BYTES: usize,
     const FRAMES: usize,
     const STAGING: usize,
->(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    lane: &mut RadioEnd<'_, Lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
-    owed: Rest,
-    turn: &mut Turn<'_, P, X>,
-) -> Rest
+> RolesLanes<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>, P, X>
+    for RadioEnd<'_, Lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     P::Ack: Copy,
@@ -87,63 +81,33 @@ where
         StationCommanded<'id, P, StationTicket<Lane>, PEERS, MSDU, BYTES, FRAMES>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
-    let mut rest = owed;
-    while let Some(parted) = lane.commands.receive() {
-        rest = rest.and(engine.command(StationCommand::join(parted), turn));
+    fn take_commands(
+        &mut self,
+        engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+        owed: Rest,
+        turn: &mut Turn<'_, P, X>,
+    ) -> Rest {
+        let mut rest = owed;
+        while let Some(parted) = self.commands.receive() {
+            rest = rest.and(engine.command(StationCommand::join(parted), turn));
+        }
+        rest
     }
-    rest
-}
 
-/// What [`give_ends`] leaves.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[must_use]
-pub struct Given {
-    /// What is left for the data to do, with what was owed.
-    pub data: Rest,
-    /// Raised when an end was given, which the station is to be woken for.
-    pub station: Signal,
-}
-
-/// Do what follows the frames that ended, then give up the end of every command that ended. It is
-/// called behind each section of the data, since a key goes on once the air is quiet and what
-/// waits for it behind it.
-///
-/// Longest run: what follows one frame of the station's, and an end a kind of command.
-pub fn give_ends<
-    'r,
-    'id: 'r,
-    Lane,
-    P,
-    S,
-    X,
-    const PEERS: usize,
-    const LENT: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const STAGING: usize,
->(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    lane: &mut RadioEnd<'_, Lane, <P as TxTypes>::Block, <P as PortBase<'id>>::Caps>,
-    owed: Rest,
-    turn: &mut Turn<'_, P, X>,
-) -> Given
-where
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
-    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
-        StationCommanded<'id, P, StationTicket<Lane>, PEERS, MSDU, BYTES, FRAMES>,
-    X: Surrounds<'id, P, PEERS, MSDU>,
-{
-    let data = owed.and(engine.follows(turn));
-    let mut station = Signal::Quiet;
-    while let Some(end) = engine.ended(turn.port) {
-        let (ticket, word) = end.part();
-        lane.ends.raise(ticket, word);
-        station = Signal::Raised;
+    /// Behind each section, since a key goes on once the air is quiet and what waits for it behind it.
+    fn give_ends(
+        &mut self,
+        engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+        owed: Rest,
+        turn: &mut Turn<'_, P, X>,
+    ) -> EndsGiven {
+        let data = owed.and(engine.follows(turn));
+        let mut controller = Signal::Quiet;
+        while let Some(end) = engine.ended(turn.port) {
+            let (ticket, word) = end.part();
+            self.ends.raise(ticket, word);
+            controller = Signal::Raised;
+        }
+        EndsGiven { data, controller }
     }
-    Given { data, station }
 }

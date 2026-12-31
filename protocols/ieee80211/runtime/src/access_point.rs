@@ -25,6 +25,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::record::EnginePort;
 
+use crate::level::{EndsGiven, RolesLanes};
+
 /// The tickets of the four lanes of an access point of `CLIENTS` clients, whose brands are `OfBss`,
 /// `OfClients`, `OfQueries` and `OfWatches`.
 pub struct LaneTickets<OfBss, OfClients, OfQueries, OfWatches, const CLIENTS: usize>(
@@ -199,11 +201,7 @@ impl<OfBss, OfClients, OfQueries, OfWatches, B, K, const CLIENTS: usize>
     }
 }
 
-/// Take every command that lies in the lanes: what they and what was `owed` leave to do. It is
-/// called in every state of the data: a command of a stopped one ends at once.
-///
-/// Longest run: a command a ticket, since a ticket comes back with [`give_ends`] alone.
-pub fn take_commands<
+impl<
     'r,
     'id: 'r,
     OfBss,
@@ -220,9 +218,8 @@ pub fn take_commands<
     const BYTES: usize,
     const FRAMES: usize,
     const STAGING: usize,
->(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    lanes: &mut RadioEnd<
+> RolesLanes<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>, P, X>
+    for RadioEnd<
         '_,
         OfBss,
         OfClients,
@@ -231,10 +228,7 @@ pub fn take_commands<
         <P as TxTypes>::Block,
         <P as PortBase<'id>>::Caps,
         CLIENTS,
-    >,
-    owed: Rest,
-    turn: &mut Turn<'_, P, X>,
-) -> Rest
+    >
 where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     P::Ack: Copy,
@@ -253,133 +247,83 @@ where
         >,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
-    let mut rest = owed;
-    while let Some(parted) = lanes.bss.commands.receive() {
-        rest = rest.and(engine.bss(BssCommand::join(parted), turn));
+    fn take_commands(
+        &mut self,
+        engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+        owed: Rest,
+        turn: &mut Turn<'_, P, X>,
+    ) -> Rest {
+        let mut rest = owed;
+        while let Some(parted) = self.bss.commands.receive() {
+            rest = rest.and(engine.bss(BssCommand::join(parted), turn));
+        }
+        while let Some((ticket, (client, word))) = self.clients.commands.receive() {
+            let command = ClientCommand {
+                client,
+                ticket,
+                word,
+            };
+            rest = rest.and(engine.client(command, turn));
+        }
+        while let Some((ticket, (client, word))) = self.queries.commands.receive() {
+            let command = QueryCommand {
+                client,
+                ticket,
+                word,
+            };
+            rest = rest.and(engine.query(command, turn));
+        }
+        while let Some((ticket, (client, word))) = self.watches.commands.receive() {
+            engine.watch(WatchCommand {
+                client,
+                ticket,
+                word,
+            });
+        }
+        rest
     }
-    while let Some((ticket, (client, word))) = lanes.clients.commands.receive() {
-        let command = ClientCommand {
-            client,
-            ticket,
-            word,
-        };
-        rest = rest.and(engine.client(command, turn));
-    }
-    while let Some((ticket, (client, word))) = lanes.queries.commands.receive() {
-        let command = QueryCommand {
-            client,
-            ticket,
-            word,
-        };
-        rest = rest.and(engine.query(command, turn));
-    }
-    while let Some((ticket, (client, word))) = lanes.watches.commands.receive() {
-        engine.watch(WatchCommand {
-            client,
-            ticket,
-            word,
-        });
-    }
-    rest
-}
 
-/// What [`give_ends`] leaves.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[must_use]
-pub struct Given {
-    /// What is left for the data to do, with what was owed.
-    pub data: Rest,
-    /// Raised when an end was given, which the access point is to be woken for.
-    pub access_point: Signal,
-}
-
-/// Do what follows the frames that ended, then give up the end of every command that ended, the
-/// BSS's last: its stop is told behind all others. It is called behind each section of the data.
-///
-/// Longest run: what follows each frame of the controller's, and an end a ticket.
-pub fn give_ends<
-    'r,
-    'id: 'r,
-    OfBss,
-    OfClients,
-    OfQueries,
-    OfWatches,
-    P,
-    S,
-    X,
-    const PEERS: usize,
-    const CLIENTS: usize,
-    const LENT: usize,
-    const MSDU: usize,
-    const BYTES: usize,
-    const FRAMES: usize,
-    const STAGING: usize,
->(
-    engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
-    lanes: &mut RadioEnd<
-        '_,
-        OfBss,
-        OfClients,
-        OfQueries,
-        OfWatches,
-        <P as TxTypes>::Block,
-        <P as PortBase<'id>>::Caps,
-        CLIENTS,
-    >,
-    owed: Rest,
-    turn: &mut Turn<'_, P, X>,
-) -> Given
-where
-    P: EnginePort<'id, PEERS, BYTES, FRAMES>,
-    P::Ack: Copy,
-    P::BlockAck: Copy,
-    P::Denial: Copy,
-    S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
-    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>: AccessPointCommanded<
-            'id,
-            P,
-            LaneTickets<OfBss, OfClients, OfQueries, OfWatches, CLIENTS>,
-            PEERS,
-            CLIENTS,
-            MSDU,
-            BYTES,
-            FRAMES,
-        >,
-    X: Surrounds<'id, P, PEERS, MSDU>,
-{
-    let data = owed.and(engine.clients_follow(turn));
-    let mut access_point = Signal::Quiet;
-    while let Some(ClientEnd {
-        client,
-        ticket,
-        word,
-    }) = engine.client_ended()
-    {
-        lanes.clients.ends.raise(ticket, (client, word));
-        access_point = Signal::Raised;
+    /// The BSS's end is the last: its stop is told behind all others.
+    fn give_ends(
+        &mut self,
+        engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+        owed: Rest,
+        turn: &mut Turn<'_, P, X>,
+    ) -> EndsGiven {
+        let data = owed.and(engine.clients_follow(turn));
+        let mut controller = Signal::Quiet;
+        while let Some(ClientEnd {
+            client,
+            ticket,
+            word,
+        }) = engine.client_ended()
+        {
+            self.clients.ends.raise(ticket, (client, word));
+            controller = Signal::Raised;
+        }
+        while let Some(QueryEnd {
+            client,
+            ticket,
+            end,
+        }) = engine.query_ended()
+        {
+            self.queries.ends.raise(ticket, (client, end));
+            controller = Signal::Raised;
+        }
+        while let Some(WatchEnd {
+            client,
+            ticket,
+            what,
+        }) = engine.watch_ended()
+        {
+            self.watches.ends.raise(ticket, (client, what));
+            controller = Signal::Raised;
+        }
+        while let Some(end) = engine.bss_ended(turn.port) {
+            let (ticket, word) = end.part();
+            self.bss.ends.raise(ticket, word);
+            controller = Signal::Raised;
+        }
+        EndsGiven { data, controller }
     }
-    while let Some(QueryEnd {
-        client,
-        ticket,
-        end,
-    }) = engine.query_ended()
-    {
-        lanes.queries.ends.raise(ticket, (client, end));
-        access_point = Signal::Raised;
-    }
-    while let Some(WatchEnd {
-        client,
-        ticket,
-        what,
-    }) = engine.watch_ended()
-    {
-        lanes.watches.ends.raise(ticket, (client, what));
-        access_point = Signal::Raised;
-    }
-    while let Some(end) = engine.bss_ended(turn.port) {
-        let (ticket, word) = end.part();
-        lanes.bss.ends.raise(ticket, word);
-        access_point = Signal::Raised;
-    }
-    Given { data, access_point }
 }

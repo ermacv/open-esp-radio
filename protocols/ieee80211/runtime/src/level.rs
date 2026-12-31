@@ -1,4 +1,6 @@
-//! The task of the data's level, over any port and network.
+//! The task of the data's level, over any port, network and roles.
+//!
+//! What it serves of the roles is their lanes ([`RolesLanes`]): a station's, an access point's, or both.
 
 use core::future::poll_fn;
 use core::task::{Context, Poll};
@@ -9,10 +11,10 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffSource, PortBase, PortWake, RadioPort, Released, Signal, TxTypes,
+    BackoffSource, PortWake, RadioPort, Released, Signal,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Engine, GivesBack, Parts, Rest, StationCommanded, Surrounds, Told, Turn,
+    Engine, GivesBack, Parts, Rest, Surrounding, Surrounds, Told, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::events::DataEvent;
 use oer_protocols_ieee80211_core_datapath::heard::{Given, Heard, Stranger, UnitDesk, UnitTicket};
@@ -23,7 +25,31 @@ use oer_protocols_ieee80211_core_installation::Waited;
 use crate::data::{self, NetworkWake};
 use crate::heard::RadioUnits;
 use crate::radio::{self, Beside, Others};
-use crate::station::{self, StationTicket, give_ends, take_commands};
+
+/// What [`RolesLanes::give_ends`] leaves.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use]
+pub struct EndsGiven {
+    /// What is left for the data to do, with what was owed.
+    pub data: Rest,
+    /// Raised when an end was given, which its controller is to be woken for.
+    pub controller: Signal,
+}
+
+/// The radio's ends of the lanes of the roles that the engine `E` over the port `P` has, whose turns are over `X`.
+pub trait RolesLanes<E, P, X: Surrounding> {
+    /// Take every command that lies in the lanes: what they and what was `owed` leave to do. It is
+    /// called in every state of the data: a command of a stopped one ends at once.
+    ///
+    /// Longest run: a command a ticket, since a ticket comes back with [`Self::give_ends`] alone.
+    fn take_commands(&mut self, engine: &mut E, owed: Rest, turn: &mut Turn<'_, P, X>) -> Rest;
+
+    /// Do what follows the frames that ended, then give up the end of every command that ended. It is
+    /// called behind each section of the data.
+    ///
+    /// Longest run: what follows each frame of a controller's, and an end a ticket.
+    fn give_ends(&mut self, engine: &mut E, owed: Rest, turn: &mut Turn<'_, P, X>) -> EndsGiven;
+}
 
 /// The controller's end of the engine: what it hears goes up through the lane.
 pub struct Up<'place, Lane, L, M, const PEERS: usize, const UNITS: usize> {
@@ -137,15 +163,14 @@ pub struct Passed<'id> {
     pub released: Option<Released<'id>>,
 }
 
-/// A pass: the tickets that came back, the commands of the station's lane, [`radio::pass`], and the ends of
-/// the station's. `turn` is over `up` and the network, `came` what they had.
+/// A pass: the tickets that came back, the commands of the roles' lanes, [`radio::pass`], and the ends of
+/// the roles'. `turn` is over `up` and the network, `came` what they had.
 ///
-/// Longest run: that of [`radio::pass`], of [`take_commands`] and of [`give_ends`].
+/// Longest run: that of [`radio::pass`] and of the two of [`RolesLanes`].
 pub fn pass<
     'r,
     'id: 'r,
     OfRadio,
-    OfStation,
     P,
     S,
     X,
@@ -157,12 +182,7 @@ pub fn pass<
     const STAGING: usize,
 >(
     level: &mut radio::Level<'_, '_, 'id, OfRadio, P>,
-    station: &mut station::RadioEnd<
-        '_,
-        OfStation,
-        <P as TxTypes>::Block,
-        <P as PortBase<'id>>::Caps,
-    >,
+    roles: &mut impl RolesLanes<Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>, P, X>,
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     between: Between,
     came: data::Came,
@@ -176,15 +196,13 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + GivesBack,
-    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
-        StationCommanded<'id, P, StationTicket<OfStation>, PEERS, MSDU, BYTES, FRAMES>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
     let came = radio::Came {
         data: came.worked_on(engine.reading()),
         network_stopped: between.network,
     };
-    let owed = take_commands(engine, station, between.data, turn);
+    let owed = roles.take_commands(engine, between.data, turn);
     // A controller asks for a release with every ticket and every room of its own at home: a release finds
     // nothing of its commands in the engine.
     let mut others = Others {
@@ -193,13 +211,13 @@ where
         room: |_| {},
     };
     let served = radio::pass(level, came, engine, owed, turn, &mut others, cx);
-    let given = give_ends(engine, station, served.data, turn);
+    let given = roles.give_ends(engine, served.data, turn);
     let between = Between {
         data: given.data,
         until: served.until,
         network: others.parties.0,
     };
-    let controller = either(served.controller, given.station);
+    let controller = either(served.controller, given.controller);
     Passed {
         acted: if between.goes_on() || came != radio::Came::default() {
             Signal::Raised
@@ -247,8 +265,8 @@ pub struct Around<'t, P, N, V, D, A> {
 pub async fn serve<
     'r,
     'id: 'r,
+    'up,
     OfRadio,
-    OfStation,
     OfUnits,
     P,
     S,
@@ -265,15 +283,14 @@ pub async fn serve<
     const UNITS: usize,
 >(
     level: &mut radio::Level<'_, '_, 'id, OfRadio, P>,
-    station: &mut station::RadioEnd<
-        '_,
-        OfStation,
-        <P as TxTypes>::Block,
-        <P as PortBase<'id>>::Caps,
+    roles: &mut impl RolesLanes<
+        Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
+        P,
+        (N, V, Up<'up, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D),
     >,
     engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
     around: Around<'_, P, N, V, D, A>,
-    up: &mut Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>,
+    up: &mut Up<'up, OfUnits, P::Lent, P::Meta, PEERS, UNITS>,
     (told, controller): (&impl QueueNotify, &impl QueueNotify),
     timer: &impl Timer,
 ) -> Released<'id>
@@ -284,8 +301,6 @@ where
     P::BlockAck: Copy,
     P::Denial: Copy,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING> + GivesBack,
-    Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>:
-        StationCommanded<'id, P, StationTicket<OfStation>, PEERS, MSDU, BYTES, FRAMES>,
     N: Network<P::Room, P::Lent, PEERS, MSDU> + NetworkWake,
     V: EventSink<DataEvent>,
     D: BackoffSource,
@@ -306,7 +321,7 @@ where
             told.register(cx);
             up.take_read();
             let now = timer.now();
-            let mut turn = Turn::<P, (N, V, Up<'_, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
+            let mut turn = Turn::<P, (N, V, Up<'up, OfUnits, P::Lent, P::Meta, PEERS, UNITS>, D)> {
                 port,
                 network,
                 events,
@@ -314,7 +329,7 @@ where
                 draws,
                 now,
             };
-            let passed = pass(level, station, engine, between, came, &mut turn, cx);
+            let passed = pass(level, roles, engine, between, came, &mut turn, cx);
             reads.read(port, engine, events, cx);
             Poll::Ready(passed)
         })

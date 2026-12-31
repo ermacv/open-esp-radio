@@ -33,9 +33,11 @@ waits. The installation machine's inputs are not in it:
 its caller joins them.
 
 `station` is a station's lane, a `Circulation` of a ticket a kind of command, and its two ends. The
-radio's (`RadioEnd`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
+radio's (`RadioEnd`) has the two operations by which a level serves the lanes of whatever roles its engine has
+(`level::RolesLanes`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
 section, lets it do what follows a frame that ended and
-gives each end up with its ticket. The station's (`ControllerEnd`), whose
+gives each end up with its ticket. An access point's (`access_point`) has them over four lanes, and who has both roles
+is made of the two. The station's (`ControllerEnd`), whose
 composition names every ticket of the lane by its kind (`StationTickets`). A command goes through
 the lane parted from its ticket, and only here are the two joined
 again. What wakes either side is the composition's.
@@ -67,15 +69,16 @@ and with whoever takes down what is under the port of a radio that [keeps failin
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 
-`station_alone` is a radio with a station alone, as the two tasks of a program that has one. `level::serve` is the
-data's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
-until the installation is released. `application::serve` is the task that has the controller, for good: it answers the
+`level::serve` is the data's level of a program for one installation, whatever its roles are: a `pass` over their lanes, the
+port and the engine, and the wait for the next one, until the installation is released.
+
+`station_alone` is what a program with a station alone has beside it. `application::serve` is the task that has the controller, for good: it answers the
 application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
 station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
 the one's of all under the port: each goes out with a question and back with its answer, so nothing is asked twice. **The lanes outlive an installation**: their places
 are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
 installation begins with the same ends, all the tickets and the station's block, which is the program's one (`AtRest`). The
-controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,
+controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both tasks, each polled for its own waker alone, over a start,
 a stop and a second start.
 
 `chains` is what a program hears of the engine's decisions (`Hears`): a type that its composition names. `Chains` counts

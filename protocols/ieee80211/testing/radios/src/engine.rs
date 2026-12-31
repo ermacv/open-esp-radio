@@ -40,9 +40,9 @@ use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::data::{self, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::{self, RolesLanes as _};
 use oer_protocols_ieee80211_runtime::radio::{self, Beside, Others};
-use oer_protocols_ieee80211_runtime::station::{self, StationTicket, give_ends, take_commands};
-use oer_protocols_ieee80211_runtime::station_alone::level;
+use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_testing_model::{
     Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
     ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
@@ -490,7 +490,9 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
             draws: &mut Nobody,
             now: self.now,
         };
-        let owed = take_commands(&mut self.engine, &mut self.station, self.owed, &mut turn);
+        let owed = self
+            .station
+            .take_commands(&mut *self.engine, self.owed, &mut turn);
         let mut others = Others {
             parties: &mut self.parties,
             end: |_| {},
@@ -505,12 +507,14 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
             &mut others,
             cx,
         );
-        let given = give_ends(&mut self.engine, &mut self.station, served.data, &mut turn);
+        let given = self
+            .station
+            .give_ends(&mut *self.engine, served.data, &mut turn);
         self.owed = given.data;
         self.until = served.until;
         let gave = self.up.gave();
         let mut acted = came != radio::Came::default()
-            || [served.controller, given.station, gave]
+            || [served.controller, given.controller, gave]
                 .into_iter()
                 .any(Signal::is_raised)
             || self.owed == Rest::Round
