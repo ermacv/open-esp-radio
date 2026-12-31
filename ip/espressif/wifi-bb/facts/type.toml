@@ -1075,7 +1075,7 @@ sources = ["ROM_REV0_PHY_CHANNEL_WIDTH_WORDS_20261228", "S31_MMIO_DECLARED_20107
 sources = ["ROM_REV0_PHY_CHANNEL_WIDTH_WORDS_20261228", "S31_MMIO_DECLARED_20107CE4"]
 
 [review.entity."CHANNEL_CBW_CONTROL_1.VHT_SUPPORT"]
-sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_NO_VHT_BY_TWO_BITS_20261231"]
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_NO_VHT_BY_TWO_BITS_20261231", "HW_C5_WIFIBB_HAS_THE_S31_WORD_20261231"]
 accuracy = "unknown"
 completeness = "unknown"
 
@@ -3261,7 +3261,7 @@ value-range = { min = 0x0, max = 0x7, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL
 name = "VHT_SUPPORT"
 bits = "5"
 class = "plain"
-description = "The name is that of the ROM's function which writes it; what it does was not confirmed on a board. The ROM clears it at 2.4 GHz and sets it at 5. Set at 2.4 GHz, alone or with RX_11B_ENABLE cleared, it brought no VHT PPDU to the MAC; alone, it changed nothing in how 802.11b, HT and HE came."
+description = "The name is that of the ROM's function which writes it; what it does was not confirmed on a board. The ROM clears it at 2.4 GHz and sets it at 5. Set at 2.4 GHz, alone or with RX_11B_ENABLE cleared, it brought no VHT PPDU to the MAC; alone, it changed nothing in how 802.11b, HT and HE came. The ESP32-C5, which has VHT at 5 GHz, has it one there and zero at 2.4, read on a board."
 
 [[registers.fields]]
 name = "BITS_6_31_OPAQUE"
