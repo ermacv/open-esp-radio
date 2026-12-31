@@ -1107,8 +1107,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             mut senders,
             agreements,
         } = links;
-        while let Some(handle) = agreements.pop_ready() {
-            let outside = both(others, agreements.retained());
+        let mut next = agreements.pop_ready();
+        while let Some(handle) = next {
             let header = section.round.unit(&handle).head.header();
             // It is from an agreement, whose peer is linked: a link's end takes back what its
             // agreements retained before the link goes (`LinkedPeer::unlink`), and no
@@ -1120,9 +1120,24 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             let Some(mut sender) = sender else {
                 section.round.release(handle);
                 self.delivery.refusals.count(RxRefusal::NoLink);
+                next = agreements.pop_ready();
                 continue;
             };
-            self.next_in_order(section, &mut sender, handle, outside);
+            // What one arrival lets go is of one agreement, so of one sender: looked up once for the run.
+            let mut of_it = handle;
+            loop {
+                let outside = both(others, agreements.retained());
+                self.next_in_order(section, &mut sender, of_it, outside);
+                next = agreements.pop_ready();
+                let same = next.take_if(|unit| {
+                    let header = section.round.unit(&*unit).head.header();
+                    header.is_some_and(|header| sender.sent(header))
+                });
+                match same {
+                    Some(unit) => of_it = unit,
+                    None => break,
+                }
+            }
         }
     }
 

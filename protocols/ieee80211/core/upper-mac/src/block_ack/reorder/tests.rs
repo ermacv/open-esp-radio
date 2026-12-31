@@ -72,7 +72,8 @@ impl<const W: usize, const S: usize> Lists<S> for RxReorderBuffer<W, S> {
     ) -> Result<Release<S>, RxReorderError> {
         let mut out = std::vec::Vec::new();
         let moved = self.admit(frame)?.take(stay, |mpdu| out.push(mpdu));
-        assert_eq!(moved.held, self.occupied());
+        let any = self.occupied() != Length::ZERO;
+        assert_eq!(moved.holds == Holds::Mpdus, any);
         Ok(Release::of(moved, out))
     }
     fn expired(&mut self) -> Release<S> {
