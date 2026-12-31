@@ -1,6 +1,9 @@
 //! The numbers of this application: on which channel its network is, how it treats its clients and what it does when the radio
 //! fails. None is tuned.
 
+#[cfg(target_arch = "riscv32")]
+pub mod start;
+
 use core::num::{NonZeroU8, NonZeroU16};
 
 use oer::access_point::{
