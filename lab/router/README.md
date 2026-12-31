@@ -369,6 +369,36 @@ finish and early drop. Diagnostics are bounded to 128 KiB; overflow/read or
 encoding errors explicitly invalidate the observation and retain the captured
 prefix. No observer silently discards its diagnostics.
 
+## The second router
+
+The stand's second OpenWrt box, `[air_observer]` of the stand file, listens to the air, and is an access point for a case that asks
+(`second`, `Operation::SecondRouter`). It has Wi-Fi 5 with a firmware of its own: a foreign access point with HT, and none with HE. The
+service changes the roles and no case does: it silences the first router's radio, serves, and leaves the box a listener.
+
+**Its stations have a network of their own**, `10.233.0.0/24`: a bridge without a port of the wire, an address server on that bridge
+alone, and a way to the one host that asks. The host reaches them by a route over the box's wired address, and no address is
+put in another's place. So the wire carries plain IP between that host and the box, and nothing that a station sends to all.
+A station reaches nobody else: the rest is dropped by rules of the box's packet filter that bear our mark.
+
+**It has one known state, which a restart gives too.** All of it is in the box's memory: an interface, a bridge, rules, three programs
+and a directory in `/tmp`. The operation's end takes it down by one script (`end_script`), the end of a lease and the service's start
+do so again and refuse the box where something is left, and this host's route goes with it. **Without this host the box does it by
+itself**: the service says every ten seconds that it is there, and a minute without that runs the same script. Both were seen on 2026-12-31: with the
+box serving, no broadcast, no address request and no tag of its stations' network was on the wire at this host; and with this
+host cut off from it the box was in its known state within 60 s.
+
+| Seen on 2026-12-31 | So |
+| --- | --- |
+| A frame with a VLAN tag that goes in at one port of the first router comes out at the others: 9 of them reached the laptop on the port beside, though the tag's interface was on the one port alone. Its switch passes them on without the processor | the stand sends no tagged frame |
+| An interface for a tag on the second box's wired port cut the box off at once, until it was restarted | no tag is put on a port of either router |
+| Behind that nothing that the laptop sent to the box alone arrived, though its broadcasts did and the box's frames came back, for as long as the box had its own wired address. The way opened with another address of the box, which it keeps until it is restarted | the first router's switch may remember an address at the wrong port, and not forget it: the first router is restarted then, or the box has another address |
+
+`kmod-netem` is installed on the box: a case may ask for a way that is longer by up to 200 ms.
+
+```console
+cargo stand observer serve --channel 13 --width ht40-below --coexist 10 --delay 20 --seconds 60
+```
+
 ## Stand notes
 
 Facts of the stand's Linux hosts, from stand use 2026-09 to 2026-10 (records

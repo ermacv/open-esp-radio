@@ -1,4 +1,5 @@
-//! The radio that observes the air: an OpenWrt host of its own, which has no network of ours and never sends.
+//! The radio that observes the air: an OpenWrt host of its own, which sends only as the second router
+//! (`crate::second`).
 
 use oer_lab_capture::{
     channel::Ghz2_4Channel,
@@ -16,7 +17,7 @@ use crate::service::OperationIo;
 type Result<T> = std::result::Result<T, String>;
 
 /// The way to the host that the stand file names, and shell that sets `phy` to its radio.
-fn host(parent: Parent, stand: &Stand) -> Result<(Ssh, String)> {
+pub(crate) fn host(parent: Parent, stand: &Stand) -> Result<(Ssh, String)> {
     let observer = stand
         .air_observer
         .as_ref()
@@ -48,9 +49,10 @@ pub(crate) fn listen(
     serde_json::to_value(report).map_err(|error| error.to_string())
 }
 
-/// Its end state: it answers, and the interface of a capture of ours is gone.
+/// Its end state: it answers, serves nothing, and the interface of a capture of ours is gone.
 pub(crate) fn settle(parent: Parent, stand: &Stand) -> Result<()> {
     let (mut ssh, _) = host(parent, stand)?;
+    crate::second::ends(&mut oer_lab_laptop::shell::Shell::new(parent)?, &mut ssh)?;
     let ours = quote(monitor::INTERFACE)?;
     ssh.run(&format!(
         "if iw dev {ours} info >/dev/null 2>&1; then iw dev {ours} del; fi\n"

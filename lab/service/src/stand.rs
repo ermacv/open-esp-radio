@@ -404,8 +404,8 @@ impl Drivers for StandDrivers {
             };
         }
         if recovery.resource == OBSERVER {
-            // Its end state: nothing of ours on it. It never sends, so one that is switched off closes the air to
-            // nobody.
+            // Its end state: nothing of ours on it. One that does not answer closes the air to nobody: what it served
+            // it ends by itself a minute after the last word of ours (`oer_lab_router::second::SILENCE`).
             let settled = self
                 .stand()
                 .and_then(|stand| crate::observer::settle(self.parent, &stand));
@@ -657,6 +657,19 @@ impl Drivers for StandDrivers {
                 let what = (*channel, *width, *octets);
                 crate::observer::listen(self.parent, &self.stand()?, what, &io)
             }
+            Operation::SecondRouter { request } => {
+                if !covers(
+                    claims,
+                    &[Claim::exclusive(OBSERVER), Claim::exclusive(ROUTER)],
+                ) {
+                    return Err(
+                        "the second router serves under a lease that holds it, the observer, and the \
+                         router exclusively"
+                            .to_owned(),
+                    );
+                }
+                crate::second::run(self.parent, request, &self.stand()?, &io)
+            }
             Operation::Phone { request } => {
                 if !covers(claims, &[Claim::exclusive(PHONE)]) {
                     return Err(
@@ -843,6 +856,9 @@ fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
                 | LaptopOperation::Ping { .. },
         } if !covers(claims, &[Claim::shared(AIR)]) => {
             return Some("the laptop's radio sends for us: the lease must hold the air".to_owned());
+        }
+        Operation::SecondRouter { .. } if !covers(claims, &[Claim::shared(AIR)]) => {
+            return Some("the second router sends for us: the lease must hold the air".to_owned());
         }
         Operation::Phone {
             request: PhoneOperation::Join { .. } | PhoneOperation::Ping { .. },

@@ -10,7 +10,9 @@
 //! to turn ends the loop whatever the load reads. So does a branch that
 //! constants, of the loop itself and from before it, turn out of it ([`Ring::is_spent`]): it is
 //! passed for a few turns at most; and a branch that only leaves it by what another on the way found
-//! of the same registers ([`Ring::is_refuted`]) is passed at none. What a load or a CSR gives
+//! of the same registers ([`Ring::is_refuted`]) is passed at none. A way round that the constants which it writes itself turn
+//! out of the loop is no way ([`Ring::comes_back`]): so goes a state machine whose state the compiler keeps in a
+//! register. What a load or a CSR gives
 //! moves nothing by itself, so a poll up to a deadline waits. **A load whose address is made of what it gives**
 //! moves it: that is a walk of a list by its links, whose next turn reads another place whatever stands there. As
 //! with a count that goes round its bound, that the walk ends is the list's to say, and is not looked at. An atomic update made of
@@ -449,6 +451,12 @@ fn without_zero(computation: Computation) -> Computation {
     }
 }
 
+/// The most nodes, each with what is known there, that a way from a load is followed through ([`Ring::comes_back`]).
+const STEPS: usize = 4096;
+
+/// The registers whose value is known, each with it.
+type Known = BTreeMap<Reg, u32>;
+
 /// The nodes `part` of a function's loops.
 struct Ring<'a> {
     code: &'a Code,
@@ -662,8 +670,88 @@ impl Ring<'_> {
     }
 }
 
+impl Ring<'_> {
+    /// What stands in `register` each time that the hart comes to `at`, where that is one constant.
+    fn always(&self, register: Reg, at: Address<Image>) -> Option<u32> {
+        let values = self.whole.constants(self.code, register, at)?;
+        values.first().copied().filter(|_| values.len() == 1)
+    }
+
+    /// What is known behind `instruction` at `at`, where `known` was before it.
+    fn behind(at: Address<Image>, instruction: Instruction, known: &Known) -> Known {
+        let stands = |input| match input {
+            Input::Register(Reg::ZERO) => Some(0),
+            Input::Register(register) => known.get(&register).copied(),
+            Input::Immediate(value) => Some(value),
+            Input::Pc => Some(at.get()),
+        };
+        let gives = instruction.value().single().and_then(|computation| {
+            Some(
+                computation
+                    .op
+                    .evaluate(stands(computation.left)?, stands(computation.right)?),
+            )
+        });
+        let mut behind = known.clone();
+        for register in writes(instruction) {
+            match gives {
+                Some(value) => behind.insert(register, value),
+                None => behind.remove(&register),
+            };
+        }
+        behind
+    }
+
+    /// Whether a way round leads from `site` back to it, once each branch goes where the constants on that way
+    /// take it: a state that the loop writes into a register as a constant turns the hart out where the graph alone has a
+    /// way on. What stands at the way's begin is what always stands there, so what holds of one turn holds of each. A
+    /// way that is too long to follow comes back.
+    fn comes_back(&self, site: Address<Image>) -> bool {
+        let asked: BTreeSet<Reg> = self
+            .part
+            .iter()
+            .filter_map(|at| self.code.get(at))
+            .flat_map(|&at| reads(at))
+            .collect();
+        let known: Known = asked
+            .into_iter()
+            .filter_map(|register| Some((register, self.always(register, site)?)))
+            .collect();
+        let mut seen = BTreeSet::from([(site, known.clone())]);
+        let mut work = vec![(site, known)];
+        while let Some((at, known)) = work.pop() {
+            let Some(&instruction) = self.code.get(&at) else {
+                return true;
+            };
+            let behind = Self::behind(at, instruction, &known);
+            for &to in self.forward.get(&at).into_iter().flatten() {
+                let refused = self.finds(at, to).is_some_and(|(holds, left, right)| {
+                    let stands = |register| match register {
+                        Reg::ZERO => Some(0),
+                        register => known.get(&register).copied(),
+                    };
+                    matches!(
+                        (stands(left), stands(right)),
+                        (Some(left), Some(right)) if !holds.evaluate(left, right)
+                    )
+                });
+                if refused || !self.part.contains(&to) {
+                    continue;
+                }
+                if to == site || seen.len() >= STEPS {
+                    return true;
+                }
+                if seen.insert((to, behind.clone())) {
+                    work.push((to, behind.clone()));
+                }
+            }
+        }
+        false
+    }
+}
+
 /// What ends the loops through `site` past the nodes `open` lets through, or nothing where
-/// there is none. The nodes that write a register which moves by itself, and the branches that
+/// there is none, the constants on the way asked too ([`Ring::comes_back`]). The nodes that write a register which moves by itself, and the branches that
 /// are passed for a few turns at most or at none, are taken out until a loop is left in which there is
 /// neither, or no loop.
 fn turns(
@@ -678,6 +766,8 @@ fn turns(
     if part.is_empty() {
         return None;
     }
+    // What the loops end by whose nodes were taken out.
+    let mut around = None;
     loop {
         let moving = moving(code, forward, &part, site);
         let ring = Ring {
@@ -693,6 +783,9 @@ fn turns(
             .filter(|&at| ring.is_spent(at) || ring.is_refuted(at))
             .collect();
         if moving.is_empty() && spent.is_empty() {
+            if !ring.comes_back(site) {
+                return around;
+            }
             return Some(if turns_on_a_change(code, forward, &part, site) {
                 Turns::Change
             } else {
@@ -711,6 +804,7 @@ fn turns(
             return Some(Turns::Count);
         }
         part = inner;
+        around = Some(Turns::Count);
     }
 }
 
