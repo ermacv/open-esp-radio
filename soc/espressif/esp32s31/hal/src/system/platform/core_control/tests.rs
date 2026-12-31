@@ -8,6 +8,8 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use std::{vec, vec::Vec};
 
+use crate::system::cores::{Polls, tests::launch::entry};
+
 use super::{CoreControlRegisters, HOST_SIZES, Hart, UART0_HOST_SIZE, Uart0ClockRegisters};
 
 struct Memory([Vec<u32>; 5]);
@@ -130,18 +132,17 @@ fn uart0_s_clock_returns_to_undivided_xtal_with_its_gate_open() {
 fn the_boot_address_store_replaces_the_whole_word_including_zero() {
     let mut memory = Memory::filled(u32::MAX);
     let before = memory.0.clone();
-    let entry = 0x2f01_2400;
     {
         let mut registers = memory.registers();
-        registers.set_boot_address(Hart::SECONDARIES[0], entry);
+        registers.set_boot_address(Hart::SECONDARIES[0], entry());
         assert_eq!(
             registers
                 .system
                 .read_boot_addr_hp_core(Hart::SECONDARIES[0].index())
                 .boot_addr_hp_core(),
-            entry
+            entry().address()
         );
-        registers.set_boot_address(Hart::SECONDARIES[0], 0);
+        registers.clear_boot_address(Hart::SECONDARIES[0]);
         assert_eq!(
             registers
                 .system
@@ -184,9 +185,8 @@ fn a_release_writes_the_boot_word_between_two_fences() {
 
     let log = JournalLog::new(FromFacts);
     let mut words = CoreControlRegisters::hooked(&log);
-    let entry = 0x2f00_1000;
     words
-        .release_into(Hart::SECONDARIES[0], entry, 1, || ())
+        .release_into(Hart::SECONDARIES[0], entry(), Polls::new(1), || ())
         .expect("nothing says it is stalled");
     let entries = log.entries();
     let boots = log.writes_of(|at| {
@@ -197,7 +197,7 @@ fn a_release_writes_the_boot_word_between_two_fences() {
     let [(boot, address)] = boots[..] else {
         panic!("the boot word is written once: {boots:?}");
     };
-    assert_eq!(address, entry);
+    assert_eq!(address, entry().address());
     let boot = boot.get();
     let is_fence = |step: Option<&Entry<_>>| step == Some(&Entry::Fence(Fence::All));
     let last_fence_before = entries

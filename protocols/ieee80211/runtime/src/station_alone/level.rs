@@ -1,4 +1,4 @@
-//! The task of the radio's level, over any port and network.
+//! The task of the data's level, over any port and network.
 
 use core::future::poll_fn;
 use core::task::{Context, Poll};

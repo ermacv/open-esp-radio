@@ -127,7 +127,7 @@ impl Wake for Task {
     }
 }
 
-/// What one installation of the radio's level showed.
+/// What one installation of the data's level showed.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct Shown {
     /// The frames that went, by their first octet.
@@ -231,7 +231,7 @@ impl NetworkWake for Keeps<'_> {
     }
 }
 
-/// What the test has beside the radio's level: the air with the network on it, whether that sends the station
+/// What the test has beside the data's level: the air with the network on it, whether that sends the station
 /// data, and the units that the network behind the station keeps.
 struct World {
     air: RefCell<Air>,
@@ -258,7 +258,7 @@ impl<P, E, V> level::Reads<P, E, V> for &Asked {
     }
 }
 
-/// Whether the radio's level begins an installation, and what is under the port goes down.
+/// Whether the data's level begins an installation, and what is under the port goes down.
 struct Gate {
     open: Cell<bool>,
     /// Those that wait at it.
@@ -293,14 +293,14 @@ fn data() -> Vec<u8> {
     frame
 }
 
-/// The radio's level: one installation behind the other over `air`, what each showed in `shown`.
+/// The data's level: one installation behind the other over `air`, what each showed in `shown`.
 struct Radio<'p, T> {
     lane: radio::RadioEnd<'p, OfRadio<T>, PortOn>,
     station: station::RadioEnd<'p, OfStation<T>, ModelBlock, ModelCaps>,
     up: Up<'p, OfUnits<T>, ModelLent, ModelMeta, 1, UNITS>,
 }
 
-async fn radio_level<T: Once>(
+async fn data_level<T: Once>(
     level: Radio<'_, T>,
     world: &World,
     shown: &RefCell<Vec<Shown>>,
@@ -501,7 +501,7 @@ enum Does {
     SaysData,
     /// The network behind the station lets go of what it keeps.
     LetsGo,
-    /// The radio's level and what is under the port rest where they are, or go on.
+    /// The data's level and what is under the port rest where they are, or go on.
     Holds,
     GoesOn,
     /// The level is asked of its engine, and has answered this often.
@@ -623,7 +623,7 @@ fn with_secrets<T: Once>(
     };
     let (shown, downs) = (RefCell::default(), Cell::new(0));
     {
-        let level = pin!(radio_level(
+        let level = pin!(data_level(
             Radio {
                 lane: radio_end,
                 station: station_end,

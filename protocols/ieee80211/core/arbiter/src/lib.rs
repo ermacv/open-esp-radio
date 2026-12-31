@@ -418,7 +418,7 @@ pub struct ArbiterPolicy {
     pub quiet: Duration,
     /// The longest retune of the port.
     pub retune: Duration,
-    /// How long before its beginning a move is ordered: the time that the radio's level needs to have
+    /// How long before its beginning a move is ordered: the time that the data's level needs to have
     /// it. A halt waits for a move at the most, so for this and the longest absence.
     pub lead: Duration,
     /// The shortest listening worth an absence.

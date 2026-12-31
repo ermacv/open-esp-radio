@@ -10,7 +10,7 @@
 #![forbid(unsafe_code)]
 
 //! Whole radios of ours for a host test: the controller with its roles over the real lanes, and at their other
-//! end the radio's level, over the reference model of a port.
+//! end the data's level, over the reference model of a port.
 //!
 //! The level is one of two ([`stand::Radio`]): the test's own ([`scripted`]), which does one thing at a time, or
 //! the data engine with the installation's machine over the model ([`engine`]), a pass at a time. A radio has a

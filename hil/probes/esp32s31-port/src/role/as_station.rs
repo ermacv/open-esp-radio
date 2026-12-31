@@ -254,6 +254,12 @@ pub(crate) fn raw(
         Goes::ByWideRts => (LegacyRate::Ofdm6M, 2),
         Goes::ByAir(_) => (LegacyRate::Ofdm6M, 3),
     };
+    if let Goes::ByAir(air) = goes {
+        use oer_portable_machine_mmio::{measure_word, measured_word};
+        // MEASURE: HE_DEFAULT_CONTROL.HE_USE_SOFTWARE_TXOP.
+        let word = measured_word(0x2010_4c80);
+        measure_word(0x2010_4c80, word & !(1 << 12) | (air >> 16 & 1) << 12);
+    }
     oer_ip_espressif_wifi_mac_block::AIR.store(
         if let Goes::ByAir(air) = goes { air } else { 0 },
         core::sync::atomic::Ordering::SeqCst,

@@ -2,7 +2,7 @@
 
 The ESP32-S31 radio's session: one task of the application's level that owns the
 radio's clocks, the PHY, the sensor's use and Wi-Fi's power and clocks, and
-answers the port, which runs the MAC on the radio's level.
+answers the port, which runs the MAC on the data's level.
 
 It is a crate of its own because it joins the PHY and the port, and neither
 depends on the other. What Wi-Fi's level stands on is its type, `OnPhy`: the clocks reached through the

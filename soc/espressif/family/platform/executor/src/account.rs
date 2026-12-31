@@ -1,4 +1,4 @@
-//! What hart 0 did, by who ran it: its cycles and its instructions, parted exactly into the handlers of the radio's
+//! What hart 0 did, by who ran it: its cycles and its instructions, parted exactly into the handlers of the data's
 //! level, the level's task and what is below them.
 //!
 //! **A context's own clock** is the hart's counters without what ran above it ([`own`]): it stands while a handler runs
@@ -151,7 +151,7 @@ mod kept {
     use super::{Spent, Ticks, Work, WorkAccount, own};
 
     oer_soc_espressif_family_platform_runtime::placed_static! {
-        /// The handlers of the radio's level.
+        /// The handlers of the data's level.
         static HANDLERS: WorkAccount = WorkAccount::new(), in critical_data "account_handlers";
         /// The level's task.
         static LEVEL: WorkAccount = WorkAccount::new(), in critical_data "account_level";
@@ -187,7 +187,7 @@ mod kept {
     pub struct HartAccount {
         /// All that the hart did, its wait's cycles with it where they count there.
         pub all: Work,
-        /// Of it the radio's level, and the handlers above.
+        /// Of it the data's level, and the handlers above.
         pub level: Spent,
         pub handlers: Spent,
     }
@@ -205,7 +205,7 @@ mod kept {
 #[cfg(all(feature = "chip", oer_cpu_load))]
 pub use kept::{HartAccount, account_of};
 
-/// A handler of the radio's level on hart 0, whose work is `run`: counted in a build of the class, and nothing but `run`
+/// A handler of the data's level on hart 0, whose work is `run`: counted in a build of the class, and nothing but `run`
 /// in any other.
 #[cfg(feature = "chip")]
 #[inline(always)]

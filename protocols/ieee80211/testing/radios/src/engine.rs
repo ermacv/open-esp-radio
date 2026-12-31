@@ -1,4 +1,4 @@
-//! A radio's level as an image has it: the data engine and the installation's machine over the model of a
+//! A data level as an image has it: the data engine and the installation's machine over the model of a
 //! port, a pass at a time ([`radio::pass`], with the station's lane before and behind it).
 
 use core::num::NonZeroU16;
@@ -148,7 +148,7 @@ impl NetworkWake for Nobody {
 pub trait Behind<const PEERS: usize>:
     Sends<ModelRoom, PEERS, MSDU> + Receives<ModelLent, PEERS> + NetworkWake
 {
-    /// The radio's level has a pass at `now`.
+    /// The data's level has a pass at `now`.
     fn is_now(&mut self, now: Instant);
     /// When it wants a pass though nothing came.
     fn deadline(&self) -> Option<Instant>;

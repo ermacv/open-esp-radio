@@ -18,6 +18,7 @@ use oer_ip_espressif_cache_block::{Discarded, Line, Lines, Work as CacheWork, Wr
 use oer_portable_machine_mmio::Fence;
 use oer_portable_machine_riscv::{HartCycles, cycle32, cycle64};
 use oer_portable_memory_placement::{Placed, Right, Sole};
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
@@ -111,17 +112,17 @@ fn ends(way: Way) -> (Memory, Memory) {
     }
 }
 
-fn address(memory: Memory) -> u32 {
-    u32::try_from(memory.as_ptr().expose_provenance()).unwrap_or(u32::MAX)
+fn address(memory: Memory) -> Address<Image> {
+    Address::new(u32::try_from(memory.as_ptr().expose_provenance()).unwrap_or(u32::MAX))
 }
 
-fn octets(memory: Memory) -> u32 {
-    u32::try_from(size_of_val(memory)).unwrap_or(u32::MAX)
+fn octets(memory: Memory) -> Offset {
+    Offset::new(u32::try_from(size_of_val(memory)).unwrap_or(u32::MAX))
 }
 
 fn in_psram(memory: Memory) -> bool {
-    let start = u64::from(address(memory));
-    map::PSRAM_WINDOW.contains_range(start, start.saturating_add(octets(memory).into()))
+    let start = u64::from(address(memory).get());
+    map::PSRAM_WINDOW.contains_range(start, start.saturating_add(octets(memory).get().into()))
 }
 
 /// Whether the memories behind the cache lie there.
@@ -236,7 +237,7 @@ impl Controller {
     fn lay(&self, from: Memory, to: Memory) {
         let half = |memory: Memory, first: usize| {
             let pieces = memory.len() / PIECE;
-            let base = address(memory);
+            let base = address(memory).get();
             for step in 0..NODES {
                 let Ok(at) = Index::<{ 2 * NODES }>::new(first.wrapping_add(step)) else {
                     continue;

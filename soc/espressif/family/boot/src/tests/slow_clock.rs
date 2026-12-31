@@ -2,7 +2,10 @@ use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
 use oer_protocols_host_link_line::text;
 
-use crate::{BootFailure, SlowClockFailure, slow_clock::SlowClockRate};
+use crate::{
+    BootFailure, SlowClockFailure,
+    slow_clock::{Counted, SlowClockRate},
+};
 
 fn crystal() -> Hertz {
     Hertz::new(40_000_000).expect("the crystal's rate")
@@ -13,7 +16,13 @@ fn counted(crystal: Hertz, slow: u32, counted: u32) -> Result<SlowClockRate, Slo
     let (Ok(slow), Ok(counted)) = (U32::<15>::new(slow), U32::<25>::new(counted)) else {
         panic!("the counts fit the S31 counter's fields");
     };
-    SlowClockRate::counted(crystal, slow, counted)
+    SlowClockRate::counted(
+        crystal,
+        Counted {
+            slow,
+            crystal: counted,
+        },
+    )
 }
 
 #[test]

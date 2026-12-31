@@ -209,7 +209,7 @@ mod tests {
         ] {
             heard.event(DataEvent::DataLost(why));
         }
-        heard.event(DataEvent::MsduRefused(IntakeRefusal::NoKey));
+        heard.event(DataEvent::MsduRefused(IntakeRefusal::NotToAGroup));
         let word = Chains::chains(heard.word()).unwrap();
         let expected = Lost {
             indeterminate: 1,

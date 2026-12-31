@@ -44,7 +44,7 @@ pub type WatchdogPlaced = At<instances::LpWdt>;
 /// `components/soc/esp32s31/register/soc/lp_clkrst_reg.h` (`CPLL_DIV`: reset 15/2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CpllDividers {
-    pub feedback: u8,
+    pub feedback: U32<8>,
     pub reference: U32<4>,
 }
 
@@ -55,7 +55,7 @@ pub struct CpllDividers {
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:422-440`
 /// (`clk_ll_cpll_set_freq_mhz`: feedback 8, reference 1).
 pub const CPLL_320: CpllDividers = CpllDividers {
-    feedback: 8,
+    feedback: U32::constant::<8>(),
     reference: U32::constant::<1>(),
 };
 
@@ -67,7 +67,7 @@ pub const CPLL_320: CpllDividers = CpllDividers {
 pub const CPLL: Hertz = const {
     match clock_sources::XTAL
         .get()
-        .checked_mul(CPLL_320.feedback as u32)
+        .checked_mul(CPLL_320.feedback.get())
     {
         Some(scaled) => match (
             scaled.checked_rem(CPLL_320.reference.get()),
@@ -99,7 +99,7 @@ impl<P: Placement> CpllDivider<P> {
     pub fn dividers(&self) -> CpllDividers {
         let divider = self.part.read_cpll_div();
         CpllDividers {
-            feedback: divider.cpll_fb_div(),
+            feedback: U32::field::<0>(divider.cpll_fb_div().into()),
             reference: divider.cpll_ref_div(),
         }
     }
@@ -107,7 +107,7 @@ impl<P: Placement> CpllDivider<P> {
     /// Write the pair in one read-modify-write.
     pub fn set_dividers(&mut self, dividers: CpllDividers) {
         self.part.modify_cpll_div(|w| {
-            w.set_cpll_fb_div(dividers.feedback)
+            w.set_cpll_fb_div(dividers.feedback.to_u8())
                 .set_cpll_ref_div(dividers.reference);
         });
     }
@@ -229,11 +229,11 @@ mod tests {
             CpllDivider::new(LpAonClkrstCpll::host(&mut words).expect("host memory holds it"));
         for pair in [
             CpllDividers {
-                feedback: 8,
+                feedback: U32::constant::<8>(),
                 reference: U32::constant::<1>(),
             },
             CpllDividers {
-                feedback: 1,
+                feedback: U32::constant::<1>(),
                 reference: U32::constant::<8>(),
             },
         ] {

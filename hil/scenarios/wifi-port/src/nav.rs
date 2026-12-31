@@ -110,6 +110,7 @@ const fn air(color: u8, txop: u8, unread: bool) -> Option<Air> {
         color,
         txop,
         unread,
+        software: true,
     })
 }
 const FOREIGN: u8 = 0x2a;
@@ -170,11 +171,27 @@ fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [_, speaks] = STATIONS;
     meet(cx, Width::Mhz20)?;
     let listening = ear::the_laptop_listens(cx, "navs-field.pcap", CHANNEL)?;
-    for txop in [57_u8, 0, 1, 2, 125, 127] {
+    for (software, txop) in [
+        (false, 57_u8),
+        (true, 57),
+        (true, 0),
+        (true, 1),
+        (true, 2),
+        (true, 125),
+        (true, 127),
+    ] {
         let cycle = Cycle {
             reserves: None,
             ended_by: None,
-            airs: [air(63, txop, false), NOBODY],
+            airs: [
+                Some(Air {
+                    color: 63,
+                    txop,
+                    unread: false,
+                    software,
+                }),
+                NOBODY,
+            ],
             rest_millis: 2,
             trigger: None,
             after_millis: 0,
@@ -189,10 +206,20 @@ fn navs_field(cx: &mut Cx<'_>) -> Result<(), Failure> {
             micros: 0xf080_0000 | 6 << 17,
         };
         let came = cx.device(AP)?.call(came, STEP)?;
-        keep(cx, speaks, &format!("field/{txop}-stands"), &stands);
-        keep(cx, AP, &format!("field/{txop}-came"), &came);
+        keep(
+            cx,
+            speaks,
+            &format!("field/{txop}{}-stands", u8::from(software)),
+            &stands,
+        );
+        keep(
+            cx,
+            AP,
+            &format!("field/{txop}{}-came", u8::from(software)),
+            &came,
+        );
         cx.measure(
-            format!("field/{txop}-went"),
+            format!("field/{txop}{}-went", u8::from(software)),
             serde_json::json!(format!("{went:?}")),
         );
     }

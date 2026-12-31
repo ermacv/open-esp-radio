@@ -68,6 +68,7 @@ impl TxQueueSet<Queue> for Held {
 }
 
 impl TxQueue for Queue {
+    type Lent = Self;
     type Set = Held;
 
     fn contender(self) -> TxContender {
@@ -788,9 +789,9 @@ impl<'d, const N: usize, const H: usize, C: Copy, const B: usize> Ended<C>
 /// The device of the tests: it carries the book's chain value.
 type M<const N: usize, const H: usize> = Model<N, H, Chain<Queue, N>>;
 
-/// A frame of the engine's: a front of the MSDU in two bytes and the byte of the
+/// A frame of the engine's: a front that begins with the MSDU in two bytes and the byte of the
 /// model's Retry bit, clear; no payload.
-fn frame(msdu: u16) -> impl FnOnce(Queue, &mut [u8]) -> Result<Laying<Rec, BYTES>, Refused> {
+fn frame(msdu: u16) -> impl FnOnce(Queue, Front<'_>) -> Result<Laying<Rec, BYTES>, Refused> {
     sealed(msdu, Seal::Open)
 }
 
@@ -798,20 +799,20 @@ fn frame(msdu: u16) -> impl FnOnce(Queue, &mut [u8]) -> Result<Laying<Rec, BYTES
 fn sealed(
     msdu: u16,
     seal: Seal,
-) -> impl FnOnce(Queue, &mut [u8]) -> Result<Laying<Rec, BYTES>, Refused> {
-    move |_, front| {
+) -> impl FnOnce(Queue, Front<'_>) -> Result<Laying<Rec, BYTES>, Refused> {
+    move |_, mut front| {
         let [low, high] = msdu.to_le_bytes();
-        front.copy_from_slice(&[low, high, 0]);
+        front.octets()[..3].copy_from_slice(&[low, high, 0]);
         Ok(Laying {
             seal,
             record: Rec::laid(msdu),
-            length: Length::constant::<3>(),
+            length: Length::constant::<{ FRONT.get() }>(),
         })
     }
 }
 
 /// The front of the engine's frames.
-const FRONT: FrontLength = Length::constant::<3>();
+const FRONT: FrontLength = FrontLength::ETHERNET;
 
 /// The engine refused a frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

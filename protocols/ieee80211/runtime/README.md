@@ -68,7 +68,7 @@ A turn gives a lane as many commands at the most as it has tickets, since none c
 by the reads that a turn begins with.
 
 `station_alone` is a radio with a station alone, as the two tasks of a program that has one. `level::serve` is the
-radio's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
+data's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
 until the installation is released. `application::serve` is the task that has the controller, for good: it answers the
 application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
 station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of

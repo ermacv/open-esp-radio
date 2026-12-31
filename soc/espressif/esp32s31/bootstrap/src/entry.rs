@@ -1,7 +1,7 @@
 use oer_portable_values_address_space::{Address, Offset};
 use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
 use oer_soc_espressif_family_boot::mmu::Flash;
-use oer_soc_espressif_family_platform_bootstrap::{self as staged, startup};
+use oer_soc_espressif_family_platform_bootstrap as staged;
 
 staged::panic_handler!();
 
@@ -14,11 +14,15 @@ staged::app_descriptor!(
 const RUNTIME_ENTRY: usize = staged::runtime_entry(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
 // The harts the runtime uses: the bootstrap opens a used secondary's
 // instruction bus to the cache before the handoff.
-const RUNTIME_HARTS: u32 = staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
+const RUNTIME_HARTS: staged::UsedHarts =
+    staged::runtime_harts(include_bytes!(env!("PSRAM_RUNTIME_BIN")));
 // The image is here, so here its length is counted against the boot's budget.
 const _: () = {
     let image = include_bytes!(env!("PSRAM_RUNTIME_BIN"));
-    if !profile::is_in_time_unread(image.len(), staged::runtime_zeroed(image)) {
+    let Some(octets) = staged::runtime_staged(image) else {
+        panic!("what an image takes fits 32 bits");
+    };
+    if !profile::is_in_time_unread(octets) {
         panic!("a start of this image that nobody reads fits the boot's budget");
     }
 };
@@ -55,8 +59,7 @@ static FLASH_TUNING_REFERENCE: profile::TuningPages = const {
 };
 
 // The export is sound: the reset entry calls this symbol after stack/BSS
-// initialization and its PMA program, with that program's outcome in its
-// four argument registers, and no other definition has its name.
+// initialization and its PMA program, and no other definition has its name.
 // Inside a constant's block it has no name here: only the entry reaches it.
 const _: () = {
     #[expect(
@@ -64,19 +67,19 @@ const _: () = {
         reason = "the reset entry calls it by its name, and it starts the cold boot"
     )]
     #[unsafe(no_mangle)]
-    extern "C" fn bootstrap_main(pma: u32, index: u32, written: u32, read: u32) -> ! {
+    extern "C" fn bootstrap_main() -> ! {
         let resources = start::Resources {
             layout: &LAYOUT,
             payload: &RUNTIME_PAYLOAD,
+            harts: RUNTIME_HARTS,
             tuning_reference: &FLASH_TUNING_REFERENCE,
             flash_capacity: FLASH_CAPACITY,
             flash_image: FLASH_IMAGE,
-            pma: startup::pma_outcome(pma, index, written, read),
         };
         // SAFETY: the payload is the runtime image the pipeline linked for
         // this chip and layout and packed into this build; its entry and
         // harts above are read from the same bytes. The reset entry calls
         // this once, on hart 0.
-        unsafe { start::run::<RUNTIME_ENTRY, RUNTIME_HARTS>(resources) }
+        unsafe { start::run::<RUNTIME_ENTRY>(resources) }
     }
 };

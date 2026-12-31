@@ -257,6 +257,17 @@ impl Network {
         name: &str,
         scan_seconds: u16,
     ) -> Result<(Self, Operating), Failure> {
+        let coexistence = RouterCoexistence::Heeded { scan_seconds };
+        Self::of_the_second_router(cx, name, (RouterChannelWidth::Mhz40Below, coexistence), 0)
+    }
+
+    /// One of the second router's by WPA2 on a channel so wide, whose way to its stations is `delay_ms` longer than it is.
+    pub fn of_the_second_router(
+        cx: &mut Cx<'_>,
+        name: &str,
+        (width, coexistence): (RouterChannelWidth, RouterCoexistence),
+        delay_ms: u16,
+    ) -> Result<(Self, Operating), Failure> {
         let network = Self::drawn()?;
         let serves = cx.operate(
             name,
@@ -265,10 +276,10 @@ impl Network {
                     ssid: network.name.clone(),
                     passphrase: network.passphrase.clone(),
                     channel: CHANNEL,
-                    width: RouterChannelWidth::Mhz40Below,
+                    width,
                     security: RouterSecurity::Wpa2(ManagementProtection::Offered),
-                    coexistence: RouterCoexistence::Heeded { scan_seconds },
-                    delay_ms: 0,
+                    coexistence,
+                    delay_ms,
                 },
             },
         )?;
@@ -630,18 +641,42 @@ impl Listens {
 
     /// The router at 40 MHz, its own network off, keeping each frame whole but for a long one of data, in the file `name`.
     pub fn whole_by_the_router(cx: &mut Cx<'_>, name: &str) -> Result<Self, Failure> {
+        Self::kept_by_the_router(cx, name, (CaptureWidth::Ht40Below, WHOLE_REQUEST))
+    }
+
+    /// The router, its own network off, keeping the headers of each frame alone, in the file `name`.
+    pub fn to_headers_by_the_router(
+        cx: &mut Cx<'_>,
+        name: &str,
+        width: CaptureWidth,
+    ) -> Result<Self, Failure> {
+        Self::kept_by_the_router(cx, name, (width, CAPTURE_OCTETS))
+    }
+
+    fn kept_by_the_router(
+        cx: &mut Cx<'_>,
+        name: &str,
+        (width, octets): (CaptureWidth, u16),
+    ) -> Result<Self, Failure> {
         let listening = cx.operate(
             name,
             Operation::Router {
                 request: RouterOperation::MonitorCapture {
                     channel: CHANNEL,
-                    width: CaptureWidth::Ht40Below,
-                    octets: WHOLE_REQUEST,
+                    width,
+                    octets,
                 },
             },
         )?;
         listening.ready(READY)?;
         Ok(Self(listening))
+    }
+
+    /// It ends: the rates of the frames to `station`, and of its own.
+    pub fn ends_with_both_ways(self, station: Eui48) -> Result<[Rates; 2], Failure> {
+        let octets = self.octets()?;
+        let of = |way| Rates::of(&octets, way).map_err(cut);
+        Ok([of(Way::To(station))?, of(Way::From(station))?])
     }
 
     /// It ends: the rates of the frames to each of `stations`.
@@ -669,7 +704,7 @@ fn off_the_air(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// An address as the router's tools write it.
-fn text(station: Eui48) -> String {
+pub fn text(station: Eui48) -> String {
     station
         .octets()
         .map(|octet| format!("{octet:02x}"))

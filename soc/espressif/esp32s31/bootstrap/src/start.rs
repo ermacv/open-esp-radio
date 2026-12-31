@@ -16,9 +16,7 @@ use oer_soc_espressif_esp32s31_hal::system::{
     boot,
     root::{Bootstrap, Root},
 };
-use oer_soc_espressif_family_boot::{
-    BootFailure, PmaReadback, boot_clock::BootClock, mmu, wait::BootDeadline,
-};
+use oer_soc_espressif_family_boot::{BootFailure, boot_clock::BootClock, mmu, wait::BootDeadline};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_memory_map::Layout;
 use oer_soc_espressif_family_platform_bootstrap::{
@@ -42,21 +40,19 @@ fn window_address<T>(place: *const T) -> Address<Image> {
 pub struct Resources<'a> {
     pub layout: &'a Layout,
     pub payload: &'a [u8],
+    /// The harts that the payload uses ([`staged::runtime_harts`]).
+    pub harts: staged::UsedHarts,
     pub tuning_reference: &'static TuningPages,
     /// The flash address the XIP window's virtual base shows: the image's
     /// place in flash, which the image pipeline places linearly.
     pub flash_image: Address<mmu::Flash>,
     pub flash_capacity: Offset,
-    /// What the entry's PMA program left: the chain, or the write that did
-    /// not read back.
-    pub pma: Result<(), PmaReadback>,
 }
 
 /// Run the cold start through publication and the feed of the RTC watchdog, which
 /// stays armed.
-/// `HARTS` is the runtime payload's used-hart mask
-/// ([`staged::runtime_harts`]): after the code is published the
-/// bootstrap opens each used secondary hart's instruction bus.
+/// After the code is published the bootstrap opens the instruction bus of each
+/// secondary hart of `resources.harts`.
 ///
 /// # Safety
 ///
@@ -65,7 +61,7 @@ pub struct Resources<'a> {
 /// ([`staged::runtime_entry`]). The reset entry calls this once, on hart 0, with interrupts
 /// disabled.
 #[expect(unsafe_code, reason = "enters the stage-two image")]
-pub unsafe fn run<const ENTRY: usize, const HARTS: u32>(resources: Resources<'_>) -> ! {
+pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     // SAFETY: the reset entry calls this once, first of all, by this function's
     // contract, and no other code of the image begins a series.
     let rights = unsafe { Rights::begin() };
@@ -135,7 +131,6 @@ pub unsafe fn run<const ENTRY: usize, const HARTS: u32>(resources: Resources<'_>
         let found = checked(console, text!("console"), found);
         staged::console_taken(console, found);
     }
-    checked(console, text!("pma"), resources.pma.map_err(Into::into));
     let (deadline, held) = checked(console, text!("clock"), timed);
     let deadline = &deadline;
     checked(console, text!("lp-core"), held.map_err(Into::into));
@@ -298,14 +293,12 @@ pub unsafe fn run<const ENTRY: usize, const HARTS: u32>(resources: Resources<'_>
     let image = checked(
         console,
         text!("publish"),
-        image.publish(|start, bytes| {
-            steps::publish(&mut caches, start as u32, bytes as u32, deadline)
-        }),
+        image.publish(|code| steps::publish(&mut caches, code, deadline)),
     );
     checked(
         console,
         text!("secondary-fetch"),
-        steps::open_secondary_fetch(&mut caches, HARTS, deadline),
+        steps::open_secondary_fetch(&mut caches, resources.harts, deadline),
     );
     // SAFETY: this function's caller promises the image, its entry, the hart
     // and its disabled interrupts; `steps::publish` above put every byte it was

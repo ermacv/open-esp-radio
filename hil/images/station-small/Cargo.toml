@@ -10,6 +10,8 @@ description = "The HIL image of a Wi-Fi station with the least memory of its rad
 [features]
 ## For the figures of speed, as those of `oer-hil-images-station`.
 speed = []
+## For an access point that is near, as that of `oer-hil-images-station`.
+near = ["oer-hil-images-station/near"]
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "station"] }

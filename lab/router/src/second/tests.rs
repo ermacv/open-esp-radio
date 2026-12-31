@@ -155,6 +155,7 @@ fn the_stations_are_told_apart() {
     impl Remote for Dump {
         fn run(&mut self, _: &str) -> Result<String> {
             Ok("\tchannel 13 (2472 MHz), width: 20 MHz, center1: 2472 MHz\n\
+                \tfrequency:\t\t\t2472 MHz [in use]\n\tchannel busy time:\t\t310 ms\n\
                 Station 02:00:00:00:00:01 (on oer-ap)\n\ttx bitrate:\t24.0 MBit/s\n\tMFP:\t\tyes\n\
                 Station 02:00:00:00:00:02 (on oer-ap)\n\ttx bitrate:\t150.0 MBit/s MCS 7 40MHz short GI\n"
                 .to_owned())
@@ -162,6 +163,7 @@ fn the_stations_are_told_apart() {
     }
     let state = state(&mut Dump).unwrap();
     assert_eq!(state.width, RouterChannelWidth::Mhz20);
+    assert_eq!(state.channel["channel busy time"], "310 ms");
     let [first, second] = &state.stations[..] else {
         panic!("two stations");
     };

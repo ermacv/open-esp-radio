@@ -1,4 +1,4 @@
-//! The engine over the port on the radio's level, for the program's life: both built once where
+//! The engine over the port on the data's level, for the program's life: both built once where
 //! they stay, started and stopped as the host asks by the contract's life, and driven by the
 //! runtime's pump all the while.
 
@@ -45,12 +45,12 @@ use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::ask::{Ask, Reply, Settling, To, attempts};
 use crate::ends::{EVERYBODY, Ends, Granted, PRIORITY};
-use crate::image::{Answer, RadioNotify, ends};
+use crate::image::{Answer, DataNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
     Air, Caps, ENGINE_OCTETS, Fragments, Memory, PORT_OCTETS, ProbeParts, ProbePort, net_end,
 };
-use crate::radio::{self, Identity, RadioTimer, TaskTimer};
+use crate::radio::{self, DataTimer, Identity, TaskTimer};
 use crate::role::{self, Engine, Layout, On, PEERS};
 
 /// The bound of one [`service::Send`], far above the time of its frames.
@@ -194,9 +194,9 @@ struct Over<'a> {
 }
 
 /// The host's word for the next installation, to be answered once this one is released.
-type Asked<'w> = lent::Owes<'w, 'static, 'static, Ask, Reply, RadioNotify>;
-/// The radio level's end of the console's questions.
-pub(crate) type Work = lent::Asks<'static, 'static, Ask, Reply, RadioNotify>;
+type Asked<'w> = lent::Owes<'w, 'static, 'static, Ask, Reply, DataNotify>;
+/// The data level's end of the console's questions.
+pub(crate) type Work = lent::Asks<'static, 'static, Ask, Reply, DataNotify>;
 
 /// The channel `primary`, so wide.
 fn wide(primary: u8, width: Width) -> Option<Ghz2_4Channel> {
@@ -254,7 +254,7 @@ async fn engine_over<'id, 'w>(
         before: 0,
         lines,
     };
-    let timer = RadioTimer::new(waits, *cycles);
+    let timer = DataTimer::new(waits, *cycles);
     pinned!(run = live(&mut radio, (stopped, right), work, *channel, &timer));
     run.await
 }
@@ -281,7 +281,7 @@ async fn live<'id, 'w>(
     (mut stopped, mut right): (RadioStopped<'id>, StopRight<'id>),
     mut commands: &'w mut Work,
     channel: SupportedChannel<Caps>,
-    timer: &RadioTimer<'_>,
+    timer: &DataTimer<'_>,
 ) -> (Released<'id>, Asked<'w>) {
     let identity = radio.identity;
     // What a stop came to that the port asked for, until the host's word of a stop is answered with it.
@@ -550,7 +550,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         stopped: RadioStopped<'id>,
         channel: SupportedChannel<Caps>,
         right: &mut StopRight<'id>,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Result<Running<'id>, (RadioStopped<'id>, Level)> {
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
@@ -581,7 +581,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         run: OnAir<'id>,
         right: &mut StopRight<'id>,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> RadioStopped<'id> {
         let from = match run {
             OnAir::Runs(running) => StopFrom::Running(running),
@@ -595,7 +595,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         from: StopFrom<'id>,
         right: &mut StopRight<'id>,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> RadioStopped<'id> {
         let waker = waker().await;
         let mut cx = Context::from_waker(&waker);
@@ -615,7 +615,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         run: OnAir<'id>,
         asked: service::Move,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> (Moved, OnAir<'id>) {
         let OnAir::Runs(running) = run else {
             return (Moved::Refused(Refusal::NotUp), run);
@@ -682,11 +682,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// The installation retired once every unit and every buffer is home, the pump's passes in
     /// between.
-    async fn retires(
-        &mut self,
-        stopped: RadioStopped<'id>,
-        timer: &RadioTimer<'_>,
-    ) -> Retired<'id> {
+    async fn retires(&mut self, stopped: RadioStopped<'id>, timer: &DataTimer<'_>) -> Retired<'id> {
         loop {
             let home = poll_fn(|cx| Poll::Ready(self.port.poll_units_home(cx))).await;
             if let Poll::Ready(units) = home {
@@ -698,7 +694,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// Whether every unit and every buffer of the port came home within the bound: the network gives back
     /// what it was lent as it hears of the links' ends.
-    async fn is_home(&mut self, timer: &RadioTimer<'_>) -> bool {
+    async fn is_home(&mut self, timer: &DataTimer<'_>) -> bool {
         let Some(until) = timer.now().checked_add(BOUND) else {
             return false;
         };
@@ -713,7 +709,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// One pass of the pump, let go when `asked` ends first.
-    async fn pass(&mut self, timer: &RadioTimer<'_>, asked: impl Future<Output = ()>) -> Passed {
+    async fn pass(&mut self, timer: &DataTimer<'_>, asked: impl Future<Output = ()>) -> Passed {
         let came = {
             let net = &mut *self.ends.net;
             pinned!(mut came = data::wait(self.engine, self.port, net, self.owed, timer));
@@ -740,7 +736,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// The sections that have work of what `came`.
-    fn turn(&mut self, came: Came, timer: &RadioTimer<'_>) {
+    fn turn(&mut self, came: Came, timer: &DataTimer<'_>) {
         self.ends.net.needs_stop |= came.port.needs_stop.is_raised();
         self.ends.rates.section(ends());
         let mut turn = self.ends.turn(self.port, timer.now());
@@ -801,7 +797,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn probe(
         &mut self,
         key: Option<service::Key>,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Result<Option<FrameEnd>, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let own = self.identity.station.get().octets();
@@ -822,7 +818,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// MEASURE: the frames of the host's, so many times.
-    async fn cycles(&mut self, asked: &service::Cycle, timer: &RadioTimer<'_>) -> Probed {
+    async fn cycles(&mut self, asked: &service::Cycle, timer: &DataTimer<'_>) -> Probed {
         // The speaker is linked with the board that answers.
         let third = role::numbered(0)
             .ok()
@@ -912,7 +908,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn says_mode(
         &mut self,
         mode: service::PowerMode,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Result<PowerModeSet, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let owed = role::says_mode(self.on(timer.now()), mode)?;
@@ -935,7 +931,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
 
     /// Send the Probe Requests of `asked`, each behind the time that the last one's answer has: an
     /// access point answers one at a time.
-    async fn probes(&mut self, asked: service::Probe, timer: &RadioTimer<'_>) -> Probed {
+    async fn probes(&mut self, asked: service::Probe, timer: &DataTimer<'_>) -> Probed {
         match asked.measure {
             Some(service::Measure::Cycle(cycle)) => return self.cycles(&cycle, timer).await,
             Some(service::Measure::Count(install)) => return self.triggers(install),
@@ -999,7 +995,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Wait until none of `lists` has a frame in the port: whether that was within the bound.
-    async fn went(&mut self, lists: &[TxList<PEERS>], timer: &RadioTimer<'_>) -> bool {
+    async fn went(&mut self, lists: &[TxList<PEERS>], timer: &DataTimer<'_>) -> bool {
         let Some(until) = timer.now().checked_add(BOUND) else {
             return false;
         };
@@ -1019,7 +1015,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Wait until the group's frames went. No rate controller learns of one.
-    async fn group_went(&mut self, timer: &RadioTimer<'_>) -> Reply {
+    async fn group_went(&mut self, timer: &DataTimer<'_>) -> Reply {
         let Some(group) = self.ends.net.group() else {
             return Reply::Refused(Refusal::NoGroup);
         };
@@ -1039,7 +1035,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         at: u8,
         category: service::Category,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Agreed {
         match self.agrees(at, category, timer).await {
             Ok(agreed) => agreed,
@@ -1051,7 +1047,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         at: u8,
         category: service::Category,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Result<Agreed, Refusal> {
         let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let own = role::own(&self.identity, at).get().octets();
@@ -1111,7 +1107,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn block(
         &mut self,
         asked: u32,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> [service::Window; service::WINDOWS] {
         use core::sync::atomic::Ordering::SeqCst;
         use oer_portable_machine_mmio::{measure_word, measured_word};
@@ -1226,7 +1222,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// MEASURE: the port is served for `time`; false where it asks for its stop.
-    async fn idles(&mut self, time: Duration, timer: &RadioTimer<'_>) -> bool {
+    async fn idles(&mut self, time: Duration, timer: &DataTimer<'_>) -> bool {
         let until = timer.now().saturating_add(time);
         while timer.now() < until {
             if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
@@ -1237,7 +1233,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// How busy the channel is, window behind window of `micros`: the radio goes on meanwhile.
-    async fn watches(&mut self, micros: u32, timer: &RadioTimer<'_>) -> ChannelWatched {
+    async fn watches(&mut self, micros: u32, timer: &DataTimer<'_>) -> ChannelWatched {
         let mut windows = [service::Window::default(); service::WINDOWS];
         for window in &mut windows {
             let began = timer.now();
@@ -1286,7 +1282,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Wait until what the network forwarded by `over` settled.
-    async fn relay_went(&mut self, over: Queues, timer: &RadioTimer<'_>) -> Reply {
+    async fn relay_went(&mut self, over: Queues, timer: &DataTimer<'_>) -> Reply {
         let list = |at, two| {
             let priority = match over {
                 Queues::One => PRIORITY,
@@ -1310,7 +1306,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     /// End the link of peer `at` while a chain of the frames that go is on the air: the network writes them
     /// from another level, so there may be none for a moment. The peer's key leaves once that chain has
     /// ended.
-    async fn leave(&mut self, at: u8, behind: u16, timer: &RadioTimer<'_>) -> Reply {
+    async fn leave(&mut self, at: u8, behind: u16, timer: &DataTimer<'_>) -> Reply {
         let list = match role::numbered(at) {
             Ok(peer) => QueueId::new(peer, PRIORITY).list(),
             Err(refusal) => return Reply::Refused(refusal),
@@ -1342,7 +1338,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         &mut self,
         of: service::Interface,
         behind: u16,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Reply {
         let hung @ (Settling::Hung(_) | Settling::NeedsStop(_)) =
             self.settling(behind, timer).await
@@ -1358,7 +1354,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     async fn ends_interface(
         &mut self,
         of: service::Interface,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> Result<Reply, Refusal> {
         let began = timer.now();
         let until = began.checked_add(BOUND).ok_or(Refusal::StepFailed)?;
@@ -1385,7 +1381,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         mut run: OnAir<'id>,
         (away, home): (u8, u8),
         behind: u16,
-        timer: &RadioTimer<'_>,
+        timer: &DataTimer<'_>,
     ) -> (Reply, OnAir<'id>) {
         let hung = self.settling(behind, timer).await;
         if !matches!(hung, Settling::Settled(_)) {
@@ -1448,7 +1444,7 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
     }
 
     /// Wait until `chains` settled since the counts began.
-    async fn settling(&mut self, chains: u16, timer: &RadioTimer<'_>) -> Settling {
+    async fn settling(&mut self, chains: u16, timer: &DataTimer<'_>) -> Settling {
         let Some(until) = timer.now().checked_add(BOUND) else {
             return Settling::Hung(self.counted());
         };

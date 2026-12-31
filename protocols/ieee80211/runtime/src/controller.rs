@@ -1,7 +1,7 @@
 //! The pump of the radio's controller: what lies in its lanes goes to it one input at a time, and what
 //! it decides is carried out one step at a time.
 //!
-//! **The order in which a turn reads is said here and nowhere else** ([`turn`]). The radio's level comes
+//! **The order in which a turn reads is said here and nowhere else** ([`turn`]). The data's level comes
 //! between any two reads, and what a role's command achieved in a run is given before that run's end:
 //!
 //! 1. the radio's lane, all that lies in it;
@@ -109,7 +109,7 @@ pub struct Beside<'t, E, N, V> {
 pub struct Turned {
     /// When the controller wants its turn though nothing came.
     pub until: Option<Instant>,
-    /// Raised when a command was given, or a frame went home: the radio's level is to be woken.
+    /// Raised when a command was given, or a frame went home: the data's level is to be woken.
     pub radio: Signal,
     /// Raised when frames or commands of the application's may be left: the next turn is owed at once.
     pub again: Signal,

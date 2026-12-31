@@ -281,6 +281,32 @@ fn a_part_owning_byte_registers_reaches_them_by_bytes() {
     );
 }
 
+/// Every copy of a part would have to come back for its block to be joined again.
+#[test]
+fn a_copied_part_of_a_divided_block_is_refused() {
+    let observed = (
+        "policy.toml",
+        "instance = \"RADIO1\"\nregisters = [\"RAD_CONFIG\"]",
+        "instance = \"RADIO1\"\nregisters = [\"RAD_CONFIG\"]\nobserves = [\"RAD_EVENTS\"]\ndescription = \"The configuration.\"\nsources = [\"SRC_DRIVER\"]",
+    );
+    let error = rejection(&[observed]);
+    assert_eq!(error.entity, "SecondPeripherals.SecondEvents");
+    assert!(error.reason.contains("never given back"), "{error}");
+    // One that only reads and is not copied is a part as the others are.
+    let output = rendered_with(&[
+        observed,
+        (
+            "policy.toml",
+            "read-only = true\ncopy = true",
+            "read-only = true",
+        ),
+    ]);
+    assert!(
+        output.contains("(Second(second), SecondEvents(second_events),)"),
+        "{output}"
+    );
+}
+
 #[test]
 fn a_division_of_more_than_four_parts_is_refused() {
     // Four watchers, each holding a word of its own and observing the

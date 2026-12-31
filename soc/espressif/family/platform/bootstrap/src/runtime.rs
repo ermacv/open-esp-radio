@@ -7,10 +7,11 @@ use core::mem::size_of;
 
 use oer_portable_machine_mmio::{read_volatile, write_volatile};
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_checksum::by_word::RecordCrc32ByWord;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
 use oer_soc_espressif_family_memory_map::Layout;
-use oer_soc_espressif_family_stage_two::{CRC_OFFSET, Header as RuntimeHeader};
+use oer_soc_espressif_family_stage_two::{CRC_OFFSET, Header as RuntimeHeader, UsedHarts};
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_starts::stage::BootStage;
 #[cfg(any(test, target_arch = "riscv32"))]
@@ -369,23 +370,26 @@ pub const fn runtime_entry(payload: &[u8]) -> usize {
     }
 }
 
-/// The used-hart mask of the packed runtime `payload` (one bit per hart),
-/// for the bootstrap's constant: it opens the instruction bus of each used
+/// The harts that the packed runtime `payload` uses, for the bootstrap's constant: it opens the instruction bus of each used
 /// secondary. A payload too short to hold a header (an empty stand-in) uses
 /// none, and [`stage`] rejects it.
-pub const fn runtime_harts(payload: &[u8]) -> u32 {
+pub const fn runtime_harts(payload: &[u8]) -> UsedHarts {
     match oer_soc_espressif_family_stage_two::harts_of(payload) {
         Some(harts) => harts,
-        None => 0,
+        None => UsedHarts::NONE,
     }
 }
 
-/// The octets that [`stage`] zeroes behind the packed runtime `payload`, for the chip's count of
-/// what a start takes. A payload too short to hold a header has none, and is rejected there.
-pub const fn runtime_zeroed(payload: &[u8]) -> usize {
+/// The octets that [`stage`] writes for the packed runtime `payload`: its copy and what it
+/// zeroes behind it. A payload too short to hold a header has none to zero, and is rejected
+/// there. `None` where they do not fit an address.
+pub const fn runtime_staged(payload: &[u8]) -> Option<Offset> {
+    let Some(copied) = Offset::of_usize(payload.len()) else {
+        return None;
+    };
     match oer_soc_espressif_family_stage_two::zeroed_of(payload) {
-        Some(zeroed) => zeroed as usize,
-        None => 0,
+        Some(zeroed) => copied.checked_add(Offset::new(zeroed)),
+        None => Some(copied),
     }
 }
 
@@ -440,26 +444,22 @@ impl StageError {
 #[must_use = "the checked image must be published before handoff"]
 pub struct Staged<'a> {
     payload: &'a mut [u8],
-    entry: usize,
+    entry: Address<Image>,
 }
 
 impl<'a> Staged<'a> {
-    pub fn entry(&self) -> usize {
+    /// Where the image is entered, by its header.
+    pub const fn entry(&self) -> Address<Image> {
         self.entry
     }
 
-    /// The actual address of the copied bytes.
-    pub fn load_address(&self) -> usize {
-        self.payload.as_ptr() as usize
-    }
-
-    pub fn payload_len(&self) -> usize {
-        self.payload.len()
+    /// The copied bytes, where they lie.
+    pub const fn payload(&self) -> &[u8] {
+        self.payload
     }
 
     /// Publish the image to instruction fetch by `publish`, the chip's
-    /// publication, called once with the address of the copied bytes and
-    /// their number.
+    /// publication, called once with the copied bytes.
     ///
     /// # Errors
     ///
@@ -467,9 +467,9 @@ impl<'a> Staged<'a> {
     /// enter.
     pub fn publish<E>(
         self,
-        publish: impl FnOnce(usize, usize) -> Result<(), E>,
+        publish: impl FnOnce(&[u8]) -> Result<(), E>,
     ) -> Result<Published<'a>, E> {
-        publish(self.load_address(), self.payload_len())?;
+        publish(self.payload)?;
         Ok(Published(self))
     }
 }
@@ -516,7 +516,7 @@ impl<'a> Published<'a> {
 /// ) {
 ///     let staged = stage(layout, payload, psram, deadline, |_| {}).expect("valid image");
 ///     psram.fill(0);
-///     let _ = staged.payload_len();
+///     let _ = staged.payload();
 /// }
 /// ```
 pub fn stage<'a>(
@@ -605,7 +605,7 @@ fn stage_in_blocks<'a, const BLOCK: usize>(
     report(StageProgress::DestinationCrc);
     Ok(Staged {
         payload: destination,
-        entry: header.entry as usize,
+        entry: Address::new(header.entry),
     })
 }
 
@@ -637,9 +637,11 @@ pub unsafe fn hand_off<C: BootLog, const ENTRY: usize>(
     finish_boot: impl FnOnce(),
 ) -> ! {
     let staged = published.image();
-    let payload_end = staged.load_address().checked_add(staged.payload_len());
-    if staged.entry != ENTRY
-        || !payload_end.is_some_and(|end| (staged.load_address()..end).contains(&ENTRY))
+    if Address::of_usize(ENTRY) != Some(staged.entry())
+        || !staged
+            .payload
+            .as_ptr_range()
+            .contains(&core::ptr::without_provenance(ENTRY))
     {
         fail(console, text!("hand-off"), text!("entry-mismatch"));
     }
@@ -683,7 +685,7 @@ fn validate_header(header: RuntimeHeader, layout: &Layout) -> Result<ValidatedLa
         || header.bss_end < header.bss_start
         || header.payload_end > layout.psram.end()
         || header.bss_end > layout.psram.end()
-        || !uses_valid_harts(header.harts, layout)
+        || !uses_valid_harts(UsedHarts::of_word(header.harts), layout)
     {
         return Err(StageError::Header);
     }
@@ -701,14 +703,8 @@ fn validate_header(header: RuntimeHeader, layout: &Layout) -> Result<ValidatedLa
 }
 
 /// The image uses the boot hart and no hart outside the layout's geometry.
-fn uses_valid_harts(harts: u32, layout: &Layout) -> bool {
-    let boot = 1_u32
-        .checked_shl(layout.boot_hart)
-        .is_some_and(|bit| harts & bit != 0);
-    let outside = 1_u32
-        .checked_shl(layout.harts)
-        .map_or(0, |bit| harts & !bit.wrapping_sub(1));
-    boot && outside == 0
+fn uses_valid_harts(harts: UsedHarts, layout: &Layout) -> bool {
+    harts.uses(layout.boot_hart) && harts.lie_below(layout.harts)
 }
 
 fn verify_psram_probe(psram: &mut [u8]) -> Result<(), StageError> {
@@ -819,14 +815,6 @@ fn refused(error: oer_soc_espressif_family_boot::BootFailure) -> EarlyLine {
             "the bootstrap failed, {}: reads right nowhere, temperature code {}",
             reason,
             sensor.0
-        ),
-        BootFailure::Pma(failure) => early_line!(
-            Error,
-            "the bootstrap failed, {}: index {} written {} read {}",
-            reason,
-            Hex(failure.index),
-            Hex(failure.written),
-            Hex(failure.read)
         ),
         _ => failed(reason),
     }

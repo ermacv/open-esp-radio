@@ -219,8 +219,10 @@ mod tests {
         *KEPT.try_lock().unwrap() = words::StartWords::NONE.started(Some(BootStage::Psram), [3, 4]);
         let rate = SlowClockRate::counted(
             Hertz::constant::<40_000_000>(),
-            U32::<15>::constant::<1024>(),
-            U32::<25>::constant::<268_966>(),
+            oer_soc_espressif_family_boot::slow_clock::Counted {
+                slow: U32::<15>::constant::<1024>(),
+                crystal: U32::<25>::constant::<268_966>(),
+            },
         )
         .unwrap();
         super::hand_on(&KEPT, rate);

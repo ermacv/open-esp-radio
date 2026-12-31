@@ -63,7 +63,7 @@ impl LongestTurn {
         frames: TURN_PROMPT,
     };
     /// The longest chain of a radio, so that a stream gives it a whole one at a time. 32 datagrams of 1 472 octets
-    /// took an ESP32-S31 5.2 ms at the longest seen, its radio's level among them.
+    /// took an ESP32-S31 5.2 ms at the longest seen, its data's level among them.
     pub const CHAIN: Self = Self { frames: 32 };
 
     /// The frames, and the commands of a lane.

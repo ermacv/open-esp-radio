@@ -49,7 +49,7 @@ pub(crate) const READY: u32 = 0x5ec0_4e03;
 pub(crate) const FAULT: u32 = 0x5ec0_fa0f;
 
 /// Why a hart that starts stopped, as [`Handshake::kind`] holds it: the entry's assembly
-/// stores the first three itself.
+/// stores the first two itself.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub(crate) enum EarlyKind {
@@ -59,11 +59,8 @@ pub(crate) enum EarlyKind {
     /// A nonzero PMP configuration: `cause` = the `pmpcfg` index, `pc` = 0,
     /// `value` = the word read.
     Pmp = 2,
-    /// A PMA write that read back otherwise: `cause` = the write's index (the
-    /// entry, plus 0x100 for its address), `pc` = the value written, `value` =
-    /// the value read.
-    Pma = 3,
-    // 4 named a refused interrupt stack, which the link refuses now: an older record may hold it.
+    // 3 named a PMA write that read back otherwise and 4 a refused interrupt stack, which the
+    // build and the link refuse now: an older record may hold them.
     /// The root found no hand-over: `cause` = a [`NoHandOver`], `value` = the hart that ran.
     HandOver = 5,
 }

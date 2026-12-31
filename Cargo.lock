@@ -2131,6 +2131,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-portable-values-wire",
@@ -2733,6 +2734,7 @@ dependencies = [
  "oer-ip-espressif-testing-words",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
+ "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
 ]
@@ -4352,6 +4354,7 @@ dependencies = [
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-address-space",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",

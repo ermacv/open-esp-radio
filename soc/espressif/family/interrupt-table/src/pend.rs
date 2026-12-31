@@ -98,8 +98,8 @@ pub trait PendLine<const H: u8>: Sync {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     byte: [FakeByte];
-///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
-///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 0, Hardware;
+///     contexts { data_plane: 2; keeper: 3; radio: 4; }
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context data_plane, hart 0, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
 ///     // A hardware entry, not a level task, between them.
 ///     pair: PairToken = PairIrq => on_pair, line 18, context keeper, hart 0, Hardware;
@@ -127,15 +127,15 @@ pub trait PendLine<const H: u8>: Sync {
 ///     lines: FAKE_LINES,
 ///     handler_attributes: [];
 ///     byte: [FakeByte];
-///     contexts { radio_executor: 2; keeper: 3; radio: 4; }
-///     radio: RadioToken = RadioIrq => on_executor, line 17, context radio_executor, hart 1, Hardware;
+///     contexts { data_plane: 2; keeper: 3; radio: 4; }
+///     radio: RadioToken = RadioIrq => on_executor, line 17, context data_plane, hart 1, Hardware;
 ///     timer: TimerToken = TimerIrq => on_timer, line 21, context radio, hart 0, Hardware;
 ///     keeper: KeeperToken = KeeperPart => on_keeper, line 34, context keeper, hart 0, LevelTask;
 /// }
 /// # let mut router = oer_soc_espressif_family_interrupt_table::Router::<_, 0, _>::install(FakeController::<0>::new(), InterruptTable);
 /// # let (tokens, _) = oer_soc_espressif_family_interrupt_table::__tokens!();
 /// let keeper = router.bind(tokens.keeper, KeeperPart::default());
-/// // The radio executor's tasks run on hart 1.
+/// // The data level's tasks run on hart 1.
 /// let _ = oer_soc_espressif_family_interrupt_table::Pend::<KeeperToken, TimerToken, RadioToken, FakePendLine, 0>::new(&keeper, FakePendLine);
 /// ```
 ///

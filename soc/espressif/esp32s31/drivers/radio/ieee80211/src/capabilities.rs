@@ -104,8 +104,11 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         he_max_mcs: HeMcs::new(9),
         // Received and sent. SOURCE(esp32s31): HW_WIFIMAC_HE_SU_BY_DUAL_CARRIERS_20261231.
         he_dcm: Support::Supported,
-        // Sent whole, and not received: a board of ours took none of another's.
-        // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30, HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231.
+        // Sent whole, and not received: the receiver refuses it by the signal field, and no bit that was tried lets it
+        // in. A station says both by one bit (IEEE Std 802.11-2024, Table 9-376, LDPC Coding In Payload), so it
+        // neither announces LDPC nor sends by it.
+        // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30, HW_WIFIMAC_HE_ER_SU_LDPC_AND_1X_LTF_20261231,
+        // HW_WIFIMAC_REFUSED_BY_THE_SIGNAL_FIELD_20261231, HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231.
         he_ldpc: Support::Unsupported,
         spatial_streams: SpatialStreams::ONE,
     },

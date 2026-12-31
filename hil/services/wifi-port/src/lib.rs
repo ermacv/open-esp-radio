@@ -396,6 +396,8 @@ pub struct Air {
     pub txop: u8,
     /// By LDPC, which our receiver does not open: what the frame says stays unread.
     pub unread: bool,
+    /// Whether HE_DEFAULT_CONTROL.HE_USE_SOFTWARE_TXOP is set first.
+    pub software: bool,
 }
 
 impl Air {
@@ -404,6 +406,7 @@ impl Air {
         self.txop as u32 & 0x7f
             | (self.color as u32 & 0x3f) << 8
             | (self.unread as u32) << 14
+            | (self.software as u32) << 16
             | 1 << 15
     }
 }
@@ -999,7 +1002,7 @@ pub enum Relayed {
     Refused(Refusal),
 }
 
-/// Take what the lines of the log cost the radio's task, which begins anew.
+/// Take what the lines of the log cost the data's task, which begins anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct AskLines {}
 
@@ -1013,7 +1016,7 @@ pub struct Cost {
     pub all: u32,
 }
 
-/// What a line cost its writer, the radio's task at a pass with work, by what came of it.
+/// What a line cost its writer, the data's task at a pass with work, by what came of it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Lines {
     /// One without a value, queued. It is the first of its pass, so its code is the coldest.
@@ -1392,7 +1395,7 @@ pub enum Way {
     Restart,
     /// By a CPU exception: an instruction that is none.
     Trapped,
-    /// By the same in the radio's level: as the engine hands the network the next frame that the port took.
+    /// By the same in the data's level: as the engine hands the network the next frame that the port took.
     TrappedInTheLevel,
 }
 
@@ -1447,7 +1450,7 @@ pub enum Refusal {
 }
 
 oer_protocols_host_link_device::service! {
-    /// The requests: the radio's level answers each.
+    /// The requests: the data's level answers each.
     pub enum Request (observer = Observer, commands = Command) {
         BringUp(BringUp) => command bring_up,
         Join(Join) => command join,

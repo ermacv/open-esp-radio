@@ -125,9 +125,9 @@ const CASES: [Case; 20] = [
         run: ends_under_a_stream,
     },
     Case {
-        name: "a-trap-in-the-radio-s-level",
+        name: "a-trap-in-the-data-s-level",
         within: Duration::from_secs(120),
-        run: a_trap_in_the_radio_s_level,
+        run: a_trap_in_the_data_s_level,
     },
     // The last two: they end the runs of all three.
     Case {
@@ -1057,7 +1057,7 @@ fn row_of_moves(
     Ok((!lawful).then(|| format!("{mover}: {name}: {deaf:?}, {unheard} rounds unheard")))
 }
 
-/// What a line of the log costs its writer: the radio's task says two at each pass with work while
+/// What a line of the log costs its writer: the data's task says two at each pass with work while
 /// the frames of [`each_way`] go. A lane that nobody asked says nothing.
 fn lines(cx: &mut Cx<'_>) -> Result<(), Failure> {
     afresh(cx, Protection::Open)?;
@@ -2041,10 +2041,10 @@ fn ends_under_a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
     check(wrong.is_empty(), wrong.join("; "))
 }
 
-/// The access point traps deep in its radio's level, as the engine hands on a frame of a station's:
+/// The access point traps deep in its data's level, as the engine hands on a frame of a station's:
 /// the next start is told the whole chain of calls, from there through the engine to the interrupt
 /// that the level runs on. What becomes of the frames behind it is `ends-under-a-stream`'s question.
-fn a_trap_in_the_radio_s_level(cx: &mut Cx<'_>) -> Result<(), Failure> {
+fn a_trap_in_the_data_s_level(cx: &mut Cx<'_>) -> Result<(), Failure> {
     boot(cx)?;
     let _met = meet_as(cx, Protection::Open, Protection::Open)?;
     let ending = cx.device(AP)?.post(End {

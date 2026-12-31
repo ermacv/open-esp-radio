@@ -11,6 +11,8 @@ description = "The HIL image of a Wi-Fi station whose network runs on hart 1, be
 ## For the figures of speed: the chains that the station sent are counted, and the time that each hart waits, and a run
 ## may ask for the harts' profile.
 speed = []
+## For an access point that is near, as that of `oer-hil-images-station`.
+near = ["oer-hil-images-station/near"]
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "station"] }

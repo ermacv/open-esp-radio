@@ -1,4 +1,4 @@
-//! The network behind the station, as the radio's level sees it: the bridge's end.
+//! The network behind the station, as the data's level sees it: the bridge's end.
 
 use core::num::NonZeroU16;
 use core::task::{Context, Poll};

@@ -1280,8 +1280,11 @@ What a write does with the lanes it does not set:
   render error naming both.
 - **Owners.** A part is one owner type: a block of its own, or one part
   of an instance's division when its parts observe or split each other's
-  words (two to four parts). `shared` parts reach their words through
-  `&self`, and a `read-only` part only reads; with `copy` it is `Copy`. A
+  words (two to four parts). `<block>_divide` makes the block into its
+  parts and `<block>_join` takes them all and gives the block back.
+  `shared` parts reach their words through
+  `&self`, and a `read-only` part only reads; with `copy` it is `Copy` and
+  alone on its block, since no copy is ever given back. A
   snapshot's clear word is written only by its acknowledgement. A part
   naming one `interrupt` implements `InterruptSource` with that source
   (`oer_portable_machine_mmio::SourceNumber`); a

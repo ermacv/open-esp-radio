@@ -1,4 +1,4 @@
-//! The radio's lane and its end on the radio's level: what the controller asks of the radio as a
+//! The radio's lane and its end on the data's level: what the controller asks of the radio as a
 //! whole goes down (run, move, halt, release), and what each came to goes up, with the end of every
 //! run.
 //!
@@ -87,7 +87,7 @@ impl<Lane, C> ControllerEnd<'_, Lane, C> {
     }
 }
 
-/// What the radio's level holds of the radio as a whole, each in its place.
+/// What the data's level holds of the radio as a whole, each in its place.
 pub struct Level<'a, 'place, 'id, Lane, P: RadioPort<'id>> {
     pub keeper: &'a mut Keeper<'id, P::Channel, RadioTicket<Lane>>,
     pub mover: &'a mut Mover<'id, P::Channel>,
@@ -274,7 +274,7 @@ enum Next<'id, C> {
     Lane,
 }
 
-/// A pass of the radio's level: the installation's machine has the port's indication, each section of
+/// A pass of the data's level: the installation's machine has the port's indication, each section of
 /// the data that has work is called ([`data::turn`]), and then the machine, a move that is under way and
 /// the lane have their turn. `owed` is what the last pass and the roles' commands left the data to do.
 ///

@@ -10,7 +10,7 @@ depends on [`oer`](../../../oer/README.md) with the features `console` and `stat
 | the standing | what the station and the network say of themselves, kept for the console |
 | the console | the [station service](../../services/station/README.md): the host names the network, connects, disconnects, ends the radio and reads |
 
-The radio's level runs beside them, below the interrupt handlers.
+The data's level runs beside them, below the interrupt handlers.
 
 `start.rs` alone names the chip. It has three functions: `start` makes everything and places it; `runs` and
 `users` hold the futures in their frames for good, the radio's and its users'.
@@ -20,6 +20,9 @@ It joins at 40 MHz where the network has them, and asks for a window of 32 frame
 With the feature `speed` the image counts the chains that the station sent, keeps the account of hart 0's idle time
 and serves the [sampler](../../services/profile/README.md): for the figures of speed. Without it nothing of that is in
 the image.
+
+With the feature `near` it sends nothing above 3 dBm: for the cases with the stand's second router, which lies so close that
+at 40 MHz it misses the acknowledgments of a louder station (`src/settings/start.rs` has the figures).
 
 **Its radio's memory is its manifest's choice**: a window and a chain of 32 frames and a ring of 32. The socket of UDP has
 two chains, sixteen datagrams at the least, and the pool a chain's blocks more for what comes while it sends. [`hil-station-small`](../station-small/README.md) is the same with four numbers more

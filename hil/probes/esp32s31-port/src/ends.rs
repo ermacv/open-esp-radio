@@ -160,11 +160,11 @@ impl Ends {
 }
 
 oer_soc_espressif_family_platform_runtime::placed_static! {
-    /// Whether the radio's level traps as it takes the next frame.
+    /// Whether the data's level traps as it takes the next frame.
     static TRAPS: AtomicBool = AtomicBool::new(false), in critical_data "port_probe_traps";
 }
 
-/// Have the radio's level trap as it takes the next frame.
+/// Have the data's level trap as it takes the next frame.
 pub(crate) fn trap_at_the_next_frame() {
     TRAPS.store(true, Ordering::SeqCst);
 }

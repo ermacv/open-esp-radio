@@ -1033,7 +1033,8 @@ description = "need_des"
 name = "REG_FLASH_CLK_SRC_SEL"
 bits = "6:5"
 class = "plain"
-description = "need_des"
+description = "Source of the flash's controller's clock."
+values = [{ name = "XTAL", value = 0, sources = ["ESP_IDF_4D80C1B2_S31_FLASH_CLOCK_SOURCE"] }, { name = "BBPLL", value = 1, sources = ["ESP_IDF_4D80C1B2_S31_FLASH_CLOCK_SOURCE"] }, { name = "CPLL", value = 2, sources = ["ESP_IDF_4D80C1B2_S31_FLASH_CLOCK_SOURCE"] }]
 
 [[registers.fields]]
 name = "REG_FLASH_PLL_CLK_EN"
@@ -1099,7 +1100,8 @@ description = "need_des"
 name = "REG_PSRAM_CLK_SRC_SEL"
 bits = "6:5"
 class = "plain"
-description = "need_des"
+description = "Source of the PSRAM's controller's clock."
+values = [{ name = "XTAL", value = 0, sources = ["ESP_IDF_4D80C1B2_S31_PSRAM_CLOCK_SOURCE"] }, { name = "MPLL", value = 1, sources = ["ESP_IDF_4D80C1B2_S31_PSRAM_CLOCK_SOURCE"] }, { name = "CPLL", value = 2, sources = ["ESP_IDF_4D80C1B2_S31_PSRAM_CLOCK_SOURCE"] }]
 
 [[registers.fields]]
 name = "REG_PSRAM_PLL_CLK_EN"

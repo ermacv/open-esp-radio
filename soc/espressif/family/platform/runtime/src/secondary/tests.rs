@@ -158,10 +158,10 @@ fn an_entry_that_never_reports_times_out_without_an_acknowledgement() {
 fn an_early_fault_is_reported_with_its_observations_before_the_boot_word_retires() {
     let mut hart = Hart::new();
     let fault = EarlyFault {
-        kind: EarlyKind::Pma as u32,
-        cause: 0x103,
-        pc: 0x0b40_0000,
-        value: 0,
+        kind: EarlyKind::Pmp as u32,
+        cause: 1,
+        pc: 0,
+        value: 0x1f,
     };
     hart.early_fault = Some(fault);
     assert_eq!(launch(&hart), Err(LaunchFailure::EarlyFault(fault)));

@@ -324,7 +324,8 @@ only EAPOL and management frames go through it.
 (`RuleIs::Set`), once, for every link and for the group. Each data frame's header is made of the
 link's ends and of that rule as the frame is laid, and a controller has no place to say another
 word. An interface without a rule is no open one: its peers and its group are lent no buffer, and a
-frame laid all the same is refused, `NoKey`, as a protected link's without its key. So a controller
+frame whose rule left while the network wrote it is left behind (`NotTaken::LeftBehind`), as one of a protected
+link whose key did. So a controller
 sets the rule before its first link.
 
 **A link's end takes its keys down** (`LinkedPeer::unlink`): the group's at
@@ -553,7 +554,7 @@ stranger's frames costs its peer at most the frames that were lost on the air
 before the one that brings the window back, and none is delivered twice.
 
 An access point's clients are checked so each under its own key, and a
-protected frame of one without a key is refused, `NoKey`. These checks are the
+protected frame of one without a key is refused (`RxRefusal::NoKey`). These checks are the
 only ones: the
 station's machine (`oer-protocols-ieee80211-core-roles-sta`) keeps none of its
 own. It has its link made at the association, held
@@ -716,7 +717,8 @@ once.
 
 - **Acceptance.** A work is the network's until its answer says that it was written.
   From then on the frame is the engine's: it is laid in the same call, or lost and told
-  so (`MsduRefused`, or `DataLost` with `LeftBehind`).
+  so once: `MsduRefused` for what it is itself, or `DataLost` with `LeftBehind` where its link, its key or its
+  interface's rule left as the network wrote.
 - **An answer says how many wait yet** (`More`), and the engine lends as many at once: what waits,
   less the buffers that are out for the queue, which are told of by their own answers; no more than
   the next publication lacks, and no more than `LENT` are out. It is a hint: the network counts what
@@ -796,7 +798,7 @@ next packet number, LLC/SNAP) is written over the Ethernet header, by
 buffer that comes back unused draws none. That `MSDU` octets fit behind the longest front
 is checked at compile time.
 
-**On one hart a chain waits for its buffers.** Where the network runs below the radio's level on its hart (`Sends::Stands`,
+**On one hart a chain waits for its buffers.** Where the network runs below the data's level on its hart (`Sends::Stands`,
 `BelowTheLevel`), a chain of best effort or background that is not whole stays on a free air while the network holds
 buffers of its queue (`Form::Whole`). A chain's end that falls into a turn of the network would else find the few frames
 that are written and send them, and the next chain would be as short.

@@ -32,15 +32,15 @@ const BEHIND: Duration = Duration::from_secs(10);
 /// How long the channel is looked at before anything goes.
 const QUIET: Duration = Duration::from_secs(3);
 
-/// The router's network, by its width.
-#[derive(Clone, Copy)]
-enum Wide {
+/// A network, by its width.
+#[derive(Clone, Copy, Debug)]
+pub enum Wide {
     Mhz20,
     Mhz40,
 }
 
 impl Wide {
-    const fn width(self) -> RouterChannelWidth {
+    pub const fn width(self) -> RouterChannelWidth {
         match self {
             Self::Mhz20 => RouterChannelWidth::Mhz20,
             Self::Mhz40 => RouterChannelWidth::Mhz40Below,
@@ -61,7 +61,7 @@ impl Wide {
         }
     }
 
-    const fn capture(self) -> CaptureWidth {
+    pub const fn capture(self) -> CaptureWidth {
         match self {
             Self::Mhz20 => CaptureWidth::Ht20,
             Self::Mhz40 => CaptureWidth::Ht40Below,
@@ -69,7 +69,7 @@ impl Wide {
     }
 
     /// What this host offers, in bits a second: a little more than the link carries at MCS 7.
-    const fn offered(self) -> u64 {
+    pub const fn offered(self) -> u64 {
         match self {
             Self::Mhz20 => 75_000_000,
             Self::Mhz40 => 135_000_000,
@@ -303,22 +303,43 @@ fn one_way(
 ) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     let chains = own_chains(cx)?;
+    let streamed = streams(cx, joined.address, way, host)?;
+    let behind = Network::link(cx, "stream-ends", joined.own)?;
+    let now = own_chains(cx)?;
+    cx.measure("stream", streamed.told);
+    cx.measure("its-chains", json!(difference(&chains, &now)));
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)?;
+    streamed.whole
+}
+
+/// A stream, and whether both ends had all of it.
+pub struct Streamed {
+    pub told: serde_json::Value,
+    pub whole: Result<(), Failure>,
+}
+
+/// The device at `address` moves a stream `way`, and `host` does its part of it.
+pub fn streams(
+    cx: &mut Cx<'_>,
+    address: Ipv4Addr,
+    way: StreamWay,
+    host: impl FnOnce(Ipv4Addr) -> Result<(u64, Duration), Failure>,
+) -> Result<Streamed, Failure> {
     cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(MoveStream { way })?;
     // The question is there before who connects for it.
     std::thread::sleep(Duration::from_millis(500));
-    let (octets, whole) = host(joined.address)?;
+    let (octets, whole) = host(address)?;
     let answer = cx.device(DUT)?.wait(posted, BEHIND)?;
     let StreamMoved::Moved(moved) = answer else {
         return Err(Failure::Fail(format!("the stream did not go: {answer:?}")));
     };
     let segments = octets.div_ceil(SEGMENT);
     owners(cx, moved.spent, segments)?;
-    let behind = Network::link(cx, "stream-ends", joined.own)?;
-    let now = own_chains(cx)?;
-    cx.measure(
-        "stream",
-        json!({
+    Ok(Streamed {
+        told: json!({
             "octets_of_the_host": octets,
             "octets_of_the_device": moved.octets,
             "us": moved.us,
@@ -329,15 +350,11 @@ fn one_way(
             "refused": format!("{:?}", moved.refused),
             "hart_by_the_segment": hart::by_the_frame(moved.spent, segments),
         }),
-    );
-    cx.measure("its-chains", json!(difference(&chains, &now)));
-    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
-    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
-    leaves(cx)?;
-    check(
-        octets == u64::from(moved.octets),
-        format!("{octets} octets here and {} there", moved.octets),
-    )
+        whole: check(
+            octets == u64::from(moved.octets),
+            format!("{octets} octets here and {} there", moved.octets),
+        ),
+    })
 }
 
 /// Datagrams of 64 octets, as fast as this host and the router send them.
@@ -461,15 +478,20 @@ impl Joined {
             quiet.width_mhz == Some(mhz),
             format!("the router's channel has {:?} MHz", quiet.width_mhz),
         )?;
-        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
-        socket.connect((address, ECHO)).map_err(io("a socket"))?;
         Ok(Self {
             own,
             address,
-            socket,
+            socket: socket_to(address)?,
             quiet,
         })
     }
+}
+
+/// A socket of this host's for datagrams of the device at `address`.
+pub fn socket_to(address: Ipv4Addr) -> Result<UdpSocket, Failure> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    socket.connect((address, ECHO)).map_err(io("a socket"))?;
+    Ok(socket)
 }
 
 fn sends(cx: &mut Cx<'_>, wide: Wide) -> Result<(), Failure> {
@@ -729,7 +751,7 @@ pub enum Goes {
 }
 
 /// The device sends for ten seconds, and this host counts; both ways, the device counts what comes meanwhile.
-fn from_the_station(
+pub fn from_the_station(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
     goes: Goes,
@@ -874,7 +896,7 @@ pub fn network_stands(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// This host sends `offered` bits a second for a little longer than ten seconds, and the device counts.
-fn to_the_station(
+pub fn to_the_station(
     cx: &mut Cx<'_>,
     socket: &UdpSocket,
     offered: (u64, u16),
@@ -902,8 +924,8 @@ fn to_the_station(
 }
 
 /// What the device took of the host's datagrams.
-struct Taken {
-    told: serde_json::Value,
+pub struct Taken {
+    pub told: serde_json::Value,
     /// The number behind the last that came, and of those before it the ones that did not.
     of: u64,
     missing: u64,
@@ -1071,7 +1093,7 @@ pub fn own_chains(cx: &mut Cx<'_>) -> Result<Vec<(&'static str, u32)>, Failure> 
     ])
 }
 
-fn difference(
+pub fn difference(
     from: &[(&'static str, u32)],
     to: &[(&'static str, u32)],
 ) -> BTreeMap<&'static str, u32> {

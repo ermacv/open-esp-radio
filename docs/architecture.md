@@ -172,8 +172,8 @@ eight: a higher one interrupts a lower one, equal ones never interrupt each othe
 | --- | --- |
 | P5 `profile` | what samples the program counter, above all it sees |
 | P4 `radio` | a source's handler: it reads its hardware, clears exactly what it read, latches it and pends the task below, and says what it leaves: what stands closes its own line. It shares no state and no lock |
-| P3 | no image has an entry here: it is for a level's task whose deadline is shorter than the radio task's longest run |
-| P2 `radio_executor` | the radio's task: the port, which owns the MAC while it runs |
+| P3 | no image has an entry here: it is for a level's task whose deadline is shorter than the data task's longest run |
+| P2 `data_plane` | the data's task: the port, which owns the MAC while it runs |
 | P1 and thread | the application's executor: the owners, the services and the application, which never preempt one another |
 
 An image's interrupt table gives each entry its line, a level of this grid, its hart
@@ -463,7 +463,7 @@ What the mechanisms guarantee today, which is less than the policy asks, says
 ## Radio system
 
 The radio is two tasks. **The session**, on the application's level, owns the radio's
-clocks, the PHY and Wi-Fi's power; **the port**, on the radio's level, runs
+clocks, the PHY and Wi-Fi's power; **the port**, on the data's level, runs
 the MAC. The port asks and the session answers: for the MAC (its block's reset), for a
 channel, for the halted MAC's reset; and it sends the MAC home. The one thing the
 session says unasked is that a stop is needed, since the PHY failed under a MAC that

@@ -206,7 +206,7 @@ pub enum Partial {
     Goes,
 }
 
-/// The network runs on the hart of the radio's level, which preempts it. A chain's end that falls into its
+/// The network runs on the hart of the data's level, which preempts it. A chain's end that falls into its
 /// turn finds the few frames that are written. A chain of them costs the hart a pass and brings the next one
 /// the same way, so what is not whole waits: the hart is what bounds the rate, and not the air.
 ///
@@ -218,7 +218,7 @@ pub enum Partial {
 /// ```
 pub struct BelowTheLevel(PhantomData<*const ()>);
 
-/// The network runs on another hart than the radio's level, and writes while a chain is on the air. What
+/// The network runs on another hart than the data's level, and writes while a chain is on the air. What
 /// lies goes at once: the air would stand idle for a turn that costs the radio's hart nothing.
 pub struct OnItsOwnHart(());
 
@@ -478,13 +478,13 @@ impl<B, const PEERS: usize, const MSDU: usize> Answer<B, PEERS, MSDU> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_protocols_ieee80211_contracts_lower_mac::FrontLength;
+    use oer_protocols_ieee80211_contracts_lower_mac::BeforePayload;
 
     struct Buffer([u8; 80]);
 
     impl FrameRoom for Buffer {
-        fn front(&self) -> FrontLength {
-            FrontLength::constant::<34>()
+        fn front(&self) -> BeforePayload {
+            BeforePayload::constant::<34>()
         }
 
         fn octets(&mut self) -> &mut [u8] {

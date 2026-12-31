@@ -17,7 +17,7 @@ use crate::network::{Listens, Network, SECONDARY};
 use crate::station::{joins, leases_in, names, stands};
 use crate::{LINK, leaves, traffic};
 
-pub const CASES: [Case; 5] = [
+pub const CASES: [Case; 3] = [
     Case {
         name: "overlap-search",
         within: Duration::from_secs(480),
@@ -33,6 +33,10 @@ pub const CASES: [Case; 5] = [
         within: Duration::from_secs(720),
         run: width_follows,
     },
+];
+
+/// Those with the second router, for an image that is near to it.
+pub const FOREIGN: [Case; 2] = [
     Case {
         name: "foreign-width-follows",
         within: Duration::from_secs(720),
@@ -59,7 +63,7 @@ const PACE: Duration = Duration::from_millis(380);
 /// interval, and the listener misses one of its frames in seven.
 const ABSENCES: usize = 60;
 /// How long the laptop may take to end.
-const ENDS: Duration = Duration::from_secs(60);
+pub const ENDS: Duration = Duration::from_secs(60);
 
 /// A network that asks for reports. The station leaves its channel to look at the others, at a pace of its own; it reports the
 /// neighbour; the network narrows by that, and the link goes on at 20 MHz.

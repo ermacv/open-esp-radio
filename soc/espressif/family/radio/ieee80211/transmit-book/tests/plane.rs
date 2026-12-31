@@ -19,7 +19,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::life::left_as_it_stands;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AggregateEnd, AggregatePpdu, AggregateWent, AmpduRate, BackoffDraw, BackoffSource, Behind,
     BlockAckReport, ByCategory, ByContender, ChainKey, Channel, ChannelWidth, Contention,
-    EdcaParameterSet, FrameRoom, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities,
+    EdcaParameterSet, FrameRoom, Front, FrontLength, GateNow, HardwareIs, Ieee80211Capabilities,
     InterfaceProtection, InterfaceRole, Laying, LayingBlock, NoBuffer, NotLaid, OnChannel,
     OpenGate, PairwiseAt, PhyRate, PortBase, PortPools, PortRate, Ppdu, Prepared, Protection,
     Publish, Published, QueueNow, RadioPort, RegulatedChannel, RemainingLifetime, RetryPlan,
@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent}
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
-    PlanRates, PlaneRoom, PpduPlan, Publishing, Rival, Starting, TxWindow,
+    PlanRates, PlaneRoom, PpduPlan, Publishing, Rival, Seals, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxHeld, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -437,16 +437,16 @@ impl TxTypes for Transmit<'_, '_> {
 }
 
 impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, 'id> {
-    fn lend(&mut self, queue: TxList<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
-        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::lend(&mut self.book, queue, front)
+    fn lend(&mut self, queue: QueueId<1>, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+        TxPort::<TxList<1>, _, ModelCaps, BYTES, BUFFERS>::lend(&mut self.book, queue, front)
     }
 
     fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(TxList<1>, &mut [u8]) -> Result<Laying<Frame, BYTES>, T>,
+        write: impl FnOnce(QueueId<1>, Front<'_>) -> Result<Laying<Frame, BYTES>, T>,
     ) -> Result<(), NotLaid<T>> {
-        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::lay::<I, T>(&mut self.book, room, write)
+        TxPort::<TxList<1>, _, ModelCaps, BYTES, BUFFERS>::lay::<I, T>(&mut self.book, room, write)
     }
 
     fn unused(&mut self, room: Self::Room) {
@@ -485,8 +485,8 @@ impl<'id> TxPort<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS> for Transmit<'_, '
         TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::rooms_out(&self.book)
     }
 
-    fn disown(&mut self, queue: TxList<1>) {
-        TxPort::<_, _, ModelCaps, BYTES, BUFFERS>::disown(&mut self.book, queue);
+    fn disown(&mut self, queue: QueueId<1>) {
+        TxPort::<TxList<1>, Frame, ModelCaps, BYTES, BUFFERS>::disown(&mut self.book, queue);
     }
 
     fn publish<'c>(
@@ -623,7 +623,7 @@ impl Bench<'_, '_, '_> {
             .plane
             .may_lend(&self.tx, Rival::Quiet, OF_PEER, RULE)
             .unwrap();
-        let mut room = self.tx.lend(QUEUE, front).unwrap();
+        let mut room = self.tx.lend(QueueId::of_tid(BE), front).unwrap();
         assert_eq!(self.tx.rooms_out().get(), 1);
         let frame = ethernet(tag);
         room.octets()[front.get() - HEADER_LEN..][..frame.len()].copy_from_slice(&frame);
@@ -634,7 +634,7 @@ impl Bench<'_, '_, '_> {
             room,
             payload,
             now,
-            (PLACE, RULE, || None),
+            (PLACE, Seals::of(RULE, || None)),
         );
         assert_eq!(laid, Ok(()));
         assert_eq!(self.tx.rooms_out().get(), 0);

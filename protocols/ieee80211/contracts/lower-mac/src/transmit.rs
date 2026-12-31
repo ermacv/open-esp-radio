@@ -18,7 +18,8 @@
 
 use core::ops::Deref;
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee80211_wire::data::DataHeaderTemplate;
+use oer_protocols_ieee802_wire::ethernet::{EthernetHeader, HEADER_LEN as ETHERNET_HEADER_LEN};
+use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, PrefixLength};
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 
@@ -34,6 +35,9 @@ pub trait TxQueue: Copy + Eq {
     fn contender(self) -> TxContender;
     /// A set of the engine's queues, in the form in which the engine reads it.
     type Set: TxQueueSet<Self>;
+    /// One of those queues that a buffer is lent for ([`TxPort::lend`]): of an engine that has queues for what it
+    /// writes itself, none of these.
+    type Lent: Copy + Eq + Into<Self>;
 }
 
 /// A set of logical queues `Q`: the engine's form of it, which a port fills without reading it.
@@ -96,6 +100,7 @@ pub trait TxQueuePlace<const QUEUES: usize>: TxQueue {
 /// An engine with one queue an access category.
 impl TxQueue for WmmAccessCategory {
     type Set = ByCategory<bool>;
+    type Lent = Self;
 
     fn contender(self) -> TxContender {
         TxContender::Category(self)
@@ -135,8 +140,50 @@ impl TxQueuePlace<4> for WmmAccessCategory {
 pub struct NoBuffer;
 
 /// The length of a frame's front: what the engine writes before the payload, from
-/// the MPDU's first octet. It is the queue's link's, and stands for that link's life.
-pub type FrontLength = Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }>;
+/// the MPDU's first octet. It is the queue's link's, and stands for that link's life. The payload's writer
+/// leaves the Ethernet header at its end, so it is as long as that at the least.
+pub type FrontLength = PrefixLength;
+
+/// How many octets of a room lie before its payload: the front's that it was lent with, or none in a block.
+pub type BeforePayload = Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }>;
+
+/// The front of a frame whose payload is written: its octets, over which the engine writes its own, and the Ethernet
+/// header that the payload's writer left at their end.
+pub struct Front<'f> {
+    octets: &'f mut [u8],
+    ethernet: EthernetHeader,
+}
+
+impl<'f> Front<'f> {
+    /// The front of `length` octets of the MPDU's room `mpdu`, which holds the longest one: what lies behind it is let go.
+    ///
+    /// A port calls it with a buffer's whole memory, whose size its build holds against the longest front, and no
+    /// front is shorter than an Ethernet header: so both are there whole.
+    pub fn of(mpdu: &'f mut [u8], length: FrontLength) -> Self {
+        let mut octets = mpdu.iter_mut();
+        if let Some(last) = octets.len().saturating_sub(length.get()).checked_sub(1) {
+            octets.nth_back(last);
+        }
+        let octets = octets.into_slice();
+        // Whole, for it is one load of so many octets: one by one it cost a frame a hundred instructions.
+        let ethernet = match octets.last_chunk() {
+            Some(ethernet) => EthernetHeader::from_bytes(ethernet),
+            // Not a case, as above.
+            None => EthernetHeader::from_bytes(&[0; ETHERNET_HEADER_LEN]),
+        };
+        Self { octets, ethernet }
+    }
+
+    /// The Ethernet header of the payload.
+    pub const fn ethernet(&self) -> EthernetHeader {
+        self.ethernet
+    }
+
+    /// The front's octets, as many as the buffer was lent with.
+    pub const fn octets(&mut self) -> &mut [u8] {
+        self.octets
+    }
+}
 
 /// One buffer of a port, lent: whoever holds it writes the payload. It goes back to
 /// its port once, laid or unused, and one that is let go is lost to the port until
@@ -144,8 +191,8 @@ pub type FrontLength = Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }>;
 #[must_use = "a buffer that is let go is lost to its port until the installation's \
               retirement, which waits for it and never ends"]
 pub trait FrameRoom {
-    /// The length of the front it was lent with, after which the payload begins.
-    fn front(&self) -> FrontLength;
+    /// How many octets lie before the payload.
+    fn front(&self) -> BeforePayload;
     /// The octets of the MPDU's room, from its first.
     fn octets(&mut self) -> &mut [u8];
 }
@@ -524,12 +571,11 @@ pub trait TxPort<
     /// # Errors
     ///
     /// [`NoBuffer`]: none is free.
-    fn lend(&mut self, queue: Q, front: FrontLength) -> Result<Self::Room, NoBuffer>;
+    fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer>;
 
     /// `room` came back with its payload written: lay its frame, of the interface `I`, at the tail
-    /// of the queue it was lent for. `write` is given that queue and the octets of the
-    /// front, as many as the buffer was lent with: it reads what the payload's writer
-    /// left in them, writes the front over them and answers the frame.
+    /// of the queue it was lent for. `write` is given that queue and the front of the length that the buffer was
+    /// lent with ([`Front`]): it writes its own octets over it and answers the frame.
     ///
     /// The front's length is one value, the lending's: a link's front stands for the
     /// link's life, and a link that ended has disowned its buffers.
@@ -541,7 +587,7 @@ pub trait TxPort<
     fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
-        write: impl FnOnce(Q, &mut [u8]) -> Result<Laying<R, BYTES>, T>,
+        write: impl FnOnce(Q::Lent, Front<'_>) -> Result<Laying<R, BYTES>, T>,
     ) -> Result<(), NotLaid<T>>;
 
     /// `room` came back unused: it is free.
@@ -557,7 +603,7 @@ pub trait TxPort<
 
     /// The buffers lent for `queue` are nobody's from now on: each is free as it comes
     /// back, and its frame is not laid. The queue begins anew, with nothing lent.
-    fn disown(&mut self, queue: Q);
+    fn disown(&mut self, queue: Q::Lent);
 
     /// Lend a free buffer for a frame that somebody encodes whole, for no queue yet: `lay_block`
     /// names it. It is nobody's from the first, so nothing disowns it, and it counts for no

@@ -52,10 +52,9 @@ use oer_portable_bus_contracts_command_port::{MappedAccess, SpiMode};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
-use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    ClockGate, FlashClock, FlashControllerClock,
+    ClockGate, Divider, FlashClock, FlashClockSource, FlashControllerClock,
 };
 use oer_soc_espressif_esp32s31_knowledge::{devices::FLASH_BOOT_MODE, memory::MMU_PAGE_BYTES};
 use oer_soc_espressif_family_boot::{
@@ -143,7 +142,7 @@ const SET_UP: SetUp = SetUp {
 ///
 /// SOURCE: ESP-IDF 4d80c1b2
 /// `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:256-265`
-/// (`FLASH_CLK_SRC_SEL`: 0 XTAL, 1 BBPLL, 2 CPLL);
+/// (the sources);
 /// HW_S31_FLASH_WORDS_AT_BOOT_20261220 (the ROM leaves 0 with divider 0
 /// after a DIO/80-MHz header, all three boards). It depends on no PLL: the
 /// ROM leaves it, and the vendor's loader leaves the CPLL / 4, which the
@@ -152,8 +151,8 @@ const FLASH_START: FlashClock = FlashClock {
     system: ClockGate::Enabled,
     pll: ClockGate::Enabled,
     core: ClockGate::Enabled,
-    source: U32::constant::<0>(),
-    divider: 0,
+    source: FlashClockSource::Xtal,
+    divider: Divider::by::<1>(),
 };
 
 /// The sweep's flash clock: the 480-MHz SPLL divided by four, 120 MHz, its
@@ -165,8 +164,8 @@ const FLASH_TUNING: FlashClock = FlashClock {
     system: ClockGate::Enabled,
     pll: ClockGate::Enabled,
     core: ClockGate::Enabled,
-    source: U32::constant::<1>(),
-    divider: 3,
+    source: FlashClockSource::Bbpll,
+    divider: Divider::by::<4>(),
 };
 
 /// The flash's two controllers, one owner: the cache-side controller with
@@ -258,7 +257,7 @@ impl<P: Placement, Q: Placement, K: Placement> Flash<P, Q, K> {
                 (spi0::Words::Equal, spi1::Words::Equal) => Words::Equal,
                 _ => Words::Differs,
             },
-            clock: if self.clock.read() == FLASH_START {
+            clock: if self.clock.read() == Some(FLASH_START) {
                 Words::Equal
             } else {
                 Words::Differs

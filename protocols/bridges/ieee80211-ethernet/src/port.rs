@@ -168,7 +168,7 @@ pub struct Port<
     /// The buffers that lay in the lane before [`Self::front`], and are not lent on yet.
     came: heapless::Deque<Came<B, PEERS, MSDU>, BUFFERS>,
     front: Front<C>,
-    /// One that stands below the radio's level crosses to no other hart.
+    /// One that stands below the data's level crosses to no other hart.
     stands: PhantomData<H>,
 }
 
@@ -476,7 +476,7 @@ impl<
 > FrameSource for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     const BRINGER: Bringer = match H::PARTIAL {
-        // Below the radio's level, which cuts in.
+        // Below the data's level, which cuts in.
         Partial::Waits => Bringer::TakesTheHart,
         Partial::Goes => Bringer::WorksBeside,
     };

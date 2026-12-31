@@ -30,14 +30,14 @@ use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, ChainKey, GroupPlace, GroupSlot, KeyStays, KeyWritten, LegacyPortRate,
-    LinkCommands, NewGroup, NotLaid, OpenGate, ReceivePort, RetryPlan, RetryStage, RuleIs, Stopped,
+    LinkCommands, NewGroup, OpenGate, ReceivePort, RetryPlan, RetryStage, RuleIs, Stopped,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_upper_mac::protection::Widest;
 use oer_protocols_ieee80211_core_upper_mac::sequence::SequenceCounter;
 use oer_protocols_ieee80211_wire::beacon::GroupTraffic;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpPacketNumber, GroupKeyId};
-use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds};
+use oer_protocols_ieee80211_wire::data::DataLinkEnds;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
@@ -51,7 +51,7 @@ use super::{
 };
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
-    AggregateRates, Air, DataPlan, Form, IntakeRefusal, Linked, NewLink, Order, PeerLink,
+    AggregateRates, Air, DataPlan, Form, IntakeRefusal, Linked, NewLink, NotTaken, Order, PeerLink,
     PlanRates, PpduPlan, Rival, Starting,
 };
 use crate::queues::QueueId;
@@ -400,7 +400,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
     ///
     /// # Errors
     ///
-    /// The frame is lost: the group has no link, or the frame is to one device, which the
+    /// The frame is lost: the group's link ended, or the frame is to one device, which the
     /// group's key would open to everybody.
     pub(super) fn lay<
         P,
@@ -415,28 +415,28 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
         room: P::Room,
         payload: Length<MSDU>,
         (rule, now): (RuleIs, Instant),
-    ) -> Result<(), NotLaid<IntakeRefusal>>
+    ) -> Result<(), NotTaken>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        let GroupLink::Linked(linked) = &mut self.link else {
-            return port.lay::<AccessPoint, _>(room, |_, _| Err(IntakeRefusal::NoLink));
+        let (GroupLink::Linked(linked), RuleIs::Set(_)) = (&mut self.link, rule) else {
+            // The group's link ended, or its interface's rule, while the network wrote it.
+            port.unused(room);
+            return Err(NotTaken::LeftBehind);
         };
         let place = ChainKey::Group(Index::<GROUPS>::FIRST.entry(&self.keys).at());
-        let number =
-            |_: &DataHeaderTemplate<'_>, ethernet: &EthernetHeader| match IndividualAddress::new(
-                ethernet.destination,
-            ) {
-                Some(_) => Err(IntakeRefusal::NotToAGroup),
-                None => Ok(None),
-            };
+        let number = |ethernet: &EthernetHeader| match IndividualAddress::new(ethernet.destination)
+        {
+            Some(_) => Err(IntakeRefusal::NotToAGroup),
+            None => Ok(None),
+        };
         linked.lay::<AccessPoint, _, MSDU, _, _, _>(
             port,
             own,
             room,
             payload,
             now,
-            (place, rule, number),
+            (place, rule.protection(), number),
         )
     }
 

@@ -533,7 +533,7 @@ pub struct Lent<'t, E, G, V, W> {
 /// Serve the application for good: one installation behind the other, each until the application stops it.
 ///
 /// `config` is what each station is built of. This task is told by `told` of what goes up its lanes, and
-/// tells the radio's level by `level`.
+/// tells the data's level by `level`.
 pub fn serve<
     'p,
     X,

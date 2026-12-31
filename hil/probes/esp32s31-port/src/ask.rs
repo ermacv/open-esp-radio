@@ -1,4 +1,4 @@
-//! What the console's task asks of the radio's level, and what that answers. A command of the host's that
+//! What the console's task asks of the data's level, and what that answers. A command of the host's that
 //! the network has a part in is asked in several ([`crate::owner`]).
 
 use core::num::NonZeroU8;
@@ -19,7 +19,7 @@ pub(crate) enum To {
     Group,
 }
 
-/// A question to the radio's level.
+/// A question to the data's level.
 #[derive(Clone)]
 pub(crate) enum Ask {
     BringUp,
@@ -64,11 +64,11 @@ pub(crate) enum Ask {
     Relays(Queues),
     /// Wait until none of those is in the port.
     RelayWent(Queues),
-    /// What the radio's level counts of what came.
+    /// What the data's level counts of what came.
     Took,
 }
 
-/// An answer of the radio's level.
+/// An answer of the data's level.
 #[derive(Clone)]
 pub(crate) enum Reply {
     /// The host's, whole.

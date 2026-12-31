@@ -113,9 +113,9 @@ pub mod station {
     /// The radio's session and its controller, each for its task.
     pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
     pub type Controller = oer_soc_espressif_esp32s31_ieee80211::Controller<Table>;
-    /// How its question tells the radio's level.
+    /// How its question tells the data's level.
     pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
-    /// The end that asks what the radio's level counted.
+    /// The end that asks what the data's level counted.
     pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
     /// The port that the network behind the station has.
     pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::NetPort<Table>;

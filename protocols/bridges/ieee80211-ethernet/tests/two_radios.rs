@@ -133,7 +133,7 @@ impl Wake for Woken {
 /// A datagram by its number, and when it was given or came.
 type Counted = (u8, Instant);
 
-/// What a network's task and its applications showed, and what the radio's level tells the task.
+/// What a network's task and its applications showed, and what the data's level tells the task.
 #[derive(Debug, Default)]
 struct Notes {
     leased: Cell<Option<Ipv4Address>>,
@@ -145,7 +145,7 @@ struct Notes {
     rests: Cell<bool>,
 }
 
-/// Our network behind an engine: the bridge's end on the radio's level, and the network's task, which has its turn
+/// Our network behind an engine: the bridge's end on the data's level, and the network's task, which has its turn
 /// as a pass begins.
 struct Ours<'n, C, const PEERS: usize, const LANE: usize> {
     radio: &'n mut Radio<'n, C, PEERS, LANE>,

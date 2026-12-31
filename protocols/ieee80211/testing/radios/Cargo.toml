@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Whole radios of the stack for a host test: the controller, its lanes and the radio's level over the model port"
+description = "Whole radios of the stack for a host test: the controller, its lanes and the data's level over the model port"
 readme = "README.md"
 
 [dependencies]

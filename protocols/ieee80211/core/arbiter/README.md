@@ -6,7 +6,7 @@ is the type of its composition.
 
 Only the arbiter says when the radio changes its channel. It gives one order at a time (`MoveOrder`) and has its end
 back: `Arbiter::moved` in a run that goes on, `Arbiter::ends` with the run. How the radio goes, behind which gate and
-through which retunes, is the [mover's](../installation/README.md#a-move-of-the-radio) on the radio's level.
+through which retunes, is the [mover's](../installation/README.md#a-move-of-the-radio) on the data's level.
 
 | The arbiter wants | Orders | Behind its end |
 |---|---|---|

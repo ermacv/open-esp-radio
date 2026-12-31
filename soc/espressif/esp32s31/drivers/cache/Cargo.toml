@@ -20,6 +20,7 @@ oer-ip-espressif-cache-model = { path = "../../../../../ip/espressif/cache/model
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
 oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-values-address-space = { path = "../../../../../portable/values/address-space" }
 oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
 
 [lints]

@@ -104,7 +104,7 @@ language's promise: the image's report names a frame above the move limit.
 
 [`executor`](src/lib.rs) (`oer-soc-espressif-family-platform-executor`) places
 the image's contexts on one core: the radio's interrupts at the `radio` level
-(P4 in the application's grid), the radio's level task at P2, the application below
+(P4 in the application's grid), the data's level task at P2, the application below
 both. The table declares
 named levels once.
 Equal CLIC levels on one hart cannot preempt each other.
@@ -239,7 +239,7 @@ neither class reads no clock in the wait.
 ## Hart 0's work, by who ran it
 
 A build of the same class keeps the cycles and the instructions of hart 0 parted exactly (`account`): the handlers of the
-radio's level, the level's task without what came over it, and by difference what is below. Each context adds two reads
+data's level, the level's task without what came over it, and by difference what is below. Each context adds two reads
 of its own clock, the hart's counters without what ran above it, so none masks an interrupt for it. The accounts lie in
 critical SRAM, for the handlers write one. The cycle counter runs through the wait too, so a reader takes the wait from
 the idle account. The image's reader, with the cache's counters, is the composition's `HartWindow`.

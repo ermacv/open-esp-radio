@@ -40,7 +40,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    ClockGate, FlashClock, FlashControllerClock, Reset,
+    ClockGate, Divider, FlashClock, FlashClockSource, FlashControllerClock, Reset,
 };
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstFlashClock, flash_ctrl0},
@@ -303,14 +303,14 @@ const LOADER_CLOCK: FlashClock = FlashClock {
     system: ClockGate::Enabled,
     pll: ClockGate::Enabled,
     core: ClockGate::Enabled,
-    source: U32::constant::<2>(),
-    divider: 3,
+    source: FlashClockSource::Cpll,
+    divider: Divider::by::<4>(),
 };
 
 /// The flash clock the ROM leaves, the take's: the crystal undivided.
 const START_CLOCK: FlashClock = FlashClock {
-    source: U32::constant::<0>(),
-    divider: 0,
+    source: FlashClockSource::Xtal,
+    divider: Divider::by::<1>(),
     ..LOADER_CLOCK
 };
 
@@ -633,7 +633,7 @@ fn a_take_after_the_vendor_s_loader_keeps_the_controllers_and_writes_the_keeper_
         })
     );
     assert_eq!(board.writes(from), [INTERFACE, CLOCK, INTERFACE]);
-    assert_eq!(board.clock().read(), START_CLOCK);
+    assert_eq!(board.clock().read(), Some(START_CLOCK));
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     board.assert_set_up();
@@ -778,7 +778,7 @@ fn a_take_that_finds_the_controllers_and_the_clock_otherwise_brings_them_to_rest
     the_reset_waits_for_the_controller_at_rest_and_the_open_is_last(&board, from);
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     board.assert_set_up();
-    assert_eq!(board.clock().read(), START_CLOCK);
+    assert_eq!(board.clock().read(), Some(START_CLOCK));
 }
 
 /// In the journal from `from` on: the interface closed, then the idle flag
@@ -879,7 +879,7 @@ fn a_controller_that_never_comes_to_rest_is_not_reset_and_its_interface_is_open_
     );
     assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
     assert_eq!(board.word::<instances::Spi0>(spi_mem_ctrl2::OFFSET), found);
-    assert_eq!(board.clock().read(), LOADER_CLOCK);
+    assert_eq!(board.clock().read(), Some(LOADER_CLOCK));
     assert_eq!((board.shuts(from), board.fetch()), (1, Fetch::Open));
     // Once its transfers end, the same take sets it up.
     board.log.answers().transfers.set(Transfers::End);
@@ -1063,8 +1063,12 @@ fn swept(timings: usize) -> Vec<Place> {
 
 /// The sweep's flash clock, by the driver's cited source.
 fn assert_tuning_clock(board: &Board) {
-    let clock = board.clock().read();
-    assert_eq!((clock.source.get(), clock.divider), (1, 3), "120 MHz");
+    let clock = FlashClock {
+        source: FlashClockSource::Bbpll,
+        divider: Divider::by::<4>(),
+        ..LOADER_CLOCK
+    };
+    assert_eq!(board.clock().read(), Some(clock), "120 MHz");
 }
 
 #[test]
@@ -1170,7 +1174,7 @@ fn assert_rolled_back(board: &Board, from: usize) {
     let way_back = set_up_and_clock();
     assert!(writes.ends_with(&way_back), "{writes:?}");
     assert_eq!(board.log.answers().pulses.get(), 1, "one pulse");
-    assert_eq!(board.clock().read(), START_CLOCK);
+    assert_eq!(board.clock().read(), Some(START_CLOCK));
     assert_eq!(board.fetch(), Fetch::Open, "fetch runs again");
     board.assert_set_up();
     assert_eq!(board.take(), Ok(KEPT), "a take after it finds its set-up");
@@ -1243,7 +1247,7 @@ fn a_sweep_whose_controllers_stop_coming_to_rest_opens_the_interface_and_fails_b
         assert_eq!(board.log.answers().pulses.get(), 0, "no reset");
         assert_eq!(board.fetch(), Fetch::Open, "fetch runs again");
         match applied {
-            None => assert_eq!(board.clock().read(), START_CLOCK),
+            None => assert_eq!(board.clock().read(), Some(START_CLOCK)),
             Some(_) => assert_tuning_clock(&board),
         }
     }

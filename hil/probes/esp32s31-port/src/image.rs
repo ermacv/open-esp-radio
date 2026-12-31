@@ -1,5 +1,5 @@
 //! The program's start: the radio's session and the console on the application's level, the port on
-//! the radio's level, below the MAC's handler, which counts each chain's end that it sees.
+//! the data's level, below the MAC's handler, which counts each chain's end that it sees.
 
 use core::{
     convert::Infallible,
@@ -55,10 +55,10 @@ use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
-    contexts { app: 1; radio_executor: 2; radio: 4; }
+    contexts { app: 1; data_plane: 2; radio: 4; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
-    radio: RadioTask = TaskPart => RadioLevel, line 17, context radio_executor, hart 0, Task;
-    radio_alarm: RadioAlarm = RadioAlarmPart => radio_alarm, with here, line 18, context radio, hart 0, Hardware;
+    data: DataTask = TaskPart => DataLevel, line 17, context data_plane, hart 0, Task;
+    data_alarm: DataAlarm = DataAlarmPart => data_alarm, with here, line 18, context radio, hart 0, Hardware;
     // Four words, no state: the handler's ends of its two hand-overs and two pends of the port's
     // task, which serves the ring itself.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
@@ -66,23 +66,22 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     alarm: AppAlarm = Alarm0<SystimerAlarm1> => Alarm0::enter, line 42, context app, hart 0, Hardware;
 }
 
-/// The radio level's line.
-type RadioLinePend = LinePend<'static, 17>;
-/// A pend of the radio level by its timer's handler, or by a task below it.
-type RadioPend = Pend<RadioTask, RadioAlarm, WakeToken, RadioLinePend, 0>;
+/// The data level's line.
+type DataLinePend = LinePend<'static, 17>;
+/// A pend of the data level by its timer's handler, or by a task below it.
+type DataPend = Pend<DataTask, DataAlarm, WakeToken, DataLinePend, 0>;
 /// The timer's interrupt with the pend that it raises.
-pub(crate) type RadioAlarmPart = WithPend<AlarmInterrupt<Group0>, RadioPend>;
-/// The radio level's notify, by a task of the application's.
-pub(crate) type RadioNotify =
-    LevelNotify<Esp32s31, RadioTask, RadioAlarm, WakeToken, RadioLinePend>;
-/// A pend of the radio level by the MAC's handler.
-type RadioFromWifi = Pend<RadioTask, WifiIrq, WakeToken, RadioLinePend, 0>;
+pub(crate) type DataAlarmPart = WithPend<AlarmInterrupt<Group0>, DataPend>;
+/// The data level's notify, by a task of the application's.
+pub(crate) type DataNotify = LevelNotify<Esp32s31, DataTask, DataAlarm, WakeToken, DataLinePend>;
+/// A pend of the data level by the MAC's handler.
+type DataFromWifi = Pend<DataTask, WifiIrq, WakeToken, DataLinePend, 0>;
 /// The MAC bank's events with what their handler raises.
 pub(crate) type WifiPart =
-    WithPend<MacInterruptEventRegisters, MacRaise<RadioFromWifi, RadioFromWifi>>;
+    WithPend<MacInterruptEventRegisters, MacRaise<DataFromWifi, DataFromWifi>>;
 
-/// The timer's handler: its alarm acknowledged, the radio's task pended.
-pub(crate) fn radio_alarm(alarm: &mut RadioAlarmPart, here: Here<'_, RadioAlarm>) -> Leaves {
+/// The timer's handler: its alarm acknowledged, the data's task pended.
+pub(crate) fn data_alarm(alarm: &mut DataAlarmPart, here: Here<'_, DataAlarm>) -> Leaves {
     if alarm.part.acknowledge().came() {
         alarm.pend.from_handler(&here);
     }
@@ -145,11 +144,11 @@ pub(crate) fn wifi_interrupt(part: &mut WifiPart, here: Here<'_, WifiIrq>) -> Le
     driver::wifi_interrupt(&mut Counted(&mut part.part), &mut part.pend, here)
 }
 
-/// What the radio level's task is started with. It never ends.
+/// What the data level's task is started with. It never ends.
 pub(crate) struct RadioStart {
     pub(crate) around: Around,
     pub(crate) lines: Lines,
-    pub(crate) alarm: Timg0LevelAlarm<RadioAlarm>,
+    pub(crate) alarm: Timg0LevelAlarm<DataAlarm>,
     pub(crate) memory: Memory,
     pub(crate) clock: crate::LevelClock,
 }
@@ -157,12 +156,12 @@ pub(crate) struct RadioStart {
 pub(crate) type RadioRun = impl core::future::Future<Output = Infallible>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
-    pub(crate) RadioLevel: RadioTask, Esp32s31 {
+    pub(crate) DataLevel: DataTask, Esp32s31 {
         start: Occupied<'static, RadioStart>, future: RadioRun, output: Infallible,
     } = radio_run;
 }
 
-/// The radio level's one task: the port, under its timer's driver.
+/// The data level's one task: the port, under its timer's driver.
 #[define_opaque(RadioRun)]
 fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
     async move {
@@ -303,15 +302,15 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
 
 static WRITER: Place<First, oer_hil_agent::Writer> = Place::new(oer_hil_agent::Writer::new());
 type OfLink = Next<First>;
-static LINK: Place<OfLink, MaybeUninit<Link<RadioNotify>>> = Place::new(MaybeUninit::uninit());
+static LINK: Place<OfLink, MaybeUninit<Link<DataNotify>>> = Place::new(MaybeUninit::uninit());
 type OfCommands = Next<OfLink>;
-static COMMANDS: Place<OfCommands, MaybeUninit<lent::Lent<'static, Ask, Reply, RadioNotify>>> =
+static COMMANDS: Place<OfCommands, MaybeUninit<lent::Lent<'static, Ask, Reply, DataNotify>>> =
     Place::new(MaybeUninit::uninit());
 type OfAnswer = Next<OfCommands>;
 /// The place of the host's answers. What lies there first is nobody's, and so in the two below.
 static ANSWER: Place<OfAnswer, Answer> = Place::new(Answer::Ending(service::Ending::Ends));
 type OfReply = Next<OfAnswer>;
-/// The place of the radio level's.
+/// The place of the data level's.
 static REPLY: Place<OfReply, Reply> = Place::new(Reply::Hung);
 type OfOrders = Next<OfReply>;
 /// What the console's task asks of the network, and the place of its answers.
@@ -334,7 +333,7 @@ type OfEnds = Next<OfRelease>;
 static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, Told, Told>> =
     Place::new(WakingSpscQueue::new());
 type OfLane = Next<OfEnds>;
-/// The lane of the radio's task. The host asks for its lines, or it is off.
+/// The lane of the data's task. The host asks for its lines, or it is off.
 static LANE: Place<OfLane, LanePlace<LINES>> = Place::new(LanePlace::new(Logs::WhenAsked));
 /// The port's own places, from here on ([`run::Memory::take`]).
 pub(crate) type OfPort = Next<OfLane>;
@@ -353,8 +352,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         alarm,
         console_usb,
         wake,
-        radio: radio_token,
-        radio_alarm: radio_alarm_token,
+        data: data_token,
+        data_alarm: data_alarm_token,
         wifi,
     } = irq;
     let time = Time::start(chip.system_timer)?;
@@ -389,12 +388,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (endings, rights) = rights.next();
     let (lane, rights) = rights.next();
 
-    // The radio's level: its line, its timer's and the MAC's, bound and closed.
+    // The data's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
-    let (radio_line, bound) = level::bind::<RadioLevel, _, 0, _>(hart.router(), radio_token);
+    let (data_line, bound) = level::bind::<DataLevel, _, 0, _>(hart.router(), data_token);
     let lines = chip.pend_lines;
-    let pend = || RadioPend::of_task(&bound, lines.line::<17>());
-    let from_wifi = || RadioFromWifi::of_task(&bound, lines.line::<17>());
+    let pend = || DataPend::of_task(&bound, lines.line::<17>());
+    let from_wifi = || DataFromWifi::of_task(&bound, lines.line::<17>());
     let mac_events = chip.mac_events;
     let (raise, seen) = mac_hand_over(SEEN.take(seen), FATAL.take(fatal), from_wifi(), from_wifi());
     let wifi_line = hart.router().bind(
@@ -406,8 +405,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     );
     let timer = chip.timg0_alarm.take();
     let alarm_line = hart.router().bind(
-        radio_alarm_token,
-        RadioAlarmPart {
+        data_alarm_token,
+        DataAlarmPart {
             part: timer.interrupt,
             pend: pend(),
         },
@@ -432,11 +431,11 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     };
     let (link, mut session_link) = LINK
         .take(link)
-        .write(Link::new(|| RadioNotify::new(pend())))
+        .write(Link::new(|| DataNotify::new(pend())))
         .split();
     let (asks, work) = COMMANDS
         .take(commands)
-        .write(lent::exchange(RadioNotify::new(pend())))
+        .write(lent::exchange(DataNotify::new(pend())))
         .split();
     let (memory, network) = Memory::take(
         rights,
@@ -444,13 +443,13 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         seen,
         link,
         cycles,
-        || RadioNotify::new(pend()),
+        || DataNotify::new(pend()),
         (NETWORK.take(network), &identity),
     )?;
     let (orders, ordered) = ORDERS.take(orders).split();
     let (lane, said) = LANE.take(lane).split(text!("radio"), time.clock);
     let mut lanes = Lanes::new([said]);
-    radio_line.start_for_good(
+    data_line.start_for_good(
         Occupied::fill(
             START.take(level_start),
             RadioStart {

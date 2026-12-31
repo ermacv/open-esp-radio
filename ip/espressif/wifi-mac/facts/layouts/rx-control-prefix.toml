@@ -248,7 +248,7 @@ access = "owned"
 name = "VALUE"
 bits = "29:15"
 writer = "hardware"
-description = "What the vendor puts, without a change, into ppm of ESP-IDF's wifi_ftm_report_entry_t, the offset between the sender's clock and ours. Its unit and sign are not checked."
+description = "What the vendor puts, without a change, into ppm of ESP-IDF's wifi_ftm_report_entry_t, the offset between the sender's clock and ours. It goes with the sender and not with the level: 372 and 182 for two boards, by OFDM and HT, and 1 350 and 655 for the same by 802.11b (HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231). Its unit and sign are not checked."
 
 [[layout.bytes]]
 name = "ACK_DEPARTURE_MICROS"

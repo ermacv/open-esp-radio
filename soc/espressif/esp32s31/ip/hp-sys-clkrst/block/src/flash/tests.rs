@@ -22,27 +22,27 @@ fn the_flash_clock_reads_back_each_field_from_its_own_place() {
             system: ClockGate::Enabled,
             pll: ClockGate::Disabled,
             core: ClockGate::Disabled,
-            source: U32::constant::<2>(),
-            divider: 3,
+            source: FlashClockSource::Cpll,
+            divider: Divider::by::<4>(),
         },
         FlashClock {
             system: ClockGate::Disabled,
             pll: ClockGate::Enabled,
             core: ClockGate::Disabled,
-            source: U32::constant::<1>(),
-            divider: 0,
+            source: FlashClockSource::Bbpll,
+            divider: Divider::by::<1>(),
         },
         FlashClock {
             system: ClockGate::Disabled,
             pll: ClockGate::Disabled,
             core: ClockGate::Enabled,
-            source: U32::constant::<0>(),
-            divider: 9,
+            source: FlashClockSource::Xtal,
+            divider: Divider::by::<10>(),
         },
     ];
     for clock in uneven {
         word.set(clock);
-        assert_eq!(word.read(), clock);
+        assert_eq!(word.read(), Some(clock));
     }
 }
 
@@ -54,8 +54,8 @@ fn the_flash_controller_s_resets_move_together_and_keep_its_clock() {
         system: ClockGate::Enabled,
         pll: ClockGate::Enabled,
         core: ClockGate::Enabled,
-        source: U32::constant::<1>(),
-        divider: 3,
+        source: FlashClockSource::Bbpll,
+        divider: Divider::by::<4>(),
     };
     word.set(clock);
     for reset in [Reset::Asserted, Reset::Released] {
@@ -67,7 +67,7 @@ fn the_flash_controller_s_resets_move_together_and_keep_its_clock() {
         assert_eq!(flash.reg_flash_apb_rst_en(), reset);
         drop(view);
         word = device(&mut memory);
-        assert_eq!(word.read(), clock, "the clock's fields are kept");
+        assert_eq!(word.read(), Some(clock), "the clock's fields are kept");
         assert_eq!(
             word.resets(),
             FlashControllerResets {
@@ -132,4 +132,11 @@ fn each_flash_reset_line_is_read_from_its_own_fields() {
         let word = device(&mut memory);
         assert_eq!(word.resets(), FlashControllerResets { axi, apb });
     }
+}
+
+/// Code 3 is no source by the vendor's table.
+#[test]
+fn a_clock_of_no_source_is_none() {
+    let mut memory = words(u32::MAX);
+    assert_eq!(device(&mut memory).read(), None);
 }

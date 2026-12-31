@@ -12,7 +12,7 @@ use oer_ip_espressif_wifi_mac_model::transmit::{Captured, Started};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::{U8, U16};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ByCategory, ChainKey, FrameSet, Joins, Laying, Ppdu, Publish, Published, TxPort,
+    ByCategory, ChainKey, FrameSet, FrontLength, Joins, Laying, Ppdu, Publish, Published, TxPort,
 };
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     self, Answer, Contended, Record, TxHarness, a_contention, block_ack,
@@ -424,7 +424,7 @@ fn each_category_leaves_on_its_own_queue() {
         for (category, queue) in every {
             let room = harness
                 .port()
-                .lend(category, Length::ZERO)
+                .lend(category, FrontLength::ETHERNET)
                 .unwrap_or_else(|_| panic!("a buffer is free"));
             let laid = harness.port().lay::<Station, ()>(room, |_, _| {
                 Ok(Laying {

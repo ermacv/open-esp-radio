@@ -413,7 +413,7 @@ pub struct Spent {
     pub idle_us: u32,
     /// All that its counters counted.
     pub all: Work,
-    /// Of it the radio's level, without the handlers that came over it, and those handlers.
+    /// Of it the data's level, without the handlers that came over it, and those handlers.
     pub level: Work,
     pub handlers: Work,
     /// The hart's fetches and its loads and stores behind the cache.

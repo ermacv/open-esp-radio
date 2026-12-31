@@ -13,7 +13,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    BootClocks, BusDividers, CpuRoot, MemDivider,
+    BootClocks, BusDividers, CpuRoot, Divider, MemDivider,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDividers};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
@@ -44,13 +44,13 @@ const WAITS: ClockWaits = ClockWaits {
 /// The wanted clock: the CPU PLL at 320 MHz, the CPU at half of it.
 const ROOT: CpuRoot = CpuRoot::Cpll;
 const DIVIDERS: BusDividers = BusDividers {
-    cpu: 1,
+    cpu: Divider::by::<2>(),
     mem: MemDivider::Same,
-    sys: 1,
-    apb: 1,
+    sys: Divider::by::<2>(),
+    apb: Divider::by::<2>(),
 };
 const PAIR: CpllDividers = CpllDividers {
-    feedback: 8,
+    feedback: U32::constant::<8>(),
     reference: U32::constant::<1>(),
 };
 
@@ -192,10 +192,13 @@ fn leave(log: &JournalLog<ClockTree>, found: Found) {
         });
     };
     let other = CpllDividers {
-        feedback: 15,
+        feedback: U32::constant::<15>(),
         reference: U32::constant::<2>(),
     };
-    let slower = BusDividers { cpu: 3, ..DIVIDERS };
+    let slower = BusDividers {
+        cpu: Divider::by::<4>(),
+        ..DIVIDERS
+    };
     match found {
         Found::Rom => {}
         Found::Loader => {
