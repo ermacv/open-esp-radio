@@ -630,6 +630,9 @@ impl Asked for WriteBack {
 
 /// The data cache's dirty lines of these written back to memory, and all of these dropped from the cache: nothing is
 /// lost, whatever the memory is. The next load of a line comes from the memory behind the cache.
+///
+/// SOURCE(esp32s31): HW_S31_WRITEBACK_INVALIDATE_DROPS_FLASH_LINES_20261231, of lines that nothing wrote. That a dirty one is
+/// written back first is the header's word (`SYNC_CTRL.WRITEBACK_INVALIDATE_ENA`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WriteBackAndDrop(pub Lines);
 

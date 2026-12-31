@@ -297,6 +297,16 @@ fn with_flags(named: &str) -> Result<Unit, Error> {
             block.as_bytes(),
         )
         .expect("the file system in memory takes it");
+    let unit = format!(
+        "{UNIT}\n[[zero-based-field-writes]]\nname = \"publish_channels\"\nfields = [\"RECORD.VALUE\"]\n\
+         whole-word-bits = {{ value = 0x80000000, sources = [\"SRC\"] }}\nsources = [\"SRC\"]\n"
+    );
+    files
+        .put(
+            &Path::new(DIRECTORY).join("facts/unit.toml"),
+            unit.as_bytes(),
+        )
+        .expect("the file system in memory takes it");
     Unit::load(&files, Path::new(DIRECTORY))
 }
 
@@ -314,6 +324,11 @@ fn a_field_holds_a_flag_set_of_its_own_type() {
     assert!(dictionaries.contains("Self::Fifth => 0x10,"));
     assert!(
         rust.contains("value: super::dictionaries::Channels"),
+        "{rust}"
+    );
+    // The same set by its name from the unit's module, where a division's own method takes it.
+    assert!(
+        rust.contains("pub fn publish_channels(&mut self, value: dictionaries::Channels)"),
         "{rust}"
     );
     let error = with_flags("OTHERS").map(drop).expect_err("no such set");

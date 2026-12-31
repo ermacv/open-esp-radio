@@ -112,6 +112,9 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WOR
 [review.entity."LEVEL_SPLIT1"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WORDS_AT_BOOT_20261224"]
 
+[review.entity."SYNC_CTRL.WRITEBACK_INVALIDATE_ENA"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_CACHE_REG_H", "HW_S31_WRITEBACK_INVALIDATE_DROPS_FLASH_LINES_20261231"]
+
 [[registers]]
 name = "L1_ICACHE_CTRL"
 offset = 0x0
@@ -1253,7 +1256,7 @@ description = "Configures whether to enable the write-back operation. Hardware w
 name = "WRITEBACK_INVALIDATE_ENA"
 bits = "3"
 class = "self-clearing"
-description = "Configures whether to enable the write-back invalidation operation. Hardware will clear it once the operation has finished.\\\\1: Enable\\\\"
+description = "Configures whether to enable the write-back invalidation operation. Hardware will clear it once the operation has finished.\\\\1: Enable\\\\ On the stand it drops the lines of the flash's window too, none of which is dirty."
 
 [[registers.fields]]
 name = "SYNC_DONE"
