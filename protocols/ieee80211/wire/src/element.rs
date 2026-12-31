@@ -19,12 +19,18 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         DSSS_PARAMETER_SET = 3,
         /// TIM.
         TIM = 5,
+        /// IBSS Parameter Set.
+        IBSS_PARAMETER_SET = 6,
         /// Country.
         COUNTRY = 7,
         /// Power Capability.
         POWER_CAPABILITY = 33,
         /// Channel Switch Announcement.
         CHANNEL_SWITCH_ANNOUNCEMENT = 37,
+        /// Quiet.
+        QUIET = 40,
+        /// IBSS DFS.
+        IBSS_DFS = 41,
         /// ERP.
         ERP = 42,
         /// HT Capabilities.
@@ -43,6 +49,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         HT_OPERATION = 61,
         /// Secondary Channel Offset.
         SECONDARY_CHANNEL_OFFSET = 62,
+        /// Multiple BSSID.
+        MULTIPLE_BSSID = 71,
         /// 20/40 BSS Coexistence.
         BSS_COEXISTENCE = 72,
         /// 20/40 BSS Intolerant Channel Report.
@@ -51,8 +59,22 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         OVERLAPPING_BSS_SCAN_PARAMETERS = 74,
         /// Management MIC.
         MANAGEMENT_MIC = 76,
+        /// Nontransmitted BSSID Capability.
+        NONTRANSMITTED_BSSID_CAPABILITY = 83,
+        /// Multiple BSSID-Index.
+        MULTIPLE_BSSID_INDEX = 85,
         /// Extended Capabilities.
         EXTENDED_CAPABILITIES = 127,
+        /// VHT Capabilities.
+        VHT_CAPABILITIES = 191,
+        /// VHT Operation.
+        VHT_OPERATION = 192,
+        /// Wide Bandwidth Channel Switch.
+        WIDE_BANDWIDTH_CHANNEL_SWITCH = 194,
+        /// Transmit Power Envelope.
+        TRANSMIT_POWER_ENVELOPE = 195,
+        /// Quiet Channel.
+        QUIET_CHANNEL = 198,
         /// Fine Timing Measurement Parameters.
         FTM_PARAMETERS = 206,
         /// TWT.
@@ -62,6 +84,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         ///
         /// SOURCE: IEEE Std 802.11-2024, 12.7.2, Figure 12-37 (KDE format).
         VENDOR_SPECIFIC = 221,
+        /// Fragment: what an element before it goes on with.
+        FRAGMENT = 242,
         /// RSN Extension.
         RSNX = 244,
         /// An element named by its Element ID Extension.
@@ -80,8 +104,18 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         HE_CAPABILITIES = 35,
         /// HE Operation.
         HE_OPERATION = 36,
+        /// Spatial Reuse Parameter Set.
+        SPATIAL_REUSE_PARAMETER_SET = 39,
         /// BSS Color Change Announcement.
         BSS_COLOR_CHANGE_ANNOUNCEMENT = 42,
+        /// Max Channel Switch Time.
+        MAX_CHANNEL_SWITCH_TIME = 52,
+        /// Multiple BSSID Configuration.
+        MULTIPLE_BSSID_CONFIGURATION = 55,
+        /// Non-Inheritance.
+        NON_INHERITANCE = 56,
+        /// HE 6 GHz Band Capabilities.
+        HE_6_GHZ_BAND_CAPABILITIES = 59,
         /// UL MU Power Capabilities.
         UL_MU_POWER_CAPABILITIES = 60,
         /// Rejected Groups.
@@ -147,6 +181,15 @@ pub struct Elements<'a>(&'a [u8]);
 impl<'a> Elements<'a> {
     pub const fn new(octets: &'a [u8]) -> Self {
         Self(octets)
+    }
+
+    /// Whether an element ends where the octets do, and none is cut short.
+    pub(crate) fn is_whole(&self) -> bool {
+        let mut rest = self.0;
+        while let Some((_, behind)) = Element::split(rest) {
+            rest = behind;
+        }
+        rest.is_empty()
     }
 }
 

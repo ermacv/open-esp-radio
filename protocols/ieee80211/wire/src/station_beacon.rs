@@ -9,6 +9,7 @@
 use crate::element::{ElementId, ElementIdExtension, Elements};
 use crate::frame::FrameControlFields;
 use crate::management::AidField;
+use crate::multiple_bssid::{BssidSetSize, MultipleBssid};
 use oer_protocols_ieee802_wire::Eui48;
 
 use crate::beacon::BEACON_FRAME_CONTROL;
@@ -48,6 +49,88 @@ pub struct StaTimObservation {
     pub unicast: BufferedTraffic,
     /// Group traffic buffered, indicated in a DTIM beacon.
     pub group: BufferedTraffic,
+}
+
+/// The body of a TIM element.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Tim<'a> {
+    count: u8,
+    period: u8,
+    control: crate::beacon::TimBitmapControl,
+    bitmap: &'a [u8],
+}
+
+impl<'a> Tim<'a> {
+    /// The one of the element's `body`; `None` for one without a map, or with a period of zero.
+    pub const fn read(body: &'a [u8]) -> Option<Self> {
+        let &[count, period, control, ref bitmap @ ..] = body else {
+            return None;
+        };
+        if bitmap.is_empty() || period == 0 {
+            return None;
+        }
+        Some(Self {
+            count,
+            period,
+            control: crate::beacon::TimBitmapControl::from_bytes([control]),
+            bitmap,
+        })
+    }
+
+    /// Whether the map of a network that stands in `among` indicates traffic at `bit`: a station's association
+    /// identifier, or in a set the index of one of its networks.
+    ///
+    /// The map leaves octets out that are all zero (IEEE Std 802.11-2024, 9.4.2.5.1). A network alone leaves out the
+    /// first ones, and the map begins at the offset, in units of two octets. In a set the first octets, which hold the
+    /// bits of its groups, are always there, and what is left out lies behind them: by an offset of zero nothing is.
+    /// So the same octets say another thing of a set.
+    pub fn says(&self, bit: u16, among: Among) -> BufferedTraffic {
+        let left_out = usize::from(self.control.offset().get()).saturating_mul(2);
+        let octet = usize::from(bit / 8);
+        let always = match among {
+            Among::Nobody => 0,
+            Among::Set(size) => size.group_octets(),
+        };
+        let at = if octet < always {
+            Some(octet)
+        } else {
+            octet.checked_sub(left_out).filter(|at| *at >= always)
+        };
+        // The bit within its octet is below eight.
+        let mask = 1_u8.wrapping_shl(u32::from(bit & 7));
+        match at.and_then(|at| self.bitmap.get(at)) {
+            Some(octet) if octet & mask != 0 => BufferedTraffic::Buffered,
+            Some(_) | None => BufferedTraffic::Clear,
+        }
+    }
+
+    /// Whether group traffic of the network that sent the beacon follows it: said in its DTIM beacons alone.
+    pub const fn group(&self) -> BufferedTraffic {
+        if self.count == 0 && self.control.group() {
+            BufferedTraffic::Buffered
+        } else {
+            BufferedTraffic::Clear
+        }
+    }
+}
+
+/// Among whom the network of a traffic map stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Among {
+    /// Its map is its own.
+    Nobody,
+    /// The networks of a set of BSSIDs of this size, which have one map.
+    Set(BssidSetSize),
+}
+
+impl Among {
+    /// As a frame with `elements` says.
+    pub fn of(elements: &[u8]) -> Self {
+        match MultipleBssid::read(elements) {
+            Some(set) => Self::Set(set.size()),
+            None => Self::Nobody,
+        }
+    }
 }
 
 /// Fixed connected-beacon fields that may outlive the borrowed MPDU.
@@ -246,45 +329,10 @@ pub fn parse_sta_beacon(
             edca = Some(parameters);
         }
         if id == ElementId::TIM {
-            let &[dtim_count, dtim_period, bitmap_control, ref bitmap @ ..] = body else {
-                return Err(StaBeaconError::MalformedTim);
-            };
-            if bitmap.is_empty() || dtim_period == 0 || tim.is_some() {
-                return Err(StaBeaconError::MalformedTim);
+            match Tim::read(body) {
+                Some(read) if tim.is_none() => tim = Some(read),
+                _ => return Err(StaBeaconError::MalformedTim),
             }
-            // The station's association ID, as the Association Response's
-            // AID field gave it ([`crate::station::AssociationResponse`]).
-            let aid = association_id.aid().get();
-            let aid_byte = usize::from(aid / 8);
-            // Bitmap Offset is encoded in units of two octets in bits 7:1;
-            // the decoded offset is doubled to obtain N1 in octets.
-            let bitmap_offset = usize::from(
-                crate::beacon::TimBitmapControl::from_bytes([bitmap_control])
-                    .offset()
-                    .get(),
-            ) * 2;
-            // The AID's bit within its octet is below eight.
-            let aid_bit = 1_u8.wrapping_shl(u32::from(aid & 7));
-            let unicast_buffered = aid_byte
-                .checked_sub(bitmap_offset)
-                .and_then(|index| bitmap.get(index))
-                .is_some_and(|byte| byte & aid_bit != 0);
-            tim = Some(StaTimObservation {
-                dtim_count,
-                dtim_period,
-                unicast: if unicast_buffered {
-                    BufferedTraffic::Buffered
-                } else {
-                    BufferedTraffic::Clear
-                },
-                group: if dtim_count == 0
-                    && crate::beacon::TimBitmapControl::from_bytes([bitmap_control]).group()
-                {
-                    BufferedTraffic::Buffered
-                } else {
-                    BufferedTraffic::Clear
-                },
-            });
         }
         match (id, body) {
             (ElementId::HT_OPERATION, [number, first, second, ..]) if body.len() == 22 => {
@@ -319,7 +367,14 @@ pub fn parse_sta_beacon(
                 .instant(),
             interval,
             capability_information: crate::management::CapabilityInformation::from_bytes([c0, c1]),
-            tim,
+            // The station's association ID, as the Association Response's AID field gave it
+            // ([`crate::station::AssociationResponse`]).
+            tim: tim.map(|tim| StaTimObservation {
+                dtim_count: tim.count,
+                dtim_period: tim.period,
+                unicast: tim.says(association_id.aid().get(), Among::of(elements)),
+                group: tim.group(),
+            }),
             operation,
             primary,
             edca,
