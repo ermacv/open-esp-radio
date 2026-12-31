@@ -24,9 +24,16 @@ elf = "rom"
 # the highest. ESP-IDF 4d80c1b2
 # `components/bootloader/subproject/main/ld/esp32s31/bootloader.memory.ld.in:12-15,57-90`
 # (shared buffers, PRO and APP CPU startup stacks, ROM `.bss` and `.data`).
+#
+# Whose stack is where: the ROM's entry (0x2f801710) gives hart 0 the stack pointer 0x2f07c600 and hart 1
+# 0x2f07e600, 0x2000 apart. Hart 0's is free once the ROM has jumped to a program, which does not
+# return. Hart 1 stands on its own until the bootstrap holds that hart: `rom[]::main` polls the
+# second hart's entry word there, from a frame of 80 octets, 0x2f07e5b0 up, and stores nothing as
+# it polls. A trap or the entry's call would take more, so all of it is kept.
 sram = [
     { name = "download-buffers", start = 0x2f068d00, end = 0x2f07a600, kept = "download" },
-    { name = "boot-stacks", start = 0x2f07a600, end = 0x2f07e600, kept = "boot" },
+    { name = "hart-0-stack", start = 0x2f07a600, end = 0x2f07c600, kept = "boot" },
+    { name = "hart-1-stack", start = 0x2f07c600, end = 0x2f07e600, kept = "bootstrap" },
     { name = "data", start = 0x2f07e600, end = 0x2f080000, kept = "bootstrap" },
 ]
 
