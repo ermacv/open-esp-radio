@@ -1706,6 +1706,11 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
             (asked & 0x1f) << 8 | (asked >> 5 & 3) << 21,
         ),
         5 => change(DEFAULTS, 1 << 27, (asked & 1) << 27),
+        // Bits 16:0 of a queue's control word, whose banks go the other way round.
+        7 => measure_word(
+            0x2010_4d68_usize.wrapping_sub(queue.wrapping_mul(0x10)),
+            asked & 0x1_ffff,
+        ),
         6 => {
             use core::sync::atomic::Ordering::SeqCst;
             use oer_ip_espressif_wifi_mac_block::{ARMED, PLACE};

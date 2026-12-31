@@ -886,7 +886,7 @@ const READ: WatchChannel = WatchChannel {
 /// As `hal_he_bsr_init` leaves them: the comparison's method 1, QOS_DATA_UPDATE_BSR and both IGNORE_VALID.
 const AS_RUN: u32 = 0x1c1;
 /// Each row from the same state.
-const PLAIN: [u32; 20] = [
+const PLAIN: [u32; 24] = [
     software(0, 0),
     software(1, 0),
     software(2, 0),
@@ -907,65 +907,18 @@ const PLAIN: [u32; 20] = [
     options(AS_RUN, 1),
     empty(0),
     update(1),
+    idle(0),
+    idle(1),
+    idle(3),
+    place(0, None),
 ];
 const S1: u32 = software(1, 3_200);
-const S2: u32 = software(2, 6_400);
 const S3: u32 = software(3, 12_800);
-const STATUS: [Words; 22] = [
+const STATUS: [Words; 4] = [
     ("not-armed", &[], None),
-    ("not-armed-others", &[S1, S2, S3, valid(14, 0)], None),
-    ("armed-nothing", &[], Some(0)),
-    ("armed-48", &[], Some(3)),
-    ("armed-1600", &[], Some(100)),
-    ("armed-4064", &[], Some(254)),
-    ("armed-4096", &[], Some(256)),
-    ("armed-5000", &[], Some(313)),
-    ("armed-64k", &[], Some(4_064)),
-    ("armed-128k", &[], Some(8_000)),
-    ("armed-one-other", &[S1, valid(2, 0)], Some(100)),
-    ("armed-others", &[S1, S2, S3, valid(14, 0)], Some(100)),
-    ("armed-others-not-valid", &[S1, S2, S3], Some(100)),
-    (
-        "armed-others-minds-valid",
-        &[S1, S2, S3, valid(2, 0), options(0x041, 1)],
-        Some(100),
-    ),
-    (
-        "armed-others-method-0",
-        &[S1, S2, S3, valid(14, 0), options(0x1c0, 1)],
-        Some(100),
-    ),
-    (
-        "armed-others-method-2",
-        &[S1, S2, S3, valid(14, 0), options(0x1c2, 1)],
-        Some(100),
-    ),
-    (
-        "armed-others-method-3",
-        &[S1, S2, S3, valid(14, 0), options(0x1c3, 1)],
-        Some(100),
-    ),
-    (
-        "armed-others-no-qos",
-        &[S1, S2, S3, valid(14, 0), options(0x181, 1)],
-        Some(100),
-    ),
-    (
-        "armed-others-disabled",
-        &[S1, S2, S3, valid(14, 0), options(AS_RUN, 0)],
-        Some(100),
-    ),
-    (
-        "armed-others-no-update",
-        &[S1, S2, S3, valid(14, 0), update(0)],
-        Some(100),
-    ),
-    (
-        "armed-others-single",
-        &[S1, S2, S3, valid(14, 0), options(0x1d1, 1)],
-        Some(100),
-    ),
-    ("again-not-armed", &[], None),
+    ("word", &[place(2, None)], None),
+    ("armed-word", &[place(2, None)], Some(100)),
+    ("armed-word-of-software", &[place(6, None)], Some(100)),
 ];
 
 /// MEASURE (tasks/772, 19): what the asked board's MAC writes of its queues: into the QoS Control and the HE Control of its
@@ -1205,56 +1158,99 @@ const fn place(bits: u32, armed: Option<u32>) -> u32 {
     };
     0xf660_0000 | bits << 14 | armed
 }
-const AGGREGATES: [(&str, &[u32]); 16] = [
-    ("place", &[place(1, None)]),
-    ("word", &[place(3, None)]),
-    ("word-of-software", &[place(7, None)]),
-    ("armed-48", &[place(1, Some(48))]),
-    ("armed-1600", &[place(1, Some(1_600))]),
-    ("armed-5000", &[place(1, Some(5_000))]),
-    ("armed-64k", &[place(1, Some(65_000))]),
-    ("armed-128k", &[place(1, Some(128_000))]),
-    ("others", &[S1, S3, valid(10, 0), place(1, None)]),
+/// A queue's control word as `mac_tx_set_tb` writes it, without a table of lengths: TRIGGER_BASED_ENABLE, the queue's
+/// timer and the TID.
+const fn control(queue: u32, tid: u32) -> u32 {
+    0xf670_0000 | queue << 17 | tid << 13 | queue << 4 | 1 << 3
+}
+const fn idle(queue: u32) -> u32 {
+    0xf670_0000 | queue << 17
+}
+const S0: u32 = software(0, 800);
+const AGGREGATES: [(&str, &[u32]); 14] = [
+    ("armed", &[place(1, Some(1_600))]),
+    ("armed-word", &[place(3, Some(1_600))]),
+    ("armed-word-of-software", &[place(7, Some(1_600))]),
+    ("another", &[S1, valid(2, 0), control(1, 5), place(1, None)]),
     (
-        "armed-others",
-        &[S1, S3, valid(10, 0), place(1, Some(1_600))],
+        "two",
+        &[S1, valid(2, 0), control(1, 5), place(1, Some(1_600))],
     ),
-    ("armed-others-not-valid", &[S1, S3, place(1, Some(1_600))]),
+    ("two-not-valid", &[S1, control(1, 5), place(1, Some(1_600))]),
     (
-        "armed-others-method-0",
+        "two-tids",
+        &[S1, valid(2, 0xff), control(1, 5), place(1, Some(1_600))],
+    ),
+    (
+        "two-minds-valid",
         &[
             S1,
+            valid(2, 0),
+            options(0x041, 1),
+            control(1, 5),
+            place(1, Some(1_600)),
+        ],
+    ),
+    (
+        "two-of-a-tid",
+        &[S1, valid(2, 0), control(1, 0), place(1, Some(1_600))],
+    ),
+    (
+        "four",
+        &[
+            S0,
+            S1,
             S3,
-            valid(10, 0),
+            valid(11, 0),
+            control(0, 7),
+            control(1, 5),
+            control(3, 1),
+            place(1, Some(1_600)),
+        ],
+    ),
+    (
+        "four-method-0",
+        &[
+            S0,
+            S1,
+            S3,
+            valid(11, 0),
             options(0x1c0, 1),
+            control(0, 7),
+            control(1, 5),
+            control(3, 1),
             place(1, Some(1_600)),
         ],
     ),
     (
-        "armed-others-method-2",
+        "four-method-2",
         &[
+            S0,
             S1,
             S3,
-            valid(10, 0),
+            valid(11, 0),
             options(0x1c2, 1),
+            control(0, 7),
+            control(1, 5),
+            control(3, 1),
             place(1, Some(1_600)),
         ],
     ),
     (
-        "armed-others-disabled",
+        "four-method-3",
         &[
+            S0,
             S1,
             S3,
-            valid(10, 0),
-            options(AS_RUN, 0),
+            valid(11, 0),
+            options(0x1c3, 1),
+            control(0, 7),
+            control(1, 5),
+            control(3, 1),
             place(1, Some(1_600)),
         ],
     ),
-    (
-        "armed-others-no-update",
-        &[S1, S3, valid(10, 0), update(0), place(1, Some(1_600))],
-    ),
-    ("again-place", &[place(1, None)]),
+    ("armed-4000", &[place(1, Some(4_000))]),
 ];
 
 /// MEASURE (tasks/772, 19): the same in the aggregates of the engine, each frame of which has the place, first without an HE
@@ -1272,7 +1268,7 @@ pub(crate) fn status_of_aggregates(cx: &mut Cx<'_>) -> Result<(), Failure> {
     keep(cx, asks, "status-of/agreed", &format!("{agreed:?}"));
     crate::he::goes_at(cx, asks, 4, oer_hil_services_wifi_port::HeGuard::Ltf2xNs800)?;
     let mut first = 0_u16;
-    for associated in [false, true] {
+    for associated in [true] {
         if associated {
             let counts = count(cx, Some(Cycle::AID))?;
             keep(cx, asks, "status-of/installed", &counts);
