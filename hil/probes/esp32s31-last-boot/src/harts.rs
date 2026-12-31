@@ -75,14 +75,27 @@ impl Harts {
     }
 }
 
-/// How long the hart counts its cycles, without a wait: a hart that waits may count none.
-const COUNTED: Duration = Duration::from_millis(1);
+/// How long the hart counts its cycles, without a wait: a hart that waits may count none. An
+/// interrupt between a reading of the timer and the counter's beside it moves the count by some
+/// microseconds, so the stretch is long against that.
+const COUNTED: Duration = Duration::from_millis(20);
 
+/// What the hart counts in a millisecond, by the time that passed between the two readings.
 fn cycles_per_ms(timer: &Timer<'_>) -> u32 {
-    let end = timer.now().saturating_add(COUNTED);
-    let began = oer_portable_machine_riscv::cycle32();
-    while timer.now() < end {}
-    oer_portable_machine_riscv::cycle32().since(began).count()
+    let read = || (timer.now(), oer_portable_machine_riscv::cycle32());
+    let (from, began) = read();
+    let end = from.saturating_add(COUNTED);
+    let (to, ended) = loop {
+        let (now, cycles) = read();
+        if now >= end {
+            break (now, cycles);
+        }
+    };
+    let micros = to.saturating_duration_since(from).as_micros().max(1);
+    let cycles = u64::from(ended.since(began).count());
+    let rate = cycles.saturating_mul(1_000).checked_div(micros);
+    rate.and_then(|rate| u32::try_from(rate).ok())
+        .unwrap_or(u32::MAX)
 }
 
 /// The flag of `root`; none for one that is neither the crystal nor the CPU PLL.
