@@ -168,7 +168,7 @@ sources = ["ROM_REV0_PHY_AGC", "ROM_REV0_PHY_ANT_INIT", "ROM_REV0_PHY_CBW_FEATUR
 completeness = "unknown"
 
 [review.entity."AGC_ANTENNA_CONTROL.FREQUENCY_BAND_INVERSE"]
-sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"]
+sources = ["BLOB_LIBRFTEST_PHY_11P_SET_1_20261226", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_BAND_BIT_HOLDS_THE_RECEPTION_OF_11B_20261231"]
 
 [review.entity."AGC_ANTENNA_CONTROL.BITS_11_17_OPAQUE"]
 sources = ["ROM_REV0_PHY_ANT_INIT", "S31_MMIO_DECLARED_20107030"]
@@ -1075,7 +1075,7 @@ sources = ["ROM_REV0_PHY_CHANNEL_WIDTH_WORDS_20261228", "S31_MMIO_DECLARED_20107
 sources = ["ROM_REV0_PHY_CHANNEL_WIDTH_WORDS_20261228", "S31_MMIO_DECLARED_20107CE4"]
 
 [review.entity."CHANNEL_CBW_CONTROL_1.VHT_SUPPORT"]
-sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG"]
+sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "ROM_REV0_PHY_CBW_FEATURE_WATCHDOG", "HW_WIFIBB_NO_VHT_BY_TWO_BITS_20261231"]
 accuracy = "unknown"
 completeness = "unknown"
 
@@ -1628,7 +1628,7 @@ description = "Shared word updated independently by complete AGC enable/disable,
 name = "FREQUENCY_BAND_INVERSE"
 bits = "5"
 class = "plain"
-description = "Complete phy_freq_band_reg_set writes the inverse of the caller low bit. Complete librftest[phy_test.o]::phy_11p_set_1 clears it for 802.11p, a narrow channel, and sets it again behind."
+description = "Complete phy_freq_band_reg_set writes the inverse of the caller low bit. Complete librftest[phy_test.o]::phy_11p_set_1 clears it for 802.11p, a narrow channel, and sets it again behind. With it cleared, and VHT_SUPPORT set, a board received no frame of 802.11b at 1 Mb/s."
 
 [[registers.fields]]
 name = "BITS_11_17_OPAQUE"
@@ -3261,6 +3261,7 @@ value-range = { min = 0x0, max = 0x7, sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL
 name = "VHT_SUPPORT"
 bits = "5"
 class = "plain"
+description = "The ROM clears it at 2.4 GHz and sets it at 5. Set at 2.4 GHz, alone or with FREQUENCY_BAND_INVERSE cleared, it brought no VHT PPDU to the MAC."
 
 [[registers.fields]]
 name = "BITS_6_31_OPAQUE"
