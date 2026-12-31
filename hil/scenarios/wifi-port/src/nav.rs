@@ -101,6 +101,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             run: |cx| uplink(cx, &UPLINKS),
         },
         Case {
+            name: "colored-answers",
+            within: Duration::from_secs(90),
+            run: colored_answers,
+        },
+        Case {
             name: "uplink-more",
             within: Duration::from_secs(120),
             run: |cx| uplink(cx, &MORE),
@@ -2452,4 +2457,56 @@ fn last_number(cx: &mut Cx<'_>) -> Result<u16, Failure> {
     let told = watched(cx.device(asks)?.call(WatchChannel { micros: page }, STEP)?)?;
     let at = if steps & 1 == 0 { 1 } else { 9 };
     Ok((told[at].lasted >> 4) as u16)
+}
+
+/// MEASURE (tasks/763, H2): what color the answers to Triggers carry as the MAC's word of the color changes in a standing
+/// association: another one, its enable clear over zero as the vendor writes it, and clear over the number.
+fn colored_answers(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    let (ap, _) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let ap = ap.octets();
+    start(cx, speaks)?;
+    let link = Join {
+        at: 0,
+        peer: Cycle::AP,
+        protection: Protection::Open,
+        traffic: Traffic::Qos,
+        reserves: Reserves::Nothing,
+    };
+    join(cx, speaks, link)?;
+    count(cx, Some(Cycle::AID))?;
+    for (name, word) in [
+        ("as-installed", None),
+        ("another", Some(1 << 6 | 6)),
+        ("disabled-over-zero", Some(0)),
+        ("disabled-over-the-number", Some(6)),
+        ("enabled-again", Some(1 << 6 | 37)),
+    ] {
+        let wrote = match word {
+            Some(word) => reads(cx, asked(7, word))?,
+            None => serde_json::Value::Null,
+        };
+        let listening = ear::the_laptop_listens(cx, &format!("colored-{name}.pcap"), CHANNEL)?;
+        let laptop = the_laptop_reads_the_answers_to(ap);
+        let triggers = Raw::Asks {
+            ap,
+            kind: 0,
+            length: ROOMY,
+            mcs: 0,
+            limit: 1,
+            prefers: 0,
+            after_millis: 4,
+        };
+        let probe = Probe {
+            frames: 0,
+            measure: Some(Measure::Uplink(triggers, None, 50)),
+        };
+        let went = format!("{:?}", cx.device(speaks)?.call(probe, STEP)?);
+        ear::heard(listening).map(|_| ())?;
+        let counts = count(cx, None)?;
+        let told =
+            serde_json::json!({ "laptop": laptop, "wrote": wrote, "went": went, "counts": counts });
+        keep(cx, asks, &format!("colored/{name}"), &told);
+    }
+    Ok(())
 }

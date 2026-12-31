@@ -1863,6 +1863,20 @@ fn uplink(asked: u32) -> [service::Window; service::WINDOWS] {
             measure_word(at, kept | bits | (value >> 12 & 1) << 9);
             measure_word(at, kept | bits);
         }
+        // MEASURE (tasks/763, H2): the color, its enable and its partial bit of 0x20104020, in 8:0 of what is asked, in the order
+        // of the unit's three changes.
+        7 => {
+            const WORD: usize = 0x2010_4020;
+            let change = |mask: u32, bits: u32| {
+                measure_word(WORD, measured_word(WORD) & !mask | bits & mask);
+            };
+            change(1 << 27, (value >> 6 & 1) << 27);
+            change(0x3f << 21, (value & 0x3f) << 21);
+            change(1 << 28, 0);
+            if let [first, ..] = &mut told {
+                first.lasted = measured_word(WORD);
+            }
+        }
         _ => {
             let mut words = [
                 0x2010_4dbc_usize,
