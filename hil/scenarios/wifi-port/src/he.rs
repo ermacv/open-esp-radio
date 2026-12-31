@@ -54,6 +54,11 @@ pub(crate) const CASES: Group = Group::built(
             run: formats,
         },
         Case {
+            name: "power-ladder",
+            within: Duration::from_secs(60),
+            run: power_ladder,
+        },
+        Case {
             name: "receiver-words",
             within: Duration::from_secs(120),
             run: receiver_words,
@@ -590,6 +595,42 @@ fn receiver_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     for at in 0..12 {
         std::thread::sleep(Duration::from_millis(100));
         reads(cx, format!("words-silence/behind-{at:02}"))?;
+    }
+    Ok(())
+}
+
+/// MEASURE (tasks/764, 20): the level at the receiver by each step of the sender's gain table, down to its beginning, and the
+/// refusal of the next.
+fn power_ladder(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    crate::afresh(cx, Protection::Open)?;
+    for from in STATIONS {
+        for (what, rate) in [("ofdm24", Rate::Ofdm24M), ("ht0", HT0), ("ht7", HT7)] {
+            let set = cx.device(from)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("{set:?}"))?;
+            for steps in [0_u32, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0] {
+                weaker_by(cx, from, steps)?;
+                for at in 0..5 {
+                    let send = Send {
+                        to: 0,
+                        first: 0,
+                        frames: 1,
+                        long: Long::Full,
+                        pace: Pace::AtOnce,
+                        category: Category::BestEffort,
+                    };
+                    let sent = settled(from, cx.device(from)?.call(send, STEP)?)?;
+                    let words = cx.device(AP)?.call(of_the_block(6, 0, 0), STEP)?;
+                    let acked = sent.acknowledged;
+                    let name = format!("ladder-{from}/{what}-{steps:02}-{at}-ack{acked}");
+                    keep(cx, AP, &name, &words);
+                }
+            }
+        }
+        check(
+            weaker_by(cx, from, 11).is_err(),
+            "a step below the table's beginning was taken".to_owned(),
+        )?;
+        weaker_by(cx, from, 0)?;
     }
     Ok(())
 }
