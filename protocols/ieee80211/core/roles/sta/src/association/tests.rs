@@ -357,15 +357,7 @@ mod associated_peer {
     fn an_unreadable_wmm_element_is_no_missing_one() {
         use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
         let edca = |access_point: &ScanRecord| {
-            StaAssociatedPeer::derive(
-                &JoinRecord::of(access_point),
-                ErpProtection::NONE,
-                &response(0),
-                (ANY, ht_mode(), UnmetHe::Binding),
-                channel_6(),
-            )
-            .unwrap()
-            .edca
+            StaAssociatedPeer::granted_edca(&JoinRecord::of(access_point), &response(0))
         };
         let mut access_point = he_access_point();
         assert_eq!(edca(&access_point), WmmParameterSet::DCF);

@@ -260,10 +260,10 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::Watch(ticket, of))
     }
 
-    /// Tell the engine `facts` of the link; `None` while a word of it is on its way.
-    pub(super) fn link(&mut self, facts: LinkFacts<K>) -> Option<Command<T, K>> {
+    /// Tell the engine of the link what `facts` makes, in the room that it goes in; `None` while a word of it is on its way.
+    pub(super) fn link(&mut self, facts: impl FnOnce() -> LinkFacts<K>) -> Option<Command<T, K>> {
         let (ticket, room) = self.permits_mut()?.link.take(())?;
-        Some(StationCommand::Link(ticket, Occupied::fill(room, facts)))
+        Some(StationCommand::Link(ticket, Occupied::fill(room, facts())))
     }
 
     /// End the link; `None` while its end is on its way.
