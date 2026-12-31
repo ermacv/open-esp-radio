@@ -407,6 +407,8 @@ async fn live<'id, 'w>(
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(statuses(
                                 asked,
                             ))))
+                        } else if asked >> 24 == 0xf7 {
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(colors())))
                         } else if asked >> 24 == 0xf4 {
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(
                                 radio.dozes(asked, timer).await,
@@ -1711,6 +1713,12 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
             1 << 27 | 0xff << 13,
             (asked & 1) << 27 | (asked >> 1 & 0xff) << 13,
         ),
+        // The two windows of UORA_CONTROL, the higher in 6:0; the identifier for all in 0x20104038; RX_FIELD_CONTROL's
+        // named bits; HE_TRS_SUPPORT.
+        8 => change(0x2010_4c84, 0x3fff << 18, (asked & 0x3fff) << 18),
+        9 => change(0x2010_4038, 0x7ff << 11, (asked & 0x7ff) << 11),
+        10 => change(0x2010_4048, 0x1fff, asked & 0x1fff),
+        11 => change(DEFAULTS, 1 << 29, (asked & 1) << 29),
         // Bits 16:0 of a queue's control word, whose banks go the other way round.
         7 => measure_word(
             0x2010_4d68_usize.wrapping_sub(queue.wrapping_mul(0x10)),
@@ -1725,6 +1733,7 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
                 0
             };
             ARMED.store(armed, SeqCst);
+            oer_ip_espressif_wifi_mac_block::WORD.store(0x0555_aa4f, SeqCst);
             PLACE.store(asked >> 14 & 7, SeqCst);
         }
         _ => {}
@@ -1753,6 +1762,37 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
         ])
         .map(measured_word);
     for window in told.iter_mut().take(16) {
+        window.lasted = words.next().unwrap_or(0);
+        window.busy = words.next().unwrap_or(0);
+    }
+    told
+}
+
+/// MEASURE (tasks/772, 13, 15, 20): the words of the colors, of the second bank's interrupts, of the random units and of the
+/// last triggering frame, in the order that the host names them in.
+fn colors() -> [service::Window; service::WINDOWS] {
+    let mut words = [
+        0x2010_4040_usize,
+        0x2010_4044,
+        0x2010_4048,
+        0x2010_4020,
+        0x2010_4c2c,
+        0x2010_4c30,
+        0x2010_4c34,
+        0x2010_4c84,
+        0x2010_4038,
+        0x2010_403c,
+        0x2010_4508,
+        0x2010_4518,
+        0x2010_4520,
+        0x2010_4524,
+        0x2010_4528,
+        0x2010_452c,
+    ]
+    .into_iter()
+    .map(oer_portable_machine_mmio::measured_word);
+    let mut told = [service::Window::default(); service::WINDOWS];
+    for window in told.iter_mut().take(8) {
         window.lasted = words.next().unwrap_or(0);
         window.busy = words.next().unwrap_or(0);
     }

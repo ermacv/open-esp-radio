@@ -260,6 +260,14 @@ pub(crate) fn raw(
         let word = measured_word(0x2010_4c80);
         measure_word(0x2010_4c80, word & !(1 << 12) | (air >> 16 & 1) << 12);
     }
+    if let oer_hil_services_wifi_port::Raw::Status {
+        word: Some(word), ..
+    } = *asked
+    {
+        use core::sync::atomic::Ordering::SeqCst;
+        oer_ip_espressif_wifi_mac_block::WORD.store(word, SeqCst);
+        oer_ip_espressif_wifi_mac_block::PLACE.store(6, SeqCst);
+    }
     oer_ip_espressif_wifi_mac_block::ARMED.store(
         match *asked {
             oer_hil_services_wifi_port::Raw::Status {

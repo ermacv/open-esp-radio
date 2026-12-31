@@ -610,6 +610,11 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/772, 13): that value.
+    pub static WORD: core::sync::atomic::AtomicU32 = zeroed in critical_bss "word";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE (tasks/772, 23): the reservation that an HE PPDU makes by its signal field.
     pub static AIR: core::sync::atomic::AtomicU32 = zeroed in critical_bss "air";
 }
@@ -1422,7 +1427,11 @@ impl<P: Placement> Mac<P> {
             he_su_signal_a1::Whole {
                 format: he_su_signal_a1::Format::HeSu,
                 beam_change: ONE,
-                uplink: he_su_signal_a1::Uplink::Uplink,
+                uplink: if air >> 19 & 1 == 1 {
+                    he_su_signal_a1::Uplink::Downlink
+                } else {
+                    he_su_signal_a1::Uplink::Uplink
+                },
                 mcs: parameters.rate.mcs.signal_mcs().into(),
                 dcm: parameters.rate.dcm.field(),
                 bss_color: if reserves {
@@ -1535,7 +1544,10 @@ impl<P: Placement> Mac<P> {
         // MEASURE: a value that nothing else writes.
         let place = PLACE.load(core::sync::atomic::Ordering::SeqCst);
         let (he_control, software_he_control_enabled) = if place & 2 == 2 {
-            (0x0555_aa4f, place & 4 == 4)
+            (
+                WORD.load(core::sync::atomic::Ordering::SeqCst),
+                place & 4 == 4,
+            )
         } else {
             (he_control, software_he_control_enabled)
         };

@@ -24,6 +24,21 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "scheduled",
+            within: Duration::from_secs(60),
+            run: scheduled,
+        },
+        Case {
+            name: "random-units",
+            within: Duration::from_secs(90),
+            run: random_units,
+        },
+        Case {
+            name: "colors",
+            within: Duration::from_secs(90),
+            run: colors,
+        },
+        Case {
             name: "feedback",
             within: Duration::from_secs(60),
             run: feedback,
@@ -960,6 +975,9 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 data,
                 row,
                 armed,
+                downlink: false,
+                color: COLOR,
+                word: None,
             };
             let went = cx.device(asks)?.call(
                 Probe {
@@ -991,6 +1009,7 @@ fn status(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 aid: Cycle::AID,
                 sense: false,
                 kind,
+                units: None,
                 after_millis: 2,
             };
             let went = cx.device(speaks)?.call(
@@ -1406,6 +1425,7 @@ fn feedback(cx: &mut Cx<'_>) -> Result<(), Failure> {
             aid,
             sense: false,
             kind,
+            units: None,
             after_millis: 2,
         };
         let went = cx.device(speaks)?.call(
@@ -1423,5 +1443,304 @@ fn feedback(cx: &mut Cx<'_>) -> Result<(), Failure> {
             &serde_json::json!({ "went": format!("{went:?}"), "ahead": ahead, "behind": behind }),
         );
     }
+    ear::heard(listening).map(|_| ())
+}
+
+const fn windows(low: u32, high: u32) -> u32 {
+    0xf680_0000 | low << 7 | high
+}
+const fn for_all(identifier: u32) -> u32 {
+    0xf690_0000 | identifier
+}
+/// COLOR_BITMAP_CLEAR, TIMEOUT_SECONDS and COLLISION_THRESHOLD.
+const fn collisions(clear: u32, seconds: u32, frames: u32) -> u32 {
+    0xf6a0_0000 | clear | seconds << 3 | frames << 9
+}
+const fn scheduling(on: u32) -> u32 {
+    0xf6b0_0000 | on
+}
+const LOOK: WatchChannel = WatchChannel {
+    micros: 0xf700_0000,
+};
+const STRANGERS: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x71];
+const A_MEMBER: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x72];
+const NOBODYS: [u8; 6] = [0x02, 0x6f, 0x65, 0x72, 0x00, 0x73];
+
+fn sets(cx: &mut Cx<'_>, words: impl IntoIterator<Item = u32>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    for micros in words {
+        let _set = cx.device(asks)?.call(WatchChannel { micros }, STEP)?;
+    }
+    Ok(())
+}
+/// The counts and the words of the colors, and of the last triggering frame.
+fn looks(cx: &mut Cx<'_>) -> Result<serde_json::Value, Failure> {
+    let [asks, _] = STATIONS;
+    let counts = cx.device(asks)?.call(READ, STEP)?;
+    let words = cx.device(asks)?.call(LOOK, STEP)?;
+    Ok(serde_json::json!([counts, words]))
+}
+fn speaks_so(cx: &mut Cx<'_>, frame: Raw, times: u8) -> Result<String, Failure> {
+    let [_, speaks] = STATIONS;
+    let probe = Probe {
+        frames: 0,
+        measure: Some(Measure::Frames(frame, times)),
+    };
+    Ok(format!("{:?}", cx.device(speaks)?.call(probe, STEP)?))
+}
+
+/// MEASURE (tasks/772, 13): frames of the access point in HE with a TRS Control (IEEE Std 802.11-2024, 9.2.4.7.1): twenty
+/// symbols, the 242 tones, HE-MCS 0. An Ack that the laptop hears is no answer in HE TB.
+fn scheduled(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    let own = met(cx, Width::Mhz20, CHANNEL.primary(), false)?;
+    const TRS: u32 = 3 | (19 | 122 << 5 | 20 << 13 | 20 << 18) << 6;
+    let listening = ear::the_laptop_listens(cx, "scheduled.pcap", CHANNEL)?;
+    for (row, (name, tid, data, control, word, downlink, words)) in (0_u8..).zip([
+        ("plain-data", 0_u8, true, false, 0, true, &[][..]),
+        ("zero-control", 0, true, true, 0, true, &[]),
+        ("data", 0, true, true, TRS, true, &[]),
+        ("data-hetp", 0x40, true, true, TRS, true, &[]),
+        ("data-no-ack", 0x20, true, true, TRS, true, &[]),
+        ("null", 0, false, true, TRS, true, &[]),
+        ("null-hetp", 0x40, false, true, TRS, true, &[]),
+        ("uplink-data", 0, true, true, TRS, false, &[]),
+        (
+            "switched-off-data",
+            0,
+            true,
+            true,
+            TRS,
+            true,
+            &[scheduling(0)],
+        ),
+        (
+            "switched-off-hetp",
+            0x40,
+            true,
+            true,
+            TRS,
+            true,
+            &[scheduling(0)],
+        ),
+        (
+            "prepared-data",
+            0,
+            true,
+            true,
+            TRS,
+            true,
+            &[software(2, 1_600), control(2, 0), valid(4, 1)],
+        ),
+        ("again-data", 0, true, true, TRS, true, &[]),
+    ]) {
+        sets(
+            cx,
+            PLAIN.iter().chain(&[scheduling(1)]).chain(words).copied(),
+        )?;
+        let ahead = looks(cx)?;
+        let frame = Raw::Status {
+            from: Cycle::AP,
+            to: own,
+            tid,
+            high: 0,
+            control,
+            data,
+            row,
+            armed: None,
+            downlink,
+            color: COLOR,
+            word: Some(word),
+        };
+        let went = speaks_so(cx, frame, 100)?;
+        let behind = looks(cx)?;
+        let told = serde_json::json!({ "went": went, "ahead": ahead, "behind": behind });
+        keep(cx, asks, &format!("scheduled/{name}"), &told);
+    }
+    sets(cx, [scheduling(1)])?;
+    ear::heard(listening).map(|_| ())
+}
+
+/// MEASURE (tasks/772, 20): Triggers with units for whoever comes: identifier 0 for the associated, 2045 for the others. The
+/// asked board's MAC counts what it answers; nobody acknowledges.
+fn random_units(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let found = looks(cx)?;
+    keep(cx, asks, "random/found", &found);
+    let listening = ear::the_laptop_listens(cx, "random-units.pcap", CHANNEL)?;
+    const WAITS: [u32; 2] = [software(2, 5_000), valid(4, 1)];
+    const PREPARED: [u32; 3] = [software(2, 5_000), control(2, 0), valid(4, 1)];
+    const ONE: Option<(u8, u8)> = Some((61, 1));
+    const NINE: Option<(u8, u8)> = Some((0, 9));
+    for (name, aid, kind, units, words, more) in [
+        ("own-unit", Cycle::AID, 4_u8, None, &[][..], &[][..]),
+        ("empty", 0, 4, ONE, &[], &[]),
+        ("waits", 0, 4, ONE, &WAITS, &[]),
+        ("prepared", 0, 4, ONE, &PREPARED, &[]),
+        ("empty-windows-0", 0, 4, ONE, &[], &[windows(0, 0)]),
+        ("prepared-windows-0", 0, 4, ONE, &PREPARED, &[windows(0, 0)]),
+        (
+            "prepared-windows-127",
+            0,
+            4,
+            ONE,
+            &PREPARED,
+            &[windows(127, 127)],
+        ),
+        ("prepared-nine", 0, 4, NINE, &PREPARED, &[]),
+        (
+            "prepared-nine-windows-0",
+            0,
+            4,
+            NINE,
+            &PREPARED,
+            &[windows(0, 0)],
+        ),
+        ("basic-waits", 0, 0, ONE, &WAITS, &[windows(0, 0)]),
+        ("2045-prepared", 2_045, 4, ONE, &PREPARED, &[windows(0, 0)]),
+        (
+            "2045-named",
+            2_045,
+            4,
+            ONE,
+            &PREPARED,
+            &[windows(0, 0), for_all(2_045)],
+        ),
+        (
+            "0-with-2045-named",
+            0,
+            4,
+            ONE,
+            &PREPARED,
+            &[windows(0, 0), for_all(2_045)],
+        ),
+        ("own-unit-again", Cycle::AID, 4, None, &[], &[]),
+        ("basic-prepared", 0, 0, ONE, &PREPARED, &[windows(0, 0)]),
+    ] {
+        sets(cx, PLAIN)?;
+        sets(cx, [windows(7, 31), for_all(0)])?;
+        sets(cx, words.iter().chain(more).copied())?;
+        let ahead = looks(cx)?;
+        let frame = Raw::Trigger {
+            ap: Cycle::AP,
+            to: [0xff; 6],
+            aid,
+            sense: false,
+            kind,
+            units,
+            after_millis: 2,
+        };
+        let went = speaks_so(cx, frame, 200)?;
+        let behind = looks(cx)?;
+        let told = serde_json::json!({ "went": went, "ahead": ahead, "behind": behind });
+        keep(cx, asks, &format!("random/{name}"), &told);
+    }
+    ear::heard(listening).map(|_| ())
+}
+
+/// MEASURE (tasks/772, 15): HE frames of another network with the color of the asked board's own, and of other colors.
+fn colors(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    meet(cx, Width::Mhz20)?;
+    let found = looks(cx)?;
+    keep(cx, asks, "colors/found", &found);
+    let listening = ear::the_laptop_listens(cx, "colors.pcap", CHANNEL)?;
+    for (name, set, times, color, downlink, network) in [
+        ("another-color", None, 50_u8, 42_u8, false, STRANGERS),
+        ("own-color-ours", None, 50, COLOR, false, Cycle::AP),
+        (
+            "own-color-theirs-as-found",
+            None,
+            100,
+            COLOR,
+            false,
+            STRANGERS,
+        ),
+        ("theirs-1-of-1", Some((60, 1)), 1, COLOR, false, STRANGERS),
+        ("theirs-2-of-1", Some((60, 1)), 2, COLOR, false, STRANGERS),
+        ("theirs-5-of-5", Some((60, 5)), 5, COLOR, false, STRANGERS),
+        ("theirs-6-of-5", Some((60, 5)), 6, COLOR, false, STRANGERS),
+        (
+            "theirs-14-of-15",
+            Some((60, 15)),
+            14,
+            COLOR,
+            false,
+            STRANGERS,
+        ),
+        (
+            "theirs-40-of-15",
+            Some((60, 15)),
+            40,
+            COLOR,
+            false,
+            STRANGERS,
+        ),
+        ("theirs-of-0", Some((60, 0)), 40, COLOR, false, STRANGERS),
+        (
+            "theirs-downlink-of-5",
+            Some((60, 5)),
+            40,
+            COLOR,
+            true,
+            STRANGERS,
+        ),
+        ("ours-of-1", Some((60, 1)), 40, COLOR, false, Cycle::AP),
+        ("another-of-1", Some((60, 1)), 40, 42, false, STRANGERS),
+        (
+            "theirs-for-2-seconds",
+            Some((2, 5)),
+            40,
+            COLOR,
+            false,
+            STRANGERS,
+        ),
+    ] {
+        if let Some((seconds, frames)) = set {
+            sets(
+                cx,
+                [
+                    collisions(1, seconds, frames),
+                    collisions(0, seconds, frames),
+                ],
+            )?;
+        }
+        let ahead = looks(cx)?;
+        let (from, to) = if downlink {
+            (network, NOBODYS)
+        } else {
+            (A_MEMBER, network)
+        };
+        let frame = Raw::Status {
+            from,
+            to,
+            tid: 0,
+            high: 0,
+            control: false,
+            data: true,
+            row: 0,
+            armed: None,
+            downlink,
+            color,
+            word: Some(0),
+        };
+        let went = speaks_so(cx, frame, times)?;
+        let behind = looks(cx)?;
+        let mut later = Vec::new();
+        if name.ends_with("seconds") {
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(1_500));
+                later.push(looks(cx)?);
+            }
+        }
+        let told =
+            serde_json::json!({ "went": went, "ahead": ahead, "behind": behind, "later": later });
+        keep(cx, asks, &format!("colors/{name}"), &told);
+    }
+    // What a clear leaves.
+    sets(cx, [collisions(1, 60, 5), collisions(0, 60, 5)])?;
+    let cleared = looks(cx)?;
+    keep(cx, asks, "colors/cleared", &cleared);
     ear::heard(listening).map(|_| ())
 }

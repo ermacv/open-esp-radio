@@ -329,6 +329,11 @@ pub enum Raw {
         row: u8,
         /// The queue prepared for a Trigger too, with so much waiting, in steps of sixteen octets.
         armed: Option<u16>,
+        /// As from an access point: From DS, and the downlink in HE-SIG-A.
+        downlink: bool,
+        color: u8,
+        /// The software's HE Control.
+        word: Option<u32>,
     },
     /// A Trigger of the kind (0, Basic; 4, BSRP) of `ap` for the identifier (IEEE Std 802.11ax-2021, 9.3.1.22), as tasks/750 had it.
     Trigger {
@@ -337,6 +342,8 @@ pub enum Raw {
         aid: u16,
         sense: bool,
         kind: u8,
+        /// The unit of the user field and how many of its size from it on are for whoever comes.
+        units: Option<(u8, u8)>,
         after_millis: u8,
     },
 }
@@ -382,11 +389,12 @@ impl Raw {
                 control,
                 data,
                 row,
+                downlink,
                 ..
             } => {
                 put(&[
                     if *data { 0x88 } else { 0xc8 },
-                    1 | (*control as u8) << 7,
+                    if *downlink { 2 } else { 1 } | (*control as u8) << 7,
                     0,
                     0,
                 ]);
@@ -401,6 +409,7 @@ impl Raw {
                 aid,
                 sense,
                 kind,
+                units,
                 ..
             } => {
                 // An NFRP, 7: 34 for an answer of 52 us behind L-SIG, two 4x HE-LTF at 3.2 us, and a user field that
@@ -418,7 +427,14 @@ impl Raw {
                     | 20 << 28
                     | if feedback { 0 } else { 1 << 36 }
                     | 0x1ff << 54;
-                let unit = if feedback { 0 } else { 61 << 13 };
+                let unit = match (feedback, units) {
+                    (true, _) => 0,
+                    (false, None) => 61 << 13,
+                    // The spatial streams' six bits say of a random unit how many there are, less one.
+                    (false, Some((unit, many))) => {
+                        u64::from(*unit) << 13 | u64::from(many.saturating_sub(1)) << 26
+                    }
+                };
                 let [a, b, c, d, e, ..] = (u64::from(*aid) | unit | 60 << 32).to_le_bytes();
                 put(&[0x24, 0, 0, 0]);
                 put(to);
@@ -457,9 +473,20 @@ impl Raw {
                 Goes::ByAir(air.word()),
                 *rest_millis as u32 * 1_000,
             ),
-            Self::Status { control, data, .. } => (
+            Self::Status {
+                control,
+                data,
+                downlink,
+                color,
+                ..
+            } => (
                 if *data { 100 } else { 0 },
-                Goes::ByAir(127 | (COLOR as u32) << 8 | 1 << 15 | (*control as u32) << 18),
+                Goes::ByAir(
+                    127 | (*color as u32) << 8
+                        | 1 << 15
+                        | (*control as u32) << 18
+                        | (*downlink as u32) << 19,
+                ),
                 1_000,
             ),
             Self::Trigger { after_millis, .. } => (0, Goes::Alone, *after_millis as u32 * 1_000),
@@ -603,6 +630,7 @@ impl Cycle {
                     aid: Self::AID,
                     sense,
                     kind: 0,
+                    units: None,
                     after_millis: self.after_millis,
                 }),
                 None => None,
