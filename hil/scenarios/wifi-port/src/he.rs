@@ -8,7 +8,7 @@ use oer_hil_host_air::{Fcs, Records, Refusal, radiotap};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Need};
 use oer_hil_services_wifi_port::{
     Agree, Agreed, COLOR, Category, HeCarriers, HeGuard, Join, Key, Long, Pace, Protection, Rate,
-    RateSet, Reserves, Send, SetRate, Traffic,
+    RateSet, Reserves, Send, SetRate, Traffic, Width,
 };
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::{
@@ -47,6 +47,16 @@ pub(crate) const CASES: Group = Group::built(
             name: "lone-he-frames",
             within: Duration::from_secs(240),
             run: lone_he_frames,
+        },
+        Case {
+            name: "bit-four",
+            within: Duration::from_secs(240),
+            run: bit_four,
+        },
+        Case {
+            name: "lone-dual-carriers",
+            within: Duration::from_secs(240),
+            run: lone_dual_carriers,
         },
         Case {
             name: "he-dual-carriers",
@@ -275,6 +285,101 @@ fn lone_he_frames(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// MEASURE (tasks/772): what the access point receives with bit 4 of its 0x20107030 as it stands, cleared twice, as it stood.
+fn bit_four(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "bit-four.pcap", CHANNEL)?;
+    for (row, state) in [0_u32, 6, 6, 0].into_iter().enumerate() {
+        let watched = oer_hil_services_wifi_port::WatchChannel {
+            micros: state << 24 | 1_000,
+        };
+        let told = cx.device(AP)?.call(watched, STEP)?;
+        keep(cx, AP, &format!("four-{row}-state{state}/word"), &told);
+        for rate in [
+            Rate::Dsss1M,
+            Rate::Ofdm24M,
+            Rate::Ht {
+                mcs: 7,
+                width: Width::Mhz20,
+            },
+            Rate::He {
+                mcs: 7,
+                guard: HeGuard::Ltf2xNs800,
+                carriers: HeCarriers::Single,
+            },
+        ] {
+            let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("{set:?}"))?;
+            let name = format!("four-{row}-state{state}-{rate:?}");
+            let _wrong = at_a_rate(cx, (station, AP), &name)?;
+        }
+        let told = cx.device(AP)?.call(watched, STEP)?;
+        keep(
+            cx,
+            AP,
+            &format!("four-{row}-state{state}/word-behind"),
+            &told,
+        );
+    }
+    ear::heard(listening).map(|_| ())
+}
+
+/// MEASURE (tasks/772, 25): frames alone with dual carriers, of lengths that end with their padding and of their neighbours.
+fn lone_dual_carriers(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ROWS: [(u8, u16); 40] = [
+        (0, 206),
+        (0, 207),
+        (0, 208),
+        (0, 209),
+        (0, 210),
+        (0, 554),
+        (0, 555),
+        (0, 556),
+        (0, 557),
+        (0, 558),
+        (1, 214),
+        (1, 215),
+        (1, 216),
+        (1, 217),
+        (1, 218),
+        (1, 558),
+        (1, 559),
+        (1, 560),
+        (1, 561),
+        (1, 562),
+        (3, 214),
+        (3, 215),
+        (3, 216),
+        (3, 217),
+        (3, 218),
+        (3, 558),
+        (3, 559),
+        (3, 560),
+        (3, 561),
+        (3, 562),
+        (4, 214),
+        (4, 215),
+        (4, 216),
+        (4, 217),
+        (4, 218),
+        (4, 390),
+        (4, 391),
+        (4, 392),
+        (4, 393),
+        (4, 394),
+    ];
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    let listening = ear::the_laptop_listens(cx, "lone-dual.pcap", CHANNEL)?;
+    for (mcs, octets) in ROWS {
+        goes_on(cx, station, (mcs, HeGuard::Ltf2xNs800, HeCarriers::Dual))?;
+        let name = format!("dual-mcs{mcs}-{octets}");
+        let _told = alone(cx, (station, AP), Long::Of(octets), &name)?;
+    }
+    ear::heard(listening).map(|_| ())
 }
 
 /// The access point and the first station, from new boots, linked with QoS; their addresses.

@@ -383,8 +383,18 @@ async fn live<'id, 'w>(
                             Err(refusal) => RateSet::Refused(refusal),
                         }))
                     }
-                    Ask::WatchChannel(micros) => {
-                        Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
+                    Ask::WatchChannel(asked) => {
+                        use core::sync::atomic::Ordering::SeqCst;
+                        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
+                            STATE, WORD,
+                        };
+                        // MEASURE: the state in the highest octet; the word in the last window.
+                        STATE.store(asked >> 24, SeqCst);
+                        let mut watched = radio.watches(asked & 0xff_ffff, timer).await;
+                        if let ChannelWatched::Watched([.., last]) = &mut watched {
+                            last.lasted = WORD.load(SeqCst);
+                        }
+                        Reply::Host(Answer::ChannelWatched(watched))
                     }
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),

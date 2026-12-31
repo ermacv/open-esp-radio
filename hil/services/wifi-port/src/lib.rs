@@ -52,8 +52,7 @@ pub fn payload(number: u16, length: usize) -> impl Iterator<Item = u8> {
 /// Whether `octets` are a whole payload of frame `number`, a short or a full one.
 #[must_use]
 pub fn is_payload(octets: &[u8], number: u16) -> bool {
-    matches!(octets.len(), PAYLOAD | FULL)
-        && octets.iter().copied().eq(payload(number, octets.len()))
+    octets.len() <= FULL && octets.iter().copied().eq(payload(number, octets.len()))
 }
 
 oer_protocols_host_link_wire::messages! {
@@ -526,6 +525,8 @@ pub enum Long {
     Short,
     /// [`FULL`] octets.
     Full,
+    /// MEASURE: so many, at most [`FULL`].
+    Of(u16),
 }
 
 impl Long {
@@ -535,6 +536,8 @@ impl Long {
         match self {
             Self::Short => PAYLOAD,
             Self::Full => FULL,
+            Self::Of(octets) if (octets as usize) < FULL => octets as usize,
+            Self::Of(_) => FULL,
         }
     }
 }

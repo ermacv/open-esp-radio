@@ -657,6 +657,26 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
     }
 }
 
+/// MEASURE (tasks/772): 0, the word as the start leaves it; 6, its bit 4 cleared.
+pub static STATE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+/// MEASURE: the word as it was read last.
+pub static WORD: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(target_arch = "riscv32")]
+fn bit_four() {
+    use core::sync::atomic::Ordering::SeqCst;
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    const AT: usize = 0x2010_7030;
+    const BIT: u32 = 1 << 4;
+    let word = measured_word(AT);
+    // One in every reading of both chips behind the start.
+    let wanted = if STATE.load(SeqCst) == 6 { 0 } else { BIT };
+    if word & BIT != wanted {
+        measure_word(AT, word & !BIT | wanted);
+    }
+    WORD.store(measured_word(AT), SeqCst);
+}
+
 /// What the end of a run asks of a transmit side.
 pub trait TransmitSide {
     /// [`TxAir::ended_by_reset`].
@@ -1213,6 +1233,10 @@ where
     /// The facts. What rises pends the task's line, but for a loan that comes home: that wakes who waits for
     /// it, by `cx`.
     fn poll_facts(&mut self, cx: &mut Context<'_>, _: Instant) -> Facts {
+        #[cfg(target_arch = "riscv32")]
+        if self.parts.radio.runs().is_some() {
+            bit_four();
+        }
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
