@@ -51,7 +51,7 @@ const AMPDU_LENGTHS: AmpduLengthTable =
     AmpduLengthTable::uniform(Some(LongestAmpdu::constant::<65_535>()));
 
 /// What the port does at the most. A form that no run has shown over the MAC's queues is not here:
-/// HE's LDPC and its dual carrier modulation, and HE at 40 MHz.
+/// HE's LDPC, and HE at 40 MHz.
 ///
 /// **What has no switch.** For these abilities of HE the vendor's code writes no register, so a port that
 /// takes one up has nothing to set and a run to make:
@@ -59,7 +59,7 @@ const AMPDU_LENGTHS: AmpduLengthTable =
 /// - the reception of HE MU by units: the MAC takes a unit by the STA-IDs that an association writes;
 /// - the reception of HE MU by MU-MIMO: the same, and no group;
 /// - the reception of STBC: a board of ours took such frames without a word written;
-/// - the reception of DCM;
+/// - the reception of DCM: two boards of ours took it of each other with nothing written for it;
 /// - a Multi-STA BlockAck to our frames: the vendor expects the MAC to take our part by the AID;
 /// - the CQI: a kind of the sounding report, whose switches are on;
 /// - spatial reuse: no threshold, group of colours or power in the vendor's code, and nobody knows of one
@@ -67,7 +67,7 @@ const AMPDU_LENGTHS: AmpduLengthTable =
 ///
 /// Where that was searched is said by the source, so that nobody searches it again.
 /// SOURCE(esp32s31): BLOB_S31_HE_ABILITIES_WITHOUT_A_SWITCH_20261231,
-/// HIL_OPEN_HE20_STBC_NSTS_2026_07_30.
+/// HIL_OPEN_HE20_STBC_NSTS_2026_07_30, HW_WIFIMAC_HE_SU_BY_DUAL_CARRIERS_20261231.
 pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
     bands: Band::Ghz2_4.set(),
     formats: FormatWidths {
@@ -102,7 +102,8 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // Received and sent.
         // SOURCE(esp32s31): HW_WIFIMAC_HE_SU_AT_EVERY_MCS_20261230, HW_WIFIMAC_HE_SU_TO_ITS_BOUNDS_20261230.
         he_max_mcs: HeMcs::new(9),
-        he_dcm: Support::Unsupported,
+        // Received and sent. SOURCE(esp32s31): HW_WIFIMAC_HE_SU_BY_DUAL_CARRIERS_20261231.
+        he_dcm: Support::Supported,
         // An older sender of ours went by it to an access point that takes it; this one was not tried so.
         // SOURCE(esp32s31): HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30.
         he_ldpc: Support::Unsupported,

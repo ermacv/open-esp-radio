@@ -18,7 +18,7 @@ use oer_portable_values_bounded::Set;
 use oer_protocols_bridges_ieee80211_ethernet::{self as bridge, Marks};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
-    MpduOctets, PhyFormat, RateSupport, StationChannel, SupportedChannel,
+    MpduOctets, PhyFormat, RateSupport, StationChannel, Support, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     EndWord, EngineOfStation, FragmentContext, GroupWord, LinkFacts, NewKey, RoomOf,
@@ -194,6 +194,8 @@ impl Ieee80211Capabilities for Caps {
         },
         rates: RateSupport {
             he_max_mcs: Highest::HE_MAX_MCS,
+            // The station's element names no constellation of it, and its control chooses none.
+            he_dcm: Support::Unsupported,
             ..CAPS.rates
         },
         ampdu: AmpduCapabilities {
