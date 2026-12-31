@@ -54,6 +54,16 @@ pub(crate) const CASES: Group = Group::built(
             run: formats,
         },
         Case {
+            name: "refused-anew",
+            within: Duration::from_secs(120),
+            run: refused_anew,
+        },
+        Case {
+            name: "receiver-block",
+            within: Duration::from_secs(1_500),
+            run: receiver_block,
+        },
+        Case {
             name: "receiver-bits",
             within: Duration::from_secs(900),
             run: receiver_bits,
@@ -441,6 +451,149 @@ fn receiver_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 const FEW: u16 = 20;
+
+/// MEASURE: the receiver's counts of 106 tones from a boot of their own, for a count stands at its end; and what the two
+/// bits that stop HE leave of the other formats.
+fn refused_anew(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    for (number, code) in [6, 0, 6, 3, 7].into_iter().enumerate() {
+        few(cx, code, &format!("bits-anew-{number}/shape{code}"))?;
+    }
+    for bit in [3_u32, 8, 4] {
+        let turn = asks(0xf000_0000 | bit);
+        if bit != 4 {
+            let _there = cx.device(AP)?.call(turn, STEP)?;
+        }
+        for rate in [
+            Rate::Dsss1M,
+            Rate::Ofdm24M,
+            Rate::Ht {
+                mcs: 0,
+                width: Width::Mhz20,
+            },
+            Rate::He {
+                mcs: 0,
+                guard: HeGuard::Ltf2xNs800,
+                carriers: HeCarriers::Single,
+            },
+        ] {
+            let set = cx.device(station)?.call(SetRate { rate }, STEP)?;
+            check(set == RateSet::Set, format!("{set:?}"))?;
+            let what = if bit == 4 {
+                "none".to_owned()
+            } else {
+                bit.to_string()
+            };
+            let _wrong = at_a_rate(cx, (station, AP), &format!("stops-{what}-{rate:?}"))?;
+        }
+        if bit != 4 {
+            let _back = cx.device(AP)?.call(turn, STEP)?;
+        }
+    }
+    Ok(())
+}
+
+const fn asks(micros: u32) -> oer_hil_services_wifi_port::WatchChannel {
+    oer_hil_services_wifi_port::WatchChannel { micros }
+}
+
+/// Of the receiver's block: what is asked, of which word and bit.
+const fn of_the_block(kind: u32, word: u32, bit: u32) -> oer_hil_services_wifi_port::WatchChannel {
+    asks(0xf080_0000 | kind << 17 | word << 5 | bit)
+}
+
+/// MEASURE (tasks/772, 26, 5): the receiver's block, word by word.
+fn receiver_block(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let from = std::env::var("OER_FROM_WORD")
+        .ok()
+        .and_then(|word| word.parse().ok())
+        .unwrap_or(0_u32);
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    kept(cx)?;
+    for first in (0..256).step_by(16) {
+        let words = cx.device(AP)?.call(of_the_block(5, first, 0), STEP)?;
+        keep(cx, AP, &format!("block-kept/{first:03}"), &words);
+    }
+    for word in from..256 {
+        if of_a_word(cx, word, None).is_ok() {
+            continue;
+        }
+        // The reception went, or another word stands otherwise: which bit it was is asked one by one.
+        renewed(cx)?;
+        for bit in 0..32 {
+            if let Err(error) = of_a_word(cx, word, Some(bit)) {
+                cx.measure(
+                    format!("block-{word:03}/bit-{bit:02}/lost"),
+                    serde_json::json!(format!("{error:?}")),
+                );
+                renewed(cx)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn renewed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    joined(cx, Protection::Open, Reserves::Nothing)?;
+    kept(cx)
+}
+
+fn kept(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    cx.device(AP)?.call(of_the_block(1, 0, 0), STEP).map(|_| ())
+}
+
+/// The bits of a word, or one of them, turned over while LDPC comes: an error where HE SU does not come behind it, or
+/// where another word of the block does not stand as it was kept.
+fn of_a_word(cx: &mut Cx<'_>, word: u32, bit: Option<u32>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::ChannelWatched;
+    let [station, _] = STATIONS;
+    let name = bit.map_or_else(
+        || format!("block-{word:03}"),
+        |bit| format!("block-{word:03}/bit-{bit:02}"),
+    );
+    let holds = if bit.is_some() {
+        1
+    } else {
+        let first = cx.device(AP)?.call(of_the_block(2, word, 0), STEP)?;
+        keep(cx, AP, &format!("{name}/holds"), &first);
+        let ChannelWatched::Watched([_, holds, ..]) = first else {
+            return Err(Failure::Defect(format!("{first:?}")));
+        };
+        holds.lasted.count_ones()
+    };
+    let told = if holds == 0 {
+        None
+    } else {
+        goes_at(cx, station, 4, HeGuard::Ltf2xNs800)?;
+        let _shape = cx.device(station)?.call(asks(2 << 24 | 10), STEP)?;
+        let _before = take(cx, AP)?;
+        let send = Send {
+            to: 0,
+            first: 0,
+            frames: u16::try_from(holds * 45 + 60).unwrap_or(u16::MAX),
+            long: Long::Full,
+            pace: Pace::AtOnce,
+            category: Category::BestEffort,
+        };
+        let going = cx.device(station)?.post(send)?;
+        let asked = match bit {
+            None => of_the_block(3, word, 0),
+            Some(bit) => of_the_block(4, word, bit),
+        };
+        let told = cx.device(AP).and_then(|device| device.call(asked, STEP));
+        let sent = cx.device(station)?.wait(going, STEP)?;
+        keep(cx, station, &format!("{name}/sent"), &sent);
+        let told = told?;
+        keep(cx, AP, &format!("{name}/turned"), &told);
+        Some(told)
+    };
+    if let Some(ChannelWatched::Watched([_, _, tried, ..])) = told {
+        check(tried.busy == 0, format!("{} words changed", tried.busy))?;
+    }
+    let whole = few(cx, 0, &format!("{name}/su-behind"))?;
+    check(whole == FEW, format!("{whole} of {FEW} came"))
+}
 
 /// LDPC, 1x HE-LTF and HE SU to the access point, beside what stands there.
 fn beside(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {

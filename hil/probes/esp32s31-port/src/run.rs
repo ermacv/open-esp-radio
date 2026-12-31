@@ -395,8 +395,12 @@ async fn live<'id, 'w>(
                         // makes the PHY's procedures too.
                         if asked >> 24 == 0xf0 {
                             let mut windows = [service::Window::default(); service::WINDOWS];
-                            let [told, ..] = &mut windows;
-                            (told.lasted, told.busy) = turned(asked);
+                            if asked >> 17 & 7 == 0 {
+                                let [told, ..] = &mut windows;
+                                (told.lasted, told.busy) = turned(asked);
+                            } else {
+                                windows = radio.block(asked, timer).await;
+                            }
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(windows)))
                         } else {
                             // MEASURE: the shape of the PPDUs in the highest octet; what came of each format.
@@ -997,6 +1001,113 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             Granted::None => Agreed::Declined,
             Granted::Waits => Agreed::Hung,
         })
+    }
+
+    /// MEASURE (tasks/772, 26, 5): the receiver's block, 0x20107800 to 0x20107bff. What is asked lies in 19:17: 1, keep it,
+    /// and which bits change by themselves; 2, which bits of a word hold a write; 3, each of those turned over while frames
+    /// come; 4, one bit so; 5, sixteen kept words from this on. The word lies in 13:5, a bit in 4:0.
+    async fn block(
+        &mut self,
+        asked: u32,
+        timer: &RadioTimer<'_>,
+    ) -> [service::Window; service::WINDOWS] {
+        use core::sync::atomic::Ordering::SeqCst;
+        use oer_portable_machine_mmio::{measure_word, measured_word};
+        use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::received::{KEPT, RESTLESS, TOLD};
+        let mut told = [service::Window::default(); service::WINDOWS];
+        let at = |word: usize| 0x2010_7800_usize.wrapping_add((word & 0xff).wrapping_mul(4));
+        let word = (asked >> 5 & 0xff) as usize;
+        let kind = asked >> 17 & 7;
+        if kind == 1 {
+            for (number, (kept, restless)) in KEPT.iter().zip(&RESTLESS).enumerate() {
+                kept.store(measured_word(at(number)), SeqCst);
+                restless.store(0, SeqCst);
+            }
+            for _ in 0..100 {
+                if !self.idles(Duration::from_millis(1), timer).await {
+                    return told;
+                }
+                for (number, (kept, restless)) in KEPT.iter().zip(&RESTLESS).enumerate() {
+                    restless.fetch_or(measured_word(at(number)) ^ kept.load(SeqCst), SeqCst);
+                }
+            }
+            return told;
+        }
+        if kind == 5 {
+            let kept = KEPT.iter().zip(&RESTLESS).skip(word);
+            for (window, (kept, restless)) in told.iter_mut().zip(kept) {
+                (window.lasted, window.busy) = (kept.load(SeqCst), restless.load(SeqCst));
+            }
+            return told;
+        }
+        let address = at(word);
+        let before = measured_word(address);
+        let (mut holds, mut came, mut tried) = (0_u32, 0_u32, 0_u32);
+        let count = |of: usize| {
+            let told = TOLD.get(of).and_then(|format| format.first());
+            told.map_or(0, |count| count.load(SeqCst))
+        };
+        let bits = if kind == 4 { 1 << (asked & 31) } else { !0_u32 };
+        for number in 0..32 {
+            let bit = 1_u32 << number;
+            if bits & bit == 0 {
+                continue;
+            }
+            let was = measured_word(address);
+            measure_word(address, was ^ bit);
+            let held = (measured_word(address) ^ was) & bit != 0;
+            if held {
+                holds |= bit;
+            }
+            if held && kind != 2 {
+                let (he, fcs) = (count(4), self.fcs());
+                let runs = self.idles(Duration::from_millis(12), timer).await;
+                if count(4) != he {
+                    came |= bit;
+                }
+                if self.fcs().wrapping_sub(fcs) & 0xffff >= 8 {
+                    tried |= bit;
+                }
+                measure_word(address, measured_word(address) & !bit | was & bit);
+                if !runs {
+                    break;
+                }
+            } else {
+                measure_word(address, measured_word(address) & !bit | was & bit);
+            }
+        }
+        let (mut other, mut first) = (0_u32, 0_u32);
+        for (index, (kept, restless)) in (0_u32..).zip(KEPT.iter().zip(&RESTLESS)) {
+            let number = index as usize;
+            if (measured_word(at(number)) ^ kept.load(SeqCst)) & !restless.load(SeqCst) != 0 {
+                if other == 0 {
+                    first = index;
+                }
+                other = other.saturating_add(1);
+            }
+        }
+        let [a, b, c, d, ..] = &mut told;
+        (a.lasted, a.busy) = (before, measured_word(address));
+        (b.lasted, b.busy) = (holds, came);
+        (c.lasted, c.busy) = (tried, other);
+        (d.lasted, d.busy) = (first, measured_word(at(first as usize)));
+        told
+    }
+
+    /// MEASURE: the FCS errors so far.
+    fn fcs(&mut self) -> u32 {
+        self.port.receive_counts().map_or(0, |[fcs, ..]| fcs)
+    }
+
+    /// MEASURE: the port is served for `time`; false where it asks for its stop.
+    async fn idles(&mut self, time: Duration, timer: &RadioTimer<'_>) -> bool {
+        let until = timer.now().saturating_add(time);
+        while timer.now() < until {
+            if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                return false;
+            }
+        }
+        true
     }
 
     /// How busy the channel is, window behind window of `micros`: the radio goes on meanwhile.

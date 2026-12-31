@@ -199,6 +199,16 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
     pub static TOLD: [[core::sync::atomic::AtomicU32; 3]; 8] = zeroed in critical_bss "told";
 }
 
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: the receiver's block as it was kept.
+    pub static KEPT: [core::sync::atomic::AtomicU32; 256] = zeroed in critical_bss "kept";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE: its bits that change by themselves.
+    pub static RESTLESS: [core::sync::atomic::AtomicU32; 256] = zeroed in critical_bss "restless";
+}
+
 fn told(header: &[u8; WifiRxControlPrefix::SIZE]) {
     use core::sync::atomic::Ordering::SeqCst;
     let prefix = WifiRxControlPrefix::new(header);

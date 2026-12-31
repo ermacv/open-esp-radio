@@ -31,7 +31,7 @@ pub const BEACON_UNITS: u16 = 100;
 /// The same in microseconds.
 pub const BEACON_MICROS: u32 = BEACON_UNITS as u32 * 1_024;
 /// The most frames one [`Send`] goes with, so that its answer comes within the console's patience.
-pub const MOST_FRAMES: u16 = 200;
+pub const MOST_FRAMES: u16 = 2_000;
 /// The clients that an access point has places for.
 pub const CLIENTS: usize = 4;
 /// The most peers a board has: a radio that is both has its own access point besides, which is its
