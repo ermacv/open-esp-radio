@@ -22,8 +22,8 @@ pub enum Class {
     Open,
     /// The same, a beacon: the next one says it again.
     Beacon,
-    /// Nothing, but it is EAPOL in the open, in the name of a peer whose handshake is not over: its
-    /// key comes of such messages.
+    /// Nothing, but it is EAPOL in the open, in the name of a peer whose handshake is not over, or of the access
+    /// point that the station joins: its key comes of such messages.
     Handshake,
     /// It was verified under its peer's key.
     Proven,

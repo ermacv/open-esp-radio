@@ -411,6 +411,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
 impl<T: Table> Session<T> {
     /// The radio's session, which its task awaits for good: the PHY, the sensor's use and Wi-Fi's power and
     /// clocks, everything off until the port asks for its MAC.
+    ///
+    /// Its future is neither let go nor leaked. Dropped, it takes Wi-Fi's clocks and power from under a port that may
+    /// have its MAC yet. Leaked (`core::mem::forget`), it leaves the PHY and Wi-Fi as they stand until the
+    /// chip's reset, and nobody answers the port. The way down is the application's: it asks for the radio's stop.
     pub fn run(self, timer: &impl Timer) -> impl Future<Output = ()> {
         let Self {
             mut parts,

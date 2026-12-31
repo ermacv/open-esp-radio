@@ -358,7 +358,11 @@ fn overriding(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// A network of WPA2 and WPA3 says that its transition is over: the station, whose profile takes both, comes by the
 /// pre-shared key no more, where the same name offers nothing else. One that says nothing of it is joined so.
+///
+/// The station that takes both asks the network of both with protection of management frames that it can and does
+/// not require, and has it (Wi-Fi Alliance, WPA3 Specification 4.0, 2.3).
 fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut is_heard = false;
     for (said, expected) in [
         (PersonalTransition::Open, Transition::Unsaid),
         (PersonalTransition::Over, Transition::Over),
@@ -367,20 +371,41 @@ fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let of = |what: &str| format!("{said:?}-{what}").to_lowercase();
         network.joined_by(cx, &of("both"), mixed(RsnOverriding::Without, said))?;
         names(cx, &network, Security::Wpa2AndWpa3, network.passphrase())?;
+        let ear = network::Listens::to_a_joining(cx, &of("both.pcap"))?;
         let first = joins(cx, LINK)?;
-        let told = stands(cx)?.transition;
+        let stood = stands(cx)?;
+        let told = stood.transition;
+        let asked = ear.ends(Eui48::new(stood.own))?;
+        is_heard |= asked.request.is_some();
+        let asks = asked.capabilities.map(|said| (said.mfpc(), said.mfpr()));
         leaves(cx)?;
         let alone = RouterSecurity::Wpa2(ManagementProtection::Offered);
         network.joined_by(cx, &of("wpa2-alone"), alone)?;
         let then = cx.device(DUT)?.call(Connect, GIVES_UP)?;
         cx.measure(
             of("transition"),
-            json!({ "first": format!("{first:?}"), "told": format!("{told:?}"), "then": format!("{then:?}") }),
+            json!({
+                "first": format!("{first:?}"),
+                "asked": asked,
+                "protection-can-and-requires": asks,
+                "told": format!("{told:?}"),
+                "then": format!("{then:?}"),
+            }),
         );
         check(
-            matches!(first.protection, Protection::Rsn { akm: Akm::Sae, .. }),
+            first.protection
+                == Protection::Rsn {
+                    akm: Akm::Sae,
+                    management: Management::Protected,
+                },
             format!("a network of both is joined so: {:?}", first.protection),
         )?;
+        if asked.request.is_some() {
+            check(
+                asks == Some((true, false)),
+                format!("its request says that it can and that it requires: {asks:?}"),
+            )?;
+        }
         check(told == expected, format!("the station heard {told:?}"))?;
         let by_the_key = matches!(
             then,
@@ -403,7 +428,14 @@ fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
             )?,
         }
     }
-    Ok(())
+    if is_heard {
+        Ok(())
+    } else {
+        Err(Failure::NotJudged(
+            Cause::Evidence,
+            "the ear missed both requests".into(),
+        ))
+    }
 }
 
 fn joined_by(

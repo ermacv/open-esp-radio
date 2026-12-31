@@ -747,6 +747,37 @@ fn a_joining_tells_which_rsn_element_its_request_names() {
     assert_eq!(of(&[&both, &named(0)]), Some(RsnVariant::Rsne));
 }
 
+/// The last request says whether the station can protect its management frames, and whether it asks for that.
+#[test]
+fn a_joining_tells_the_rsn_capabilities_of_its_request() {
+    let request = |capabilities: &[u8]| {
+        let suites = [
+            &[1, 0, 0, 0x0f, 0xac, 4][..],
+            &[1, 0, 0, 0x0f, 0xac, 4],
+            &[1, 0, 0, 0x0f, 0xac, 8],
+            capabilities,
+        ]
+        .concat();
+        let element = [&[48, u8::try_from(suites.len()).unwrap()][..], &suites].concat();
+        between(
+            [0, 0],
+            SENDER,
+            RECEIVER,
+            &[&[0x11, 0, 1, 0][..], &element].concat(),
+        )
+    };
+    let of = |asked: &[&[u8]]| {
+        let file = asked.iter().fold(File::new(), |file, one| {
+            file.heard(Ppdu::Alone, &request(one), 0)
+        });
+        let heard = joining(&file.octets, Eui48::new(SENDER)).unwrap();
+        heard.capabilities.map(|said| (said.mfpc(), said.mfpr()))
+    };
+    assert_eq!(of(&[&[]]), None);
+    assert_eq!(of(&[&[0x80, 0]]), Some((true, false)));
+    assert_eq!(of(&[&[0x80, 0], &[0xc0, 0]]), Some((true, true)));
+}
+
 /// A word that goes again is one absence, and so is the frame that ends it none. A report is told as it lay on the air.
 #[test]
 fn a_station_s_absences_and_its_reports_are_told() {

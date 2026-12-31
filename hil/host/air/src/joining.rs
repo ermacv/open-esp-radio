@@ -5,6 +5,7 @@ use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Eleme
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 use oer_protocols_ieee80211_wire::he::HePhyCapabilities;
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
+use oer_protocols_ieee80211_wire::security::rsn::{RsnCapabilities, RsnElement};
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use crate::pcap::{Records, Refusal};
@@ -47,6 +48,10 @@ pub struct Joining {
     /// Specification 4.0, 15.2.2); none of a request that names none.
     #[serde(skip)]
     pub selection: Option<RsnVariant>,
+    /// The RSN Capabilities that the RSN element of that request has (IEEE Std 802.11-2024, 9.4.2.23.4); none of a
+    /// request without the field.
+    #[serde(skip)]
+    pub capabilities: Option<RsnCapabilities>,
     /// Its last Association Request, and the last response to it.
     pub request: Option<Request>,
     pub response: Option<Response>,
@@ -160,6 +165,9 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                 heard.request = Some(request(behind(ASSOCIATION_REQUEST)));
                 heard.selection = Elements::new(behind(ASSOCIATION_REQUEST))
                     .find_map(|element| RsnVariant::selected(element.bytes));
+                heard.capabilities = Elements::new(behind(ASSOCIATION_REQUEST))
+                    .find(|element| element.id == ElementId::RSN)
+                    .and_then(|element| RsnElement::parse(element.bytes).ok()?.capabilities());
                 heard.asks = Elements::new(behind(ASSOCIATION_REQUEST))
                     .find(|element| element.id == ElementId::RSNX)
                     .map(|element| {

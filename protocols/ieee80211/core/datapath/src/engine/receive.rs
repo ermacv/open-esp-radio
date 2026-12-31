@@ -1539,7 +1539,7 @@ where
     }
     let Some(sender) = sender.filter(|_| header.control.is_data()) else {
         return if I::ROLE == VifRole::Station && joins(view, header, bss, own) {
-            Route::Controller(None, Class::Stranger)
+            Route::Controller(None, Class::Handshake)
         } else {
             Route::Back
         };
@@ -1596,8 +1596,9 @@ where
 }
 
 /// Whether a frame without a link is the first message of the access point that the station joins,
-/// which may say it before the station made the link. Anybody can have sent it: it has a stranger's
-/// share, and is the station's to judge.
+/// which may say it before the station made the link. Anybody can have sent it, and it is the station's to
+/// judge. Its place is a handshake's, as behind the link: the Association Response comes just before it, and a
+/// farewell of the old link before that.
 #[cold]
 #[inline(never)]
 fn joins<M>(view: &Received<'_, M>, header: &RxHeader, bss: NamedBss, own: Eui48) -> bool {
