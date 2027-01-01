@@ -13,6 +13,7 @@ use core::pin::pin;
 use core::task::{Context, Waker};
 
 use crate::port::Nobody;
+use oer_hil_plan::radio::DATAGRAMS;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
@@ -63,7 +64,7 @@ use oer_soc_espressif_esp32s31_ieee80211::{
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, STATION};
-use crate::says::{asked, cases, over};
+use crate::says::{Axis, asked, cases, frames, grows, over};
 use crate::whole::{
     Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OUR_IP, OfNetwork, OfRadio, Power,
     Rounds, Way, Whose, address, plays,
@@ -165,7 +166,7 @@ pub(crate) fn run<'id>(
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let (way, _) = asked(&WAYS);
+    let (way, _) = asked(&WAYS, &GROWS, &MAKES);
     with_local_network(|right| {
         let all = pin!(generation(async |radio| {
             generation(async |of_station| {
@@ -428,17 +429,29 @@ fn station<'id, B: Brand, R, S, U>(
     );
 }
 
+/// Three more than the staging has places for, which the ring keeps.
+const PAST_THE_STAGING: u16 = STAGING as u16 + 3;
+/// Three interrupts' of the largest image, and no more than an agreement's window.
+const WITHIN_A_WINDOW: u16 = if WINDOW < 24 { WINDOW as u16 } else { 24 };
+
 cases! {
     station_nothing: Way::Nothing, 1, 1_u16;
     station_received_1: Way::Received(1, 1), 1, 1_u16;
     station_received_4_at_once: Way::Received(4, 1), 1, 4_u16;
     station_received_8_at_once: Way::Received(8, 1), 1, 8_u16;
     station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
-    station_received_48_behind: Way::Behind(48), 1, 48_u16;
-    station_received_24_behind: Way::Behind(24), 1, 24_u16;
-    station_received_24_behind_a_hole: Way::Hole(24), 1, 24_u16;
+    station_received_n_behind: Way::Behind(PAST_THE_STAGING), 1, PAST_THE_STAGING;
+    station_received_n_behind_: Way::Behind(WITHIN_A_WINDOW), 1, WITHIN_A_WINDOW;
+    station_received_n_behind_a_hole: Way::Hole(WITHIN_A_WINDOW), 1, WITHIN_A_WINDOW;
     station_sent_1: Way::Sent(1, 1), 1, 1_u16;
     station_sent_4_at_once: Way::Sent(4, 1), 1, 4_u16;
-    station_sent_32_at_once: Way::Sent(32, 1), 1, 32_u16;
-    station_sent_32_more: Way::Kept(32), 1, 32_u16;
+    station_sent_n_at_once: Way::Sent(CHAIN as u16, 1), 1, CHAIN;
+    station_sent_n_more: Way::Kept(CHAIN as u16), 1, CHAIN;
+}
+
+grows! {
+    station_received: Axis::NONE, Axis::of(frames, DATAGRAMS, &[1, 4, 8, 32])
+        => |_, frames| (Way::Received(frames as u16, 1), 1);
+    station_sent: Axis::NONE, Axis::of(frames, CHAIN, &[1, 4, 8, 32])
+        => |_, frames| (Way::Sent(frames as u16, 1), 1);
 }

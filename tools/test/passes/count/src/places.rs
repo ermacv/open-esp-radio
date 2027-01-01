@@ -10,7 +10,8 @@ use oer_ip_espressif_cache_block::LINE_BYTES as LINE;
 use crate::copies::{self, Around};
 use crate::image::{At, Image};
 use crate::names::{Writer, writer};
-use crate::words::Words;
+use crate::never::{Function, Functions};
+use crate::words::{Words, plain};
 
 /// The functions of one list of the report by their numbers, and by a number of its own each line that one runs through.
 #[derive(Default)]
@@ -77,6 +78,8 @@ pub(crate) struct Places<'a> {
     places: Vec<OnceLock<Place>>,
     placed: Mutex<Names>,
     written: Mutex<Names>,
+    /// By the halfword of the code whether a case ran it.
+    ran: Mutex<Vec<bool>>,
     /// The functions around an address that asks for a copy.
     asking: Mutex<BTreeMap<u32, Arc<[Around]>>>,
 }
@@ -98,6 +101,7 @@ impl<'a> Places<'a> {
             places: (0..halves).map(|_| OnceLock::new()).collect(),
             placed: Mutex::default(),
             written: Mutex::default(),
+            ran: Mutex::new(vec![false; halves]),
             asking: Mutex::default(),
         }
     }
@@ -106,11 +110,55 @@ impl<'a> Places<'a> {
         self.around
     }
 
+    /// The place of `pc` among the halfwords of the code.
+    pub(crate) fn half(&self, pc: u32) -> usize {
+        usize::try_from(pc.wrapping_sub(self.first) / 2).unwrap_or(usize::MAX)
+    }
+
+    pub(crate) const fn halves(&self) -> usize {
+        self.places.len()
+    }
+
+    /// A case ran these halfwords of the code.
+    pub(crate) fn ran(&self, by: &[bool]) {
+        for (ran, by) in held(&self.ran).iter_mut().zip(by) {
+            *ran |= by;
+        }
+    }
+
+    /// The functions of the program that the words give an owner, and whether a case ran each, are added to `all`.
+    pub(crate) fn functions(&self, all: &mut Functions) {
+        let ran = held(&self.ran);
+        for function in &self.image.functions {
+            let path = plain(&path(&function.name));
+            if writer(&path, self.around) != Writer::Ours {
+                continue;
+            }
+            let owner = self.words.owner(&path);
+            let Some(owner) = owner.and_then(|at| self.words.owners.get(at)) else {
+                continue;
+            };
+            let from = self.half(function.begins);
+            let to = self.half(function.begins.saturating_add(function.octets));
+            let ran = ran.get(from..to).is_some_and(|ran| ran.contains(&true));
+            let octets = function.octets.into();
+            let marked = self.image.marked(function.begins).map(str::to_owned);
+            let owner = owner.name.clone();
+            all.add(
+                path,
+                Function {
+                    owner,
+                    octets,
+                    marked,
+                    ran,
+                },
+            );
+        }
+    }
+
     /// What `pc` is.
     pub(crate) fn place(&self, pc: u32) -> Place {
-        let at = pc.wrapping_sub(self.first) / 2;
-        let place = usize::try_from(at).ok().and_then(|at| self.places.get(at));
-        match place {
+        match self.places.get(self.half(pc)) {
             Some(place) => *place.get_or_init(|| self.read(pc)),
             // Of no segment that runs: the machine stops there.
             None => self.read(pc),

@@ -22,6 +22,7 @@ use oer_portable_values_address_space::Offset;
 use crate::Result;
 use crate::chip::Chip;
 use crate::copies::{self, Copied, Copies, Copy};
+use crate::growth::Point;
 use crate::image::{self, At, Image};
 use oer_analysis_profile::names::path;
 
@@ -63,6 +64,8 @@ pub(crate) struct Of {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Case {
     pub(crate) name: String,
+    /// Where it stands among those of a way that grows.
+    pub(crate) point: Option<Point>,
     /// What it is told by.
     pub(crate) words: Arc<Words>,
     /// What lies behind its bus.
@@ -232,6 +235,8 @@ struct Counting<'a> {
     callers: Vec<Caller>,
     /// The instruction that ran last.
     last: u32,
+    /// By the halfword of the code whether it ran, in the count or beside it.
+    ran: Vec<bool>,
     /// Between a mark that begins and one that ends.
     counts: bool,
     turn: Whose,
@@ -255,6 +260,7 @@ struct Counting<'a> {
 impl Counting<'_> {
     /// The case at its end.
     fn over(self) -> Case {
+        self.places.ran(&self.ran);
         Case {
             placed: self.places.by_placed(self.placed.counted()),
             written: self.places.by_written(self.written.counted()),
@@ -318,6 +324,10 @@ impl Watch for Counting<'_> {
         let pc = pc.get();
         self.follow(pc);
         let before = core::mem::replace(&mut self.last, pc);
+        let half = self.places.half(pc);
+        if let Some(ran) = self.ran.get_mut(half) {
+            *ran = true;
+        }
         if !self.counts {
             return;
         }
@@ -410,7 +420,7 @@ fn written_at(image: &Image, around: &[String], back: u32) -> Option<String> {
 /// `case` of `image`, run and counted on a hart whose misaligned accesses are `misaligned`.
 pub(crate) fn count(
     image: &Image,
-    (at, case): (u32, &image::Case),
+    case: &image::Case,
     misaligned: MisalignedAccess,
     (bus, words, places): (programs::Bus, &Arc<Words>, &Places<'_>),
 ) -> Result<Case> {
@@ -428,6 +438,9 @@ pub(crate) fn count(
         }
     }
     machine.registers_mut().set(Reg::SP, image.stack());
+    for (register, number) in [Reg::A0, Reg::A1].into_iter().zip(case.numbers) {
+        machine.registers_mut().set(register, number);
+    }
     let seen = Seen::default();
     let mut port = match image.enters {
         None => Behind::Model(Port {
@@ -437,7 +450,7 @@ pub(crate) fn count(
         }),
         Some(enters) => Behind::Chip(Box::new(Chip::new(
             image,
-            (enters.chosen, at),
+            (enters.chosen, case.at),
             enters.aired,
             &seen,
         ))),
@@ -450,10 +463,12 @@ pub(crate) fn count(
         seen: &seen,
         callers: Vec::new(),
         last: 0,
+        ran: vec![false; places.halves()],
         counts: false,
         turn: Whose::Firsts,
         case: Case {
             name: case.name.clone(),
+            point: case.point.clone(),
             words: words.clone(),
             bus: Some(bus),
             owners: vec![0; words.owners.len()],

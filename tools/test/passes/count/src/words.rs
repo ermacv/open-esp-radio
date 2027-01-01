@@ -180,7 +180,7 @@ pub(crate) enum Whose {
 }
 
 /// `path` without its closures and the numbers of its `impl` blocks.
-fn plain(path: &str) -> String {
+pub(crate) fn plain(path: &str) -> String {
     let parts = path.split("::");
     let named = parts.filter(|part| !part.is_empty() && !part.starts_with('{'));
     named.collect::<Vec<_>>().join("::")

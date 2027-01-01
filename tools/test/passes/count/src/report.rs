@@ -8,13 +8,15 @@ use oer_build_image_report::page;
 use crate::copies::{Copies, Moved, largest, total};
 use crate::count::{Case, Of};
 use crate::document::{Block, Column, Table, anchor, html, markdown};
+use crate::growth;
+use crate::never::Functions;
 use crate::programs::Bus;
 use crate::words::{MOST_OWNERS, Most, Words, last};
 
 /// The functions of each list on the page.
 const PAGE_FUNCTIONS: usize = 60;
 
-fn heads<const N: usize>(heads: [(&str, Column); N]) -> Vec<(String, Column)> {
+pub(crate) fn heads<const N: usize>(heads: [(&str, Column); N]) -> Vec<(String, Column)> {
     heads
         .into_iter()
         .map(|(head, column)| (head.to_owned(), column))
@@ -72,7 +74,7 @@ fn conditions((words, cases): &(&Words, Vec<&Case>)) -> Vec<Block> {
 }
 
 /// `total` over `count`, to the nearest.
-fn each(total: u64, count: u64) -> u64 {
+pub(crate) fn each(total: u64, count: u64) -> u64 {
     total
         .saturating_add(count / 2)
         .checked_div(count)
@@ -341,8 +343,18 @@ fn of_case(case: &Case, before: Option<&[Case]>, most: usize) -> Block {
     Block::Folds(case.name.clone(), blocks)
 }
 
-/// The whole report of `now`, beside `before` where there is one, `most` functions of each list.
-fn blocks(now: &[Case], before: Option<&[Case]>, most: usize) -> Vec<Block> {
+/// The whole report of `now`, beside `before` where there is one, `most` functions of each list. Of the cases of a way that
+/// grows its curve stands for each, and `all` are the functions of the programs, where every case was counted.
+fn blocks(
+    now: &[Case],
+    before: Option<&[Case]>,
+    all: Option<&Functions>,
+    most: usize,
+) -> Vec<Block> {
+    let growth = growth::blocks(now, before);
+    let now: &Vec<_> = &alone(now);
+    let before = before.map(alone);
+    let before = before.as_deref();
     let of = |name: &str| named(before, name);
     let mut cases = Table {
         heads: heads([("case", Column::Text)]),
@@ -380,6 +392,11 @@ fn blocks(now: &[Case], before: Option<&[Case]>, most: usize) -> Vec<Block> {
         ),
         Block::Table(cases),
     ];
+    if now.is_empty() {
+        blocks.clear();
+    }
+    blocks.extend(growth);
+    blocks.extend(all.iter().flat_map(|all| all.blocks(most)));
     let subjects = subjects(now);
     blocks.extend(subjects.iter().flat_map(over_devices));
     blocks.extend(copied(now, before));
@@ -388,9 +405,20 @@ fn blocks(now: &[Case], before: Option<&[Case]>, most: usize) -> Vec<Block> {
     blocks
 }
 
+/// Those of `cases` that are no point of a way that grows.
+fn alone(cases: &[Case]) -> Vec<Case> {
+    let alone = cases.iter().filter(|case| case.point.is_none());
+    alone.cloned().collect()
+}
+
 /// The report as Markdown, `most` functions of each list.
-pub(crate) fn text(now: &[Case], before: Option<&[Case]>, most: usize) -> String {
-    markdown(&blocks(now, before, most))
+pub(crate) fn text(
+    now: &[Case],
+    before: Option<&[Case]>,
+    all: Option<&Functions>,
+    most: usize,
+) -> String {
+    markdown(&blocks(now, before, all, most))
 }
 
 /// So many cases stand among what calls for attention, of each kind.
@@ -459,7 +487,17 @@ fn calls(now: &[Case], before: Option<&[Case]>) -> Vec<Kind> {
 }
 
 /// The report as a page, whose heading says of which revisions it is.
-pub(crate) fn page(now: &[Case], before: Option<&[Case]>, of: &str) -> String {
+pub(crate) fn page(
+    now: &[Case],
+    before: Option<&[Case]>,
+    all: Option<&Functions>,
+    of: &str,
+) -> String {
+    let tables = blocks(now, before, all, PAGE_FUNCTIONS);
+    let steepest = growth::calls(now);
+    let now: &Vec<_> = &alone(now);
+    let before = before.map(alone);
+    let before = before.as_deref();
     /// The colours of the owners, in their order.
     const COLOURS: [&str; MOST_OWNERS] = ["s1", "s2", "s3", "s4", "s5"];
     let most = now
@@ -467,7 +505,9 @@ pub(crate) fn page(now: &[Case], before: Option<&[Case]>, of: &str) -> String {
         .map(|case| each(case.whole.instructions, case.frames))
         .max()
         .unwrap_or(0);
-    let mut body = page::calls(&calls(now, before));
+    let mut attention = calls(now, before);
+    attention.extend(steepest);
+    let mut body = page::calls(&attention);
     body.push_str("<h2>The cases</h2>");
     for (words, cases) in subjects(now) {
         let whole = ["what is counted"];
@@ -499,7 +539,7 @@ pub(crate) fn page(now: &[Case], before: Option<&[Case]>, of: &str) -> String {
         }
         body.push_str("</tbody></table>");
     }
-    body.push_str(&html(&blocks(now, before, PAGE_FUNCTIONS)));
+    body.push_str(&html(&tables));
     page::document(
         "What a pass costs",
         "What the cases of the passes cost in instructions",
@@ -588,14 +628,14 @@ mod tests {
             copies: Copies::from([copy(Moved::State, "`b`", 64, 8)]),
             ..case(&[("one", 4)])
         };
-        let alone = text(std::slice::from_ref(&now), None, 9);
+        let alone = text(std::slice::from_ref(&now), None, None, 9);
         assert!(
             alone.contains("| sent | 68 | 1.50 | 34 | 1.00 |"),
             "{alone}"
         );
         let rows = "| `b` | 64 | 1.00 | 64 | 10 |\n| `a` | 8 | 0.50 | 4 | 5 |\n";
         assert!(alone.contains(rows), "{alone}");
-        let of_both = text(&[now], Some(&[before]), 9);
+        let of_both = text(&[now], Some(&[before]), None, 9);
         let row = "| sent | 128 | 68 | -60 (-46 %) | 1.50 | 34 | 1.00 |";
         assert!(of_both.contains(row), "{of_both}");
     }
@@ -618,7 +658,7 @@ mod tests {
             accesses: [2, 0],
             ..model.clone()
         };
-        let text = text(&[model, port], None, 1);
+        let text = text(&[model, port], None, None, 1);
         for row in [
             "| case | the engine | the driver | rounds | wakes | loads | stores |",
             "| port sent | 75 | 25 | 1.50 | 1.00 | 0.50 | 0.00 |",
@@ -644,7 +684,7 @@ mod tests {
             steps: vec![800],
             ..case(&[("a", 800)])
         };
-        let text = text(&[now], Some(&[before]), 1);
+        let text = text(&[now], Some(&[before]), None, 1);
         let row = "| `intake` | 200 | 100 | -100 (-50 %) |";
         assert!(text.contains(row), "{text}");
     }
@@ -664,7 +704,7 @@ mod tests {
             bus: Some(Bus::Nothing),
             ..case(&[("a", 400)])
         };
-        let page = page(&[radio, plain], None, "a");
+        let page = page(&[radio, plain], None, None, "a");
         assert!(
             page.contains("<title>the driver: 25 instructions a frame</title>"),
             "{page}"
@@ -686,12 +726,12 @@ mod tests {
             words: words(),
             ..case(&[("one", 4)])
         };
-        let of_both = text(&[together, other()], None, 9);
+        let of_both = text(&[together, other()], None, None, 9);
         assert!(
             of_both.contains("| received together with 1 client | 21000 | 37000 | 26900 |"),
             "{of_both}"
         );
-        assert!(!text(&[other()], None, 9).contains("may cost"));
+        assert!(!text(&[other()], None, None, 9).contains("may cost"));
     }
 
     #[test]
@@ -699,6 +739,7 @@ mod tests {
         let text = text(
             &[case(&[("stays", 400), ("comes", 200)])],
             Some(&[case(&[("stays", 800), ("goes", 1_200)])]),
+            None,
             9,
         );
         for row in [
@@ -761,7 +802,7 @@ mod tests {
         };
         assert_eq!(states(&[of("large", 40_000)]), [State::Warn]);
         assert_eq!(states(&[of("large", 40_004)]), [State::Told]);
-        assert!(page(&now, None, "a").contains("<a href=\"#as-it-was\">as it was: 200"));
+        assert!(page(&now, None, None, "a").contains("<a href=\"#as-it-was\">as it was: 200"));
     }
 
     /// The page has each case's parts as a bar whose hovers name them, and what the text has.
@@ -776,7 +817,12 @@ mod tests {
             ..case(&[("a", 400)])
         };
         let before = case(&[("a", 800)]);
-        let page = page(&[port, case(&[("a", 400)])], Some(&[before]), "a beside b");
+        let page = page(
+            &[port, case(&[("a", 400)])],
+            Some(&[before]),
+            None,
+            "a beside b",
+        );
         for part in [
             "<th>port &lt;sent&gt;</th>",
             "<title>the engine: 75 instructions a frame</title>",
