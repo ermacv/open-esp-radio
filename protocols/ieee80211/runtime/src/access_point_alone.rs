@@ -1,7 +1,7 @@
 //! What a program with an access point alone has beside the task of the data's level ([`level`](crate::level)): the task that
 //! has the radio's controller, on the application's level, and what an application asks it by.
 //!
-//! **An application has six ends** ([`Asks`]), one a kind of question, each spent while its question is in work: it
+//! **An application has five ends** ([`Asks`]), one a kind of question, each spent while its question is in work: it
 //! asks one thing of a kind at a time by the types, and a halt while its serving is asked for. It sees no lane, no
 //! ticket and no proof.
 //!
@@ -9,7 +9,7 @@
 //! answer gives it back, so nothing of its size goes by value, however many clients the composition has places for.
 //!
 //! **One installation behind the other**, as a [station's](crate::station_alone): the lanes lie in places of the program,
-//! and a stop brings each ticket, block and room home ([`AtRest`]).
+//! and the [radio's stop](program::RadioStop) brings each ticket, block and room home ([`AtRest`]).
 
 use core::convert::Infallible;
 use core::future::Future;
@@ -44,7 +44,7 @@ use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, AccessPointRoom, AccessPointTypes, ApConfig, ApDrop,
 };
-use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
+use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 
@@ -52,7 +52,7 @@ use crate::access_point::{self, LaneTickets};
 use crate::asks::{InWork, Permit, give};
 use crate::controller::AccessPointLanes;
 use crate::heard::ControllerUnits;
-use crate::program::{self, Installed, Path, Whole};
+use crate::program::{self, Installed, Path, RadioStopAnswers, Whole};
 use crate::radio::{self, RadioTicket};
 use crate::secret::{self, Making};
 
@@ -68,6 +68,9 @@ pub enum NetworkStands {
     None,
     /// It runs on this channel.
     Serves(Channel),
+    /// It rests for the station beside it, which seeks its network or moves with it, and serves again by itself. No
+    /// failure, and never of an access point that has the radio alone.
+    GivesWay,
     /// It is over, and the policy makes another from then on.
     Interrupted {
         why: AccessPointFailure,
@@ -82,7 +85,6 @@ pub struct Desk<'t, const CLIENTS: usize> {
     network: Exchange<ApProfile<CLIENTS>, Named<CLIENTS>>,
     serve: Exchange<(), ServeEnd>,
     halt: Exchange<(), ()>,
-    stop: Exchange<(), ()>,
     standing: Exchange<(), NetworkStands>,
     clients: Exchange<&'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
 }
@@ -95,9 +97,6 @@ pub struct Asks<'d, 't, const CLIENTS: usize> {
     pub serve: Asking<'d, (), ServeEnd>,
     /// End it, every client told, and its Start.
     pub halt: Asking<'d, (), ()>,
-    /// End the installation, and take down all that is under the port. The network it was named is forgotten
-    /// with it: the next installation is as the first, and is named one before a Start.
-    pub stop: Asking<'d, (), ()>,
     /// Where the network stands, once that is not what was answered last: the last state alone, of those
     /// that came between.
     pub standing: Asking<'d, (), NetworkStands>,
@@ -107,12 +106,6 @@ pub struct Asks<'d, 't, const CLIENTS: usize> {
 
 /// The ends of the task that answers it.
 pub struct Answers<'d, 't, const CLIENTS: usize> {
-    access_point: OfAccessPoint<'d, 't, CLIENTS>,
-    stop: Answering<'d, (), ()>,
-}
-
-/// Those of the access point.
-struct OfAccessPoint<'d, 't, const CLIENTS: usize> {
     network: Answering<'d, ApProfile<CLIENTS>, Named<CLIENTS>>,
     serve: Answering<'d, (), ServeEnd>,
     halt: Answering<'d, (), ()>,
@@ -127,7 +120,6 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
             network: Exchange::new(),
             serve: Exchange::new(),
             halt: Exchange::new(),
-            stop: Exchange::new(),
             standing: Exchange::new(),
             clients: Exchange::new(),
         }
@@ -138,7 +130,6 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
         let (ask_network, network) = self.network.split();
         let (ask_serve, serve) = self.serve.split();
         let (ask_halt, halt) = self.halt.split();
-        let (ask_stop, stop) = self.stop.split();
         let (ask_standing, standing) = self.standing.split();
         let (ask_clients, clients) = self.clients.split();
         (
@@ -146,19 +137,15 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
                 network: ask_network,
                 serve: ask_serve,
                 halt: ask_halt,
-                stop: ask_stop,
                 standing: ask_standing,
                 clients: ask_clients,
             },
             Answers {
-                access_point: OfAccessPoint {
-                    network,
-                    serve,
-                    halt,
-                    standing,
-                    clients,
-                },
-                stop,
+                network,
+                serve,
+                halt,
+                standing,
+                clients,
             },
         )
     }
@@ -206,24 +193,25 @@ impl<'p, X: Composed, const CLIENTS: usize> AccessPointTypes for Types<'p, X, CL
     type Curve = Curve<'p>;
 }
 
-type Alone<'r, 'id, 'p, X, const CLIENTS: usize, const EXCHANGES: usize> = AccessPointAlone<
-    'r,
-    'p,
-    'id,
-    Types<'p, X, CLIENTS>,
-    <X as Composed>::Caps,
-    <X as Composed>::Meta,
-    Path<'id>,
-    CLIENTS,
-    EXCHANGES,
->;
+pub(crate) type Alone<'r, 'id, 'p, X, const CLIENTS: usize, const EXCHANGES: usize> =
+    AccessPointAlone<
+        'r,
+        'p,
+        'id,
+        Types<'p, X, CLIENTS>,
+        <X as Composed>::Caps,
+        <X as Composed>::Meta,
+        Path<'id>,
+        CLIENTS,
+        EXCHANGES,
+    >;
 type RadiosTicket<X> = RadioTicket<<X as Composed>::OfRadio>;
 /// What lies in the place of an access point's permits, for the program's life: its tickets, the blocks of its frames, and
 /// the rooms in which its words cross.
 pub type PermitsOf<'p, X, const CLIENTS: usize> =
     AccessPointPermits<Types<'p, X, CLIENTS>, <X as Composed>::Caps, CLIENTS>;
 /// The handle of that place, which says that all of them are home.
-type Permits<'p, X, const CLIENTS: usize> = Occupied<'p, PermitsOf<'p, X, CLIENTS>>;
+pub type Permits<'p, X, const CLIENTS: usize> = Occupied<'p, PermitsOf<'p, X, CLIENTS>>;
 /// What lies in the place of the arbiter.
 pub type ArbiterOf<'id, X> = Arbiter<'id, BssChannel<<X as Composed>::Caps>, Path<'id>>;
 /// What lies in the place of the access point's machine.
@@ -250,7 +238,7 @@ pub struct AtRest<'p, X: Composed, const CLIENTS: usize> {
 }
 
 /// The controller's ends of the access point's four lanes.
-type LanesOf<'p, X, const CLIENTS: usize> = access_point::ControllerEnd<
+pub type LanesOf<'p, X, const CLIENTS: usize> = access_point::ControllerEnd<
     'p,
     <X as Composed>::OfBss,
     <X as Composed>::OfClients,
@@ -288,7 +276,7 @@ enum Say {
 }
 
 /// What the application has of one access point.
-struct ItsPermits<'id> {
+pub(crate) struct ItsPermits<'id> {
     start: Permit<'id, kind::Start>,
     halt: Permit<'id, kind::Stop>,
 }
@@ -336,17 +324,35 @@ impl<const CLIENTS: usize> Book<CLIENTS> {
 
 /// What the application asks next of the access point.
 #[derive(Clone, Copy)]
-enum Next {
+pub(crate) enum Next {
     Serve,
     Halt,
 }
 
 /// What the application asks of an access point, and is told of it.
-struct Application<'a, 'p, 't, W, const CLIENTS: usize> {
-    answers: &'a mut OfAccessPoint<'p, 't, CLIENTS>,
+pub(crate) struct Application<'a, 'p, 't, W, const CLIENTS: usize> {
+    answers: &'a mut Answers<'p, 't, CLIENTS>,
     book: &'a mut Book<CLIENTS>,
     curve: &'a mut InWork<'p, Question<ResponderAsker>, Completion<ResponderAsker>>,
     drops: &'a mut W,
+}
+
+impl<W, const CLIENTS: usize> Application<'_, '_, '_, W, CLIENTS> {
+    /// Have `takes` take the network that is named, if one is, and answer.
+    pub(crate) fn names(
+        &mut self,
+        takes: impl FnOnce(&ApProfile<CLIENTS>) -> Result<(), ApServes>,
+        cx: &mut Context<'_>,
+    ) {
+        if self.answers.network.poll_arrived(cx).is_ready()
+            && let Some(reply) = self.answers.network.try_next()
+        {
+            reply.answer(|profile| {
+                let named = takes(&profile);
+                (named.map_err(|_| profile), ())
+            });
+        }
+    }
 }
 
 impl<'r, 'id, 'p, X, W, S, const CLIENTS: usize, const EXCHANGES: usize>
@@ -382,14 +388,7 @@ where
         controller: &mut Controller<'_, 'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, T, D>,
         cx: &mut Context<'_>,
     ) {
-        if self.answers.network.poll_arrived(cx).is_ready()
-            && let Some(reply) = self.answers.network.try_next()
-        {
-            reply.answer(|profile| {
-                let named = controller.set_profile(&profile);
-                (named.map_err(|_| profile), ())
-            });
-        }
+        self.names(|profile| controller.set_profile(profile), cx);
     }
 
     fn command(permits: &mut ItsPermits<'id>, next: Next) -> Option<AccessPointAsk<'id>> {
@@ -443,8 +442,7 @@ where
                 self.book.stands(NetworkStands::Interrupted { why, again });
             }
             AccessPointTold::Down { why } => self.book.stands(NetworkStands::GivenUp(why)),
-            // There is no station for which it would.
-            AccessPointTold::GivesWay => {}
+            AccessPointTold::GivesWay => self.book.stands(NetworkStands::GivesWay),
             AccessPointTold::Joined {
                 client,
                 address,
@@ -502,7 +500,88 @@ where
     }
 }
 
-/// What the program of an access point keeps over its installations.
+/// What a program keeps of its access point over the installations.
+pub(crate) struct Kept<
+    'a,
+    'p,
+    't,
+    W,
+    F,
+    K: Ieee80211Capabilities,
+    const CLIENTS: usize,
+    const MACHINE: usize,
+> {
+    answers: &'a mut Answers<'p, 't, CLIENTS>,
+    book: &'a mut Book<CLIENTS>,
+    /// It goes on over a turn, and never over an installation: that retires with its end.
+    curve: InWork<'p, Question<ResponderAsker>, Completion<ResponderAsker>>,
+    drops: &'a mut W,
+    machine: &'a mut Ground<MACHINE>,
+    config: F,
+    retry: &'static RetryPolicy,
+    on: &'a BssChannel<K>,
+}
+
+impl<'a, 'p, 't, W, F, K, const CLIENTS: usize, const MACHINE: usize>
+    Kept<'a, 'p, 't, W, F, K, CLIENTS, MACHINE>
+where
+    K: Ieee80211Capabilities,
+    F: Fn() -> ApConfig<K>,
+{
+    pub(crate) fn new(
+        (answers, book): (
+            &'a mut Answers<'p, 't, CLIENTS>,
+            &'a mut MaybeUninit<Book<CLIENTS>>,
+        ),
+        drops: &'a mut W,
+        machine: &'a mut Ground<MACHINE>,
+        config: F,
+        (retry, on): (&'static RetryPolicy, &'a BssChannel<K>),
+    ) -> Self {
+        Self {
+            answers,
+            book: book.write(Book::nobody()),
+            curve: InWork::Nothing,
+            drops,
+            machine,
+            config,
+            retry,
+            on,
+        }
+    }
+
+    /// The access point of the next installation, of what rests, and what the application asks of it.
+    pub(crate) fn makes<'r, X: Composed<Caps = K>, const EXCHANGES: usize>(
+        &'r mut self,
+        permits: Permits<'p, X, CLIENTS>,
+    ) -> (
+        AccessPointParts<'r, 'p, Types<'p, X, CLIENTS>, K, CLIENTS, EXCHANGES>,
+        Application<'r, 'p, 't, W, CLIENTS>,
+    ) {
+        let place: &mut MaybeUninit<MachineOf<'_, 'p, X, CLIENTS, EXCHANGES>> = self.machine.lay();
+        let parts = AccessPointParts {
+            machine: AccessPoint::build(place, (self.config)(), permits),
+            policy: AccessPointPolicy {
+                retry: self.retry,
+                on: *self.on,
+            },
+        };
+        let application = Application {
+            answers: self.answers,
+            book: self.book,
+            curve: &mut self.curve,
+            drops: self.drops,
+        };
+        (parts, application)
+    }
+
+    /// The installation is over.
+    pub(crate) fn is_over(&mut self) {
+        self.book.stands(NetworkStands::None);
+    }
+}
+
+/// The program of an access point.
 struct Alones<
     'a,
     'p,
@@ -517,14 +596,7 @@ struct Alones<
     const MACHINE: usize,
 > {
     ends: &'a mut Ends<'p, X, PEERS, CLIENTS, UNITS>,
-    answers: &'a mut OfAccessPoint<'p, 't, CLIENTS>,
-    book: &'a mut Book<CLIENTS>,
-    /// It goes on over a turn, and never over an installation: that retires with its end.
-    curve: InWork<'p, Question<ResponderAsker>, Completion<ResponderAsker>>,
-    drops: &'a mut W,
-    machine: &'a mut Ground<MACHINE>,
-    config: F,
-    policies: &'a Policies<X::Caps>,
+    kept: Kept<'a, 'p, 't, W, F, X::Caps, CLIENTS, MACHINE>,
 }
 
 impl<
@@ -595,26 +667,15 @@ where
     where
         'id: 'r,
     {
-        let place: &mut MaybeUninit<MachineOf<'_, 'p, X, CLIENTS, EXCHANGES>> = self.machine.lay();
+        let (parts, application) = self.kept.makes::<X, EXCHANGES>(permits);
         Installed {
-            parts: AccessPointParts {
-                machine: AccessPoint::build(place, (self.config)(), permits),
-                policy: AccessPointPolicy {
-                    retry: self.policies.retry,
-                    on: self.policies.on,
-                },
-            },
+            parts,
             lanes: AccessPointLanes {
                 radio: &mut self.ends.radio,
                 access_point: &mut self.ends.access_point,
                 units: &mut self.ends.units,
             },
-            application: Application {
-                answers: self.answers,
-                book: self.book,
-                curve: &mut self.curve,
-                drops: self.drops,
-            },
+            application,
         }
     }
 
@@ -627,7 +688,7 @@ where
     }
 
     fn is_over(&mut self) {
-        self.book.stands(NetworkStands::None);
+        self.kept.is_over();
     }
 }
 
@@ -644,6 +705,7 @@ pub struct Program<
     /// The task's future borrows these and the answers, which are the most of it: they stay where they were made.
     pub ends: &'l mut Ends<'p, X, PEERS, CLIENTS, UNITS>,
     pub answers: &'l mut Answers<'p, 't, CLIENTS>,
+    pub stop: &'l mut RadioStopAnswers<'p>,
     pub rest: AtRest<'p, X, CLIENTS>,
     /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
     pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
@@ -702,7 +764,8 @@ where
 {
     let Program {
         ends,
-        answers: Answers { access_point, stop },
+        answers,
+        stop,
         rest:
             AtRest {
                 radio,
@@ -718,13 +781,13 @@ where
     program::serve(
         Alones::<'_, '_, '_, X, W, _, PEERS, CLIENTS, EXCHANGES, UNITS, MACHINE> {
             ends,
-            answers: access_point,
-            book: book.write(Book::nobody()),
-            curve: InWork::Nothing,
-            drops: lent.drops,
-            machine: grounds.machine,
-            config,
-            policies,
+            kept: Kept::new(
+                (answers, book),
+                lent.drops,
+                grounds.machine,
+                config,
+                (policies.retry, &policies.on),
+            ),
         },
         program::AtRest {
             radio,

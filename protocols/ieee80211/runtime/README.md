@@ -75,10 +75,13 @@ port and the engine, and the wait for the next one, until the installation is re
 `program::serve` is the task that has the controller, whatever the roles are: one installation behind the other, and in each the
 one order of a turn (what the application asks, the network that it names, the turn, what it is told, the secret, the wait).
 What is a role's is its `Program`: what it keeps over the installations and what it makes of that for each. What the
-application asks of the role is the `Application` of that.
+application asks of the role is the `Application` of that. **The stop of the radio is this task's own question and no role's**
+(`RadioStop`): it ends whatever roles run and takes down all under the port, while a Disconnect and a halt end their role alone
+and leave the radio to the other. It goes before what is asked with it, and while it is out no role begins anything: that waits
+for the next installation.
 
 `station_alone` is what a program with a station alone has beside it. `application::serve` is the task that has the controller, for good: it answers the
-application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
+application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, where the
 station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
 the one's of all under the port: each goes out with a question and back with its answer, so nothing is asked twice. **The lanes outlive an installation**: their places
 are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
@@ -86,10 +89,14 @@ installation begins with the same ends, all the tickets and the station's block,
 controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both tasks, each polled for its own waker alone, over a start,
 a stop and a second start.
 
-`access_point_alone` is the same for a program with an access point alone: name the network, serve, halt, stop, where the network
+`access_point_alone` is the same for a program with an access point alone: name the network, serve, halt, where the network
 stands, and its clients. **The table of the clients is written where the asker has it** (`Clients`): the question lends its place
 and the answer gives it back, once somebody came or went since the last answer, with the counts of both, by which a reader sees
 that somebody did both in between. How many clients there are places for is the composition's constant. What a role's questions share is in `asks`.
+
+`station_and_access_point` is both on one radio, made of the two and deciding nothing: each role is asked as one that has the
+radio alone. A turn takes one command, so of two questions that came together the station's goes first and the access point's lies
+in its place for the next turn. `tests/station_and_access_point.rs` has the station's network and a client of ours on one air.
 
 `chains` is what a program hears of the engine's decisions (`Hears`): a type that its composition names. `Chains` counts
 how many chains the station sent, how long each was and how it ended, and each frame of the network's that did not go,

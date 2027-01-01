@@ -204,6 +204,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         asks,
         secrets,
         counted,
+        stop,
         network,
         net,
     } = station;
@@ -270,7 +271,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             writer: WRITER.take(writer),
             lease: ask_lease,
             sampler,
-            station: Commands::over(asks, secrets, PHY, time.clock),
+            station: Commands::over((asks, stop), secrets, PHY, time.clock),
             moves: Moves::over(
                 counted,
                 (ask_speed, ask_streams),

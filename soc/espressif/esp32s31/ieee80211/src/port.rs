@@ -57,6 +57,7 @@ use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
 use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::level::Up;
+use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopAnswers, RadioStopDesk};
 use oer_protocols_ieee80211_runtime::secret;
 use oer_protocols_ieee80211_runtime::secret::Asker;
 use oer_protocols_ieee80211_runtime::station_alone::chains::{Counted, Hears as _};
@@ -445,6 +446,7 @@ pub(crate) struct RadioPlaces<
     making: MaybeUninit<secret::Making<'static>>,
     token: Exchange<Question<TokenAsker>, Completion<TokenAsker>>,
     down: Exchange<Release, ()>,
+    stop: RadioStopDesk,
     /// Tells the controller's task of what goes up its lanes.
     told: AtomicWaker,
 }
@@ -476,6 +478,7 @@ impl<
             making: MaybeUninit::uninit(),
             token: Exchange::new(),
             down: Exchange::new(),
+            stop: RadioStopDesk::new(),
             told: AtomicWaker::new(),
         }
     }
@@ -540,6 +543,9 @@ pub(crate) struct Laid<
     pub(crate) token: CurveAnswer<TokenAsker>,
     pub(crate) making: &'static mut MaybeUninit<secret::Making<'static>>,
     pub(crate) counted: CountedAsks<T>,
+    /// The radio's stop: the application's end, and the controller's.
+    pub(crate) stop: RadioStop<'static>,
+    pub(crate) stops: RadioStopAnswers<'static>,
     pub(crate) net: &'static mut NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>,
 }
 
@@ -691,6 +697,7 @@ pub(crate) fn laid<
     let (secrets, secret_answers) = places.secret.split();
     let (ask_token, token) = places.token.split();
     let (under_the_port, release) = places.down.split();
+    let (stop, stops) = places.stop.split();
     let told: &'static AtomicWaker = &places.told;
     let desk = places
         .counted
@@ -742,6 +749,8 @@ pub(crate) fn laid<
         token,
         making: &mut places.making,
         counted,
+        stop,
+        stops,
         net,
     }
 }

@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_datapath::events::{AggregateSettled, DataEvent}
 use oer_protocols_ieee80211_core_datapath::names::QueueOf;
 use oer_protocols_ieee80211_core_datapath::plane::{
     AggregateRates, BssData, DataPlan, DataPlane, Form, HtLimits, NewLink, Order, PeerLink,
-    PlanRates, PlaneRoom, PpduPlan, Publishing, Rival, Seals, Starting, TxWindow,
+    PlanRates, PlaneRoom, PpduPlan, Publishing, Seals, Starting, TxWindow,
 };
 use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet, TxHeld, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
@@ -623,10 +623,7 @@ struct Bench<'b, 'g, 'id> {
 impl Bench<'_, '_, '_> {
     /// The book lends a buffer, MSDU `tag` is written there and the plane lays it at `now`.
     fn lay(&mut self, tag: u8, now: Instant) {
-        let front = self
-            .plane
-            .may_lend(&self.tx, Rival::Quiet, OF_PEER, RULE)
-            .unwrap();
+        let front = self.plane.may_lend(&self.tx, OF_PEER, RULE).unwrap();
         let mut room = self.tx.lend(QueueId::of_tid(BE), front).unwrap();
         assert_eq!(self.tx.rooms_out().get(), 1);
         let frame = ethernet(tag);

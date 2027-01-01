@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::task::Wake;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Operation};
-use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
+use oer_portable_memory_hand_over::exchange::{self, Answering, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant, QueueNotify};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -52,11 +52,12 @@ use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWak
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Between, Up};
+use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopDesk};
 use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_runtime::secret::{self, Asker, Password, Secret};
 use oer_protocols_ieee80211_runtime::station;
 use oer_protocols_ieee80211_runtime::station_alone::application::{
-    self, ArbiterOf, Asks, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent, LinkStands,
+    self, ArbiterOf, AtRest, Composed, ControllerOf, Desk, Ends, Grounds, Lent, LinkStands,
     Policies, Program,
 };
 use oer_protocols_ieee80211_testing_model::{
@@ -577,6 +578,19 @@ async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>, g
     }
 }
 
+/// The application's ends: the station's, and the radio's.
+struct Asks<'d, K> {
+    network: exchange::Asking<
+        'd,
+        oer_protocols_ieee80211_core_roles_sta::machine::StaProfile<K>,
+        application::Named<K>,
+    >,
+    connect: exchange::Asking<'d, (), application::ConnectEnd>,
+    disconnect: exchange::Asking<'d, (), ()>,
+    stop: RadioStop<'d>,
+    standing: exchange::Asking<'d, (), application::Standing>,
+}
+
 /// Run `script` as the application of a radio whose level is `by`: what each installation showed, but for
 /// the last one, and how often all under the port went down.
 fn station_of<T: Once>(
@@ -595,7 +609,7 @@ fn with_secrets<T: Once>(
 ) -> (Vec<Shown>, u32) {
     let (radio_lane, station_lane) = (&mut RadioLane::<T>::new(), &mut StationLane::new());
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
-    let desk = &mut Desk::new();
+    let (desk, stop) = (&mut Desk::new(), &mut RadioStopDesk::new());
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
     let (of_radio, rights) = Rights::<Own<T>>::of_one_test().next();
     let (of_station, rights) = rights.next();
@@ -651,6 +665,14 @@ fn with_secrets<T: Once>(
     let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
     let (secrets, token) = (&mut secrets, &mut token);
     let (asks, mut answers) = desk.split();
+    let (stop, mut stops) = stop.split();
+    let asks = Asks {
+        network: asks.network,
+        connect: asks.connect,
+        disconnect: asks.disconnect,
+        stop,
+        standing: asks.standing,
+    };
     let (ask_curve, asked_curve) = curve.split();
     let (ask_down, asked_down) = down.split();
     let (asker, secret_answers) = secrets.split();
@@ -727,6 +749,7 @@ fn with_secrets<T: Once>(
                         under_the_port: ask_down,
                     },
                     answers: &mut answers,
+                    stop: &mut stops,
                     secrets: (secret_answers, ask_token),
                     making: Box::leak(Box::new(MaybeUninit::uninit())),
                     rounds: RoundsATurn::new(core::num::NonZeroU16::new(16).unwrap()),

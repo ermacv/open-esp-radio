@@ -12,6 +12,8 @@ use oer_hil_services_station::{
 };
 use oer_portable_memory_hand_over::exchange::Asking;
 
+use oer::radio::RadioStop;
+
 use crate::stands::{linked, why};
 
 type Wakes = oer_portable_memory_hand_over::AtomicWaker;
@@ -31,10 +33,10 @@ pub struct Commands<'d, K, C> {
 pub type AsksStanding<'d> = Asking<'d, (), station::Standing>;
 
 impl<'d, K, C> Commands<'d, K, C> {
-    /// They, over the ends of a station whose links are asked for as `phy` says, and the end for its
+    /// They, over the ends of a station and of its radio's stop, whose links are asked for as `phy` says, and the end for its
     /// standing.
     pub fn over(
-        asks: station::Asks<'d, K>,
+        (asks, stop): (station::Asks<'d, K>, RadioStop<'d>),
         secrets: Asker<'d>,
         phy: StaPhyRequest<K>,
         clock: C,
@@ -43,7 +45,7 @@ impl<'d, K, C> Commands<'d, K, C> {
             network: End::Here(asks.network),
             connect: End::Here(asks.connect),
             disconnect: End::Here(asks.disconnect),
-            stop: End::Here(asks.stop),
+            stop: End::Here(stop),
             secrets,
             phy,
             clock,

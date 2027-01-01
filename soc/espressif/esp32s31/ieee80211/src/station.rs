@@ -29,6 +29,7 @@ use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{BankShare, TxBlockAckPolicy};
+use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopAnswers};
 use oer_protocols_ieee80211_runtime::secret::{self, Asker};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_runtime::station_alone::application::{
@@ -282,6 +283,8 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub secrets: Asker<'static>,
     /// The application's end for what the data's level counted.
     pub counted: CountedAsks<T>,
+    /// The application's end to stop the radio, whatever its role does.
+    pub stop: RadioStop<'static>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
 }
@@ -290,6 +293,7 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
 pub struct ControllerEnds {
     ends: Ends<'static, Station, HEARD>,
     answers: Answers<'static, Caps>,
+    stops: RadioStopAnswers<'static>,
 }
 
 /// The controller's side.
@@ -336,6 +340,8 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         token,
         making,
         counted,
+        stop,
+        stops,
         net,
     } = laid(
         &mut places.radio,
@@ -378,6 +384,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 units,
             },
             answers,
+            stops,
         },
         controller: Controller {
             rest: AtRest {
@@ -406,6 +413,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         asks,
         secrets,
         counted,
+        stop,
         net,
     }
 }
@@ -415,7 +423,11 @@ impl<T: Table> Controller<T> {
     /// random octets.
     pub fn run(
         self,
-        ControllerEnds { ends, answers }: &mut ControllerEnds,
+        ControllerEnds {
+            ends,
+            answers,
+            stops,
+        }: &mut ControllerEnds,
         engines: &mut impl Engines,
         random: &mut impl RandomSource,
         timer: &impl Timer,
@@ -442,6 +454,7 @@ impl<T: Table> Controller<T> {
                     Program {
                         ends,
                         answers,
+                        stop: stops,
                         rest,
                         secrets,
                         making,
