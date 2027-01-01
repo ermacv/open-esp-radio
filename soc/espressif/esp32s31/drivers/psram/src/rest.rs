@@ -96,7 +96,7 @@ impl<P: Placement> AtRest<P> {
     /// Cut the supply of the PSRAM and of the memory PLL, which is off by then. The PSRAM loses what it
     /// holds; its next bring-up switches the supply on and holds its settle.
     ///
-    /// SOURCE: ESP_IDF_4D59230D_S31_PSRAM_LDO.
+    /// SOURCE: ESP_IDF_4D59230D_S31_PSRAM_LDO; HW_S31_PSRAM_SUPPLY_OFF_AND_BACK_20270101.
     pub fn cut_supply<B: Placement>(&mut self, power: &mut BootPower<B>) {
         power.cut_psram_supply();
     }
@@ -164,7 +164,7 @@ fn clocks_off<A: Placement, B: Placement, C: Placement, D: Placement>(
 ///
 /// [`wake`] is its way back. A reset of the harts does not wake the die: the next start finds it asleep.
 ///
-/// SOURCE: ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP (step 3); ESP-IDF v6.1
+/// SOURCE: ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP (step 3); HW_S31_PSRAM_HALF_SLEEP_20270101 (the content kept); ESP-IDF v6.1
 /// `components/esp_hw_support/port/esp32s31/pmu_sleep.c:353-363` (`pmu_sleep_start`, steps 2 to 4).
 ///
 /// # Errors

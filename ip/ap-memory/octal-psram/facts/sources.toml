@@ -32,3 +32,11 @@ description = "Official ESP-IDF v6.1: components/esp_psram/device/esp_psram_impl
 [[sources]]
 id = "HW_S31_PSRAM_MODE_REGISTERS_20261026"
 description = "SOURCE: s31-c, 2026-10-26, run hw5-20261026-density-05, our bootstrap of that day, which had not yet written MR4 of this die at its right address. The pairs as read before each write, the first register in the low byte: MR0/MR1 0x8d3b, MR4/MR5 0x0540, MR8/MR9 0x3805, MR2/MR3 0xa0dd. So MR4 stood at write latency 2, refresh rate 0 and partial refresh 0. Whether the die had lost its power before is not recorded."
+
+[[sources]]
+id = "HW_S31_PSRAM_HALF_SLEEP_20270101"
+description = "SOURCE: s31-c, 2027-01-01, run last-boot-1798799144554634678, one start, inside the bootstrap. All 16 MiB written with a pattern and the lines dropped from the cache; MR4 0x78 and MR6 0xf0, each pair's second octet 0; the eleven pads read back held; the controllers on the crystal and shut, the memory PLL off, the supply on; 500 ms. Then the PLL, the controllers, the pads let go, the chip select low for 3 us, 150 us, MR4 0x60. No word of 4194304 was wrong, and none of the complement written behind it. In took 227 us and out 234 us. The die was warm by its own start alone, temperature code 86. MR4 to MR7 read 0x60 0x0b 0x01 0x01 before and 0x60 0x0b 0x00 0x00 after: MR5 did not take the 0 that MR4's pair had for it, twice; whether it can be written at all is not shown. That MR7 went from 1 to 0 with MR6 may be the pair's second octet or the half sleep: the run does not tell them apart."
+
+[[sources]]
+id = "HW_S31_PSRAM_SUPPLY_OFF_AND_BACK_20270101"
+description = "SOURCE: s31-c, 2027-01-01, run last-boot-1798799220547912295, one start, inside the bootstrap. All 16 MiB written with a pattern; the PSRAM taken down, its eleven pads read back at their reset values and the strobe's pad without power, the memory PLL off; then PMU PSRAM_CFG.PSRAM_XPD cleared for 500 ms, and the usual bring-up, 17.1 ms. 4125998 words of 4194304 were wrong, so the array had lost its power; 68306 were still right, so half a second does not wipe it. The complement written behind it had no wrong word; the die read right from 7 to 22 and at 15, as before. MR4 to MR7 read 0x60 0x0b 0x01 0x01 before and after. No glitch detector reset the chip: it ran on, and the next reset was the software's, cause 0x03."
