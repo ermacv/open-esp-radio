@@ -518,13 +518,18 @@ fn gain(cx: &mut Cx<'_>) -> Result<(), Failure> {
             oer_hil_services_link::StreamWay::FromTheHost,
             |there| {
                 let begun = Instant::now();
-                on_the_phone(&format!("timeout 11 toybox nc {there} 7 < /dev/zero"))?;
+                on_the_phone(&format!(
+                    "curl -s -m 11 -H Expect: -T - http://{there}:7/ < /dev/zero"
+                ))?;
                 Ok((0, begun.elapsed()))
             },
         )?;
         cx.measure(format!("{turn}-{mode}-of-the-phone-by-tcp"), given.told);
         drop(heard(listens)?);
-        leaves(cx, &network)?;
+        network.forgotten_by_the_phone(cx, &format!("forgets-{turn}"))?;
+        awaits_within(cx, GOES, |now| now.iter().count() == 0)?;
+        halts(cx)?;
+        ends(cx)?;
     }
     Ok(())
 }
