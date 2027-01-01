@@ -7,6 +7,7 @@ use oer::access_point::{
     Shown, Ssid, Started,
 };
 
+use oer::radio::RadioStop;
 use oer::time::{Clock, Duration, Timer};
 use oer_hil_echo::link::End;
 use oer_hil_services_access_point::{
@@ -32,10 +33,13 @@ pub struct Commands<'a, C> {
 }
 
 impl<'a, C> Commands<'a, C> {
-    /// They, over the ends of an access point, and those for its standing and its clients. `restarts` rings as the chip is to
+    /// They, over the ends of an access point and its radio's stop, and those for its standing and its clients. `restarts` rings as the chip is to
     /// start anew ([`asked_to_restart`]).
     pub fn over(
-        asks: access_point::Asks<'static, 'static, CLIENTS>,
+        (asks, stop): (
+            access_point::Asks<'static, 'static, CLIENTS>,
+            RadioStop<'static>,
+        ),
         secrets: Asker<'static>,
         clock: C,
         restarts: &'a Bell,
@@ -44,7 +48,7 @@ impl<'a, C> Commands<'a, C> {
             network: End::Here(asks.network),
             serve: End::Here(asks.serve),
             halt: End::Here(asks.halt),
-            stop: End::Here(asks.stop),
+            stop: End::Here(stop),
             secrets,
             clock,
             restarts,

@@ -38,8 +38,8 @@ use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, 
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BothAddresses, BssEndWord, BssTickets, BssWord, ClientEndWord, ClientWord,
     EndWord, EngineData, EngineOfBoth, FragmentContext, FrameEnd, GroupWindow, InterfacePolicy,
-    Part, PeerPlace, QueryWord, ReceivePolicy, Rest, STATION_COMMANDS, StationWord, Surrounds,
-    Turn, WatchWord, Watched,
+    Part, PeerPlace, QueryWord, ReceivePolicy, Rest, STATION_COMMANDS, StationWord, Turn,
+    WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -69,7 +69,7 @@ use oer_protocols_ieee80211_runtime::controller::{Above, BothLanes};
 use oer_protocols_ieee80211_runtime::data::Came;
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
-use oer_protocols_ieee80211_runtime::level::{EndsGiven, RolesLanes};
+use oer_protocols_ieee80211_runtime::level::{BothEnds, RolesLanes as _};
 use oer_protocols_ieee80211_runtime::radio::{self, Others};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_testing_model::{
@@ -458,8 +458,8 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
         }
         let station = station.completion().map(Of::Station);
         let came = station.or_else(|| access_point.completion().map(Of::AccessPoint));
-        // The other's may be there still.
-        self.log.computed = came.is_some();
+        self.log.computed = false;
+        self.log.unread = came.is_some();
         came
     }
     fn take_down(&mut self, right: ToTakeDown) {
@@ -483,9 +483,9 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
 }
 
 /// The radio's ends of the roles' lanes.
-struct Ours<'p, 's, 'b, 'c, 'q, 'w> {
-    station: station::RadioEnd<'p, Scope<'s>, ModelBlock, ModelCaps>,
-    access_point: access_point::RadioEnd<
+type Ours<'p, 's, 'b, 'c, 'q, 'w> = BothEnds<
+    station::RadioEnd<'p, Scope<'s>, ModelBlock, ModelCaps>,
+    access_point::RadioEnd<
         'p,
         Scope<'b>,
         Scope<'c>,
@@ -495,40 +495,7 @@ struct Ours<'p, 's, 'b, 'c, 'q, 'w> {
         ModelCaps,
         CLIENTS,
     >,
-}
-
-impl<'e, 'id, 's, 'b, 'c, 'q, 'w, X> RolesLanes<Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>, Port<'id>, X>
-    for Ours<'_, 's, 'b, 'c, 'q, 'w>
-where
-    X: Surrounds<'id, Port<'id>, PEERS, MSDU>,
-{
-    fn take_commands(
-        &mut self,
-        engine: &mut Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>,
-        owed: Rest,
-        turn: &mut Turn<'_, Port<'id>, X>,
-    ) -> Rest {
-        let owed = self.station.take_commands(engine, owed, turn);
-        self.access_point.take_commands(engine, owed, turn)
-    }
-
-    fn give_ends(
-        &mut self,
-        engine: &mut Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>,
-        owed: Rest,
-        turn: &mut Turn<'_, Port<'id>, X>,
-    ) -> EndsGiven {
-        let station = self.station.give_ends(engine, owed, turn);
-        let own = self.access_point.give_ends(engine, station.data, turn);
-        EndsGiven {
-            data: own.data,
-            controller: match station.controller {
-                Signal::Raised => Signal::Raised,
-                Signal::Quiet => own.controller,
-            },
-        }
-    }
-}
+>;
 
 passes! {
     impl ['e, 'p, 's, 'b, 'c, 'q, 'w, 'id] over
@@ -671,7 +638,7 @@ let radio = radio_lane.split(for_radio);
                                                     machine,
                                                     lane: &mut radio_end,
                                                 },
-                                                lanes: Ours {
+                                                lanes: BothEnds {
                                                     station: station::RadioEnd {
                                                         commands: station.receive,
                                                         ends: station.raise,

@@ -152,6 +152,8 @@ pub enum NetworkStands {
     Serves {
         channel: u8,
     },
+    /// It rests for the station beside it, and serves again by itself.
+    GivesWay,
     /// It is over, and another is made.
     Interrupted(Why),
     GivenUp(Why),

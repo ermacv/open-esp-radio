@@ -142,7 +142,9 @@ where
         controller.role_ended(now, ended, beside.events);
     }
     controller.ends_read(now);
-    if let Some(completion) = above.completion() {
+    // One of each role at the most. Each is asked until it has none, for what wakes this task for the next one is left there
+    // by the asking alone.
+    while let Some(completion) = above.completion() {
         let lent = Lent {
             engines: &mut *beside.engines,
             random: &mut *beside.random,

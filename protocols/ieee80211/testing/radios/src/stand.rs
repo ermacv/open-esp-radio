@@ -523,6 +523,8 @@ pub(crate) struct Log {
     pub now: Instant,
     /// The curve engine has an answer, which nobody will tell of again.
     pub computed: bool,
+    /// The curve engines' answers were asked for last with one there: another may lie behind it, which wakes nobody.
+    pub unread: bool,
     /// The script says that the engine's owner goes on.
     pub answers: bool,
     /// What is under the port is down, which nobody will tell of again.
@@ -539,6 +541,7 @@ impl Log {
             links: Vec::new(),
             now: BEGINS,
             computed: false,
+            unread: false,
             answers: false,
             down: None,
         }
@@ -883,6 +886,10 @@ where
                 assert!(
                     application.log().asks.len() == asks || turned.again.is_raised(),
                     "another command may lie behind the one that was taken"
+                );
+                assert!(
+                    !application.log().unread,
+                    "a turn asks until no answer is left"
                 );
                 until = turned.until;
                 let acted = level.serves(plan.pace);

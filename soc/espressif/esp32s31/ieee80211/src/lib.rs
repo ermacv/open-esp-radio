@@ -22,6 +22,7 @@ pub use memory::*;
 pub use numbers::*;
 /// Where the network runs, as the image's [`Table`] says it.
 pub use oer_protocols_ieee80211_core_datapath::network::{BelowTheLevel, OnItsOwnHart};
+pub use oer_protocols_ieee80211_runtime::program::RadioStop;
 pub use oer_protocols_ieee80211_runtime::secret::Asker;
 pub use oer_protocols_ieee80211_runtime::station_alone::chains::Chains;
 pub use parts::{Identity, Random, SessionParts, split};
