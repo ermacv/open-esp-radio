@@ -307,6 +307,7 @@ pub struct Entropy<K: SettleCounter, P: Placement = TrngPlacement, Q: Placement 
     generator: Generator<P, Q>,
     counter: K,
     state: State<K::Counter>,
+    failures: u32,
 }
 
 impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement>
@@ -332,6 +333,7 @@ impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: 
             generator,
             counter,
             state,
+            failures: 0,
         }
     }
 
@@ -402,7 +404,13 @@ impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: 
     /// Stop the generator at a failed test, whose state is [`State::Stopped`] already: what the draw answers.
     fn stop(&mut self, open: RngOpen) -> EntropyError {
         self.generator.stop(open);
+        self.failures = self.failures.saturating_add(1);
         EntropyError::HealthTest
+    }
+
+    /// How many draws saw that a health test had failed, since the owner was made. Each stopped the generator.
+    pub const fn failures(&self) -> u32 {
+        self.failures
     }
 
     /// Fill `bytes` with random bytes, four from each word, little-endian.

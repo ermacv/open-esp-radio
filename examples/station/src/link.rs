@@ -1,8 +1,8 @@
 //! The program's word on its link: it wants one for as long as it runs, however long its router is away.
 //!
 //! The station tries as often as the program's policy says (`settings::RETRY`), and then it is given up and says why. The program
-//! rests, and asks again; it has no last time. A policy without a last attempt would wait as long, but in silence: the station tells of an
-//! attempt that failed only as it is given up, so nobody would hear that the password is wrong.
+//! rests, and asks again; it has no last time. A policy without a last attempt would wait as long, and the program here says no more of an
+//! attempt that failed than that the station was given up ([`Standing::failures`] has each), so nobody would hear that the password is wrong.
 
 use embassy_futures::select::{Either, select};
 use oer::host_link::{Text, text};
@@ -35,6 +35,8 @@ pub async fn stays(
 ) {
     let mut connect = Connect::Asked(connect.ask(()));
     let mut standing = standing.ask(());
+    // What was said last of the link: the station tells of its beacons and its failures too.
+    let mut link = LinkStands::None;
     let rests = |end| Connect::Rests(end, timer.now().saturating_add(REST));
     loop {
         // What came of the Connect; nothing where it is the station's word that came.
@@ -67,6 +69,8 @@ pub async fn stays(
         };
         standing = match standing.try_answered() {
             Ok((Ok(said), end)) => {
+                let another = said.link != link;
+                link = said.link;
                 connect = match (connect, said.link) {
                     // A link that stood is lost for good.
                     (Connect::Linked(link), LinkStands::GivenUp(_)) => {
@@ -76,7 +80,9 @@ pub async fn stays(
                     // The Connect's answer says it.
                     (connect, LinkStands::GivenUp(_)) => connect,
                     (connect, _) => {
-                        say(&said.link);
+                        if another {
+                            say(&said.link);
+                        }
                         connect
                     }
                 };

@@ -150,6 +150,8 @@ pub enum StationTold<'id> {
     Linked(Link),
     /// The link is over, and the policy makes another from then on.
     Interrupted { why: StationFailure, again: Instant },
+    /// An attempt to make a link failed, and the policy makes another from then on.
+    Failed { why: StationFailure, again: Instant },
     /// The network of the link says that each of its access points has WPA3: the station takes its
     /// pre-shared key there no more, for as long as it has this profile. Who keeps the profile keeps
     /// `StaSecurity::Wpa3` from now on, or gives the pre-shared key again with the next `set_profile`.
@@ -229,6 +231,7 @@ enum BeaconsNews {
 enum News {
     Linked(Link),
     Interrupted { why: StationFailure, again: Instant },
+    Failed { why: StationFailure, again: Instant },
     Down { why: StationFailure },
 }
 
@@ -443,7 +446,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             Failed::Again(again) if was == Was::Link => {
                 self.owes = Owes::Tells(News::Interrupted { why, again });
             }
-            Failed::Again(_) => {}
+            Failed::Again(again) => self.owes = Owes::Tells(News::Failed { why, again }),
             Failed::GivenUp => self.given_up(why),
             Failed::Counted => {}
         }
@@ -575,6 +578,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             Owes::Tells(News::Interrupted { why, again }) => {
                 Some(StationTold::Interrupted { why, again })
             }
+            Owes::Tells(News::Failed { why, again }) => Some(StationTold::Failed { why, again }),
             Owes::Tells(News::Down { why }) => Some(StationTold::Down { why }),
         }
     }

@@ -2075,6 +2075,7 @@ dependencies = [
  "oer-hil-services-link",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-crypto-contracts-engine",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
@@ -2111,6 +2112,7 @@ dependencies = [
  "oer-hil-services-link",
  "oer-hil-services-profile",
  "oer-hil-services-station",
+ "oer-portable-crypto-contracts-engine",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
 ]

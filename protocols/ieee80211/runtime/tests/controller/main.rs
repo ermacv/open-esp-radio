@@ -397,6 +397,8 @@ fn a_refused_join_is_tried_again() {
     let shown = runs(&TWICE, &script);
     let failed = StationFailure::Station(StaDisconnectReason::AuthenticationFailed);
     assert_eq!(shown.told, [Told::GivenUp(failed)]);
+    // The one before it is told as it fails.
+    assert_eq!(shown.failed, [failed]);
     let script = [
         Do::Admits(false),
         Do::Connect,

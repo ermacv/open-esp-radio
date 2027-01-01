@@ -94,6 +94,11 @@ const CASES: &[Case] = &[
         run: harts::go_to_the_crystal_and_back,
     },
     Case {
+        name: "the-baseband-pll-is-on-behind-every-start",
+        within: Duration::from_secs(180),
+        run: baseband::is_on_behind_every_start,
+    },
+    Case {
         name: "the-baseband-pll-has-its-own-words",
         within: Duration::from_secs(180),
         run: baseband::has_words_of_the_chip_s_own,

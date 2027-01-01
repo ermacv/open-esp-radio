@@ -337,6 +337,8 @@ pub enum Pace {
 #[derive(Debug, Default)]
 pub struct Shown {
     pub told: Vec<Told>,
+    /// Why each attempt failed behind which another was made.
+    pub failed: Vec<StationFailure>,
     /// How long after the beginning each was told.
     pub at: Vec<Duration>,
     /// How each link is protected that the application was told of, the station's or a client's.
@@ -514,6 +516,8 @@ pub struct ToTakeDown;
 pub(crate) struct Log {
     pub asks: VecDeque<Do>,
     pub told: Vec<Told>,
+    /// Why each attempt failed behind which another was made.
+    pub failed: Vec<StationFailure>,
     pub at: Vec<Duration>,
     pub links: Vec<LinkSecurity>,
     pub now: Instant,
@@ -530,6 +534,7 @@ impl Log {
         Self {
             asks: VecDeque::new(),
             told: Vec::new(),
+            failed: Vec::new(),
             at: Vec::new(),
             links: Vec::new(),
             now: BEGINS,
@@ -692,6 +697,7 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
                 after: again.saturating_duration_since(self.log.now),
             },
             StationTold::Down { .. } => Told::Down,
+            StationTold::Failed { why, .. } => return self.log.failed.push(why),
         };
         self.tells(told);
     }
@@ -1056,6 +1062,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                             let stands = level.stands();
                             let shown = Shown {
                                 told: application.log.told,
+                                failed: application.log.failed,
                                 at: application.log.at,
                                 links: application.log.links,
                                 runs,

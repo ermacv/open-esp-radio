@@ -30,11 +30,13 @@ use oer_hil_echo::speed::Idles;
 use oer_hil_echo::users::{self as echo, Address};
 use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
 use oer_hil_services_station::Request;
+use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use crate::commands::{AsksStanding, Commands};
+use crate::random::Watched;
 use crate::services;
 use crate::settings::start::{PHY, SETTINGS};
 use crate::stands::{NOTHING, Reads, follow};
@@ -114,6 +116,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
+    let random_failures = Latest::new(0);
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
@@ -214,9 +217,19 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
     let (ask_lease, lease_answers) = LEASE.take(lease).split();
+    let (commands, standing) = Commands::over(asks, secrets, PHY, time.clock);
+    let moves = Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole));
+    let mut commands = serving((moves, commands));
     match runs(
         (session, (controller, &mut controller_ends), curves),
-        (&mut engines, &mut Random(entropy)),
+        (
+            &mut engines,
+            &mut Watched {
+                source: Random(entropy),
+                count: |random: &Random| random.0.failures(),
+                failures: &random_failures,
+            },
+        ),
         &timer,
         Beside {
             network: made,
@@ -234,6 +247,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                     wake,
                     irq: lines.irq0,
                 },
+                random_failures: &random_failures,
                 own: addresses.station.get(),
                 clock: time.clock,
                 console,
@@ -242,8 +256,8 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 writer: WRITER.take(writer),
                 lease: ask_lease,
                 sampler,
-                station: Commands::over(asks, secrets, PHY, time.clock),
-                moves: Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole)),
+                standing,
+                commands: &mut commands,
             },
         },
     ) {}
@@ -263,9 +277,31 @@ struct Beside<'a, C, I> {
     host: Host<'a, C, I>,
 }
 
+/// The questions of the link and the station's commands.
+type OfTheLink<C, I> = (
+    Moves<'static, Heard, Level, C, I>,
+    Commands<'static, Caps, C>,
+);
+/// What serves the host's commands: those, and beside the profile's service, which has none.
+#[cfg(oer_profile)]
+type Serves<C, I> = (NoCommand, OfTheLink<C, I>);
+#[cfg(not(oer_profile))]
+type Serves<C, I> = OfTheLink<C, I>;
+
+#[cfg(oer_profile)]
+const fn serving<C, I>(of_the_link: OfTheLink<C, I>) -> Serves<C, I> {
+    (NoCommand, of_the_link)
+}
+#[cfg(not(oer_profile))]
+const fn serving<C, I>(of_the_link: OfTheLink<C, I>) -> Serves<C, I> {
+    of_the_link
+}
+
 /// What the console has, and the runner of all.
 struct Host<'a, C, I> {
     runner: Runner<'a>,
+    /// How often the random source was refused by its own health tests.
+    random_failures: &'a Latest<u32>,
     /// The station's address.
     own: Eui48,
     clock: C,
@@ -276,10 +312,10 @@ struct Host<'a, C, I> {
     /// The end that asks for the network's address.
     lease: Asking<'static, (), Address>,
     sampler: Sampler<'a>,
-    /// The host's commands, and where the station stands.
-    station: (Commands<'static, Caps, C>, AsksStanding<'static>),
-    /// Their questions of the link.
-    moves: Moves<'static, Heard, Level, C, I>,
+    /// The end that asks where the station stands.
+    standing: AsksStanding<'static>,
+    /// What serves the host's commands. It stays where the start made it.
+    commands: &'a mut Serves<C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.
@@ -289,7 +325,7 @@ fn runs<C: Clock, I: Idles>(
         (station::Controller, &mut station::ControllerEnds),
         Pin<&mut impl Future<Output = ()>>,
     ),
-    (engines, random): (&mut impl Engines, &mut Random),
+    (engines, random): (&mut impl Engines, &mut impl RandomSource),
     timer: &impl Timer,
     beside: Beside<'_, C, I>,
 ) -> Infallible {
@@ -357,6 +393,7 @@ fn consoles<C: Clock, I: Idles>(
 ) -> Infallible {
     let Host {
         runner,
+        random_failures,
         own,
         clock,
         mut console,
@@ -365,27 +402,24 @@ fn consoles<C: Clock, I: Idles>(
         writer,
         lease: ask_lease,
         sampler,
-        station: (commands, standing),
-        moves,
+        standing,
+        commands,
     } = host;
     let on_hart = runner.hart.on_hart();
     let stands = Latest::new(NOTHING);
     let reads = Reads {
         stands: &stands,
+        random_failures,
         own,
         clock: &clock,
     };
     #[cfg(oer_profile)]
-    let (mut reads, mut commands) = (
-        (
-            oer_hil_agent::profile::served(sampler),
-            (NothingRead, reads),
-        ),
-        (NoCommand, (moves, commands)),
+    let mut reads = (
+        oer_hil_agent::profile::served(sampler),
+        (NothingRead, reads),
     );
     #[cfg(not(oer_profile))]
-    let (core::marker::PhantomData, mut reads, mut commands) =
-        (sampler, (NothingRead, reads), (moves, commands));
+    let (core::marker::PhantomData, mut reads) = (sampler, (NothingRead, reads));
     pinned!(follows = follow(standing, ask_lease, &clock, &stands));
     pinned!(
         host = async {
@@ -398,7 +432,7 @@ fn consoles<C: Clock, I: Idles>(
                 Mount {
                     writer,
                     observer: &mut reads,
-                    commander: &mut commands,
+                    commander: commands,
                     lanes: &mut oer_hil_agent::lanes::Lanes::none(),
                 },
             )

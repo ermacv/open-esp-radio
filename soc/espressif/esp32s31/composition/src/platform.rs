@@ -15,6 +15,10 @@ impl Entropy {
     pub fn is_healthy(&mut self) -> bool {
         self.0.status().is_healthy()
     }
+    /// How many draws the generator refused since the program's start, for a health test that had failed.
+    pub const fn failures(&self) -> u32 {
+        self.0.failures()
+    }
     pub fn random(&mut self) -> Result<u32, hw::entropy::EntropyError> {
         self.0.random()
     }

@@ -270,7 +270,7 @@ code of all its instances together and their number, the largest first. What the
 compiler inlined is in its caller's.
 
 **One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
-size above the stack policy's `max_copy_bytes` (512), in any function a root
+size above the stack policy's `max_copy_bytes` (256), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
 its roots. The
 machine code is where every move of a state shows, in a generic function of a

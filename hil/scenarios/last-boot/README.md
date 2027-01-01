@@ -105,3 +105,7 @@ be the same, but one that a radio writes, which comes back as the chip's own. Wh
 `the-baseband-pll-has-its-own-words`, which switches nothing off and cuts the power of the board. Where the console does not come back there is no second turn: the program's watchdog
 ends it, and the next start tells the record. A board that stays silent has its port switched off and on. Behind
 the case the flash runs from the crystal until the next start.
+
+`the-baseband-pll-is-on-behind-every-start` switches nothing off. It has the board start behind a cut of its power, behind the
+software's reset and behind the watchdog's two, and behind each reads the switches of the 480 MHz PLL with the end and the stop of its calibration, how
+the program found its console, and what the bootstrap said of the flash's timing.
