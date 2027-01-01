@@ -135,7 +135,11 @@ impl<C: Clock> OfAccessPoint<'_, C> {
             limit: ApClientLimit::ALL,
         });
         Named::Taken {
-            secret_us: u32::try_from(took.as_micros()).unwrap_or(u32::MAX),
+            // MEASURE: the padding of the run before.
+            secret_us: {
+                let _ = took;
+                oer_portable_values_bounded::SEEN.load(core::sync::atomic::Ordering::SeqCst)
+            },
         }
     }
 

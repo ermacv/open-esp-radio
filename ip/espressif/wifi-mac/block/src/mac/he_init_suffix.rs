@@ -198,6 +198,9 @@ impl<P: Placement> Mac<P> {
         words.modify_he_packet_padding(|w| {
             w.set_qam256_duration(longest);
         });
+        let seen = words.read_he_packet_padding();
+        let seen = seen.bpsk_duration().get() * 100 + seen.qam256_duration().get();
+        oer_portable_values_bounded::SEEN.store(seen, core::sync::atomic::Ordering::SeqCst);
     }
 
     /// Apply the complete hardware-visible `hal_he_init` suffix.

@@ -355,8 +355,8 @@ pub const GAIN: [Case; 3] = [
     },
     Case {
         name: "padding",
-        within: Duration::from_secs(900),
-        run: |cx| turns(cx, ["E", "Z", "E", "Z", "E"]),
+        within: Duration::from_secs(2_400),
+        run: paddings,
     },
     Case {
         name: "air",
@@ -365,8 +365,7 @@ pub const GAIN: [Case; 3] = [
             for mode in ["E", "H"] {
                 let (network, laptop) = of_mode(cx, mode, 0)?;
                 let over = Over::the_laptop()?;
-                let listens =
-                    the_router_listens(cx, &format!("air-{mode}.pcap"), KEPT_OF_A_STREAM)?;
+                let listens = the_router_listens(cx, &format!("air-{mode}.pcap"), 512)?;
                 over.both(cx, &format!("air-{mode}"))?;
                 heard(listens)?;
                 laptop.leaves()?;
@@ -391,6 +390,24 @@ fn of_mode(
     let laptop = network.joined_by_the_laptop(cx, &format!("laptop-{turn}{mode}"), by)?;
     awaits(cx, |now| now.iter().count() == 1)?;
     Ok((network, laptop))
+}
+
+/// From the device alone, by turns, each turn a network of its own; the next naming tells the padding that its MAC had.
+fn paddings(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for turn in 0..26_usize {
+        // E Z Z E, so that a drift favours neither.
+        let mode = ["E", "Z", "Z", "E"][turn % 4];
+        let (network, laptop) = of_mode(cx, mode, turn)?;
+        let over = Over::the_laptop()?;
+        let (sent, _) = from_the_device_at(cx, &over.socket, over.there, Goes::One, &mut ())?;
+        cx.measure(format!("{turn}-{mode}"), sent);
+        laptop.leaves()?;
+        halts(cx)?;
+        ends(cx)?;
+        let had = network.names(cx)?;
+        cx.measure(format!("{turn}-{mode}-padding"), json!(had));
+    }
+    Ok(())
 }
 
 fn turns(cx: &mut Cx<'_>, modes: [&str; 5]) -> Result<(), Failure> {
