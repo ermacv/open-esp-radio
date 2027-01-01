@@ -158,6 +158,15 @@ pub struct ProfileDtim {
     pub count: u8,
 }
 
+oer_portable_values_wire::bitfield! {
+    /// The eleventh octet of the Extended Capabilities field, which has its bit 80.
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.25, Table 9-192 (Extended Capabilities field).
+    struct EleventhCapabilities[1] (little) {
+        /// Complete List Of NonTxBSSID Profiles.
+        complete_list_of_profiles, with_complete_list_of_profiles: bool = 0..1;
+    }
+}
+
 /// The Multiple BSSID elements of one frame.
 #[derive(Clone, Copy, Debug)]
 pub struct MultipleBssid<'a> {
@@ -184,6 +193,17 @@ impl<'a> MultipleBssid<'a> {
 
     pub const fn size(&self) -> BssidSetSize {
         self.size
+    }
+
+    /// Whether the frame says that it tells of every network of its set (IEEE Std 802.11-2024, 11.1.3.8.3). One that
+    /// does not say so may leave some out.
+    pub fn tells_of_all(&self) -> bool {
+        Elements::new(self.elements)
+            .find(|element| element.id == ElementId::EXTENDED_CAPABILITIES)
+            .and_then(|element| element.body.get(10))
+            .is_some_and(|octet| {
+                EleventhCapabilities::from_bytes([*octet]).complete_list_of_profiles()
+            })
     }
 
     /// The networks that the frame of `transmitting` tells of, beside its own. One whose profile is damaged is left

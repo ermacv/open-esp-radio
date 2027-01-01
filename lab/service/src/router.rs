@@ -114,6 +114,7 @@ pub(crate) fn run(
             security,
             coexistence,
             forward_host,
+            told,
         } => {
             if !router.channels.contains(channel) {
                 return Err(format!(
@@ -145,8 +146,13 @@ pub(crate) fn run(
                 Some(host) => profile.forwarding_host(*host),
                 None => profile,
             };
+            let profile = match told {
+                Some(network) => profile.telling(network)?,
+                None => profile,
+            };
             let applied = router::apply(&mut router.ssh, &profile)?;
             router::runs(&mut router.ssh, &profile)?;
+            router::tells(&mut router.ssh, &profile, &applied)?;
             json(applied.describe())
         }
         RouterOperation::Join {
@@ -199,6 +205,10 @@ pub(crate) fn run(
             router::stop(&mut router.ssh, &router.radio, &router.interface)?;
             Ok(serde_json::Value::Null)
         }
+        RouterOperation::EndToldNetwork => {
+            router::end_told(&mut router.ssh)?;
+            Ok(serde_json::Value::Null)
+        }
         RouterOperation::VanishAccessPoint => {
             router::vanish(&mut router.ssh, &router.interface)?;
             Ok(serde_json::Value::Null)
@@ -238,6 +248,12 @@ pub(crate) fn run(
         RouterOperation::Ping { address, count } => {
             json(station::ping(&router.ssh, *address, *count)?)
         }
+        RouterOperation::ForgetStation { address } => json(station_wpa2::refresh_neighbor(
+            execute(&router.ssh),
+            station::network::BRIDGE,
+            *address,
+            |_| {},
+        )?),
         RouterOperation::Deauthenticate { mac: station } => {
             station_wpa2::deauthenticate(execute(&router.ssh), &router.interface, mac(station)?)?;
             Ok(serde_json::Value::Null)
@@ -256,7 +272,7 @@ pub(crate) fn run(
         }
         RouterOperation::PrepareNetwork => json(station::network::prepare(&mut router.ssh)?),
         RouterOperation::VerifyNetwork { before } => {
-            station::network::verify(&mut router.ssh, &router.interface, before, None)?;
+            station::network::verify(&mut router.ssh, (&router.interface, None), before, None)?;
             Ok(serde_json::Value::Null)
         }
         RouterOperation::CaptureEchoes { address, count } => {

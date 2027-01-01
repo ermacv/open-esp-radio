@@ -1,6 +1,7 @@
 //! A Wi-Fi station of ours in a network of the stand's router. See the README.
 #![forbid(unsafe_code)]
 
+mod a_set;
 mod beside;
 mod foreign;
 mod he;
@@ -244,6 +245,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         &scenario,
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &[])], &a_set::CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["near"])], &overlap::FOREIGN).leasing(&network::OVERLAP_NEEDS),

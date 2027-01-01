@@ -20,7 +20,7 @@ use oer_lab_records::{
     router::{
         CaptureWidth, EchoCount, HeBasicSet, HeGuard, HeldRate, ManagementProtection,
         PersonalTransition, RouterAccessCategory, RouterChannelWidth, RouterCoexistence,
-        RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
+        RouterFormat, RouterOperation, RouterSecurity, RouterToldNetwork, RsnOverriding,
     },
     standing::Standing,
     station_link::{
@@ -404,8 +404,17 @@ fn a_router_operation_is_tagged_by_its_name() {
                 },
                 coexistence: RouterCoexistence::Heeded { scan_seconds: 30 },
                 forward_host: Some(address),
+                told: Some(RouterToldNetwork {
+                    ssid: "t".to_owned(),
+                    passphrase: "q".to_owned(),
+                    security: RouterSecurity::Wpa3,
+                }),
             },
-            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","password_identifier":"i","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","password_identifier":"i","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1","told":{"ssid":"t","passphrase":"q","security":"wpa3"}}"#,
+        ),
+        (
+            RouterOperation::EndToldNetwork,
+            r#"{"router":"end-told-network"}"#,
         ),
         (
             RouterOperation::VerifyObservationTools,
@@ -460,6 +469,10 @@ fn a_router_operation_is_tagged_by_its_name() {
                 seconds: 35,
             },
             r#"{"router":"station-unreached","address":"10.0.0.1","seconds":35}"#,
+        ),
+        (
+            RouterOperation::ForgetStation { address },
+            r#"{"router":"forget-station","address":"10.0.0.1"}"#,
         ),
         (
             RouterOperation::StationReached,
