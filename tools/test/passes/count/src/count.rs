@@ -65,6 +65,8 @@ pub(crate) struct Of {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Case {
     pub(crate) name: String,
+    /// The program that it is of.
+    pub(crate) program: String,
     /// Where it stands among those of a way that grows.
     pub(crate) point: Option<Point>,
     /// What it is told by.

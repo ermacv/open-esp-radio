@@ -21,11 +21,13 @@ use crate::{Analyzed, CheckedElf, Finding, Part, Pass, Report, StackReport, Verd
 mod attention;
 mod copies;
 mod hot;
+mod line;
 mod panics;
 mod table;
 mod tree;
 
 pub use attention::calls;
+pub use line::{Value, line};
 pub use table::{Cell, Column, Table};
 pub use tree::{Branch, tree};
 
@@ -242,7 +244,7 @@ table.bars th{width:38%;overflow-wrap:anywhere}svg.bar{display:block;width:100%;
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--text2);margin:6px 0 10px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}\
 .note{background:var(--panel);border-left:3px solid var(--warn);padding:8px 12px;border-radius:4px;margin:10px 0;font-size:13px}\
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}@media (max-width:800px){.two{grid-template-columns:minmax(0,1fr)}}\
-.tree{margin:8px 0 14px}.tree details,.tree .leaf{margin-left:14px}.tree>details,.tree>.leaf{margin-left:0}.tree summary{margin:0;color:inherit}.tree .leaf{padding-left:14px}.tree .leaf .row{width:calc(100% - 6px)}.tree.beside .row{grid-template-columns:minmax(0,1fr) minmax(40px,240px) 64px 76px 64px}.tree .row{display:inline-grid;grid-template-columns:minmax(0,1fr) minmax(40px,240px) 64px 76px;gap:8px;align-items:center;width:calc(100% - 20px);padding:2px 0;border-bottom:1px solid var(--line)}.tree .row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tree i{display:flex;height:12px;background:var(--free);border-radius:2px;overflow:hidden}.tree u.s1{background:var(--s1)}.tree u.s2{background:var(--s2)}.tree u.s3{background:var(--s3)}.tree u.s4{background:var(--s4)}.tree u.s5{background:var(--s5)}.tree u.free{background:var(--text2)}.tree u.under{opacity:.4}\
+svg.line{display:block;width:100%;min-width:160px}svg.line polyline{fill:none;stroke:var(--s1);stroke-width:1.5}svg.line circle{fill:var(--s1)}svg.line circle.bad{fill:var(--bad)}svg.line circle.good{fill:var(--good)}svg.line .anew{stroke:var(--text2);stroke-dasharray:3 3}.tree{margin:8px 0 14px}.tree details,.tree .leaf{margin-left:14px}.tree>details,.tree>.leaf{margin-left:0}.tree summary{margin:0;color:inherit}.tree .leaf{padding-left:14px}.tree .leaf .row{width:calc(100% - 6px)}.tree.beside .row{grid-template-columns:minmax(0,1fr) minmax(40px,240px) 64px 76px 64px}.tree .row{display:inline-grid;grid-template-columns:minmax(0,1fr) minmax(40px,240px) 64px 76px;gap:8px;align-items:center;width:calc(100% - 20px);padding:2px 0;border-bottom:1px solid var(--line)}.tree .row>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tree i{display:flex;height:12px;background:var(--free);border-radius:2px;overflow:hidden}.tree u.s1{background:var(--s1)}.tree u.s2{background:var(--s2)}.tree u.s3{background:var(--s3)}.tree u.s4{background:var(--s4)}.tree u.s5{background:var(--s5)}.tree u.free{background:var(--text2)}.tree u.under{opacity:.4}\
 summary{cursor:pointer;margin:10px 0;color:var(--text2)}a{color:var(--s1)}\
 .hint{border-bottom:1px dotted var(--text2);cursor:help}.hint>span{display:none}.hint:hover>span,.hint:focus>span{display:block;position:absolute;z-index:1;left:16px;right:16px;margin-top:2px;padding:8px 10px;background:var(--panel);color:var(--text);border:1px solid var(--text2);border-radius:6px;font:12px/1.5 ui-monospace,monospace;text-align:left;text-transform:none;letter-spacing:0;white-space:normal;overflow-wrap:anywhere}\
 ul.calls{list-style:none;margin:0;padding:0}ul.calls li{border-left:3px solid var(--line);margin:8px 0;padding:1px 0 1px 10px}ul.calls li.bad{border-color:var(--bad)}ul.calls li.warn{border-color:var(--warn)}ul.calls small{display:block;overflow-wrap:anywhere}\

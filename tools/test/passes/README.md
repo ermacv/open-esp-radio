@@ -68,6 +68,29 @@ up. Those whose author marked them for a place (`#[hot]`, `#[uncached]`) come fi
 name them, and nobody keeps a list: it is the code of the image's radio and network as far as a program holds it, so what the
 application's level alone has, the controllers, is not in it. It is told where every case of every program was counted.
 
+## The history
+
+`cargo passes history` tells what the cases cost by the merges of `main`, and which merge moved them. It is a page,
+`target/fw/passes-history.html`, made of a file with a line a revision: the instructions a frame by their owners, and the lines.
+
+| Command | |
+|---|---|
+| `history night` | Counts the newest merge, and where a case moved by a hundredth or more since the point before, halves the merges between until the one is found: each half that moved, the widest move first, twelve counts at the most (`--most`) |
+| `history add <revision>...` | Counts these, as a day that is missing |
+| `history take` | Takes the file that the last run of CI on `main` keeps, by `gh`, beside what is there |
+| `history page` | Writes the page alone |
+
+**The sources are the truth, and the file is a store of what was counted.** What it has lost is counted again. A revision is
+counted in a worktree by the tool of today, with its own programs and words; one that cannot be built or read has no number, and
+the page says why. The first that can be read is that of #3245.
+
+What is not seen: two merges that undo each other between two points, and one that moves a case by less than a hundredth. A case
+that is dearer by three hundredths than thirty days before, without a merge to its name, is told as one that creeps.
+
+**Two numbers that do not compare stand on no one line.** Who changes a case, or how it is counted, so that its number is another
+one raises `counting` in the words; the lines begin anew there. `--against` says so where the cases or their count changed, nothing of
+what is counted did, and a number moved.
+
 ## The cases
 
 Each runs eight times unseen and then sixteen times counted, with as few

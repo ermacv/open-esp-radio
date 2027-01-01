@@ -20,6 +20,9 @@ pub(crate) const MOST_OWNERS: usize = 5;
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields, default)]
 pub(crate) struct Words {
+    /// The number of the way that the cases are counted in, from one on: who changes it so that a case's number does not compare
+    /// with those before raises this by one, and the lines of the history begin anew.
+    pub(crate) counting: u32,
     /// The packages that stand around what is counted, beside the program's own: a model, an allocator.
     pub(crate) around: Vec<String>,
     /// Whose work is told apart. The first has what is nobody's.
@@ -94,6 +97,39 @@ impl Words {
         let text = std::fs::read_to_string(root.join(named))
             .map_err(|error| format!("{named}: {error}"))?;
         Self::of(&text).map_err(|error| format!("{named}: {error}").into())
+    }
+
+    /// The same of a revision whose words may have another form: without what does not read, where the counts are right without it.
+    ///
+    /// # Errors
+    ///
+    /// The file is not there, or does not say which packages stand around what is counted: they would be counted with it.
+    pub(crate) fn read_what_is_there(root: &Path, named: &str) -> Result<Self> {
+        let text = std::fs::read_to_string(root.join(named))
+            .map_err(|error| format!("{named}: {error}"))?;
+        Self::what_is_there(&text).map_err(|error| format!("{named}: {error}").into())
+    }
+
+    fn what_is_there(text: &str) -> Result<Self> {
+        if let Ok(words) = Self::of(text) {
+            return Ok(words);
+        }
+        let table: toml::Table = toml::from_str(text)?;
+        let around = table.get("around").cloned();
+        let around = around.ok_or("it does not say what stands around a case")?;
+        let interrupt = table.get("interrupt").and_then(toml::Value::as_str);
+        let counting = table.get("counting").and_then(toml::Value::as_integer);
+        Ok(Self {
+            around: around.try_into()?,
+            interrupt: interrupt.map(str::to_owned),
+            counting: counting.map_or(Ok(0), u32::try_from)?,
+            ..Self::default()
+        })
+    }
+
+    /// The number of the way of counting; the first of words that have none.
+    pub(crate) fn counting(&self) -> u32 {
+        self.counting.max(1)
     }
 
     fn of(text: &str) -> Result<Self> {
@@ -271,5 +307,20 @@ turn = "every"
         ] {
             assert!(Words::of(&text).is_err(), "{text}");
         }
+    }
+
+    /// Words of another form are read as far as a count is right without the rest.
+    #[test]
+    fn words_of_another_revision_lose_their_owners_and_no_count() {
+        let whole = Words::what_is_there(TEXT).unwrap();
+        assert_eq!((whole.owners.len(), whole.counting()), (4, 1));
+        let other =
+            "counting = 3\naround = [\"oer_m\"]\ninterrupt = \"entry\"\nowner = \"another form\"\n";
+        let words = Words::what_is_there(other).unwrap();
+        assert_eq!(words.around, ["oer_m"]);
+        assert_eq!(words.interrupt.as_deref(), Some("entry"));
+        assert_eq!((words.owners.len(), words.counting()), (0, 3));
+        let refused = Words::what_is_there("owner = \"another form\"\n").unwrap_err();
+        assert!(refused.to_string().contains("around"), "{refused}");
     }
 }
