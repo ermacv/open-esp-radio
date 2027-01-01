@@ -135,7 +135,7 @@ const fn policy(silence: NonZeroDuration) -> StaPolicy {
         authentications: NonZeroU8::MIN,
         association: StaAssociationPolicy {
             answer: NonZeroDuration::constant::<500_000>(),
-            retry: NonZeroDuration::constant::<160_000>(),
+            requests: NonZeroU8::new(3).unwrap(),
             comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_000),
             comeback_margin: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(100),
         },

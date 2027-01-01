@@ -217,9 +217,7 @@ use rights::{AbsenceRight, Asked, Gives, LeaseRight};
 use waiting_keys::{Arrived, Kind, Place, WaitingKeys};
 
 use crate::join::{
-    association::{
-        StaAssociationEvent, StaAssociationFailure, StaAssociationPoll, StaAssociationRuntime,
-    },
+    association::{StaAssociationEvent, StaAssociationFailure, StaAssociationRuntime},
     authentication::{StaAuthenticationEvent, StaAuthenticationFailure, StaOpenAuthentication},
 };
 
@@ -3408,7 +3406,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         let Some((mut context, state)) = self.transition() else {
             return;
         };
-        context.computed(state, now, completion, lent);
+        context.computed(state, completion, lent);
         context.report_step(state, now, events);
         self.complete_commands();
     }
@@ -3645,15 +3643,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             State::Join(Join {
                 step: JoinStep::Associate(runtime, _),
                 ..
-            }) => {
-                // While its last request is out, only the response bound
-                // runs.
-                if !self.courier.has_block() {
-                    Some(runtime.response_deadline())
-                } else {
-                    Some(runtime.next_deadline(&self.config.policy.association))
-                }
-            }
+            }) => runtime.next_deadline(),
             State::Join(Join {
                 step: JoinStep::Sae(authentication),
                 ..
@@ -4344,7 +4334,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 // It is of an attempt that is over.
                 _ => Change::Keep,
             },
-            (State::Join(_), TxPurpose::SaeAuthentication | TxPurpose::Association) => {
+            (State::Join(join), TxPurpose::Association) => match &join.step {
+                JoinStep::Associate(runtime, _) if runtime.request_out() => {
+                    leave_unkeyed(StaDisconnectReason::TransmitRefused(reason))
+                }
+                // It is of an attempt that is over.
+                _ => Change::Keep,
+            },
+            (State::Join(_), TxPurpose::SaeAuthentication) => {
                 leave_unkeyed(StaDisconnectReason::TransmitRefused(reason))
             }
             (State::Scan(_), TxPurpose::Probe) => {
@@ -4860,7 +4857,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         Some(self.begin_authentication(join))
     }
 
-    fn sae_event(&mut self, join: &mut Join<C>, event: StaSaeEvent, now: Instant) -> Change<C> {
+    fn sae_event(&mut self, join: &mut Join<C>, event: StaSaeEvent) -> Change<C> {
         match event {
             StaSaeEvent::Going => Change::Keep,
             StaSaeEvent::Authenticated(keys) => {
@@ -4871,14 +4868,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     keys.pmk.duplicate(),
                     keys.pmkid,
                 ));
-                self.associates(join, AssociationKey::Protected(keys.pmk), now)
+                self.associates(join, AssociationKey::Protected(keys.pmk))
             }
             StaSaeEvent::Failed(reason) => leave_unkeyed(StaDisconnectReason::Sae(reason)),
         }
     }
 
     /// The join goes on with its association, under `key`.
-    fn associates(&self, join: &mut Join<C>, key: AssociationKey, now: Instant) -> Change<C> {
+    fn associates(&self, join: &mut Join<C>, key: AssociationKey) -> Change<C> {
         let protection = match &key {
             AssociationKey::Open => oer_protocols_ieee80211_wire::security::LinkProtection::Open,
             AssociationKey::Protected(_) => {
@@ -4890,7 +4887,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             self.config.address,
             bssid,
             protection,
-            now,
             &self.config.policy.association,
         );
         join.step = JoinStep::Associate(runtime, key);
@@ -4902,7 +4898,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         &mut self,
         join: &mut Join<C>,
         event: StaAuthenticationEvent,
-        now: Instant,
     ) -> Change<C> {
         match event {
             StaAuthenticationEvent::Going => Change::Keep,
@@ -4911,7 +4906,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     return Change::Keep;
                 };
                 let key = key.duplicate();
-                self.associates(join, key, now)
+                self.associates(join, key)
             }
             StaAuthenticationEvent::Failed(failure) => {
                 let unkeyed = || leave_unkeyed(StaDisconnectReason::AuthenticationFailed);
@@ -4933,7 +4928,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         match (&mut join.step, done) {
             (JoinStep::Sae(authentication), Done::Tick) => {
                 let event = authentication.on_deadline(now);
-                self.sae_event(join, event, now)
+                self.sae_event(join, event)
             }
             (JoinStep::AwaitConfigured, Done::Configured) => self.begin_authentication(join),
             (
@@ -4948,12 +4943,26 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 } else {
                     authentication.request_unheard()
                 };
-                self.authentication_event(join, event, now)
+                self.authentication_event(join, event)
             }
             (JoinStep::Authenticate(authentication, _), Done::Tick) => {
                 let event = authentication.on_deadline(now);
-                self.authentication_event(join, event, now)
+                self.authentication_event(join, event)
             }
+            (
+                JoinStep::Associate(runtime, _),
+                Done::Frame {
+                    purpose: TxPurpose::Association,
+                    end,
+                },
+            ) => {
+                if end == FrameEnd::Delivered {
+                    runtime.request_heard(now, self.config.policy.association.answer.get());
+                    return Change::Keep;
+                }
+                goes_on(runtime.request_unheard())
+            }
+            (JoinStep::Associate(runtime, _), Done::Tick) => goes_on(runtime.on_deadline(now)),
             _ => Change::Keep,
         }
     }
@@ -5108,12 +5117,12 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     JoinStep::Sae(authentication) => {
                         let event =
                             authentication.observe_management_frame(frame, now, lent.engines);
-                        self.sae_event(join, event, now)
+                        self.sae_event(join, event)
                     }
                     JoinStep::Authenticate(authentication, _) => {
                         let local = self.config.address;
                         let event = authentication.observe_management_frame(frame, local, bssid);
-                        self.authentication_event(join, event, now)
+                        self.authentication_event(join, event)
                     }
                     JoinStep::Associate(runtime, key) => {
                         match runtime.observe_management_frame(
@@ -7073,7 +7082,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // The access point's Confirm may be here since before ours went.
         match authentication.read_early(engines) {
             StaSaeEvent::Going => {}
-            event => return (self.sae_event(join, event, now), ActionProgress::Transition),
+            event => return (self.sae_event(join, event), ActionProgress::Transition),
         }
         if authentication.owes_frame() {
             if !self.courier.has_block() {
@@ -7115,7 +7124,6 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn computed<E: Engines, R: RandomSource>(
         &mut self,
         state: &mut State<C>,
-        now: Instant,
         completion: Completion<StationAsker>,
         lent: StaLent<'_, E, R>,
     ) {
@@ -7124,7 +7132,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             && authentication.computing() == Some(SaeComputing::Out)
         {
             let event = authentication.completed(completion, (lent.engines, lent.random));
-            let change = self.sae_event(join, event, now);
+            let change = self.sae_event(join, event);
             self.change(state, change);
         }
     }
@@ -7257,7 +7265,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     Err(NotGiven::NotMade) => {
                         authentication.request_goes();
                         let event = authentication.request_unheard();
-                        let change = self.authentication_event(join, event, now);
+                        let change = self.authentication_event(join, event);
                         return (change, ActionProgress::Transition);
                     }
                     Err(not) => match not.reason() {
@@ -7268,79 +7276,68 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     },
                 }
             }
-            JoinStep::Associate(runtime, _) => {
-                if now >= runtime.response_deadline() {
-                    return (
-                        leave_unkeyed(StaDisconnectReason::AssociationFailed),
-                        ActionProgress::Transition,
-                    );
-                }
-                if !self.courier.has_block() {
-                    return (Change::Keep, ActionProgress::Wait);
-                }
-                match runtime.poll(now, &self.config.policy.association) {
-                    Ok(StaAssociationPoll::Transmit(_)) => {
-                        let capabilities = self.config.association;
-                        let phy = join
-                            .phy
-                            .elements(capabilities, join.channel.channel().band());
-                        let power = join.power;
-                        let scanned = self.config.channels.iter();
-                        let channels = SupportedChannels::new(
-                            scanned.map(|scanned| scanned.channel.channel()),
-                        );
-                        let operates = self.operates(join.channel.channel());
-                        let address = self.config.address;
-                        let listen_interval = self.config.listen_interval.interval();
-                        let access_point = &join.access_point;
-                        let name = self.profile.ssid.as_ref();
-                        let rsn = &join.rsn;
-                        let selection = match join.overriding {
-                            Overriding::Nothing => None,
-                            Overriding::By { taken, .. } => Some(taken),
-                        };
-                        let Some(rate) = before_link(join.channel.channel()) else {
-                            let reason = StaDisconnectReason::TransmitRefused(TxRefusal::NoRate);
-                            return (leave_unkeyed(reason), ActionProgress::Transition);
-                        };
-                        let order = management_order(
-                            (rate, runtime.response_deadline()),
-                            FrameProtection::Unprotected,
-                        );
-                        let given = self.encode(TxPurpose::Association, order, |frame| {
-                            AssociationRequest {
-                                source: address,
-                                ssid: name,
-                                access_point,
-                                sequence_number: UNNUMBERED,
-                                listen_interval,
-                                phy,
-                                power,
-                                channels,
-                                operates,
-                                security: rsn,
-                                selection,
-                            }
-                            .encode(frame, capabilities)
-                            .ok()
-                        });
-                        match given {
-                            Ok(command) => Some(Owed::Command(command)),
-                            Err(not) => match not.reason() {
-                                Some(reason) => {
-                                    return (leave_unkeyed(reason), ActionProgress::Transition);
-                                }
-                                None => None,
-                            },
-                        }
+            JoinStep::Associate(runtime, _)
+                if runtime.owes_request(now) && self.courier.has_block() =>
+            {
+                let capabilities = self.config.association;
+                let phy = join
+                    .phy
+                    .elements(capabilities, join.channel.channel().band());
+                let power = join.power;
+                let scanned = self.config.channels.iter();
+                let channels =
+                    SupportedChannels::new(scanned.map(|scanned| scanned.channel.channel()));
+                let operates = self.operates(join.channel.channel());
+                let address = self.config.address;
+                let listen_interval = self.config.listen_interval.interval();
+                let access_point = &join.access_point;
+                let name = self.profile.ssid.as_ref();
+                let rsn = &join.rsn;
+                let selection = match join.overriding {
+                    Overriding::Nothing => None,
+                    Overriding::By { taken, .. } => Some(taken),
+                };
+                let Some(rate) = before_link(join.channel.channel()) else {
+                    let reason = StaDisconnectReason::TransmitRefused(TxRefusal::NoRate);
+                    return (leave_unkeyed(reason), ActionProgress::Transition);
+                };
+                let until = now.saturating_add(self.config.policy.association.answer.get());
+                let order = management_order((rate, until), FrameProtection::Unprotected);
+                let given = self.encode(TxPurpose::Association, order, |frame| {
+                    AssociationRequest {
+                        source: address,
+                        ssid: name,
+                        access_point,
+                        sequence_number: UNNUMBERED,
+                        listen_interval,
+                        phy,
+                        power,
+                        channels,
+                        operates,
+                        security: rsn,
+                        selection,
                     }
-                    Ok(StaAssociationPoll::Idle) => None,
-                    Err(failure) => {
+                    .encode(frame, capabilities)
+                    .ok()
+                });
+                match given {
+                    Ok(command) => {
+                        runtime.request_goes(now);
+                        Some(Owed::Command(command))
+                    }
+                    Err(NotGiven::NotMade) => {
+                        runtime.request_goes(now);
                         return (
-                            leave_unkeyed(association_failure(failure)),
+                            goes_on(runtime.request_unheard()),
                             ActionProgress::Transition,
                         );
                     }
+                    Err(not) => match not.reason() {
+                        Some(reason) => {
+                            return (leave_unkeyed(reason), ActionProgress::Transition);
+                        }
+                        None => None,
+                    },
                 }
             }
             JoinStep::Associated(association, owes) => match *owes {
@@ -7380,6 +7377,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             | JoinStep::AwaitStart
             | JoinStep::AwaitConfigured
             | JoinStep::Authenticate(..)
+            | JoinStep::Associate(..)
             | JoinStep::Sae(_) => None,
         };
         (Change::Keep, owed.into())
@@ -7756,6 +7754,14 @@ fn names_another(beacon: &StaBeaconFrame<'_>, ssid: &[u8]) -> bool {
     beacon
         .ssid()
         .is_some_and(|name| name.iter().any(|octet| *octet != 0) && name != ssid)
+}
+
+/// A join whose association goes on, or failed.
+fn goes_on<C: InstanceChannel>(association: Result<(), StaAssociationFailure>) -> Change<C> {
+    match association {
+        Ok(()) => Change::Keep,
+        Err(failure) => leave_unkeyed(association_failure(failure)),
+    }
 }
 
 /// Why a station whose association failed is not connected.
