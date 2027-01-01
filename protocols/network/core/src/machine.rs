@@ -1419,27 +1419,24 @@ impl<
         }
     }
 
-    /// The one that a core is made with, open.
-    const fn born(
+    /// The one that a core is made with is open. It is opened where it lies: a place filled with one of two whole sockets
+    /// has the chosen one built on the stack.
+    fn opens(
+        &mut self,
         FirstSocket {
             serial,
             port,
             dscp,
             group,
         }: FirstSocket<B>,
-    ) -> Self {
-        Self {
-            serial: Opening::Last(serial),
-            opened: Opened::Open {
-                port,
-                mode: Mode::Copy,
-            },
-            dscp,
-            group,
-            places: Places::new(),
-            remembered: Remembered::nothing(),
-            received: heapless::Deque::new(),
-        }
+    ) {
+        self.serial = Opening::Last(serial);
+        self.opened = Opened::Open {
+            port,
+            mode: Mode::Copy,
+        };
+        self.dscp = dscp;
+        self.group = group;
     }
 
     /// As a new one's: nobody has it, and nothing of its last holder is in it.
@@ -1747,7 +1744,11 @@ impl<
             neighbors: Occupied::fill(&mut room.neighbors, const { Neighbors::new() }),
             replies: Occupied::fill(&mut room.replies, heapless::Vec::new()),
             sockets: room.sockets.each_mut().map(|place| {
-                Occupied::fill(place, first.next().map_or_else(Socket::new, Socket::born))
+                let mut socket = Occupied::fill(place, Socket::new());
+                if let Some(first) = first.next() {
+                    socket.opens(first);
+                }
+                socket
             }),
             cursor: 0,
             identification: 0,
