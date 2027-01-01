@@ -256,9 +256,10 @@ impl<P: Placement> Drop for CryptoClocksOn<'_, P> {
         });
         match self.source {
             CryptoSource::Crystal => {}
-            CryptoSource::Reference240 => reference.word.modify_ref_240m_ctrl0(|w| {
-                w.set_reg_ref_240m_clk_en(ClockGate::Disabled);
-            }),
+            // MEASURE: left open.
+            CryptoSource::Reference240 => {
+                let _ = reference;
+            }
         }
     }
 }
