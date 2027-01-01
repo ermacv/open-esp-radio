@@ -12,10 +12,7 @@ impl Entropy {
     ) -> Self {
         Self(hw::entropy::Entropy::new(registers, counter))
     }
-    pub fn is_healthy(&mut self) -> bool {
-        self.0.status().is_healthy()
-    }
-    /// How many draws the generator refused since the program's start, for a health test that had failed.
+    /// How many draws the generator refused since the program's start, for a health test that failed.
     pub const fn failures(&self) -> u32 {
         self.0.failures()
     }

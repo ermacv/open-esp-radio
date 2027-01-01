@@ -1,11 +1,9 @@
-//! Entropy from the true random number generator: the device ([`Generator`]), which the
-//! bootstrap starts, and the program's owner of its words ([`Entropy`]), which stops it at a
-//! failed health test and has the next draw start it again.
+//! Entropy from the true random number generator: the device ([`Generator`]) and the program's owner of its
+//! words ([`Entropy`]), which has it run for the time of a draw alone.
 
 use oer_portable_machine_mmio::{At, Placement, Shut, StandsOn};
 use oer_portable_time_contracts_settle::{Settle, SettleCounter, SettleLimit, Unsettled, settle};
 use oer_portable_time_values::Duration;
-use oer_portable_values_counter::Reading;
 
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
@@ -14,8 +12,6 @@ use oer_soc_espressif_esp32s31_pac::{
     lp_peri_clkrst::LpPericlkrstRngInit,
     trng::{Trng, TrngInit, clocks, debug_conf::HealthTestBypass},
 };
-
-use super::system_timer::Gate;
 
 #[cfg(test)]
 mod tests;
@@ -35,7 +31,7 @@ pub struct Profile {
     pub startup_samples: u16,
 }
 
-/// The generator's one set-up, the bootstrap's and the program's.
+/// The generator's one set-up.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-178`:
 /// noise source/position 0x10, repetition/adaptive cutoffs 0x1f/0x12,
@@ -48,8 +44,8 @@ pub const PROFILE: Profile = Profile {
     startup_samples: 1024,
 };
 
-/// The proof that the generator's bus clock is open: [`Generator`] alone makes one, as it opens the clock or finds it
-/// open, and takes it as it closes the clock.
+/// The proof that the generator's bus clock is open: [`Generator`] alone makes one, as it opens the clock. Who has it
+/// lends it to the stop that closes the clock, and ends with that.
 pub struct RngOpen(());
 
 /// `RNG_CTRL` gates this instance.
@@ -71,16 +67,9 @@ impl<P: Placement, Q: Placement> Generator<P, Q> {
     ) -> Self {
         Self { words, clock }
     }
-
-    /// The proof of the bus clock, where the clock's word shows it open: one read.
-    fn found_open(&self) -> Option<RngOpen> {
-        (self.clock.read_rng_ctrl().lp_rng_clk_en() == ClockGate::Enabled).then_some(RngOpen(()))
-    }
 }
 
-/// The generator's noise source and its health tests, started and stopped: the boot starts it, and the
-/// program's owner stops it at a failed health test and starts it again, by the one set-up that is
-/// here.
+/// The generator's noise source and its health tests, started and stopped.
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `hal/esp32s31/include/hal/rng_ll.h:163-193` (`rng_ll_enable`,
 /// `rng_ll_disable`).
@@ -107,13 +96,13 @@ impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> Generat
         open
     }
 
-    /// Stop the health tests and the noise source, and close the clocks: `open` ends with them, so that no word
+    /// Stop the health tests and the noise source, and close the clocks: who has `open` ends with this, so that no word
     /// of the generator is read until its next [`start`](Self::start).
-    fn stop(&mut self, open: RngOpen) {
-        self.end_health_tests(&open);
-        self.disable_sampling(&open);
-        self.close_clock(&open);
-        self.close_bus_clock(open);
+    fn stop(&mut self, open: &RngOpen) {
+        self.end_health_tests(open);
+        self.disable_sampling(open);
+        self.close_clock(open);
+        self.close_bus_clock();
     }
 
     fn open_bus_clock(&mut self) -> RngOpen {
@@ -179,66 +168,26 @@ impl<P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement> Generat
             w.clear_clk_en();
         });
     }
-    /// `open` shows nothing any more.
-    fn close_bus_clock(&mut self, _open: RngOpen) {
+    fn close_bus_clock(&mut self) {
         self.clock.modify_rng_ctrl(|w| {
             w.set_lp_rng_clk_en(ClockGate::Disabled);
         });
     }
 }
 
-/// The generator with its output and status, as the program's start found it.
+/// The generator with its output and its flag, as the split of the chip gives them: no word of it was read.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct EntropyRegisters<P: Placement = TrngPlacement, Q: Placement = RngClockPlacement> {
     trng: Shut<Trng<P>, clocks::Peripheral>,
     generator: Generator<P, Q>,
-    /// The proof of its bus clock, absent where the start found that shut.
-    open: Option<RngOpen>,
 }
 
 impl<P: Placement, Q: Placement> EntropyRegisters<P, Q> {
-    /// The generator as the bootstrap handed it over, running: whether its bus clock is open is read once. One
-    /// whose clock is shut is a stopped one, which the first draw starts.
-    pub(crate) fn taken(
+    pub(crate) const fn new(
         trng: Shut<Trng<P>, clocks::Peripheral>,
         generator: Generator<P, Q>,
-    ) -> (Self, Gate) {
-        let open = generator.found_open();
-        let gate = match open {
-            Some(_) => Gate::Open,
-            None => Gate::Shut,
-        };
-        (
-            Self {
-                trng,
-                generator,
-                open,
-            },
-            gate,
-        )
-    }
-}
-
-/// The generator's state as its owner reads it: the first condition of a working source that
-/// does not hold, in the order they are read.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum EntropyStatus {
-    /// Its owner stopped it, its clock is closed or its reset is held.
-    Unclocked,
-    /// Sampling or the output conditioner is off.
-    NotSampling,
-    /// No health test runs on a selected noise source.
-    Untested,
-    /// A startup or continuous health test failed.
-    Failed,
-    /// Every condition of a working source holds.
-    Healthy,
-}
-
-impl EntropyStatus {
-    /// Every condition of a working source holds.
-    pub const fn is_healthy(self) -> bool {
-        matches!(self, Self::Healthy)
+    ) -> Self {
+        Self { trng, generator }
     }
 }
 
@@ -249,228 +198,179 @@ impl EntropyStatus {
 /// reads are at least 16 APB clock cycles apart (`apb_cycle_wait_num`).
 /// That is under one microsecond at every APB frequency of at least
 /// 16 MHz; two microseconds of a clock counting whole microseconds
-/// guarantee at least one.
+/// guarantee at least one. TRM_S31_V02_RNG asks for no more than a million reads a second.
 pub const READ_GAP: Duration = Duration::from_micros(2);
 
 /// The settle that waits out [`READ_GAP`], checked when the crate compiles.
 const READ_GAP_SETTLE: SettleLimit = SettleLimit::constant::<{ READ_GAP.as_micros() }>();
 
-/// How long one look for the health-error flag behind a new start lasts.
-const STARTUP_LOOK: SettleLimit = SettleLimit::constant::<20>();
-
-/// How many looks a draw makes behind a new start: 80 us together.
+/// A part of the wait for the startup test, and how many there are: 80 us together.
 ///
 /// The 80 us are our margin and no property of the chip. The startup test of [`PROFILE`]'s
-/// 1024 samples took 32 to 37 us on one board at one temperature
-/// (HW_S31_TRNG_STARTUP_TEST_LENGTH_20261227), and nothing shows a passed test's end. The
-/// length does not follow the samples as one would think: at 65535 it came out below that at
-/// 1024, and why is not known. A test that lasts longer loses no failure: its flag rises and
-/// the next draw sees it.
-const STARTUP_LOOKS: usize = 4;
+/// samples took 32 to 37 us on one board at one temperature
+/// (HW_S31_TRNG_STARTUP_TEST_LENGTH_20261227), and nothing shows a passed test's end. A failure that
+/// comes later is seen too, as long as it comes before the last word of the draw: the flag is read behind that.
+const STARTUP_PART: SettleLimit = SettleLimit::constant::<20>();
+const STARTUP_PARTS: usize = 4;
 
 /// Why the generator gave no word.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntropyError {
-    /// A startup or continuous health test failed: the generator's raw
-    /// health-error flag was set. The generator is stopped, and the next draw starts it again.
+    /// A startup or continuous health test failed while the words were drawn: the generator's raw
+    /// health-error flag was set.
     HealthTest,
 }
 
-/// Whether the generator runs.
-enum State<C> {
-    /// It runs, and its words were last read, or taken over, at `last`. A gap longer than the
-    /// counter's wrap can only read "too soon", so a read never comes before its gap and waits
-    /// at most one more [`READ_GAP`]. Its bus clock is open.
-    Running { open: RngOpen, last: Reading<C> },
-    /// A failed health test stopped it.
-    Stopped,
+/// The generator for the time of one draw: it runs from here on, its startup test over, and the destructor
+/// stops it.
+struct Running<'e, K: SettleCounter, P, Q: Placement>
+where
+    P: Placement + StandsOn<clocks::Peripheral, RngOpen>,
+{
+    trng: &'e mut Shut<Trng<P>, clocks::Peripheral>,
+    generator: &'e mut Generator<P, Q>,
+    counter: &'e K,
+    open: RngOpen,
 }
 
-/// Owns the true random number generator for the image's lifetime.
+impl<'e, K: SettleCounter, P, Q: Placement> Running<'e, K, P, Q>
+where
+    P: Placement + StandsOn<clocks::Peripheral, RngOpen>,
+{
+    fn begins(
+        trng: &'e mut Shut<Trng<P>, clocks::Peripheral>,
+        generator: &'e mut Generator<P, Q>,
+        counter: &'e K,
+    ) -> Self {
+        let open = generator.start(&PROFILE);
+        let running = Self {
+            trng,
+            generator,
+            counter,
+            open,
+        };
+        for _ in 0..STARTUP_PARTS {
+            running.waits(STARTUP_PART);
+        }
+        running
+    }
+
+    fn waits(&self, limit: SettleLimit) {
+        match settle(Settle::new(limit, self.counter), || None::<()>) {
+            Ok(()) | Err(Unsettled) => {}
+        }
+    }
+
+    /// The next word; the one behind it is at least [`READ_GAP`] away.
+    fn word(&mut self) -> u32 {
+        let word = self
+            .trng
+            .opened(&self.open)
+            .read_crc_sync_data()
+            .sw_crc_random_data_sync();
+        self.waits(READ_GAP_SETTLE);
+        word
+    }
+
+    /// Whether a health test failed since the start.
+    fn failed(&mut self) -> bool {
+        self.trng.opened(&self.open).read_int_raw().error_int_raw()
+    }
+}
+
+impl<K: SettleCounter, P, Q: Placement> Drop for Running<'_, K, P, Q>
+where
+    P: Placement + StandsOn<clocks::Peripheral, RngOpen>,
+{
+    fn drop(&mut self) {
+        self.generator.stop(&self.open);
+    }
+}
+
+/// Owns the true random number generator for the image's lifetime. It runs for the time of a draw alone.
 ///
-/// It spaces the reads by [`READ_GAP`] with a named settle and checks the health-error flag
-/// after every read; [`Entropy::status`] tells whether the generator runs. A draw that sees the
-/// flag stops the generator and is refused; the next draw starts it by the bootstrap's set-up.
-/// On the stand each of 200 forced failures cost one draw (HW_S31_TRNG_RESTART_20261227).
-/// To clear the flag alone does not mend it: with good noise it stood again at the next read
-/// (HW_S31_TRNG_FLAG_ALONE_DOES_NOT_MEND_20261227).
+/// A draw starts it, waits for its startup test ([`STARTUP_PARTS`] times [`STARTUP_PART`]), takes its words
+/// [`READ_GAP`] apart, reads the health-error flag behind the last of them and stops it. So the tests judged the noise
+/// right before the words and while they were taken, and a flag speaks of this draw alone. One of 32 octets takes some 100 us.
 ///
-/// The bootstrap does not wait for the startup test of its own start. This rests on the order
-/// of a program's start: the owner is made and the first word read long after that test, behind
-/// the bootstrap's clocks, memory and hand-off, which take milliseconds.
+/// **The vendor's generator runs on from the start of the program** (ESP-IDF 4d80c1b2
+/// `components/esp_hw_support/hw_random.c:115`, `init_rng`), and nothing there reads the flag. A generator that runs fails its tests by chance:
+/// at the vendor's cutoffs about once in 14 minutes (HW_S31_TRNG_FALSE_FAILURES_20270101), and its flag stands until a reset. So the
+/// first draw behind an idle hour would be refused nearly always. The words behind a start are like those of a generator
+/// that runs on (HW_S31_TRNG_WORDS_BEHIND_A_START_20270101).
 ///
-/// The counter's sample at the last read lives here, not in a global: over a hart's own
-/// counter, whose readings do not leave their hart, the owner stays on its hart too.
+/// Nobody else needs it to run: its numbers go to the software here, and by TRM_S31_V02_RNG to the chip's key manager and its
+/// ECDSA block, which have no owner in this tree. Who takes one of these up borrows the generator for it.
+///
+/// Until its first draw it stands as the chip's earlier stages left it: the start is made from any state.
 pub struct Entropy<K: SettleCounter, P: Placement = TrngPlacement, Q: Placement = RngClockPlacement>
 {
-    trng: Shut<Trng<P>, clocks::Peripheral>,
-    generator: Generator<P, Q>,
+    registers: EntropyRegisters<P, Q>,
     counter: K,
-    state: State<K::Counter>,
     failures: u32,
 }
 
 impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: Placement>
     Entropy<K, P, Q>
 {
-    /// Own the generator, which runs, spacing reads on `counter`: the first comes a
-    /// [`READ_GAP`] behind this. One that the program's start found with its bus clock shut is stopped.
-    pub fn new(registers: EntropyRegisters<P, Q>, counter: K) -> Self {
-        let EntropyRegisters {
-            trng,
-            generator,
-            open,
-        } = registers;
-        let state = match open {
-            Some(open) => State::Running {
-                open,
-                last: counter.sample(),
-            },
-            None => State::Stopped,
-        };
+    /// Own the generator, whose waits `counter` counts. This performs no MMIO.
+    pub const fn new(registers: EntropyRegisters<P, Q>, counter: K) -> Self {
         Self {
-            trng,
-            generator,
+            registers,
             counter,
-            state,
             failures: 0,
         }
     }
 
-    /// One random word, at least [`READ_GAP`] after the previous read.
-    ///
-    /// A named settle of at most [`READ_GAP`] waits out the gap. Behind a refusal the draw
-    /// first starts the generator and looks for a failure of its startup test,
-    /// [`STARTUP_LOOKS`] times [`STARTUP_LOOK`].
+    /// Fill `bytes` with random bytes of one draw, four from each word, little-endian. None are drawn for none.
     ///
     /// # Errors
-    /// The health-error flag, read after the word, is set: the word is dropped and the
-    /// generator stopped.
-    pub fn random(&mut self) -> Result<u32, EntropyError> {
-        let open = match core::mem::replace(&mut self.state, State::Stopped) {
-            State::Running { open, last } => {
-                self.keep_the_gap(last);
-                open
-            }
-            State::Stopped => self.start_again(),
-        };
-        let word = self
-            .trng
-            .opened(&open)
-            .read_crc_sync_data()
-            .sw_crc_random_data_sync();
-        let last = self.counter.sample();
-        if self.failed(&open) {
-            return Err(self.stop(open));
-        }
-        self.state = State::Running { open, last };
-        Ok(word)
-    }
-
-    fn keep_the_gap(&self, last: Reading<K::Counter>) {
-        let counter = &self.counter;
-        let gap = counter.cycles(READ_GAP_SETTLE);
-        // Both ends keep the gap: the settle starts after the last read,
-        // and it ends unsettled only once its own limit, the gap, has
-        // passed since its start.
-        match settle(Settle::new(READ_GAP_SETTLE, counter), || {
-            (counter.sample().since(last) >= gap).then_some(())
-        }) {
-            Ok(()) | Err(Unsettled) => {}
-        }
-    }
-
-    /// Whether a health test failed since the generator's start.
-    fn failed(&mut self, open: &RngOpen) -> bool {
-        self.trng.opened(open).read_int_raw().error_int_raw()
-    }
-
-    /// Start the stopped generator and give its startup test the time to fail: a flag that rises
-    /// ends the wait, and the read behind it sees the flag.
-    fn start_again(&mut self) -> RngOpen {
-        let open = self.generator.start(&PROFILE);
-        let trng = self.trng.opened(&open);
-        for _ in 0..STARTUP_LOOKS {
-            let look = settle(Settle::new(STARTUP_LOOK, &self.counter), || {
-                trng.read_int_raw().error_int_raw().then_some(())
-            });
-            if look.is_ok() {
-                break;
-            }
-        }
-        open
-    }
-
-    /// Stop the generator at a failed test, whose state is [`State::Stopped`] already: what the draw answers.
-    fn stop(&mut self, open: RngOpen) -> EntropyError {
-        self.generator.stop(open);
-        self.failures = self.failures.saturating_add(1);
-        EntropyError::HealthTest
-    }
-
-    /// How many draws saw that a health test had failed, since the owner was made. Each stopped the generator.
-    pub const fn failures(&self) -> u32 {
-        self.failures
-    }
-
-    /// Fill `bytes` with random bytes, four from each word, little-endian.
-    ///
-    /// On an error `bytes` is all zero: no word of a failing generator is
-    /// left behind.
+    /// The health-error flag, read behind the last word, is set. `bytes` is all zero then: no word of a
+    /// failing generator is left behind. The next draw starts the generator anew.
     pub fn fill(&mut self, bytes: &mut [u8]) -> Result<(), EntropyError> {
-        let filled = self.fill_words(bytes);
-        if filled.is_err() {
-            bytes.fill(0);
+        if bytes.is_empty() {
+            return Ok(());
         }
-        filled
-    }
-
-    fn fill_words(&mut self, bytes: &mut [u8]) -> Result<(), EntropyError> {
+        let EntropyRegisters { trng, generator } = &mut self.registers;
+        let mut running = Running::begins(trng, generator, &self.counter);
         let mut places = bytes.iter_mut();
         while let Some(first) = places.next() {
-            let word = self.random()?.to_le_bytes();
             let place = core::iter::once(first).chain(places.by_ref().take(3));
-            for (byte, random) in place.zip(word) {
+            for (byte, random) in place.zip(running.word().to_le_bytes()) {
                 *byte = random;
             }
+        }
+        let failed = running.failed();
+        drop(running);
+        if failed {
+            bytes.fill(0);
+            self.failures = self.failures.saturating_add(1);
+            return Err(EntropyError::HealthTest);
         }
         Ok(())
     }
 
-    /// `N` random bytes.
+    /// `N` random bytes of one draw.
+    ///
+    /// # Errors
+    /// As [`Self::fill`].
     pub fn random_bytes<const N: usize>(&mut self) -> Result<[u8; N], EntropyError> {
         let mut bytes = [0; N];
         self.fill(&mut bytes)?;
         Ok(bytes)
     }
 
-    /// The generator's clock, sampling and health-test state. The words of a stopped one, whose
-    /// clock is closed, are not read.
+    /// One random word, a draw of its own.
     ///
-    /// SOURCE: ESP-IDF 4d80c1b2
-    /// `components/hal/esp32s31/include/hal/rng_ll.h:163-178`
-    /// (`rng_ll_enable`: clocks, reset, sampling and health-test configuration).
-    pub fn status(&mut self) -> EntropyStatus {
-        let State::Running { open, .. } = &self.state else {
-            return EntropyStatus::Unclocked;
-        };
-        let clock = self.generator.clock.read_rng_ctrl();
-        let trng = self.trng.opened(open);
-        let conf = trng.read_conf();
-        let debug = trng.read_debug_conf();
-        if clock.lp_rng_clk_en() != ClockGate::Enabled || clock.lp_rng_rst_en() != Reset::Released {
-            EntropyStatus::Unclocked
-        } else if !(conf.sample_enable() && conf.noise_crc_en() && conf.random_output_mode()) {
-            EntropyStatus::NotSampling
-        } else if debug.health_test_bypass() != HealthTestBypass::NotBypassed
-            || conf.noise_source_sel().get() == 0
-        {
-            EntropyStatus::Untested
-        } else if trng.read_int_raw().error_int_raw() {
-            EntropyStatus::Failed
-        } else {
-            EntropyStatus::Healthy
-        }
+    /// # Errors
+    /// As [`Self::fill`].
+    pub fn random(&mut self) -> Result<u32, EntropyError> {
+        self.random_bytes().map(u32::from_le_bytes)
+    }
+
+    /// How many draws were refused since the owner was made.
+    pub const fn failures(&self) -> u32 {
+        self.failures
     }
 }
 
@@ -485,6 +385,6 @@ impl<'a, 'b>
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
         let (words, trng) = oer_soc_espressif_esp32s31_pac::trng::trng_host(trng)?;
         let generator = Generator::new(Shut::new(words), LpPericlkrstRngInit::host(clock)?);
-        Ok(Self::taken(Shut::new(trng), generator).0)
+        Ok(Self::new(Shut::new(trng), generator))
     }
 }
