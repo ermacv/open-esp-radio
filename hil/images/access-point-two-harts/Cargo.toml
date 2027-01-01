@@ -33,5 +33,5 @@ longest-chain = 32
 gathers = "beside-the-air"
 ring = 32
 units-over-buffers = 4
-highest-format = "ht"
+highest-format = "he"
 clients = 15

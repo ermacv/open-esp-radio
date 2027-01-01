@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod crowd;
+mod he;
 mod loads;
 pub mod network;
 mod others;
@@ -74,6 +75,19 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
+        ],
+    )
+}
+
+/// The same against an `image` that has HE, and what goes by it.
+pub fn of_he(name: &'static str, image: &'static str) -> Main {
+    runs(
+        name,
+        image,
+        &[
+            Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
+            Group::built(&[("dut", &[])], &he::CASES).leasing(&network::NEEDS_OF_BOTH),
         ],
     )
 }
