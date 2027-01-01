@@ -136,7 +136,12 @@ fn series_over(
 
 /// Ten datagrams, one behind the other's echo or its time: how many came back whole.
 pub fn datagrams(address: Ipv4Addr) -> Result<usize, Failure> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    datagrams_from(Ipv4Addr::UNSPECIFIED, address)
+}
+
+/// The same from `own`, one of this host's addresses, which chooses the way.
+pub fn datagrams_from(own: Ipv4Addr, address: Ipv4Addr) -> Result<usize, Failure> {
+    let socket = UdpSocket::bind((own, 0)).map_err(io("a socket"))?;
     socket
         .set_read_timeout(Some(Duration::from_secs(1)))
         .and_then(|()| socket.connect((address, ECHO)))
@@ -158,9 +163,13 @@ pub fn datagrams(address: Ipv4Addr) -> Result<usize, Failure> {
 
 /// `octets` there and back over one connection, whole, and how long that took.
 pub fn stream(address: Ipv4Addr, octets: usize) -> Result<Duration, Failure> {
+    stream_from(Ipv4Addr::UNSPECIFIED, address, octets)
+}
+
+/// The same from `own`, one of this host's addresses, which chooses the way.
+pub fn stream_from(own: Ipv4Addr, address: Ipv4Addr, octets: usize) -> Result<Duration, Failure> {
     let begun = Instant::now();
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
-        .map_err(io("the connection"))?;
+    let mut stream = connects(own, address).map_err(io("the connection"))?;
     stream
         .set_read_timeout(Some(STEP))
         .and_then(|()| stream.set_write_timeout(Some(STEP)))
@@ -181,6 +190,17 @@ pub fn stream(address: Ipv4Addr, octets: usize) -> Result<Duration, Failure> {
         .map_err(io("the stream there"))?;
     check(heard == sent, "the stream came back changed")?;
     Ok(begun.elapsed())
+}
+
+/// A connection from `own` to the echo at `address`, within a [`STEP`].
+fn connects(own: Ipv4Addr, address: Ipv4Addr) -> std::io::Result<TcpStream> {
+    use rustix::net::{self, AddressFamily, SocketType, sockopt};
+    let socket = net::socket(AddressFamily::INET, SocketType::STREAM, None)?;
+    // A connection that is not made by then fails.
+    sockopt::set_socket_timeout(&socket, sockopt::Timeout::Send, Some(STEP))?;
+    net::bind(&socket, &SocketAddr::from((own, 0)))?;
+    net::connect(&socket, &SocketAddr::from((address, ECHO)))?;
+    Ok(TcpStream::from(socket))
 }
 
 /// A connection to the TCP echo that says something now and then.

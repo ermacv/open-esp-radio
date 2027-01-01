@@ -1,4 +1,4 @@
-//! The device's network, and the router that joins it.
+//! The device's network, and the radios of the stand that join it: the router's, and the laptop's, which is this host.
 
 use std::io::Read as _;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -6,12 +6,14 @@ use std::time::Duration;
 
 use oer_hil_host_echo::traffic::came;
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
-use oer_hil_services_access_point::{NameNetwork, Named, Security, Serve, Served};
+use oer_hil_services_access_point::{Halt, NameNetwork, Named, Security, Serve, Served};
 use oer_lab_records::claims::spectrum::{self, Emits};
-use oer_lab_records::readiness::ROUTER;
-use oer_lab_records::router::{EchoCount, RouterOperation};
+use oer_lab_records::laptop::LaptopOperation;
+use oer_lab_records::readiness::{LAPTOP, ROUTER};
+use oer_lab_records::router::{CaptureWidth, EchoCount, RouterOperation};
 use oer_lab_records::station::{
-    StationAddress, StationJoined, StationLeft, StationProfile, StationSecurity,
+    StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
+    StationTried,
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
@@ -23,30 +25,38 @@ const ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20)
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 is one of 2.4 GHz"),
 };
-pub const NEEDS: [Need; 2] = [
-    Need::Exclusive(ROUTER),
-    Need::Air {
-        channel: ON,
-        need: spectrum::Need::Strict,
-        emits: Emits::Normal,
-    },
-];
+pub const NEEDS: [Need; 2] = [Need::Exclusive(ROUTER), AIR];
+/// Those of a case with the laptop, too.
+pub const NEEDS_OF_BOTH: [Need; 3] = [Need::Exclusive(ROUTER), Need::Exclusive(LAPTOP), AIR];
+const AIR: Need = Need::Air {
+    channel: ON,
+    need: spectrum::Need::Strict,
+    emits: Emits::Normal,
+};
 
 /// The access point there, and the first address that it leases: of a run's one client.
 pub const ACCESS_POINT: Ipv4Addr = Ipv4Addr::new(10, 234, 0, 1);
 pub const CLIENT: Ipv4Addr = Ipv4Addr::new(10, 234, 0, 2);
+/// One that it does not lease: the router's beside another client, whose leases are the device's from case to case.
+pub const ROUTER_THERE: Ipv4Addr = Ipv4Addr::new(10, 234, 0, 100);
+const PREFIX: u8 = 24;
 
 /// How long the router may take to join, its DHCP among it, and to leave.
 const JOINS: Duration = Duration::from_secs(90);
 const LEAVES: Duration = Duration::from_secs(40);
+/// How long the laptop tries with a password that is not the network's.
+const TRIES: u8 = 15;
 /// How long the network may take to come up: a radio's whole start.
 const SERVES: Duration = Duration::from_secs(20);
+
+/// What is kept of each frame that the router hears: radiotap, and the elements of an Association Request.
+const KEPT: u16 = 512;
 
 /// A network of the device's, its name and its password drawn for the case. Neither is printed or kept.
 pub struct Network {
     name: String,
     password: String,
-    security: Security,
+    pub security: Security,
 }
 
 impl Network {
@@ -57,6 +67,8 @@ impl Network {
             password: random(16)?,
             security,
         };
+        // That of a case that failed may run yet.
+        cx.device(DUT)?.call(Halt, ANSWER)?;
         let took = network.names(cx)?;
         Ok((network, took))
     }
@@ -90,20 +102,90 @@ impl Network {
     /// The router joins it, and carries what this host sends to
     /// [`ACCESS_POINT_OVER_THE_ROUTER`](oer_lab_records::station::ACCESS_POINT_OVER_THE_ROUTER) there.
     pub fn joined_by_the_router(&self, cx: &mut Cx<'_>, name: &str) -> Result<Joined, Failure> {
-        let profile = StationProfile {
+        self.router_joins(cx, name, StationAddress::Dhcp)
+    }
+
+    /// The same at [`ROUTER_THERE`].
+    pub fn joined_by_the_router_there(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+    ) -> Result<Joined, Failure> {
+        let address = StationAddress::Static {
+            address: ROUTER_THERE,
+            prefix: PREFIX,
+            access_point: ACCESS_POINT,
+        };
+        self.router_joins(cx, name, address)
+    }
+
+    /// What a client of it is told, which joins by `security` where it has both ways.
+    fn profile(&self, security: StationSecurity) -> StationProfile {
+        StationProfile {
             ssid: self.name.clone(),
             passphrase: self.password.clone(),
             password_identifier: None,
             channel: CHANNEL,
-            security: match self.security {
-                Security::Wpa2 => StationSecurity::Wpa2,
-                Security::Wpa3 | Security::Wpa2AndWpa3 => StationSecurity::Wpa3,
-                Security::Wpa3Overriding => StationSecurity::Wpa3Overriding,
-            },
+            security,
             address: StationAddress::Dhcp,
+            power: StationPower::Awake,
+        }
+    }
+
+    /// The laptop joins it by `security`.
+    pub fn joined_by_the_laptop(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        (security, power): (StationSecurity, StationPower),
+    ) -> Result<Joined, Failure> {
+        let profile = StationProfile {
+            power,
+            ..self.profile(security)
+        };
+        let request = LaptopOperation::Join { profile };
+        let joins = cx.operate(name, Operation::Laptop { request })?;
+        joins.ready(JOINS)?;
+        Ok(Joined(joins))
+    }
+
+    /// The laptop tries to join it with a password that is not its own.
+    pub fn tried_with_another_password(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        security: StationSecurity,
+    ) -> Result<StationTried, Failure> {
+        let request = LaptopOperation::Try {
+            profile: StationProfile {
+                passphrase: random(16)?,
+                ..self.profile(security)
+            },
+            seconds: TRIES,
+        };
+        let given = cx
+            .operate(name, Operation::Laptop { request })?
+            .finished(Duration::from_secs(TRIES.into()).saturating_add(LEAVES))?;
+        serde_json::from_value(given.result)
+            .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the laptop: {error}")))
+    }
+
+    fn router_joins(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        address: StationAddress,
+    ) -> Result<Joined, Failure> {
+        let security = match self.security {
+            Security::Wpa2 => StationSecurity::Wpa2,
+            Security::Wpa3 | Security::Wpa2AndWpa3 => StationSecurity::Wpa3,
+            Security::Wpa3Overriding => StationSecurity::Wpa3Overriding,
         };
         let request = RouterOperation::Join {
-            profile,
+            profile: StationProfile {
+                address,
+                ..self.profile(security)
+            },
             forward_host: Some(this_host()?),
         };
         let joins = cx.operate(name, Operation::Router { request })?;
@@ -112,7 +194,7 @@ impl Network {
     }
 }
 
-/// The router, joined.
+/// The router or the laptop, joined.
 pub struct Joined(Operating);
 
 impl Joined {
@@ -120,7 +202,7 @@ impl Joined {
     pub fn leaves(self) -> Result<(StationJoined, StationLeft), Failure> {
         let given = self.0.end(LEAVES)?;
         let unread =
-            |error: String| Failure::NotJudged(Cause::Stand, format!("the router: {error}"));
+            |error: String| Failure::NotJudged(Cause::Stand, format!("the client: {error}"));
         let said = std::fs::read(&given.file).map_err(|error| unread(error.to_string()))?;
         let joined = serde_json::from_slice(&said).map_err(|error| unread(error.to_string()))?;
         let left =
@@ -140,6 +222,51 @@ pub fn pings(cx: &mut Cx<'_>, name: &str) -> Result<Vec<u64>, Failure> {
         cx.operate(name, Operation::Router { request })?,
         count.get(),
     )
+}
+
+/// Ten pings of the laptop's radio.
+pub fn pings_of_the_laptop(cx: &mut Cx<'_>, name: &str) -> Result<Vec<u64>, Failure> {
+    let count = EchoCount::Ten;
+    let request = LaptopOperation::Ping {
+        address: ACCESS_POINT,
+        count,
+    };
+    came(
+        cx.operate(name, Operation::Laptop { request })?,
+        count.get(),
+    )
+}
+
+/// The laptop's address there: the one of the device's leases that is this host's.
+pub fn the_laptop_s() -> Result<Ipv4Addr, Failure> {
+    (CLIENT.to_bits()..ROUTER_THERE.to_bits())
+        .map(Ipv4Addr::from_bits)
+        .find(|own| UdpSocket::bind((*own, 0)).is_ok())
+        .ok_or_else(|| {
+            Failure::NotJudged(
+                Cause::Stand,
+                "this host has no address in the device's network".to_owned(),
+            )
+        })
+}
+
+/// The router listens to the network's channel; what it hears goes to the run's `file`.
+pub fn the_router_listens(cx: &mut Cx<'_>, file: &str) -> Result<Operating, Failure> {
+    let request = RouterOperation::MonitorCapture {
+        channel: CHANNEL,
+        width: CaptureWidth::Ht20,
+        octets: KEPT,
+    };
+    let listening = cx.operate(file, Operation::Router { request })?;
+    listening.ready(JOINS)?;
+    Ok(listening)
+}
+
+/// What it heard.
+pub fn heard(listening: Operating) -> Result<Vec<u8>, Failure> {
+    let given = listening.end(LEAVES)?;
+    std::fs::read(&given.file)
+        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the capture: {error}")))
 }
 
 /// `octets` of the host's random source, as hexadecimal digits.

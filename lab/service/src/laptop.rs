@@ -1,6 +1,7 @@
 //! The operations of the laptop's Wi-Fi radio, this host's own, by `oer-lab-laptop`.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use oer_lab_capture::{
     channel::Ghz2_4Channel,
@@ -96,6 +97,16 @@ pub(crate) fn run(
                 stands: |_: &StationJoined| Ok(()),
             };
             serde_json::to_value(radio(parent, stand)?.join(&client, &udhcpc, &mut member)?)
+        }
+        LaptopOperation::Try { profile, seconds } => {
+            if !(1..=60).contains(seconds) {
+                return Err(format!("{seconds} s are not 1 to 60"));
+            }
+            serde_json::to_value(radio(parent, stand)?.try_to_join(
+                &Client::new(profile)?,
+                Duration::from_secs((*seconds).into()),
+                || io.stop.load(Ordering::SeqCst),
+            )?)
         }
         LaptopOperation::Ping { address, count } => {
             serde_json::to_value(radio(parent, stand)?.ping(*address, *count)?)

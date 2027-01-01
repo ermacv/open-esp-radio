@@ -11,7 +11,8 @@ use oer_lab_capture::Machine;
 use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned};
 use oer_lab_records::router::RouterChannelWidth;
 use oer_lab_records::station::{
-    StationAddress, StationJoined, StationLeft, StationProfile, StationSecurity,
+    StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
+    StationTried,
 };
 use oer_os_process::deadline::Deadline;
 use oer_os_process::owned::Child;
@@ -37,6 +38,7 @@ pub struct Client {
     channel: Ghz2_4Channel,
     security: StationSecurity,
     address: StationAddress,
+    power: StationPower,
 }
 
 impl core::fmt::Debug for Client {
@@ -57,6 +59,7 @@ impl Client {
             channel,
             security,
             address,
+            power,
         } = profile;
         if !(1..=32).contains(&ssid.len()) {
             return Err(format!("the SSID is {} bytes, not 1 to 32", ssid.len()));
@@ -102,6 +105,7 @@ impl Client {
             channel,
             security: *security,
             address: *address,
+            power: *power,
         })
     }
 
@@ -181,12 +185,16 @@ impl Place {
              test \"$1\" != bound || echo \"bound $ip/$mask $serverid\"\nOER_LEASE\nchmod 700 {directory}/lease\n\
              iw phy \"$phy\" interface add {interface} type managed\n\
              echo 1 > /proc/sys/net/ipv6/conf/{interface}/disable_ipv6\n\
-             ip link set {interface} up\niw dev {interface} set power_save off\n\
+             ip link set {interface} up\niw dev {interface} set power_save {power}\n\
              echo $$ > {directory}/pid\nexec wpa_supplicant -i {interface} -c {directory}/client.conf\n",
             phy = self.phy,
             directory = self.directory,
             interface = self.interface,
             file = client.configuration(),
+            power = match client.power {
+                StationPower::Awake => "off",
+                StationPower::Saves => "on",
+            },
         )
     }
 
@@ -438,6 +446,36 @@ pub fn join<M: Machine>(
             told => Err(format!("{why}; the client told of {}", told.join(", "))),
         },
     }
+}
+
+/// Try to join by `client` at `place` of `machine`, whose radio is free, for `lasts` or until `cancelled`, and leave. That
+/// it was refused is the result.
+///
+/// # Errors
+/// Its program did not run, or something of it is left.
+pub fn tries<M: Machine>(
+    machine: &mut M,
+    place: &Place,
+    client: &Client,
+    lasts: Duration,
+    cancelled: impl Fn() -> bool,
+) -> Result<StationTried> {
+    let mut program = Program::start(machine, &place.start_script(client))?;
+    let began = Instant::now();
+    let ran = loop {
+        match program.ended() {
+            Ok(false) if began.elapsed() < lasts && !cancelled() => std::thread::sleep(POLL),
+            Ok(false) => break Ok(()),
+            Ok(true) => break Err("the client's program ended by itself".to_owned()),
+            Err(why) => break Err(why),
+        }
+    };
+    let left = machine.run(&place.leave_script()).map(drop);
+    let ended = program.end();
+    ran.and(left).and(ended).map(|(joins, said)| StationTried {
+        joins,
+        refusals: refusals(&said),
+    })
 }
 
 /// From the program's start until it is to end: the packets sent and received since it joined.
