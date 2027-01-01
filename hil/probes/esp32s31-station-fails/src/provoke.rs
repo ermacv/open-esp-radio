@@ -121,7 +121,7 @@ pub(crate) fn provoke(cause: Cause) -> Provoked {
                 registers::interrupt_1_clear::BSS_COLOR_MASK,
             )
         }
-        // 2 in bits 15:14, until the MAC's reset.
+        // 2 in bits 15:14, until the MAC's reset (HW_WIFIMAC_CCA_PAIR_OF_A_CHAIN_ON_THE_AIR_20270101).
         Cause::NoEnd => (
             Word::CcaControl,
             Word::CcaControl.read() & !(3 << 14) | 2 << 14,

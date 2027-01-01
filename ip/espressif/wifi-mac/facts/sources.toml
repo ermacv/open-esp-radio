@@ -3270,4 +3270,9 @@ description = "SOURCE: Blobray, esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6f
 [[sources]]
 id = "HW_WIFIMAC_TX_COMPLETION_IS_WRITTEN_20270101"
 kind = "unattested-hil-observation"
-description = "SOURCE: branch eng/764-8-station-fails at 14a122473, 2027-01-01, s31-c rev v0.0, run station-fails-1798826388008074580, case completion: a linked station, no chain of its own ending between the store and the read. Status 3 stored by the hart into bits 15:12 of PRIMARY of queue 2 (the element 5), 0x02df0000 before, read back as 0x02df3000, and stood for two seconds; it raised nothing."
+description = "SOURCE: branch eng/764-8-station-fails at 14a122473, 2027-01-01, s31-c rev v0.0, run station-fails-1798826388008074580, case completion: a linked station, no chain of its own ending between the store and the read. Status 3 stored by the hart into bits 15:12 of PRIMARY of queue 2 (the element 5), 0x02df0000 before, read back as 0x02df3000, and stood for two seconds; it raised nothing. Run station-fails-1798834973680941159, case completion: the same store into the word of a chain that had just ended, before the port read it, three times: the port read status 3 each time."
+
+[[sources]]
+id = "HW_WIFIMAC_CCA_PAIR_OF_A_CHAIN_ON_THE_AIR_20270101"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch eng/764-8-station-fails, 2027-01-01, rev v0.0, channel 13. 2 stored into bits 15:14 of CCA_CONTROL of a sender. Written before the first frame of a queue it left that chain waiting: in 11 rows of 12 no end came, the queue's timeout edge rose, and the port took each back; in one the chain had neither (wifi-port-1798833290675208132, ten, wifi-port-1798832280915398163 and wifi-port-1798831546064785065, s31-b). Written amid a stream it left the chain of the time without an end and without an edge in 10 tries of the 11 in which frames were left, and in one the chain waited (wifi-port-1798835543731166935, s31-b). With 0 written back the sender went on without a reset: 963 frames acknowledged in the next 300 ms (station-fails-1798832926794914753, s31-c). Not asked: what the pair selects."

@@ -95,7 +95,7 @@ fn taken_back(cx: &mut Cx<'_>, role: &str) -> Result<TakenBack, Failure> {
 
 /// Frames of `b` while the access point sends to it, until one of its chains was on the air as the word took the end of it:
 /// what the access point sends yet, and what `b`'s frames came to. A chain that was not on the air is taken back as on a
-/// busy channel, and the word is written back for the next try.
+/// busy channel, and the word is written back for the next try. SOURCE: HW_WIFIMAC_CCA_PAIR_OF_A_CHAIN_ON_THE_AIR_20270101.
 fn without_an_end(cx: &mut Cx<'_>, b: &str) -> Result<(Posted<Send>, Sent), Failure> {
     const TRIES: u32 = 40;
     for _ in 0..TRIES {
