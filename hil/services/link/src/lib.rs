@@ -138,6 +138,8 @@ pub struct MacLosses {
     pub without_a_buffer: u16,
     /// How often the store within the MAC was full.
     pub overflows: u16,
+    /// MEASURE: taken as they are read.
+    pub waits: [[u32; 12]; 4],
 }
 
 impl MacLosses {
@@ -148,6 +150,7 @@ impl MacLosses {
             spoiled: self.spoiled.wrapping_sub(before.spoiled),
             without_a_buffer: self.without_a_buffer.wrapping_sub(before.without_a_buffer),
             overflows: self.overflows.wrapping_sub(before.overflows),
+            waits: self.waits,
         }
     }
 }
@@ -241,7 +244,6 @@ pub struct Moved {
     /// The number behind the highest.
     pub next: u32,
     pub us: u32,
-    pub waits: [[u32; 12]; 4],
     /// How long of it the network's hart waited for an interrupt; `None` in an image that keeps no account.
     pub idle_us: Option<u32>,
     /// The same of the console's hart, where the network has one of its own.

@@ -341,6 +341,7 @@ pub fn to_the_device(
                 "spoiled": mac.spoiled,
                 "without_a_buffer": mac.without_a_buffer,
                 "overflows": mac.overflows,
+                "waits": waits(&mac.waits),
             },
         }),
         refused: moved.refused,
@@ -409,7 +410,6 @@ fn owners(cx: &mut Cx<'_>, spent: Option<Spent>, frames: u64) -> Result<(), Fail
 
 pub fn told(moved: &Moved) -> serde_json::Value {
     json!({
-        "waits": waits(&moved.waits),
         "datagrams": moved.datagrams,
         "octets": moved.octets,
         "us": moved.us,
@@ -422,7 +422,7 @@ pub fn told(moved: &Moved) -> serde_json::Value {
     })
 }
 
-fn waits(of: &[[u32; 12]; 4]) -> serde_json::Value {
+pub fn waits(of: &[[u32; 12]; 4]) -> serde_json::Value {
     let told = |of: &[u32; 12]| {
         let [
             read,
@@ -506,7 +506,7 @@ pub fn mbit(octets: u64, us: u128) -> Option<f64> {
 }
 
 /// Where the counters of the device's MAC stand.
-fn mac_counts(cx: &mut Cx<'_>) -> Result<MacLosses, Failure> {
+pub fn mac_counts(cx: &mut Cx<'_>) -> Result<MacLosses, Failure> {
     match cx.device(DUT)?.call(ReadMac, ANSWER)? {
         Mac::Counted(counts) => Ok(counts),
         other => Err(Failure::Fail(format!(

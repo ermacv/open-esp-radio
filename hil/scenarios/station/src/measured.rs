@@ -333,7 +333,10 @@ pub fn voice_both(cx: &mut Cx<'_>) -> Result<(), Failure> {
         dscp: VOICE,
         sent: 0,
     };
+    let _before = oer_hil_host_echo::link::mac_counts(cx)?;
     let both = both_ways(cx, &joined.socket, FULL, &mut voice)?;
+    let mac = oer_hil_host_echo::link::mac_counts(cx)?;
+    cx.measure("waits", oer_hil_host_echo::link::waits(&mac.waits));
     let behind = Network::link(cx, "both-end", joined.own)?;
     cx.measure("voice-sent", json!(voice.sent));
     cx.measure("both-ways", both.told);
