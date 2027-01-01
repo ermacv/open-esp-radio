@@ -11,6 +11,7 @@ use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
     Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
+use crate::{Sleep, behind_the_beat};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -871,4 +872,60 @@ fn what_an_access_point_sent_before_the_station_heard_it_wide_is_counted() {
         (hears.heard, hears.from_station),
         (Some(ms(10)), Some(ms(13)))
     );
+}
+
+/// A station's sleep is what its own data says of it; what goes to it is counted once, and told apart by that.
+#[test]
+fn a_station_s_sleep_is_told_with_what_it_was_sent_meanwhile() {
+    const POLL: [u8; 2] = [0xa4, 0];
+    /// A Null of the station's, by which it goes to sleep, and by which it wakes.
+    const SLEEPS: [u8; 2] = [0x48, 0x11];
+    const WAKES: [u8; 2] = [0x48, 0x01];
+    const QOS_DATA: [u8; 2] = [0x88, 2];
+    const AGAIN: [u8; 2] = [0x88, 0x0a];
+    let (ours, access_point) = (SENDER, RECEIVER);
+    let second = Duration::from_secs(1);
+    let to_it = |control| between(control, access_point, ours, &[0, 0, 1, 2, 3]);
+    let file = File::new()
+        .heard(Ppdu::Alone, &to_it(QOS_DATA), 0)
+        .heard(Ppdu::Alone, &between(SLEEPS, ours, access_point, &[]), 0)
+        .after(second * 3)
+        // It says so again, and a stranger says it too.
+        .heard(Ppdu::Alone, &between(SLEEPS, ours, access_point, &[]), 0)
+        .heard(Ppdu::Alone, &between(WAKES, STRANGER, access_point, &[]), 0)
+        .heard(Ppdu::Alone, &between(POLL, ours, access_point, &[]), 0)
+        .heard(
+            Ppdu::Alone,
+            &between(QOS_DATA, access_point, ours, &[0x80, 0]),
+            0,
+        )
+        .heard(Ppdu::Alone, &to_it(AGAIN), 0)
+        .heard(Ppdu::Alone, &between(WAKES, ours, access_point, &[]), 0)
+        .after(second)
+        .heard(Ppdu::Alone, &between(SLEEPS, ours, access_point, &[]), 0)
+        .after(second)
+        .heard(Ppdu::Alone, &to_it([0x48, 2]), 0);
+    let slept = Sleep::of(&file.octets, Eui48::new(ours)).unwrap();
+    assert_eq!((slept.naps, slept.polls), (2, 1));
+    // Each frame takes a millisecond of the capture.
+    assert_eq!((slept.asleep.as_secs(), slept.longest.as_secs()), (4, 3));
+    assert_eq!((slept.to_it, slept.to_it_asleep, slept.packed), (2, 1, 1));
+    assert_eq!(slept.came.len(), 2);
+}
+
+/// The beat is found wherever it lies in the period, and over its end too.
+#[test]
+fn what_waited_is_told_by_the_beat_that_it_was_made_by() {
+    let ms = Duration::from_millis;
+    // One waited for most of a period, which hides the widest empty stretch.
+    let waited = [0, 90, 200, 3, 150, 395];
+    for first in [0, 250, 480] {
+        let times = (0_u64..)
+            .zip(waited)
+            .map(|(beat, waited)| ms(first + beat * 500 + waited))
+            .collect::<Vec<_>>();
+        assert_eq!(behind_the_beat(&times, ms(500)), waited.map(ms), "{first}");
+    }
+    assert_eq!(behind_the_beat(&[ms(7)], ms(500)), [Duration::ZERO]);
+    assert_eq!(behind_the_beat(&[], ms(500)), []);
 }

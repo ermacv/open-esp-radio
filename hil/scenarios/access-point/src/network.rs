@@ -9,7 +9,8 @@ use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_hil_services_access_point::{Halt, NameNetwork, Named, Security, Serve, Served};
 use oer_lab_records::claims::spectrum::{self, Emits};
 use oer_lab_records::laptop::LaptopOperation;
-use oer_lab_records::readiness::{LAPTOP, ROUTER};
+use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi};
+use oer_lab_records::readiness::{LAPTOP, PHONE, ROUTER};
 use oer_lab_records::router::{CaptureWidth, EchoCount, RouterOperation};
 use oer_lab_records::station::{
     StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
@@ -28,6 +29,13 @@ const ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz20)
 pub const NEEDS: [Need; 2] = [Need::Exclusive(ROUTER), AIR];
 /// Those of a case with the laptop, too.
 pub const NEEDS_OF_BOTH: [Need; 3] = [Need::Exclusive(ROUTER), Need::Exclusive(LAPTOP), AIR];
+/// Those of a case with the phone.
+pub const NEEDS_OF_ALL: [Need; 4] = [
+    Need::Exclusive(ROUTER),
+    Need::Exclusive(LAPTOP),
+    Need::Exclusive(PHONE),
+    AIR,
+];
 const AIR: Need = Need::Air {
     channel: ON,
     need: spectrum::Need::Strict,
@@ -46,11 +54,15 @@ const JOINS: Duration = Duration::from_secs(90);
 const LEAVES: Duration = Duration::from_secs(40);
 /// How long the laptop tries with a password that is not the network's.
 const TRIES: u8 = 15;
+/// How long the phone's settings may take for a join or a forgetting, tap by tap.
+const TAPS: Duration = Duration::from_secs(180);
 /// How long the network may take to come up: a radio's whole start.
 const SERVES: Duration = Duration::from_secs(20);
 
 /// What is kept of each frame that the router hears: radiotap, and the elements of an Association Request.
-const KEPT: u16 = 512;
+pub const KEPT: u16 = 512;
+/// Where the headers are enough.
+pub const KEPT_OF_A_STREAM: u16 = 128;
 
 /// A network of the device's, its name and its password drawn for the case. Neither is printed or kept.
 pub struct Network {
@@ -170,6 +182,29 @@ impl Network {
             .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the laptop: {error}")))
     }
 
+    /// The stand's phone joins it, through its settings, and has an address. Its screen has to be unlocked.
+    pub fn joined_by_the_phone(&self, cx: &mut Cx<'_>, name: &str) -> Result<PhoneJoined, Failure> {
+        let request = PhoneOperation::Join {
+            ssid: self.name.clone(),
+            passphrase: Some(self.password.clone()),
+        };
+        let given = cx
+            .operate(name, Operation::Phone { request })?
+            .finished(TAPS)?;
+        serde_json::from_value(given.result)
+            .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the phone: {error}")))
+    }
+
+    /// The phone has it no longer, as the lease's end would do.
+    pub fn forgotten_by_the_phone(&self, cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+        let request = PhoneOperation::Forget {
+            ssid: self.name.clone(),
+        };
+        cx.operate(name, Operation::Phone { request })?
+            .finished(TAPS)?;
+        Ok(())
+    }
+
     fn router_joins(
         &self,
         cx: &mut Cx<'_>,
@@ -237,6 +272,31 @@ pub fn pings_of_the_laptop(cx: &mut Cx<'_>, name: &str) -> Result<Vec<u64>, Fail
     )
 }
 
+/// Ten pings of the phone to the access point.
+pub fn pings_of_the_phone(cx: &mut Cx<'_>, name: &str) -> Result<Vec<u32>, Failure> {
+    let count = EchoCount::Ten;
+    let request = PhoneOperation::Ping {
+        address: ACCESS_POINT,
+        count,
+    };
+    let given = cx
+        .operate(name, Operation::Phone { request })?
+        .finished(JOINS)?;
+    serde_json::from_value::<PhoneEchoes>(given.result)
+        .map(|echoes| echoes.answered_us)
+        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the phone: {error}")))
+}
+
+/// Where the phone's Wi-Fi is, as it says.
+pub fn the_phone_is(cx: &mut Cx<'_>, name: &str) -> Result<PhoneWifi, Failure> {
+    let request = PhoneOperation::State;
+    let given = cx
+        .operate(name, Operation::Phone { request })?
+        .finished(JOINS)?;
+    serde_json::from_value(given.result)
+        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the phone: {error}")))
+}
+
 /// The laptop's address there: the one of the device's leases that is this host's.
 pub fn the_laptop_s() -> Result<Ipv4Addr, Failure> {
     (CLIENT.to_bits()..ROUTER_THERE.to_bits())
@@ -251,11 +311,11 @@ pub fn the_laptop_s() -> Result<Ipv4Addr, Failure> {
 }
 
 /// The router listens to the network's channel; what it hears goes to the run's `file`.
-pub fn the_router_listens(cx: &mut Cx<'_>, file: &str) -> Result<Operating, Failure> {
+pub fn the_router_listens(cx: &mut Cx<'_>, file: &str, octets: u16) -> Result<Operating, Failure> {
     let request = RouterOperation::MonitorCapture {
         channel: CHANNEL,
         width: CaptureWidth::Ht20,
-        octets: KEPT,
+        octets,
     };
     let listening = cx.operate(file, Operation::Router { request })?;
     listening.ready(JOINS)?;
