@@ -6,7 +6,7 @@ use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, StationHe, StationReceive};
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
-    GivenFrame, GroupWord, Keys, LetGo, LinkFacts, NewKey, Permit, SaysHow, StationCommand,
+    GivenFrame, GroupWord, Keys, LetGo, LinkRoom, NewKey, Permit, SaysHow, StationCommand,
     StationEnd, StationIs, StationTickets, Then, TicketOf, Watched, kind,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
@@ -260,10 +260,13 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::Watch(ticket, of))
     }
 
-    /// Tell the engine of the link what `facts` makes, in the room that it goes in; `None` while a word of it is on its way.
-    pub(super) fn link(&mut self, facts: impl FnOnce() -> LinkFacts<K>) -> Option<Command<T, K>> {
+    /// Tell the engine of the link what `fill` lays in the room that it goes in; `None` while a word of it is on its way.
+    pub(super) fn link(
+        &mut self,
+        fill: impl FnOnce(EmptyLinkRoom<K>) -> LinkRoom<K>,
+    ) -> Option<Command<T, K>> {
         let (ticket, room) = self.permits_mut()?.link.take(())?;
-        Some(StationCommand::Link(ticket, Occupied::fill(room, facts())))
+        Some(StationCommand::Link(ticket, fill(room)))
     }
 
     /// End the link; `None` while its end is on its way.

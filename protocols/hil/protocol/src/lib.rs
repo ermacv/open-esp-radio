@@ -13,9 +13,10 @@ mod boot;
 
 pub use boot::*;
 
-use oer_protocols_host_link_wire::CRASH_ADDRESSES;
-use postcard_schema::Schema;
-use serde::{Deserialize, Serialize};
+use oer_protocols_host_link_wire::{CRASH_ADDRESSES, Message};
+use postcard_schema::{Schema, schema::NamedType};
+use serde::ser::{SerializeSeq as _, SerializeStruct as _};
+use serde::{Deserialize, Serialize, Serializer};
 
 oer_protocols_host_link_wire::messages! {
     endpoint GetBootStatus = "base/boot/get" => BootEvidence;
@@ -84,6 +85,44 @@ pub struct GetCrashStack;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct CrashStack {
     pub found: heapless::Vec<FoundAddress, CRASH_ADDRESSES>,
+}
+
+/// Addresses of code that are kept elsewhere than in a [`CrashStack`].
+pub trait KeepsAddresses {
+    /// They, from `sp` up: at most [`CRASH_ADDRESSES`], and the same ones each time.
+    fn found(&self) -> impl Iterator<Item = FoundAddress>;
+}
+
+/// [`CrashStack`] as the device writes it: each address goes from where it is kept into the frame.
+pub struct CrashStackTold<K>(pub K);
+
+impl<K> Schema for CrashStackTold<K> {
+    const SCHEMA: &'static NamedType = CrashStack::SCHEMA;
+}
+
+impl<K: KeepsAddresses> Message for CrashStackTold<K> {
+    const PATH: &'static str = CrashStack::PATH;
+}
+
+impl<K: KeepsAddresses> Serialize for CrashStackTold<K> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut told = serializer.serialize_struct("CrashStack", 1)?;
+        told.serialize_field("found", &Addresses(&self.0))?;
+        told.end()
+    }
+}
+
+/// The addresses of a [`CrashStackTold`], one behind the other.
+struct Addresses<'k, K>(&'k K);
+
+impl<K: KeepsAddresses> Serialize for Addresses<'_, K> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut found = serializer.serialize_seq(Some(self.0.found().count()))?;
+        for address in self.0.found() {
+            found.serialize_element(&address)?;
+        }
+        found.end()
+    }
 }
 
 /// An address of code on a stack.

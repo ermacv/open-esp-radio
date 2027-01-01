@@ -63,7 +63,7 @@ type FromNetwork<
 
 /// What the network's end knows of a peer's link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Told {
+pub(crate) enum Told {
     /// All: it read the last change.
     All,
     /// The last change is in the lane.
@@ -211,7 +211,7 @@ pub struct Radio<
     /// What waits by priority, taken from the marks and not yet by the engine: never dropped, but
     /// held while a change of the peer's link is not read.
     waits: [Peers; PRIORITIES],
-    links: [Told; PEERS],
+    links: &'p mut [Told; PEERS],
     lacked: Cell<Lacked>,
     stands: PhantomData<fn() -> H>,
 }
@@ -237,7 +237,7 @@ impl<
         place: &'p mut MaybeUninit<Self>,
         (lane, units, empty): ToNetwork<'p, B, L, C, PEERS, MSDU, UNITS, COPIES, LANE, N, M>,
         (answers, places): FromNetwork<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
-        (marks, marked): (Marked<'p>, &'p N),
+        (marks, marked, links): (Marked<'p>, &'p N, &'p mut [Told; PEERS]),
     ) -> &'p mut Self {
         place.write(Self {
             lane,
@@ -252,7 +252,7 @@ impl<
             marks,
             marked,
             waits: [Peers::NONE; PRIORITIES],
-            links: [Told::All; PEERS],
+            links,
             lacked: Cell::new(Lacked::Nothing),
             stands: PhantomData,
         })
@@ -311,9 +311,9 @@ impl<
             }
         }
         for peer in self.marks.read.take().each() {
-            match peer.index().read(&self.links) {
+            match peer.index().read(self.links) {
                 Told::Behind(station) => self.tell(peer, station),
-                Told::InLane | Told::All => *peer.index().slot(&mut self.links) = Told::All,
+                Told::InLane | Told::All => *peer.index().slot(self.links) = Told::All,
                 Told::Here(_) => {}
             }
         }
@@ -321,15 +321,15 @@ impl<
 
     /// Whether the network has read the last change of `peer`'s link.
     fn is_read(&self, peer: Peer<PEERS>) -> bool {
-        peer.index().read(&self.links) == Told::All
+        peer.index().read(self.links) == Told::All
     }
 
     /// The link of `peer` changed.
     fn change(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
-        match peer.index().read(&self.links) {
+        match peer.index().read(self.links) {
             Told::All => self.tell(peer, station),
             Told::InLane | Told::Behind(_) => {
-                *peer.index().slot(&mut self.links) = Told::Behind(station);
+                *peer.index().slot(self.links) = Told::Behind(station);
             }
             Told::Here(_) => self.tell(peer, station),
         }
@@ -365,7 +365,7 @@ impl<
 
     /// Put the change in the lane, where `peer` has none; it stays here where the lane has no cell.
     fn tell(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
-        *peer.index().slot(&mut self.links) = match self.lane.try_reserve() {
+        *peer.index().slot(self.links) = match self.lane.try_reserve() {
             Some(cell) => {
                 cell.send(Down::Link { peer, to: station });
                 Told::InLane
@@ -548,7 +548,7 @@ impl<
     fn raised(&mut self) -> QueueSet<PEERS> {
         self.look();
         for peer in Peer::every() {
-            if let Told::Here(station) = peer.index().read(&self.links) {
+            if let Told::Here(station) = peer.index().read(self.links) {
                 self.tell(peer, station);
             }
         }

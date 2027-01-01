@@ -654,7 +654,7 @@ pub trait DeviceTypes {
     type Denial;
     /// The memory of one buffer, whose octets are its MPDU's room: the device gives it
     /// out once, to the book ([`Book::give`]), and has it back for a lay and a rewrite.
-    type Memory: AsMut<[u8]>;
+    type Memory: AsMut<[u8]> + 'static;
     /// What a lay answers of its frame, for each chain the frame goes in.
     type Laid: Copy;
 }
