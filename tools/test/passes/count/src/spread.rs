@@ -62,7 +62,7 @@ mod tests {
     fn the_results_and_their_order_are_those_of_one_worker() {
         let work: Vec<(u64, u64)> = (0..200).map(|piece| (piece / 50, piece)).collect();
         let reads =
-            |program: u64| (0..1_000).fold(program, |sum, more| sum * 31 + more % 7 & 0xffff);
+            |program: u64| (0..1_000).fold(program, |sum, more| (sum * 31 + more % 7) & 0xffff);
         let does = |kept: &mut Option<(u64, u64)>, (program, piece): &(u64, u64)| {
             let image = match *kept {
                 Some((of, image)) if of == *program => image,

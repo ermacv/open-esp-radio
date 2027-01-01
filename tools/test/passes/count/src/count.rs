@@ -7,7 +7,7 @@
 //! it runs.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use oer_analysis_riscv_decode::Width;
@@ -203,7 +203,7 @@ impl Bus for Behind<'_> {
 /// Functions by their names, and what each had. Every instruction is laid to two, so they are known by their places.
 #[derive(Default)]
 struct Functions {
-    places: HashMap<String, usize>,
+    places: BTreeMap<String, usize>,
     had: Vec<(String, Of)>,
     /// The lines that each ran through in this go.
     lines: Vec<BTreeSet<u32>>,
@@ -258,7 +258,7 @@ struct Counting<'a> {
     /// The packages that stand around what is counted.
     around: &'a [String],
     seen: &'a Seen,
-    places: HashMap<u32, Place>,
+    places: BTreeMap<u32, Place>,
     callers: Vec<Caller>,
     /// The instruction that ran last.
     last: u32,
@@ -496,7 +496,7 @@ pub(crate) fn count(
         image,
         around,
         seen: &seen,
-        places: HashMap::new(),
+        places: BTreeMap::new(),
         callers: Vec::new(),
         last: 0,
         counts: false,
