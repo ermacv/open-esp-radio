@@ -40,9 +40,11 @@ fn associated_as(color: u8, identifier: u16, padding: HePacketPaddings) -> Stati
         max_co_hosted_bssid_indicator: None,
     };
     let identifier = AidField::from_bytes(identifier.to_le_bytes());
-    StationHe::He(
-        HeAssociation::new(&peer, identifier, MinimumMpduStartSpacing::Us8).expect("in range"),
-    )
+    StationHe::He {
+        association: HeAssociation::new(&peer, identifier, MinimumMpduStartSpacing::Us8)
+            .expect("in range"),
+        set: None,
+    }
 }
 
 /// Each color, identifier and constellation's padding is another state of the MAC, and an association that
@@ -117,7 +119,7 @@ fn the_mac_holds_what_an_association_says() {
     }
     let bss = StationHe::Bss {
         color: match associated_as(5, 1, HePacketPaddings::all(HePacketPadding::None)) {
-            StationHe::He(association) => association.color(),
+            StationHe::He { association, .. } => association.color(),
             _ => unreachable!(),
         },
         set: None,
@@ -143,7 +145,10 @@ fn the_mac_holds_what_an_association_says() {
     let association = |index| {
         let padding = HePacketPaddings::all(HePacketPadding::Us8);
         match associated_as(5, 1, padding) {
-            StationHe::He(association) => StationHe::He(association.in_set(of_set(index))),
+            StationHe::He { association, .. } => StationHe::He {
+                association,
+                set: of_set(index),
+            },
             _ => unreachable!(),
         }
     };

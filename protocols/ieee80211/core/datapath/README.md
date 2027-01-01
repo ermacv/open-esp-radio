@@ -203,14 +203,16 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 
 | Kind | Which | Out at the most |
 |---|---|---|
-| `Stranger` | of somebody who joins our access point, or overheard; the word that an address without a link sent data or a PS-Poll to our access point | two, one an address |
+| `Stranger` | of somebody who joins our access point, or overheard | two with the next, one an address |
+| `Lost` | the word that an address without a link sent to our access point what only a client may | one over all addresses |
 | `Open` | in the open, in the name of a linked peer or of the access point whose BSS the station's rule names | three with those, one a client, two of a station's access point |
 | `Beacon` | the same, a beacon | one of the station's two |
 | `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always, before the link too where its rule names that one | all four, one a peer |
 | `Proven` | verified under its peer's key | all four, one a peer |
 
 - **The word of a stranger** (`Told::stranger`) goes up in the order of the frames, with an address and a ticket and no frame: it
-  takes no place of the port's. Without a ticket it is dropped, and counted with the strangers' frames.
+  takes no place of the port's. Without a ticket it is dropped, and counted with the strangers' frames. One is out at a time,
+  so a flood of them leaves the other ticket of the strangers to who joins.
 - So no management frame that anybody can send takes the last unit. Forged EAPOL can, for a
   handshake's messages come before there is a key; it holds no verified frame of its peer up.
 - The price of the kept beacon: with it and one more open frame unread, a Deauthentication that is
@@ -380,8 +382,9 @@ key before:
   its queue it is withdrawn and told as left behind.
 
 **What an access point is told of its clients** beside their frames is a stranger alone
-(`Told::stranger`), before the frame's own way: data or a PS-Poll came from an address that has no
-link. That a client fell asleep, listens again or polls the engine reads from the ring and acts on
+(`Told::stranger`), before the frame's own way: data, a PS-Poll or a BlockAckReq came from an address that has no
+link. Data that is sealed says it too: the port has no key for it and gives its header alone (`RxHead::Keyless`), which comes
+to nobody and tells nothing of a client that has a link. That a client fell asleep, listens again or polls the engine reads from the ring and acts on
 itself. A poll that names another identifier than the client's own is ignored.
 
 When a client was last heard is read by the client's command (`ClientWord::Reads`), and the answer has

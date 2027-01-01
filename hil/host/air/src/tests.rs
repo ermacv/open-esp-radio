@@ -12,7 +12,7 @@ use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
     Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
-use crate::{Sleep, beacons_late, behind_the_beat};
+use crate::{Sleep, beacons_late, behind_the_beat, open_ends};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -955,6 +955,24 @@ fn a_beacon_s_lateness_is_its_timestamp_behind_the_interval() {
         beacons_late(&file.octets, Eui48::new(SENDER)).unwrap(),
         [90, 102_399].map(Duration::from_micros)
     );
+}
+
+/// An access point's open Deauthentications are told with whom they are to and why; a sealed one, another's and another frame are not.
+#[test]
+fn the_open_ends_of_an_access_point_are_told() {
+    const ENDS: [u8; 2] = [0xc0, 0];
+    let mut file = File::new();
+    for frame in [
+        between(ENDS, SENDER, STRANGER, &[6, 0]),
+        between([0xc0, 0x40], SENDER, STRANGER, &[7, 0]),
+        between(ENDS, STRANGER, SENDER, &[3, 0]),
+        between([0x80, 0], SENDER, STRANGER, &[9, 0]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let told = open_ends(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = told.iter().map(|end| (end.to, end.reason));
+    assert_eq!(told.collect::<Vec<_>>(), [(Eui48::new(STRANGER), 6)]);
 }
 
 #[test]

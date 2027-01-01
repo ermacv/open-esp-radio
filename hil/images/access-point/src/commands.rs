@@ -1,16 +1,19 @@
 //! The host's commands, carried out by the application's ends of the access point.
 
+use core::future::poll_fn;
 use oer::access_point::{
     self, AccessPointRefusal, ApClientLimit, ApProfile, Asker, Named as Taken, Network,
     NetworkName, Passphrase, Password, PersonalTransition, RsnOverriding, SaePassword, ServeEnd,
     Shown, Ssid, Started,
 };
-use oer::time::Clock;
+
+use oer::time::{Clock, Duration, Timer};
 use oer_hil_echo::link::End;
 use oer_hil_services_access_point::{
-    CLIENTS, Commander, EndRadio, Halt, Halted, NameNetwork, Named, RadioEnded, Security, Serve,
-    Served,
+    CLIENTS, Commander, EndRadio, Halt, Halted, NameNetwork, Named, RadioEnded, Restart, Restarts,
+    Security, Serve, Served,
 };
+use oer_portable_memory_hand_over::one_context::Bell;
 
 use crate::settings::DTIM;
 use crate::stands::{AsksClients, AsksStanding, why};
@@ -18,21 +21,24 @@ use crate::stands::{AsksClients, AsksStanding, why};
 type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
 /// The access point's ends that the host's commands need.
-pub struct Commands<C> {
+pub struct Commands<'a, C> {
     network: End<'static, ApProfile<CLIENTS>, Taken<CLIENTS>, Wakes, Wakes>,
     serve: End<'static, (), ServeEnd, Wakes, Wakes>,
     halt: End<'static, (), (), Wakes, Wakes>,
     stop: End<'static, (), (), Wakes, Wakes>,
     secrets: Asker<'static>,
     clock: C,
+    restarts: &'a Bell,
 }
 
-impl<C> Commands<C> {
-    /// They, over the ends of an access point, and those for its standing and its clients.
+impl<'a, C> Commands<'a, C> {
+    /// They, over the ends of an access point, and those for its standing and its clients. `restarts` rings as the chip is to
+    /// start anew ([`asked_to_restart`]).
     pub fn over(
         asks: access_point::Asks<'static, 'static, CLIENTS>,
         secrets: Asker<'static>,
         clock: C,
+        restarts: &'a Bell,
     ) -> (Self, AsksStanding, AsksClients) {
         let commands = Self {
             network: End::Here(asks.network),
@@ -41,6 +47,7 @@ impl<C> Commands<C> {
             stop: End::Here(asks.stop),
             secrets,
             clock,
+            restarts,
         };
         (commands, asks.standing, asks.clients)
     }
@@ -60,7 +67,18 @@ fn network(asked: &NameNetwork) -> Option<Network> {
     })
 }
 
-impl<C: Clock> Commander for Commands<C> {
+/// How long an answer has to leave before the chip's reset.
+const LEAVES: Duration = Duration::from_millis(50);
+
+/// Wait until the host asked for another start, by `restarts`, and its answer is out.
+pub async fn asked_to_restart(restarts: &Bell, timer: &impl Timer) {
+    poll_fn(|cx| restarts.poll(cx)).await;
+    if let Some(left) = timer.now().checked_add(LEAVES) {
+        timer.wait_until(left).await;
+    }
+}
+
+impl<C: Clock> Commander for Commands<'_, C> {
     async fn name_network(&mut self, asked: NameNetwork) -> Named {
         let Some(network) = network(&asked) else {
             return Named::Unfit;
@@ -115,6 +133,11 @@ impl<C: Clock> Commander for Commands<C> {
             Some(()) => Halted::Done,
             None => Halted::Unserved,
         }
+    }
+
+    async fn restart(&mut self, Restart: Restart) -> Restarts {
+        self.restarts.ring();
+        Restarts
     }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {

@@ -773,6 +773,7 @@ fn config() -> ApConfig<ModelCaps> {
                 retry: NonZeroDuration::constant::<200_000>(),
                 timeout: NonZeroDuration::constant::<1_024_000>(),
             },
+            stranger: NonZeroDuration::constant::<1_000_000>(),
             agreements: ClientAgreements::Nothing,
         })
         .unwrap(),

@@ -2787,6 +2787,75 @@ pub fn a_sealed_frame_is_not_said_to_be_verified<'id, H, const G: usize, const A
     data.rest(&mut rights);
 }
 
+/// **What the port has no key for is its header alone**: Data to an access point's own address that says it is sealed is handed
+/// so where the rule asks for it (`ReceiveRule::Keyless`), without an octet, and by another rule never so; one to another address
+/// not at all. Nobody can take it for a frame then.
+pub fn a_frame_without_a_key_is_its_header_alone<
+    'id,
+    H,
+    const P: usize,
+    const G: usize,
+    const A: usize,
+>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationAccessPointLayout<P, G, A>>,
+    settings: TwoInterfaces<<H::Port as PortBase<'id>>::Caps>,
+    asks: oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive<
+        <H::Port as PortBase<'id>>::Caps,
+    >,
+) where
+    H: Harness<'id, StationAccessPointLayout<P, G, A>>,
+{
+    const SEALED_TO_DS: [u8; 2] = [0x08, 0x41];
+    let running = run(harness, &mut rights);
+    let (station, access_point) = rights.data.take().expect("the rights are home");
+    let mut rule = RulePlace::new(access_point.receive);
+    let own = settings.access_point;
+    set_rule(harness.port(), &mut rule, own, &settings.access_point_rule);
+    let from = settings.client.get();
+    let ours = frame_to(SEALED_TO_DS, [own.get(), from, own.get()]);
+    let others = frame_to(SEALED_TO_DS, [settings.station.get(), from, own.get()]);
+    let handed = |harness: &mut H, frame: &[u8]| {
+        harness.land_sealed(frame);
+        let mut round = Round::open(harness.port(), NOW);
+        let handed = round.staged().map(|unit| {
+            let given = round.unit(&unit);
+            let told = (
+                match given.head {
+                    RxHead::Keyless(header) => Some(header.transmitter),
+                    _ => None,
+                },
+                given.head.header().is_none(),
+                given.bytes.len(),
+            );
+            round.release(unit);
+            told
+        });
+        let _ = round.close();
+        handed
+    };
+    let told = handed(harness, &ours).and_then(|(sender, ..)| sender);
+    assert_eq!(told, None, "no rule asks for it");
+    let RuleNow::Set(mut set) = rule.now() else {
+        panic!("the rule is set");
+    };
+    set.change(harness.port(), &asks, SEALED);
+    assert_eq!(
+        handed(harness, &ours),
+        Some((Some(from), true, 0)),
+        "its sender alone is told"
+    );
+    assert_eq!(handed(harness, &others), None, "it is not ours");
+    end_rule(harness.port(), &mut rule);
+    stop(harness, &mut rights, running);
+    let access_point = InterfaceRights {
+        receive: rule.into_off().expect("the rule is off"),
+        ..access_point
+    };
+    rights.data = Some((station, access_point));
+    let _released = retire_whole(harness, rights);
+}
+
 /// **A unit says whether its key is still there**: a frame that began before its
 /// key was replaced and lands after it, and one that lay in the ring meanwhile, are
 /// told as verified under an earlier key; one that began after the write under the

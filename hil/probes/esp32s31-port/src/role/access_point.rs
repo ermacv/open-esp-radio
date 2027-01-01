@@ -86,6 +86,15 @@ pub(crate) const fn probe(
     Err(Refusal::Role)
 }
 
+/// An access point has no frame of a controller's own to give.
+pub(crate) const fn forge(
+    _on: On<'_, '_, '_, '_, '_>,
+    _from: [u8; 6],
+    _asked: &oer_hil_services_wifi_port::Forge,
+) -> Result<Rest, Refusal> {
+    Err(Refusal::Role)
+}
+
 /// An access point has no station's rule.
 pub(crate) const fn listens(
     _on: On<'_, '_, '_, '_, '_>,

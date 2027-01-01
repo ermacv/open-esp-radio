@@ -881,6 +881,23 @@ fn one_stops_while_the_other_runs() {
     });
 }
 
+/// A sealed frame that the port has no key for is its header alone, and by the rule that asks for it.
+#[test]
+fn a_frame_without_a_key_is_its_header_alone() {
+    let asks = oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive {
+        filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER.union(ReceiveRule::Keyless.set()))
+            .unwrap(),
+    };
+    installed_as::<StationAccessPointModel<2>>(|mut model, rights| {
+        suite::a_frame_without_a_key_is_its_header_alone(
+            &mut model,
+            rights,
+            two_interfaces(),
+            asks,
+        );
+    });
+}
+
 /// The case fails on a model whose key removal takes the other
 /// interface's keys.
 #[test]

@@ -140,7 +140,9 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
     // SOURCE(esp32s31): HW_WIFIMAC_SCAN_RULE_WITHOUT_A_BSSID_20261228.
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
     // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
-    access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
+    access_point_receive_filters: ReceiveRule::BSS_MEMBER
+        .union(ReceiveRule::ProbeRequests.set())
+        .union(ReceiveRule::Keyless.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
     rx_block_ack_max_window: Some(BlockAckWindow::constant::<64>()),
     rx_amsdu_in_ampdu: crate::RX_AMSDU_IN_AMPDU,

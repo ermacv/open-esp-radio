@@ -12,9 +12,9 @@ use core::{
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, GroupHeard, Join, Joined,
-    Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received, Refusal,
-    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, StoppedBy, TakenBack, Width,
+    self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, Forged, GroupHeard, Join,
+    Joined, Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received,
+    Refusal, Reinstalled, Renew, Renewed, Settled, Stay, Stopped, StoppedBy, TakenBack, Width,
 };
 use oer_ip_espressif_wifi_mac_block::{CHANNEL_BUSY_RATE, transmit::TxInstallation};
 use oer_portable_machine_riscv::OnHart;
@@ -44,7 +44,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ask::{Ask, Reply, Settling, To, attempts};
+use crate::ask::{Ask, Own, Reply, Settling, To, attempts};
 use crate::ends::{EVERYBODY, Ends, Granted, PRIORITY};
 use crate::image::{Answer, DataNotify, ends};
 use crate::lines::Lines;
@@ -365,9 +365,13 @@ async fn live<'id, 'w>(
                         Ok(None) => Reply::Host(Answer::GroupHeard(GroupHeard::Hung)),
                         Err(refusal) => Reply::Refused(refusal),
                     },
-                    Ask::Probe(asked) => {
-                        Reply::Host(Answer::Probed(radio.probes(asked, timer).await))
-                    }
+                    Ask::Own(own, frames) => match (own, radio.sends(own, frames, timer).await) {
+                        (_, Err(refusal)) => Reply::Refused(refusal),
+                        (Own::Probes, Ok(sent)) => Reply::Host(Answer::Probed(Probed::Sent(sent))),
+                        (Own::Forged(_), Ok(sent)) => {
+                            Reply::Host(Answer::Forged(Forged::Sent(sent)))
+                        }
+                    },
                     Ask::Listen(asked) => host(
                         role::listens(radio.on(timer.now()), asked.to),
                         Answer::Listening(Listening::Listens),
@@ -739,10 +743,21 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         key: Option<service::Key>,
         timer: &DataTimer<'_>,
     ) -> Result<Option<FrameEnd>, Refusal> {
-        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let own = self.identity.station.get().octets();
         let before = ends();
         let owed = role::probe(self.on(timer.now()), own, key)?;
+        self.ended(owed, before, timer).await
+    }
+
+    /// The end of the frame of the station's whose sending left `owed`, and which went behind `before` ends; `None` where the
+    /// port asked for its stop first.
+    async fn ended(
+        &mut self,
+        owed: Owed,
+        before: u32,
+        timer: &DataTimer<'_>,
+    ) -> Result<Option<FrameEnd>, Refusal> {
+        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         self.owed = self.owed.and(owed);
         loop {
             let (owed, end) = role::probed(self.on(timer.now()));
@@ -782,30 +797,47 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         }
     }
 
-    /// Send the Probe Requests of `asked`, each behind the time that the last one's answer has: an
-    /// access point answers one at a time.
-    async fn probes(&mut self, asked: service::Probe, timer: &DataTimer<'_>) -> Probed {
-        if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
-            return Probed::Refused(Refusal::Frames);
+    /// Send `frames` of `own`, one as the other ended: how many went. An access point answers one Probe Request at a time, so
+    /// each goes behind the time that the last one's answer has.
+    async fn sends(
+        &mut self,
+        own: Own,
+        frames: u16,
+        timer: &DataTimer<'_>,
+    ) -> Result<u16, Refusal> {
+        if !(1..=service::MOST_FRAMES).contains(&frames) {
+            return Err(Refusal::Frames);
         }
-        let mut sent = 0_u16;
-        for _ in 0..asked.frames {
-            match self.probe(None, timer).await {
-                Ok(Some(FrameEnd::Delivered)) => sent = sent.saturating_add(1),
-                Ok(Some(FrameEnd::NotAcknowledged | FrameEnd::NotSent(_))) => {}
-                Ok(None) => break,
-                Err(refusal) => return Probed::Refused(refusal),
-            }
-            let Some(until) = timer.now().checked_add(BETWEEN_PROBES) else {
-                break;
+        let mut went = 0_u16;
+        for number in 0..frames {
+            let end = match own {
+                Own::Probes => self.probe(None, timer).await?,
+                Own::Forged(asked) => {
+                    let from = service::forged(asked.first.wrapping_add(number));
+                    let before = ends();
+                    let owed = role::forge(self.on(timer.now()), from, &asked)?;
+                    self.ended(owed, before, timer).await?
+                }
             };
-            while timer.now() < until {
+            match end {
+                // Nobody answers a Probe Request, and nobody hears who answers a forged frame.
+                Some(FrameEnd::Delivered | FrameEnd::NotAcknowledged) => {
+                    went = went.saturating_add(1)
+                }
+                Some(FrameEnd::NotSent(_)) => {}
+                None => break,
+            }
+            let behind = match own {
+                Own::Probes => timer.now().checked_add(BETWEEN_PROBES),
+                Own::Forged(_) => None,
+            };
+            while let Some(until) = behind.filter(|until| timer.now() < *until) {
                 if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
-                    return Probed::Sent(sent);
+                    return Ok(went);
                 }
             }
         }
-        Probed::Sent(sent)
+        Ok(went)
     }
 
     /// Frames for `to` are to go, by its address: what settles is counted from here on.

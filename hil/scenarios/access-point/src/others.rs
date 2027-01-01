@@ -5,23 +5,28 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining};
+use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining, open_ends};
 use oer_hil_host_echo::link::{Beside, Goes, LASTS, from_the_device, from_the_device_at, moved};
 use oer_hil_host_echo::traffic::{ECHO, datagrams_from, stream_from};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
-use oer_hil_services_access_point::{Akm, Client, Clients, Management, Protection, Security};
+use oer_hil_services_access_point::{
+    Akm, Client, Clients, Management, Protection, Restart, Security,
+};
 use oer_hil_services_link::{MoveDatagrams, Way};
 use oer_lab_records::station::{ACCESS_POINT_OVER_THE_ROUTER, StationPower, StationSecurity};
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
 use crate::network::{
-    ACCESS_POINT, KEPT, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop, the_laptop_s,
-    the_router_listens,
+    ACCESS_POINT, KEPT, KEPT_OF_A_STREAM, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop,
+    the_laptop_s, the_router_listens,
 };
-use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
+use crate::{
+    ANSWER, DUT, STREAM, awaits, awaits_within, clients, ends, halts, none_lost, refused, stands,
+    the_one,
+};
 
-pub const CASES: [Case; 6] = [
+pub const CASES: [Case; 7] = [
     Case {
         name: "the-laptop",
         within: Duration::from_secs(600),
@@ -41,6 +46,11 @@ pub const CASES: [Case; 6] = [
         name: "two-clients",
         within: Duration::from_secs(420),
         run: two_clients,
+    },
+    Case {
+        name: "another-start",
+        within: Duration::from_secs(420),
+        run: another_start,
     },
     Case {
         name: "a-sleeper",
@@ -172,6 +182,72 @@ fn joins_and_leaves(
     )?;
     none_lost(&lost)?;
     Ok(client)
+}
+
+/// The board starts anew under the laptop, which sends on, and serves the same network: the laptop is told that it has lost its
+/// association and joins again. How long it was without one is told, and what of the access point's the router heard.
+fn another_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// A client that nobody tells anything finds it out by itself behind half a minute and more.
+    const BACK: Duration = Duration::from_secs(120);
+    const TOLD_SOON: Duration = Duration::from_secs(10);
+    const EACH: Duration = Duration::from_millis(50);
+    let mut all = Vec::new();
+    for (by, security) in [
+        (StationSecurity::Wpa2, Security::Wpa2),
+        (StationSecurity::Wpa3, Security::Wpa3),
+    ] {
+        let (network, _) = Network::named(cx, security)?;
+        network.serves(cx)?;
+        let name = format!("{by:?}");
+        let joined = network.joined_by_the_laptop(cx, &name, (by, StationPower::Awake))?;
+        awaits(cx, |now| now.iter().count() == 1)?;
+        let socket = connected(the_laptop_s()?, ACCESS_POINT)?;
+        let own = Eui48::new(stands(cx)?.own);
+        let over = AtomicBool::new(false);
+        let (listens, without) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !over.load(Ordering::Relaxed) {
+                    // Nobody is there to take it for a while.
+                    let _lost = socket.send(&[0; 64]);
+                    std::thread::sleep(EACH);
+                }
+            });
+            let ran = (|| {
+                let listens = the_router_listens(cx, &format!("{name}.pcap"), KEPT_OF_A_STREAM)?;
+                // At once, for a client that heard no beacon for some two seconds has left by itself.
+                cx.device(DUT)?.call(Restart, ANSWER)?;
+                cx.device(DUT)?.follow_restart()?;
+                network.names(cx)?;
+                network.serves(cx)?;
+                let begun = Instant::now();
+                awaits_within(cx, BACK, |now| now.iter().count() == 1)?;
+                Ok::<_, Failure>((listens, begun.elapsed()))
+            })();
+            over.store(true, Ordering::Relaxed);
+            ran
+        })?;
+        let told = open_ends(&heard(listens)?, own).map_err(unread)?;
+        let reasons = told.iter().map(|end| end.reason).collect::<Vec<_>>();
+        let (_, left) = joined.leaves()?;
+        cx.measure(
+            &name,
+            json!({
+                "without_a_link_ms": without.as_millis(),
+                "told_by_reasons": reasons,
+                "joins": left.joins,
+            }),
+        );
+        all.push((name, without, left.joins));
+        halts(cx)?;
+        ends(cx)?;
+    }
+    for (name, without, joins) in all {
+        check(
+            without < TOLD_SOON && joins == 2,
+            format!("{name}: {without:?} without a link, and {joins} joins"),
+        )?;
+    }
+    Ok(())
 }
 
 /// The access point says of `client` what `by` is, and that its management frames are so.
