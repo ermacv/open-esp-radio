@@ -334,6 +334,11 @@ Module map:
   there are at most 255, that the channel was not measured, that the time of it has passed, or that it cannot (11.8.7).
   What is owed lies in one place of the station's room (`MeasurementReports`); a later request takes the place of what
   was not answered yet.
+  An access point may ask the station to go to another network (BSS Transition Management; 11.21.7). It goes nowhere, and
+  answers that it knows of no network to go to, whatever the request says: one to everybody has no answer. What the request
+  says of the link's end changes nothing: the link stays until it ends, and the station comes back as from any end. An HE
+  station says that it answers so (bit 19 of the Extended Capabilities), which it has to; any other answers too, and does
+  not say it.
   **The beacons of a network may come from another** (a set of BSSIDs; 11.1.3.8): the scan has each network that a frame
   tells of, and a link knows both addresses (`NamedBss`). What is always the set's (the channel, the color, the time, a
   switch) is read of the beacon, and the name, the capability, the EDCA set, the power and the group's time of the

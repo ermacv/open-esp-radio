@@ -140,6 +140,7 @@ use oer_protocols_ieee80211_wire::spectrum::{
     SupportedChannels, least_signal, tpc_report,
 };
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+use oer_protocols_ieee80211_wire::transition::{transition_refusal, transition_request};
 use oer_protocols_ieee80211_wire::tsf::TsfInstant;
 use {
     crate::{
@@ -1786,6 +1787,8 @@ struct Connected<C: InstanceChannel> {
     overlaps: Overlaps,
     /// The access point asked last at what power the station sends: the dialog, and how well the question was heard.
     asked: Option<(DialogToken, LinkMargin)>,
+    /// It asked last that the station go to another network, and was not answered yet.
+    sent_away: Option<DialogToken>,
 }
 
 impl<C: InstanceChannel> Connected<C> {
@@ -1802,6 +1805,7 @@ impl<C: InstanceChannel> Connected<C> {
             background: Absences::None,
             overlaps: Overlaps::None,
             asked: None,
+            sent_away: None,
         }
     }
 }
@@ -1997,8 +2001,9 @@ enum Sending {
     SaQuery,
     /// A DELBA ending one of the station's transmit agreements.
     Delba,
-    /// The answer to a question of the access point's for the station's power or for measurements.
-    Spectrum,
+    /// The answer to a question of the access point's: for the station's power, for measurements, or whether it goes to
+    /// another network.
+    Answer,
     /// The report of the networks that overlap this one.
     Overlaps,
 }
@@ -4352,7 +4357,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 | Sending::LinkProbe
                 | Sending::SaQuery
                 | Sending::Delba
-                | Sending::Spectrum
+                | Sending::Answer
                 | Sending::Overlaps => {}
             }
             self.background_done(connected);
@@ -5060,7 +5065,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 return Ok(Change::Keep);
             }
         }
-        let (mut switch, mut color, mut spectrum) = (None, None, None);
+        let (mut switch, mut color, mut spectrum, mut sent_away) = (None, None, None, None);
         let disconnect = match connected.protected.management_mut() {
             Some(protection) => {
                 match protection.receive(
@@ -5091,6 +5096,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                     Some(ManagementEvent::Spectrum(request)) => {
                         spectrum = Some(request);
+                        None
+                    }
+                    Some(ManagementEvent::SentAway(token)) => {
+                        sent_away = Some(token);
                         None
                     }
                     Some(ManagementEvent::BlockAck(action)) => {
@@ -5208,6 +5217,20 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             && member.spectrum.managed
         {
             self.spectrum_asked((member, connected), request, meta, now);
+        }
+        // One to everybody has no answer (IEEE Std 802.11-2024, 11.21.7.3). A later one takes the place of the one before.
+        //
+        // DEPARTURE: IEEE Std 802.11-2024, 11.21.7.3: a station that is told when it will be disassociated should look for
+        // another access point before that time. It stays until the link ends, and comes back as from any end: it goes to no
+        // other network by itself yet. So a forged request costs no more than its answer where management frames are open. The
+        // owner's word, 2027-01-01.
+        //
+        // DEPARTURE: IEEE Std 802.11-2024, 11.21.7.3: what came with the request, the address on the web of a session's end among it, shall be
+        // forwarded to who tells the user. Nobody is told: the application has no such word yet. The owner's word, 2027-01-01.
+        if let Some(token) =
+            sent_away.or_else(|| transition_request(open.filter(|_| to_one(frame))?))
+        {
+            connected.sent_away = Some(token);
         }
         let beacon = parse_sta_beacon(frame, member.network, member.association_id, stands.band());
         // Behind the news of a move a beacon names the channel that it goes to.
@@ -5946,7 +5969,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Some(action) = self.owe_tx_block_ack(member, connected, now) {
             return owed(connected, action);
         }
-        if let Some(action) = self.owe_spectrum(member, connected, now) {
+        if let Some(action) = self.owe_answer(member, connected, now) {
             return owed(connected, action);
         }
         if let Some(action) =
@@ -6170,14 +6193,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
     }
 
-    /// The answer to a question of the access point's for the station's power or for measurements.
-    fn owe_spectrum(
+    /// The answer to a question of the access point's: whether the station goes to another network, at what power it sends,
+    /// or what it measured.
+    fn owe_answer(
         &mut self,
         member: &Membership<C>,
         connected: &mut Up<'_, C>,
         now: Instant,
     ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
-        if (connected.asked.is_none() && !self.reports.is_owed())
+        if (connected.asked.is_none() && connected.sent_away.is_none() && !self.reports.is_owed())
             || frame_room(connected, self.absence, self.courier) == SendRoom::Blocked
         {
             return None;
@@ -6190,11 +6214,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 member.network.bssid(),
                 body,
                 going,
-                TxPurpose::Connected(Sending::Spectrum),
+                TxPurpose::Connected(Sending::Answer),
                 protection,
             )
         };
-        let sent = if let Some((token, margin)) = connected.asked {
+        let sent = if let Some(token) = connected.sent_away {
+            let sent = given(self, &transition_refusal(token));
+            if matches!(sent, Ok(_) | Err(NotGiven::NotMade)) {
+                connected.sent_away = None;
+            }
+            sent
+        } else if let Some((token, margin)) = connected.asked {
             let sent = given(
                 self,
                 &tpc_report(token, member.spectrum.radiates(member.power), margin),

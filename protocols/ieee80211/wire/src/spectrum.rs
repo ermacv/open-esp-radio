@@ -20,7 +20,7 @@ use crate::tsf::{TimestampField, TsfInstant};
 
 /// The number that an answer repeats of its request. Zero is that of a report that nobody asked for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct DialogToken(NonZeroU8);
+pub struct DialogToken(pub(crate) NonZeroU8);
 
 /// What an access point asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

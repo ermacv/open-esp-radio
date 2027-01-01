@@ -13,8 +13,9 @@ use oer_protocols_ieee80211_wire::bip::{IgtkKeyId, MANAGEMENT_MIC_ELEMENT_LEN};
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, parse_channel_switch_action};
 use oer_protocols_ieee80211_wire::color_change::ColorChange;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
-use oer_protocols_ieee80211_wire::spectrum::SpectrumRequest;
+use oer_protocols_ieee80211_wire::spectrum::{DialogToken, SpectrumRequest};
 use oer_protocols_ieee80211_wire::status::ReasonCode;
+use oer_protocols_ieee80211_wire::transition::transition_request;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::ManagementSubtype,
@@ -74,6 +75,8 @@ pub(super) enum ManagementEvent<'f> {
     Color(ColorChange),
     /// The access point asks of the station's power or of its channel.
     Spectrum(SpectrumRequest<'f>),
+    /// The access point would have the station, and it alone, in another network: the request's number.
+    SentAway(DialogToken),
 }
 
 pub(super) struct ManagementProtection {
@@ -168,6 +171,7 @@ impl ManagementProtection {
         }
         SaQuery::parse(body)
             .map(ManagementEvent::Query)
+            .or_else(|| transition_request(body).map(ManagementEvent::SentAway))
             .or_else(|| {
                 oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(body)
                     .map(ManagementEvent::BlockAck)

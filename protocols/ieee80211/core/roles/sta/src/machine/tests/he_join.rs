@@ -294,10 +294,10 @@ fn a_probe_says_what_the_station_is() {
                 assert_eq!(of(59), Some(&std::vec![81, 81]));
                 // Its reports of overlapping networks are of a station that is able of 40 MHz.
                 let reports = ht.map_or(0, |ht| (ht[0] >> 1) & 1);
-                // An HE station finds a network by another's beacon.
+                // An HE station finds a network by another's beacon, and answers a request to go to another network.
                 let first = 0x04 | reports;
                 let says = if he {
-                    std::vec![first, 0, 0x40]
+                    std::vec![first, 0, 0x48]
                 } else {
                     std::vec![first]
                 };

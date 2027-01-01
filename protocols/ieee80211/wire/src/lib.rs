@@ -74,6 +74,7 @@ pub mod station;
 pub mod station_beacon;
 pub mod station_power_save;
 pub mod status;
+pub mod transition;
 pub mod tsf;
 pub mod twt;
 
