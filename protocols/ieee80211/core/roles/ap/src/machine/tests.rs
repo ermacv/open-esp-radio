@@ -613,6 +613,9 @@ impl<'p> Bench<'p> {
                 self.switch = Some(switch);
                 Some(word)
             }
+            BssCommand::GroupKey(_, key_id, _) => {
+                Some(format!("the group goes under {}", key_id.key_id().value()))
+            }
             BssCommand::Stop(_) => Some("bss stops".to_string()),
         }
     }

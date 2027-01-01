@@ -2,6 +2,7 @@
 //! before the clients' (IEEE Std 802.11-2024, 11.2.3.6, f) and g)), each once, under one queue
 //! and one row of packet numbers.
 
+use super::clients_commanded::{self as commanded, End, group_key, tickets};
 use super::sleep::{Beside, Two, ends, polls, says};
 use super::*;
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -653,5 +654,125 @@ fn what_waited_for_a_key_lives_from_its_installation() {
         install(engine, &mut around, 2);
         assert_eq!(ids(&around), [21]);
         assert!(around.seen.0.is_empty());
+    });
+}
+
+/// Give the next key of the group, as its controller does once every client has it.
+fn changes<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, id: u8) {
+    // The round that is owed writes the key's removal, once the group's air is quiet.
+    if engine.bss(group_key(id), &mut around.turn()) == Rest::Round {
+        let _ = engine.round(&mut around.turn());
+    }
+}
+
+/// The group's key changes while a frame of it is on the air and another is laid: the first ends under the key it went
+/// under, the other goes under the next one, whose numbers begin anew, and no frame is lost. Only then it is told.
+#[test]
+fn the_groups_key_changes_between_two_frames() {
+    on_protected(|engine, mut around| {
+        install(engine, &mut around, 1);
+        offer(engine, &mut around, (ALL, UP0), 21..24);
+        changes(engine, &mut around, 2);
+        assert_eq!(
+            commanded::ends(engine, &mut around),
+            [],
+            "one is on the air"
+        );
+        let mut told = Vec::new();
+        for _ in 0..3 {
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+            told.extend(commanded::ends(engine, &mut around));
+        }
+        assert_eq!(told, [End::GroupKeyed(Done::Done)]);
+        assert_eq!(ids(&around), [21, 22, 23]);
+        assert_eq!(numbers(&around), [(1, 1), (1, 2), (2, 2)]);
+        let keys = [
+            KeyWritten::Installed,
+            KeyWritten::Removed,
+            KeyWritten::Installed,
+        ];
+        assert_eq!(key_ends(&around), keys);
+        assert!(around.seen.0.is_empty(), "no frame was lost");
+    });
+}
+
+/// With nothing of the group on the air the next key is there at once, and the one after it too: two identifiers take
+/// turns.
+#[test]
+fn a_quiet_groups_key_changes_at_once_and_again() {
+    on_protected(|engine, mut around| {
+        install(engine, &mut around, 1);
+        for id in [2, 1, 2] {
+            changes(engine, &mut around, id);
+            assert_eq!(
+                commanded::ends(engine, &mut around),
+                [End::GroupKeyed(Done::Done)]
+            );
+            offer(engine, &mut around, (ALL, UP0), 21..22);
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+            assert_eq!(numbers(&around).pop(), Some((1, id)));
+            assert_eq!(engine.parts.1.last_number().value(), 1);
+        }
+    });
+}
+
+/// The key changes inside the window behind a DTIM beacon: what was announced goes in it yet, under the next key.
+#[test]
+fn a_window_goes_on_over_a_change_of_the_key() {
+    on_protected(|engine, mut around| {
+        clients_keyed(engine, &mut around);
+        install(engine, &mut around, 1);
+        sleeps(engine, &mut around, CLIENT_A);
+        offer(engine, &mut around, (ALL, UP0), 21..23);
+        beacon(engine, &mut around);
+        assert_eq!(numbers(&around), [(1, 1)]);
+        changes(engine, &mut around, 2);
+        let mut told = Vec::new();
+        for _ in 0..2 {
+            ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+            told.extend(commanded::ends(engine, &mut around));
+        }
+        assert_eq!(told, [End::GroupKeyed(Done::Done)]);
+        assert_eq!(numbers(&around), [(1, 1), (1, 2)]);
+        assert_eq!(traffic(engine, &around), GroupTraffic::Nothing);
+    });
+}
+
+/// A key that finds no place to go is given back erased, and its command ends: of a network without protection, of one
+/// that stops behind it, and of data that stopped with the key before on its way out.
+#[test]
+fn a_key_that_does_not_go_comes_back() {
+    on_group(|engine, mut around| {
+        changes(engine, &mut around, 2);
+        assert_eq!(
+            commanded::ends(engine, &mut around),
+            [End::GroupKeyed(Done::Stopped)]
+        );
+        assert!(key_ends(&around).is_empty());
+    });
+    on_protected(|engine, mut around| {
+        install(engine, &mut around, 1);
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        changes(engine, &mut around, 2);
+        let _ = engine.bss(BssCommand::Stop(tickets().stop), &mut around.turn());
+        assert_eq!(
+            commanded::ends(engine, &mut around),
+            [End::GroupKeyed(Done::Stopped)],
+            "the stop waits for what is on the air"
+        );
+        ends(engine, &mut around, BEST_EFFORT, Air::Ack);
+        assert_eq!(commanded::ends(engine, &mut around), [End::Stopped]);
+        let keys = [KeyWritten::Installed, KeyWritten::Removed];
+        assert_eq!(key_ends(&around), keys);
+    });
+    on_protected(|engine, mut around| {
+        install(engine, &mut around, 1);
+        offer(engine, &mut around, (ALL, UP0), 21..22);
+        changes(engine, &mut around, 2);
+        let _ = stop_data!(engine, &mut around.turn());
+        assert_eq!(
+            commanded::ends(engine, &mut around),
+            [End::GroupKeyed(Done::Stopped)]
+        );
     });
 }
