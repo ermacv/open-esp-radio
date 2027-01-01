@@ -165,11 +165,26 @@ impl Ends {
     /// As [`Self::data`], with `packet` of `ether_type`. One of IPv4 for everyone is for everyone behind the access point too.
     pub(crate) fn data_of(&self, number: u16, ether_type: EtherType, packet: &[u8]) -> Vec<u8> {
         let is_for_all = ether_type == EtherType::IPV4 && packet.get(16..20) == Some(&[255; 4]);
+        self.framed(number, ether_type, packet, is_for_all.then_some([255; 6]))
+    }
+
+    /// As [`Self::data`], for the station `to` behind the access point.
+    pub(crate) fn data_to(&self, number: u16, packet: &[u8], to: [u8; 6]) -> Vec<u8> {
+        self.framed(number, EtherType::IPV4, packet, Some(to))
+    }
+
+    fn framed(
+        &self,
+        number: u16,
+        ether_type: EtherType,
+        packet: &[u8],
+        to: Option<[u8; 6]>,
+    ) -> Vec<u8> {
         let control = match self.way {
             Way::ToTheSystem => [0x88, 0x01],
             Way::FromTheSystem => [0x88, 0x02],
         };
-        let mut frame = self.header(control, number, is_for_all.then_some([255; 6]));
+        let mut frame = self.header(control, number, to);
         frame.extend([0, 0]);
         frame.extend([0xaa, 0xaa, 3, 0, 0, 0]);
         frame.extend(ether_type.octets());

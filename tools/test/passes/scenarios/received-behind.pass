@@ -1,0 +1,7 @@
+scenario received-behind
+of station
+
+# More than the staging has places for, and as many as an agreement's window takes.
+go
+  peer 1 sends 4 16 24 48 datagrams, before the network has its turn
+  program reads

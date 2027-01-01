@@ -29,7 +29,7 @@ use oer_soc_espressif_esp32s31_ieee80211::WINDOW;
 
 use crate::port::Caps;
 use crate::role::{ROUTER, STATION};
-use crate::whole::{OUR_IP, Power, Whose, address};
+use crate::whole::{OUR_IP, Whose, address};
 
 /// A frame of the access point's, numbered `sequence` of TID 0, with `msdu` of `ether_type`.
 fn from_access_point(sequence: u16, ether_type: EtherType, msdu: &[u8]) -> Vec<u8> {
@@ -90,9 +90,6 @@ impl Whose for OfAStation {
     }
     fn addba(_: u8) -> Vec<u8> {
         addba()
-    }
-    fn power(_: u8, _: Power, _: u16) -> Vec<u8> {
-        panic!("an access point does not sleep")
     }
 }
 

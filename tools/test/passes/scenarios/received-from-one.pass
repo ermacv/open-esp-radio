@@ -1,0 +1,10 @@
+scenario received-from-one
+of access point, station of both, access point of both
+
+there
+  clients 1 2 4 8 15
+
+# One speaks, and the others are linked and silent.
+go
+  peer 1 sends 1 4 8 32 datagrams
+  program reads

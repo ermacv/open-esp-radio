@@ -190,7 +190,7 @@ pub(crate) struct Chip<'a> {
     seen: &'a Seen,
     mark: u32,
     /// The function that asks for the case, and the case.
-    chosen: (u32, u32),
+    chosen: (Option<u32>, u32),
     /// The function that asks what the air ended.
     aired: Option<u32>,
     pauses: Vec<u32>,
@@ -204,7 +204,7 @@ pub(crate) struct Chip<'a> {
 impl<'a> Chip<'a> {
     pub(crate) fn new(
         image: &Image,
-        chosen: (u32, u32),
+        chosen: (Option<u32>, u32),
         aired: Option<u32>,
         play: Option<Arc<Play>>,
         seen: &'a Seen,
@@ -318,6 +318,11 @@ impl Chip<'_> {
         Ok(())
     }
 
+    /// What the image has no room for of the scenario that is played.
+    pub(crate) fn left_out(&self) -> Option<&str> {
+        self.played.as_ref()?.left_out.as_deref()
+    }
+
     /// Why the scenario that is played does not hold.
     pub(crate) fn failure(&self) -> Option<&str> {
         self.played.as_ref()?.failure.as_deref()
@@ -429,7 +434,7 @@ impl Bus for Chip<'_> {
     fn call(&mut self, target: At, registers: &mut Registers) -> Called {
         self.seen.calls(target, registers, self.mark);
         let (asks, case) = self.chosen;
-        if target.get() == asks {
+        if Some(target.get()) == asks {
             registers.set(Reg::A0, case);
             return Called::Taken;
         }

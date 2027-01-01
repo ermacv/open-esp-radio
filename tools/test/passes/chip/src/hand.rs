@@ -8,7 +8,7 @@ use crate::cases::{OfTheLife, Played, Way, play};
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::CLIENTS;
-use crate::says::{Axis, asked, cases, clients, frames, grows, of_clients};
+use crate::ways::{Axis, asked, cases, clients, frames, grows, of_clients};
 
 /// The case that the evaluator asks for.
 pub(crate) fn run<'id>(

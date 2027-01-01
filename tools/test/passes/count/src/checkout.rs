@@ -40,8 +40,10 @@ pub(crate) struct Asked<'a> {
 #[derive(Default)]
 pub(crate) struct Counted {
     pub(crate) cases: Vec<count::Case>,
-    /// Of each that did not come to its end, its name and why: an image may have fewer places than a case asks for.
+    /// Of each that did not come to its end, its name and why.
     pub(crate) failed: Vec<String>,
+    /// Of each that its image has no room for, its name and what it asks for.
+    pub(crate) left_out: Vec<String>,
     /// The functions of its programs.
     pub(crate) functions: never::Functions,
 }
@@ -147,25 +149,27 @@ fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
         let text = std::fs::read_to_string(root.join(&file))
             .map_err(|error| format!("{file}: {error}"))?;
         let scenario = Scenario::read(&file, &text)?;
-        if !radio::is_of(&scenario, plays) {
-            continue;
-        }
-        let way = format!("{plays}, {}", scenario.name.replace('-', " "));
-        for (choice, one) in scenario.choices() {
-            let play = radio::play(&one, plays)?;
-            let point = (!choice.is_empty()).then(|| Point {
-                way: way.clone(),
-                at: choice,
-            });
-            cases.push(image::Case {
-                at: u32::MAX,
-                name: point.as_ref().map_or_else(|| way.clone(), growth::name),
-                numbers: [0; 2],
-                point,
-                entry: image::At::new(0),
-                together: play.together(),
-                play: Some(Arc::new(play)),
-            });
+        for plays in plays.split(", ") {
+            if !radio::is_of(&scenario, plays) {
+                continue;
+            }
+            let way = format!("{plays}, {}", scenario.name.replace('-', " "));
+            for (choice, one) in scenario.choices() {
+                let play = radio::play(&one, plays)?;
+                let point = (!choice.is_empty()).then(|| Point {
+                    way: way.clone(),
+                    at: choice,
+                });
+                cases.push(image::Case {
+                    at: u32::MAX,
+                    name: point.as_ref().map_or_else(|| way.clone(), growth::name),
+                    numbers: [0; 2],
+                    point,
+                    entry: image::At::new(0),
+                    together: play.together(),
+                    play: Some(Arc::new(play)),
+                });
+            }
         }
     }
     Ok(cases)
@@ -192,21 +196,25 @@ pub(crate) fn cases(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
     }
     let results = spread::spread(&work, spread::cores(), |(_, program, places, at)| {
         let case = program.image.cases.get(*at);
-        let case = case.ok_or("the program has no such case")?;
+        let case = case.ok_or((false, "the program has no such case".to_owned()))?;
         let told = (program.bus, &program.words, *places);
         count::count(&program.image, case, program.misaligned, told)
             .map(|counted| count::Case {
                 program: program.name.clone(),
                 ..counted
             })
-            .map_err(|error| format!("{}: {error}", case.name))
+            .map_err(|error| {
+                let is_left_out = error.is::<count::LeftOut>();
+                (is_left_out, format!("{}: {error}", case.name))
+            })
     })?;
     let mut counted: Vec<_> = checkouts.iter().map(|_| Counted::default()).collect();
     for ((of, ..), result) in work.iter().zip(results) {
         if let Some(counted) = counted.get_mut(*of) {
             match result {
                 Ok(case) => counted.cases.push(case),
-                Err(error) => counted.failed.push(error),
+                Err((true, why)) => counted.left_out.push(why),
+                Err((false, why)) => counted.failed.push(why),
             }
         }
     }

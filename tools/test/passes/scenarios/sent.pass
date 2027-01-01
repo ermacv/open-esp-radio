@@ -1,0 +1,6 @@
+scenario sent
+of station
+
+go
+  program sends 1 4 8 32 datagrams to peer 1
+  air ends

@@ -1,0 +1,18 @@
+scenario sent-beside-sleepers
+of access point
+
+there
+  clients 15
+
+before
+  client 9 sleeps
+  client 10 sleeps
+  client 11 sleeps
+  client 12 sleeps
+  client 13 sleeps
+  client 14 sleeps
+  client 15 sleeps
+
+go
+  program sends 32 datagrams to the first 8 clients by turns
+  air ends

@@ -57,7 +57,7 @@ pub(crate) struct Enters {
     /// Its entry.
     pub(crate) at: At,
     /// The function whose answer is the case to run.
-    pub(crate) chosen: u32,
+    pub(crate) chosen: Option<u32>,
     /// The function that a case ends in.
     pub(crate) over: u32,
     /// The function that is called with a frame that lands.
@@ -159,7 +159,10 @@ impl Image {
         };
         // What a program says to the evaluator lies with its cases, or in a module of its own.
         let says = |name: &str| {
-            begins(&format!("::says::{name}")).or_else(|_| begins(&format!("::cases::{name}")))
+            ["says", "ways", "cases"]
+                .iter()
+                .find_map(|module| begins(&format!("::{module}::{name}")).ok())
+                .ok_or_else(|| format!("the program has no function {name}"))
         };
         let mark = says("mark")?;
         // A program that cannot panic has none.
@@ -168,7 +171,7 @@ impl Image {
             Bus::Nothing => None,
             Bus::Devices => Some(Enters {
                 at: At::new(begins("runtime_main")?),
-                chosen: says("chosen")?,
+                chosen: says("chosen").ok(),
                 over: says("over")?,
                 lands: says("lands").ok(),
                 aired: says("aired").ok(),
@@ -229,8 +232,14 @@ impl Image {
             Ok::<_, &str>(function.name.rsplit("::").next().unwrap_or(""))
         };
         let mut cases: Vec<Case> = Vec::new();
-        for (at, (entry, together)) in
-            (0..).zip(table("::CASES")?.into_iter().zip(table("::FRAMES")?))
+        // One that an application is told of has its cases in texts.
+        let is_told = enters.is_some_and(|enters: Enters| enters.told.is_some());
+        let written = |name: &str| match table(name) {
+            Err(_) if is_told => Ok(Vec::new()),
+            table => table,
+        };
+        let entries = written("::CASES")?;
+        for (at, (entry, together)) in (0..).zip(entries.iter().copied().zip(written("::FRAMES")?))
         {
             let name = said(called(entry)?, together);
             // Two whose numbers follow from the image may be one in a small one.
@@ -249,7 +258,7 @@ impl Image {
         }
         // A program has none where nothing of it grows.
         let grows = table("::GROWS").unwrap_or_default();
-        let mut at = u32::try_from(table("::CASES")?.len())?;
+        let mut at = u32::try_from(entries.len())?;
         let (ways, _) = grows.as_chunks::<WAY>();
         for [entry, axes @ ..] in ways {
             let way = said(called(*entry)?, 0);

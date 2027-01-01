@@ -4,8 +4,7 @@
 //! silent role is not made: it would not be woken.
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -48,13 +47,12 @@ use crate::clients;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{BUFFERS, CLIENTS, PEERS, ROUTER};
-use crate::says::{Axis, asked, cases, frames, grows, of_clients, over};
+use crate::says::{fact, over, told as asks};
 use crate::whole::{
     CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds,
-    Way as Plays, address, plays,
+    address, plays,
 };
 use crate::{link, role};
-use oer_hil_plan::radio::DATAGRAMS;
 use oer_protocols_bridges_ieee80211_ethernet::Both;
 use oer_protocols_ieee80211_contracts_lower_mac::{Station, StationReceive};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -62,6 +60,7 @@ use oer_protocols_ieee80211_runtime::level::BothEnds;
 use oer_protocols_ieee80211_runtime::station;
 use oer_protocols_ieee80211_wire::phy::HtRate;
 use oer_soc_espressif_esp32s31_ieee80211::{access_point as own, station as its};
+use oer_tools_test_passes_told::{BESIDE, IS_THE_ACCESS_POINT, LINKED, PLACES};
 
 type Engine<'r, 'p, 'id, T, S, C, Q, W> = EngineOfBoth<
     'r,
@@ -102,14 +101,29 @@ type OfTheLife<'id> = (
     TransmitGate<'id>,
 );
 
-/// The case that the evaluator asks for.
+/// The scenario that the evaluator has.
 pub(crate) fn run<'id>(
     port: &mut ChipPort<'_, 'id>,
     life: OfTheLife<'id>,
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let case = asked(&WAYS, &GROWS, &MAKES);
+    let works = match asks(IS_THE_ACCESS_POINT) {
+        0 => Works::Station,
+        _ => Works::AccessPoint,
+    };
+    // The clients of our access point, which beside a station is the silent one.
+    let clients = match works {
+        Works::Station => {
+            fact(PLACES, 1);
+            asks(BESIDE)
+        }
+        Works::AccessPoint => {
+            fact(PLACES, CLIENTS as u32);
+            asks(LINKED)
+        }
+    };
+    let case = (works, clients as u8);
     with_local_network(|joined| {
         with_local_network(|served| {
             let all = pin!(generation(async |radio| {
@@ -176,7 +190,7 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
     (mut session, channel): (Session<'_>, SupportedChannel<Caps>),
     grants: (Grant<R>, Grant<U>),
     (of_station, of_the_role): (Grant<T>, (Grant<S>, Grant<C>, Grant<Q>, Grant<W>)),
-    ((way, works), linked): (Way, u8),
+    (works, linked): (Works, u8),
 ) {
     let (its_radio, its_net) = bridged::<B>(Between::Station);
     let (own_radio, own_net) = bridged::<O>(Between::AccessPoint);
@@ -397,7 +411,7 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
             panic!("the installation is not released");
         }
     });
-    let meanwhile = RefCell::new(Vec::new());
+    let meanwhile = Cell::new(false);
     macro_rules! plays {
         ($whose:ty, $net:expr, $right:expr, $interface:expr, $linked:expr) => {{
             let mut cut = Cut {
@@ -410,7 +424,7 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
                 &mut cut,
                 (&level, &meanwhile),
                 &now,
-                (way, $linked),
+                $linked,
             );
         }};
     }
@@ -436,38 +450,4 @@ fn policy(agreements: BankShare, rate: HtRate) -> InterfacePolicy<Caps, PhyRate>
         agreements,
         rates: PhyRate::Ht(rate),
     }
-}
-
-/// What a case does, and whose network plays it.
-type Way = (Plays, Works);
-
-// The other role is linked: the station to its access point, and our access point to one client where the name says no more.
-cases! {
-    both_nothing: (Plays::Nothing, Works::Station), 1, 1_u16;
-    both_received_1_by_the_station: (Plays::Received(1, 1), Works::Station), 1, 1_u16;
-    both_received_8_by_the_station: (Plays::Received(8, 1), Works::Station), 1, 8_u16;
-    both_sent_1_by_the_station: (Plays::Sent(1, 1), Works::Station), 1, 1_u16;
-    both_sent_n_by_the_station: (Plays::Sent(CHAIN as u16, 1), Works::Station), 1, CHAIN;
-    both_received_1_by_the_access_point: (Plays::Received(1, 1), Works::AccessPoint), 1, 1_u16;
-    both_received_8_by_the_access_point: (Plays::Received(8, 1), Works::AccessPoint), 1, 8_u16;
-    both_sent_1_by_the_access_point: (Plays::Sent(1, 1), Works::AccessPoint), 1, 1_u16;
-    both_sent_n_by_the_access_point: (Plays::Sent(CHAIN as u16, 1), Works::AccessPoint), 1, CHAIN;
-}
-
-/// No more than a program's socket holds unread.
-const RECEIVED: Axis = Axis::of(frames, DATAGRAMS, &[1, 4, 8, 32]);
-const SENT: Axis = Axis::of(frames, CHAIN, &[1, 4, 8, 32]);
-
-// By the clients of our access point, whichever role works: its frames go to one of them.
-grows! {
-    both_nothing_to_do: of_clients(CLIENTS), Axis::NONE
-        => |clients, _| ((Plays::Nothing, Works::Station), clients as u8);
-    both_received_by_station: of_clients(CLIENTS), RECEIVED
-        => |clients, frames| ((Plays::Received(frames as u16, 1), Works::Station), clients as u8);
-    both_sent_by_station: of_clients(CLIENTS), SENT
-        => |clients, frames| ((Plays::Sent(frames as u16, 1), Works::Station), clients as u8);
-    both_received_by_access_point: of_clients(CLIENTS), RECEIVED
-        => |clients, frames| ((Plays::Received(frames as u16, 1), Works::AccessPoint), clients as u8);
-    both_sent_by_access_point: of_clients(CLIENTS), SENT
-        => |clients, frames| ((Plays::Sent(frames as u16, 1), Works::AccessPoint), clients as u8);
 }

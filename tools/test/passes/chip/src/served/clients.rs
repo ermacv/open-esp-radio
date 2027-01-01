@@ -30,7 +30,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use oer_soc_espressif_esp32s31_ieee80211::WINDOW;
 
 use crate::role::ACCESS_POINT;
-use crate::whole::{OUR_IP, Power, Whose, address};
+use crate::whole::{OUR_IP, Whose, address};
 
 /// A header of the client's to the access point, whose third address is `to`.
 fn header(from: u8, control: [u8; 2], to: [u8; 6], number: u16) -> Vec<u8> {
@@ -86,16 +86,6 @@ impl Whose for OfAnAccessPoint {
             AmsduSupport::NotSupported,
             first,
         ));
-        frame
-    }
-    fn power(from: u8, power: Power, of: u16) -> Vec<u8> {
-        // QoS Null to the distribution system, each of its own number.
-        let (sleeps, last) = match power {
-            Power::Sleeps => (0x10, 0),
-            Power::Wakes => (0, 1),
-        };
-        let mut frame = header(from, [0xc8, 0x01 | sleeps], ACCESS_POINT, 2 * of + last);
-        frame.extend([0, 0]);
         frame
     }
 }

@@ -8,7 +8,7 @@
 //! bus = "devices"                            # what answers it: the models of the chip's devices, or "nothing"
 //! image = "oer-hil-images-station"           # whose radio's numbers its build is handed; left out, none
 //! words = "tools/test/passes/radio.toml"     # what its cases are told by ([`crate::words`]); left out, as a whole
-//! plays = "station"                          # the role of its application in the scenarios, if it has one
+//! plays = "station"                          # the role of its application in the scenarios, or several: "one, another"
 //! scenarios = "tools/test/passes/scenarios"  # their directory
 //! ```
 
@@ -42,7 +42,7 @@ pub(crate) struct Program {
     pub(crate) image: Option<String>,
     /// The file of its words, by its path in the checkout.
     pub(crate) words: Option<String>,
-    /// The role that its application plays in a scenario, and the directory of the scenarios in the checkout.
+    /// The roles that its application plays in the scenarios, and the directory of the scenarios in the checkout.
     pub(crate) plays: Option<String>,
     pub(crate) scenarios: Option<String>,
     /// The package that it is a binary of, and the features that the binary asks for.

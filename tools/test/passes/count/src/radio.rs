@@ -11,6 +11,8 @@ use crate::stream::{Loss, TEXT};
 pub(crate) const BOTH: &str = "both";
 const ACCESS_POINT: &str = "access point";
 const STATION: &str = "station";
+/// What a role is called in a radio of both, beside another that is linked and silent: as `station of both`.
+const OF_BOTH: &str = " of both";
 
 /// In the place of a station, all of them.
 const EVERYONE: u8 = 0xff;
@@ -26,6 +28,8 @@ pub(crate) enum What {
     Datagram,
     /// A request of ICMP that is echoed.
     Echo,
+    /// A datagram for this client, in no socket of ours.
+    ForAnother(u8),
     /// A whole segment of the one stream.
     Segment,
 }
@@ -49,11 +53,34 @@ pub(crate) enum Order {
     FirstLost,
 }
 
+/// How the program gives what it gives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Manner {
+    /// Once, and it all goes in this go.
+    Once,
+    /// It is what it read, and counts as that.
+    Onward,
+    /// All the while: what has not gone at the end of a go goes in the next.
+    WithoutAStop,
+}
+
+/// What the controller of an access point asked for of each client, as the program is told it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum AskedFor {
+    Nothing,
+    Watched,
+    /// And a time for which its agreement may be idle.
+    Timed,
+}
+
 /// A step: a line in the subject's own terms. A station is told by its place, from nought.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Step {
+    /// From `first`, and by turns from so many; and as the network takes the first of them so many more.
     Lands {
-        from: u8,
+        first: u8,
+        among: u8,
+        meanwhile: u32,
         what: What,
         count: u32,
         octets: u32,
@@ -62,6 +89,7 @@ pub(crate) enum Step {
     },
     /// To `first`, and by turns among so many.
     Gives {
+        manner: Manner,
         count: u32,
         octets: u32,
         first: u8,
@@ -103,12 +131,25 @@ pub(crate) enum Step {
     Beacon(Names),
 }
 
+/// Whose program it is: of one role, or of the one or the other of both.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Role {
+    Alone,
+    StationOfBoth,
+    AccessPointOfBoth,
+}
+
 /// A scenario in the subject's terms, with the line of each step.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Play {
     pub(crate) file: String,
     /// The stations that are linked.
     pub(crate) linked: u8,
+    /// The clients of the silent access point, beside a station of both.
+    pub(crate) beside: u8,
+    /// Whether the access point of a radio of both plays.
+    pub(crate) role: Role,
+    pub(crate) asked_for: AskedFor,
     /// Which way a frame of the other side goes.
     pub(crate) way: Way,
     /// The seconds of a station's lease, if its address is leased.
@@ -119,18 +160,60 @@ pub(crate) struct Play {
     pub(crate) go: Vec<(usize, Step)>,
 }
 
+/// What a scenario asks an image to have room for at once.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Needs {
+    pub(crate) unread: u32,
+    pub(crate) written: u32,
+    pub(crate) window: u32,
+}
+
 impl Play {
     /// What a go handles, by which its count is told: all that lands and all that the program gives, and one where there is
     /// neither.
     pub(crate) fn together(&self) -> u32 {
         let counts = self.go.iter().map(|(_, step)| match step {
-            Step::Lands { count, .. } | Step::Gives { count, .. } | Step::Writes { count, .. } => {
-                *count
-            }
+            Step::Lands {
+                count, meanwhile, ..
+            } => count.saturating_add(*meanwhile),
+            Step::Gives {
+                manner: Manner::Onward,
+                ..
+            } => 0,
+            Step::Gives { count, .. } | Step::Writes { count, .. } => *count,
             Step::Asks { among, .. } => (*among).into(),
             _ => 0,
         });
         counts.sum::<u32>().max(1)
+    }
+
+    /// The most that a step asks of an image: the datagrams that lie unread, and the segments under way from us and to us.
+    pub(crate) fn asks_for(&self) -> Needs {
+        let steps = self.before.iter().chain(&self.go);
+        steps.fold(Needs::default(), |most, (_, step)| match step {
+            Step::Lands {
+                what: What::Datagram,
+                count,
+                meanwhile,
+                ..
+            } => Needs {
+                unread: most.unread.max(count.saturating_add(*meanwhile)),
+                ..most
+            },
+            Step::Lands {
+                what: What::Segment,
+                count,
+                ..
+            } => Needs {
+                window: most.window.max(*count),
+                ..most
+            },
+            Step::Writes { count, .. } => Needs {
+                written: most.written.max(*count),
+                ..most
+            },
+            _ => most,
+        })
     }
 
     pub(crate) fn does_give(&self) -> bool {
@@ -142,7 +225,8 @@ impl Play {
 
 /// Whether `scenario` is of a program that `plays` this role.
 pub(crate) fn is_of(scenario: &Scenario, plays: &str) -> bool {
-    scenario.of == plays || scenario.of == BOTH
+    let mut of = scenario.of.split(" , ");
+    of.any(|of| of == plays || of == BOTH && [STATION, ACCESS_POINT].contains(&plays))
 }
 
 /// A number that one word says.
@@ -254,6 +338,38 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
             let micros = number::<u32>(many).and_then(|many| many.checked_mul(unit));
             return micros.map(Step::Passes).ok_or("it is no time that passes");
         }
+        ["each", "client", "sends", what @ ..] if plays == ACCESS_POINT => {
+            return match (what.get(1), how_many(what, WHOLE)) {
+                (Some(&("datagram" | "datagrams")), Some((count, octets, ["by", "turns"]))) => {
+                    Ok(Step::Lands {
+                        first: 0,
+                        among: linked,
+                        meanwhile: 0,
+                        what: What::Datagram,
+                        count,
+                        octets,
+                        turn: Turn::Each,
+                        order: Order::AsSent,
+                    })
+                }
+                _ => Err(UNKNOWN),
+            };
+        }
+        ["program", "sends", "on", what @ ..] => {
+            let Some((count, octets, ["to", whom @ ..])) = how_many(what, WHOLE) else {
+                return Err(UNKNOWN);
+            };
+            return match who(whom, plays)? {
+                Some((at, [])) => Ok(Step::Gives {
+                    manner: Manner::Onward,
+                    count,
+                    octets,
+                    first: of_them(at)?,
+                    among: 1,
+                }),
+                _ => Err(UNKNOWN),
+            };
+        }
         ["program", "sends", what @ ..] => {
             if let Some((count, rest)) = segments(what)? {
                 let loss = match rest {
@@ -270,11 +386,19 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
                 return Err(UNKNOWN);
             }
             let (count, octets, rest) = how_many(what, WHOLE).ok_or(UNKNOWN)?;
+            let (manner, rest) = match rest {
+                [rest @ .., ",", "without", "a", "stop"] => (Manner::WithoutAStop, rest),
+                rest => (Manner::Once, rest),
+            };
             let ["to", whom @ ..] = rest else {
                 return Err("a program sends to somebody");
             };
             let (first, among) = match whom {
                 ["each", "client", "by", "turns"] if plays == ACCESS_POINT => (0, linked),
+                ["the", "first", among, "clients", "by", "turns"] if plays == ACCESS_POINT => {
+                    let among = number::<u8>(among).filter(|among| *among != 0);
+                    (0, among.ok_or(UNKNOWN)?)
+                }
                 ["everyone"] if plays == ACCESS_POINT => (EVERYONE, 1),
                 whom => match who(whom, plays)? {
                     Some((at, [])) => (of_them(at)?, 1),
@@ -282,6 +406,7 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
                 },
             };
             return Ok(Step::Gives {
+                manner,
                 count,
                 octets,
                 first,
@@ -314,7 +439,9 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
                     _ => return Err(UNKNOWN),
                 };
                 return Ok(Step::Lands {
-                    from,
+                    first: from,
+                    among: 1,
+                    meanwhile: 0,
                     what: What::Segment,
                     count,
                     octets: TEXT,
@@ -329,19 +456,35 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
             };
             let (count, octets, rest) =
                 how_many(does.get(1..).unwrap_or_default(), whole).ok_or(UNKNOWN)?;
-            let (mut turn, mut order) = (Turn::Each, Order::AsSent);
+            let (mut turn, mut order, mut meanwhile) = (Turn::Each, Order::AsSent, 0);
+            let mut what = what;
+            let rest = match rest {
+                ["for", "client", ..] if what == What::Datagram => {
+                    let Some((at, rest)) = who(rest.get(1..).unwrap_or_default(), plays)? else {
+                        return Err(UNKNOWN);
+                    };
+                    what = What::ForAnother(of_them(at)?);
+                    rest
+                }
+                rest => rest,
+            };
             for said in rest
                 .split(|word| *word == ",")
                 .filter(|said| !said.is_empty())
             {
                 match said {
                     ["the", "first", "last"] => order = Order::FirstLast,
+                    ["and", more, "as", "the", "network", "takes", "the", "first"] => {
+                        meanwhile = number(more).ok_or(UNKNOWN)?;
+                    }
                     ["before", "the", "network", "has", "its", "turn"] => turn = Turn::BehindAll,
                     _ => return Err(UNKNOWN),
                 }
             }
             Ok(Step::Lands {
-                from,
+                first: from,
+                among: 1,
+                meanwhile,
                 what,
                 count,
                 octets,
@@ -391,7 +534,7 @@ fn of_the_stream(
         },
         Step::Lands {
             what: What::Segment,
-            from,
+            first: from,
             ..
         }
         | Step::Ends(from) => {
@@ -422,12 +565,33 @@ fn of_the_stream(
 ///
 /// A line has a word that is none of the subject's, or one that the role has not: with the file, the line and why.
 pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
+    let (plays, role) = match plays.strip_suffix(OF_BOTH) {
+        Some(ACCESS_POINT) => (ACCESS_POINT, Role::AccessPointOfBoth),
+        Some(_) => (STATION, Role::StationOfBoth),
+        None => (plays, Role::Alone),
+    };
     debug_assert!([ACCESS_POINT, STATION].contains(&plays));
-    let mut linked = 1;
+    let (mut linked, mut beside) = (1, 1);
+    let mut asked_for = AskedFor::Nothing;
     let mut lease = None;
     let mut beacons = None;
     for line in &scenario.there {
         match line.words().as_slice() {
+            // Beside a station they are linked to the other role.
+            ["clients", many] if role == Role::StationOfBoth => match number(many) {
+                Some(many) => beside = many,
+                None => return scenario.refuse(line.at, "it is no number of clients"),
+            },
+            ["each", "client", "is", "watched", rest @ ..] if plays == ACCESS_POINT => {
+                asked_for = match rest {
+                    [] => AskedFor::Watched,
+                    [",", "and", "its", "agreement", "has", "a", "time"] => AskedFor::Timed,
+                    _ => {
+                        return scenario
+                            .refuse(line.at, "it is nothing that a controller asks for");
+                    }
+                };
+            }
             ["clients", _] if plays != ACCESS_POINT => {
                 return scenario.refuse(line.at, "a station has no clients");
             }
@@ -462,6 +626,9 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
     let play = Play {
         file: scenario.file.clone(),
         linked,
+        beside,
+        role,
+        asked_for,
         way: if plays == ACCESS_POINT {
             Way::ToTheSystem
         } else {
@@ -511,7 +678,9 @@ mod tests {
                 STATION,
                 "peer 1 sends 24 datagrams, the first last, before the network has its turn",
                 Step::Lands {
-                    from: 0,
+                    first: 0,
+                    among: 1,
+                    meanwhile: 0,
                     what: What::Datagram,
                     count: 24,
                     octets: WHOLE,
@@ -523,7 +692,9 @@ mod tests {
                 ACCESS_POINT,
                 "client 3 sends 1 echo of 1400 octets",
                 Step::Lands {
-                    from: 2,
+                    first: 2,
+                    among: 1,
+                    meanwhile: 0,
                     what: What::Echo,
                     count: 1,
                     octets: 1_400,
@@ -535,6 +706,7 @@ mod tests {
                 ACCESS_POINT,
                 "program sends 8 datagrams of 1460 octets to each client by turns",
                 Step::Gives {
+                    manner: Manner::Once,
                     count: 8,
                     octets: 1_460,
                     first: 0,
@@ -545,6 +717,7 @@ mod tests {
                 ACCESS_POINT,
                 "program sends 8 datagrams to client 2",
                 Step::Gives {
+                    manner: Manner::Once,
                     count: 8,
                     octets: WHOLE,
                     first: 1,
@@ -654,6 +827,30 @@ mod tests {
         }
     }
 
+    /// Beside a station of both the clients are the other role's, and its own are an access point's; `of both` is of the two that
+    /// are alone.
+    #[test]
+    fn a_role_of_both_stands_beside_the_other() {
+        let text = "scenario a\nof access point , station of both, access point of both\nthere\n  clients 4\ngo\n  peer 1 sends 1 datagram\n";
+        let scenario = Scenario::read("a.pass", text).unwrap();
+        let of = |plays: &str| {
+            assert!(is_of(&scenario, plays), "{plays}");
+            let play = play(&scenario, plays).unwrap();
+            (play.role, play.linked, play.beside, play.way)
+        };
+        let (up, down) = (Way::ToTheSystem, Way::FromTheSystem);
+        assert_eq!(of(ACCESS_POINT), (Role::Alone, 4, 1, up));
+        assert_eq!(
+            of("access point of both"),
+            (Role::AccessPointOfBoth, 4, 1, up)
+        );
+        assert_eq!(of("station of both"), (Role::StationOfBoth, 1, 4, down));
+        assert!(!is_of(&scenario, STATION));
+        let both = Scenario::read("a.pass", "scenario a\nof both\ngo\n  air ends\n").unwrap();
+        let of_both = ROLES.map(|plays| is_of(&both, plays));
+        assert_eq!(of_both, [true, true, false, false]);
+    }
+
     /// The stream is of the one who connected it, and its frames go the way of the role.
     #[test]
     fn a_stream_is_of_who_connected_it() {
@@ -669,7 +866,7 @@ mod tests {
         assert!(matches!(
             of_it.go[0].1,
             Step::Lands {
-                from: 1,
+                first: 1,
                 what: What::Segment,
                 order: Order::FirstLost,
                 ..
@@ -703,64 +900,28 @@ mod tests {
     }
 
     /// The scenarios of the tree, which are the subject here.
-    const TREE: [(&str, &str); 24] = [
+    const ROLES: [&str; 4] = [
+        STATION,
+        ACCESS_POINT,
+        "station of both",
+        "access point of both",
+    ];
+    const TREE: [(&str, &str); 38] = [
         (
-            "an-acknowledgement-waits.pass",
-            include_str!("../../scenarios/an-acknowledgement-waits.pass"),
-        ),
-        (
-            "sent-with-its-last-lost.pass",
-            include_str!("../../scenarios/sent-with-its-last-lost.pass"),
-        ),
-        (
-            "sent-again-by-time.pass",
-            include_str!("../../scenarios/sent-again-by-time.pass"),
-        ),
-        (
-            "a-connection.pass",
-            include_str!("../../scenarios/a-connection.pass"),
-        ),
-        (
-            "a-connection-that-we-end.pass",
-            include_str!("../../scenarios/a-connection-that-we-end.pass"),
+            "a-beacon-for-a-sleeper.pass",
+            include_str!("../../scenarios/a-beacon-for-a-sleeper.pass"),
         ),
         (
             "a-beacon.pass",
             include_str!("../../scenarios/a-beacon.pass"),
         ),
         (
-            "a-beacon-for-a-sleeper.pass",
-            include_str!("../../scenarios/a-beacon-for-a-sleeper.pass"),
+            "a-connection-that-we-end.pass",
+            include_str!("../../scenarios/a-connection-that-we-end.pass"),
         ),
         (
-            "sent-to-everyone.pass",
-            include_str!("../../scenarios/sent-to-everyone.pass"),
-        ),
-        ("an-echo.pass", include_str!("../../scenarios/an-echo.pass")),
-        ("echoes.pass", include_str!("../../scenarios/echoes.pass")),
-        (
-            "received-as-a-stream.pass",
-            include_str!("../../scenarios/received-as-a-stream.pass"),
-        ),
-        (
-            "received-as-datagrams.pass",
-            include_str!("../../scenarios/received-as-datagrams.pass"),
-        ),
-        (
-            "received-with-a-loss.pass",
-            include_str!("../../scenarios/received-with-a-loss.pass"),
-        ),
-        (
-            "sent-as-a-stream.pass",
-            include_str!("../../scenarios/sent-as-a-stream.pass"),
-        ),
-        (
-            "sent-as-datagrams.pass",
-            include_str!("../../scenarios/sent-as-datagrams.pass"),
-        ),
-        (
-            "sent-with-a-loss.pass",
-            include_str!("../../scenarios/sent-with-a-loss.pass"),
+            "a-connection.pass",
+            include_str!("../../scenarios/a-connection.pass"),
         ),
         (
             "a-lease-given.pass",
@@ -778,10 +939,80 @@ mod tests {
             "a-lease-taken-back.pass",
             include_str!("../../scenarios/a-lease-taken-back.pass"),
         ),
+        (
+            "an-acknowledgement-waits.pass",
+            include_str!("../../scenarios/an-acknowledgement-waits.pass"),
+        ),
+        ("an-echo.pass", include_str!("../../scenarios/an-echo.pass")),
+        ("echoes.pass", include_str!("../../scenarios/echoes.pass")),
+        (
+            "nothing-with-clients.pass",
+            include_str!("../../scenarios/nothing-with-clients.pass"),
+        ),
         ("nothing.pass", include_str!("../../scenarios/nothing.pass")),
+        (
+            "received-as-a-stream.pass",
+            include_str!("../../scenarios/received-as-a-stream.pass"),
+        ),
+        (
+            "received-as-datagrams.pass",
+            include_str!("../../scenarios/received-as-datagrams.pass"),
+        ),
         (
             "received-behind-a-hole.pass",
             include_str!("../../scenarios/received-behind-a-hole.pass"),
+        ),
+        (
+            "received-behind.pass",
+            include_str!("../../scenarios/received-behind.pass"),
+        ),
+        (
+            "received-by-turns.pass",
+            include_str!("../../scenarios/received-by-turns.pass"),
+        ),
+        (
+            "received-for-another-client.pass",
+            include_str!("../../scenarios/received-for-another-client.pass"),
+        ),
+        (
+            "received-from-one.pass",
+            include_str!("../../scenarios/received-from-one.pass"),
+        ),
+        (
+            "received-meanwhile.pass",
+            include_str!("../../scenarios/received-meanwhile.pass"),
+        ),
+        (
+            "received-with-a-loss.pass",
+            include_str!("../../scenarios/received-with-a-loss.pass"),
+        ),
+        (
+            "received.pass",
+            include_str!("../../scenarios/received.pass"),
+        ),
+        (
+            "relayed-by-a-program.pass",
+            include_str!("../../scenarios/relayed-by-a-program.pass"),
+        ),
+        (
+            "sent-again-by-time.pass",
+            include_str!("../../scenarios/sent-again-by-time.pass"),
+        ),
+        (
+            "sent-as-a-stream.pass",
+            include_str!("../../scenarios/sent-as-a-stream.pass"),
+        ),
+        (
+            "sent-as-datagrams.pass",
+            include_str!("../../scenarios/sent-as-datagrams.pass"),
+        ),
+        (
+            "sent-beside-sleepers.pass",
+            include_str!("../../scenarios/sent-beside-sleepers.pass"),
+        ),
+        (
+            "sent-by-agreements-of-a-time.pass",
+            include_str!("../../scenarios/sent-by-agreements-of-a-time.pass"),
         ),
         (
             "sent-by-turns.pass",
@@ -791,6 +1022,31 @@ mod tests {
             "sent-to-a-sleeper.pass",
             include_str!("../../scenarios/sent-to-a-sleeper.pass"),
         ),
+        (
+            "sent-to-everyone.pass",
+            include_str!("../../scenarios/sent-to-everyone.pass"),
+        ),
+        (
+            "sent-to-one.pass",
+            include_str!("../../scenarios/sent-to-one.pass"),
+        ),
+        (
+            "sent-to-watched-clients.pass",
+            include_str!("../../scenarios/sent-to-watched-clients.pass"),
+        ),
+        (
+            "sent-with-a-loss.pass",
+            include_str!("../../scenarios/sent-with-a-loss.pass"),
+        ),
+        (
+            "sent-with-its-last-lost.pass",
+            include_str!("../../scenarios/sent-with-its-last-lost.pass"),
+        ),
+        (
+            "sent-without-a-stop.pass",
+            include_str!("../../scenarios/sent-without-a-stop.pass"),
+        ),
+        ("sent.pass", include_str!("../../scenarios/sent.pass")),
     ];
 
     /// A word comes with the case that needs it: each step, and each way of it, stands in a scenario of the tree.
@@ -799,7 +1055,7 @@ mod tests {
         let mut steps = Vec::new();
         for (file, text) in TREE {
             let scenario = Scenario::read(file, text).unwrap();
-            for role in [STATION, ACCESS_POINT] {
+            for role in ROLES {
                 if is_of(&scenario, role) {
                     for (_, one) in scenario.choices() {
                         let play = play(&one, role).unwrap();
@@ -912,6 +1168,35 @@ mod tests {
         used(|step| matches!(step, Step::Wakes(_)));
         used(|step| matches!(step, Step::Passes(_)));
         used(|step| matches!(step, Step::Nothing));
+        used(|step| matches!(step, Step::Lands { among: 2.., .. }));
+        used(|step| matches!(step, Step::Lands { meanwhile: 1.., .. }));
+        used(|step| {
+            matches!(
+                step,
+                Step::Lands {
+                    what: What::ForAnother(_),
+                    ..
+                }
+            )
+        });
+        used(|step| {
+            matches!(
+                step,
+                Step::Gives {
+                    manner: Manner::Onward,
+                    ..
+                }
+            )
+        });
+        used(|step| {
+            matches!(
+                step,
+                Step::Gives {
+                    manner: Manner::WithoutAStop,
+                    ..
+                }
+            )
+        });
         used(|step| matches!(step, Step::Asks { among: 1, .. }));
         used(|step| matches!(step, Step::Asks { among: 2.., .. }));
         used(|step| matches!(step, Step::Renews(_)));

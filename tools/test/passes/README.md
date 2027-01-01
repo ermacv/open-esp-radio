@@ -18,7 +18,7 @@ case's instructions by whose they are, with each subject's owners, and sixty fun
 | Package | |
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
-| `chip` | The cases over the ESP32-S31's own port, without the bridge and with it: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
+| `chip` | The programs over the ESP32-S31's own port: two whose cases are written in Rust, of the port without a network and with the bridge to one, and three with a whole radio and an application that scenarios tell, a station's, an access point's and a radio's of both: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
 | `told` | What the application of a scenario is told, by the numbers that it and the counter agree on |
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
@@ -46,12 +46,13 @@ declares; so one that a run of CI kept, or that was built with an option of its 
 cargo passes --program oer-tools-test-passes-station --elf <file>
 ```
 
-A case whose size follows from the image, as how many frames take every place of the staging, has its number in its name. A
-case that does not come to its end is named with what stopped it. The others are in the report, and the command fails.
+A case in Rust whose size follows from the image has its number in its name. **A scenario that asks for more than the image has
+room for is left out**, and the command says what of it: clients, datagrams unread, segments under way. A case that does not come to its end is named with what stopped it. The others are in the report, and the command fails.
 
 ## Scenarios
 
-A case may be a text, `scenarios/<name>.pass`, which needs no build of a program:
+**A case of a whole radio is a text**, `scenarios/<name>.pass`, which needs no build of a program. Those of its parts by themselves,
+the engine, the port, the bridge and the network over a wire, have no application to tell and are written in Rust.
 
 ```
 scenario sent-to-a-sleeper
@@ -70,14 +71,18 @@ The grammar is common ([`scenario.rs`](count/src/scenario.rs)): `scenario`, whos
 reader, and a step goes on in the next line further in. **A list of numbers is a case for each**, and the tool tells what grows
 along it: `clients 1 2 4 8`, `1 8 32 datagrams`.
 
-The words are a subject's. The first is a radio with its network ([`radio.rs`](count/src/radio.rs)), `of station`, `of access point` or `of
-both`:
+The words are a subject's. The first is a radio with its network ([`radio.rs`](count/src/radio.rs)), `of station`, `of access point`, or `of both`
+for the two of them, each in a program of its own. **In a radio of both roles** one plays and the other is linked and silent: `of station
+of both` and `of access point of both`; beside the station `clients` are those of the silent access point. Several stand behind commas.
 
 | Word | |
 |---|---|
 | `clients <n>` (there) | so many are linked; one where nothing is said |
-| `peer 1 sends`, `client <k> sends` `<n> datagrams`, `<n> echoes`, `of <n> octets` | frames land, as many at an interrupt as the image has told of at once. Behind a comma: `the first last`; `before the network has its turn` |
-| `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns`, `to everyone` | the program gives them at once, as far as it has the credit |
+| `each client is watched` (there) | the controller watches the TIDs of each; behind a comma `and its agreement has a time`, for which it may be idle |
+| `peer 1 sends`, `client <k> sends` `<n> datagrams`, `<n> echoes`, `of <n> octets` | frames land, as many at an interrupt as the image has told of at once. Behind a comma: `the first last`; `before the network has its turn`; `and <n> as the network takes the first` |
+| `each client sends <n> datagrams by turns`, `client <k> sends <n> datagrams for client <k>` | of several; and what is for no socket of ours |
+| `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns`, `to the first <n> clients by turns`, `to everyone` | the program gives them at once, and where all its credit is out the air gives it back. Behind a comma `without a stop`: what has not gone at the end of a go goes in the next |
+| `program sends on <n> datagrams to client <k>` | what it read, which counts once |
 | `peer 1 connects stream 1` | it opens the one connection that the image has a seat for, and the program takes it. Before the goes, or in each one that ends it |
 | `peer 1 ends stream 1`, `program ends stream 1` | that side says no more. Once both have, the stream has to be over by the end of the go, and the program lets it go |
 | `expect peer 1 has its acknowledgement` | of all that it said to the stream |
@@ -119,8 +124,7 @@ Two scenarios whose names differ behind `as`, `sent-as-datagrams` and `sent-as-a
    the passes' own programs is told, and where an image itself is run there is nothing for it to say.
 
 The frames are made on the computer, and the application in the interpreter does one thing after the other as it is told
-([`told`](told/src/lib.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both
-forms, and cost the same but for the compiler's laying out.
+([`told`](told/src/lib.rs)). So what is counted is the product's.
 
 ## What grows
 
@@ -153,6 +157,9 @@ application's level alone has, the controllers, is not in it. It is told where e
 | `history add <revision>...` | Counts these, as a day that is missing |
 | `history take` | Takes the file that the last run of CI on `main` keeps, by `gh`, beside what is there |
 | `history page` | Writes the page alone |
+
+**A case that gets another name keeps its line**: [`renamed.toml`](renamed.toml) has the names that were, each with the one that is, and the
+history and a revision beside this one are read by it.
 
 **The sources are the truth, and the file is a store of what was counted.** What it has lost is counted again. A revision is
 counted in a worktree by the tool of today, with its own programs and words; one that cannot be built or read has no number, and
@@ -235,7 +242,7 @@ makes otherwise than the one that an image has: the cases above cost 1 to 4 % mo
 ### A station whole, on one hart
 
 The names of these begin with `station`: a program with a socket, the network's service, both ends of the bridge, the
-engine of a station and the chip's port, with the numbers of the station's image. `station received 4` is some of what
+engine of a station and the chip's port, with the numbers of the station's image. `station, received` is some of what
 `port`, `bridge` and `network` count apart, and the wakes and turns between them, which those cases choose and this one
 does not. **The data's level is the product's own**, [`level::serve`](../../../protocols/ieee80211/runtime/src/level.rs):
 beside the data's turn a pass has the wait, the look at what came, the commands and their ends, and the installation's

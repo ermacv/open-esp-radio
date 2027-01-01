@@ -29,7 +29,8 @@ use crate::cases::{OfTheLife, Played, Way, play};
 use crate::port::{Caps, ChipPort, PortLent, PortRoom};
 use crate::radio::Session;
 use crate::role::PEERS;
-use crate::says::{Axis, asked, cases, frames, grows, mark};
+use crate::says::mark;
+use crate::ways::{Axis, asked, cases, frames, grows};
 
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 /// The octets of an Ethernet header.

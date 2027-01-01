@@ -26,6 +26,8 @@ mod radio;
 mod role;
 #[cfg(target_arch = "riscv32")]
 mod says;
+#[cfg(target_arch = "riscv32")]
+mod ways;
 
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}
