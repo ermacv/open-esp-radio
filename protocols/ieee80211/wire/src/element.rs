@@ -27,8 +27,18 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         POWER_CONSTRAINT = 32,
         /// Power Capability.
         POWER_CAPABILITY = 33,
+        /// TPC Request.
+        TPC_REQUEST = 34,
+        /// TPC Report.
+        TPC_REPORT = 35,
+        /// Supported Channels.
+        SUPPORTED_CHANNELS = 36,
         /// Channel Switch Announcement.
         CHANNEL_SWITCH_ANNOUNCEMENT = 37,
+        /// Measurement Request.
+        MEASUREMENT_REQUEST = 38,
+        /// Measurement Report.
+        MEASUREMENT_REPORT = 39,
         /// Quiet.
         QUIET = 40,
         /// IBSS DFS.

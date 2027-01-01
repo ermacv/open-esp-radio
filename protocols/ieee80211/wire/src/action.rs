@@ -51,6 +51,14 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
     /// SOURCE: IEEE Std 802.11-2024, 9.6.2 (Spectrum Management Action frame
     /// details).
     SpectrumManagementAction {
+        /// Spectrum Measurement Request.
+        MEASUREMENT_REQUEST = 0,
+        /// Spectrum Measurement Report.
+        MEASUREMENT_REPORT = 1,
+        /// TPC Request.
+        TPC_REQUEST = 2,
+        /// TPC Report.
+        TPC_REPORT = 3,
         /// Channel Switch Announcement.
         CHANNEL_SWITCH_ANNOUNCEMENT = 4,
     }

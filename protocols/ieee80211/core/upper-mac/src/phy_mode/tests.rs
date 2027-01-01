@@ -144,6 +144,9 @@ fn association_request_contains_selected_rsn() {
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4),
         power: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
+        channels: oer_protocols_ieee80211_wire::spectrum::SupportedChannels::new(
+            core::iter::empty(),
+        ),
         operates: operates(),
         security: &wpa2_rsn(),
         selection: None,
@@ -188,6 +191,9 @@ fn association_encoder_uses_the_explicit_local_profile() {
         }
         .elements(&capabilities, Band::Ghz2_4),
         power: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
+        channels: oer_protocols_ieee80211_wire::spectrum::SupportedChannels::new(
+            core::iter::empty(),
+        ),
         operates: operates(),
         security: &wpa2_rsn(),
         selection: None,

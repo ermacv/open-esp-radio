@@ -68,6 +68,7 @@ pub mod scan;
 pub mod security;
 pub mod sequence;
 pub mod signal;
+pub mod spectrum;
 pub mod ssid;
 pub mod station;
 pub mod station_beacon;
