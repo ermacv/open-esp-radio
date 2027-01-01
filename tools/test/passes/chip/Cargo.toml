@@ -108,6 +108,8 @@ image = "oer-hil-images-access-point"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-station"
+plays = "station"
+scenarios = "tools/test/passes/scenarios"
 chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"
@@ -115,6 +117,8 @@ image = "oer-hil-images-station"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-access-point"
+plays = "access point"
+scenarios = "tools/test/passes/scenarios"
 chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"

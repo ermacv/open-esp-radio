@@ -47,10 +47,10 @@ use crate::link;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, ROUTER, STATION};
-use crate::says::{Axis, asked, cases, frames, grows, over};
+use crate::says::{Axis, asked_or_told, cases, frames, grows, over};
 use crate::whole::{
     Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
-    address, plays,
+    address, plays, told_way,
 };
 
 type Engine<'r, 'p, 'id, T> = EngineOfStation<
@@ -85,7 +85,7 @@ pub(crate) fn run<'id>(
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let (way, _) = asked(&WAYS, &GROWS, &MAKES);
+    let (way, _) = asked_or_told(&WAYS, &GROWS, &MAKES, || told_way(1));
     with_local_network(|right| {
         let all = pin!(generation(async |radio| {
             generation(async |of_station| {

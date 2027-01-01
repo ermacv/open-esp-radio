@@ -5624,6 +5624,8 @@ dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-network-wire",
  "oer-soc-espressif-esp32s31-testing-models",
  "serde",
  "serde_json",

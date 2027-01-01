@@ -48,6 +48,51 @@ cargo passes --program oer-tools-test-passes-station --elf <file>
 A case whose size follows from the image, as how many frames take every place of the staging, has its number in its name. A
 case that does not come to its end is named with what stopped it. The others are in the report, and the command fails.
 
+## Scenarios
+
+A case may be a text, `scenarios/<name>.pass`, which needs no build of a program:
+
+```
+scenario sent-to-a-sleeper
+of access point
+
+go
+  client 1 sleeps
+  program sends 8 datagrams to client 1
+  expect the air is empty
+  client 1 wakes
+  air ends
+```
+
+The grammar is common ([`scenario.rs`](count/src/scenario.rs)): `scenario`, whose words it is in (`of`), what is `there`, the steps
+`before` the goes, and the steps of one `go`, which is played 24 times unseen and 16 times counted. `#` begins a word to the
+reader, and a step goes on in the next line further in. **A list of numbers is a case for each**, and the tool tells what grows
+along it: `clients 1 2 4 8`, `1 8 32 datagrams`.
+
+The words are a subject's. The first is a radio with its network ([`radio.rs`](count/src/radio.rs)), `of station`, `of access point` or `of
+both`:
+
+| Word | |
+|---|---|
+| `clients <n>` (there) | so many are linked; one where nothing is said |
+| `peer 1 sends`, `client <k> sends` `<n> datagrams`, `<n> echoes`, `of <n> octets` | frames land, as many at an interrupt as the image has told of at once. Behind a comma: `the first last`; `before the network has its turn` |
+| `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns` | the program gives them at once, as far as it has the credit |
+| `program reads` | all that came |
+| `air ends` | what is published goes and is acknowledged, until nothing more comes of it |
+| `expect the air is empty` | and nothing of ours went |
+| `client <k> sleeps`, `wakes` | |
+| `<n> us pass`, `ms`, `s` | the time of the radio and of the network. Without it a go has a millisecond |
+| `nobody has anything` | the level is woken for nothing |
+
+`peer 1` is the other side: a station's access point, an access point's first client. **The hart rests behind every step**, until
+nobody is due, unless the step says otherwise. **All that goes in has to come out**: what a go gave and landed is read or on the air at
+its end, or the case fails by the scenario's line. A word that the subject or the role has not is refused by its line before anything
+runs, and a test holds that each word has a scenario that uses it.
+
+The frames are made on the computer, and the application in the interpreter does one thing after the other as it is told
+([`told.rs`](chip/src/told.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both
+forms, and cost the same but for the compiler's laying out.
+
 ## What grows
 
 Beside its cases a program has ways that it runs at every point of two axes (`grows!`): how many there are of something, as

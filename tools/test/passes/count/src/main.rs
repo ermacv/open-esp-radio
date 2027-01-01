@@ -20,6 +20,7 @@ mod chip;
 mod copies;
 mod count;
 mod document;
+mod frames;
 mod growth;
 mod history;
 mod history_page;
@@ -28,9 +29,14 @@ mod names;
 mod never;
 mod nightly;
 mod places;
+mod played;
 mod programs;
+mod radio;
 mod report;
+mod scenario;
 mod spread;
+#[path = "../../chip/src/told.rs"]
+mod told;
 mod words;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
