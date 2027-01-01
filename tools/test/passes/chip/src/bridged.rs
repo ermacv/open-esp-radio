@@ -251,8 +251,8 @@ impl Sends<PortRoom, PEERS, MSDU> for Bridged {
     fn left(&mut self, peer: Peer<PEERS>) {
         self.ends.0.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.ends.0.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.ends.0.raised(into);
     }
     type Way<'n>
         = <OurRadio as Sends<PortRoom, PEERS, MSDU>>::Way<'n>

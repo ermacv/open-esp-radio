@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_core_datapath::names::group;
 use oer_protocols_ieee80211_core_datapath::network::{
     CopiesFrames as _, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Sends,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
@@ -85,7 +86,8 @@ fn nothing_is_lost<const LANE: usize>() {
             passes < 20,
             "each pass brings something: {sent} went, {seen:?} came"
         );
-        let _raised = radio.raised();
+        let mut raised = QueueSet::EMPTY;
+        radio.raised(&mut raised);
         if sent < COPIES {
             let left = NonZeroU16::new((COPIES - sent) as u16).unwrap();
             if let GivesPlaces::Places(mut places) = radio.places(peers[1], left) {

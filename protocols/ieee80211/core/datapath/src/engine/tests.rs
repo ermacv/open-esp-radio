@@ -76,6 +76,7 @@ mod group;
 mod lists;
 mod moves;
 mod next;
+mod one_speaks;
 mod one_stops;
 mod quiet;
 mod rates;
@@ -446,14 +447,12 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
         self.waiting = stay.into();
     }
 
-    fn raised(&mut self) -> QueueSet<PEERS> {
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
         self.took = Took::Raised;
         self.fresh.clear();
-        let mut raised = QueueSet::EMPTY;
         for (peer, priority) in self.raised.drain(..) {
-            raised.insert(QueueId::new(Peer::new(peer).unwrap(), priority));
+            into.insert(QueueId::new(Peer::new(peer).unwrap(), priority));
         }
-        raised
     }
 
     type Way<'n>

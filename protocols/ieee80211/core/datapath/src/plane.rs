@@ -1589,6 +1589,11 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.its_quiet().ends_on(on)
     }
 
+    /// The places of the peers that are linked.
+    pub(crate) const fn linked_peers(&self) -> PeerSet<COUNT> {
+        self.links
+    }
+
     /// The peers that are linked, in their order.
     pub(crate) fn links(&self) -> impl Iterator<Item = PeerOf<I, COUNT>> + use<K, X, I, COUNT> {
         self.links.each().map(PeerOf::of_index)
@@ -2245,11 +2250,8 @@ impl<K: Ieee80211Capabilities, X> DataPlane<'_, K, X, Station, 1> {
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
-        let mut waits = QueueSet::EMPTY;
-        if goes(crate::engine::ACCESS_POINT).is_some() {
-            waits.insert_all(crate::engine::ACCESS_POINT);
-        }
-        publish_chosen(port, &waits, choose, |port, queue| {
+        let waits = |queue: QueueId<1>| goes(queue.peer()).is_some();
+        publish_chosen(port, waits, choose, |port, queue| {
             let Some(order) = goes(queue.peer()) else {
                 return Attempt::Waits;
             };

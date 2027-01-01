@@ -125,12 +125,10 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
 
     fn linked(&mut self, _: Peer<1>, _: Eui48, _: Duration) {}
     fn left(&mut self, _: Peer<1>) {}
-    fn raised(&mut self) -> QueueSet<1> {
-        let mut raised = QueueSet::EMPTY;
+    fn raised(&mut self, into: &mut QueueSet<1>) {
         if core::mem::take(&mut self.raised) {
-            raised.insert(QueueId::of_tid(WmmUserPriority::UP0));
+            into.insert(QueueId::of_tid(WmmUserPriority::UP0));
         }
-        raised
     }
     type Way<'n>
         = &'n mut Self

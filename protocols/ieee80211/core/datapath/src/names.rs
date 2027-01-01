@@ -16,6 +16,7 @@ use core::marker::PhantomData;
 
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, InterfaceRole, Station, VifRole};
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerSet;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
@@ -70,6 +71,11 @@ impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
     /// The role of its interface.
     pub(crate) const fn role(self) -> VifRole {
         I::ROLE
+    }
+
+    /// The names over a radio of `PEERS` peers of `peers`, which are places of the interface's.
+    pub(crate) fn names<const PEERS: usize>(peers: PeerSet<COUNT>) -> PeerSet<PEERS> {
+        peers.placed(Self(Index::FIRST, PhantomData).peer::<PEERS>().index())
     }
 
     /// Its name over a radio of `PEERS` peers.

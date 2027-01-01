@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::{self, Told};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{AloneLeft, BlockAckTally};
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets};
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_retry_bit};
-use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
@@ -1279,24 +1279,6 @@ pub(crate) fn withdraw_sent<
     }
 }
 
-/// The queues of `category` with a frame that waits in the port, of those that `goes` names.
-fn waiting<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-    port: &P,
-    category: WmmAccessCategory,
-    goes: &QueueSet<PEERS>,
-) -> QueueSet<PEERS>
-where
-    P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-{
-    let mut waiting = QueueSet::EMPTY;
-    for queue in port.held().data.each_of_both(goes, category) {
-        if port.queue(queue.list()).waiting().get() != 0 {
-            waiting.insert(queue);
-        }
-    }
-    waiting
-}
-
 /// Whether a frame of `queue` waits in the port, or a buffer is lent for one.
 pub(crate) fn engaged<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
@@ -1341,6 +1323,17 @@ pub enum Attempt {
     Waits,
 }
 
+/// Which queues of a category are asked behind an attempt at one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Asked {
+    /// None: the category's hardware queue has its chain.
+    NoMore,
+    /// All but that one.
+    Others,
+    /// That one too.
+    All,
+}
+
 /// Publish, an access category after another, of the queues with a frame that
 /// waits the one `choose` names; one that cannot go now makes room for the
 /// next. `goes` tells the queues that may go.
@@ -1349,7 +1342,7 @@ pub enum Attempt {
 /// from the set, or is the last.
 pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &mut P,
-    goes: &QueueSet<PEERS>,
+    goes: impl Fn(QueueId<PEERS>) -> bool,
     choose: impl Fn(&QueueSet<PEERS>) -> Option<QueueId<PEERS>>,
     mut attempt: impl FnMut(&mut P, QueueId<PEERS>) -> Attempt,
 ) -> Publishing
@@ -1357,27 +1350,57 @@ where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
     let mut went = Publishing::Nothing;
+    // Of a category that the port holds nothing of nothing waits, and no publication lays a frame.
+    let held = port.held().data.of_any();
+    // An attempt at `queue`, and what of it is asked next.
+    let mut tries = |port: &mut P, queue: QueueId<PEERS>| match attempt(port, queue) {
+        Attempt::Went => {
+            went = Publishing::Went;
+            Asked::NoMore
+        }
+        Attempt::Busy => Asked::NoMore,
+        Attempt::Waits => Asked::Others,
+        Attempt::Dropped(_) => {
+            if went == Publishing::Nothing {
+                went = Publishing::Dropped;
+            }
+            if port.queue(queue.list()).waiting().get() == 0 {
+                Asked::Others
+            } else {
+                Asked::All
+            }
+        }
+    };
     for category in WmmAccessCategory::ALL {
-        if port.air(TxContender::Category(category)) != HardwareIs::Free {
+        if held.both(Priorities::of(category)).is_empty()
+            || port.air(TxContender::Category(category)) != HardwareIs::Free
+        {
             continue;
         }
-        let mut among = waiting(port, category, goes);
+        let waits =
+            |queue: &QueueId<PEERS>| goes(*queue) && port.queue(queue.list()).waiting().get() != 0;
+        let (first, second) = {
+            let held = port.held();
+            let mut those = held.data.each_of(category).filter(waits);
+            (those.next(), those.next())
+        };
+        let Some(first) = first else {
+            continue;
+        };
+        // One alone is not chosen.
+        if second.is_none() {
+            while tries(port, first) == Asked::All {}
+            continue;
+        }
+        let mut among = QueueSet::EMPTY;
+        for queue in port.held().data.each_of(category).filter(waits) {
+            among.insert(queue);
+        }
         while let Some(queue) = choose(&among) {
-            match attempt(port, queue) {
-                Attempt::Went => {
-                    went = Publishing::Went;
-                    break;
-                }
-                Attempt::Busy => break,
-                Attempt::Waits => among.remove(queue),
-                Attempt::Dropped(_) => {
-                    if went == Publishing::Nothing {
-                        went = Publishing::Dropped;
-                    }
-                    if port.queue(queue.list()).waiting().get() == 0 {
-                        among.remove(queue);
-                    }
-                }
+            match tries(port, queue) {
+                Asked::NoMore => break,
+                Asked::Others => among.remove(queue),
+                Asked::All => {}
             }
         }
     }
