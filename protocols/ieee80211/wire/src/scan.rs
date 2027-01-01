@@ -8,11 +8,12 @@
 
 use crate::address::Bssid;
 use crate::channel::{Band, Channel, ChannelError, ChannelWidth};
-use crate::element::{ElementId, ElementIdExtension, Elements};
+use crate::element::{Element, ElementId, ElementIdExtension, Elements};
 use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
 };
 use crate::management::{BeaconIntervalField, CapabilityInformation};
+use crate::multiple_bssid::{BssidSet, BssidSetSize, MultipleBssid, Profile};
 use crate::network_power::NetworkPower;
 use crate::protection::{ErpElements, ErpElementsError};
 use crate::tsf::BeaconInterval;
@@ -237,6 +238,8 @@ pub struct ScanRecord {
     ssid: Stored<32>,
     /// Individual infrastructure BSS address, validated while parsing.
     pub bssid: Bssid,
+    /// Whose beacons are the BSS's.
+    pub beacons: Beacons,
     /// The channel that the DS Parameter Set names in the band in which the frame was heard; `None` when
     /// the frame carries no such element. Which channel the BSS is on is the receiver's
     /// decision.
@@ -262,7 +265,29 @@ pub struct ScanRecord {
     rsnxe: Stored<RSNXE_CAPACITY>,
 }
 
+/// Whose beacons tell of a BSS.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Beacons {
+    /// Its own, and of nobody else.
+    Own,
+    /// Those that this one sends for a set of BSSIDs of this size, itself among them (IEEE Std 802.11-2024, 11.1.3.8).
+    OfSet(BssidSetSize, Bssid),
+}
+
 impl ScanRecord {
+    /// The BSS's place in a set of BSSIDs, where it is in one.
+    pub fn set(&self) -> Option<BssidSet> {
+        match self.beacons {
+            Beacons::Own => None,
+            Beacons::OfSet(size, transmitting) => BssidSet::of(size, transmitting, self.bssid),
+        }
+    }
+
+    /// Whether another BSS's beacons tell of this one.
+    pub fn is_told_by_another(&self) -> bool {
+        matches!(self.beacons, Beacons::OfSet(_, transmitting) if transmitting != self.bssid)
+    }
+
     /// The Privacy subfield of the record's Capability Information.
     pub const fn privacy(&self) -> bool {
         self.capability_info.privacy()
@@ -279,6 +304,7 @@ impl ScanRecord {
         Self {
             ssid: Stored::nothing(),
             bssid,
+            beacons: Beacons::Own,
             ds_channel: None,
 
             rsn_ie_count: 0,
@@ -559,106 +585,137 @@ impl<'a> ScanFrame<'a> {
         ErpElements::parse(self.elements)
     }
 
+    /// Its set of BSSIDs, where it says one: the BSS that sends the frame has the index zero in it.
+    pub fn set(&self) -> Option<BssidSetSize> {
+        MultipleBssid::read(self.elements).map(|set| set.size())
+    }
+
+    /// The other BSSs that it tells of.
+    pub fn profiles(&self) -> impl Iterator<Item = Profile<'a>> + use<'a> {
+        let transmitting = self.bssid;
+        MultipleBssid::read(self.elements)
+            .into_iter()
+            .flat_map(move |set| set.profiles(transmitting))
+    }
+
     /// Decode the frame, heard in `band`, into `record`, a new one of its BSS ([`ScanRecord::new`]).
     pub fn decode(&self, record: &mut ScanRecord, band: Band) {
         record.capability_info = self.capability_info;
-        let mut elements = oer_portable_values_wire::Reader::new(self.elements);
-        while let Ok(&element_header) = elements.array::<2>() {
-            let [id, length] = element_header;
-            let Ok(value) = elements.take(usize::from(length)) else {
-                record.information_elements = ElementList::Truncated;
-                break;
-            };
-            match (ElementId::new(id), value) {
-                (ElementId::SSID, _) => {
-                    // One that is too long is as none.
-                    if let Some(length) = store_value(&mut record.ssid.octets, value) {
-                        record.ssid.length = length;
-                    }
-                }
-                (ElementId::SUPPORTED_RATES, _) => {
-                    // One that is too long is as none.
-                    if let Some(length) = store_value(&mut record.supported_rates.octets, value) {
-                        record.supported_rates.length = length;
-                    }
-                }
-                (ElementId::DSSS_PARAMETER_SET, &[number]) => {
-                    record.ds_channel = Some(Channel::new(band, number, ChannelWidth::Mhz20));
-                }
-                (ElementId::HT_CAPABILITIES, _) => {
-                    if let Some(element) = exact_element(element_header, value) {
-                        record.ht_capability_ie = Some(element);
-                    }
-                }
-                (ElementId::RSN, _) => {
-                    record.rsn_ie_count = record.rsn_ie_count.saturating_add(1);
-                    match store_element(&mut record.rsn_ie.octets, element_header, value) {
-                        Some(length) => record.rsn_ie.length = length,
-                        None => record.information_elements = ElementList::Truncated,
-                    }
-                }
-                (ElementId::EXTENDED_SUPPORTED_RATES, _) => {
-                    let copied = record
-                        .extended_supported_rates
-                        .octets
-                        .iter_mut()
-                        .zip(value)
-                        .map(|(stored, rate)| *stored = *rate)
-                        .count();
-                    record.extended_supported_rates.length =
-                        oer_portable_values_bounded::Length::clamped(copied);
-                    if copied != value.len() {
-                        record.information_elements = ElementList::Truncated;
-                    }
-                }
-                (ElementId::HT_OPERATION, _) => {
-                    if let Some(element) = exact_element(element_header, value) {
-                        record.ht_operation_ie = Some(element);
-                    }
-                }
-                (ElementId::RSNX, _) => {
-                    match store_element(&mut record.rsnxe.octets, element_header, value) {
-                        Some(length) => record.rsnxe.length = length,
-                        None => record.information_elements = ElementList::Truncated,
-                    }
-                }
-                (ElementId::EXTENSION, &[extension, ..])
-                    if ElementIdExtension::new(extension)
-                        == ElementIdExtension::HE_CAPABILITIES =>
-                {
-                    match store_element(&mut record.he_capability_ie.octets, element_header, value)
-                    {
-                        Some(length) => record.he_capability_ie.length = length,
-                        None => record.information_elements = ElementList::Truncated,
-                    }
-                }
-                (ElementId::EXTENSION, &[extension, ..])
-                    if ElementIdExtension::new(extension) == ElementIdExtension::HE_OPERATION =>
-                {
-                    match store_element(&mut record.he_operation_ie.octets, element_header, value) {
-                        Some(length) => record.he_operation_ie.length = length,
-                        None => record.information_elements = ElementList::Truncated,
-                    }
-                }
-                (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x01, ..]) => {
-                    record.legacy_wpa = ElementPresence::Present
-                }
-                (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
-                    match store_element(&mut record.wmm_ie.octets, element_header, value) {
-                        Some(length) => record.wmm_ie.length = length,
-                        None => record.information_elements = ElementList::Truncated,
-                    }
-                }
-                _ => {}
-            }
+        if let Some(size) = self.set() {
+            record.beacons = Beacons::OfSet(size, self.bssid);
         }
-        // One trailing byte cannot form an IE header. Treat it as malformed,
-        // rather than silently accepting it as absence of a later RSN/WPA IE.
-        if !elements.is_empty() {
+        self.decode_elements(self.elements(), record, band);
+    }
+
+    /// The same of `profile`, one of the frame's ([`Self::profiles`]), into a new record of its BSS: by its own elements and
+    /// by those that it has of the frame.
+    pub fn decode_profile(&self, profile: &Profile<'a>, record: &mut ScanRecord, band: Band) {
+        record.capability_info = profile.capability();
+        record.beacons = Beacons::OfSet(profile.set().size(), profile.set().transmitting());
+        self.decode_elements(profile.elements(), record, band);
+    }
+
+    fn decode_elements(
+        &self,
+        elements: impl Iterator<Item = Element<'a>> + Clone,
+        record: &mut ScanRecord,
+        band: Band,
+    ) {
+        for element in elements.clone() {
+            record.take(&element, band);
+        }
+        // What is cut short, or one octet behind the last, is malformed: it does not say that an RSN or a WPA element
+        // behind it is not there.
+        if !self.elements().is_whole() {
             record.information_elements = ElementList::Truncated;
         }
         let primary = record.ds_channel.and_then(Result::ok);
-        record.power = NetworkPower::said(self.capability_info, self.elements, (band, primary));
+        record.power = NetworkPower::said(record.capability_info, elements, (band, primary));
+    }
+}
+
+impl ScanRecord {
+    /// Keep what `element`, heard in `band`, says of the BSS.
+    fn take(&mut self, element: &Element<'_>, band: Band) {
+        let value = element.body;
+        match (element.id, value) {
+            (ElementId::SSID, _) => {
+                // One that is too long is as none.
+                if let Some(length) = store_value(&mut self.ssid.octets, value) {
+                    self.ssid.length = length;
+                }
+            }
+            (ElementId::SUPPORTED_RATES, _) => {
+                // One that is too long is as none.
+                if let Some(length) = store_value(&mut self.supported_rates.octets, value) {
+                    self.supported_rates.length = length;
+                }
+            }
+            (ElementId::DSSS_PARAMETER_SET, &[number]) => {
+                self.ds_channel = Some(Channel::new(band, number, ChannelWidth::Mhz20));
+            }
+            (ElementId::HT_CAPABILITIES, _) => {
+                if let Some(element) = exact_element(element) {
+                    self.ht_capability_ie = Some(element);
+                }
+            }
+            (ElementId::RSN, _) => {
+                self.rsn_ie_count = self.rsn_ie_count.saturating_add(1);
+                match store_value(&mut self.rsn_ie.octets, element.bytes) {
+                    Some(length) => self.rsn_ie.length = length,
+                    None => self.information_elements = ElementList::Truncated,
+                }
+            }
+            (ElementId::EXTENDED_SUPPORTED_RATES, _) => {
+                let copied = self
+                    .extended_supported_rates
+                    .octets
+                    .iter_mut()
+                    .zip(value)
+                    .map(|(stored, rate)| *stored = *rate)
+                    .count();
+                self.extended_supported_rates.length =
+                    oer_portable_values_bounded::Length::clamped(copied);
+                if copied != value.len() {
+                    self.information_elements = ElementList::Truncated;
+                }
+            }
+            (ElementId::HT_OPERATION, _) => {
+                if let Some(element) = exact_element(element) {
+                    self.ht_operation_ie = Some(element);
+                }
+            }
+            (ElementId::RSNX, _) => match store_value(&mut self.rsnxe.octets, element.bytes) {
+                Some(length) => self.rsnxe.length = length,
+                None => self.information_elements = ElementList::Truncated,
+            },
+            (ElementId::EXTENSION, &[extension, ..])
+                if ElementIdExtension::new(extension) == ElementIdExtension::HE_CAPABILITIES =>
+            {
+                match store_value(&mut self.he_capability_ie.octets, element.bytes) {
+                    Some(length) => self.he_capability_ie.length = length,
+                    None => self.information_elements = ElementList::Truncated,
+                }
+            }
+            (ElementId::EXTENSION, &[extension, ..])
+                if ElementIdExtension::new(extension) == ElementIdExtension::HE_OPERATION =>
+            {
+                match store_value(&mut self.he_operation_ie.octets, element.bytes) {
+                    Some(length) => self.he_operation_ie.length = length,
+                    None => self.information_elements = ElementList::Truncated,
+                }
+            }
+            (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x01, ..]) => {
+                self.legacy_wpa = ElementPresence::Present
+            }
+            (ElementId::VENDOR_SPECIFIC, [0x00, 0x50, 0xf2, 0x02, _, _, ..]) => {
+                match store_value(&mut self.wmm_ie.octets, element.bytes) {
+                    Some(length) => self.wmm_ie.length = length,
+                    None => self.information_elements = ElementList::Truncated,
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -692,17 +749,8 @@ fn store_element<const N: usize>(
 }
 
 /// A complete element of exactly `N` bytes, or `None` for another length.
-fn exact_element<const N: usize>(header: [u8; 2], value: &[u8]) -> Option<[u8; N]> {
-    let mut element = [0; N];
-    let (stored_header, stored_value) = element.split_first_chunk_mut::<2>()?;
-    if stored_value.len() != value.len() {
-        return None;
-    }
-    *stored_header = header;
-    oer_portable_values_wire::Writer::new(stored_value)
-        .write(value)
-        .ok()?;
-    Some(element)
+fn exact_element<const N: usize>(element: &Element<'_>) -> Option<[u8; N]> {
+    element.bytes.try_into().ok()
 }
 
 #[cfg(test)]

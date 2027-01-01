@@ -1,5 +1,6 @@
 use super::*;
 use crate::channel::ChannelWidth;
+use crate::element::Elements;
 
 const MANAGED: CapabilityInformation =
     CapabilityInformation::from_bytes([0; 2]).with_spectrum_management(true);
@@ -8,7 +9,7 @@ fn on(number: u8, elements: &[u8]) -> Option<i8> {
     let channel = Channel::ghz2_4(number, ChannelWidth::Mhz20).unwrap();
     of(NetworkPower::said(
         MANAGED,
-        elements,
+        Elements::new(elements),
         (Band::Ghz2_4, Some(channel)),
     ))
 }
@@ -52,7 +53,7 @@ fn a_network_that_does_not_manage_the_spectrum_limits_nothing() {
     let (all, length) = both(&COUNTRY, &CONSTRAINT);
     let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).ok();
     let open = CapabilityInformation::from_bytes([0; 2]);
-    let said = NetworkPower::said(open, &all[..length], (Band::Ghz2_4, channel));
+    let said = NetworkPower::said(open, Elements::new(&all[..length]), (Band::Ghz2_4, channel));
     assert_eq!(said, NetworkPower::Unlimited);
 }
 
@@ -65,13 +66,17 @@ fn the_least_of_the_groups_with_the_channel_holds() {
     assert_eq!(on(6, &groups), Some(18));
     assert_eq!(on(11, &groups), Some(12));
     assert_eq!(on(14, &groups), None);
-    let unnamed = NetworkPower::said(MANAGED, &groups, (Band::Ghz2_4, None));
+    let unnamed = NetworkPower::said(MANAGED, Elements::new(&groups), (Band::Ghz2_4, None));
     assert_eq!(of(unnamed), Some(12));
     // 36 and 44, of four channels.
     let wide = [7, 6, b'D', b'E', b' ', 36, 4, 23];
     let at = |number| {
         let channel = Channel::ghz5(number, ChannelWidth::Mhz20).ok();
-        of(NetworkPower::said(MANAGED, &wide, (Band::Ghz5, channel)))
+        of(NetworkPower::said(
+            MANAGED,
+            Elements::new(&wide),
+            (Band::Ghz5, channel),
+        ))
     };
     assert_eq!([at(36), at(48), at(52)], [Some(23), Some(23), None]);
 }

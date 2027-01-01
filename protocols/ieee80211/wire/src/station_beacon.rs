@@ -233,7 +233,11 @@ impl<'a> StaBeaconFrame<'a> {
     /// The most power that the network lets a station on `channel`, its own primary, send at.
     pub fn power(&self, channel: Channel) -> NetworkPower {
         let capability = self.observation.capability_information;
-        NetworkPower::said(capability, self.elements, (channel.band(), Some(channel)))
+        NetworkPower::said(
+            capability,
+            Elements::new(self.elements),
+            (channel.band(), Some(channel)),
+        )
     }
 
     /// The octets of its first SSID element.
