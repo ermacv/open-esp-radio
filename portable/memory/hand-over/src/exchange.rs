@@ -20,6 +20,9 @@
 //! answering side keeps of a question it takes in the one step that answers it ([`Reply::answer`]): so an
 //! owner that went with a question is the asker's or the answerer's, and never lost between them.
 //!
+//! **An owner that asks again and again has the asking end as a [`Line`]**: it asks by `&mut self`, and a wait that is let
+//! go loses nothing.
+//!
 //! **Both places are erased as they are emptied**, by whoever takes a question or an answer out, the split that
 //! drops what an earlier pair left among them. So either may carry a secret that erases itself where it is
 //! taken to: none of its octets waits here for the next one.
@@ -39,6 +42,9 @@ use oer_portable_memory_waker::cell::AtomicU8;
 
 use crate::waking::QueueNotify;
 
+mod line;
+pub use line::Line;
+
 /// The answering end takes what lies in the questions' place.
 const SERVED: u8 = 0;
 /// It let the question that lies there go: that is the asker's again, who writes [`SERVED`] when it
@@ -48,10 +54,12 @@ const LET_GO: u8 = 1;
 /// asker's again. A bit of its own beside [`LET_GO`]'s, which the asker clears.
 const GONE: u8 = 2;
 
-/// What the answering end says of itself to the asker, and the asker's notify.
-struct Side<M> {
+/// What lies beside the two places, which each end reaches by one reference: what the answering end says of itself to the
+/// asker, and the notifies of both.
+struct Side<N, M> {
     /// One of [`SERVED`], [`LET_GO`] and [`GONE`].
     stands: AtomicU8,
+    asked: N,
     answered: M,
 }
 
@@ -70,8 +78,7 @@ pub struct LetGo<Q>(pub Q);
 pub struct Exchange<Q, A, N = AtomicWaker, M = AtomicWaker> {
     questions: AffineSpscQueue<Q, 1>,
     answers: AffineSpscQueue<A, 1>,
-    asked: N,
-    side: Side<M>,
+    side: Side<N, M>,
 }
 
 impl<Q, A> Exchange<Q, A> {
@@ -97,9 +104,9 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Exchange<Q, A, N, M> {
         Self {
             questions: AffineSpscQueue::new(),
             answers: AffineSpscQueue::new(),
-            asked,
             side: Side {
                 stands: AtomicU8::new(SERVED),
+                asked,
                 answered,
             },
         }
@@ -120,13 +127,11 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Exchange<Q, A, N, M> {
             Asking {
                 questions: question,
                 answers: answered,
-                asked: &self.asked,
                 side: &self.side,
             },
             Answering {
                 questions: asked,
                 answers: answer,
-                asked: &self.asked,
                 side: &self.side,
             },
         )
@@ -155,8 +160,7 @@ fn poll_found<T, N: QueueNotify>(
 pub struct Asking<'a, Q, A, N = AtomicWaker, M = AtomicWaker> {
     questions: AffineSpscSender<'a, Q, 1>,
     answers: AffineSpscReceiver<'a, A, 1>,
-    asked: &'a N,
-    side: &'a Side<M>,
+    side: &'a Side<N, M>,
 }
 
 impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
@@ -171,9 +175,7 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
     /// drop((first, second));
     /// ```
     pub fn ask(self, question: Q) -> Asked<'a, Q, A, N, M> {
-        // The place is free: this end came back with the last question's answer or with itself.
-        self.questions.send_in_turn(question);
-        self.asked.notify();
+        self.puts(question);
         Asked { end: self }
     }
 
@@ -190,6 +192,15 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
 
 /// An answer, or the question that nobody answers, with the asking end that it gives back.
 pub type Given<'a, Q, A, N, M> = (Result<A, LetGo<Q>>, Asking<'a, Q, A, N, M>);
+
+impl<Q, A, N: QueueNotify, M> Asking<'_, Q, A, N, M> {
+    /// Lay `question` in its place, none of this end being in work.
+    fn puts(&self, question: Q) {
+        // The place is free: what came of the last question was taken, or there was none.
+        self.questions.send_in_turn(question);
+        self.side.asked.notify();
+    }
+}
 
 impl<Q, A, N, M> Asking<'_, Q, A, N, M> {
     /// What became of the question of this end, which is in work; `None` while it is.
@@ -276,8 +287,7 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asked<'a, Q, A, N, M> {
 pub struct Answering<'a, Q, A, N: QueueNotify = AtomicWaker, M: QueueNotify = AtomicWaker> {
     questions: AffineSpscReceiver<'a, Q, 1>,
     answers: AffineSpscSender<'a, A, 1>,
-    asked: &'a N,
-    side: &'a Side<M>,
+    side: &'a Side<N, M>,
 }
 
 impl<Q, A, N: QueueNotify, M: QueueNotify> Drop for Answering<'_, Q, A, N, M> {
@@ -286,7 +296,7 @@ impl<Q, A, N: QueueNotify, M: QueueNotify> Drop for Answering<'_, Q, A, N, M> {
     }
 }
 
-impl<M: QueueNotify> Side<M> {
+impl<N, M: QueueNotify> Side<N, M> {
     /// The answering end reaches the questions' place no more, or not before the asker's turn there.
     fn says(&self, stands: u8) {
         // ORDERING: Release: what this side read and wrote in the two places comes before it.
@@ -314,7 +324,7 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
     /// Ready once a question lies in its place, which stays there; else `cx` is woken by the next that
     /// does: for a task that answers several askers.
     pub fn poll_arrived(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        poll_found(self.asked, cx, || self.is_asked())
+        poll_found(&self.side.asked, cx, || self.is_asked())
     }
 
     /// Lends the question that lies in its place to `look`, if one does. It stays there, and nothing is
@@ -381,7 +391,7 @@ impl<'q, Q, A, N: QueueNotify, M: QueueNotify> Answering<'q, Q, A, N, M> {
 #[must_use = "answer the question, or its asker has it back"]
 pub struct Reply<'e, 'q, Q, A, N: QueueNotify = AtomicWaker, M: QueueNotify = N> {
     end: &'e mut Answering<'q, Q, A, N, M>,
-    owes: Owes<'q, M>,
+    owes: Owes<'q, N, M>,
 }
 
 /// Whether the answer is owed still.
@@ -391,12 +401,12 @@ enum Owed {
 }
 
 /// The part of a reply that tells the asker of its end.
-struct Owes<'q, M: QueueNotify> {
-    side: &'q Side<M>,
+struct Owes<'q, N, M: QueueNotify> {
+    side: &'q Side<N, M>,
     answer: Owed,
 }
 
-impl<M: QueueNotify> Drop for Owes<'_, M> {
+impl<N, M: QueueNotify> Drop for Owes<'_, N, M> {
     fn drop(&mut self) {
         if let Owed::Yet = self.answer {
             self.side.says(LET_GO);

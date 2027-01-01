@@ -101,9 +101,9 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ),
         // A question's asker is a task of the application's; a worker on another level is told by
         // its line's pend.
-        ("protocols/hil/agent/src/lent.rs", 11),
-        ("protocols/hil/agent/src/line.rs", 3),
+        ("protocols/hil/agent/src/lent.rs", 10),
         ("portable/memory/hand-over/src/exchange.rs", 13),
+        ("portable/memory/hand-over/src/exchange/line.rs", 3),
         ("portable/memory/hand-over/src/lib.rs", 1),
         ("portable/memory/hand-over/src/lossy.rs", 5),
         ("portable/memory/hand-over/src/waking.rs", 16),

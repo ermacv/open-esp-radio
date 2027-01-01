@@ -8,28 +8,9 @@ use oer_hil_services_link::{
     StreamMoved, Streamed,
 };
 use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_hand_over::exchange::Asking;
+use oer_portable_memory_hand_over::exchange::{Asking, Line};
 
 use crate::speed::{Idles, whole};
-
-/// The end that asks, or none: it is out while its question is in work, and gone with a question that was
-/// let go.
-pub enum End<'d, Q, A, N, M> {
-    Here(Asking<'d, Q, A, N, M>),
-    Out,
-}
-
-impl<Q, A, N: QueueNotify, M: QueueNotify> End<'_, Q, A, N, M> {
-    /// The answer to `question`; `None` where nobody answers.
-    pub async fn ask(&mut self, question: Q) -> Option<A> {
-        let Self::Here(end) = core::mem::replace(self, Self::Out) else {
-            return None;
-        };
-        let (answer, end) = end.ask(question).answered().await;
-        *self = Self::Here(end);
-        answer.ok()
-    }
-}
 
 type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
@@ -48,14 +29,14 @@ impl Observer for NothingRead {}
 ///
 /// `I` is the account of the console's hart, where the network has one of its own.
 pub struct Moves<'d, H: Hears, N, C, I> {
-    counted: End<'d, (), Counted<H>, N, Wakes>,
-    speed: End<'d, MoveDatagrams, DatagramsMoved, Wakes, Wakes>,
-    streams: End<'d, MoveStream, StreamMoved, Wakes, Wakes>,
+    counted: Line<'d, (), Counted<H>, N, Wakes>,
+    speed: Line<'d, MoveDatagrams, DatagramsMoved, Wakes, Wakes>,
+    streams: Line<'d, MoveStream, StreamMoved, Wakes, Wakes>,
     clock: C,
     beside: I,
 }
 
-impl<'d, H: Hears, N, C, I> Moves<'d, H, N, C, I> {
+impl<'d, H: Hears, N: QueueNotify, C, I> Moves<'d, H, N, C, I> {
     /// They, over the end for the radio's counts and those of the network's users.
     pub fn over(
         counted: Asking<'d, (), Counted<H>, N>,
@@ -63,9 +44,9 @@ impl<'d, H: Hears, N, C, I> Moves<'d, H, N, C, I> {
         (clock, beside): (C, I),
     ) -> Self {
         Self {
-            counted: End::Here(counted),
-            speed: End::Here(speed),
-            streams: End::Here(streams),
+            counted: Line::new(counted),
+            speed: Line::new(speed),
+            streams: Line::new(streams),
             clock,
             beside,
         }
@@ -75,7 +56,7 @@ impl<'d, H: Hears, N, C, I> Moves<'d, H, N, C, I> {
 impl<H: Hears, N: QueueNotify, C, I> Moves<'_, H, N, C, I> {
     /// What the radio refused since its installation began; `None` where no data flows.
     async fn refused(&mut self) -> Option<Counts> {
-        let counted = self.counted.ask(()).await?;
+        let counted = self.counted.call(()).await.ok()?;
         Some(counts(&counted.refused?, counted.in_parts?, counted.joined))
     }
 }
@@ -121,7 +102,7 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Moves<'_, H, N, C, I> {
 
 impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N, C, I> {
     async fn read_refused(&mut self, ReadRefused: ReadRefused) -> Refused {
-        let counted = self.counted.ask(()).await;
+        let counted = self.counted.call(()).await.ok();
         let Some(counted) = counted else {
             return Refused::Unserved;
         };
@@ -135,7 +116,7 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N,
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
         let before = self.before().await;
-        let moved = self.speed.ask(asked).await;
+        let moved = self.speed.call(asked).await.ok();
         let (beside, refused, spent) = self.behind(before).await;
         match moved {
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
@@ -151,7 +132,7 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N,
 
     async fn move_stream(&mut self, asked: MoveStream) -> StreamMoved {
         let before = self.before().await;
-        let moved = self.streams.ask(asked).await;
+        let moved = self.streams.call(asked).await.ok();
         let (beside, refused, spent) = self.behind(before).await;
         match moved {
             Some(StreamMoved::Moved(moved)) => StreamMoved::Moved(Streamed {
@@ -166,7 +147,7 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N,
     }
 
     async fn read_chains(&mut self, ReadChains: ReadChains) -> Chains {
-        match self.counted.ask(()).await {
+        match self.counted.call(()).await.ok() {
             Some(counted) => H::chains(counted.heard)
                 .map_or(Chains::NotCounted, |sent| Chains::Counted(chains(&sent))),
             None => Chains::Unserved,
@@ -174,7 +155,7 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N,
     }
 
     async fn read_mac(&mut self, ReadMac: ReadMac) -> Mac {
-        match self.counted.ask(()).await {
+        match self.counted.call(()).await.ok() {
             Some(counted) => counted.mac.map_or(Mac::NoRadio, |mac| {
                 Mac::Counted(MacLosses {
                     spoiled: mac.spoiled.count(),
