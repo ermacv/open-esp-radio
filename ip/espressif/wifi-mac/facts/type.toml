@@ -3062,7 +3062,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."HE_PACKET_PADDING"]
-sources = ["BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBNET80211_IEEE80211_PARSE_HECAP", "PROMOTED_HE20_PEER"]
+sources = ["HW_WIFIMAC_HE_PACKET_PADDING_IN_A_STREAM_20270101", "BLOB_LIBPP_HAL_RX_MISC_DEBUG", "BLOB_LIBNET80211_IEEE80211_PARSE_HECAP", "PROMOTED_HE20_PEER"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"

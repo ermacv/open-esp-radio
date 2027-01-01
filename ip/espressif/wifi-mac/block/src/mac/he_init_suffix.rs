@@ -167,6 +167,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// DEPARTURE: IEEE Std 802.11-2024, 27.3.13: a PPDU's extension shall not be shorter than what its receiver asks for, and
     /// should be as long. Ours is as long as the longest: a receiver that asks for less has up to 16 us more behind a PPDU.
+    /// In a full stream that costs nothing that was seen (`HW_WIFIMAC_HE_PACKET_PADDING_IN_A_STREAM_20270101`).
     /// A station and an access point of one radio have peers that ask for different lengths, and the word has no peer.
     /// The vendor departs the other way: its station writes what its access point asks for, at each association, and its leave
     /// leaves that. The owner's word, 2027-01-01.
