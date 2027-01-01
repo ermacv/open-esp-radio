@@ -45,8 +45,28 @@ declares; so one that a run of CI kept, or that was built with an option of its 
 cargo passes --program oer-tools-test-passes-station --elf <file>
 ```
 
-A case that does not come to its end, as where a ring has fewer descriptors than it has frames land at once, is named with what
-stopped it. The others are in the report, and the command fails.
+A case whose size follows from the image, as how many frames take every place of the staging, has its number in its name. A
+case that does not come to its end is named with what stopped it. The others are in the report, and the command fails.
+
+## What grows
+
+Beside its cases a program has ways that it runs at every point of two axes (`grows!`): how many there are of something, as
+clients, and how many frames go together, each up to what the image has places for. An axis has the name that the program gives
+it. Of each way the report tells
+
+- **its base, and the price of one more along each axis**, those that lie the nearest to all its points (the least squares);
+- **whether they say what was counted**: the point that they miss by the most, where that is more than 5 % of it. A cost of each
+  frame for each client is no sum of a price a client and a price a frame;
+- its curve, by the frame;
+- the steepest: how much more a frame costs as there are the most along an axis in place of the least. They stand among what
+  calls for attention, one that doubles as a warning.
+
+## The code that no case runs
+
+The functions that the words give an owner and that no case entered, not in the count, nor before it, nor as the program is set
+up. Those whose author marked them for a place (`#[hot]`, `#[uncached]`) come first, then the largest. The ELFs of the programs
+name them, and nobody keeps a list: it is the code of the image's radio and network as far as a program holds it, so what the
+application's level alone has, the controllers, is not in it. It is told where every case of every program was counted.
 
 ## The cases
 
@@ -129,8 +149,8 @@ machine. The machine starts the port. One rate stands for the family's rate cont
 | nothing | A wake of the level for which nobody has anything: one pass, and the wait behind it |
 | received 1, 4, 8 at once | So many datagrams that one interrupt tells of, from their landing until a program read them |
 | received 8 and 8 meanwhile | Eight, and eight more that land as the network takes the first |
-| received 48 behind | So many, eight an interrupt, that land before the network has its turn: they take every place of the staging, the ring is left with the last of them, and most wait for the network until it reads. So does a hart that is short of time find them |
-| received 24 behind, 24 behind a hole | A chain as an access point makes them, eight an interrupt, before the network has its turn: in its order, and with its first frame lost, which comes as the last. The reorder keeps all the others until then |
+| received 48 behind | Three more than the staging has places for, eight an interrupt, that land before the network has its turn: they take every place of the staging, the ring is left with the last of them, and most wait for the network until it reads. So does a hart that is short of time find them |
+| received 24 behind, 24 behind a hole | A chain, no longer than an agreement's window, as an access point makes them, eight an interrupt, before the network has its turn: in its order, and with its first frame lost, which comes as the last. The reorder keeps all the others until then |
 | sent 1, 4, 32 at once | So many datagrams that a program gives at once, until the air has ended each |
 | sent 32 more | So many of a program that gives all that it can: the air ends a chain only as no more can be given, so the network waits for room all the while, as beside a stream |
 
