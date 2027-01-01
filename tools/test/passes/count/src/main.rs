@@ -12,6 +12,8 @@ use std::sync::Arc;
 use clap::{CommandFactory as _, Parser};
 use oer_os_process::Parent;
 
+use crate::places::Places;
+use crate::programs::Program;
 use crate::words::Words;
 
 mod build;
@@ -21,6 +23,7 @@ mod count;
 mod document;
 mod image;
 mod names;
+mod places;
 mod programs;
 mod report;
 mod spread;
@@ -42,6 +45,14 @@ struct Cli {
     /// The image whose radio's numbers the program is built with, in place of the one that it names.
     #[arg(long, value_name = "PACKAGE", requires = "program")]
     image: Option<String>,
+    /// An ELF of the program that was built before, counted in place of building it.
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "program",
+        conflicts_with = "image"
+    )]
+    elf: Option<PathBuf>,
     /// The cases whose names hold this; every one when it is not given.
     #[arg(long, value_name = "TEXT", default_value = "")]
     case: String,
@@ -60,7 +71,8 @@ struct Counted {
 
 /// A program that is built and read, and those of its cases that are counted.
 struct Ready {
-    built: build::Built,
+    image: image::Image,
+    misaligned: oer_build_chip_facts::MisalignedAccess,
     bus: programs::Bus,
     words: Arc<Words>,
     /// The packages that stand around what is counted.
@@ -70,66 +82,88 @@ struct Ready {
 }
 
 /// The programs of the checkout at `root` that `cli` asks for; none where no package of it has one. A program none of whose
-/// cases is asked for is built all the same: it is what knows their names.
-fn ready(parent: Parent, root: &Path, cli: &Cli) -> Result<Option<Vec<Ready>>> {
+/// cases is asked for is built all the same: it is what knows their names. With `elf` the one that is asked for is that file,
+/// by the words and the bus that its package declares.
+fn ready(parent: Parent, root: &Path, cli: &Cli, elf: Option<&Path>) -> Result<Option<Vec<Ready>>> {
     let workspace = oer_build_image_build::manifest::workspace_metadata(parent, root)?;
     let programs = programs::of(&workspace)?;
     if programs.is_empty() {
         return Ok(None);
     }
     let asked = programs::asked(programs, cli.program.as_deref(), cli.image.as_deref())?;
-    let mut ready = Vec::new();
-    for of in asked {
-        let built = build::program(parent, root, &workspace, &of)?;
-        let words = Arc::new(match &of.words {
-            Some(named) => Words::read(root, named)?,
-            None => Words::default(),
-        });
-        let read = || {
-            image::steps_are_there(&built.elf, &words)?;
-            image::Image::read(&built.elf, of.bus, &words)
-        };
-        let image = read().map_err(|error| format!("{}: {error}", of.name))?;
-        let wanted = (0..)
-            .zip(&image.cases)
-            .filter(|(_, case)| case.name.contains(&cli.case));
-        let cases = wanted.map(|(at, _)| at).collect();
-        let mut around = words.around.clone();
-        around.push(of.name.replace('-', "_"));
-        ready.push(Ready {
-            built,
-            bus: of.bus,
-            words,
-            around,
-            cases,
-        });
+    let built = match (elf, asked.as_slice()) {
+        (Some(elf), [of]) => vec![build::Built {
+            elf: std::fs::read(elf).map_err(|error| format!("{}: {error}", elf.display()))?,
+            misaligned: build::misaligned(root, &of.chip)?,
+        }],
+        (Some(_), _) => return Err("one program is asked for with an ELF".into()),
+        (None, asked) => {
+            let checkouts = if cli.against.is_some() { 2 } else { 1 };
+            build::programs(parent, root, &workspace, asked, checkouts)?
+        }
+    };
+    let programs: Vec<_> = asked.iter().zip(built).collect();
+    let ready = spread::spread(&programs, spread::cores(), |(of, built)| {
+        read(root, of, built, &cli.case).map_err(|error| format!("{}: {error}", of.name))
+    })?;
+    Ok(Some(
+        ready.into_iter().collect::<std::result::Result<_, _>>()?,
+    ))
+}
+
+/// The program `of`, `built`, with the words of the checkout at `root`, and its cases whose names hold `text`.
+fn read(root: &Path, of: &Program, built: &build::Built, text: &str) -> Result<Ready> {
+    let words = Arc::new(match &of.words {
+        Some(named) => Words::read(root, named)?,
+        None => Words::default(),
+    });
+    image::steps_are_there(&built.elf, &words)?;
+    let image = image::Image::read(&built.elf, of.bus, &words)?;
+    let wanted = (0..)
+        .zip(&image.cases)
+        .filter(|(_, case)| case.name.contains(text));
+    let cases = wanted.map(|(at, _)| at).collect();
+    let own = of.name.replace('-', "_");
+    if !names::has_one_of(image.functions.iter().map(|of| of.name.as_str()), &own) {
+        return Err("the ELF has no function of this program: it is another's".into());
     }
-    Ok(Some(ready))
+    let mut around = words.around.clone();
+    around.push(own);
+    Ok(Ready {
+        image,
+        misaligned: built.misaligned,
+        bus: of.bus,
+        words,
+        around,
+        cases,
+    })
 }
 
 /// The cases of `checkouts`, each run by itself, with all the cores for all of them.
 fn count(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
+    let programs = checkouts.iter().enumerate();
+    let programs: Vec<_> = programs
+        .flat_map(|(of, checkout)| checkout.iter().map(move |program| (of, program)))
+        .map(|(of, program)| {
+            let places = Places::of(&program.image, &program.words, &program.around);
+            (of, program, places)
+        })
+        .collect();
     let mut work = Vec::new();
-    for (of, checkout) in checkouts.iter().enumerate() {
-        for program in *checkout {
-            work.extend(program.cases.iter().map(|case| (of, program, *case)));
-        }
+    for (of, program, places) in &programs {
+        work.extend(
+            program
+                .cases
+                .iter()
+                .map(|case| (*of, *program, places, *case)),
+        );
     }
-    // An image reads the program's lines as it is asked for them, so no two workers have one.
-    let begins = || None::<(&Ready, image::Image)>;
-    let results = spread::spread(&work, spread::cores(), begins, |kept, (_, program, at)| {
-        let image = match kept {
-            Some((of, image)) if core::ptr::eq(*of, *program) => image,
-            _ => {
-                let image = image::Image::read(&program.built.elf, program.bus, &program.words)
-                    .map_err(|error| error.to_string())?;
-                &kept.insert((program, image)).1
-            }
-        };
-        let case = usize::try_from(*at).ok().and_then(|at| image.cases.get(at));
+    let results = spread::spread(&work, spread::cores(), |(_, program, places, at)| {
+        let case = usize::try_from(*at).ok();
+        let case = case.and_then(|at| program.image.cases.get(at));
         let case = case.ok_or("the program has no such case")?;
-        let told = (program.bus, &program.words, program.around.as_slice());
-        count::count(image, (*at, case), program.built.misaligned, told)
+        let told = (program.bus, &program.words, *places);
+        count::count(&program.image, (*at, case), program.misaligned, told)
             .map_err(|error| format!("{}: {error}", case.name))
     })?;
     let mut counted: Vec<_> = checkouts.iter().map(|_| Counted::default()).collect();
@@ -149,9 +183,9 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
     // The two know nothing of each other, and each is one long link.
     let (now, before) = std::thread::scope(|scope| {
         let other = cli.against.as_ref().map(|checkout| {
-            scope.spawn(move || ready(parent, &std::path::absolute(checkout)?, cli))
+            scope.spawn(move || ready(parent, &std::path::absolute(checkout)?, cli, None))
         });
-        let now = ready(parent, &root, cli);
+        let now = ready(parent, &root, cli, cli.elf.as_deref());
         let before = other.map(|other| {
             other
                 .join()
@@ -180,13 +214,13 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
     }
     let was = before.as_ref().map(|before| before.cases.as_slice());
     print!("{}", report::text(&now.cases, was, cli.functions));
+    let of = match &cli.elf {
+        Some(elf) => elf.display().to_string(),
+        None => revision(parent, &root)?,
+    };
     let of = match (&cli.against, &before) {
-        (Some(checkout), Some(_)) => format!(
-            "{} beside {}",
-            revision(parent, &root)?,
-            revision(parent, checkout)?
-        ),
-        _ => revision(parent, &root)?,
+        (Some(checkout), Some(_)) => format!("{of} beside {}", revision(parent, checkout)?),
+        _ => of,
     };
     let of = match cli.case.as_str() {
         "" => of,

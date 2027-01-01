@@ -36,6 +36,7 @@ pub(crate) struct Copied {
 pub(crate) type Copies = BTreeMap<Copy, Copied>;
 
 /// A function around a place of the program.
+#[derive(Clone)]
 pub(crate) struct Around {
     pub(crate) name: String,
     /// Its file's name, and the line in it.
@@ -48,15 +49,16 @@ pub(crate) fn copies(path: &str) -> bool {
 }
 
 /// The copy of `octets` that is asked for inside `around`, the innermost first, where the packages `beside` are of a case.
-pub(crate) fn copy(
-    around: impl IntoIterator<Item = Around>,
+pub(crate) fn copy<A: std::borrow::Borrow<Around>>(
+    around: impl IntoIterator<Item = A>,
     octets: u32,
     beside: &[String],
 ) -> Copy {
     let mut moved = Moved::State;
     let mut by = String::new();
-    for Around { name, at } in around {
-        let path = path(&name);
+    for of in around {
+        let Around { name, at } = of.borrow();
+        let path = path(name);
         if writer(&path, beside) == Writer::Language {
             // Of a library's functions those that lie inside the first of the program's are the copy's own.
             if by.is_empty() && path.starts_with("[u8]::") {

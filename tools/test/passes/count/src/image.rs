@@ -1,9 +1,11 @@
 //! The program's ELF as the evaluator takes it: its memory, its functions, and its cases.
 
-use oer_analysis_elf::dwarf::{self, DebugSections, Symbolizer};
+use oer_analysis_elf::dwarf::{self, DebugSections, Frame, Symbolizer};
 use oer_analysis_elf::{Executable, ProgramHeaderKind, SymbolKind};
 use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_portable_values_address_space::{Address, Image as Space};
+
+use std::sync::{Mutex, PoisonError};
 
 use crate::Result;
 use crate::chip::Dma;
@@ -65,7 +67,8 @@ pub(crate) struct Image {
     pub(crate) enters: Option<Enters>,
     /// Where the program goes when a case fails, and stays.
     pub(crate) fails: Option<u32>,
-    pub(crate) symbolizer: Symbolizer,
+    /// It reads the program's units as they are asked for, so one asks at a time.
+    symbolizer: Mutex<Symbolizer>,
     segments: Vec<(At, Use, Vec<u8>)>,
 }
 
@@ -86,6 +89,18 @@ pub(crate) fn steps_are_there(bytes: &[u8], words: &Words) -> Result<()> {
 }
 
 impl Image {
+    /// The functions before which a run stops, so that its owner does there what the program says.
+    pub(crate) fn pauses(&self) -> Vec<u32> {
+        let mut pauses = vec![self.mark];
+        pauses.extend(self.fails);
+        if let Some(enters) = &self.enters {
+            pauses.push(enters.over);
+            pauses.extend(enters.lands);
+            pauses.extend(enters.interrupts.map(|(says, _)| says));
+        }
+        pauses
+    }
+
     pub(crate) fn read(bytes: &[u8], bus: Bus, words: &Words) -> Result<Self> {
         let elf = Executable::read(bytes)?;
         let sections = DebugSections::load(elf.contents())?;
@@ -191,13 +206,36 @@ impl Image {
             mark,
             enters,
             fails,
-            symbolizer: Symbolizer::new(bytes)?,
+            symbolizer: Mutex::new(Symbolizer::new(bytes)?),
             segments,
         })
     }
 
-    /// The function that `pc` lies in, by its place among them.
-    pub(crate) fn function(&self, pc: u32) -> Option<usize> {
+    /// The functions inlined at `at`, the innermost first, and the one that holds it.
+    pub(crate) fn frames(&self, at: At) -> Vec<Frame> {
+        let symbolizer = self.symbolizer.lock();
+        let symbolizer = symbolizer.unwrap_or_else(PoisonError::into_inner);
+        symbolizer.frames(at).unwrap_or_default()
+    }
+
+    /// The lowest address of its code, and the octets from there to the end of the highest.
+    pub(crate) fn code(&self) -> (u32, u32) {
+        let ends = |(at, used, octets): &(At, Use, Vec<u8>)| {
+            let octets = u32::try_from(octets.len()).unwrap_or(u32::MAX);
+            matches!(used, Use::Runs).then(|| (at.get(), at.get().saturating_add(octets)))
+        };
+        let code = self.segments.iter().filter_map(ends);
+        let whole = code.reduce(|(first, last), (from, to)| (first.min(from), last.max(to)));
+        whole.map_or((0, 0), |(first, last)| (first, last.saturating_sub(first)))
+    }
+
+    /// The function that `pc` lies in.
+    pub(crate) fn function_at(&self, pc: u32) -> Option<&Function> {
+        self.functions.get(self.function(pc)?)
+    }
+
+    /// Its place among them.
+    fn function(&self, pc: u32) -> Option<usize> {
         let behind = self
             .functions
             .partition_point(|function| function.begins <= pc);

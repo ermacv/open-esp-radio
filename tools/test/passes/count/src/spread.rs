@@ -11,21 +11,18 @@ pub(crate) fn cores() -> NonZeroUsize {
 }
 
 /// What `does` makes of each of `work`, in its order, on `workers` threads. Each takes the next piece as it has done one, from
-/// the end on: a report goes from the small to the whole, and a long piece that begins last is waited for alone. What a worker
-/// has made by `begins` it keeps from piece to piece.
+/// the end on: a report goes from the small to the whole, and a long piece that begins last is waited for alone.
 ///
 /// # Errors
 ///
 /// A worker panicked.
-pub(crate) fn spread<T: Sync, K, R: Send>(
+pub(crate) fn spread<T: Sync, R: Send>(
     work: &[T],
     workers: NonZeroUsize,
-    begins: impl Fn() -> K + Sync,
-    does: impl Fn(&mut K, &T) -> R + Sync,
+    does: impl Fn(&T) -> R + Sync,
 ) -> Result<Vec<R>> {
     let next = AtomicUsize::new(0);
     let one = || {
-        let mut keeps = begins();
         let mut done = Vec::new();
         loop {
             let taken = next.fetch_add(1, Ordering::SeqCst).saturating_add(1);
@@ -35,7 +32,7 @@ pub(crate) fn spread<T: Sync, K, R: Send>(
             let Some(piece) = work.get(at) else {
                 return done;
             };
-            done.push((at, does(&mut keeps, piece)));
+            done.push((at, does(piece)));
         }
     };
     let mut done = Vec::with_capacity(work.len());
@@ -57,31 +54,22 @@ mod tests {
     use super::*;
 
     /// However many workers there are, each piece is done once, its result is the one that a single worker makes, and it
-    /// stands where the piece does. A piece is of one of four programs, whose image a worker keeps as the count does.
+    /// stands where the piece does.
     #[test]
     fn the_results_and_their_order_are_those_of_one_worker() {
-        let work: Vec<(u64, u64)> = (0..200).map(|piece| (piece / 50, piece)).collect();
-        let reads =
-            |program: u64| (0..1_000).fold(program, |sum, more| (sum * 31 + more % 7) & 0xffff);
-        let does = |kept: &mut Option<(u64, u64)>, (program, piece): &(u64, u64)| {
-            let image = match *kept {
-                Some((of, image)) if of == *program => image,
-                _ => kept.insert((*program, reads(*program))).1,
-            };
+        let work: Vec<u64> = (0..200).collect();
+        let does = |piece: &u64| {
             // Neighbors take times far apart, so that with several workers they do not end as they began.
             let turns = piece % 9 * 4_000;
-            (0..turns).fold(image + piece, |sum, turn| {
+            (0..turns).fold(3 * piece, |sum, turn| {
                 std::hint::black_box(sum ^ turn ^ turn)
             })
         };
-        let expected: Vec<u64> = work
-            .iter()
-            .map(|(program, piece)| reads(*program) + piece)
-            .collect();
+        let expected: Vec<u64> = work.iter().map(|piece| 3 * piece).collect();
         for workers in [1, 2, 7, 300] {
             let workers = NonZeroUsize::new(workers).unwrap();
-            assert_eq!(spread(&work, workers, || None, does).unwrap(), expected);
+            assert_eq!(spread(&work, workers, does).unwrap(), expected);
         }
-        assert!(spread(&[], cores(), || None, does).unwrap().is_empty());
+        assert!(spread(&[], cores(), does).unwrap().is_empty());
     }
 }

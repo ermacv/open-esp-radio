@@ -88,8 +88,13 @@ run). A stopped instruction leaves the program counter on itself.
 
 Each jump and call is offered to the bus after its link is written: the bus
 takes it (it ran the callee itself, its results in the registers, and the run
-goes on at `ra`) or leaves it to the code. A transfer to the sentinel ends the
-run and is never offered.
+goes on at `ra`), leaves it to the code, or has the run stop before the code at
+the target (`Called::Paused`, `Stop::Before`): its owner looks at the machine
+there and runs it on. A transfer to the sentinel ends the run and is never offered.
+
+**An instruction is decoded once** and kept with its flow, its access and its
+computations. A store over any octet of it has it decoded anew at its next run, as
+if each fetch read the memory: no `fence.i` is waited for.
 
 Nothing is guessed. The run stops at:
 
@@ -112,6 +117,7 @@ Nothing is guessed. The run stops at:
 - an atomic access at an address of the bus (`AtomicOnBus`): what a device
   answers one with is not known here;
 - a control register the bus has not (`NoCsr`);
+- a transfer before which the bus asked for it (`Before`);
 - the step budget.
 
 `fence` changes nothing: one hart's bus sees each access in program order.
