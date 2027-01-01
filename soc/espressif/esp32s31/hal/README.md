@@ -51,7 +51,7 @@ The modules use each other in one direction: `types` and `power`, then `peripher
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
 ([layer tests](../../../../tools/test/layers/README.md)): the boot policy and waits in
-`system::boot`, and the entropy read gap and the looks behind a new start in
+`system::boot`, and the entropy read gap and the wait behind a draw's start in
 `peripherals/entropy.rs`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
@@ -192,10 +192,9 @@ switches the other two on. The step follows the bootstrap's last use of the anal
 bus, whose clock's map is empty under that code.
 
 `boot::Soc` owns the core-control and access-filter parts and the generator of random
-numbers. `Soc::initialize` holds the secondary harts, opens the filters and starts the
-generator, in that order; the bootstrap's own order around it is the family's runner's.
+numbers. `Soc::initialize` holds the secondary harts and opens the filters, in that order; the bootstrap's own order around it is the family's runner's.
 `peripherals::entropy` has the generator, its one set-up (`PROFILE`) and the program's owner,
-which stops it at a failed health test and starts it again at the next draw.
+which has it run for the time of a draw alone: the start, the startup test's time, the words, the flag and the stop.
 `cores::steps` has what the core-control words do in an order or behind a wait: status,
 park, run and stall with their confirmation, the stop of the other hart and the
 preparation of a reset. `cores` has the affine owner, the

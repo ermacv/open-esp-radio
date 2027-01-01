@@ -24,7 +24,7 @@ retained words and takes the console, which the chip compares with what is wante
 sets up where it differs (`console <kept|set-up>` says which).
 Before that it looks whether the program that ended asked for the widest reset
 (`stage_word::asked`), and makes it at once (`watchdog::reset_all`).
-It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
+It then selects LP-fast, contains secondary harts and opens the APM filters,
 takes over watchdogs with RTC still armed, sets the bias reference
 (`steps::bias_reference`: the code that the chip's maker measured, or the
 reference's own calibration, made anew where it failed;
