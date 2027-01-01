@@ -1,4 +1,4 @@
-//! The interrupt controller's geometry and its pending owners, from the facts
+//! The interrupt controller's geometry, from the facts
 //! the runtime's vectors are made of (`oer_build_chip_render::vectors`), and the registers of a
 //! refused access (`oer_build_chip_render::refused`).
 use std::path::{Path, PathBuf};
@@ -16,10 +16,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         out.join("interrupts.rs"),
         oer_build_chip_render::vectors::rust(&geometry)?
             + &oer_build_chip_render::vectors::clic_bits(&geometry),
-    )?;
-    std::fs::write(
-        out.join("pending.rs"),
-        oer_build_chip_render::vectors::pending_banks(&geometry, "oer_soc_espressif_esp32s31_pac"),
     )?;
     let refused = facts
         .refused_access

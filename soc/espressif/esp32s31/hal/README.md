@@ -23,7 +23,8 @@ holds the fatal path's stop, the software reset and the secondary launch.
 
 The CLIC is context-relative: each hart reaches its own at one address
 (`HW1_S31_CLIC_20261026`), and the PAC claims its parts once per hart, each a type of its hart. It is
-the unit `ip/riscv/clic`, which writes a line's bytes; what the HAL adds is the pairing. The
+the unit `ip/riscv/clic`, which writes a line's bytes; a bank's routes are written by the chip's block
+`ip/interrupt-core`. What the HAL adds is the pairing. The
 root pairs each hart's CLIC parts with that hart's route bank in one
 `InterruptGrant` (hart 0's in `InterruptBlocks`, hart 1's in the
 `LaunchPermit`, which the launch hands to hart 1). A grant reads and writes
