@@ -86,7 +86,7 @@ pub fn streams(
             "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
             "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
             "refused": format!("{:?}", moved.refused),
-            "hart_1_by_the_segment": hart::by_the_frame(moved.of_hart_1, segments),
+            "hart_1_by_the_segment": of_hart_1(moved.of_hart_1, segments),
             "hart_by_the_segment": hart::by_the_frame(moved.spent, segments),
         }),
         whole: check(
@@ -471,7 +471,7 @@ pub fn told(moved: &Moved) -> serde_json::Value {
         "us": moved.us,
         "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
         "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
-        "hart_1_by_the_datagram": hart::by_the_frame(moved.of_hart_1, frames(moved)),
+        "hart_1_by_the_datagram": of_hart_1(moved.of_hart_1, frames(moved)),
         "hart_by_the_datagram": hart::by_the_frame(
             moved.spent,
             frames(moved),
@@ -568,4 +568,19 @@ pub fn spread(echoes: &[u64]) -> serde_json::Value {
 
 pub fn io(what: &str) -> impl Fn(std::io::Error) -> Failure {
     move |error| Failure::NotJudged(Cause::Stand, format!("{what}: {error}"))
+}
+
+/// MEASURE (764/10): what hart 1 spent on a frame, and its lines of a thousand.
+fn of_hart_1(spent: Option<oer_hil_services_link::OfHart1>, frames: u64) -> serde_json::Value {
+    let each = |count: u32| u64::from(count).checked_div(frames);
+    let thousand = |count: u32| u64::from(count).saturating_mul(1_000).checked_div(frames);
+    spent.map_or(serde_json::Value::Null, |spent| {
+        json!({
+            "counted_cycles": each(spent.cycles),
+            "instructions": each(spent.instructions),
+            "code": { "lines_of_a_thousand_frames": thousand(spent.code_lines), "cycles_waited": each(spent.code_waited) },
+            "data": { "lines_of_a_thousand_frames": thousand(spent.data_lines), "cycles_waited": each(spent.data_waited) },
+            "overflowed": spent.overflowed,
+        })
+    })
 }

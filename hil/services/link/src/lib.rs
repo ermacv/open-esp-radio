@@ -260,7 +260,7 @@ pub struct Moved {
     /// What the one hart of the station did meanwhile; `None` in an image that keeps no account.
     pub spent: Option<Spent>,
     /// MEASURE (764/10): the same of hart 1.
-    pub of_hart_1: Option<Spent>,
+    pub of_hart_1: Option<OfHart1>,
 }
 
 /// What a hart did from the host's question to its answer.
@@ -285,6 +285,18 @@ pub struct Work {
     pub instructions: u64,
     /// How often its contexts were entered; none is counted of a whole hart.
     pub entries: u32,
+}
+
+/// MEASURE (764/10): what hart 1 did in a window.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct OfHart1 {
+    pub cycles: u32,
+    pub instructions: u32,
+    pub code_lines: u32,
+    pub code_waited: u32,
+    pub data_lines: u32,
+    pub data_waited: u32,
+    pub overflowed: bool,
 }
 
 /// What the cache counted of a bus.
@@ -343,7 +355,7 @@ pub struct Streamed {
     pub refused: Option<Counts>,
     pub spent: Option<Spent>,
     /// MEASURE (764/10): the same of hart 1.
-    pub of_hart_1: Option<Spent>,
+    pub of_hart_1: Option<OfHart1>,
 }
 
 /// Ask how the chains ended that the station sent, since the installation began.

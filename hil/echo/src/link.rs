@@ -4,8 +4,8 @@ use oer::radio::{Counted, Hears, JoinedUnits, RxRefusals, UnitsInParts};
 use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_link::{
     Beside, Bus, ChainCounts, Chains, Commander, Counts, DatagramsMoved, LostFrames, Mac,
-    MacLosses, MoveDatagrams, MoveStream, Moved, Observer, OwnStopsTold, ReadChains, ReadMac,
-    ReadOwnStops, ReadRefused, Refused, Spent, StreamMoved, Streamed, TellsOwnStops,
+    MacLosses, MoveDatagrams, MoveStream, Moved, Observer, OfHart1, OwnStopsTold, ReadChains,
+    ReadMac, ReadOwnStops, ReadRefused, Refused, Spent, StreamMoved, Streamed, TellsOwnStops,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Asking, Line};
@@ -229,11 +229,14 @@ const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnit
 }
 
 /// MEASURE (764/10).
-fn of_hart_1(spent: Option<Spent>, buses: Option<[Bus; 2]>) -> Option<Spent> {
+fn of_hart_1(spent: Option<OfHart1>, buses: Option<[Bus; 2]>) -> Option<OfHart1> {
     let (spent, [code, data]) = spent.zip(buses)?;
-    Some(Spent {
-        code,
-        data,
+    Some(OfHart1 {
+        code_lines: code.lines_filled,
+        code_waited: code.cycles_waited,
+        data_lines: data.lines_filled,
+        data_waited: data.cycles_waited,
+        overflowed: code.overflowed || data.overflowed,
         ..spent
     })
 }

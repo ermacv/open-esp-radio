@@ -85,12 +85,6 @@ fn own_counts() -> [u64; 2] {
     ]
 }
 
-const NO_BUS: told::Bus = told::Bus {
-    lines_filled: 0,
-    cycles_waited: 0,
-    overflowed: false,
-};
-
 impl Idles for Hart1<'_> {
     fn idle(&self) -> Option<oer::time::Duration> {
         idle_of(self.hart).map(|account| account.idle)
@@ -98,25 +92,13 @@ impl Idles for Hart1<'_> {
     fn begins_here(&self) {
         self.from.set(own_counts());
     }
-    fn spent_here(&self) -> Option<told::Spent> {
+    fn spent_here(&self) -> Option<told::OfHart1> {
         let ([cycles, instructions], [c0, i0]) = (own_counts(), self.from.get());
-        let none = told::Work {
-            cycles: 0,
-            instructions: 0,
-            entries: 0,
-        };
-        Some(told::Spent {
-            us: 0,
-            idle_us: 0,
-            all: told::Work {
-                cycles: cycles.wrapping_sub(c0),
-                instructions: instructions.wrapping_sub(i0),
-                entries: 0,
-            },
-            level: none,
-            handlers: none,
-            code: NO_BUS,
-            data: NO_BUS,
+        let since = |now: u64, then: u64| u32::try_from(now.wrapping_sub(then)).unwrap_or(u32::MAX);
+        Some(told::OfHart1 {
+            cycles: since(cycles, c0),
+            instructions: since(instructions, i0),
+            ..told::OfHart1::default()
         })
     }
 }

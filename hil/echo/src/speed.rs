@@ -13,8 +13,8 @@ use oer::time::{Clock, Duration, Instant, Timer};
 /// What a hart's account is told by.
 pub use oer_hil_services_link::{Bus, Spent, Work};
 use oer_hil_services_link::{
-    DatagramsMoved, Host, MoveDatagrams, MoveStream, Moved, Others, StreamMoved, StreamWay,
-    Streamed, Way,
+    DatagramsMoved, Host, MoveDatagrams, MoveStream, Moved, OfHart1, Others, StreamMoved,
+    StreamWay, Streamed, Way,
 };
 use oer_portable_memory_placement::pinned;
 
@@ -39,7 +39,7 @@ pub trait Idles {
     fn begins(&mut self) {}
     /// MEASURE (764/10): the same of the network's own hart, and what it did, but for its buses.
     fn begins_here(&self) {}
-    fn spent_here(&self) -> Option<Spent> {
+    fn spent_here(&self) -> Option<OfHart1> {
         None
     }
     /// MEASURE (764/10): hart 1's buses, which the console's hart reads: of its code and of its data.
@@ -241,17 +241,8 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             refused: None,
             spent: None,
-            of_hart_1: self.of_hart_1(now),
+            of_hart_1: self.idles.spent_here(),
         }
-    }
-
-    /// MEASURE (764/10).
-    fn of_hart_1(&self, now: Instant) -> Option<Spent> {
-        self.idles.spent_here().map(|spent| Spent {
-            us: whole(now.saturating_duration_since(self.begun)),
-            idle_us: self.waited().unwrap_or(0),
-            ..spent
-        })
     }
 
     /// How long the hart waited since the window began.
@@ -274,7 +265,7 @@ impl<'a, I: Idles> Window<'a, I> {
             others: Others::None,
             refused: None,
             spent: None,
-            of_hart_1: self.of_hart_1(now),
+            of_hart_1: self.idles.spent_here(),
         })
     }
 }
