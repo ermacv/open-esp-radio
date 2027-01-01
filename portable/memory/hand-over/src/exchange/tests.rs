@@ -199,6 +199,26 @@ fn each_end_is_woken_by_the_other_through_its_own_notify() {
     assert_eq!(given!(asked).0, Ok(8));
 }
 
+/// Whoever asks and then sleeps is woken by the first answer of all, and by the question that comes back.
+#[test]
+fn a_question_that_is_asked_with_a_waker_needs_no_look_to_wake_it() {
+    let mut exchange = Exchange::<u8, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let woken = Arc::new(Woken(AtomicUsize::new(0)));
+    let waker = woken.clone().into();
+    let cx = &mut Context::from_waker(&waker);
+    let asked = asking.ask_woken(7, cx);
+    assert_eq!(woken.0.load(Ordering::SeqCst), 0);
+    answering.try_next().unwrap().give(8);
+    assert_eq!(woken.0.load(Ordering::SeqCst), 1);
+    let (came, asking) = given!(asked);
+    assert_eq!(came, Ok(8));
+    let asked = asking.ask_woken(9, cx);
+    drop(answering);
+    assert_eq!(woken.0.load(Ordering::SeqCst), 2);
+    assert_eq!(given!(asked).0, Err(LetGo(9)));
+}
+
 /// A pair of ends begins with nothing in work, whatever the last one left.
 #[test]
 fn a_second_pair_of_ends_begins_with_nothing_in_work() {

@@ -471,8 +471,7 @@ where
     }
 
     fn compute(&mut self, (operation, end): (Operation<'_, StationAsker>, Curve<'p>)) {
-        // Whoever has the end has no question in work.
-        *self.curve = InWork::Out(end.ask(Question::of(operation)));
+        self.curve.ask(end, Question::of(operation), self.cx);
     }
 
     fn completion(&mut self) -> Option<(Completion<StationAsker>, Curve<'p>)> {
@@ -482,7 +481,7 @@ where
     }
 
     fn take_down(&mut self, end: Down<'p, X>) {
-        *self.under = InWork::Out(end.ask(self.down));
+        self.under.ask(end, self.down, self.cx);
     }
 
     fn is_down(&mut self) -> Option<Down<'p, X>> {

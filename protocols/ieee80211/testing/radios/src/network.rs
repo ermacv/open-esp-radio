@@ -42,7 +42,7 @@ pub enum Network {
     Overridden,
     /// Both, whose access point says that the network's transition is over.
     TransitionOver,
-    /// WPA3, of a radio of ours alone: this network has none.
+    /// WPA3, of a radio of ours alone: this network shows it and answers no Commit.
     Wpa3,
 }
 
@@ -106,6 +106,7 @@ impl Air {
         let privacy = if self.is == Network::Wpa2 { 0x10 } else { 0 };
         match mpdu[0] {
             0x40 => Some(self.beacon()),
+            0xb0 if self.is == Network::Wpa3 => None,
             0xb0 => {
                 self.message1 = None;
                 let mut answer = from_the_network(0xb0);
@@ -176,12 +177,19 @@ impl Air {
         let mut beacon = from_the_network(0x80);
         beacon[4..10].copy_from_slice(&[0xff; 6]);
         beacon.extend([0; 8]);
-        let privacy = if self.is == Network::Wpa2 { 0x10 } else { 0 };
+        let privacy = match self.is {
+            Network::Wpa2 | Network::Wpa3 => 0x10,
+            _ => 0,
+        };
         beacon.extend([100, 0, 1 | privacy, 0, 0, u8::try_from(SSID.len()).unwrap()]);
         beacon.extend_from_slice(SSID);
         beacon.extend([1, 4, 0x82, 0x84, 0x8b, 0x96, 3, 1, NETWORK_ON]);
         if self.is == Network::Wpa2 {
             beacon.extend(RSN);
+        }
+        if self.is == Network::Wpa3 {
+            beacon.extend(RSN_OF_SAE);
+            beacon.extend(RSNXE);
         }
         beacon
     }
@@ -208,6 +216,12 @@ fn from_the_network(control: u8) -> Vec<u8> {
 const RSN: [u8; 22] = [
     0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
 ];
+/// SAE, with protected management frames required.
+const RSN_OF_SAE: [u8; 22] = [
+    0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 8, 0xc0, 0,
+];
+/// Hash to element.
+const RSNXE: [u8; 3] = [244, 1, 0x20];
 pub const PMK: [u8; 32] = [7; 32];
 const ANONCE: Nonce = Nonce::new([4; 32]);
 /// What [`Same`] draws.
@@ -278,6 +292,20 @@ pub mod client {
 
     pub fn authenticates(from: u8) -> Vec<u8> {
         frame([0xb0, 0], from, &[0, 0, 1, 0, 0, 0])
+    }
+
+    /// A Commit by hash to element. Its element is the curve's base point, so its sender knows no password.
+    pub fn commits(from: u8) -> Vec<u8> {
+        // SOURCE: NIST SP 800-186, 3.2.1.3, P-256, the point G.
+        const BASE: [u8; 64] = [
+            0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4,
+            0x40, 0xf2, 0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45,
+            0xd8, 0x98, 0xc2, 0x96, 0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7,
+            0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16, 0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce,
+            0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5,
+        ];
+        let body = [&[3, 0, 1, 0, 126, 0, 19, 0][..], &[from; 32], &BASE].concat();
+        frame([0xb0, 0], from, &body)
     }
 
     pub fn associates(from: u8) -> Vec<u8> {
