@@ -26,6 +26,10 @@ use oer_ip_espressif_timg_block::{
 use oer_portable_machine_mmio::{At, Shut};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock;
 
+use oer_ip_riscv_clic_block::{
+    Parts,
+    registers::{Enables, Pending},
+};
 use oer_portable_memory_placement::{Place, Program, Right, Rights};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CachesPlaced;
@@ -38,7 +42,7 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, LpCore};
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::{
-    clic, hp_alive_sys, hp_apm, hp_mem_apm, hp_sys_clkrst, instances, iomux_mspi_pin, lp_aonclkrst,
+    hp_alive_sys, hp_apm, hp_mem_apm, hp_sys_clkrst, instances, iomux_mspi_pin, lp_aonclkrst,
     lp_apm,
     ownership::{
         AxiDmaPeripherals, BluetoothControllerPeripherals, BluetoothInterruptPeripherals,
@@ -93,11 +97,11 @@ pub type FrequencyCounter0 = Shut<Calibration<At<instances::Timg0>>, clocks::Bus
 type PendingPlace = (
     (
         crate::system::platform::interrupt_controller::Hart0Pending,
-        oer_soc_espressif_esp32s31_pac::clic::ClicPending<1>,
+        Pending<1, At<instances::Clic>>,
     ),
     (
-        oer_soc_espressif_esp32s31_pac::clic::ClicEnables<0>,
-        oer_soc_espressif_esp32s31_pac::clic::ClicEnables<1>,
+        Enables<0, At<instances::Clic>>,
+        Enables<1, At<instances::Clic>>,
     ),
 );
 
@@ -593,8 +597,8 @@ impl Root {
         // Each hart's CLIC parts go with its own route bank: hart 0's to the
         // interrupt blocks, hart 1's to the launch permit.
         let InterruptMatrixPeripherals {
-            clic: (clic0, clic1),
-            clic_observer: (clic_observer0, clic_observer1),
+            clic_lines: (clic0, clic1),
+            clic_config: (clic_config0, clic_config1),
             clic_pending: (pending0, pending1),
             // Hart 0's way to hart 1's bytes has no user.
             clic_pending_other: (pending1_from_hart_0, pending0_from_hart_1),
@@ -614,7 +618,7 @@ impl Root {
             &*self.pending.write(((pending0, pending1), clic_enables));
         let interrupt_matrix = crate::system::platform::interrupt_controller::MatrixParts {
             clic: clic0,
-            clic_observer: clic_observer0,
+            clic_config: clic_config0,
             clic_pending: pending0,
             clic_enables: enables0,
             interrupt_core0,
@@ -738,8 +742,7 @@ impl Root {
                     Hart1Parts {
                         permit: crate::system::cores::LaunchPermit::new(
                             secondary_launch,
-                            clic1,
-                            clic_observer1,
+                            Parts::new(clic1, Some(clic_config1)),
                             pending1,
                             enables1,
                             crate::peripherals::bus_monitor::BusMonitor::new(
@@ -835,7 +838,7 @@ pub struct Kept {
     supply_fuses: SupplyFusesPeripherals,
     slow_clock_calibration: SlowClockCalibrationPeripherals,
     pmu_wake: PmuWakePeripherals,
-    pending1_from_hart_0: clic::ClicPendingOther<0>,
+    pending1_from_hart_0: Pending<0, At<instances::ClicOther>>,
     unread_coexistence: UnreadCoexistencePeripherals,
     bluetooth: BluetoothControllerPeripherals,
     bluetooth_interrupts: BluetoothInterruptPeripherals,

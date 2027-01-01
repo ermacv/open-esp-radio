@@ -75,6 +75,12 @@ A unit (`unit`) is a block inside a SoC that names no chip. Its directory,
     `shared = true` is for words more than one context reaches through
     `&self`, by the rule of a chip's `shared` parts, with the reason in its
     `description`;
+    `observes` names byte registers of a `shared` division that the owner reads and never
+    stores;
+  - `hart-local = true`, for a block that each hart reaches its own of at one address: every
+    division is one type a hart, `Owner<H, P>`. A `shared` division of it stores by
+    `[[images]]` alone, each a whole byte of an array that it holds, for the proof of its hart
+    (`name`, `register`, `value`, `sources`);
   - `[undivided]`, the words no division holds, with the reason. Each word
     lies in one division or is named here;
   - `[[snapshots]]`, `[[sequences]]`, `[[narrowings]]` and `[[zero-based-field-writes]]`,

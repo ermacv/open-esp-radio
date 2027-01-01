@@ -5,6 +5,11 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 
+use oer_ip_riscv_clic_block::registers::{Config, Lines};
+
+type OfClic =
+    oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Clic>;
+
 fn send<T: Send>() {}
 fn keep(_: Hart1Grant) {}
 
@@ -19,21 +24,21 @@ pub fn hand_over(grant: Hart1Grant) {
 #[cfg(ui_reject)]
 pub fn forge(
     bank: Hart1Routes,
-    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<1>,
+    clic: oer_ip_riscv_clic_block::Parts<1, OfClic>,
     pending: HartLines<1>,
 ) -> Hart1Grant {
-    InterruptGrant::new(bank, clic, None, pending) // ui-error: E0624
+    InterruptGrant::new(bank, clic, pending) // ui-error: E0624
 }
 
-fn of_hart_1(_: oer_soc_espressif_esp32s31_pac::clic::Clic<1>) {}
-fn levels_of_hart_1(_: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<1>) {}
+fn of_hart_1(_: Lines<1, OfClic>) {}
+fn levels_of_hart_1(_: Config<1, OfClic>) {}
 
 /// What waits for hart 1's part of the CLIC takes no part of hart 0's, though both lie at one address: a part that one
 /// owner holds alone says its hart as the shared ones do.
 #[cfg(ui_reject)]
 pub fn of_the_other_hart(
-    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<0>,
-    levels: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<0>,
+    clic: Lines<0, OfClic>,
+    levels: Config<0, OfClic>,
 ) {
     of_hart_1(clic); // ui-error: E0308
     levels_of_hart_1(levels); // ui-error: E0308
@@ -41,8 +46,8 @@ pub fn of_the_other_hart(
 
 /// Its own it takes.
 pub fn of_its_hart(
-    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<1>,
-    levels: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<1>,
+    clic: Lines<1, OfClic>,
+    levels: Config<1, OfClic>,
 ) {
     of_hart_1(clic);
     levels_of_hart_1(levels);

@@ -89,8 +89,8 @@ for the ROM entry state, and the image checks' cores and stack gates.
 
 The local CLIC is context-relative; indexed matrix/boot-word families do not
 grant another hart's execution authority. The model marks the CLIC instance
-`hart-local`, and the PAC claims its parts once per hart; element `h` is used
-only on hart `h` (the HAL's per-hart grant). HAL explicitly selects MNLBITS,
+`hart-local`, and the PAC claims its parts once per hart, each a type of its hart, used
+only there (the HAL's per-hart grant). Its registers are the unit's (`ip/riscv/clic`). HAL explicitly selects MNLBITS,
 each hart for its own CLIC.
 SOURCE: `HW1_S31_CLIC_20261026` in `registers/evidence/hw-interrupts.toml`;
 inherited rev0 MNLBITS is one, independently of the header reset value.
