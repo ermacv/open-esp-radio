@@ -9,10 +9,11 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_last_boot::{
-    ANALOG, ANALOG_FLAGS, AskBaseband, AskGates, BasebandRecord, CALIBRATED, CALIBRATION_STOPPED,
-    GATE_480M, LOCKED, POWER, POWER_I2C, REFERENCE_160M, Reached, ReadBaseband, Stands,
-    TurnBaseband,
+    ANALOG, ANALOG_FLAGS, AskBaseband, AskConsole, AskGates, BasebandRecord, CALIBRATED,
+    CALIBRATION_STOPPED, Found, GATE_480M, LOCKED, POWER, POWER_I2C, REFERENCE_160M, Reached,
+    ReadBaseband, Stands, TurnBaseband, Way,
 };
+use oer_protocols_hil_protocol::GetBootStatus;
 
 /// The bound of an answer, and of the console's leave behind one.
 const ANSWER: Duration = Duration::from_secs(5);
@@ -111,6 +112,125 @@ pub fn has_words_of_the_chip_s_own(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
+/// How a start comes about, the reset cause that hart 0 reads behind it, and whether the console stays through it, so that
+/// every line of that start is heard.
+const STARTS: [(&str, Comes, u8, Lines); 4] = [
+    (
+        "behind-a-cut",
+        Comes::Cut,
+        crate::POWER_ON,
+        Lines::MayBeLost,
+    ),
+    (
+        "behind-the-software-s-reset",
+        Comes::Of(Way::Restart),
+        crate::SOFTWARE,
+        Lines::Heard,
+    ),
+    (
+        "behind-the-watchdog-s-narrow-reset",
+        Comes::Of(Way::Starved),
+        crate::WATCHDOG_OF_THE_SYSTEM,
+        Lines::Heard,
+    ),
+    (
+        "behind-the-watchdog-s-whole-reset",
+        Comes::Of(Way::Starved),
+        crate::WATCHDOG_OF_ALL,
+        Lines::MayBeLost,
+    ),
+];
+
+#[derive(Clone, Copy)]
+enum Comes {
+    Cut,
+    Of(Way),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lines {
+    Heard,
+    MayBeLost,
+}
+
+/// What a start says of the flash's timing that its sweep chose.
+///
+/// SOURCE: `soc/espressif/family/platform/bootstrap/src/runtime.rs`.
+const TUNED: &str = "flash timing {}, direct reads {} cached reads {}";
+
+/// Every start brings the PLL on and awaits its calibration, whatever reset came before: behind each the switches read so, the
+/// console is as its bootstrap left it, and the flash was tuned on a clock of that PLL. That its program runs at all says
+/// the same: it was copied out of the flash at the tuned clock, and its checksum held.
+pub fn is_on_behind_every_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut differ = Vec::new();
+    for (name, comes, cause, lines) in STARTS {
+        let before = cx.heard()?.len();
+        match comes {
+            Comes::Cut => {
+                cx.power_cycle()?;
+            }
+            Comes::Of(way) => {
+                crate::end(cx, way)?;
+            }
+        }
+        let told = cx.call(GetBootStatus, ANSWER)?;
+        cx.call(ReadBaseband, ANSWER)?;
+        let words = cx.call(AskBaseband, ANSWER)?.before;
+        let console = cx.call(AskConsole, ANSWER)?;
+        let tuned = crate::console::said_since(cx, before)?
+            .find(|said| said.format == TUNED)
+            .map(|said| format!("{:?}", said.values));
+        cx.measure(
+            name,
+            serde_json::json!({
+                "cause": told.raw_reset_reason,
+                "words": words,
+                "console": console,
+                "flash": tuned,
+            }),
+        );
+        differ.extend(
+            unlike_a_start(
+                (told.raw_reset_reason, cause),
+                words.switches,
+                console.found,
+                (tuned.is_some(), lines),
+            )
+            .into_iter()
+            .map(|why| format!("{name}: {why}")),
+        );
+    }
+    if differ.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(differ.join("; ")))
+    }
+}
+
+/// What of a start is not as it should be: its cause, read and expected; the PLL's switches; its console; and the
+/// line of the flash's timing, heard or not, and whether it had to be.
+fn unlike_a_start(
+    (read, cause): (u8, u8),
+    switches: u8,
+    console: Found,
+    (tuned, lines): (bool, Lines),
+) -> Vec<String> {
+    let mut unlike = Vec::new();
+    if read != cause {
+        unlike.push(format!("the cause is {read:#04x}, not {cause:#04x}"));
+    }
+    if switches != ALL_ON {
+        unlike.push(format!("the switches read {switches:#04x}"));
+    }
+    if console != Found::AsWanted {
+        unlike.push(format!("the console was {console:?}"));
+    }
+    if !tuned && lines == Lines::Heard {
+        unlike.push("no line told of the flash's timing".into());
+    }
+    unlike
+}
+
 /// What `values` have of the analog register `register`.
 fn byte(values: [u8; ANALOG.len()], register: u8) -> Option<u8> {
     let mut registers = ANALOG.into_iter().zip(values);
@@ -151,10 +271,13 @@ fn told_by_the_next_start(cx: &mut Cx<'_>, turn: usize, lost: &Failure) -> Failu
     ))
 }
 
+/// The PLL on with its reference, and its calibration ended and stopped.
+const ON: u8 = GATE_480M | POWER | POWER_I2C | REFERENCE_160M;
+const CALIBRATION: u8 = CALIBRATED | CALIBRATION_STOPPED;
+const ALL_ON: u8 = ON | CALIBRATION;
+
 /// What of a turn's `record` is not as it should be.
 fn wrong(record: &BasebandRecord) -> Vec<String> {
-    const ON: u8 = GATE_480M | POWER | POWER_I2C | REFERENCE_160M;
-    const CALIBRATION: u8 = CALIBRATED | CALIBRATION_STOPPED;
     let mut wrong = Vec::new();
     if !matches!(record.reached, Some(Reached::Back | Reached::Heard)) {
         wrong.push(format!("the turn reached {:?}", record.reached));
@@ -162,12 +285,7 @@ fn wrong(record: &BasebandRecord) -> Vec<String> {
     for (when, switches, wanted, of) in [
         ("before", record.before.switches, ON, ON),
         ("off", record.off, 0, ON),
-        (
-            "back",
-            record.back.switches,
-            ON | CALIBRATION,
-            ON | CALIBRATION,
-        ),
+        ("back", record.back.switches, ALL_ON, ALL_ON),
     ] {
         if switches & of != wanted {
             wrong.push(format!("{when}: the switches read {switches:#04x}"));
@@ -239,6 +357,20 @@ mod tests {
         assert!(wrong(&GOOD).is_empty());
         assert!(wrong(&back(7, 0x80)).is_empty());
         assert_eq!(wrong(&back(7, 0x40)).len(), 1);
+    }
+
+    #[test]
+    fn a_start_with_its_pll_its_console_and_its_flash_is_good_and_each_lack_is_told() {
+        let of = |read, switches, console, tuned, lines| {
+            unlike_a_start((read, 3), switches, console, (tuned, lines)).len()
+        };
+        let good = Found::AsWanted;
+        assert_eq!(of(3, 0x3f, good, true, Lines::Heard), 0);
+        assert_eq!(of(3, 0x3f, good, false, Lines::MayBeLost), 0);
+        assert_eq!(of(3, 0x3f, good, false, Lines::Heard), 1);
+        assert_eq!(of(3, 0x1f, good, true, Lines::Heard), 1);
+        assert_eq!(of(3, 0x3f, Found::SetUp, true, Lines::Heard), 1);
+        assert_eq!(of(9, 0x3f, good, true, Lines::Heard), 1);
     }
 
     #[test]

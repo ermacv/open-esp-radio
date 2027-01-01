@@ -186,7 +186,11 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     );
     staged::cpu_clock_started(console, start);
     // On every chip: the flash's sweep below runs from it, and the console does already.
-    let (mut clock, mut pll) = steps::hold_shared_pll(clock, &mut active_power);
+    let (mut clock, mut pll) = checked(
+        console,
+        text!("shared-pll"),
+        steps::shared_pll(clock, &mut active_power, deadline),
+    );
     // The loop runs from here on, and the hand-off leaves it to the runtime. The vendor starts
     // it before the CPU's clock is raised; here the harts run at their full rate already, at
     // the regulators' known code, which `cpu_clock` wrote first.

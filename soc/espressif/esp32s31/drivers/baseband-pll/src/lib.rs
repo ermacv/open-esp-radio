@@ -5,10 +5,9 @@
 //! USB console, the radio, the voltage's loop and the crypto blocks run from it, each by its share
 //! ([`Shares`](oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Shares)).
 //!
-//! - [`hold`]: a start holds it on. An earlier stage left it running, so it is not calibrated.
 //! - [`take_down`]: it goes off. The tree's words are nobody's trunk by then, which every share is given
 //!   back for ([`Trunk::rejoin`](oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Trunk::rejoin)).
-//! - [`bring_up`]: it comes back, calibrated.
+//! - [`bring_up`]: it comes on, calibrated, at every start and behind a [`take_down`].
 
 #[cfg(test)]
 extern crate std;
@@ -57,18 +56,6 @@ pub const CALIBRATION: BootWait = const {
     }
 };
 
-/// Hold the PLL on, as an earlier stage left it running, and open the gate of its 160 MHz reference: the
-/// proof by which the tree's shares are given out.
-///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_BBPLL_ENABLE; HW_S31_BBPLL_HELD_20261225 (what a chip reads
-/// without it).
-pub fn hold<P: Placement, Q: Placement, R: Placement, S: Placement>(
-    mut devices: Devices<'_, P, Q, R, S>,
-) -> Reference160Open {
-    devices.power_on();
-    devices.clocks.open_reference_160m()
-}
-
 /// Switch the PLL off: its ties low, its 480 MHz gate shut, its power out of the active state, so that a wake
 /// leaves it off. Nobody runs from it: its shares came back for `clocks`, and with them the
 /// 160 MHz reference's gate was shut.
@@ -89,17 +76,24 @@ pub fn take_down<P: Placement, Q: Placement, R: Placement, S: Placement>(
     active.release_baseband_pll();
 }
 
-/// Bring the PLL back behind [`take_down`]: on as [`hold`] has it, then its calibration run to its end and
-/// stopped, and last the gate of the 160 MHz reference.
+/// Bring the PLL on: its ties, its gate and its power in the active state, its calibration let run, awaited and
+/// stopped, and last the gate of the 160 MHz reference, the proof by which the tree's shares are given out.
+///
+/// A start runs it, whatever it finds, and a program behind [`take_down`]. What a PLL was before is not asked:
+///
+/// - one that an earlier stage left running has ended its calibration, and the wait ends at its first look;
+/// - one that is off, as a narrow reset in the middle of a take-down leaves it, calibrates;
+/// - one whose calibration was held stopped calibrates anew.
 ///
 /// The vendor's clock tree switches it on without a calibration and notes that one is due; what restores
 /// it behind a sleep runs one, and this is that order. The clock of the LP system's analog-I2C master,
 /// which that code opens too, stands open from the reset on and nobody shuts it.
+/// The PLL's analog block comes back from an off at the chip's own values: what a radio wrote there is not kept
+/// (HW_S31_BBPLL_OWN_WORDS_20270101).
 ///
-/// The PLL's analog block comes back at the chip's own values: what a radio wrote there is not kept
-/// through the off (HW_S31_BBPLL_OWN_WORDS_20270101).
-///
-/// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION; HW_S31_BBPLL_OFF_AND_BACK_20270101.
+/// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION; HW_S31_BBPLL_OFF_AND_BACK_20270101;
+/// HW_S31_BBPLL_AT_EVERY_START_20270101 (a start's, the PLL running);
+/// HW_S31_BBPLL_HELD_20261225 (what a chip reads where no start holds it).
 ///
 /// # Errors
 /// The calibration did not end within [`CALIBRATION`] or `deadline`: the PLL is on and not calibrated, the

@@ -40,8 +40,9 @@ under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `flash controllers <kept|set-up>, flash clock <kept|set-up>`
 says which), brings up the CPU PLL with the regulators of the harts and of the LP system
-at their known code first, holds the PLL that the flash, the console and the radio run from, with the references that it feeds
-(`steps::hold_shared_pll`), gives those regulators to the voltage monitor's loop on a chip
+at their known code first, brings up the PLL that the flash, the console and the radio run from, with the references that it feeds
+(`steps::shared_pll`: one set-up whether that PLL ran or not, its calibration awaited; one that does not end
+refuses the start), gives those regulators to the voltage monitor's loop on a chip
 that carries its calibration (`steps::automatic_voltage`;
 `core voltage <fixed|automatic>` says which, with the codes and the count a
 millisecond behind the start, from which the loop moves on; the hand-off leaves the loop
