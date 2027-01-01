@@ -5,6 +5,8 @@ before
   peer 1 connects stream 1
 
 # The network behind the air drops the first. The other side tells of each that comes past the gap, and we send it once more.
+# Each go loses one, so the stream has its window narrow all along and sends its segments in short chains: no price of one loss
+# in a stream that goes well.
 go
   program sends 8 32 segments of stream 1, the first lost
   air ends

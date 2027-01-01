@@ -32,9 +32,11 @@ pub const ACCEPTS: u32 = 9;
 /// The program writes texts to its stream at once: how many, and of how many octets.
 pub const WRITES: u32 = 10;
 
-/// What is asked before the first thing: the stations that are linked, and whether the program gives anything.
+/// What is asked before the first thing: the stations that are linked, whether the program gives anything, and whether
+/// the network of a station has its address by a lease.
 pub const LINKED: u32 = 1;
 pub const DOES_GIVE: u32 = 2;
+pub const IS_LEASED: u32 = 3;
 
 /// What the program says: the places for stations of the image,
 pub const PLACES: u32 = 0;

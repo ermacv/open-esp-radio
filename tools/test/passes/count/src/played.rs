@@ -4,9 +4,11 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use oer_protocols_ieee802_wire::EtherType;
 use oer_tools_test_passes_told as told;
 
-use crate::frames::{Carries, Ends, carries};
+use crate::frames::{Carries, Ends, Way, carries};
+use crate::lease::Leases;
 use crate::radio::{Order, Play, Step, Turn, What};
 use crate::stream::{Fate, Stream, TEXT};
 
@@ -37,6 +39,11 @@ enum Act {
     Judge,
 }
 
+/// What passes between what we sent and what the other side answers, in microseconds. With none of it the network measures a round
+/// trip of nothing, and sends the last segment again at once, for it waits two of them for a word of it.
+///
+/// SOURCE: RFC 8985, 7.2 (the time of a probe).
+const ROUND_TRIP: u32 = 1_000;
 /// So many rounds of answers may a step have: more than a whole window takes, of one segment a round.
 const ROUNDS: u32 = 64;
 
@@ -48,6 +55,16 @@ struct Out {
     aired: u64,
     streamed_in: u64,
     streamed_out: u64,
+    /// Addresses that a server gave, ours or the other side's.
+    leased: u64,
+}
+
+/// What the other side has to say, and has not said yet.
+#[derive(Debug)]
+struct Answer {
+    station: u8,
+    ether_type: EtherType,
+    packet: Vec<u8>,
 }
 
 pub(crate) struct Played {
@@ -63,7 +80,10 @@ pub(crate) struct Played {
     echoes: u16,
     /// The other side of the one stream, and what it answered that has not landed yet.
     stream: Option<Stream>,
-    answers: Vec<Vec<u8>>,
+    answers: Vec<Answer>,
+    leases: Leases,
+    /// What went before the program said whose the addresses are.
+    early: Vec<Vec<u8>>,
     /// What has to come out, and what did.
     due: Out,
     out: Out,
@@ -89,7 +109,15 @@ impl Played {
         let linked = usize::from(play.linked);
         let gives = u32::from(play.does_give());
         let mut telling = [0; 5];
-        for (part, is) in [(told::LINKED, play.linked.into()), (told::DOES_GIVE, gives)] {
+        let leases = match play.way {
+            Way::ToTheSystem => Leases::of_clients(play.linked),
+            Way::FromTheSystem => Leases::of_a_server(play.lease.unwrap_or_default()),
+        };
+        for (part, is) in [
+            (told::LINKED, play.linked.into()),
+            (told::DOES_GIVE, gives),
+            (told::IS_LEASED, play.lease.is_some().into()),
+        ] {
             if let Some(place) = usize::try_from(part)
                 .ok()
                 .and_then(|at| telling.get_mut(at))
@@ -107,6 +135,8 @@ impl Played {
             echoes: 0,
             stream: None,
             answers: Vec::new(),
+            leases,
+            early: Vec::new(),
             due: Out::default(),
             out: Out::default(),
             went: 0,
@@ -149,11 +179,46 @@ impl Played {
     /// `frame` of ours, one with data, went on the air and was acknowledged.
     pub(crate) fn aired(&mut self, frame: &[u8]) {
         self.went = self.went.saturating_add(1);
+        if self.go == 0 {
+            self.early.push(frame.to_vec());
+            return;
+        }
         match carries(frame) {
             Some(Carries::Datagram) => self.out.aired = self.out.aired.saturating_add(1),
             Some(Carries::Segment(packet)) => self.hears(packet),
+            Some(Carries::Lease(packet)) => self.hears_of_a_lease(frame, packet),
+            Some(Carries::Resolution(packet)) => {
+                // An access point is asked by everyone, whom it does not reach one by one.
+                let answer = self.ends(0).resolves(packet);
+                self.answers.extend(answer.map(|packet| Answer {
+                    station: 0,
+                    ether_type: EtherType::ARP,
+                    packet,
+                }));
+            }
             Some(Carries::Other) => {}
             None => self.fails(self.last_line(), "a frame of ours is not of one packet"),
+        }
+    }
+
+    /// The station that `frame` goes to hears a message of its lease.
+    fn hears_of_a_lease(&mut self, frame: &[u8], packet: &[u8]) {
+        let to = frame.get(4..10);
+        let is_to = |station: &u8| to == Some(&self.ends(*station).station[..]);
+        let Some(station) = (0..self.play.linked).find(is_to) else {
+            return self.fails(self.last_line(), "a message is to no client");
+        };
+        let ends = self.ends(station);
+        match self.leases.hears(station, &ends, packet) {
+            Ok(heard) => {
+                self.out.leased = self.out.leased.saturating_add(heard.is_given.into());
+                self.answers.extend(heard.answer.map(|packet| Answer {
+                    station,
+                    ether_type: EtherType::IPV4,
+                    packet,
+                }));
+            }
+            Err(why) => self.fails(self.last_line(), why),
         }
     }
 
@@ -163,8 +228,15 @@ impl Played {
         let Some(mut stream) = self.stream.take() else {
             return self.fails(line, "a segment is of no stream");
         };
-        match stream.hears(&self.ends(stream.station()), packet) {
-            Ok(answers) => self.answers.extend(answers),
+        let station = stream.station();
+        match stream.hears(&self.ends(station), packet) {
+            Ok(answers) => self
+                .answers
+                .extend(answers.into_iter().map(|packet| Answer {
+                    station,
+                    ether_type: EtherType::IPV4,
+                    packet,
+                })),
             Err(why) => self.fails(line, why),
         }
         self.stream = Some(stream);
@@ -237,27 +309,33 @@ impl Played {
 
     /// What the other side has to answer lands behind this, and then the air goes on; so many rounds are left.
     fn answers(&mut self, line: usize, rounds: u32) {
-        let Some(station) = self.stream.as_ref().map(Stream::station) else {
-            return;
-        };
         let mut answers = core::mem::take(&mut self.answers);
-        if answers.is_empty() {
+        if answers.is_empty()
+            && let Some(station) = self.stream.as_ref().map(Stream::station)
+        {
             let ends = self.ends(station);
-            answers.extend(self.stream.as_mut().and_then(|stream| stream.rests(&ends)));
+            let owed = self.stream.as_mut().and_then(|stream| stream.rests(&ends));
+            answers.extend(owed.map(|packet| Answer {
+                station,
+                ether_type: EtherType::IPV4,
+                packet,
+            }));
         }
         if answers.is_empty() {
             return;
         }
         let Some(rounds) = rounds.checked_sub(1) else {
-            return self.fails(line, "the two sides of the stream come to no end");
+            return self.fails(line, "the two sides come to no end");
         };
         let frames: Vec<_> = answers
             .iter()
-            .map(|packet| {
-                let number = self.number(station, 0);
-                self.ends(station).data(number, packet)
+            .map(|answer| {
+                let number = self.number(answer.station, 0);
+                let ends = self.ends(answer.station);
+                ends.data_of(number, answer.ether_type, &answer.packet)
             })
             .collect();
+        self.tell(line, [told::LATER, ROUND_TRIP, 0, 0, 0]);
         self.lands(line, frames, Turn::Each);
         self.tell(line, [told::AIR, 0, 0, 0, 0]);
         self.left.push_back((line, Act::Answers(rounds)));
@@ -293,6 +371,10 @@ impl Played {
             let why = format!("{} frames were on the air of {}", out.aired, due.aired);
             self.fails(line, &why);
         }
+        if due.leased != out.leased {
+            let why = format!("{} addresses were leased of {}", out.leased, due.leased);
+            self.fails(line, &why);
+        }
         for (what, due, out) in [
             ("were read", due.streamed_in, out.streamed_in),
             ("came to the other side", due.streamed_out, out.streamed_out),
@@ -313,6 +395,16 @@ impl Played {
             // What went as the stations were linked is of no step.
             self.out = Out::default();
             self.looked = self.went;
+            // What the network asked as soon as it had its link is heard now.
+            self.go = 1;
+            for frame in core::mem::take(&mut self.early) {
+                if let Some(Carries::Lease(packet)) = carries(&frame) {
+                    self.hears_of_a_lease(&frame, packet);
+                }
+            }
+            self.go = 0;
+            self.due.leased = play.lease.is_some().into();
+            self.left.push_back((1, Act::Answers(ROUNDS)));
             for (line, step) in &play.before {
                 self.left.push_back((*line, Act::Step(*step)));
             }
@@ -445,6 +537,29 @@ impl Played {
                 self.tell(line, rests);
             }
             Step::Passes(micros) => self.tell(line, [told::LATER, micros, 0, 0, 0]),
+            Step::Asks { first, among } => {
+                let asks = (first..first.saturating_add(among)).map(|station| {
+                    let ends = self.ends(station);
+                    let packet = self.leases.asks(station, &ends)?;
+                    Some(ends.data(self.number(station, 0), &packet))
+                });
+                let Some(frames) = asks.collect() else {
+                    return self.fails(line, "a client has its word");
+                };
+                self.lands(line, frames, Turn::Each);
+                self.due.leased = self.due.leased.saturating_add(among.into());
+            }
+            Step::Renews(station) => {
+                let ends = self.ends(station);
+                let Some(packet) = self.leases.renews(station, &ends) else {
+                    return self.fails(line, "the client has no address");
+                };
+                let frame = ends.data(self.number(station, 0), &packet);
+                self.lands(line, vec![frame], Turn::Each);
+                self.due.leased = self.due.leased.saturating_add(1);
+            }
+            Step::TakesBack => self.leases.refuses(),
+            Step::IsLeased => self.due.leased = self.due.leased.saturating_add(1),
             Step::Nothing => self.tell(line, [told::NOTHING, 0, 0, 0, 0]),
         }
     }
@@ -612,14 +727,37 @@ mod tests {
         let opens = [
             (told::INTERRUPTED, 1),
             (told::AIR, 0),
+            // Its answer has its way to go.
+            (told::LATER, 0),
             (told::INTERRUPTED, 1),
             (told::AIR, 0),
             (told::ACCEPTS, 0),
             (told::LATER, 0),
             (told::WRITES, 0),
         ];
-        assert_eq!(things[..7], opens);
+        assert_eq!(things[..8], opens);
         let why = "a.pass:7: 0 octets of the stream came to the other side of 1460";
+        assert_eq!(played.failure.as_deref(), Some(why));
+    }
+
+    /// What a station asked as it was linked, before its program said whose the addresses are, is answered before the first step; and
+    /// an address that nobody gave is a failure.
+    #[test]
+    fn a_station_that_asked_early_is_answered() {
+        let text = "scenario a\nof station\nthere\n  address leased for 60 s\ngo\n  30 s pass\n  expect the address is leased\n";
+        let scenario = Scenario::read("a.pass", text).unwrap();
+        let mut played = Played::new(Arc::new(crate::radio::play(&scenario, "station").unwrap()));
+        assert_eq!(played.told(told::IS_LEASED, |_| Ok(())), 1);
+        // What a client asks, as it goes to the station's access point.
+        let ends = played.ends(0);
+        let asks = Leases::of_clients(1).asks(0, &ends).unwrap();
+        played.aired(&ends.data(1, &asks));
+        for (of, is) in [(told::PLACES, 1), (told::TOLD_AT_ONCE, 8), (told::PORT, 7)] {
+            played.says(of, is);
+        }
+        let things = told_of(&mut played, |_, _| {});
+        assert_eq!(things[..2], [(told::LATER, 0), (told::INTERRUPTED, 1)]);
+        let why = "a.pass:7: 0 addresses were leased of 2";
         assert_eq!(played.failure.as_deref(), Some(why));
     }
 

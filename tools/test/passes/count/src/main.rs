@@ -25,6 +25,7 @@ mod growth;
 mod history;
 mod history_page;
 mod image;
+mod lease;
 mod names;
 mod never;
 mod nightly;

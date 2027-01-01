@@ -80,6 +80,10 @@ both`:
 | `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns` | the program gives them at once, as far as it has the credit |
 | `peer 1 connects stream 1` (before) | it opens the one connection that the image has a seat for, and the program takes it |
 | `program sends <n> segments of stream 1`, `peer 1 sends …` | whole segments, of 1460 octets. Behind a comma: `the first lost`, which its sender has to find out |
+| `address leased for <n> s` (there) | a station has its address of the other side's server, and has it before the first step |
+| `client <k> asks for an address`, `each client …`; `renews its address` | of an access point's server: until the client has it |
+| `peer 1 takes the address back` | the server refuses what it is asked next |
+| `expect the address is leased` | a station was given its address in this go, once |
 | `program reads` | all that came, datagrams and the stream |
 | `air ends` | what is published goes and is acknowledged, until nothing more comes of it |
 | `expect the air is empty` | and nothing of ours went |
@@ -94,8 +98,12 @@ runs, and a test holds that each word has a scenario that uses it.
 
 **The other side of a stream answers by itself** ([`stream.rs`](count/src/stream.rs)), as the air ends: it acknowledges every other
 segment, and the last of them as nothing more comes; it keeps what comes past a gap and tells of it at once by selective
-acknowledgements; and a segment of its own that they show to be lost it sends once more. It has no time: what waits for a timer of
-its own never comes, and the case fails.
+acknowledgements; and a segment of its own that they show to be lost it sends once more. Its answers come a millisecond behind
+what they answer. It has no timer: what waits for one of its own never comes, and the case fails. So does one where a segment
+comes twice that was not lost.
+
+**So do a server of leases and a client of one** ([`lease.rs`](count/src/lease.rs)): an offer, a request, an address given; and a
+station's access point says where its address is when it is asked.
 
 Two scenarios whose names differ behind `as`, `sent-as-datagrams` and `sent-as-a-stream`, stand side by side in the report.
 

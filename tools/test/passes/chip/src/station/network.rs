@@ -16,6 +16,7 @@ use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation}
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_bridges_ieee80211_ethernet::{Interface as Between, Lanes, Marks};
+use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceProtection, InterfaceRights, PhyRate, ReceiveRule as Rule, Station, StationReceive,
     SupportedFilter, TransmitGate,
@@ -37,11 +38,13 @@ use oer_protocols_ieee80211_runtime::level::{self, Around, Up};
 use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
-use oer_protocols_network_core::{Brand, NetworkClaim, with_local_network};
+use oer_protocols_network_core::{Age, Brand, Interface, Mtu, NetworkClaim, with_local_network};
 use oer_soc_espressif_esp32s31_ieee80211::{
     CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
     STAGING, WINDOW,
 };
+
+use oer_tools_test_passes_told::IS_LEASED;
 
 use crate::link;
 use crate::port::{Caps, ChipPort};
@@ -303,7 +306,14 @@ fn station<'id, B: Brand, R, S, U>(
         level: &level,
         meanwhile: &meanwhile,
     };
-    let interface = link::joins();
+    let interface = if way == Way::Told && crate::says::told(IS_LEASED) != 0 {
+        let Some(age) = Age::new(Duration::from_secs(5)) else {
+            panic!("it is a time");
+        };
+        Interface::dhcp(Eui48::new(STATION), Mtu::ETHERNET, age, 1)
+    } else {
+        link::joins()
+    };
     plays::<link::OfAStation, _, _, _>(
         (right, interface),
         &mut cut,

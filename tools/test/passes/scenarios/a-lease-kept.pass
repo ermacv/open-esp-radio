@@ -1,0 +1,11 @@
+scenario a-lease-kept
+of access point
+
+before
+  client 1 asks for an address
+  air ends
+
+# What a client does at half of its lease.
+go
+  client 1 renews its address
+  air ends

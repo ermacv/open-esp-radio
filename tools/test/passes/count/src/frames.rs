@@ -3,7 +3,9 @@
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::arp::{Arp, Operation, PACKET_LEN};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
+use oer_protocols_network_wire::dhcp::{CLIENT_PORT, SERVER_PORT};
 use oer_protocols_network_wire::icmp::{Echo, IcmpCode, MessageType};
 use oer_protocols_network_wire::ip::{DsField, IpProtocol, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::Ports;
@@ -13,6 +15,8 @@ use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate}
 pub(crate) const ITS_PORT: u16 = 9;
 /// The octets of an Ethernet header.
 const ETHERNET: usize = 14;
+/// Those of the headers of IPv4 and UDP.
+pub(crate) const UDP_HEADERS: usize = UDP_FRAME_HEADERS - ETHERNET;
 /// Those of the header of an echo.
 const ECHO: usize = 8;
 
@@ -53,23 +57,57 @@ impl Ends {
 
     /// A datagram for our socket of so many octets, as a packet of IPv4; none that is longer than one may be.
     pub(crate) fn datagram(&self, octets: usize) -> Option<Vec<u8>> {
+        let ports = Ports {
+            source: ITS_PORT,
+            destination: self.port,
+        };
+        self.udp((self.station_ip, self.own_ip), ports, &vec![5; octets])
+    }
+
+    /// `text` between two addresses and `ports`, as a packet of IPv4; none that is longer than one may be.
+    pub(crate) fn udp(
+        &self,
+        (from, to): ([u8; 4], [u8; 4]),
+        ports: Ports,
+        text: &[u8],
+    ) -> Option<Vec<u8>> {
         let template = UdpFrameTemplate::new(
             &EthernetHeader {
                 destination: Eui48::new(self.own),
                 source: Eui48::new(self.station),
                 ether_type: EtherType::IPV4,
             },
-            &self.fields(IpProtocol::UDP, 0),
-            Ports {
-                source: ITS_PORT,
-                destination: self.port,
+            &Ipv4Fields {
+                source: Ipv4Address::new(from),
+                destination: Ipv4Address::new(to),
+                ..self.fields(IpProtocol::UDP, 0)
             },
+            ports,
         );
-        let mut frame = vec![5; UDP_FRAME_HEADERS.checked_add(octets)?];
+        let mut frame = [&[0; UDP_FRAME_HEADERS][..], text].concat();
         let (head, text) = frame.split_first_chunk_mut::<UDP_FRAME_HEADERS>()?;
-        let sum = template.write(head, octets, 1).ok()?;
+        let sum = template.write(head, text.len(), 1).ok()?;
         UdpFrameTemplate::close(head, sum.with(text));
         Some(frame.split_off(ETHERNET))
+    }
+
+    /// The answer to `packet` of ARP, if that asks for the station's address.
+    pub(crate) fn resolves(&self, packet: &[u8]) -> Option<Vec<u8>> {
+        let asked = Arp::parse(packet).ok()??;
+        let its = Ipv4Address::new(self.station_ip);
+        if asked.operation != Operation::Request || asked.target_protocol != its {
+            return None;
+        }
+        let answer = Arp {
+            operation: Operation::Reply,
+            sender_hardware: Eui48::new(self.station),
+            sender_protocol: its,
+            target_hardware: asked.sender_hardware,
+            target_protocol: asked.sender_protocol,
+        };
+        let mut packet = vec![0; PACKET_LEN];
+        answer.write(&mut packet).ok()?;
+        Some(packet)
     }
 
     /// The request of an echo of so many octets, the `sequence`th.
@@ -103,11 +141,11 @@ impl Ends {
     }
 
     /// The header of a frame of the station's for us, whose first octets are `control`.
-    fn header(&self, control: [u8; 2], number: u16) -> Vec<u8> {
+    fn header(&self, control: [u8; 2], number: u16, to: Option<[u8; 6]>) -> Vec<u8> {
         let mut frame = vec![control[0], control[1], 0, 0];
         // Who goes on with it stands first, and the last is where it goes to, or comes from, behind the access point.
         let last = match self.way {
-            Way::ToTheSystem => self.own,
+            Way::ToTheSystem => to.unwrap_or(self.own),
             Way::FromTheSystem => self.station,
         };
         for address in [self.own, self.station, last] {
@@ -121,21 +159,27 @@ impl Ends {
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1 and 9.3.2.1, and IEEE Std 802-2024, 9.2, for the LLC and SNAP header.
     pub(crate) fn data(&self, number: u16, packet: &[u8]) -> Vec<u8> {
+        self.data_of(number, EtherType::IPV4, packet)
+    }
+
+    /// As [`Self::data`], with `packet` of `ether_type`. One of IPv4 for everyone is for everyone behind the access point too.
+    pub(crate) fn data_of(&self, number: u16, ether_type: EtherType, packet: &[u8]) -> Vec<u8> {
+        let is_for_all = ether_type == EtherType::IPV4 && packet.get(16..20) == Some(&[255; 4]);
         let control = match self.way {
             Way::ToTheSystem => [0x88, 0x01],
             Way::FromTheSystem => [0x88, 0x02],
         };
-        let mut frame = self.header(control, number);
+        let mut frame = self.header(control, number, is_for_all.then_some([255; 6]));
         frame.extend([0, 0]);
         frame.extend([0xaa, 0xaa, 3, 0, 0, 0]);
-        frame.extend(EtherType::IPV4.octets());
+        frame.extend(ether_type.octets());
         frame.extend(packet);
         frame
     }
 
     /// A client's word that it sleeps, or does no more: a QoS Null by its `number`.
     pub(crate) fn power(&self, sleeps: bool, number: u16) -> Vec<u8> {
-        let mut frame = self.header([0xc8, if sleeps { 0x11 } else { 0x01 }], number);
+        let mut frame = self.header([0xc8, if sleeps { 0x11 } else { 0x01 }], number, None);
         frame.extend([0, 0]);
         frame
     }
@@ -148,8 +192,20 @@ pub(crate) enum Carries<'f> {
     Datagram,
     /// A packet with a segment of TCP.
     Segment(&'f [u8]),
-    /// What no step is about: a request for an address.
+    /// A packet with a message of a lease.
+    Lease(&'f [u8]),
+    /// One of ARP.
+    Resolution(&'f [u8]),
+    /// What no step is about.
     Other,
+}
+
+/// Whether `packet` of UDP is to a server of leases or to a client of one.
+fn is_of_a_lease(packet: &[u8]) -> bool {
+    let to = packet.get(UDP_HEADERS.saturating_sub(6)..UDP_HEADERS.saturating_sub(4));
+    [SERVER_PORT, CLIENT_PORT]
+        .iter()
+        .any(|port| to == Some(&port.to_be_bytes()))
 }
 
 /// What `frame`, one of QoS Data that we put on the air, carries: none where it is not of one packet in the open.
@@ -163,6 +219,9 @@ pub(crate) fn carries(frame: &[u8]) -> Option<Carries<'_>> {
     if !is_plain || snap.get(..6)? != [0xaa, 0xaa, 3, 0, 0, 0] {
         return None;
     }
+    if snap.get(6..)? == EtherType::ARP.octets() {
+        return Some(Carries::Resolution(packet.get(..PACKET_LEN)?));
+    }
     if snap.get(6..)? != EtherType::IPV4.octets() {
         return Some(Carries::Other);
     }
@@ -171,6 +230,7 @@ pub(crate) fn carries(frame: &[u8]) -> Option<Carries<'_>> {
     let packet = packet.get(..total)?;
     Some(match Ipv4Header::parse(packet).ok()?.protocol() {
         IpProtocol::TCP => Carries::Segment(packet),
+        IpProtocol::UDP if is_of_a_lease(packet) => Carries::Lease(packet),
         _ => Carries::Datagram,
     })
 }
@@ -231,6 +291,46 @@ mod tests {
         protected[1] |= 0x40;
         assert_eq!(carries(&protected), None);
         assert_eq!(carries(&segment[..40]), None);
+    }
+
+    /// Who asks for the station's address is told it, and who asks for another is not.
+    #[test]
+    fn the_station_tells_its_own_address_alone() {
+        let asks = |of: [u8; 4]| {
+            let arp = Arp {
+                operation: Operation::Request,
+                sender_hardware: Eui48::new(ENDS.own),
+                sender_protocol: Ipv4Address::new(ENDS.own_ip),
+                target_hardware: Eui48::ZERO,
+                target_protocol: Ipv4Address::new(of),
+            };
+            let mut packet = vec![0; PACKET_LEN];
+            arp.write(&mut packet).unwrap();
+            packet
+        };
+        let answer = ENDS.resolves(&asks(ENDS.station_ip)).unwrap();
+        let answer = Arp::parse(&answer).unwrap().unwrap();
+        assert_eq!(answer.sender_hardware, Eui48::new(ENDS.station));
+        assert_eq!(answer.target_protocol, Ipv4Address::new(ENDS.own_ip));
+        assert_eq!(ENDS.resolves(&asks([192, 0, 2, 77])), None);
+        let frame = ENDS.data_of(1, EtherType::ARP, &asks(ENDS.station_ip));
+        assert!(matches!(carries(&frame), Some(Carries::Resolution(_))));
+    }
+
+    /// What is for everyone is so behind the access point too, and it is told of a lease by its port.
+    #[test]
+    fn a_word_for_everyone_goes_to_everyone() {
+        let ports = Ports {
+            source: CLIENT_PORT,
+            destination: SERVER_PORT,
+        };
+        let packet = ENDS.udp(([0; 4], [255; 4]), ports, &[1, 2]).unwrap();
+        let frame = ENDS.data(1, &packet);
+        assert_eq!(
+            (&frame[4..10], &frame[16..22]),
+            (&ENDS.own[..], &[255; 6][..])
+        );
+        assert_eq!(carries(&frame), Some(Carries::Lease(&packet)));
     }
 
     #[test]
