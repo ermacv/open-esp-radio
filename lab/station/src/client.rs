@@ -77,7 +77,10 @@ impl Client {
                         .to_owned(),
                 );
             }
-            if *security == StationSecurity::Wpa2 {
+            if matches!(
+                security,
+                StationSecurity::Wpa2 | StationSecurity::Wpa2Unprotected
+            ) {
                 return Err("a password has an identifier in SAE alone".to_owned());
             }
         }
@@ -127,11 +130,14 @@ impl Client {
         // SOURCE: `wpa_supplicant` 2.12, `wpa_supplicant.conf`, `rsn_overriding`: 0 is its default.
         let overriding = match self.security {
             StationSecurity::Wpa3Overriding => "rsn_overriding=2\n",
-            StationSecurity::Wpa2 | StationSecurity::Wpa3 => "",
+            StationSecurity::Wpa2 | StationSecurity::Wpa2Unprotected | StationSecurity::Wpa3 => "",
         };
         let joins = match self.security {
             StationSecurity::Wpa2 => {
                 format!("key_mgmt=WPA-PSK WPA-PSK-SHA256\npsk=\"{passphrase}\"\nieee80211w=1")
+            }
+            StationSecurity::Wpa2Unprotected => {
+                format!("key_mgmt=WPA-PSK\npsk=\"{passphrase}\"\nieee80211w=0")
             }
             StationSecurity::Wpa3 | StationSecurity::Wpa3Overriding => {
                 let identifier = match &self.password_identifier {

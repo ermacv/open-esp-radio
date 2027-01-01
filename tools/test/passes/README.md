@@ -5,7 +5,8 @@
 chip's processor, and those of the network's service
 ([runtime](../../../protocols/network/runtime/README.md)), on a computer and without a board. `cargo passes --against
 <checkout>` counts another revision beside it. **A report, never a gate**: no
-number fails, and nobody has to run it before a review. CI runs it on every
+number fails, and nobody has to run it before a review. The cases run side by side, one on each core, and under `--against`
+those of both revisions share the cores; the report does not depend on it. CI runs it on every
 pull request that changes what the program is made of, its base beside its
 result, and once a day on `main` beside the images' sizes.
 
