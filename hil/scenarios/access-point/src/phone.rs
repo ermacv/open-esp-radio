@@ -480,3 +480,62 @@ pub fn leaves(cx: &mut Cx<'_>, network: &Network) -> Result<(), Failure> {
     halts(cx)?;
     ends(cx)
 }
+
+/// MEASURE (tasks/766, 13).
+pub const GAIN: [Case; 1] = [Case {
+    name: "phone-gain",
+    within: Duration::from_secs(1_800),
+    run: gain,
+}];
+
+fn gain(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for (turn, mode) in ["H", "E", "H", "E", "H"].into_iter().enumerate() {
+        let name = format!("oer-hil-{}-{turn}{mode}", std::process::id());
+        let (network, _) = Network::called(cx, name, Security::Wpa3)?;
+        network.serves(cx)?;
+        let listens = the_router_listens(cx, &format!("join-{turn}-{mode}.pcap"), KEPT)?;
+        let joined = network.joined_by_the_phone(cx, &format!("joins-{turn}"))?;
+        drop(heard(listens)?);
+        awaits(cx, |now| now.iter().count() == 1)?;
+        let address = joined
+            .link
+            .address
+            .ok_or_else(|| Failure::NotJudged(Cause::Stand, "no address".to_owned()))?;
+        // Its screen on, so that it does not sleep.
+        on_the_phone("input keyevent KEYCODE_WAKEUP")?;
+        let listens = the_router_listens(cx, &format!("air-{turn}-{mode}.pcap"), KEPT_OF_A_STREAM)?;
+        let sent = sends(cx, to_the_phone(address, LASTS), &mut ())?;
+        cx.measure(
+            format!("{turn}-{mode}-to-the-phone"),
+            json!({
+                "datagrams": sent.datagrams,
+                "mbit_per_s": f64::from(sent.octets) * 8.0 / f64::from(sent.us),
+            }),
+        );
+        let given = oer_hil_host_echo::link::streams(
+            cx,
+            ACCESS_POINT,
+            oer_hil_services_link::StreamWay::FromTheHost,
+            |there| {
+                let begun = Instant::now();
+                on_the_phone(&format!("timeout 11 toybox nc {there} 7 < /dev/zero"))?;
+                Ok((0, begun.elapsed()))
+            },
+        )?;
+        cx.measure(format!("{turn}-{mode}-of-the-phone-by-tcp"), given.told);
+        drop(heard(listens)?);
+        leaves(cx, &network)?;
+    }
+    Ok(())
+}
+
+fn on_the_phone(what: &str) -> Result<(), Failure> {
+    let serial = std::env::var("OER_MEASURE_PHONE")
+        .map_err(|_| Failure::Defect("the phone's serial".to_owned()))?;
+    let _ended = std::process::Command::new("adb")
+        .args(["-s", &serial, "shell", "-T", what])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("adb: {error}")))?;
+    Ok(())
+}
