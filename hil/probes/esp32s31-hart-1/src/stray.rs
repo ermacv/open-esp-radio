@@ -2,7 +2,8 @@
 //! does. The probe makes one, as nothing else can.
 
 use oer_hil_services_hart_1::{OPENED, STRAY_LINE, Strayed};
-use oer_portable_machine_mmio::{InterruptSource as _, assume_owned};
+use oer_ip_riscv_clic_block::registers::{Enables, EnablesWords, Lines as Wiring, LinesWords, ip};
+use oer_portable_machine_mmio::{At, Block, InterruptSource as _, assume_owned};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_soc_espressif_esp32s31_hal::{
@@ -10,7 +11,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::platform::{Hart, interrupt_controller::unserved},
 };
 use oer_soc_espressif_esp32s31_pac::{
-    clic::{ClicDivisionClaim, ClicEnables, ClicEnablesClaim, ClicObserver, clic_divide, ip},
+    instances,
     interrupt_core::{
         InterruptCore0, InterruptCore0Claim, InterruptCore1, InterruptCore1Claim, route,
     },
@@ -27,8 +28,8 @@ const LOOKS: u32 = 10_000;
 
 /// A second claim of hart `H`'s lines.
 struct Lines<const H: u8> {
-    seen: ClicObserver<H>,
-    enables: ClicEnables<H>,
+    seen: Wiring<H, At<instances::Clic>>,
+    enables: Enables<H, At<instances::Clic>>,
 }
 
 impl<const H: u8> Lines<H> {
@@ -53,8 +54,8 @@ fn claimed() -> (Claimed, InterruptCore0, InterruptCore1) {
     // blocks are volatile accesses at fixed addresses with no reference to memory.
     let (clic, enables, bank0, bank1) = unsafe {
         assume_owned::<(
-            ClicDivisionClaim,
-            ClicEnablesClaim,
+            Block<At<instances::Clic>, LinesWords>,
+            Block<At<instances::Clic>, EnablesWords>,
             InterruptCore0Claim,
             InterruptCore1Claim,
         )>()
@@ -65,7 +66,10 @@ fn claimed() -> (Claimed, InterruptCore0, InterruptCore1) {
         InterruptCore1::new(bank1),
     )
 }
-type Claimed = (ClicDivisionClaim, ClicEnablesClaim);
+type Claimed = (
+    Block<At<instances::Clic>, LinesWords>,
+    Block<At<instances::Clic>, EnablesWords>,
+);
 
 /// Route the source, which stands, to the line on hart `H`, by `route`, and open the line
 /// twice.
@@ -76,8 +80,8 @@ fn stray<const H: u8>(
     mut route: impl FnMut(U32<6>),
 ) -> Strayed {
     let lines = Lines::<H> {
-        seen: clic_divide(clic).1,
-        enables: ClicEnables::new(enables),
+        seen: Wiring::new(clic),
+        enables: Enables::new(enables),
     };
     route(U32::constant::<{ STRAY_LINE as u32 }>());
     let closed = (0..OPENED).fold(0_u32, |closed, _| {

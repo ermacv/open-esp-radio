@@ -1,3 +1,7 @@
+use oer_ip_riscv_clic_block::{
+    Parts,
+    registers::{self as clic, Config, Enables, Lines, Pending},
+};
 use oer_portable_machine_riscv::clic::Control;
 use std::vec;
 use std::vec::Vec;
@@ -6,7 +10,6 @@ use oer_portable_machine_mmio::{Host, InterruptSource, SourceNumber};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 use oer_soc_espressif_esp32s31_pac::{
-    clic::{self, Clic, ClicEnables, ClicObserver, ClicPending, ClicPendingOther},
     instances,
     interrupt_core::{self, InterruptCore0},
 };
@@ -50,10 +53,10 @@ impl Memory {
             Hart0Routes::new(
                 InterruptCore0::host(&mut self.matrix).expect("the memory holds the bank"),
             ),
-            clic::clic_host(&mut self.clic)
-                .expect("the memory holds the CLIC")
-                .0,
-            None,
+            Parts::new(
+                Lines::host(&mut self.clic).expect("the memory holds the CLIC"),
+                None,
+            ),
             super::HostLines::host(&mut self.pending, &mut self.enables)
                 .expect("the memory holds the pending and enable bytes"),
         )
@@ -87,9 +90,8 @@ impl Memory {
     /// Whether line `number`'s enable byte the controller stores reads
     /// set.
     fn stored_enabled(&mut self, number: u8) -> bool {
-        clic::clic_host::<0>(&mut self.enables)
+        Lines::<0, _>::host(&mut self.enables)
             .expect("the memory holds the enable bytes")
-            .0
             .read_ie(line(number))
             .ie()
     }
@@ -98,8 +100,7 @@ impl Memory {
     /// CLIC the router reads and in the enable bytes the controller stores.
     fn set_enabled(&mut self, number: u8, enabled: bool) {
         for words in [&mut self.clic, &mut self.enables] {
-            let bytes =
-                ClicEnables::<0, _>::host(words).expect("the memory holds the enable bytes");
+            let bytes = Enables::<0, _>::host(words).expect("the memory holds the enable bytes");
             if enabled {
                 bytes.enable_line(line(number), &OnHart::host());
             } else {
@@ -111,9 +112,8 @@ impl Memory {
     /// Whether line `number`'s pending byte the controller stores reads
     /// set.
     fn stored_pending(&mut self, number: u8) -> bool {
-        clic::clic_host::<0>(&mut self.pending)
+        Lines::<0, _>::host(&mut self.pending)
             .expect("the memory holds the pending bytes")
-            .0
             .read_ip(line(number))
             .ip()
     }
@@ -123,8 +123,7 @@ impl Memory {
     /// bytes the controller stores.
     fn set_pending(&mut self, number: u8, pending: bool) {
         for words in [&mut self.clic, &mut self.pending] {
-            let bytes =
-                ClicPending::<0, _>::host(words).expect("the memory holds the pending bytes");
+            let bytes = Pending::<0, _>::host(words).expect("the memory holds the pending bytes");
             if pending {
                 bytes.pend_line(line(number), &OnHart::host());
             } else {
@@ -137,16 +136,12 @@ impl Memory {
         InterruptCore0::host(&mut self.matrix).expect("the memory holds the bank")
     }
 
-    fn clic(&mut self) -> Clic<0, Host<'_>> {
-        clic::clic_host(&mut self.clic)
-            .expect("the memory holds the CLIC")
-            .0
+    fn clic(&mut self) -> Lines<0, Host<'_>> {
+        Lines::host(&mut self.clic).expect("the memory holds the CLIC")
     }
 
-    fn clic_observer(&mut self) -> ClicObserver<0, Host<'_>> {
-        clic::clic_host(&mut self.clic)
-            .expect("the memory holds the CLIC")
-            .1
+    fn clic_config(&mut self) -> Config<0, Host<'_>> {
+        Config::host(&mut self.clic).expect("the memory holds the CLIC")
     }
 }
 
@@ -195,9 +190,9 @@ fn clic_line(number: u8) -> super::Line {
 #[test]
 fn splitting_the_partition_sets_three_level_bits_and_keeps_the_other_configuration() {
     let mut memory = Memory::filled(u32::MAX);
-    super::set_level_bits(&mut memory.clic_observer());
-    assert_eq!(super::level_bits(&memory.clic_observer()), LEVEL_BITS);
-    let config = memory.clic_observer().read_int_config();
+    oer_ip_riscv_clic_block::set_level_bits(&mut memory.clic_config(), super::LEVEL_BITS);
+    let config = memory.clic_config().read_int_config();
+    assert_eq!(config.mnlbits().get(), u32::from(LEVEL_BITS));
     assert_eq!(config.mnlbits().get(), 3);
     assert!(config.nvbits(), "the vectoring flag stays");
     assert_eq!(config.nmbits().get(), 3, "the mode bits stay");
@@ -418,48 +413,6 @@ fn each_banks_controller_names_its_own_hart() {
     assert_eq!(<Hart1Controller as Controller>::HART.get(), 1);
 }
 
-/// The wiring leaves the enable alone, and the take-down stores it off first: the line is
-/// never enabled with another level or trigger than its row's. No step is of the pending
-/// byte.
-#[test]
-fn a_wiring_enables_nothing_and_a_take_down_disables_first() {
-    use super::{LineStep, LineWrite, line_steps};
-    let level = Control::level::<3, LEVEL_BITS>();
-    let wired = LineStep::AttributesAndLevel {
-        vectoring: clic::attr::Shv::Vectored,
-        trigger: clic::attr::Trig::PositiveLevel,
-        control: level,
-    };
-    let disabled = LineStep::AttributesAndLevel {
-        vectoring: clic::attr::Shv::Vectored,
-        trigger: clic::attr::Trig::PositiveLevel,
-        control: Control::level::<1, LEVEL_BITS>(),
-    };
-    assert_eq!(line_steps(LineWrite::Routed(level)), [Some(wired), None]);
-    assert_eq!(
-        line_steps(LineWrite::Vacate),
-        [Some(LineStep::EnableOff), Some(disabled)]
-    );
-}
-
-/// A level task's line is wired edge-triggered, and its pending byte is
-/// cleared once the trigger is an edge: the line enters for its raisers' pends alone.
-/// Only a task's wiring writes the pending byte.
-#[test]
-fn a_task_line_clears_its_pending_byte_after_its_edge() {
-    use super::{LineStep, LineWrite, line_steps};
-    let level = Control::level::<3, LEVEL_BITS>();
-    let edge = LineStep::AttributesAndLevel {
-        vectoring: clic::attr::Shv::Vectored,
-        trigger: clic::attr::Trig::PositiveEdge,
-        control: level,
-    };
-    assert_eq!(
-        line_steps(LineWrite::Task(level)),
-        [Some(edge), Some(LineStep::PendingClear)]
-    );
-}
-
 #[test]
 fn a_task_line_is_wired_vectored_positive_edge_at_its_level_with_its_pending_byte_clear() {
     let level = Control::level::<3, LEVEL_BITS>();
@@ -511,8 +464,8 @@ fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
         let before = memories.clone();
         {
             let [own, window] = &mut memories;
-            let own = ClicPending::<0, _>::host(own).expect("the pending bytes");
-            let window = ClicPendingOther::<1, _>::host(window).expect("the window's");
+            let own = Pending::<0, _>::host(own).expect("the pending bytes");
+            let window = Pending::<1, _>::host(window).expect("the window's");
             let pending = super::Hart0Pending::new(own, window);
             let line = super::PendLines::new(&pending).line::<34>();
             if way == 0 {
@@ -536,7 +489,7 @@ fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
                 continue;
             }
             assert_eq!(changed, [0x01], "one byte changed, to the pended image");
-            let lines = clic::clic_host::<0>(memory).expect("the CLIC").0;
+            let lines = Lines::<0, _>::host(memory).expect("the CLIC");
             assert!(lines.read_ip(line(34)).ip(), "the line's own byte");
             assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
         }
@@ -565,12 +518,13 @@ fn a_right_and_a_take_down_store_the_enable_images_in_their_line_s_byte_alone() 
     };
     let hart = OnHart::<0>::host();
     for (open, image) in [(true, 0x01), (false, 0x00)] {
-        let enables = ClicEnables::<0, _>::host(&mut memory.enables).expect("the enable bytes");
-        let byte = super::EnableByte::new(&enables, line(20));
+        let enables = Enables::<0, _>::host(&mut memory.enables).expect("the enable bytes");
+        let pending = Pending::<0, _>::host(&mut memory.pending).expect("the pending bytes");
+        let byte = oer_ip_riscv_clic_block::Bytes::new(&pending, &enables).enable(line(20));
         if open {
-            byte.store_open(&hart);
+            byte.open(&hart);
         } else {
-            byte.store_closed(&hart);
+            byte.close(&hart);
         }
         assert_eq!(changed(&memory), [image], "one byte, to the image");
         assert_eq!(memory.stored_enabled(20), open);

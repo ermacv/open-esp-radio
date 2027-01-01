@@ -470,6 +470,8 @@ pub(in crate::system) mod launch {
         routes: Vec<u32>,
         lp_sys: Vec<u32>,
         clic: Vec<u32>,
+        /// Its level bits, apart as its bytes are.
+        config: Vec<u32>,
         /// Hart 1's pending bytes, apart: a host block borrows its memory
         /// alone.
         pending: Vec<u32>,
@@ -485,6 +487,7 @@ pub(in crate::system) mod launch {
                 routes: vec![0; instances::interrupt_core1::SIZE / 4],
                 lp_sys: vec![0; instances::lp_sys::SIZE / 4],
                 clic: vec![0; instances::clic::SIZE / 4],
+                config: vec![0; instances::clic::SIZE / 4],
                 pending: vec![0; instances::clic::SIZE / 4],
                 enables: vec![0; instances::clic::SIZE / 4],
                 monitor: vec![0; instances::bus_monitor::SIZE / 4],
@@ -511,6 +514,7 @@ pub(in crate::system) mod launch {
                 &mut self.routes,
                 &mut self.lp_sys,
                 &mut self.clic,
+                &mut self.config,
                 &mut self.pending,
                 &mut self.enables,
                 &mut self.monitor,
@@ -600,7 +604,7 @@ pub(in crate::system) mod launch {
             .expect("a held hart starts")
             .into_controller(oer_portable_machine_riscv::OnHart::host());
         drop(controller);
-        let (_, config) = oer_soc_espressif_esp32s31_pac::clic::clic_host::<1>(&mut permit.clic)
+        let config = oer_ip_riscv_clic_block::registers::Config::<1, _>::host(&mut permit.config)
             .expect("host CLIC");
         assert_eq!(
             u32::from(crate::system::platform::interrupt_controller::facts::LEVEL_BITS),
