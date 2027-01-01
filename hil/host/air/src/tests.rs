@@ -12,7 +12,7 @@ use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
     Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
-use crate::{Sleep, Told, beacons_late, behind_the_beat, open_ends, told};
+use crate::{Sleep, Told, Untold, Waits, Went, beacons_late, behind_the_beat, open_ends, told};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -1037,4 +1037,135 @@ fn a_beacon_of_a_set_tells_of_the_network_by_its_profile() {
     let home = told(&heard(1), b"home").unwrap().unwrap();
     assert_eq!((home.by_another, home.index), (false, 0));
     assert_eq!(told(&heard(1), b"nobody").unwrap(), None);
+}
+
+/// A beacon of the access point's, each 100 time units, with a TIM of the period 2.
+fn beacon(count: u8, control: u8, map: &[u8]) -> Vec<u8> {
+    let body = [
+        &[0; 8][..],
+        &[100, 0, 0x11, 0],
+        // A hidden name, which is before the TIM.
+        &[0, 0],
+        &[5, 3 + u8::try_from(map.len()).unwrap(), count, 2, control],
+        map,
+    ]
+    .concat();
+    let mut frame = between([0x80, 0], RECEIVER, [0xff; 6], &body);
+    // What is cut off in a capture is the end of the map, and no FCS.
+    frame.truncate(frame.len() - 4);
+    frame
+}
+
+/// What went to a client is set against the last beacon: one that had its bit, one that had not as it slept or was awake, and one
+/// that the listener missed. A stranger's bit, and the group's outside a DTIM beacon, say nothing.
+#[test]
+fn what_waited_is_set_against_the_bits_of_the_beacon_before_it() {
+    const ALL: [u8; 6] = [0xff; 6];
+    let interval = Duration::from_micros(102_400);
+    let sleeps = |asleep| {
+        let control = [0x48, if asleep { 0x11 } else { 0x01 }];
+        between(control, SENDER, RECEIVER, &[])
+    };
+    let data = |to| between([0x08, 0x42], RECEIVER, to, &[0; 8]);
+    let mut file = File::new();
+    for frames in [
+        // Of the identifier 1, by two beacons; the frame again is none of its own.
+        vec![sleeps(true), beacon(1, 0, &[0b10])],
+        vec![
+            beacon(0, 0, &[0b10]),
+            sleeps(false),
+            data(SENDER),
+            between([0x08, 0x4a], RECEIVER, SENDER, &[0; 8]),
+            sleeps(true),
+        ],
+        // Another's bit, and the group's of a beacon that is no DTIM one.
+        vec![beacon(1, 1, &[0b100]), data(SENDER), data(ALL)],
+        vec![beacon(0, 1, &[0]), data(ALL), sleeps(false)],
+        vec![beacon(1, 0, &[0]), data(SENDER), data(ALL)],
+        // One that the listener missed.
+        vec![],
+        vec![data(SENDER)],
+    ] {
+        for frame in &frames {
+            file = file.heard(Ppdu::Alone, frame, 0);
+        }
+        file = file.after(interval);
+    }
+    let waits = Waits::of(&file.octets, Eui48::new(RECEIVER), (Eui48::new(SENDER), 1)).unwrap();
+    assert_eq!(
+        waits,
+        Waits {
+            beacons: 5,
+            with_its_bit: 2,
+            longest_until_a_frame: 2,
+            with_the_group_s: 1,
+            to_it: Went {
+                behind_its_bit: 1,
+                to_one_asleep_unsaid: 1,
+                to_one_awake: 1,
+                behind_no_beacon: 1,
+            },
+            to_the_group: Went {
+                behind_its_bit: 1,
+                to_one_asleep_unsaid: 1,
+                to_one_awake: 1,
+                behind_no_beacon: 0,
+            },
+        }
+    );
+}
+
+/// A beacon that was cut before its TIM, or within it, is refused: it would pass for one without a bit.
+#[test]
+fn a_beacon_kept_without_its_tim_says_nothing_of_who_waits() {
+    let whole = beacon(1, 0, &[0b10]);
+    let of = |kept: usize| {
+        let file = File::new()
+            .heard(Ppdu::Alone, &data(SENDER, 1, false), 0)
+            .heard(Ppdu::Alone, whole.get(..kept).unwrap(), 0);
+        Waits::of(&file.octets, Eui48::new(RECEIVER), (Eui48::new(SENDER), 1))
+            .map(|waits| waits.with_its_bit)
+    };
+    assert_eq!(of(whole.len()), Ok(1));
+    for short in 1..=8 {
+        assert_eq!(
+            of(whole.len() - short),
+            Err(Untold::NoTim { record: 1 }),
+            "{short}"
+        );
+    }
+    let strangers = File::new().heard(
+        Ppdu::Alone,
+        &between([0x80, 0], STRANGER, [0xff; 6], &[0; 8]),
+        0,
+    );
+    let none = Waits::of(
+        &strangers.octets,
+        Eui48::new(RECEIVER),
+        (Eui48::new(SENDER), 1),
+    );
+    assert_eq!(none, Ok(Waits::default()));
+}
+
+/// The identifier is that of the response which took the station, and no other's.
+#[test]
+fn a_joining_tells_the_identifier_it_was_given() {
+    let response = |status: u8, identifier: u8| {
+        between(
+            [0x10, 0],
+            RECEIVER,
+            SENDER,
+            &[0x11, 0, status, 0, identifier, 0xc0],
+        )
+    };
+    let of = |responses: &[Vec<u8>]| {
+        let file = responses
+            .iter()
+            .fold(File::new(), |file, one| file.heard(Ppdu::Alone, one, 0));
+        joining(&file.octets, Eui48::new(SENDER))
+            .unwrap()
+            .association
+    };
+    assert_eq!(of(&[response(0, 3), response(30, 9)]), Some(3));
+    assert_eq!(of(&[response(17, 9)]), None);
 }

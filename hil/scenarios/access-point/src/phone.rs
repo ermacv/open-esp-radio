@@ -17,12 +17,14 @@ use crate::network::{
     ACCESS_POINT, KEPT, KEPT_OF_A_STREAM, NEEDS_OF_ALL, Network, heard, pings_of_the_phone,
     the_laptop_s, the_phone_is, the_router_listens,
 };
-use crate::others::{Streams, came, messages_of_a_tid, rate_of, unread};
+use crate::others::{KEPT_A_WHILE, Streams, came, messages_of_a_tid, rate_of, unread};
+use crate::restart;
+use crate::waits::{Air, identifier};
 use crate::{
     DUT, awaits, awaits_within, clients, ends, halts, none_lost, refused, runs, stands, the_one,
 };
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
     Case {
         name: "joins",
         within: Duration::from_secs(1_200),
@@ -44,6 +46,11 @@ const CASES: [Case; 5] = [
         run: a_halt,
     },
     Case {
+        name: "another-start",
+        within: Duration::from_secs(900),
+        run: restart::under_the_phone,
+    },
+    Case {
         name: "beside-two-others",
         within: Duration::from_secs(900),
         run: beside_two_others,
@@ -60,7 +67,7 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
 }
 
 /// How long the phone is left alone until it sleeps.
-const LEFT_ALONE: Duration = Duration::from_secs(20);
+pub const LEFT_ALONE: Duration = Duration::from_secs(20);
 /// How long it may take to come back by itself.
 const COMES_BACK: Duration = Duration::from_secs(60);
 /// How long a client that forgets the network may stay on it.
@@ -132,40 +139,59 @@ const PULSE: u16 = 500;
 /// parts, the FCS.
 const PULSE_MPDU: u32 = PULSE as u32 + 28 + 8 + 26 + 16 + 4;
 
-/// A network of WPA2, the phone on it and left alone: the network and the phone's address, and the phone's own on the air.
-fn with_the_phone(cx: &mut Cx<'_>) -> Result<(Network, Ipv4Addr, Eui48), Failure> {
+/// The phone on a network.
+pub struct Phone {
+    address: Ipv4Addr,
+    /// Its own address on the air.
+    pub radio: Eui48,
+    /// What the router heard as it joined.
+    joins: Vec<u8>,
+}
+
+/// A network of WPA2, and the phone on it.
+pub fn on_the_network(cx: &mut Cx<'_>) -> Result<(Network, Phone), Failure> {
     let (network, _) = Network::named(cx, Security::Wpa2)?;
     network.serves(cx)?;
     // Where it does not join, the run keeps what it asked and what it was answered.
     let listens = the_router_listens(cx, "joins.pcap", KEPT)?;
     let joined = network.joined_by_the_phone(cx, "joins")?;
-    drop(heard(listens)?);
+    let joins = heard(listens)?;
     let address = joined
         .link
         .address
         .ok_or_else(|| Failure::NotJudged(Cause::Stand, "the phone has no address".to_owned()))?;
     let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
-    Ok((network, address, Eui48::new(client.address)))
+    let radio = Eui48::new(client.address);
+    Ok((
+        network,
+        Phone {
+            address,
+            radio,
+            joins,
+        },
+    ))
 }
 
 /// A datagram each half second for two minutes to a phone that nobody touches: each is acknowledged on the air, and how long
 /// each waited is told. Then the phone's own pings.
 fn sleeps(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (network, address, phone) = with_the_phone(cx)?;
+    let (network, phone) = on_the_network(cx)?;
     let before = clients(cx)?;
     std::thread::sleep(LEFT_ALONE);
-    let listens = the_router_listens(cx, "pulses.pcap", KEPT_OF_A_STREAM)?;
+    // Whole beacons: what waits is said in them.
+    let association = identifier(&phone.joins, phone.radio)?;
+    let listens = the_router_listens(cx, "pulses.pcap", KEPT)?;
     let sent = sends(
         cx,
         MoveDatagrams {
             kbit_per_s: rate_of(PULSE, EACH),
             octets: PULSE,
-            ..to_the_phone(address, PULSES_LAST)
+            ..to_the_phone(phone.address, PULSES_LAST)
         },
         &mut (),
     )?;
     let file = heard(listens)?;
-    let (slept, told) = on_the_air(cx, &file, phone)?;
+    let (slept, told) = on_the_air(cx, &file, phone.radio)?;
     let pulses = slept
         .came
         .iter()
@@ -178,6 +204,7 @@ fn sleeps(cx: &mut Cx<'_>) -> Result<(), Failure> {
         .collect::<Vec<_>>();
     waited.sort_unstable();
     let now = clients(cx)?;
+    let air = Air::of(cx, &file, (phone.radio, association))?;
     let pinged = pings_of_the_phone(cx, "pings-behind")?;
     cx.measure(
         "pulses",
@@ -191,6 +218,7 @@ fn sleeps(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 "over_210_ms": waited.iter().filter(|late| **late > 210_000).count(),
             },
             "on_the_air": told,
+            "waits": air.waits,
             "pings_behind": pinged,
         }),
     );
@@ -201,19 +229,21 @@ fn sleeps(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     none_lost(&refused(cx)?)?;
     leaves(cx, &network)?;
-    it_slept(&slept)
+    air.slept("the phone")?;
+    // A frame that came soon waited for nobody's sleep.
+    air.to_it_as_said(waited.iter().filter(|late| **late > KEPT_A_WHILE).count())
 }
 
 /// Three times a full stream for ten seconds to a phone that was left alone before, its own pings beside the last one.
 fn a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (network, address, phone) = with_the_phone(cx)?;
+    let (network, phone) = on_the_network(cx)?;
     let before = clients(cx)?;
     let mut slept_before = true;
     for time in 0..3 {
         std::thread::sleep(LEFT_ALONE);
         let listens = the_router_listens(cx, &format!("stream-{time}.pcap"), KEPT_OF_A_STREAM)?;
         std::thread::sleep(Duration::from_secs(5));
-        let all = to_the_phone(address, LASTS);
+        let all = to_the_phone(phone.address, LASTS);
         let sent = if time < 2 {
             sends(cx, all, &mut ())?
         } else {
@@ -221,7 +251,7 @@ fn a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         std::thread::sleep(Duration::from_secs(5));
         let file = heard(listens)?;
-        let (slept, told) = on_the_air(cx, &file, phone)?;
+        let (slept, told) = on_the_air(cx, &file, phone.radio)?;
         cx.measure(
             format!("stream-{time}"),
             json!({
@@ -246,7 +276,7 @@ fn a_stream(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// The network ends while the phone sleeps, and comes again, three times: the phone comes back by itself. Sooner or later it
 /// prefers another that it knows, a person's own: that is told, and is the case's end.
 fn a_halt(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (network, _, _) = with_the_phone(cx)?;
+    let (network, _) = on_the_network(cx)?;
     let mut back = Vec::new();
     let mut went = PhoneWifi::Nowhere;
     for time in 0..3 {
@@ -295,7 +325,7 @@ fn a_halt(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The phone says that it has an address there.
-fn has_an_address(cx: &mut Cx<'_>, time: u32) -> Result<(), Failure> {
+pub fn has_an_address(cx: &mut Cx<'_>, time: u32) -> Result<(), Failure> {
     for look in 0..20 {
         let wifi = the_phone_is(cx, &format!("state-{time}-{look}"))?;
         if matches!(wifi, PhoneWifi::Ours(link) if link.address.is_some()) {
@@ -311,7 +341,7 @@ fn has_an_address(cx: &mut Cx<'_>, time: u32) -> Result<(), Failure> {
 /// The router, the laptop, which sleeps too, and the phone at once: a full stream to the phone beside the streams of the two
 /// others, each in its turn.
 fn beside_two_others(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let (network, address, _) = with_the_phone(cx)?;
+    let (network, phone) = on_the_network(cx)?;
     let router = network.joined_by_the_router_there(cx, "router")?;
     let laptop =
         network.joined_by_the_laptop(cx, "laptop", (StationSecurity::Wpa2, StationPower::Saves))?;
@@ -325,7 +355,7 @@ fn beside_two_others(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ),
         ("beside-the-laptop", Streams::new(own, ACCESS_POINT)),
     ] {
-        let sent = sends(cx, to_the_phone(address, LASTS), &mut streams)?;
+        let sent = sends(cx, to_the_phone(phone.address, LASTS), &mut streams)?;
         cx.measure(
             name,
             json!({
@@ -429,7 +459,7 @@ fn stays(
     )
 }
 
-fn it_slept(slept: &Sleep) -> Result<(), Failure> {
+pub fn it_slept(slept: &Sleep) -> Result<(), Failure> {
     check_slept(slept.naps > 0)
 }
 
@@ -444,7 +474,7 @@ fn check_slept(slept: bool) -> Result<(), Failure> {
 }
 
 /// The phone forgets the network, and all is taken down.
-fn leaves(cx: &mut Cx<'_>, network: &Network) -> Result<(), Failure> {
+pub fn leaves(cx: &mut Cx<'_>, network: &Network) -> Result<(), Failure> {
     network.forgotten_by_the_phone(cx, "forgets")?;
     awaits_within(cx, GOES, |now| now.iter().count() == 0)?;
     halts(cx)?;
