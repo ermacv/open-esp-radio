@@ -142,10 +142,8 @@ fn a_connect_begins_on_the_channel_of_the_last_link() {
         }
         let (visited, _, _) = connects(&mut world, at(5_000), &[]);
         assert_eq!(visited, [6, 1, 11]);
-        world
-            .station
-            .set_profile(test_profile(StaSecurity::Open))
-            .unwrap();
+        // Another network was linked nowhere yet.
+        world.joins.ssid = heapless::Vec::from_slice(b"another").unwrap();
         let (visited, _, _) = connects(&mut world, at(10_000), &[]);
         assert_eq!(visited, [1, 6, 11]);
     });

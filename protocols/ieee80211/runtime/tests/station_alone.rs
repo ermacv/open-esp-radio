@@ -14,8 +14,11 @@ use oer_protocols_ieee80211_testing_model::engines::software;
 use std::sync::Arc;
 use std::task::Wake;
 
+use embassy_futures::join::join;
+use embassy_futures::poll_once;
+use embassy_futures::select::{Either, select};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Operation};
-use oer_portable_memory_hand_over::exchange::{self, Answering, Exchange};
+use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant, QueueNotify};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -27,7 +30,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
-use oer_protocols_ieee80211_core_controller::station::{Connected, StationPolicy, StationRefusal};
+use oer_protocols_ieee80211_core_controller::station::{Connected, Link, StationPolicy};
 use oer_protocols_ieee80211_core_datapath::engine::{
     EngineOfStation, FragmentContext, InterfacePolicy, Peer, ReceivePolicy, StationTickets, Turn,
 };
@@ -42,17 +45,18 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueSet, TxList};
 use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
-use oer_protocols_ieee80211_core_roles_sta::machine::GroupCapacity;
+use oer_protocols_ieee80211_core_roles_sta::machine::{GroupCapacity, StaProfile};
 use oer_protocols_ieee80211_core_security_rsn::{NetworkName, Passphrase, RoundsATurn};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::curve;
 use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady, NetworkWake};
+use oer_protocols_ieee80211_runtime::handles::{self, ConnectRefused, Station, StationWatch};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Between, Up};
-use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopDesk};
+use oer_protocols_ieee80211_runtime::program::RadioStopDesk;
 use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_runtime::secret::{self, Asker, Password, Secret};
 use oer_protocols_ieee80211_runtime::station;
@@ -73,7 +77,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; Secured; Felled; Idle; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; Secured; Felled; Idle; LetGo; Watched; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -578,34 +582,55 @@ async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<u32>, g
     }
 }
 
-/// The application's ends: the station's, and the radio's.
-struct Asks<'d, K> {
-    network: exchange::Asking<
-        'd,
-        oer_protocols_ieee80211_core_roles_sta::machine::StaProfile<K>,
-        application::Named<K>,
-    >,
-    connect: exchange::Asking<'d, (), application::ConnectEnd>,
-    disconnect: exchange::Asking<'d, (), ()>,
-    stop: RadioStop<'d>,
-    standing: exchange::Asking<'d, (), application::Standing>,
+/// What the application has: the station's handle with its watch, and the radio's.
+struct Handles<'d> {
+    station: Station<'d, ModelCaps>,
+    watch: StationWatch<'d>,
+    radio: handles::Radio<'d>,
+}
+
+impl Handles<'_> {
+    /// Connect to the network, or to one that is nowhere.
+    async fn connects(&mut self, ours: bool) -> Connected {
+        let came = self.station.connect(&network(ours)).await;
+        came.expect("it is taken")
+    }
+
+    async fn links(&mut self) -> Link {
+        match self.connects(true).await {
+            Connected::Linked(link) => link,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn stands(&mut self) -> LinkStands {
+        self.watch.changed().await.expect("the task lives").link
+    }
+
+    async fn stops(&mut self) {
+        assert_eq!(self.radio.stop().await, Ok(()));
+    }
+}
+
+fn network(ours: bool) -> StaProfile<ModelCaps> {
+    profile(ours, Network::Open, 0)
 }
 
 /// Run `script` as the application of a radio whose level is `by`: what each installation showed, but for
 /// the last one, and how often all under the port went down.
 fn station_of<T: Once>(
     by: By,
-    script: impl AsyncFnOnce(Asks<'_, ModelCaps>, &VirtualClock, &dyn Fn(Does)),
+    script: impl AsyncFnOnce(Handles<'_>, &VirtualClock, &dyn Fn(Does)),
 ) -> (Vec<Shown>, u32) {
-    with_secrets::<T>(by, async |asks, _, clock, does| {
-        script(asks, clock, does).await;
+    with_secrets::<T>(by, async |has, _, clock, does| {
+        script(has, clock, does).await;
     })
 }
 
 /// The same with the end that asks for secrets.
 fn with_secrets<T: Once>(
     by: By,
-    script: impl AsyncFnOnce(Asks<'_, ModelCaps>, Asker<'_>, &VirtualClock, &dyn Fn(Does)),
+    script: impl AsyncFnOnce(Handles<'_>, Asker<'_>, &VirtualClock, &dyn Fn(Does)),
 ) -> (Vec<Shown>, u32) {
     let (radio_lane, station_lane) = (&mut RadioLane::<T>::new(), &mut StationLane::new());
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, 1, UNITS>::new();
@@ -664,14 +689,12 @@ fn with_secrets<T: Once>(
     };
     let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
     let (secrets, token) = (&mut secrets, &mut token);
-    let (asks, mut answers) = desk.split();
+    let (application::Handles { station, watch }, mut answers) = desk.split();
     let (stop, mut stops) = stop.split();
-    let asks = Asks {
-        network: asks.network,
-        connect: asks.connect,
-        disconnect: asks.disconnect,
-        stop,
-        standing: asks.standing,
+    let handles = Handles {
+        station,
+        watch,
+        radio: handles::Radio::new(stop),
     };
     let (ask_curve, asked_curve) = curve.split();
     let (ask_down, asked_down) = down.split();
@@ -821,78 +844,27 @@ fn with_secrets<T: Once>(
         let owner = pin!(async {
             curve::serve(&mut Software, &mut (asked_curve, (token, ()))).await;
         });
-        let script = pin!(script(asks, asker, &clock, &does));
+        let script = pin!(script(handles, asker, &clock, &does));
         runs(&clock, &mut [script, level, controller, under, owner]);
     }
     (shown.into_inner(), downs.get())
 }
 
-/// Name the network, or one that is nowhere, and connect: what it came to.
-async fn connects<'d>(
-    asks: Asks<'d, ModelCaps>,
-    ours: bool,
-) -> (Result<Connected, StationRefusal>, Asks<'d, ModelCaps>) {
-    let Asks {
-        network,
-        connect,
-        disconnect,
-        stop,
-        standing,
-    } = asks;
-    let (named, network) = network
-        .ask(profile(ours, Network::Open, 0))
-        .answered()
-        .await;
-    assert!(matches!(named, Ok(Ok(()))), "it rests, and takes a network");
-    let (came, connect) = connect.ask(()).answered().await;
-    let asks = Asks {
-        network,
-        connect,
-        disconnect,
-        stop,
-        standing,
-    };
-    (came.expect("the task lives"), asks)
-}
-
-/// Stop the installation.
-async fn stops(asks: Asks<'_, ModelCaps>) -> Asks<'_, ModelCaps> {
-    let (ended, stop) = asks.stop.ask(()).answered().await;
-    assert_eq!(ended, Ok(()));
-    Asks { stop, ..asks }
-}
-
 #[test]
 fn a_second_start_behind_a_stop_is_as_the_first() {
-    let (shown, downs) = station_of::<Linked>(By::Test, async |mut asks, _, _| {
+    let (shown, downs) = station_of::<Linked>(By::Test, async |mut has, _, _| {
         for _ in 0..2 {
-            // An installation knows no network of the last one's.
-            let (came, connect) = asks.connect.ask(()).answered().await;
-            assert!(matches!(came, Ok(Err(StationRefusal::NoNetwork))));
-            asks.connect = connect;
-            let (came, left) = connects(asks, true).await;
-            let Ok(Connected::Linked(link)) = came else {
-                panic!("{came:?}");
-            };
+            let link = has.links().await;
             assert_eq!(link.channel.number(), NETWORK_ON);
-            let (stands, standing) = left.standing.ask(()).answered().await;
-            assert_eq!(stands.unwrap().link, LinkStands::Linked(link));
-            let (_, disconnect) = left.disconnect.ask(()).answered().await;
-            let (stands, standing) = standing.ask(()).answered().await;
-            assert_eq!(stands.unwrap().link, LinkStands::None);
-            // The network is the station's until a stop.
-            let (came, connect) = left.connect.ask(()).answered().await;
-            assert!(matches!(came, Ok(Ok(Connected::Linked(_)))));
-            asks = stops(Asks {
-                disconnect,
-                standing,
-                connect,
-                ..left
-            })
-            .await;
-            let (stands, standing) = asks.standing.ask(()).answered().await;
-            assert_eq!(stands.unwrap().link, LinkStands::None);
-            asks.standing = standing;
+            assert_eq!(has.stands().await, LinkStands::Linked(link));
+            // What is linked is asked for no other network, and stays.
+            let refused = has.station.connect(&network(false)).await;
+            assert_eq!(refused, Err(ConnectRefused::Linked));
+            assert_eq!(has.station.disconnect().await, Ok(()));
+            assert_eq!(has.stands().await, LinkStands::None);
+            has.links().await;
+            has.stops().await;
+            assert_eq!(has.stands().await, LinkStands::None);
         }
     });
     let [first, second] = &shown[..] else {
@@ -905,13 +877,12 @@ fn a_second_start_behind_a_stop_is_as_the_first() {
 
 #[test]
 fn a_radio_that_finds_no_network_stops_and_starts_again() {
-    let (shown, downs) = station_of::<Alone>(By::Product, async |mut asks, _, _| {
+    let (shown, downs) = station_of::<Alone>(By::Product, async |mut has, _, _| {
         for _ in 0..3 {
-            let (came, left) = connects(asks, true).await;
-            assert!(matches!(came, Ok(Connected::GivenUp(_))), "{came:?}");
-            let (stands, standing) = left.standing.ask(()).answered().await;
-            assert!(matches!(stands.unwrap().link, LinkStands::GivenUp(_)));
-            asks = stops(Asks { standing, ..left }).await;
+            let came = has.connects(true).await;
+            assert!(matches!(came, Connected::GivenUp(_)), "{came:?}");
+            assert!(matches!(has.stands().await, LinkStands::GivenUp(_)));
+            has.stops().await;
         }
     });
     assert_eq!((shown.len(), downs), (3, 3));
@@ -920,15 +891,15 @@ fn a_radio_that_finds_no_network_stops_and_starts_again() {
 /// A level that has nothing to do is woken by a question of its engine and answers it, each time once.
 #[test]
 fn a_question_of_the_engine_is_answered_by_a_level_that_rests() {
-    station_of::<Asking>(By::Product, async |asks, clock, does| {
-        let (_, asks) = connects(asks, true).await;
+    station_of::<Asking>(By::Product, async |mut has, clock, does| {
+        has.connects(true).await;
         for often in 1..3 {
             clock.wait_until(clock.now().saturating_add(ms(5))).await;
             does(Does::Asks);
             clock.wait_until(clock.now().saturating_add(ms(1))).await;
             does(Does::HasAnswered(often));
         }
-        stops(asks).await;
+        has.stops().await;
     });
 }
 
@@ -936,8 +907,8 @@ fn a_question_of_the_engine_is_answered_by_a_level_that_rests() {
 /// level sees it before it waits again.
 #[test]
 fn what_comes_between_a_wait_and_its_pass_is_not_lost() {
-    station_of::<Grown>(By::Product, async |asks, clock, does| {
-        let (_, asks) = connects(asks, true).await;
+    station_of::<Grown>(By::Product, async |mut has, clock, does| {
+        has.connects(true).await;
         clock.wait_until(clock.now().saturating_add(ms(5))).await;
         does(Does::Grows);
         // The time goes on only where every task rests.
@@ -945,77 +916,86 @@ fn what_comes_between_a_wait_and_its_pass_is_not_lost() {
             .wait_until(clock.now().saturating_add(Duration::from_micros(1)))
             .await;
         does(Does::HasTakenIt);
-        stops(asks).await;
+        has.stops().await;
     });
 }
 
 #[test]
 fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
-    let (shown, _) = station_of::<Stopped>(By::Test, async |asks, clock, _| {
-        let Asks {
-            network,
-            connect,
-            disconnect,
-            stop,
-            standing,
-        } = asks;
-        let (_, network) = network
-            .ask(profile(false, Network::Open, 0))
-            .answered()
-            .await;
-        let out = connect.ask(());
-        // It is at its scan.
-        clock.wait_until(clock.now().saturating_add(ms(5))).await;
-        let (ended, stop) = stop.ask(()).answered().await;
-        assert_eq!(ended, Ok(()));
-        let (came, connect) = out.answered().await;
-        assert!(matches!(came, Ok(Ok(Connected::Replaced))), "{came:?}");
-        let asks = Asks {
-            network,
-            connect,
-            disconnect,
-            stop,
-            standing,
+    let (shown, _) = station_of::<Stopped>(By::Test, async |mut has, clock, _| {
+        let nowhere = network(false);
+        let stop = async {
+            // It is at its scan.
+            clock.wait_until(clock.now().saturating_add(ms(5))).await;
+            has.radio.stop().await
         };
-        let (came, asks) = connects(asks, true).await;
-        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
-        stops(asks).await;
+        let (came, ended) = join(has.station.connect(&nowhere), stop).await;
+        assert_eq!((came, ended), (Ok(Connected::Replaced), Ok(())));
+        has.links().await;
+        has.stops().await;
     });
     assert_eq!(shown.len(), 2);
 }
 
-/// A Stop that lies there with a Connect goes first: the Connect is of the next installation, for which no network is
-/// named yet.
+/// A Stop that lies there with a Connect goes first: the Connect makes the next installation's whole start.
 #[test]
 fn a_stop_goes_before_a_connect_that_came_with_it() {
-    station_of::<Idle>(By::Test, async |asks, _, _| {
-        let Asks {
-            network,
-            connect,
-            disconnect,
-            stop,
-            standing,
-        } = asks;
-        let (_, network) = network
-            .ask(profile(false, Network::Open, 0))
-            .answered()
-            .await;
-        let (out, ends) = (connect.ask(()), stop.ask(()));
-        let (ended, stop) = ends.answered().await;
+    let (shown, _) = station_of::<Idle>(By::Test, async |mut has, _, _| {
+        let network = network(true);
+        let (came, ended) = join(has.station.connect(&network), has.radio.stop()).await;
         assert_eq!(ended, Ok(()));
-        let (came, connect) = out.answered().await;
-        assert!(
-            matches!(came, Ok(Err(StationRefusal::NoNetwork))),
-            "{came:?}"
-        );
-        stops(Asks {
-            network,
-            connect,
-            disconnect,
-            stop,
-            standing,
-        })
-        .await;
+        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+        has.stops().await;
+    });
+    let [stopped, linked] = &shown[..] else {
+        panic!("{} installations ended", shown.len());
+    };
+    assert!(stopped.went.is_empty(), "{:?}", stopped.went);
+    assert!(!linked.went.is_empty());
+}
+
+/// A wait that is let go ends no Connect: another is refused until a Disconnect, behind which one to another network is taken
+/// at once. What the first came to is nobody's any more, and it is not taken for the answer of the next.
+#[test]
+fn a_connect_whose_wait_is_let_go_goes_on_until_a_disconnect() {
+    let (shown, _) = station_of::<LetGo>(By::Test, async |mut has, clock, _| {
+        let (ours, nowhere) = (network(true), network(false));
+        for _ in 0..2 {
+            {
+                let out = pin!(has.station.connect(&nowhere));
+                let later = clock.wait_until(clock.now().saturating_add(ms(5)));
+                assert!(matches!(select(out, later).await, Either::Second(())));
+            }
+            let refused = has.station.connect(&ours).await;
+            assert_eq!(refused, Err(ConnectRefused::GoesOn));
+            assert_eq!(has.station.disconnect().await, Ok(()));
+            has.links().await;
+            assert_eq!(has.station.disconnect().await, Ok(()));
+        }
+        // One that came to its end meanwhile leaves the next free.
+        {
+            let out = pin!(has.station.connect(&nowhere));
+            assert!(poll_once(out).is_pending());
+        }
+        clock.wait_until(clock.now().saturating_add(ms(500))).await;
+        has.links().await;
+        has.stops().await;
+    });
+    assert_eq!(shown.len(), 1);
+}
+
+/// A watch whose wait is let go loses no word, and says each state once.
+#[test]
+fn a_watch_that_is_let_go_has_the_next_word() {
+    station_of::<Watched>(By::Test, async |mut has, clock, _| {
+        assert_eq!(has.stands().await, LinkStands::None);
+        {
+            let waits = pin!(has.watch.changed());
+            let later = clock.wait_until(clock.now().saturating_add(ms(5)));
+            assert!(matches!(select(waits, later).await, Either::Second(())));
+        }
+        let link = has.links().await;
+        assert_eq!(has.stands().await, LinkStands::Linked(link));
     });
 }
 
@@ -1023,18 +1003,16 @@ fn a_stop_goes_before_a_connect_that_came_with_it() {
 /// the release, so the stop ends at once behind that, and no sooner.
 #[test]
 fn a_stop_waits_for_a_unit_that_is_let_go_without_a_word() {
-    let (shown, _) = station_of::<Keeping>(By::Test, async |asks, clock, does| {
-        let (came, asks) = connects(asks, true).await;
-        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+    let (shown, _) = station_of::<Keeping>(By::Test, async |mut has, clock, does| {
+        has.links().await;
         does(Does::SaysData);
         clock.wait_until(clock.now().saturating_add(ms(5))).await;
-        let mut stop = asks.stop.ask(());
         let lets_go = clock.now().saturating_add(ms(100));
-        clock.wait_until(lets_go).await;
-        stop = stop.try_answered().err().expect("the unit is out");
+        let mut stop = pin!(has.radio.stop());
+        let first = select(stop.as_mut(), clock.wait_until(lets_go)).await;
+        assert!(matches!(first, Either::Second(())), "the unit is out");
         does(Does::LetsGo);
-        let (ended, _) = stop.answered().await;
-        assert_eq!(ended, Ok(()));
+        assert_eq!(stop.await, Ok(()));
         assert_eq!(clock.now(), lets_go, "no clock moved it");
     });
     assert_eq!(shown.len(), 1);
@@ -1053,32 +1031,26 @@ async fn secret_of(asker: &mut Asker<'_>) {
 /// stop is out.
 #[test]
 fn a_secret_is_made_whatever_the_radio_does() {
-    let (shown, downs) = with_secrets::<Secrets>(By::Test, async |asks, mut asker, _, does| {
+    let (shown, downs) = with_secrets::<Secrets>(By::Test, async |mut has, mut asker, _, does| {
         does(Does::Holds);
         secret_of(&mut asker).await;
         does(Does::GoesOn);
-        let (came, asks) = connects(asks, true).await;
-        let Ok(Connected::Linked(link)) = came else {
-            panic!("{came:?}");
-        };
+        let link = has.links().await;
         secret_of(&mut asker).await;
-        let (stands, standing) = asks.standing.ask(()).answered().await;
-        assert_eq!(stands.unwrap().link, LinkStands::Linked(link));
+        assert_eq!(has.stands().await, LinkStands::Linked(link));
         does(Does::Holds);
-        let stop = asks.stop.ask(());
-        secret_of(&mut asker).await;
-        let stop = stop.try_answered().err().expect("the port is not down yet");
-        does(Does::GoesOn);
-        let (ended, stop) = stop.answered().await;
-        assert_eq!(ended, Ok(()));
-        let asks = Asks {
-            stop,
-            standing,
-            ..asks
-        };
-        let (came, asks) = connects(asks, true).await;
-        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
-        stops(asks).await;
+        {
+            let mut stop = pin!(has.radio.stop());
+            let first = select(stop.as_mut(), secret_of(&mut asker)).await;
+            assert!(
+                matches!(first, Either::Second(())),
+                "the port is not down yet"
+            );
+            does(Does::GoesOn);
+            assert_eq!(stop.await, Ok(()));
+        }
+        has.links().await;
+        has.stops().await;
     });
     assert_eq!((shown.len(), downs), (2, 2));
 }
@@ -1087,13 +1059,12 @@ fn a_secret_is_made_whatever_the_radio_does() {
 /// network says nothing more.
 #[test]
 fn the_first_commit_goes_as_the_scan_ends() {
-    station_of::<Secured>(By::Test, async |asks, clock, does| {
+    station_of::<Secured>(By::Test, async |mut has, clock, does| {
         does(Does::SpeaksWpa3);
         let network = profile(true, Network::Wpa3, 0);
-        let (named, _network) = asks.network.ask(network).answered().await;
-        assert!(matches!(named, Ok(Ok(()))));
-        let _connect = asks.connect.ask(());
-        clock.wait_until(clock.now().saturating_add(ms(900))).await;
+        let out = pin!(has.station.connect(&network));
+        let later = clock.wait_until(clock.now().saturating_add(ms(900)));
+        assert!(matches!(select(out, later).await, Either::Second(())));
         // A Probe Request on each of the two channels, 10 ms apart.
         const SENT: [(u8, Duration); 3] = [(0x40, ms(0)), (0x40, ms(10)), (0xb0, ms(20))];
         does(Does::HasSent(&SENT));
@@ -1103,11 +1074,10 @@ fn the_first_commit_goes_as_the_scan_ends() {
 /// What is under the port goes down in the moment in which the stop is asked.
 #[test]
 fn a_stop_ends_with_no_time_between() {
-    station_of::<Felled>(By::Test, async |asks, clock, _| {
-        let (came, asks) = connects(asks, true).await;
-        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+    station_of::<Felled>(By::Test, async |mut has, clock, _| {
+        has.links().await;
         let then = clock.now();
-        stops(asks).await;
+        has.stops().await;
         assert_eq!(clock.now(), then);
     });
 }

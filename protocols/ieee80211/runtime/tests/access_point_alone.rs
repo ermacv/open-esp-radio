@@ -13,9 +13,12 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 use std::task::Wake;
 
+use embassy_futures::join::join;
+use embassy_futures::select::{Either, select};
+use embassy_futures::yield_now;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_crypto_software_curve as curve;
-use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
+use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -24,7 +27,7 @@ use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{Install, PhyRate, PortPools, RxMeta};
 use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
-use oer_protocols_ieee80211_core_controller::access_point::{AccessPointRefusal, Started};
+use oer_protocols_ieee80211_core_controller::access_point::Started;
 use oer_protocols_ieee80211_core_controller::clients::Clients;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -48,13 +51,14 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::access_point::{self, LaneTickets, OfClient};
 use oer_protocols_ieee80211_runtime::access_point_alone::{
     self, ArbiterOf, AtRest, Book, Composed, ControllerOf, Desk, Ends, ExchangesAtOnce, Grounds,
-    Lent, MachineOf as ApMachineOf, NetworkStands, Policies, Program,
+    Handles, Lent, MachineOf as ApMachineOf, NetworkStands, Policies, Program,
 };
 use oer_protocols_ieee80211_runtime::data::{self, Came};
+use oer_protocols_ieee80211_runtime::handles::{self, ServeRefused};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Between, Up};
-use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopDesk};
+use oer_protocols_ieee80211_runtime::program::RadioStopDesk;
 use oer_protocols_ieee80211_runtime::{radio, secret};
 use oer_protocols_ieee80211_testing_model::engines::software;
 use oer_protocols_ieee80211_testing_model::{
@@ -78,7 +82,7 @@ use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Lives; Halted; Failed; Untouched; Secured; Felled; }
+own_series! { Lives; Halted; Failed; Untouched; Secured; Felled; Ended; }
 type OfRadio<T> = Right<Own<T>>;
 type OfBss<T> = Right<Next<Own<T>>>;
 type OfClients<T> = Right<Next<Next<Own<T>>>>;
@@ -418,21 +422,41 @@ impl Beside<'_> {
     }
 }
 
-/// The application's ends: the access point's, and the radio's.
-struct Asks<'d, 't, const CLIENTS: usize> {
-    network: Asking<'d, ApProfile<CLIENTS>, access_point_alone::Named<CLIENTS>>,
-    serve: Asking<'d, (), access_point_alone::ServeEnd>,
-    halt: Asking<'d, (), ()>,
-    stop: RadioStop<'d>,
-    standing: Asking<'d, (), NetworkStands>,
-    clients: Asking<'d, &'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
+/// What the application has: the access point's handle with its watches, and the radio's.
+struct Has<'d, 't> {
+    own: Handles<'d, 't, CLIENTS>,
+    radio: handles::Radio<'d>,
+}
+
+impl Has<'_, '_> {
+    async fn serves(&mut self) {
+        let came = self.own.access_point.serve(&profile()).await;
+        assert_eq!(came, Ok(Started::Serves(channel(OWN_ON))));
+    }
+
+    async fn stands(&mut self) -> NetworkStands {
+        let word = self.own.network.changed().await;
+        word.expect("the task lives")
+    }
+
+    /// Who is there now, and how many came and went.
+    async fn clients(&mut self) -> (Vec<u8>, (u32, u32)) {
+        let table = self.own.clients.changed().await;
+        let table = table.expect("the task lives");
+        assert!(table.iter().all(|one| one.security == LinkSecurity::Open));
+        (who(table), table.passed())
+    }
+
+    async fn stops(&mut self) {
+        assert_eq!(self.radio.stop().await, Ok(()));
+    }
 }
 
 /// Run `script` as the application of a radio whose level is `by`: how many installations ended, and how often all
 /// under the port went down.
 fn access_point_of<T: Once>(
     by: By,
-    script: impl for<'d, 't> AsyncFnOnce(Asks<'d, 't, CLIENTS>, Beside<'_>, &'t mut Clients<CLIENTS>),
+    script: impl AsyncFnOnce(Has<'_, '_>, Beside<'_>),
 ) -> (usize, usize) {
     let radio_lane = &mut radio::RadioLane::<OfRadio<T>, PortOn>::new();
     let bss_lane = &mut Circulation::<
@@ -499,15 +523,11 @@ fn access_point_of<T: Once>(
     });
     let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
     let (secrets, token) = (&mut secrets, &mut token);
-    let (asks, mut answers) = table.split();
+    let (own, mut answers) = table.split(&mut place);
     let (stop, mut stops) = stop.split();
-    let asks = Asks {
-        network: asks.network,
-        serve: asks.serve,
-        halt: asks.halt,
-        stop,
-        standing: asks.standing,
-        clients: asks.clients,
+    let has = Has {
+        own,
+        radio: handles::Radio::new(stop),
     };
     let (ask_curve, asked_curve) = curve.split();
     let (ask_down, asked_down) = down.split();
@@ -636,7 +656,7 @@ fn access_point_of<T: Once>(
             level: &level_told,
             clock: &clock,
         };
-        let script = pin!(script(asks, beside, &mut place));
+        let script = pin!(script(has, beside));
         runs(&clock, &mut [script, level, controller, under, curve]);
     }
     (world.over.get(), downs.get())
@@ -657,116 +677,98 @@ fn who(clients: &Clients<CLIENTS>) -> Vec<u8> {
     addresses.map(|[.., last]| last).collect()
 }
 
-/// Ask by an end of `asks` and put it back.
-macro_rules! asked {
-    ($asks:ident . $end:ident, $question:expr) => {{
-        let (came, end) = $asks.$end.ask($question).answered().await;
-        $asks.$end = end;
-        came.expect("the task lives")
-    }};
-}
-
-/// Twice from a named network to all under the port taken down: it serves, a client comes and goes, another stays to the
-/// network's end, and the table of the clients says each as it is asked, in the asker's own place.
+/// Twice from a start to all under the port taken down: it serves, a client comes and goes, another stays to the network's
+/// end, and the table of the clients says each as it is read, in the reader's own place.
 #[test]
 fn a_network_serves_its_clients_and_a_second_start_is_as_the_first() {
-    let over = access_point_of::<Lives>(By::Test, async |mut asks, beside, mut place| {
+    let over = access_point_of::<Lives>(By::Test, async |mut has, beside| {
         for run in 0..2_u32 {
-            let refused = asked!(asks.serve, ());
-            assert_eq!(
-                refused,
-                Err(AccessPointRefusal::NoNetwork),
-                "the last one's is forgotten"
-            );
-            assert!(asked!(asks.network, profile()).is_ok());
-            assert_eq!(asked!(asks.serve, ()), Ok(Started::Serves(channel(OWN_ON))));
-            assert_eq!(
-                asked!(asks.standing, ()),
-                NetworkStands::Serves(channel(OWN_ON))
-            );
-            // One that runs keeps its name.
-            assert!(asked!(asks.network, profile()).is_err());
+            has.serves().await;
+            assert_eq!(has.stands().await, NetworkStands::Serves(channel(OWN_ON)));
+            // What runs is asked for no other network, and stays.
+            let refused = has.own.access_point.serve(&profile()).await;
+            assert_eq!(refused, Err(ServeRefused::Serves));
 
             beside.joins(3).await;
             beside.joins(4).await;
-            place = asked!(asks.clients, place);
-            assert_eq!(who(place), [3, 4]);
-            assert_eq!(place.passed(), (2 + 2 * run, 2 * run));
-            assert!(place.iter().all(|one| one.security == LinkSecurity::Open));
-            // Nothing changed since, so the next question waits for what does.
-            let asked = asks.clients.ask(place);
-            beside.says(client::data(3)).await;
-            let asked = asked.try_answered().err().expect("nobody came or went");
+            assert_eq!(has.clients().await, (vec![3, 4], (2 + 2 * run, 2 * run)));
+            // Nothing changed since, so the next word waits for what does, and is there behind a wait that was let go.
+            let waits = has.clients();
+            assert!(matches!(
+                select(waits, beside.says(client::data(3))).await,
+                Either::Second(())
+            ));
             beside.says(client::leaves(3)).await;
-            let (came, end) = asked.answered().await;
-            (place, asks.clients) = (came.expect("the task lives"), end);
-            assert_eq!(who(place), [4]);
+            assert_eq!(has.clients().await.0, [4]);
 
             beside.world.went.borrow_mut().clear();
-            asked!(asks.halt, ());
+            assert_eq!(has.own.access_point.halt().await, Ok(()));
             let farewell = beside.world.went.borrow().contains(&(0xc0, 4));
             assert!(
                 farewell,
                 "the one that is left is told: {:?}",
                 beside.world.went.borrow()
             );
-            assert_eq!(asked!(asks.standing, ()), NetworkStands::None);
-            place = asked!(asks.clients, place);
-            assert_eq!(who(place), []);
-            assert_eq!(place.passed(), (2 + 2 * run, 2 + 2 * run));
+            assert_eq!(has.stands().await, NetworkStands::None);
+            assert_eq!(has.clients().await, (vec![], (2 + 2 * run, 2 + 2 * run)));
 
-            // It serves again by the same name, until all of it stops.
-            assert!(matches!(asked!(asks.serve, ()), Ok(Started::Serves(_))));
-            asked!(asks.stop, ());
-            assert_eq!(asked!(asks.standing, ()), NetworkStands::None);
+            // It serves again, until all of it stops.
+            has.serves().await;
+            has.stops().await;
+            assert_eq!(has.stands().await, NetworkStands::None);
         }
     });
     assert_eq!(over, (2, 2));
 }
 
-/// A halt takes the place of a Start that is out, and whoever asked for that hears so.
+/// A Serve whose wait is let go goes on, and another is refused, until a halt: behind that one is taken at once.
 #[test]
-fn a_halt_ends_a_start_that_is_out() {
-    access_point_of::<Halted>(By::Test, async |mut asks, _, _| {
-        assert!(asked!(asks.network, profile()).is_ok());
-        let serve = asks.serve.ask(());
-        // The others have a turn each: the Start is taken, and the radio is on its way.
-        let mut had = false;
-        poll_fn(|cx| {
-            if core::mem::replace(&mut had, true) {
-                return Poll::Ready(());
+fn a_serve_whose_wait_is_let_go_goes_on_until_a_halt() {
+    access_point_of::<Halted>(By::Test, async |mut has, _| {
+        for _ in 0..2 {
+            {
+                let network = profile();
+                let out = pin!(has.own.access_point.serve(&network));
+                // The others have a turn: the Serve is taken, and the radio is on its way.
+                assert!(matches!(select(out, yield_now()).await, Either::Second(())));
             }
-            cx.waker().wake_by_ref();
-            Poll::Pending
-        })
-        .await;
-        let (halted, _) = asks.halt.ask(()).answered().await;
-        assert_eq!(halted, Ok(()));
-        let (came, _) = serve.answered().await;
-        assert_eq!(came, Ok(Ok(Started::Replaced)));
+            let refused = has.own.access_point.serve(&profile()).await;
+            assert_eq!(refused, Err(ServeRefused::GoesOn));
+            assert_eq!(has.own.access_point.halt().await, Ok(()));
+            has.serves().await;
+            assert_eq!(has.own.access_point.halt().await, Ok(()));
+        }
+    });
+}
+
+/// A stop ends a Serve that is out, and whoever waits for that hears so.
+#[test]
+fn a_stop_ends_a_serve_that_is_out() {
+    access_point_of::<Ended>(By::Test, async |mut has, _| {
+        let network = profile();
+        let stop = async {
+            yield_now().await;
+            has.radio.stop().await
+        };
+        let (came, ended) = join(has.own.access_point.serve(&network), stop).await;
+        assert_eq!((came, ended), (Ok(Started::Replaced), Ok(())));
     });
 }
 
 /// A run that ends by itself has told nobody, and its clients are gone from the table all the same.
 #[test]
 fn the_clients_of_a_radio_that_failed_are_gone() {
-    access_point_of::<Failed>(By::Test, async |mut asks, beside, mut place| {
+    access_point_of::<Failed>(By::Test, async |mut has, beside| {
         for run in 0..2 {
-            assert!(asked!(asks.network, profile()).is_ok());
-            assert!(matches!(asked!(asks.serve, ()), Ok(Started::Serves(_))));
+            has.serves().await;
             beside.joins(3).await;
-            place = asked!(asks.clients, place);
-            assert_eq!(who(place), [3]);
-            assert!(matches!(
-                asked!(asks.standing, ()),
-                NetworkStands::Serves(_)
-            ));
+            assert_eq!(has.clients().await.0, [3]);
+            assert!(matches!(has.stands().await, NetworkStands::Serves(_)));
             beside.world.fails.set(true);
             beside.level.wake();
-            let stands = asked!(asks.standing, ());
+            let stands = has.stands().await;
             assert!(matches!(stands, NetworkStands::GivenUp(_)), "{stands:?}");
-            place = asked!(asks.clients, place);
-            assert_eq!((who(place), place.passed()), (vec![], (1 + run, 1 + run)));
+            assert_eq!(has.clients().await, (vec![], (1 + run, 1 + run)));
         }
     });
 }
@@ -774,13 +776,12 @@ fn the_clients_of_a_radio_that_failed_are_gone() {
 /// The product's own loop starts, serves and stops, by its wakes alone.
 #[test]
 fn the_loop_of_the_level_serves_an_access_point() {
-    let over = access_point_of::<Untouched>(By::Product, async |mut asks, beside, _| {
+    let over = access_point_of::<Untouched>(By::Product, async |mut has, beside| {
         for _ in 0..3 {
-            assert!(asked!(asks.network, profile()).is_ok());
-            assert!(matches!(asked!(asks.serve, ()), Ok(Started::Serves(_))));
+            has.serves().await;
             let later = beside.clock.now().saturating_add(ms(250));
             beside.clock.wait_until(later).await;
-            asked!(asks.stop, ());
+            has.stops().await;
         }
     });
     assert_eq!(over, (3, 3));
@@ -789,7 +790,7 @@ fn the_loop_of_the_level_serves_an_access_point() {
 /// The first Commit of the program's life is answered though nothing else wakes the controller, and so is the next.
 #[test]
 fn the_first_commit_is_answered_as_the_next_is() {
-    access_point_of::<Secured>(By::Test, async |mut asks, beside, _| {
+    access_point_of::<Secured>(By::Test, async |mut has, beside| {
         let network = ApProfile {
             security: ApSecurity::Wpa3 {
                 credential: credential(),
@@ -797,25 +798,23 @@ fn the_first_commit_is_answered_as_the_next_is() {
             },
             ..profile()
         };
-        assert!(asked!(asks.network, network).is_ok());
-        assert!(asked!(asks.serve, ()).is_ok());
+        assert!(has.own.access_point.serve(&network).await.is_ok());
         for from in [3, 4] {
             beside.says(client::commits(from)).await;
         }
         let went = beside.world.went.borrow().clone();
         assert_eq!(went, [(0xb0, 3), (0xb0, 4)]);
-        let _ = asks.stop.ask(()).answered().await;
+        has.stops().await;
     });
 }
 
 /// What is under the port goes down in the moment in which the stop is asked.
 #[test]
 fn a_stop_ends_with_no_time_between() {
-    access_point_of::<Felled>(By::Test, async |mut asks, beside, _| {
-        assert!(asked!(asks.network, profile()).is_ok());
-        assert!(asked!(asks.serve, ()).is_ok());
+    access_point_of::<Felled>(By::Test, async |mut has, beside| {
+        has.serves().await;
         let then = beside.clock.now();
-        let _ = asks.stop.ask(()).answered().await;
+        has.stops().await;
         assert_eq!(beside.clock.now(), then);
     });
 }

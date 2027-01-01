@@ -36,9 +36,9 @@ use crate::turns::give_way;
 /// The application's end of the one question that is the radio's and no role's: to stop it, whatever its roles do.
 ///
 /// It ends the installation: every role that runs ends (a link with a word to its network, a network with one to each
-/// client), and then all that is under the port is taken down. The networks that the roles were named are forgotten with
-/// it: the next installation is there at once, its radio off, and is named them anew. While the radio goes down no role
-/// begins anything: what is asked of one meanwhile waits for the next installation. What a role ends by itself, a link or
+/// client), and then all that is under the port is taken down. What the roles knew of their networks is forgotten with
+/// it: the next installation is there at once, its radio off. While the radio goes down no role begins anything: what is
+/// asked of one meanwhile waits for the next installation, and makes its whole start. What a role ends by itself, a link or
 /// a network, stops no radio for good: that is this one's alone.
 pub type RadioStop<'d> = Asking<'d, (), ()>;
 /// The end of the task that answers it.
@@ -118,10 +118,13 @@ pub(crate) trait Application<'id, R: Roles<'id>, S> {
     fn permits(permissions: R::Permissions) -> Self::Permits;
     /// What it asks next. Each end whose question is not in work has this task as the one that its next question wakes.
     fn asked(&mut self, permits: &Self::Permits, cx: &mut Context<'_>) -> Option<Self::Next>;
-    /// Have `controller` take the network that it names, if it names one, and answer.
-    fn names<T, D>(&mut self, controller: &mut Controller<'_, 'id, R, T, D>, cx: &mut Context<'_>);
-    /// The command of `next`, which spends its permission.
-    fn command(permits: &mut Self::Permits, next: Self::Next) -> Option<R::Ask>;
+    /// Give the command of `next`, which spends its permission, to `takes`: what the controller said of it.
+    fn command(
+        &mut self,
+        permits: &mut Self::Permits,
+        next: Self::Next,
+        takes: impl FnOnce(R::Ask<'_>) -> Result<(), R::Refused>,
+    ) -> Option<Result<(), R::Refused>>;
     fn refused(&mut self, permits: &mut Self::Permits, refused: R::Refused);
     fn told(&mut self, permits: &mut Self::Permits, told: R::Told, now: Instant);
     /// As [`Above::dropped`].
@@ -171,12 +174,17 @@ where
 {
     type Down = Asking<'p, D, ()>;
 
-    fn command(&mut self) -> Option<Command<'id, R::Ask>> {
-        Some(match core::mem::replace(&mut self.next, Next::Nothing) {
-            Next::Nothing => return None,
-            Next::Role(next) => Command::Role(A::command(self.permits, next)?),
-            Next::Stop => Command::ShutDown(self.stop.take()?),
-        })
+    fn command(
+        &mut self,
+        takes: impl FnOnce(Command<'id, R::Ask<'_>>) -> Result<(), R::Refused>,
+    ) -> Option<Result<(), R::Refused>> {
+        match core::mem::replace(&mut self.next, Next::Nothing) {
+            Next::Nothing => None,
+            Next::Role(next) => self
+                .application
+                .command(self.permits, next, |ask| takes(Command::Role(ask))),
+            Next::Stop => Some(takes(Command::ShutDown(self.stop.take()?))),
+        }
     }
 
     fn refused(&mut self, refused: R::Refused) {
@@ -330,7 +338,6 @@ where
                                     if stop.poll_arrived(cx).is_ready() {
                                         next = Next::Stop;
                                     }
-                                    application.names(&mut controller, cx);
                                 }
                                 let now = timer.now();
                                 let mut above = Around {

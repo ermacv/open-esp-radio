@@ -125,12 +125,7 @@ fn associating<'id>(
 ) -> (World<'id>, Vec<u8>) {
     let mut world = World::new(mint, 3);
     world.station.config.association = &ELEMENTS;
-    world
-        .station
-        .profile
-        .as_mut()
-        .expect("the world's profile")
-        .phy = request;
+    world.joins.phy = request;
     let request = join(&mut world, 0, 1, beacon);
     (world, request)
 }
@@ -473,8 +468,7 @@ fn a_basic_set_beyond_its_own_access_point_is_what_the_policy_says() {
             let mut world = World::new(mint, 3);
             world.station.config.association = &ELEMENTS;
             world.station.config.policy.unmet_he = unmet;
-            let profile = world.station.profile.as_mut();
-            profile.expect("the world's profile").phy = prefer();
+            world.joins.phy = prefer();
             let network =
                 access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht);
             let network = with_element(&with_element(&network, &HE_CAPABILITY), &operation);
@@ -617,12 +611,7 @@ fn a_profile_whose_request_admits_no_he_gets_the_ht_request() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        world.joins.phy = request(PHY_NON_HT_AND_HT, Width::Mhz20);
         let request = join(
             &mut world,
             0,
@@ -1097,12 +1086,7 @@ fn an_he_only_request_refuses_an_access_point_without_he_before_any_frame() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = request(PHY_NONE.union(PHY_HE), Width::Mhz20);
+        world.joins.phy = request(PHY_NONE.union(PHY_HE), Width::Mhz20);
         let sent = world.frames.len();
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
@@ -1181,12 +1165,7 @@ fn an_he_access_point_without_ht_capabilities_is_refused_by_name() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20);
+        world.joins.phy = request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20);
         let sent = world.frames.len();
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
@@ -1257,12 +1236,7 @@ fn an_he_request_carries_the_power_of_its_channel() {
         };
         world.station.config.channels =
             scans([scanned(channel(1)), ScanChannel::with_he(channel(6), lower)]);
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = prefer();
+        world.joins.phy = prefer();
         let request = join(
             &mut world,
             0,
@@ -1577,7 +1551,7 @@ fn the_width_and_the_protection_follow_every_beacon() {
         world.station.config.association = &ELEMENTS;
         let on = active(channel(wide));
         world.station.config.wide_channels = std::vec![on].leak();
-        world.station.profile.as_mut().expect("the profile").phy = ht40;
+        world.joins.phy = ht40;
         join(&mut world, 0, 1, &scanned);
         world.receive(
             at(31),
