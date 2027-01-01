@@ -54,6 +54,14 @@ pub enum Unvouched {
     Length,
 }
 
+/// The state of a protected frame whose key the MAC lacks, which comes to an interface whose rule asks for
+/// these: of it the buffer has the first octets alone. No damaged frame was seen in it.
+///
+/// SOURCE: `HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224`, `HW_WIFIMAC_STATE_OF_A_FRAME_WITHOUT_A_KEY_20270101`.
+pub const KEYLESS: u8 = 0xe4;
+/// How many octets of such a frame the MAC writes: its header and four of CCMP's.
+pub const KEYLESS_OCTETS: Length<{ u16::MAX as usize }> = Length::constant::<28>();
+
 /// What became of the frame's MIC.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mic {

@@ -4,7 +4,7 @@
 use core::num::NonZeroU8;
 
 use oer_hil_services_wifi_port::{
-    Category, Interface, Join, Key, Listen, Move, PowerMode, Probe, Queues, Rate, Received,
+    Category, Forge, Interface, Join, Key, Listen, Move, PowerMode, Queues, Rate, Received,
     Refusal, Renew, Settled, StartBss,
 };
 
@@ -19,6 +19,15 @@ pub(crate) enum To {
     Group,
 }
 
+/// A frame that a station's controller gives.
+#[derive(Clone, Copy)]
+pub(crate) enum Own {
+    /// A Probe Request.
+    Probes,
+    /// Data from an address that nobody has.
+    Forged(Forge),
+}
+
 /// A question to the data's level.
 #[derive(Clone)]
 pub(crate) enum Ask {
@@ -30,7 +39,8 @@ pub(crate) enum Ask {
     Agree(u8, Category),
     StartBss(StartBss),
     HearGroup(Key),
-    Probe(Probe),
+    /// Send so many frames of the station's own.
+    Own(Own, u16),
     Listen(Listen),
     SetPowerMode(PowerMode),
     Move(Move),

@@ -6959,8 +6959,8 @@ description = "Project-assigned name. dbg_dump_rx_errors selects station, SoftAP
 name = "INTERFACE_SELECTION"
 bits = "15:12"
 class = "plain"
-description = "Project-assigned name. The mode-dependent image published by dbg_dump_rx_errors; other interface selections are not established. After the start it is zero, and with it an access point's interface gives no protected frame whose key the MAC lacks; with SOFT_AP and the enable of RX_ERROR_DUMP1 it gives the first octets of each, with RX_STATE 0xe4, and damaged frames of the air beside them (HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224)."
-values = [{ name = "STATION", value = 1 }, { name = "SOFT_AP", value = 2 }, { name = "STATION_AND_SOFT_AP", value = 3 }]
+description = "Project-assigned name. The mode-dependent image published by dbg_dump_rx_errors; other interface selections are not established. After the start it is zero, and with it an access point's interface gives no protected frame whose key the MAC lacks; with SOFT_AP and the enable of RX_ERROR_DUMP1 it gives the first octets of each, with RX_STATE 0xe4, and damaged frames of the air beside them in other states (HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224, HW_WIFIMAC_STATE_OF_A_FRAME_WITHOUT_A_KEY_20270101)."
+values = [{ name = "NONE", value = 0 }, { name = "STATION", value = 1 }, { name = "SOFT_AP", value = 2 }, { name = "STATION_AND_SOFT_AP", value = 3 }]
 write-values-only = true
 
 [[registers]]

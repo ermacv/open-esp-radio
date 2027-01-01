@@ -31,7 +31,7 @@ use oer_soc_espressif_esp32s31_testing_models::radio::stand;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::rates::Minted;
-use super::{Devices, First, FirstSteps, Made, Pair, Start, Step, key_end};
+use super::{Devices, First, FirstSteps, Made, Pair, Start, Step, access_point_rule, key_end};
 
 /// An access point with the key of its first client.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -73,6 +73,7 @@ pub const PAIR: Pair<Ends> = Pair {
     differences: &[
         "the receive rule ends first, and the keys behind it",
         "the BSSID's words are zeros behind its closed match",
+        "what becomes of a sealed frame without a key is the vendor's again",
         "a key's end is the pair `key-end`'s",
     ],
     expected: super::Expected::CaseFrom(|_, fill, vendor| expected(fill, vendor)),
@@ -124,7 +125,9 @@ fn run_ours<'c>(
 ///    acknowledges a client's sealed frame while its key is gone, and nobody reads that frame. The
 ///    steps of each call are the vendor's. SOURCE: the owner's word, 2026-12-22.
 /// 2. **The BSSID's words are zeros behind its closed match** ([`without_bssid`]).
-/// 3. **A key's end is ours of the pair `key-end`** ([`key_end::PAIR`]): the MAC's local time behind it,
+/// 3. **What becomes of a sealed frame without a key is the vendor's again** behind the rule, as the pair
+///    `access-point-rule` says it ([`access_point_rule::keyless`]).
+/// 4. **A key's end is ours of the pair `key-end`** ([`key_end::PAIR`]): the MAC's local time behind it,
 ///    and behind the last key the interface's cipher word, which `wifi_softap_stop` writes before the
 ///    keys (`hal_crypto_disable`), with the same value.
 fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
@@ -136,6 +139,10 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let (key, rule): (Vec<Step>, Vec<Step>) = vendor.iter().copied().partition(of_the_key);
     let mut ours = rule;
     ours.extend(without_bssid(&ours, VifRole::AccessPoint));
+    ours.extend(access_point_rule::keyless(
+        access_point_rule::Asks::Nothing,
+        fill,
+    ));
     ours.extend(key_end::expected(fill, &key, CIPHER));
     ours
 }
@@ -204,8 +211,12 @@ mod tests {
         let valid = write(VALIDITY, 2);
         let rule = write(words::RX_CONTROL, 3);
         let ours = expected(0, &[valid, entry, rule]);
-        assert_eq!(ours[..3], [rule, valid, entry]);
-        assert_eq!(ours.len(), 5, "the time's read and the cipher's store");
+        assert_eq!((ours[0], &ours[5..7]), (rule, &[valid, entry][..]));
+        assert_eq!(
+            ours.len(),
+            9,
+            "the word of a frame without a key, the time's read and the cipher's store"
+        );
         // Without a key's call every step is the rule's.
         assert_eq!(expected(0, &[rule])[0], rule);
     }

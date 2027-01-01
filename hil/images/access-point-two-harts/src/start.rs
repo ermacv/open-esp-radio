@@ -16,8 +16,8 @@ use oer::esp32s31::access_point::{
 };
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::{
-    Chip, Entropy, InterruptTable, Interrupts, Last, Root, Runner, StartFault, Time, Waits,
-    console, idle_of, name,
+    Chip, Cores, Entropy, InterruptTable, Interrupts, Last, Root, Runner, StartFault, Time, Waits,
+    console, idle_of, name, restart_chip,
     secondary::{self, OnHart1},
 };
 use oer::network::Eui48;
@@ -32,9 +32,10 @@ use oer_hil_echo::users as echo;
 use oer_hil_services_access_point::Request;
 use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
+use oer_portable_memory_hand_over::one_context::Bell;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 
-use oer_hil_images_access_point::commands::Commands;
+use oer_hil_images_access_point::commands::{Commands, asked_to_restart};
 use oer_hil_images_access_point::network::{self as own_network, serving};
 use oer_hil_images_access_point::services;
 use oer_hil_images_access_point::settings::start::SETTINGS;
@@ -117,6 +118,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         wifi,
     } = irq;
     let time = Time::start(chip.system_timer)?;
+    let restarts = Bell::new();
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
@@ -219,7 +221,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             last: &last,
             writer: WRITER.take(writer),
             clients: CLIENTS.take(clients),
-            access_point: Commands::over(asks, secrets, time.clock),
+            access_point: Commands::over(asks, secrets, time.clock, &restarts),
+            ends: (&restarts, chip.cores),
             moves: Moves::over(
                 counted,
                 (ask_speed, ask_streams),
@@ -242,7 +245,9 @@ struct Beside<'a, C, I> {
     /// The place of the table of its clients.
     clients: &'static mut Table,
     /// The host's commands, where the network stands and who is on it.
-    access_point: (Commands<C>, AsksStanding, AsksClients),
+    access_point: (Commands<'a, C>, AsksStanding, AsksClients),
+    /// What ends the program, as the host asks: the bell that says so, and the harts.
+    ends: (&'a Bell, Cores),
     /// Their questions of the link.
     moves: Moves<'static, Heard, Level, C, I>,
 }
@@ -283,6 +288,7 @@ fn users<C: Clock, I: Idles>(
         writer,
         clients,
         access_point: (commands, standing, asks_clients),
+        ends: (restarts, cores),
         moves,
     } = beside;
     let on_hart = runner.hart.on_hart();
@@ -297,7 +303,8 @@ fn users<C: Clock, I: Idles>(
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, timer).await;
-            oer_hil_agent::serve::<Requests, _, _>(
+            let mut lanes = oer_hil_agent::lanes::Lanes::none();
+            let serves = oer_hil_agent::serve::<Requests, _, _>(
                 console.stream(),
                 boot,
                 (last, timer),
@@ -306,10 +313,14 @@ fn users<C: Clock, I: Idles>(
                     writer,
                     observer: &mut reads,
                     commander: &mut commands,
-                    lanes: &mut oer_hil_agent::lanes::Lanes::none(),
+                    lanes: &mut lanes,
                 },
-            )
-            .await;
+            );
+            let ends = async {
+                asked_to_restart(restarts, timer).await;
+                restart_chip(cores)
+            };
+            select(serves, ends).await;
         }
     );
     runner.run((

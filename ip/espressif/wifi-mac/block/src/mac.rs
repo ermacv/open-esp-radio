@@ -47,7 +47,7 @@ pub use last_rx_buffer::{LastBufferRule, LastBufferRules};
 pub use receive_agreements::{
     MacInternalTxBlockAck, MacRxAgreement, MacRxAgreementIndex, MacRxAgreementWindow,
 };
-pub use receive_policy::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
+pub use receive_policy::{Keyless, ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
 pub use receive_statistics::{
     CHANNEL_BUSY_RATE, ChannelBusy, DecodeErrorStatistics, HangStatistics, PrimaryStatistics,
     ReceiveLosses, ReceiveStatistics,

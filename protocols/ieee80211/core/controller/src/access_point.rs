@@ -847,7 +847,7 @@ impl<
                 self.machine
                     .receive(now, frame, evidence, ApLent { engines, random })
             }
-            AccessPointUnit::Stranger(address) => self.machine.stranger(address),
+            AccessPointUnit::Stranger(address) => self.machine.stranger(now, address),
         };
         match received {
             ApReceived::Taken => Ok(()),

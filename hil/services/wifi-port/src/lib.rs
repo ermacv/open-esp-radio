@@ -69,6 +69,8 @@ oer_protocols_host_link_wire::messages! {
     topic GroupSent = "port/group-sent";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
+    endpoint Forge = "port/forge" => Forged;
+    topic Forged = "port/forged";
     endpoint Listen = "port/listen" => Listening;
     topic Listening = "port/listening";
     endpoint SetPowerMode = "port/set-power-mode" => PowerModeSet;
@@ -328,6 +330,42 @@ pub enum PowerModeSet {
 /// What became of a [`Probe`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Probed {
+    /// So many went.
+    Sent(u16),
+    /// Nothing was sent.
+    Refused(Refusal),
+}
+
+/// Send `frames` Data frames of 802.11 to the access point `to` straight one behind another, each from another address, which
+/// nobody has ([`forged`]). The board's station need not be linked, and nothing that answers is told.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Forge {
+    pub to: [u8; 6],
+    pub body: Body,
+    /// The number of the first address.
+    pub first: u16,
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
+/// Whether a forged frame says that it is sealed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Body {
+    Open,
+    /// With a CCMP header and the octets of a MIC that no key made.
+    Sealed,
+}
+
+/// The address of number `number` that nobody has: a locally administered one.
+#[must_use]
+pub const fn forged(number: u16) -> [u8; 6] {
+    let [high, low] = number.to_be_bytes();
+    [0x02, 0xf0, 0x12, 0x9e, high, low]
+}
+
+/// What became of a [`Forge`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Forged {
     /// So many went.
     Sent(u16),
     /// Nothing was sent.
@@ -1216,6 +1254,7 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Forge(Forge) => command forge,
         Listen(Listen) => command listen,
         SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,

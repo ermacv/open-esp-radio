@@ -403,6 +403,8 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::interface_edca::PAIR.vendor,
                 pairs::interface_end::PAIR.vendor,
                 pairs::scan_rule::PAIR.vendor,
+                pairs::access_point_rule::PAIR.vendor,
+                "ic_set_bssid",
                 pairs::foreign_words::PAIR.vendor,
                 pairs::station_rule_end::PAIR.vendor,
                 pairs::MAC_INSTALLER,

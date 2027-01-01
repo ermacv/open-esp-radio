@@ -23,6 +23,8 @@ oer_protocols_host_link_wire::messages! {
     topic Halted = "access-point/halted";
     endpoint EndRadio = "access-point/end-radio" => RadioEnded;
     topic RadioEnded = "access-point/radio-ended";
+    endpoint Restart = "access-point/restart" => Restarts;
+    topic Restarts = "access-point/restarts";
     endpoint Read = "access-point/read" => Stands;
     topic Stands = "access-point/stands";
     endpoint ReadClients = "access-point/read-clients" => Clients;
@@ -108,6 +110,14 @@ pub enum Halted {
     /// The controller is gone.
     Unserved,
 }
+
+/// Start the chip anew, as behind a loss of its power: no client is told, and the network's name is forgotten.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Restart;
+
+/// The answer to [`Restart`]: the chip's reset follows it at once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Restarts;
 
 /// End the installation, and take down all that is under it. The network's name is forgotten with it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -221,6 +231,7 @@ oer_protocols_host_link_device::service! {
         Serve(Serve) => command serve,
         Halt(Halt) => command halt,
         EndRadio(EndRadio) => command end_radio,
+        Restart(Restart) => command restart,
         Read(Read) => observe read,
         ReadClients(ReadClients) => observe read_clients,
     }

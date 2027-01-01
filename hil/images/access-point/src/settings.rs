@@ -98,6 +98,7 @@ pub const CLIENTS: ApPolicy = match ApPolicy::new(ApPolicyValues {
         retry: NonZeroDuration::constant::<200_000>(),
         timeout: NonZeroDuration::constant::<1_024_000>(),
     },
+    stranger: NonZeroDuration::constant::<1_000_000>(),
     agreements: ClientAgreements::By(&BLOCK_ACK),
 }) {
     Ok(policy) => policy,

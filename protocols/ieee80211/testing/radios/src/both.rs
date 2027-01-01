@@ -242,6 +242,7 @@ pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<Model
                 retry: NonZeroDuration::constant::<200_000>(),
                 timeout: NonZeroDuration::constant::<1_024_000>(),
             },
+            stranger: NonZeroDuration::constant::<1_000_000>(),
             agreements: match talks {
                 0 => ClientAgreements::Nothing,
                 _ => ClientAgreements::By(&AGREEMENTS),

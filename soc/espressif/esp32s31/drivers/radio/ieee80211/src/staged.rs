@@ -599,11 +599,21 @@ fn read(
     reception: &impl Reception,
     unit: &mut Staged<UnitMeta>,
 ) -> Result<Length<{ u16::MAX as usize }>, Why> {
-    let vouched = received::frame(header, written).map_err(Why::Unvouched)?;
-    let octets = vouched.octets;
+    let vouched = match received::frame(header, written) {
+        Ok(vouched) => Some(vouched),
+        Err(Unvouched::State(received::KEYLESS)) => None,
+        Err(why) => return Err(Why::Unvouched(why)),
+    };
+    let octets = match &vouched {
+        Some(vouched) => vouched.octets,
+        None => received::KEYLESS_OCTETS,
+    };
     let frame = bytes.get(..octets.get()).ok_or(Why::LENGTH)?;
     let Staged { head, meta } = unit;
     head.read(frame).ok_or(Why::Unread)?;
+    let Some(vouched) = vouched else {
+        return keyless(written, reception, unit);
+    };
     if reception.asks(head) == Asked::ByNone {
         return Err(Why::Unasked);
     }
@@ -621,6 +631,25 @@ fn read(
     };
     *meta = vouched.meta(reception.channel(), reception.noise(), crypto);
     Ok(octets)
+}
+
+/// The rest of [`read`] of a frame whose key the MAC lacks: its header is what the unit says, and it has no octets. One that is
+/// shorter than what the MAC writes of these, or that no rule asks for, goes back as any other state.
+#[cold]
+#[inline(never)]
+fn keyless(
+    written: FrameBytes,
+    reception: &impl Reception,
+    Staged { head, meta }: &mut Staged<UnitMeta>,
+) -> Result<Length<{ u16::MAX as usize }>, Why> {
+    if written.get() < received::KEYLESS_OCTETS.get()
+        || head.without_key().is_none()
+        || reception.asks(head) == Asked::ByNone
+    {
+        return Err(Why::Unvouched(Unvouched::State(received::KEYLESS)));
+    }
+    *meta = UnitMeta::vacant(reception.channel());
+    Ok(Length::ZERO)
 }
 
 #[cfg(test)]
