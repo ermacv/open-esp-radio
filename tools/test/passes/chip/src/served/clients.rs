@@ -200,7 +200,8 @@ pub(crate) fn says(dtim: u32) -> BssRoom<Caps> {
         group_rate: LegacyRate::Ofdm6M,
         window: GroupWindow::new(window),
         says: BssSays {
-            advertisement: ADVERTISEMENT,
+            advertisement: &ADVERTISEMENT,
+            he: None,
             ssid,
             channel,
             country: &COUNTRY,
