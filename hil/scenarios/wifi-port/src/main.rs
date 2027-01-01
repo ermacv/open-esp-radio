@@ -137,7 +137,7 @@ const CASES: [Case; 22] = [
     // The last three: they end the runs of all three.
     Case {
         name: "stop-without-an-end",
-        within: Duration::from_secs(300),
+        within: Duration::from_secs(900),
         run: disturbed::stop_without_an_end,
     },
     Case {

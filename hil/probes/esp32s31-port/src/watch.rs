@@ -25,6 +25,7 @@ pub(crate) fn disturbs(by: Disturbance) -> Disturbed {
         Disturbance::Held => (cca_control::FORCE_MASK, cca_control::FORCE_MASK),
         Disturbance::Free => (cca_control::FORCE_MASK, 0),
         Disturbance::NoEnd => (PAIR, 2 << 14),
+        Disturbance::Ends => (PAIR, 0),
     };
     // SAFETY: the same word, by which the MAC reaches no memory. It is the port's, whose one task is this one: nobody is
     // between the read and the write. The port changes the word by its fields and decides nothing by what it reads there.

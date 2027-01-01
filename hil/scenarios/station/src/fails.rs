@@ -55,6 +55,8 @@ const WITHIN: Duration = Duration::from_secs(480);
 
 /// How often each cause is made.
 const TIMES: usize = 3;
+/// How often the word that leaves a chain without an end is written until one is on the air.
+const TRIES: usize = 10;
 /// How soon the station is linked again.
 const SOON: Duration = Duration::from_secs(10);
 /// A radio that is well for so long has failed for the first time again, by the image's policy.
@@ -162,8 +164,11 @@ fn fails(
     let before = own_stops(cx)?;
     let fell = stands(cx)?.interrupted;
     // The device's echo sends each back.
-    let sender =
-        std::thread::spawn(move || paced(&socket, (20_000_000, OCTETS), Duration::from_secs(3)));
+    let lasts = match cause {
+        Cause::NoEnd => Duration::from_secs(12),
+        _ => Duration::from_secs(3),
+    };
+    let sender = std::thread::spawn(move || paced(&socket, (20_000_000, OCTETS), lasts));
     std::thread::sleep(Duration::from_secs(1));
     let begun = Instant::now();
     let provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
@@ -173,7 +178,7 @@ fn fails(
         format!("{cause:?} was not made: {provoked:?}"),
     )?;
     let begun = if cause == Cause::NoEnd {
-        on_the_air(cx, address, before.stops, begun)?
+        on_the_air(cx, before.stops, begun)?
     } else {
         begun
     };
@@ -237,50 +242,35 @@ fn fails(
 
 /// The stop for a chain without an end, which the word makes of one that is on the air alone. One that is not finds no free
 /// channel: the port takes it back by its timeout's edge, as on a busy channel, and goes on. Then the word is written back,
-/// the device answers as before, and the word is written again. Gives when the one that took was written.
-fn on_the_air(
-    cx: &mut Cx<'_>,
-    address: Ipv4Addr,
-    stops: u32,
-    mut written: Instant,
-) -> Result<Instant, Failure> {
-    /// The port's bound of an exchange is some half a second.
-    const BOUND: Duration = Duration::from_secs(2);
-    const TRIES: usize = 10;
+/// the device sends as before, and the word is written again. Gives when the one that took was written.
+fn on_the_air(cx: &mut Cx<'_>, stops: u32, mut written: Instant) -> Result<Instant, Failure> {
+    /// The port's bound of an exchange is some 550 ms.
+    const BOUND: Duration = Duration::from_millis(800);
+    const SENDS: Duration = Duration::from_millis(300);
     for number in 0..TRIES {
         while written.elapsed() < BOUND {
             if own_stops(cx)?.stops != stops {
+                cx.measure("tries-before-it", json!(number));
                 return Ok(written);
             }
             std::thread::sleep(LOOK);
         }
         let held = own_chains(cx)?;
-        // Chains are wanted, and none goes.
-        let asked = socket_to(address)?;
-        paced(&asked, (1_000_000, OCTETS), Duration::from_secs(1));
-        let waited = own_chains(cx)?;
-        let call = |cx: &mut Cx<'_>, cause| cx.device(DUT)?.call(Provoke { cause }, ANSWER);
-        let back = call(cx, Cause::Ends)?;
-        let to_the_echo = first_echo(address, SOON)?;
-        let goes = own_chains(cx)?;
+        cx.device(DUT)?
+            .call(Provoke { cause: Cause::Ends }, ANSWER)?;
+        std::thread::sleep(SENDS);
+        let sent = difference(&held, &own_chains(cx)?);
         cx.measure(
             "not-on-the-air",
-            json!({
-                "number": number,
-                "written_back": format!("{back:x?}"),
-                "chains_held": difference(&held, &waited),
-                "chains_behind": difference(&waited, &goes),
-                "to_the_echo_ms": to_the_echo.as_millis(),
-            }),
+            json!({ "number": number, "sends_behind": sent }),
         );
-        let sender =
-            std::thread::spawn(move || paced(&asked, (20_000_000, OCTETS), Duration::from_secs(1)));
-        std::thread::sleep(Duration::from_millis(300));
         written = Instant::now();
-        call(cx, Cause::NoEnd)?;
-        sender
-            .join()
-            .map_err(|_| Failure::Defect("the sender of this host ended".to_owned()))?;
+        cx.device(DUT)?.call(
+            Provoke {
+                cause: Cause::NoEnd,
+            },
+            ANSWER,
+        )?;
     }
     Err(Failure::NotJudged(
         oer_hil_host_harness::Cause::Evidence,

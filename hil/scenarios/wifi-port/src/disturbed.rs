@@ -1,11 +1,12 @@
 //! The port whose MAC the probe disturbs: chains that find no free channel, and one that has no end.
 
+use oer_hil_host_harness::Posted;
 use oer_hil_services_wifi_port::{
     Disturb, Disturbance, Disturbed, Looks, MemoryWatched, TakenBack, WatchMemory,
 };
 
 use super::{
-    AP, Category, Cx, FRAMES, Failure, Key, Long, Pace, Protection, Reinstall, Reinstalled,
+    AP, Category, Cause, Cx, FRAMES, Failure, Key, Long, Pace, Protection, Reinstall, Reinstalled,
     STATIONS, STEP, Send, Sent, Stop, Stopped, StoppedBy, Traffic, afresh, boot, check, every_way,
     keep, link_up, meet, take,
 };
@@ -92,13 +93,12 @@ fn taken_back(cx: &mut Cx<'_>, role: &str) -> Result<TakenBack, Failure> {
     Ok(received.taken_back)
 }
 
-/// A chain of `b` has no end, and its port asks for the stop, while the access point sends to it all the time. The
-/// installation is released, and for a second nobody writes to its memory. Ten times, and behind each every frame goes.
-pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let [b, other] = STATIONS;
-    afresh(cx, Protection::Open)?;
-    every_way(cx, 0, "before")?;
-    for time in 0..TIMES {
+/// Frames of `b` while the access point sends to it, until one of its chains was on the air as the word took the end of it:
+/// what the access point sends yet, and what `b`'s frames came to. A chain that was not on the air is taken back as on a
+/// busy channel, and the word is written back for the next try.
+fn without_an_end(cx: &mut Cx<'_>, b: &str) -> Result<(Posted<Send>, Sent), Failure> {
+    const TRIES: u32 = 10;
+    for _ in 0..TRIES {
         // Some four seconds.
         let posted = cx.device(AP)?.post(Send {
             pace: Pace::Every { micros: 20_000 },
@@ -108,6 +108,28 @@ pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let sent = cx
             .device(b)?
             .call(to_the_first(0, 20, Category::BestEffort), STEP)?;
+        keep(cx, b, "without-an-end", &sent);
+        if let Sent::NeedsStop(_) = sent {
+            return Ok((posted, sent));
+        }
+        disturbs(cx, b, Disturbance::Ends)?;
+        cx.device(AP)?.wait(posted, STEP)?;
+    }
+    Err(Failure::NotJudged(
+        Cause::Evidence,
+        "no chain was on the air as the word was written".to_owned(),
+    ))
+}
+
+/// A chain of `b` has no end, and its port asks for the stop, while the access point sends to it all the time. The
+/// installation is released, and for a second nobody writes to its memory. Ten times, and behind each every frame goes.
+pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, other] = STATIONS;
+    afresh(cx, Protection::Open)?;
+    every_way(cx, 0, "before")?;
+    for time in 0..TIMES {
+        // Some four seconds.
+        let (posted, sent) = without_an_end(cx, b)?;
         let stopped = cx.device(b)?.call(Stop {}, STEP)?;
         keep(cx, b, "stopped", &(sent, stopped));
         check(

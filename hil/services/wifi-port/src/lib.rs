@@ -1159,8 +1159,10 @@ pub enum Disturbance {
     Held,
     /// `FORCE` is 0, as the port writes it at its start.
     Free,
-    /// 2 in bits 15:14: a chain has no end.
+    /// 2 in bits 15:14: a chain that is on the air has no end, and one that is not finds no free channel.
     NoEnd,
+    /// 0 in them, as at the port's start.
+    Ends,
 }
 
 /// What became of a [`Disturb`].
