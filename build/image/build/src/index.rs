@@ -55,9 +55,14 @@ pub fn write(fs: &dyn FileSystem, root: &Path) -> Result<PathBuf> {
             images: built(fs, &below, &prefix)?,
         });
     }
-    let has_passes = fs.kind(&directory.join(index::PASSES))? == Some(Kind::File);
+    let mut beside = Vec::new();
+    for page in index::Beside::ALL {
+        if fs.kind(&directory.join(page.file()))? == Some(Kind::File) {
+            beside.push(page);
+        }
+    }
     let page = directory.join(index::FILE);
-    crate::write_over(fs, &page, index::render(&levels, has_passes).as_bytes())?;
+    crate::write_over(fs, &page, index::render(&levels, &beside).as_bytes())?;
     Ok(page)
 }
 
