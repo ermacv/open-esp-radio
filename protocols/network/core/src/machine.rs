@@ -954,7 +954,9 @@ pub enum SendRefusal {
     NoPlace,
     /// Longer than the interface's MTU. A final refusal.
     TooLong,
-    /// No route leads there. A final refusal for this configuration.
+    /// No route leads there, or it is neither a host's address nor a broadcast
+    /// of the interface: a group's, a loopback's, a network's number. A final
+    /// refusal for this configuration.
     NoRoute,
     /// Every neighbor entry is asked for or holds a neighbor a datagram
     /// needs, until one answers, gives up or that datagram ends.
