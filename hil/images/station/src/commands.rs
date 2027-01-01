@@ -16,15 +16,21 @@ use crate::stands::{linked, why};
 /// The network that the host named last, from which its next Connect is; none before the first.
 pub type NamedNetwork<K> = Option<StaProfile<K>>;
 
-/// What the host's commands need of the station and its radio.
-pub struct Commands<'d, K, C> {
-    station: Station<'d, K>,
-    radio: Radio<'d>,
+/// The station as the host commands it, whatever else its radio has.
+pub struct OfStation<'d, K, C> {
+    pub station: Station<'d, K>,
     /// In its own place: it is the largest thing here.
-    named: &'d mut NamedNetwork<K>,
+    pub named: &'d mut NamedNetwork<K>,
+    /// How its links are asked for.
+    pub phy: StaPhyRequest<K>,
+    pub clock: C,
+}
+
+/// What the host's commands need of a station that has the radio alone.
+pub struct Commands<'d, K, C> {
+    own: OfStation<'d, K, C>,
+    radio: Radio<'d>,
     secrets: Asker<'d>,
-    phy: StaPhyRequest<K>,
-    clock: C,
 }
 
 impl<'d, K, C> Commands<'d, K, C> {
@@ -36,15 +42,20 @@ impl<'d, K, C> Commands<'d, K, C> {
         phy: StaPhyRequest<K>,
         clock: C,
     ) -> (Self, StationWatch<'d>) {
-        let commands = Self {
+        let own = OfStation {
             station,
-            radio,
             named,
-            secrets,
             phy,
             clock,
         };
-        (commands, watch)
+        (
+            Self {
+                own,
+                radio,
+                secrets,
+            },
+            watch,
+        )
     }
 }
 
@@ -64,13 +75,14 @@ fn network(asked: &NameNetwork) -> Option<Network> {
     })
 }
 
-impl<K, C: Clock> Commander for Commands<'_, K, C> {
-    async fn name_network(&mut self, asked: NameNetwork) -> Named {
+impl<K, C: Clock> OfStation<'_, K, C> {
+    /// Keep the network of `asked` with its secret, which `secrets` makes.
+    pub async fn name_network(&mut self, secrets: &mut Asker<'_>, asked: NameNetwork) -> Named {
         let Some(network) = network(&asked) else {
             return Named::Unfit;
         };
         let begun = self.clock.now();
-        let Ok(secret) = self.secrets.secret(network).await else {
+        let Ok(secret) = secrets.secret(network).await else {
             return Named::NoSecret;
         };
         let took = self.clock.now().checked_duration_since(begun);
@@ -86,7 +98,8 @@ impl<K, C: Clock> Commander for Commands<'_, K, C> {
         }
     }
 
-    async fn connect(&mut self, Connect: Connect) -> Connected {
+    /// Connect to the network that was named.
+    pub async fn connect(&mut self, Connect: Connect) -> Connected {
         let Some(network) = &*self.named else {
             return Connected::NoNetwork;
         };
@@ -100,17 +113,37 @@ impl<K, C: Clock> Commander for Commands<'_, K, C> {
         }
     }
 
-    async fn disconnect(&mut self, Disconnect: Disconnect) -> Disconnected {
+    /// Disconnect.
+    pub async fn disconnect(&mut self, Disconnect: Disconnect) -> Disconnected {
         match self.station.disconnect().await {
             Ok(()) => Disconnected::Done,
             Err(Unserved) => Disconnected::Unserved,
         }
     }
+}
+
+/// Stop `radio`, whatever its roles do.
+pub async fn ends(radio: &mut Radio<'_>) -> RadioEnded {
+    match radio.stop().await {
+        Ok(()) => RadioEnded::Done,
+        Err(Unserved) => RadioEnded::Unserved,
+    }
+}
+
+impl<K, C: Clock> Commander for Commands<'_, K, C> {
+    async fn name_network(&mut self, asked: NameNetwork) -> Named {
+        self.own.name_network(&mut self.secrets, asked).await
+    }
+
+    async fn connect(&mut self, asked: Connect) -> Connected {
+        self.own.connect(asked).await
+    }
+
+    async fn disconnect(&mut self, asked: Disconnect) -> Disconnected {
+        self.own.disconnect(asked).await
+    }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {
-        match self.radio.stop().await {
-            Ok(()) => RadioEnded::Done,
-            Err(Unserved) => RadioEnded::Unserved,
-        }
+        ends(&mut self.radio).await
     }
 }

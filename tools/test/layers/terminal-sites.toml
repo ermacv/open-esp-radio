@@ -252,6 +252,11 @@ asked = "an end that the host of a probe or of a HIL image asks for: it is the c
 "hil/images/station-small/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station-small", classes = ["rust-panic"], stays = "language" }
 "hil/images/station-small/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station-small", classes = ["unexpected-hardware"], stays = "start" }
 
+# hil/images/station-and-access-point/src/start.rs
+"hil/images/station-and-access-point/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station-and-access-point", classes = ["rust-panic"], stays = "language" }
+"hil/images/station-and-access-point/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station-and-access-point", classes = ["unexpected-hardware"], stays = "start" }
+"hil/images/station-and-access-point/src/start.rs:crate::start::users:terminal-reference:restart_chip:1" = { owner = "hil/images/station-and-access-point", classes = ["requested-reset"], stays = "asked" }
+
 # hil/images/station-two-harts/src/start.rs
 "hil/images/station-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/station-two-harts", classes = ["rust-panic"], stays = "language" }
 "hil/images/station-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/station-two-harts", classes = ["unexpected-hardware"], stays = "start" }

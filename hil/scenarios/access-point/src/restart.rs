@@ -15,7 +15,7 @@ use crate::network::{
     ACCESS_POINT, KEPT, KEPT_OF_A_STREAM, Network, heard, pings_of_the_phone, the_laptop_s,
     the_phone_is, the_router_listens,
 };
-use crate::others::{connected, is_by, unread};
+use crate::others::{is_by, unread};
 use crate::phone;
 use crate::{ANSWER, DUT, awaits, awaits_within, clients, ends, halts, stands, the_one};
 
@@ -107,7 +107,7 @@ fn restarts(cx: &mut Cx<'_>, under: &Under) -> Result<Restarted, Failure> {
     let joined = network.joined_by_the_laptop(cx, under.name, (under.by, under.power))?;
     let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
     is_by(&client, under.by, under.management)?;
-    let socket = connected(the_laptop_s()?, ACCESS_POINT)?;
+    let socket = oer_hil_host_echo::link::socket_from(the_laptop_s()?, ACCESS_POINT)?;
     let own = Eui48::new(stands(cx)?.own);
     let each = match under.power {
         StationPower::Awake => Duration::from_millis(50),

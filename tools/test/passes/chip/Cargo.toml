@@ -125,7 +125,7 @@ program = "oer-tools-test-passes-both"
 chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"
-image = "oer-hil-images-access-point"
+image = "oer-hil-images-station-and-access-point"
 
 [lints]
 workspace = true
