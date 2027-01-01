@@ -663,8 +663,8 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
             policy,
             beacons,
             next_id: 0,
-            owed: Owed::NOTHING,
-            leases: working::Leases::FREE,
+            owed: Owed::nothing(),
+            leases: working::Leases::free(),
             run: Run::Off,
         });
         (

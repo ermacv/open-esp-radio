@@ -22,8 +22,8 @@ use oer_lab_records::{
     readiness::{LAPTOP, ROUTER},
     router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity, RsnOverriding},
     station::{
-        ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationProfile,
-        StationSecurity,
+        ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationPower,
+        StationProfile, StationSecurity,
     },
 };
 use oer_os_process::Parent;
@@ -161,6 +161,7 @@ pub(crate) fn check(
         } else {
             StationAddress::Dhcp
         },
+        power: StationPower::Awake,
     };
     let whole = match joins {
         Joins::TheLaptop(password) => {

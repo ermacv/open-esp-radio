@@ -383,7 +383,7 @@ fn the_annex_s_exchange_gives_its_commit_and_its_keys() {
         }
     };
     assert_eq!(
-        SaeBody::commit(&own.values).as_bytes(),
+        SaeBody::commit(&own.values()).as_bytes(),
         hex::<SAE_COMMIT_LEN>(LOCAL_COMMIT)
     );
     let commit = hex::<SAE_COMMIT_LEN>(PEER_COMMIT);

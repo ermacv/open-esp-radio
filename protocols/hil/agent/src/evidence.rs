@@ -17,7 +17,7 @@ oer_protocols_host_link_device::service! {
         GetStackDepths(GetStackDepths) => observe stack_depths,
         GetUnservedLines(GetUnservedLines) => observe unserved_lines,
         GetTime(GetTime) => observe time,
-        GetCrashStack(GetCrashStack) => observe crash_stack,
+        GetCrashStack(GetCrashStack) => observe crash_stack: CrashStack,
     }
 }
 

@@ -17,7 +17,7 @@
 
 use heapless::Vec;
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::{Entries, Filled, Index, Length, Row, RowIndex};
+use oer_portable_values_bounded::{Entries, Filled, Index, Row, RowIndex};
 use oer_portable_values_wire::{Error, Writer};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
@@ -37,9 +37,6 @@ const REPLIES: usize = 8;
 /// Addresses probed at once: their OFFERs are replies, so no more of them. A
 /// DISCOVER past them takes nothing, and its client asks again.
 const PROBES: usize = REPLIES;
-/// Replies owed at once to clients without a place: each keeps its client's
-/// name, and they are rare.
-const STRAYS: usize = 1;
 /// An option's length is one octet, RFC 2132, 2: the longest identifier.
 const IDENTIFIER: usize = 255;
 /// RFC 2132, 9.14: the shortest identifier.
@@ -254,37 +251,46 @@ struct Client<'a> {
 #[derive(Debug)]
 struct Identity {
     by: Naming,
-    octets: [u8; IDENTIFIER],
-    length: Length<IDENTIFIER>,
+    name: Vec<u8, IDENTIFIER>,
 }
 
 impl Identity {
-    /// `client`, copied: the frame it was read from goes back to its port.
-    fn of(client: &Client<'_>) -> Self {
-        let mut octets = [0; IDENTIFIER];
-        let copied = oer_portable_values_bounded::copy(&mut octets, client.name);
+    /// Nobody's yet: a place that is to have a client begins so, and its name is written there.
+    const fn nobody() -> Self {
         Self {
-            by: client.by,
-            octets,
-            // An option holds no more than this, so none is cut.
-            length: Length::new(copied).unwrap_or(Length::constant::<IDENTIFIER>()),
+            by: Naming::Hardware,
+            name: Vec::new(),
         }
     }
 
-    fn name(&self) -> &[u8] {
-        self.length.prefix(&self.octets)
+    /// It is `client`'s, copied: the frame that it was read from goes back to its port. No more than its name is copied.
+    fn names(&mut self, client: &Client<'_>) {
+        self.by = client.by;
+        self.name.clear();
+        // An option holds no more than this, so none is refused.
+        if self.name.extend_from_slice(client.name).is_err() {
+            self.name.clear();
+        }
+    }
+
+    /// Whose it is.
+    fn client(&self) -> Client<'_> {
+        Client {
+            by: self.by,
+            name: &self.name,
+        }
     }
 
     /// The identifier a reply returns, if the client sent one.
     fn identifier(&self) -> Option<&[u8]> {
         match self.by {
-            Naming::Identifier => Some(self.name()),
+            Naming::Identifier => Some(&self.name),
             Naming::Hardware => None,
         }
     }
 
     fn is(&self, client: &Client<'_>) -> bool {
-        self.by == client.by && self.name() == client.name
+        self.by == client.by && self.name == client.name
     }
 }
 
@@ -308,6 +314,30 @@ impl Lease {
         match self {
             Self::Offered { client, .. } | Self::Bound { client, .. } => Some(client),
             Self::Free | Self::Declined { .. } => None,
+        }
+    }
+
+    /// It is offered to `client` until then.
+    fn offers(&mut self, client: &Client<'_>, until: Instant) {
+        *self = Self::Offered {
+            client: Identity::nobody(),
+            until,
+        };
+        self.is_of(client);
+    }
+
+    /// It is leased to `client` until then.
+    fn binds(&mut self, client: &Client<'_>, until: Instant) {
+        *self = Self::Bound {
+            client: Identity::nobody(),
+            until,
+        };
+        self.is_of(client);
+    }
+
+    fn is_of(&mut self, client: &Client<'_>) {
+        if let Self::Offered { client: held, .. } | Self::Bound { client: held, .. } = self {
+            held.names(client);
         }
     }
 }
@@ -438,7 +468,9 @@ pub struct LeaseTable<const PLACES: usize> {
     serving: Serving,
     owed: Vec<Owed, REPLIES>,
     probes: Vec<Probing, PROBES>,
-    strays: Vec<Stray, STRAYS>,
+    /// What is owed to a client without a place: its name lies here until the port took the reply. There is one, for a NAK or
+    /// an INFORM is rare, and a client that heard nothing asks again.
+    stray: Option<Stray>,
     places: [LeasePlace; PLACES],
 }
 
@@ -449,7 +481,7 @@ impl<const PLACES: usize> LeaseTable<PLACES> {
             serving: terms.0,
             owed: Vec::new(),
             probes: Vec::new(),
-            strays: Vec::new(),
+            stray: None,
             places: [const { LeasePlace::new() }; PLACES],
         }
     }
@@ -464,14 +496,14 @@ impl<const PLACES: usize> LeaseTable<PLACES> {
             serving,
             owed,
             probes,
-            strays,
+            stray,
             places,
         } = self;
         Server(Leases {
             serving,
             owed,
             probes,
-            strays,
+            stray,
             places: Row::new(places),
         })
     }
@@ -487,7 +519,7 @@ struct Leases<'m> {
     serving: &'m Serving,
     owed: &'m mut Vec<Owed, REPLIES>,
     probes: &'m mut Vec<Probing, PROBES>,
-    strays: &'m mut Vec<Stray, STRAYS>,
+    stray: &'m mut Option<Stray>,
     /// A place an address, from the range's first on.
     places: Row<'m, LeasePlace>,
 }
@@ -744,6 +776,15 @@ impl Leases<'_> {
         self.places.slot(index).0 = lease;
     }
 
+    /// The client of `from` is offered `to` until then.
+    fn moves(&mut self, from: RowIndex, to: RowIndex, until: Instant) {
+        if let Some([LeasePlace(held), LeasePlace(other)]) = self.places.two(from, to)
+            && let Some(identity) = held.client()
+        {
+            other.offers(&identity.client(), until);
+        }
+    }
+
     fn address(&self, index: RowIndex) -> Ipv4Address {
         // The terms were checked for the whole range: none of it wraps.
         let behind = u32::try_from(self.places.before(index)).unwrap_or(0);
@@ -790,8 +831,13 @@ impl Leases<'_> {
 
     /// The address a new client gets, RFC 2131, 4.3.1: the one it asks for
     /// when nothing remembers it, then the first such, then the one whose
-    /// lease ended first.
-    fn choose(&self, now: Instant, asked: Option<Ipv4Address>) -> Option<RowIndex> {
+    /// lease ended first. `but` is a place that is none for it.
+    fn choose(
+        &self,
+        now: Instant,
+        asked: Option<Ipv4Address>,
+        but: Option<RowIndex>,
+    ) -> Option<RowIndex> {
         let wanted = asked
             .and_then(|address| self.index_of(address))
             .filter(|index| self.room(now, self.place(*index)) == Room::Free);
@@ -799,7 +845,7 @@ impl Leases<'_> {
             return wanted;
         }
         let mut oldest: Option<(RowIndex, Instant)> = None;
-        for (index, lease) in self.numbered() {
+        for (index, lease) in self.numbered().filter(|(index, _)| Some(*index) != but) {
             match self.room(now, lease) {
                 Room::Free => return Some(index),
                 Room::Ended(at) if oldest.is_none_or(|(_, before)| at < before) => {
@@ -852,18 +898,18 @@ impl Leases<'_> {
         self.owe(serials, index, Answer::Offer(self.serving.lease), asked)
     }
 
-    /// Hold the free `index` for `client`, and ask for its address on the
-    /// link first where the terms say so.
+    /// Hold the free `index` for the client that `whose` writes there, offered until the moment that it is given, and ask
+    /// for its address on the link first where the terms say so.
     fn allocate(
         &mut self,
         now: Instant,
         serials: &mut Serials,
         index: RowIndex,
-        client: Identity,
+        whose: impl FnOnce(&mut Self, Instant),
         asked: Asked,
     ) -> Result<(), ServerEvent> {
         let Probe::Wait(wait) = self.serving.probe else {
-            self.set(index, Lease::Offered { client, until: now });
+            whose(self, now);
             return self.offer(now, serials, index, asked);
         };
         if self.probes.is_full() {
@@ -871,7 +917,7 @@ impl Leases<'_> {
         }
         self.withdraw(index);
         let until = now.saturating_add(wait).saturating_add(self.serving.offer);
-        self.set(index, Lease::Offered { client, until });
+        whose(self, until);
         self.probes
             .push(Probing {
                 serial: serials.next(),
@@ -898,18 +944,26 @@ impl Leases<'_> {
             return Ok(());
         };
         self.withdraw(place);
-        let rests = Lease::Declined {
-            until: now.saturating_add(self.serving.declined),
-        };
-        let held = core::mem::replace(&mut self.places.slot(place).0, rests);
+        let until = now.saturating_add(self.serving.declined);
         // Its client is offered another; with none left it hears nothing now,
         // and its next DISCOVER tells of it.
-        if let Lease::Offered { client, .. } = held
-            && let Some(other) = self.choose(now, None)
-        {
+        let other = match self.place(place) {
+            Lease::Offered { .. } => self.choose(now, None, Some(place)),
+            Lease::Free | Lease::Bound { .. } | Lease::Declined { .. } => None,
+        };
+        let offered = match other {
             // The probe that ended left its room to this one.
-            self.allocate(now, serials, other, client, asked)?;
-        }
+            Some(other) => self.allocate(
+                now,
+                serials,
+                other,
+                |table, until| table.moves(place, other, until),
+                asked,
+            ),
+            None => Ok(()),
+        };
+        self.set(place, Lease::Declined { until });
+        offered?;
         Err(ServerEvent::InUse(address))
     }
 
@@ -943,20 +997,31 @@ impl Leases<'_> {
         answer: Answer,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
-        self.strays
-            .push(Stray {
-                serial: serials.next(),
-                answer,
-                asked,
-                client: Identity::of(client),
-            })
-            .map_err(|_| ServerEvent::Busy)
+        if self.stray.is_some() {
+            return Err(ServerEvent::Busy);
+        }
+        *self.stray = Some(Stray {
+            serial: serials.next(),
+            answer,
+            asked,
+            client: Identity::nobody(),
+        });
+        if let Some(stray) = self.stray {
+            stray.client.names(client);
+        }
+        Ok(())
     }
 
     /// The reply of `serial` is owed no more.
     fn settled(&mut self, serial: Serial) {
         self.owed.retain(|owed| owed.serial != serial);
-        self.strays.retain(|stray| stray.serial != serial);
+        if self
+            .stray
+            .as_ref()
+            .is_some_and(|stray| stray.serial == serial)
+        {
+            *self.stray = None;
+        }
     }
 
     /// Give up the probes `which` names: their places are free, and nobody
@@ -993,13 +1058,8 @@ impl Leases<'_> {
         client: &Client<'_>,
         asked: Asked,
     ) -> Result<(), ServerEvent> {
-        self.set(
-            index,
-            Lease::Bound {
-                client: Identity::of(client),
-                until: now.saturating_add(self.serving.lease.duration()),
-            },
-        );
+        let until = now.saturating_add(self.serving.lease.duration());
+        self.places.slot(index).0.binds(client, until);
         self.owe(serials, index, Answer::Ack(self.serving.lease), asked)
     }
 
@@ -1041,18 +1101,15 @@ impl Leases<'_> {
             }
             None => {
                 let wish = super::address_of(message.option(OptionCode::REQUESTED_ADDRESS));
-                let index = self.choose(now, wish).ok_or(ServerEvent::Exhausted)?;
-                return self.allocate(now, serials, index, Identity::of(client), asked);
+                let index = self.choose(now, wish, None).ok_or(ServerEvent::Exhausted)?;
+                let whose = |table: &mut Self, until| {
+                    table.places.slot(index).0.offers(client, until);
+                };
+                return self.allocate(now, serials, index, whose, asked);
             }
         };
         // The address is the client's own: it is offered with no probe.
-        self.set(
-            index,
-            Lease::Offered {
-                client: Identity::of(client),
-                until,
-            },
-        );
+        self.places.slot(index).0.offers(client, until);
         self.offer(now, serials, index, asked)
     }
 
@@ -1308,7 +1365,7 @@ impl Leases<'_> {
 
     /// The reply of `serial`, over what it is made of.
     fn reply(&self, serial: Serial) -> Option<Reply<'_>> {
-        if let Some(stray) = self.strays.iter().find(|stray| stray.serial == serial) {
+        if let Some(stray) = self.stray.as_ref().filter(|stray| stray.serial == serial) {
             return Some(Reply {
                 serving: self.serving,
                 asked: &stray.asked,
@@ -1436,7 +1493,7 @@ pub(crate) mod sealed {
                 .owed
                 .iter()
                 .map(|owed| owed.serial)
-                .chain(table.strays.iter().map(|stray| stray.serial))
+                .chain(table.stray.as_ref().map(|stray| stray.serial))
                 .chain(asking.clone().map(|probe| probe.serial))
                 .filter(|serial| after.is_none_or(|after| *serial > after))
                 .min()?;
@@ -1512,7 +1569,7 @@ pub(crate) mod sealed {
         fn rest(&mut self) {
             self.0.owed.clear();
             self.0.abandon(|_| true);
-            self.0.strays.clear();
+            *self.0.stray = None;
         }
     }
 

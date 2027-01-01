@@ -104,7 +104,7 @@ pub mod station {
     /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
     pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
     pub use oer_soc_espressif_esp32s31_ieee80211::station::{
-        Asks, On, Scan, ScanRefused, Scanning, Settings, scanned, wide,
+        Asks, ControllerEnds, On, Scan, ScanRefused, Scanning, Settings, scanned, wide,
     };
     pub use oer_soc_espressif_esp32s31_ieee80211::{
         COPIES, Caps, FORMATS, Identity, OnBusy, Random, RfPolicy, Thresholds,
@@ -134,7 +134,7 @@ pub mod access_point {
     /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
     pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
     pub use oer_soc_espressif_esp32s31_ieee80211::access_point::{
-        Asks, CLIENTS, Clients, On, Profile, Serving, Settings, serving,
+        Asks, CLIENTS, Clients, ControllerEnds, On, Profile, Serving, Settings, serving,
     };
     pub use oer_soc_espressif_esp32s31_ieee80211::{
         COPIES, Caps, FORMATS, Identity, OnBusy, Random, RfPolicy, Thresholds,

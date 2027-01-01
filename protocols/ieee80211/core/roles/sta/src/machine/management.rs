@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_wire::bip::{IgtkKeyId, MANAGEMENT_MIC_ELEMENT_LEN};
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, parse_channel_switch_action};
 use oer_protocols_ieee80211_wire::color_change::ColorChange;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
+use oer_protocols_ieee80211_wire::spectrum::SpectrumRequest;
 use oer_protocols_ieee80211_wire::status::ReasonCode;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
@@ -63,7 +64,7 @@ enum Query {
 }
 
 /// All management events returned here were authenticated for this BSS.
-pub(super) enum ManagementEvent {
+pub(super) enum ManagementEvent<'f> {
     Disconnect(ReasonCode),
     Query(SaQuery),
     BlockAck(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction),
@@ -71,6 +72,8 @@ pub(super) enum ManagementEvent {
     Switch(ChannelSwitch),
     /// It goes to another color.
     Color(ColorChange),
+    /// The access point asks of the station's power or of its channel.
+    Spectrum(SpectrumRequest<'f>),
 }
 
 pub(super) struct ManagementProtection {
@@ -107,14 +110,14 @@ impl ManagementProtection {
     /// A frame to the station alone counts when the port says by `integrity` that it was opened
     /// under the pairwise key. One to the group is verified here by its MIC element, on `engine`;
     /// a refusal drops the frame like a MIC failure.
-    pub(super) fn receive<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
+    pub(super) fn receive<'f, E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
         &mut self,
         engine: &mut E,
         integrity: Integrity,
-        management: Management<'_>,
+        management: Management<'f>,
         local: OwnAddress,
         bssid: Bssid,
-    ) -> Option<ManagementEvent> {
+    ) -> Option<ManagementEvent<'f>> {
         let (header, frame) = (management.header(), management.frame());
         let disconnect = match management.subtype() {
             ManagementSubtype::Disassociation | ManagementSubtype::Deauthentication => true,
@@ -154,6 +157,10 @@ impl ManagementProtection {
         }
         if let Some(change) = ColorChange::of_action(body) {
             return Some(ManagementEvent::Color(change));
+        }
+        // It may go to everybody too (11.8.7).
+        if let Some(request) = SpectrumRequest::parse(body) {
+            return Some(ManagementEvent::Spectrum(request));
         }
         // The other Actions that the station takes are of one station.
         if group {

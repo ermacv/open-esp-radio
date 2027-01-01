@@ -536,7 +536,7 @@ pub trait TxTypes {
     /// One of its buffers, lent for no queue: whoever encodes a frame whole holds it from one
     /// frame to the next. Its front is empty, since the MPDU begins at its first octet. A type of
     /// its own, so that neither loan is taken for the other.
-    type Block: FrameRoom;
+    type Block: FrameRoom + 'static;
     /// The evidence of a single's acknowledgement.
     type Ack;
     /// The evidence of an aggregate's BlockAck.

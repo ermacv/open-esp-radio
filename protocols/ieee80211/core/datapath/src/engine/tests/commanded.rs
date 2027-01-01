@@ -104,6 +104,7 @@ pub(super) fn ends<'id>(
             StationEnd::Rested(_, done) => End::Rested(done),
             StationEnd::Receives(_, done) => End::Receives(done),
             StationEnd::He(_, done) => End::He(done),
+            StationEnd::Power(_, done) => End::Power(done),
             StationEnd::Is(_, end) => End::Is(end),
             StationEnd::Stopped(_) => End::Stopped,
         });
@@ -123,6 +124,7 @@ pub(super) enum End {
     Rested(Done),
     Receives(Done),
     He(Done),
+    Power(Done),
     Is(FrameEnd),
     Stopped,
 }
@@ -1086,6 +1088,21 @@ fn another_color_leaves_the_association_and_its_report() {
     });
 }
 
+/// What the network lets the station send at is written at once, with a link or without one.
+#[test]
+fn the_networks_power_is_written_as_it_is_told() {
+    use oer_portable_values_power::Dbm;
+    use oer_protocols_ieee80211_wire::network_power::NetworkPower;
+    on_open(|engine, mut around| {
+        for limit in [NetworkPower::AtMost(Dbm::new(14)), NetworkPower::Unlimited] {
+            let power = StationCommand::Power(tickets().power, limit);
+            let _ = engine.command(power, &mut around.turn());
+            assert_eq!(ends(engine, &mut around).0, [End::Power(Done::Done)]);
+            assert_eq!(around.port.state().values.power, limit);
+        }
+    });
+}
+
 /// How a link's reports of a sounding go is written as the link is made, behind the HE state, and
 /// then where an end moved the controller, no more.
 #[test]
@@ -1175,6 +1192,7 @@ fn a_command_of_a_stopped_station_says_so() {
                 InterfaceProtection::Open,
             ),
             StationCommand::He(tickets().he, StationHe::Off),
+            StationCommand::Power(tickets().power, Default::default()),
             StationCommand::Unlink(tickets().unlink),
             StationCommand::Stop(tickets().stop),
         ] {
@@ -1188,6 +1206,7 @@ fn a_command_of_a_stopped_station_says_so() {
                 End::Rested(Done::Stopped),
                 End::Receives(Done::Stopped),
                 End::He(Done::Stopped),
+                End::Power(Done::Stopped),
                 End::Unlinked,
                 End::Stopped,
             ]

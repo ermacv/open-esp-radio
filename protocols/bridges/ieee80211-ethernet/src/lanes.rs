@@ -39,6 +39,7 @@ use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
 
 use crate::port::Link;
+use crate::radio::Told;
 use crate::{Port, Radio};
 
 /// What the interface of a network is: which way a frame goes there.
@@ -154,6 +155,8 @@ pub struct Marks<const PEERS: usize> {
     closed: Latch<Said>,
     /// The links as the network's end read them, which alone has them.
     links: [Option<Link>; PEERS],
+    /// What the radio's end knows of them there, which alone has it.
+    told: [Told; PEERS],
 }
 
 /// Whether a mark that one side makes once was made.
@@ -193,6 +196,9 @@ pub(crate) struct Marking<'p> {
     pub(crate) closed: LatchRaise<'p, Said>,
 }
 
+type RadioMarks<'p, const PEERS: usize> = (Marked<'p>, &'p mut [Told; PEERS]);
+type NetworkMarks<'p, const PEERS: usize> = (Marking<'p>, &'p mut [Option<Link>; PEERS]);
+
 impl<const PEERS: usize> Marks<PEERS> {
     /// None is made.
     #[must_use]
@@ -202,26 +208,34 @@ impl<const PEERS: usize> Marks<PEERS> {
             read: Latch::new(),
             closed: Latch::new(),
             links: [None; PEERS],
+            told: [Told::All; PEERS],
         }
     }
 
-    fn split(&mut self) -> (Marked<'_>, Marking<'_>, &mut [Option<Link>; PEERS]) {
+    /// The two ends, each with what it alone has.
+    fn split(&mut self) -> (RadioMarks<'_, PEERS>, NetworkMarks<'_, PEERS>) {
         self.links.fill(None);
+        self.told.fill(Told::All);
         let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
         let (raise_closed, closed) = self.closed.split();
         (
-            Marked {
-                waits,
-                read,
-                closed,
-            },
-            Marking {
-                waits: raise_waits,
-                read: raise_read,
-                closed: raise_closed,
-            },
-            &mut self.links,
+            (
+                Marked {
+                    waits,
+                    read,
+                    closed,
+                },
+                &mut self.told,
+            ),
+            (
+                Marking {
+                    waits: raise_waits,
+                    read: raise_read,
+                    closed: raise_closed,
+                },
+                &mut self.links,
+            ),
         )
     }
 }
@@ -374,14 +388,14 @@ impl<
         let (give, units) = self.units.split();
         let (give_places, places) = self.places.split();
         let (give_empty, empty) = self.empty.split();
-        let (marked, marking, links) = marks.split();
+        let ((marked, told), (marking, links)) = marks.split();
         let tells = &self.marked;
         (
             Radio::place(
                 radio,
                 (send, give, give_empty),
                 (answers, places),
-                (marked, tells),
+                (marked, tells, told),
             ),
             Port::place(
                 port,

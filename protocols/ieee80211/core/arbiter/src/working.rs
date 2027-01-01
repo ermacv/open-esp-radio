@@ -74,10 +74,12 @@ pub(super) struct Owed<C> {
 }
 
 impl<C> Owed<C> {
-    pub(super) const NOTHING: Self = Self {
-        access_point: ToAccessPoint::Nothing,
-        leave: ToLeave::No,
-    };
+    pub(super) const fn nothing() -> Self {
+        Self {
+            access_point: ToAccessPoint::Nothing,
+            leave: ToLeave::No,
+        }
+    }
 
     /// The station is to leave. The run's own end is the reason above every other.
     pub(super) const fn leave(&mut self, reason: LeaveReason) {
@@ -263,10 +265,12 @@ pub(super) struct Leases<'id, C, Path: PoolPath> {
 }
 
 impl<'id, C: InstanceChannel, Path: PoolPath> Leases<'id, C, Path> {
-    pub(super) const FREE: Self = Self {
-        primary: Primary::Free,
-        absence: Absence::Free,
-    };
+    pub(super) const fn free() -> Self {
+        Self {
+            primary: Primary::Free,
+            absence: Absence::Free,
+        }
+    }
 
     /// The primary lease ends now, however far it is.
     fn end_primary(&mut self, end: EndsAs) -> FollowEnds {

@@ -500,6 +500,7 @@ fn a_joining_is_told_by_its_frames_in_the_open() {
     assert_eq!(heard.sae, ways(1, 1));
     assert_eq!(heard.open, ways(1, 0));
     assert_eq!(heard.eapol, ways(1, 1));
+    assert_eq!(heard.eapol_of_a_tid, ways(1, 0));
     assert_eq!(heard.asks, None);
 }
 

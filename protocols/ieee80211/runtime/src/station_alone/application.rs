@@ -453,10 +453,11 @@ where
 }
 
 /// What the task has for the program's life beside its machines' grounds.
-pub struct Program<'p, X: Composed, const UNITS: usize> {
-    pub ends: Ends<'p, X, UNITS>,
+pub struct Program<'t, 'p, X: Composed, const UNITS: usize> {
+    /// The task's future borrows these and the answers, which are the most of it: they stay where they were made.
+    pub ends: &'t mut Ends<'p, X, UNITS>,
+    pub answers: &'t mut Answers<'p, Caps<X>>,
     pub rest: AtRest<'p, X>,
-    pub answers: Answers<'p, Caps<X>>,
     /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
     pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
     /// Where the secret that is made lies meanwhile.
@@ -495,7 +496,7 @@ pub fn serve<
     const MACHINE: usize,
     const CONTROLLER: usize,
 >(
-    program: Program<'p, X, UNITS>,
+    program: Program<'_, 'p, X, UNITS>,
     grounds: Grounds<'_, ARBITER, MACHINE, CONTROLLER>,
     (config, policies): (impl Fn() -> StaConfig<X::Channel>, &Policies<X::Channel>),
     lent: Lent<'_, E, G, V, W>,
@@ -511,9 +512,9 @@ where
     W: EventSink<StaRxError<E::Stop>>,
 {
     let Program {
-        mut ends,
+        ends,
+        answers,
         mut rest,
-        mut answers,
         secrets: (secrets, token_curve),
         making,
         rounds,
@@ -528,7 +529,7 @@ where
         let secrets = making.write(Making::new(secrets, token_curve, rounds));
         loop {
             rest = {
-                let (ends, answers, book) = (&mut ends, &mut answers, &mut book);
+                let (ends, answers, book) = (&mut *ends, &mut *answers, &mut book);
                 let (curve, under, secrets) = (&mut curve, &mut under, &mut *secrets);
                 let (config, policies) = (&config, policies);
                 let (engines, random, events) =

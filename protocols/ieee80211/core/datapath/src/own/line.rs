@@ -232,7 +232,12 @@ enum Is {
 }
 
 /// What a line holds.
+///
+/// Its tag is a word of its own, and nothing is its zero: the lines of a role without a frame are laid in their
+/// place by zeros. With the tag in a gap of another variant's fields they are a constant that is copied there, 336
+/// octets of an access point's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u32)]
 enum Holds {
     Nothing,
     Lies(Lying),

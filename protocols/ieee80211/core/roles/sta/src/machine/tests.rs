@@ -417,6 +417,8 @@ enum Seen {
     RemoveKey,
     Edca(WmmParameterSet),
     He(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
+    /// The port is told what the network lets the station send at.
+    Power(oer_protocols_ieee80211_wire::network_power::NetworkPower),
 }
 
 /// A group key the port holds, received above `received`.
@@ -1146,6 +1148,10 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 self.seen.push(Seen::He(he));
                 StationEnd::He(ticket, Done::Done)
             }
+            StationCommand::Power(ticket, limit) => {
+                self.seen.push(Seen::Power(limit));
+                StationEnd::Power(ticket, Done::Done)
+            }
             StationCommand::Receive(_, rule, protection) => {
                 return self.configures(rule, protection);
             }
@@ -1433,7 +1439,9 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                                 let set = StationCommand::Receive(ticket, rule, protection);
                                 self.commanded(now, set);
                             }
-                            command @ (StationCommand::He(..) | StationCommand::Stop(_)) => {
+                            command @ (StationCommand::He(..)
+                            | StationCommand::Power(..)
+                            | StationCommand::Stop(_)) => {
                                 self.commanded(now, command);
                             }
                             command => engine.command(now, command),
@@ -3972,6 +3980,7 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
             erp: observation.erp,
             channel: world.station.config.channels.first.channel,
             phy: NegotiatedPhy::NonHt,
+            power: test_he_power().power_capability,
             step: JoinStep::Associate(
                 StaAssociationRuntime::new(
                     oer_protocols_ieee80211_wire::address::OwnAddress::new(
@@ -5160,7 +5169,7 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     let decided = |request: &_, access_point: &_, wide: &[_]| {
         negotiate(
             request,
-            (Some(test_he_power()), UnmetHe::Binding),
+            (Some(test_he_power().ul_mu_power), UnmetHe::Binding),
             access_point,
             wide,
             scanned,
@@ -5238,7 +5247,7 @@ fn an_ht_join_needs_the_basic_ht_rates_of_the_network() {
         offered.set_ht_operation_ie(Some(operation));
         negotiate(
             &request::<WideCaps>(formats, Width::Mhz40),
-            (Some(test_he_power()), UnmetHe::Binding),
+            (Some(test_he_power().ul_mu_power), UnmetHe::Binding),
             &offered,
             &[below],
             scanned,
@@ -5322,6 +5331,7 @@ mod restart;
 mod rights;
 mod sae;
 mod scan_order;
+mod spectrum;
 mod switch;
 mod turns;
 

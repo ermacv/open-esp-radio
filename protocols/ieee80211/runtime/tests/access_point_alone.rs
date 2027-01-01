@@ -431,7 +431,7 @@ fn access_point_of<T: Once>(
         &mut Circulation::<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>::new(
         );
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, PEERS, UNITS>::new();
-    let mut place = Clients::EMPTY;
+    let mut place = Clients::nobody();
     let table = &mut Desk::new();
     let permits = &mut MaybeUninit::uninit();
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
@@ -474,10 +474,11 @@ fn access_point_of<T: Once>(
         units: units.send,
         read: units.take,
     });
-    let (asks, answers) = table.split();
+    let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
+    let (secrets, token) = (&mut secrets, &mut token);
+    let (asks, mut answers) = table.split();
     let (ask_curve, _nobody_asks) = curve.split();
     let (ask_down, asked_down) = down.split();
-    let (secrets, token) = (&mut secret::Desk::new(), &mut Exchange::new());
     let (_asker, secret_answers) = secrets.split();
     let (ask_token, _token) = token.split();
 
@@ -526,13 +527,13 @@ fn access_point_of<T: Once>(
             &mut Ground::<{ size_of::<ControllerIn>() }>::new(),
         );
         let (making, book) = (
-            &mut MaybeUninit::uninit(),
-            &mut MaybeUninit::<Book<_>>::uninit(),
+            Box::leak(Box::new(MaybeUninit::uninit())),
+            Box::leak(Box::new(MaybeUninit::<Book<_>>::uninit())),
         );
         let controller = pin!(async {
             match access_point_alone::serve(
                 Program::<Model<T>, PEERS, CLIENTS, UNITS> {
-                    ends: Ends {
+                    ends: &mut Ends {
                         radio: radio::ControllerEnd {
                             commands: radio.send,
                             ends: radio.take,
@@ -571,7 +572,7 @@ fn access_point_of<T: Once>(
                         ),
                         under_the_port: ask_down,
                     },
-                    answers,
+                    answers: &mut answers,
                     secrets: (secret_answers, ask_token),
                     making,
                     book,

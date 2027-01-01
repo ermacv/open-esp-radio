@@ -189,6 +189,19 @@ fn an_address_in_use_rests_and_another_is_probed() {
     });
 }
 
+/// An answer that is read behind the offer's whole time says the same: the address is no place for its client again.
+#[test]
+fn an_answer_read_late_still_rests_the_address() {
+    serve::<2>(probing(), |access| {
+        let (requests, _) = asked(access, at(0), &Ask::discover(CLIENT));
+        assert_eq!(requests, [leased(0)]);
+        let late = at(WAIT + OFFER * 1000);
+        assert_eq!(answers(access, late, SQUATTER, leased(0)).len(), 1);
+        let (requests, told) = out(access, late);
+        assert_eq!((requests, told.len()), (vec![leased(1)], 0));
+    });
+}
+
 /// With no other address left the client hears nothing, and its next
 /// DISCOVER tells why.
 #[test]

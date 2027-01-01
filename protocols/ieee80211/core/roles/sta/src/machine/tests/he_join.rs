@@ -1019,7 +1019,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         {
             let decided = negotiate(
                 asked,
-                (Some(power()), UnmetHe::Binding),
+                (Some(power().ul_mu_power), UnmetHe::Binding),
                 access_point,
                 &[below],
                 scanned,
@@ -1037,7 +1037,6 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
                     phy,
                     NegotiatedPhy::He {
                         peer: peer.unwrap(),
-                        power_capability: power().power_capability,
                         he_ul_mu_power: power().ul_mu_power,
                     }
                 ),
@@ -1051,7 +1050,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let decided = |formats| {
         negotiate(
             &request(formats, Width::Mhz20),
-            (Some(power()), UnmetHe::Binding),
+            (Some(power().ul_mu_power), UnmetHe::Binding),
             &bare,
             &[below],
             scanned,
@@ -1645,5 +1644,74 @@ fn the_width_and_the_protection_follow_every_beacon() {
             world.run(now);
             assert_eq!(told(&mut world), 0);
         }
+    });
+}
+
+/// `frame` of a network that manages the spectrum: Germany's 20 dBm on channels 1 to 13, less `constraint`.
+fn managed(frame: &[u8], constraint: u8) -> Vec<u8> {
+    let mut frame = with_element(frame, &[7, 6, b'D', b'E', b' ', 1, 13, 20]);
+    frame = with_element(&frame, &[32, 1, constraint]);
+    frame[35] |= 1;
+    frame
+}
+
+/// The network's most power is told before the first frame to it, once a change of it, and taken back as the station
+/// leaves; a beacon that says nothing of it ends it, and so does one of a network that manages the spectrum no more.
+#[test]
+fn the_networks_most_power_is_followed_from_the_join_to_the_leave() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    use oer_protocols_ieee80211_wire::network_power::NetworkPower;
+    let most = |dbm| NetworkPower::AtMost(oer_portable_values_power::Dbm::new(dbm));
+    let powers = |seen: &[Seen]| -> Vec<NetworkPower> {
+        seen.iter()
+            .filter_map(|seen| match seen {
+                Seen::Power(limit) => Some(*limit),
+                _ => None,
+            })
+            .collect()
+    };
+    installed(|mint| {
+        let ht = access_point_beacon(PhyFormat::Ht);
+        let request = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        let (mut world, sent) = associating(mint, request, &managed(&ht, 6));
+        // The request says that the station manages the spectrum, and the powers that it can send at.
+        assert_eq!(sent[25] & 1, 1);
+        assert!(
+            sent.windows(4)
+                .any(|element| element == [33, 2, (-11_i8) as u8, 20])
+        );
+        // Behind them the channels that it scans.
+        let powers_at = sent.windows(2).position(|element| element == [33, 2]);
+        let behind = powers_at.map(|place| &sent[place + 4..place + 10]);
+        assert_eq!(behind, Some(&[36, 4, 1, 1, 6, 1][..]));
+        let before = world.take();
+        assert_eq!(powers(&before), [most(14)]);
+        let told = position(&before, |seen| matches!(seen, Seen::Power(_)));
+        let first = position(
+            &before,
+            |seen| matches!(seen, Seen::Transmit { subtype, .. } if *subtype == 0x00b0),
+        );
+        assert!(first.is_some() && told < first, "{before:?}");
+        world.receive(at(31), &response(&[]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let _joined = world.take();
+        let rows = [
+            (managed(&ht, 6), None),
+            (managed(&ht, 17), Some(most(3))),
+            (managed(&ht, 17), None),
+            (ht.clone(), Some(NetworkPower::Unlimited)),
+            (managed(&ht, 1), Some(most(19))),
+        ];
+        for (turn, (frame, expected)) in rows.into_iter().enumerate() {
+            let now = at(40 + turn as u32);
+            world.receive(now, &frame);
+            world.run(now);
+            let expected: Vec<_> = expected.into_iter().collect();
+            assert_eq!(powers(&world.take()), expected, "{turn}");
+        }
+        world.command(at(60), 2, StaCommand::Disconnect).unwrap();
+        world.run(at(60));
+        assert_eq!(powers(&world.take()), [NetworkPower::Unlimited]);
     });
 }

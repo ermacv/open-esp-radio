@@ -132,8 +132,8 @@ pub struct SaeClaim(Claimed);
 
 impl SaeCommitted {
     /// The Commit's scalar and element.
-    pub const fn values(&self) -> &SaeCommitValues {
-        &self.own.values
+    pub fn values(&self) -> SaeCommitValues {
+        self.own.values()
     }
 
     /// Look at the access point's Commit; nothing is computed but the salt of a long list
@@ -149,7 +149,7 @@ impl SaeCommitted {
         peer: SaeOfferedCommit<'_>,
         engines: &mut E,
     ) -> Result<SaeClaim, SaeUnread> {
-        match likeness(&peer.values, &self.own.values) {
+        match likeness(&peer.values, &self.own.values()) {
             Likeness::Another => {}
             Likeness::Same => return Err(SaeError::Reflection.into()),
             Likeness::Half => return Err(SaeError::HalfReflected.into()),

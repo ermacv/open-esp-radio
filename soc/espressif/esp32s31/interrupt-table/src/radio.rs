@@ -15,7 +15,7 @@ use oer_soc_espressif_esp32s31_composition::crypto::{
     self, EccEngine, EccEvents, EccHears, EccRight, EccWaits,
 };
 use oer_soc_espressif_esp32s31_composition::level_alarm::Timg0LevelAlarm;
-use oer_soc_espressif_esp32s31_composition::start::{First, Hart0, StartFault, SystemClock};
+use oer_soc_espressif_esp32s31_composition::start::{First, Hart0, SystemClock};
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{self as driver, MacRaise, mac_hand_over};
@@ -165,14 +165,9 @@ fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
             clock,
         } = start;
         let timer = LevelTimer::new(clock);
-        pinned!(
-            body = async {
-                pinned!(served = role::data_level(start, line.closed(own.hart()), &timer));
-                served.await
-            }
-        );
+        pinned!(served = role::data_level(start, line.closed(own.hart()), &timer));
         let mut alarm = alarm.on(own.hart());
-        level::drive(&timer, &mut alarm, body).await
+        level::drive(&timer, &mut alarm, served).await
     }
 }
 
@@ -202,6 +197,8 @@ pub struct Devices {
 pub struct Parts {
     pub session: shared::Session<Table>,
     pub controller: role::Controller<Table>,
+    /// What its future borrows.
+    pub controller_ends: role::ControllerEnds,
     pub curve: Curve,
     /// The application's ends.
     pub asks: role::Asks,
@@ -248,10 +245,6 @@ impl Curve {
 
 /// Bind the rows, put the radio together in its places and start the data's level. No register of the
 /// radio is written.
-///
-/// # Errors
-///
-/// What the radio is made over does not fit: by its name.
 pub fn start(
     hart: &Hart0<InterruptTable>,
     rights: Rights<First>,
@@ -259,7 +252,7 @@ pub fn start(
     devices: Devices,
     (identity, clock): (shared::Identity, SystemClock),
     settings: &'static role::Settings,
-) -> Result<(Parts, Rights<OfProgram>), StartFault> {
+) -> (Parts, Rights<OfProgram>) {
     let Devices {
         radio: hardware,
         reference,
@@ -334,6 +327,7 @@ pub fn start(
         level,
         session,
         controller,
+        controller_ends,
         curve,
         asks,
         secrets,
@@ -371,6 +365,7 @@ pub fn start(
     let parts = Parts {
         session,
         controller,
+        controller_ends,
         curve: Curve {
             ecc: block.served(right),
             memories,
@@ -384,5 +379,5 @@ pub fn start(
         network: NetworkClaim::of(of_network),
         net,
     };
-    Ok((parts, rights))
+    (parts, rights)
 }

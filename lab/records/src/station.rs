@@ -20,6 +20,7 @@ pub struct StationProfile {
     pub channel: u8,
     pub security: StationSecurity,
     pub address: StationAddress,
+    pub power: StationPower,
 }
 
 impl core::fmt::Debug for StationProfile {
@@ -27,8 +28,8 @@ impl core::fmt::Debug for StationProfile {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
             f,
-            "StationProfile({}, {}, {:?}, {:?})",
-            self.ssid, self.channel, self.security, self.address
+            "StationProfile({}, {}, {:?}, {:?}, {:?})",
+            self.ssid, self.channel, self.security, self.address, self.power
         )
     }
 }
@@ -43,6 +44,16 @@ pub enum StationSecurity {
     Wpa3,
     /// The same, and it reads the elements of RSN overriding, where a network may have SAE alone.
     Wpa3Overriding,
+}
+
+/// Whether it sleeps.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StationPower {
+    Awake,
+    /// Between its frames: when, its radio's driver decides, and the access point keeps what is for it meanwhile
+    /// (IEEE Std 802.11-2024, 11.2.3).
+    Saves,
 }
 
 /// Where its address is from.
@@ -80,6 +91,16 @@ pub struct StationLeft {
     /// The packets that its radio's interface sent and received from `Ready` on.
     pub sent: u64,
     pub received: u64,
+}
+
+/// A station that tried to join for a while: a refusal is the result.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StationTried {
+    /// How often it was in the network with its keys.
+    pub joins: u32,
+    /// What its program told of the refusals, each once, with its reason, and nobody's name.
+    pub refusals: Vec<String>,
 }
 
 /// The address by which the wired host reaches the access point that the router joined: every packet to it goes over

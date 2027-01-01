@@ -515,13 +515,13 @@ impl<const H: u8> Lines<H> {
     }
 
     /// Both harts' lines as they stand: hart `H`'s own, then the other's.
-    fn stand(&self) -> [[u32; ip::COUNT]; 2] {
-        [
-            core::array::from_fn(|line| Index::new(line).map_or(0, |line| word(&self.seen, line))),
-            core::array::from_fn(|line| {
-                Index::new(line).map_or(0, |line| word(&self.other_seen, line))
-            }),
-        ]
+    fn stand(&self, [own, other]: &mut [[u32; ip::COUNT]; 2]) {
+        for (at, stands) in own.iter_mut().enumerate() {
+            *stands = Index::new(at).map_or(0, |line| word(&self.seen, line));
+        }
+        for (at, stands) in other.iter_mut().enumerate() {
+            *stands = Index::new(at).map_or(0, |line| word(&self.other_seen, line));
+        }
     }
 }
 
@@ -702,7 +702,7 @@ pub fn give<const H: u8, const T: u8>(asked: Ring, on: &OnHart<H>) -> Rung {
             break;
         }
         if round == 1 {
-            before = lines.stand();
+            lines.stand(&mut before);
         }
         // The hart is in its state by then, asleep if it sleeps.
         until(MICRO.wrapping_mul(2), || false);
@@ -756,7 +756,9 @@ pub fn give<const H: u8, const T: u8>(asked: Ring, on: &OnHart<H>) -> Rung {
         if round == asked.rounds {
             // A second entry has its time, and then the lines are looked at.
             until(QUIET, || false);
-            rung.differing = differing(&before, &lines.stand());
+            let mut behind = [[0; ip::COUNT]; 2];
+            lines.stand(&mut behind);
+            rung.differing = differing(&before, &behind);
         }
         side.over.store(round, SeqCst);
     }
@@ -794,7 +796,8 @@ pub fn both<const H: u8, const T: u8>(asked: RingBoth, on: &OnHart<H>) -> Half {
     };
     // Both have their lines open before either looks at them.
     until(STEP, || other.ready.load(SeqCst) == 1);
-    let before = lines.stand();
+    let mut before = [[0; ip::COUNT]; 2];
+    lines.stand(&mut before);
     let mut draws = asked.seed.wrapping_add(u32::from(H)) | 1;
     for _ in 0..asked.rounds {
         // A xorshift of 32 bits, as the waiters'.
@@ -839,7 +842,9 @@ pub fn both<const H: u8, const T: u8>(asked: RingBoth, on: &OnHart<H>) -> Half {
     mine.over.store(1, SeqCst);
     until(STEP, || other.over.load(SeqCst) == 1);
     until(QUIET, || false);
-    half.differing = differing(&before, &lines.stand());
+    let mut behind = [[0; ip::COUNT]; 2];
+    lines.stand(&mut behind);
+    half.differing = differing(&before, &behind);
     half.beside = mine.beside.load(SeqCst);
     half.entries = mine.entries.load(SeqCst);
     mine.ready.store(2, SeqCst);
@@ -907,7 +912,9 @@ pub fn windows(on: &OnHart<0>) -> Windowed {
         let theirs: [u32; ip::COUNT] = core::array::from_fn(|line| {
             MEETING.lines.get(line).map_or(0, |line| line.load(SeqCst))
         });
-        let [mine, window] = lines.stand();
+        let mut stands = [[0; ip::COUNT]; 2];
+        lines.stand(&mut stands);
+        let [mine, window] = stands;
         let pends = Index::get(MSIP);
         oer_hil_services_hart_1::Look {
             answered,

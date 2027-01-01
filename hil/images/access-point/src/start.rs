@@ -9,9 +9,9 @@ use core::future::Future;
 use core::pin::Pin;
 
 use embassy_futures::select::select;
-use oer::access_point::{ArbiterPolicy, EdcaParameterSet, Engines, Pair, SupportedEdca};
+use oer::access_point::{Engines, Pair};
 use oer::esp32s31::access_point::{
-    self, Addresses, Heard, NetPort, NetworkBrand, Random, RfPolicy, Settings, TellsLevel as Level,
+    self, Addresses, Heard, NetPort, NetworkBrand, Random, TellsLevel as Level,
 };
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::{
@@ -20,11 +20,11 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::Server;
-use oer::time::{Clock, Duration, Timer};
+use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::Ends;
-use oer_hil_echo::radio::{self, COPIES, Made, Places};
+use oer_hil_echo::radio::{self, Made, Places};
 use oer_hil_echo::speed::NothingBeside;
 use oer_hil_echo::users as echo;
 use oer_hil_services_access_point::Request;
@@ -34,34 +34,9 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_access_point::commands::Commands;
 use oer_hil_images_access_point::network::{self, serving};
+use oer_hil_images_access_point::services;
+use oer_hil_images_access_point::settings::start::SETTINGS;
 use oer_hil_images_access_point::stands::{AsksClients, AsksStanding, Reads, Said, Table, follow};
-use oer_hil_images_access_point::{services, settings};
-
-/// The numbers of the radio's composition, none of them tuned.
-static SETTINGS: Settings = Settings {
-    serving: match access_point::serving(&settings::DOMAIN, settings::CHANNEL, None) {
-        Ok(serving) => serving,
-        Err(_) => panic!("the domain or the chip refuses the channel"),
-    },
-    rf: RfPolicy::vendor(Duration::from_secs(1)),
-    failing: &settings::FAILING,
-    retry: &settings::RETRY,
-    arbiter: match ArbiterPolicy::DEFAULT.beside(settings::BEACONS) {
-        Ok(policy) => policy,
-        Err(_) => panic!("the times fit together"),
-    },
-    edca: match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
-        Some(edca) => edca,
-        None => panic!("the chip contends by them"),
-    },
-    policy: settings::CLIENTS,
-};
-
-const _: () = {
-    if COPIES != access_point::COPIES {
-        panic!("the pool has a block for each place that the data's level copies into");
-    }
-};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -75,7 +50,7 @@ type OfLeases = Next<OfMemory>;
 static LEASES: Place<OfLeases, network::Table> = Place::new(network::Table::new(network::TERMS));
 type OfClients = Next<OfLeases>;
 /// Who is on it, in the place that the application lends.
-static CLIENTS: Place<OfClients, Table> = Place::new(Table::EMPTY);
+static CLIENTS: Place<OfClients, Table> = Place::new(Table::nobody());
 type OfSpeed = Next<OfClients>;
 /// The host's questions for datagrams, to the owner of the network's socket.
 static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::new(Exchange::new());
@@ -145,7 +120,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             time.clock,
         ),
         &SETTINGS,
-    )?;
+    );
     let (writer, rights) = rights.next();
     let (memory, rights) = rights.next();
     let (leases, rights) = rights.next();
@@ -155,6 +130,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let access_point::Parts {
         session,
         controller,
+        mut controller_ends,
         curve,
         asks,
         secrets,
@@ -185,7 +161,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
     match runs(
-        (session, controller, curves),
+        (session, (controller, &mut controller_ends), curves),
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
@@ -244,9 +220,9 @@ struct Beside<'a, C> {
 
 /// The radio's futures lie here, and none of them ends.
 fn runs<C: Clock>(
-    (session, controller, curves): (
+    (session, (controller, ends), curves): (
         access_point::Session,
-        access_point::Controller,
+        (access_point::Controller, &mut access_point::ControllerEnds),
         Pin<&mut impl Future<Output = ()>>,
     ),
     (engines, random): (&mut impl Engines, &mut Random),
@@ -254,7 +230,7 @@ fn runs<C: Clock>(
     beside: Beside<'_, C>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
-    pinned!(control = controller.run(engines, random, timer));
+    pinned!(control = controller.run(ends, engines, random, timer));
     users((radio, control, curves), timer, beside)
 }
 

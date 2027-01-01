@@ -641,10 +641,11 @@ fn with_secrets<T: Once>(
         units: receive,
         read: raise,
     };
-    let (asks, answers) = desk.split();
+    let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
+    let (secrets, token) = (&mut secrets, &mut token);
+    let (asks, mut answers) = desk.split();
     let (ask_curve, _nobody_asks) = curve.split();
     let (ask_down, asked_down) = down.split();
-    let (secrets, token) = (&mut secret::Desk::new(), &mut Exchange::new());
     let (asker, secret_answers) = secrets.split();
     let (ask_token, token) = token.split();
 
@@ -702,7 +703,7 @@ fn with_secrets<T: Once>(
         let controller = pin!(async {
             match application::serve::<Model<T>, _, _, _, _, UNITS, 2, _, _, _>(
                 Program {
-                    ends: Ends {
+                    ends: &mut Ends {
                         radio: radio_up,
                         station: station_up,
                         units: units_up,
@@ -717,7 +718,7 @@ fn with_secrets<T: Once>(
                         curve: ask_curve,
                         under_the_port: ask_down,
                     },
-                    answers,
+                    answers: &mut answers,
                     secrets: (secret_answers, ask_token),
                     making: Box::leak(Box::new(MaybeUninit::uninit())),
                     rounds: RoundsATurn::new(core::num::NonZeroU16::new(16).unwrap()),

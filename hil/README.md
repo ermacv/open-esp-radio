@@ -29,6 +29,7 @@ layout, since the placement of the code alone moves it.
 | Image | Services |
 | --- | --- |
 | [`hil-access-point`](images/access-point/README.md) | access point, link |
+| [`hil-access-point-two-harts`](images/access-point-two-harts/README.md) | access point, link |
 | [`hil-aes`](images/aes/README.md) | AES |
 | [`hil-network`](images/network/README.md) | Ethernet |
 | [`hil-network-two-harts`](images/network-two-harts/README.md) | Ethernet |
@@ -43,6 +44,7 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 | Scenario | Image | Checks |
 | --- | --- | --- |
 | [`access-point`](scenarios/access-point/README.md) | [`hil-access-point`](images/access-point/README.md) | An access point of ours serves the stand's router, by WPA2 and by WPA3: a lease, echoes and datagrams over the air, a network that ends with its client on it and comes again |
+| [`access-point-two-harts`](scenarios/access-point-two-harts/README.md) | [`hil-access-point-two-harts`](images/access-point-two-harts/README.md) | The same cases with the network on hart 1, and the radio and the console on hart 0 |
 | [`aes`](scenarios/aes/README.md) | [`hil-aes`](images/aes/README.md) | The product hardware RFC 3394 key unwrap against the RFC's known answer and an independent host wrap |
 | [`network`](scenarios/network/README.md) | [`hil-network`](images/network/README.md) | A network without a radio: a lease from the host, datagrams, pings and a stream there and back over Ethernet frames carried by the console, and what the network counted |
 | [`network-two-harts`](scenarios/network-two-harts/README.md) | [`hil-network-two-harts`](images/network-two-harts/README.md) | The same cases with the network on hart 1 and the console on hart 0 |

@@ -59,6 +59,41 @@ fn a_whole_crash_stack_fits_a_frame() {
     assert_eq!(transmit(&whole), whole);
 }
 
+/// The host reads a stack that is written from where it is kept as one that was put together.
+#[test]
+fn a_crash_stack_is_told_from_where_it_is_kept() {
+    struct Kept(&'static [(u16, u32)]);
+    impl KeepsAddresses for Kept {
+        fn found(&self) -> impl Iterator<Item = FoundAddress> {
+            let address = |&(words, address)| FoundAddress { words, address };
+            self.0.iter().map(address)
+        }
+    }
+    for kept in [&[][..], &[(3, 0x5000_0010), (900, 0x5000_2000)]] {
+        let mut frame = [0; PLACE];
+        let head = Head {
+            start: 0,
+            number: 0,
+        };
+        let mut frame = write_answer(
+            &mut frame,
+            head,
+            RequestNumber(1),
+            &CrashStackTold(Kept(kept)),
+        )
+        .expect("a frame");
+        let mut receiver = Receiver::<PLACE>::new();
+        let Some(Piece::Frame(frame)) = receiver.next(&mut frame) else {
+            panic!("one frame")
+        };
+        let Ok(Sent::Answer(answer)) = frame.sent() else {
+            panic!("an answer")
+        };
+        let heard: CrashStack = read(answer.payload).expect("the stack");
+        assert!(heard.found.into_iter().eq(Kept(kept).found()));
+    }
+}
+
 /// The boot evidence with the largest end of each kind fits one frame.
 #[test]
 fn the_largest_end_fits_a_frame() {

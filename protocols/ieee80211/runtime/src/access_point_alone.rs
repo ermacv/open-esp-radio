@@ -305,12 +305,14 @@ pub struct Book<const CLIENTS: usize> {
 
 impl<const CLIENTS: usize> Book<CLIENTS> {
     /// No network and nobody.
-    pub const EMPTY: Self = Self {
-        network: NetworkStands::None,
-        say_network: Say::Owed,
-        clients: Clients::EMPTY,
-        say_clients: Say::Owed,
-    };
+    const fn nobody() -> Self {
+        Self {
+            network: NetworkStands::None,
+            say_network: Say::Owed,
+            clients: Clients::nobody(),
+            say_clients: Say::Owed,
+        }
+    }
 
     /// The network stands so. One that does not serve has nobody.
     fn stands(&mut self, network: NetworkStands) {
@@ -468,6 +470,7 @@ where
 
 /// What the task has for the program's life beside its machines' grounds.
 pub struct Program<
+    'l,
     'p,
     't,
     X: Composed,
@@ -475,9 +478,10 @@ pub struct Program<
     const CLIENTS: usize,
     const UNITS: usize,
 > {
-    pub ends: Ends<'p, X, PEERS, CLIENTS, UNITS>,
+    /// The task's future borrows these and the answers, which are the most of it: they stay where they were made.
+    pub ends: &'l mut Ends<'p, X, PEERS, CLIENTS, UNITS>,
+    pub answers: &'l mut Answers<'p, 't, CLIENTS>,
     pub rest: AtRest<'p, X, CLIENTS>,
-    pub answers: Answers<'p, 't, CLIENTS>,
     /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
     pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
     /// Where the secret that is made lies meanwhile.
@@ -517,7 +521,7 @@ pub fn serve<
     const MACHINE: usize,
     const CONTROLLER: usize,
 >(
-    program: Program<'p, '_, X, PEERS, CLIENTS, UNITS>,
+    program: Program<'_, 'p, '_, X, PEERS, CLIENTS, UNITS>,
     grounds: Grounds<'_, ARBITER, MACHINE, CONTROLLER>,
     (config, policies): (impl Fn() -> ApConfig<X::Caps>, &Policies<X::Caps>),
     lent: Lent<'_, E, G, W>,
@@ -532,9 +536,9 @@ where
     W: EventSink<ApDrop>,
 {
     let Program {
-        mut ends,
+        ends,
+        answers,
         mut rest,
-        mut answers,
         secrets: (secrets, token_curve),
         making,
         book,
@@ -545,12 +549,12 @@ where
     async move {
         // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
         let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
-        let book = book.write(Book::EMPTY);
+        let book = book.write(Book::nobody());
         // The secrets are made beside all of it, also where there is no installation.
         let secrets = making.write(Making::new(secrets, token_curve, rounds));
         loop {
             rest = {
-                let (ends, answers, book) = (&mut ends, &mut answers, &mut *book);
+                let (ends, answers, book) = (&mut *ends, &mut *answers, &mut *book);
                 let (curve, under, secrets) = (&mut curve, &mut under, &mut *secrets);
                 let (config, policies) = (&config, policies);
                 let (engines, random) = (&mut *lent.engines, &mut *lent.random);

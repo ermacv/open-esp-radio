@@ -22,7 +22,8 @@ pub enum Either<A, B> {
 /// and the event, which goes from where it lies into the frame. It is asked for one only while
 /// the host has given credit. Where the event is to be made of what lies in a queue, the
 /// observing value names a type of its own for it, `stream start (poll_ticks, next_ticks: Ticks)`,
-/// which is the same message by its key.
+/// which is the same message by its key. An observation's answer may have one too,
+/// `observe give: Given`.
 ///
 /// ```ignore
 /// oer_protocols_host_link_device::service! {
@@ -95,11 +96,11 @@ macro_rules! __service {
     (
         @split $meta:tt $vis:tt $name:tt $observer:tt $commands:tt $commander:tt
         [$($all:tt)*] [$($observe:tt)*] [$($stream:tt)*] [$($command:tt)*] ;
-        $variant:ident($ty:ty) => observe $method:ident $(, $($rest:tt)*)?
+        $variant:ident($ty:ty) => observe $method:ident $(: $told:ident)? $(, $($rest:tt)*)?
     ) => {
         $crate::__service! {
             @split $meta $vis $name $observer $commands $commander
-            [$($all)* ($ty)] [$($observe)* ($method $ty)] [$($stream)*] [$($command)*] ;
+            [$($all)* ($ty)] [$($observe)* ($method [$($told)?] $ty)] [$($stream)*] [$($command)*] ;
             $($($rest)*)?
         }
     };
@@ -132,7 +133,7 @@ macro_rules! __service {
         @split [$(#[$meta:meta])*] [$vis:vis] [$name:ident] [$observer:ident]
         [$commands:ident] [$($commander:ident)?]
         [$(($ty:ty))*]
-        [$(($om:ident $oty:ty))*]
+        [$(($om:ident $told:tt $oty:ty))*]
         [$(($sm:ident $spoll:ident $snext:tt $sty:ty))*]
         [$(($cv:ident $cm:ident $cty:ty))*] ;
     ) => {
@@ -163,10 +164,7 @@ macro_rules! __service {
         /// What answers the service's observations, at once, and gives its streams' events.
         $vis trait $observer {
             $(
-                fn $om(
-                    &mut self,
-                    request: $oty,
-                ) -> <$oty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'_>;
+                $crate::__observes! { $om $told $oty }
             )*
             $(
                 /// Opens the stream, anew if it is open.
@@ -205,7 +203,7 @@ macro_rules! __service {
                     return match $crate::oer_protocols_host_link_wire::read::<$oty>(asked.payload)
                     {
                         Ok(request) => $crate::serve::Served::Observed(
-                            frame.write(&observer.$om(request)),
+                            frame.answer::<$oty, _>(&observer.$om(request)),
                         ),
                         Err(_) => $crate::serve::Served::Undecoded(frame),
                     };
@@ -283,6 +281,26 @@ macro_rules! __say {
             None => $sm.say::<$sty, _>($place, || $observer.$snext()),
             Some(_at) => $crate::__say! { _at $place $observer [$($rest)*] },
         }
+    };
+}
+
+/// The method of an observation, and its answer's type where the observing value names one of its own.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __observes {
+    ($om:ident [] $ty:ty) => {
+        fn $om(
+            &mut self,
+            request: $ty,
+        ) -> <$ty as $crate::oer_protocols_host_link_wire::Endpoint>::Response<'_>;
+    };
+    ($om:ident [$told:ident] $ty:ty) => {
+        /// The answer as it is written here: the same message, whose octets it may take from their
+        /// place only as they are written.
+        type $told<'a>: $crate::oer_protocols_host_link_wire::Message
+        where
+            Self: 'a;
+        fn $om(&mut self, request: $ty) -> Self::$told<'_>;
     };
 }
 

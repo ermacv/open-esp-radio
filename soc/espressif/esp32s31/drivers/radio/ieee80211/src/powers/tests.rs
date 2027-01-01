@@ -105,3 +105,30 @@ fn the_least_limit_of_a_channel_is_its_ceiling() {
         "a channel leaves nothing of the last"
     );
 }
+
+/// The network's limit is of what the antenna radiates, and only lowers: it holds on each channel until the next word, and
+/// a run begins without it. The radio sends at its least where the network asks for less.
+#[test]
+fn a_network_only_lowers_the_powers_and_never_below_the_least() {
+    let most = |dbm| NetworkPower::AtMost(Dbm::new(dbm));
+    let mut powers = ChannelPowers::new(Named, LIMITS, permitted(1));
+    for (network, expected) in [
+        (most(14), 11 * 4),
+        (most(30), 17 * 4),
+        (most(20), 17 * 4),
+        (most(-8), -11 * 4),
+        (most(-9), -11 * 4),
+        (most(i8::MIN), -11 * 4),
+        (NetworkPower::Unlimited, 17 * 4),
+    ] {
+        powers.limited(network);
+        assert_eq!(ceiling(&powers), expected, "{network:?}");
+    }
+    powers.limited(most(12));
+    powers.tuned(permitted(13), None);
+    assert_eq!(ceiling(&powers), 7 * 4, "the channel's is less");
+    powers.tuned(permitted(1), None);
+    assert_eq!(ceiling(&powers), 9 * 4, "it holds behind a move");
+    powers.started(permitted(1), None);
+    assert_eq!(ceiling(&powers), 17 * 4, "the next run has none");
+}

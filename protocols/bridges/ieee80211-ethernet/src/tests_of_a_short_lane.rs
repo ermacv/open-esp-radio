@@ -141,6 +141,41 @@ fn what_finds_no_cell_goes_in_the_next_pass() {
     nothing_is_lost::<1>();
 }
 
+/// The marks lie there from one pair of ends to the next, and what the last pair knew of a link is none of the next
+/// one's: its first word of the same peer goes at once, though the last one's was not told as read.
+#[test]
+fn a_new_pair_of_ends_knows_no_link_of_the_last_one() {
+    let mut marks = Marks::new();
+    for pair in 0..2 {
+        let waker = AtomicWaker::new;
+        let mut lanes = Lanes::<
+            ModelRoom,
+            ModelLent,
+            Place,
+            PEERS,
+            1500,
+            1,
+            1,
+            COPIES,
+            4,
+            _,
+            _,
+            OnItsOwnHart,
+        >::of(waker(), waker(), waker(), waker(), waker(), waker());
+        let places = (
+            &mut *Box::leak(Box::new_uninit()),
+            &mut *Box::leak(Box::new_uninit()),
+        );
+        let (radio, port) = lanes.split(&mut marks, places, Interface::AccessPoint);
+        assert_eq!(port.link().state, LinkState::Down, "pair {pair}");
+        radio.linked(Peer::new(0).unwrap(), Eui48::BROADCAST, Duration::ZERO);
+        let _ready = port.register(&mut Context::from_waker(Waker::noop()));
+        let read = port.take_frame(|_, _| unreachable!("no unit was lent"));
+        assert!(matches!(read, Taken::Read | Taken::Empty));
+        assert_eq!(port.link().state, LinkState::Up, "pair {pair}");
+    }
+}
+
 /// What crosses the engine for a unit, for frames and for a buffer is two machine words at the most.
 #[test]
 fn a_cell_and_places_are_two_words() {
