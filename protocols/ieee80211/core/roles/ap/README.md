@@ -270,6 +270,9 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `agreements` | not read; how the access point negotiates agreements for what it sends (`TxBlockAckPolicy`), or that it negotiates none | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
+**There are two sets of contention.** What the clients go by is what the beacon tells them (`Advertisement::wmm`), and the
+composition gives it. What the access point's own frames go by is `ApConfig::edca`, which the program gives.
+
 ## Limits
 
 - **Two of its clients cannot reach each other.** What a client sends goes to the access point's own network, a

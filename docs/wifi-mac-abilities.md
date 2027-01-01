@@ -111,6 +111,7 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
 | Two roles at once | **seen** | A station of one network and the access point of another, a group key of one Key ID in each (`HW_WIFIMAC_ONE_KEY_ID_IN_BOTH_ROLES_20261225`) | |
 | Beacons at their time | **used** | Queue 4 (`HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227`) | |
 | The last receive buffer kept for a frame that matters | **used** | By a table of rules (`HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230`) | |
+| What is received sorted into rings, by TID or access category | **none known** | One ring, and the vendor's software has one list behind it (`BLOB_LIBPP_ONE_RECEIVE_RING_20270101`) | What registers without a name do |
 | Fewer interrupts: one for a number of received units | **used** | `HW_WIFIMAC_RX_UNITS_PER_INTERRUPT_20261228` | |
 | Chains sent one behind another in a TXOP | **not asked** | Three lists of fifteen (`BLOB_MAC_TXOP_LIST_20261103`) | What becomes of a list behind a lost answer |
 | Beacons that say nothing new kept from the processor | **not asked** | The filter and its checksum (`BLOB_MAC_BEACON_FILTER_ABORT_20261103`) | Which beacons it keeps back |
