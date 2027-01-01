@@ -10,7 +10,7 @@ use super::{
     ExpandedField, ExpandedRegister, Location,
     error::{Error, ErrorKind, refused},
     joined::{Absent, Block, Feed, Joined},
-    source::{Bus, Instance, PowerDomain, RootFile},
+    source::{Bus, Direction, Instance, PowerDomain, RootFile},
 };
 
 pub(super) fn check(
@@ -32,6 +32,8 @@ pub(super) fn check(
     check_selectors(context, root, &fields, &clocks)?;
     check_buses(context, &root.buses)?;
     let domains = check_domains(context, &root.power_domains, &fields)?;
+    check_requests(context, root)?;
+    check_sleep(context, root, &fields)?;
     for instance in &root.instances {
         let context = Context {
             path: &instance.file,
@@ -286,6 +288,134 @@ fn check_domains<'a>(
         }
     }
     Ok(names)
+}
+
+/// A number of a DMA controller stands for one thing in one way, and two rows of one number only
+/// where each says another part of one instance.
+fn check_requests(context: Context<'_>, root: &RootFile) -> Result<(), Error> {
+    let mut asked: BTreeMap<_, (&str, Option<&str>)> = BTreeMap::new();
+    for request in &root.dma_requests {
+        let entity = format!("{}.request.{}", request.controller, request.number);
+        let fail = |reason: String| refused(context, &entity, ErrorKind::Tree(reason));
+        context.sources(&entity, &request.sources)?;
+        for name in [&request.controller, &request.instance] {
+            if !root.instances.iter().any(|instance| instance.name == *name) {
+                return Err(refused(
+                    context,
+                    &entity,
+                    ErrorKind::UnknownInstance(name.clone()),
+                ));
+            }
+        }
+        doubted(context, &entity, request.doubt.as_deref())?;
+        let ways = match request.direction {
+            Some(way) => vec![way],
+            None => vec![Direction::In, Direction::Out],
+        };
+        for way in ways {
+            let who = (request.instance.as_str(), request.part.as_deref());
+            if let Some((instance, part)) =
+                asked.insert((&request.controller, request.number, way), who)
+                && (instance != who.0 || part.is_none() || who.1.is_none() || part == who.1)
+            {
+                return Err(fail(format!("stands for {instance} too")));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A sleep's map has a row for each of its bits from 0 on, and two for one only where each says
+/// why the number may be another.
+fn check_sleep(
+    context: Context<'_>,
+    root: &RootFile,
+    fields: &BTreeMap<&str, &ExpandedField>,
+) -> Result<(), Error> {
+    let mut maps = BTreeSet::new();
+    for map in &root.sleep_maps {
+        let fail = |reason: String| refused(context, &map.name, ErrorKind::Tree(reason));
+        check_name(&map.name, false).map_err(|kind| refused(context, &map.name, kind))?;
+        context.sources(&map.name, &map.sources)?;
+        if !maps.insert(&map.name) {
+            return Err(refused(
+                context,
+                &map.name,
+                mmio::ErrorKind::Duplicate(format!("sleep map {}", map.name)),
+            ));
+        }
+        let mut width = 0_u32;
+        for identity in &map.fields {
+            let field = fields.get(identity.as_str()).ok_or_else(|| {
+                refused(
+                    context,
+                    &map.name,
+                    ErrorKind::UnknownField(identity.clone()),
+                )
+            })?;
+            width = width.saturating_add(bits(field.width));
+        }
+        let mut told: BTreeMap<u8, bool> = BTreeMap::new();
+        let mut names = BTreeSet::new();
+        for gate in &map.gates {
+            let entity = format!("{}.{}", map.name, gate.name);
+            doubted(context, &entity, gate.doubt.as_deref())?;
+            if !names.insert(&gate.name) {
+                return Err(fail(format!("names {} twice", gate.name)));
+            }
+            if u32::from(gate.bit) >= width {
+                return Err(fail(format!("{} lies outside its fields", gate.name)));
+            }
+            if let Some(doubted) = told.insert(gate.bit, gate.doubt.is_some())
+                && !(doubted && gate.doubt.is_some())
+            {
+                return Err(fail(format!(
+                    "two rows of bit {}, and not both say why it may be another",
+                    gate.bit
+                )));
+            }
+            match &gate.of {
+                Joined::Rows(rows) if rows.is_empty() => {
+                    return Err(fail(format!("{} is of nobody, and no reason", gate.name)));
+                }
+                Joined::Rows(rows) => {
+                    if let Some(unknown) = rows
+                        .iter()
+                        .find(|name| !root.instances.iter().any(|of| of.name == **name))
+                    {
+                        return Err(refused(
+                            context,
+                            &entity,
+                            ErrorKind::UnknownInstance(unknown.clone()),
+                        ));
+                    }
+                }
+                Joined::Absent(Absent::None(sources)) => context.sources(&entity, sources)?,
+                Joined::Absent(Absent::Unknown(searched)) => {
+                    doubted(context, &entity, Some(searched))?;
+                }
+            }
+        }
+        if let Some(missing) = (0..=u8::MAX)
+            .zip(told.keys())
+            .find_map(|(bit, told)| (bit != *told).then_some(bit))
+        {
+            return Err(fail(format!("has no row of bit {missing}")));
+        }
+    }
+    Ok(())
+}
+
+/// A doubt says its reason.
+fn doubted(context: Context<'_>, entity: &str, doubt: Option<&str>) -> Result<(), Error> {
+    match doubt {
+        Some(reason) if reason.trim().is_empty() => Err(refused(
+            context,
+            entity,
+            ErrorKind::Tree("a doubt says why".to_owned()),
+        )),
+        Some(_) | None => Ok(()),
+    }
 }
 
 /// A clock source with a selector has no one parent, and each input is a source that does not come

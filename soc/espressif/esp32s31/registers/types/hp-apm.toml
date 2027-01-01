@@ -6,6 +6,41 @@ name = "HP_APM"
 description = "The HP_APM access-path filter controls; region permissions, locks and exception registers are not modeled."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_APM_REG_H_L1950", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_APM_STRUCT_H_L161"]
 
+[[interrupt-outputs]]
+name = "M0"
+description = "The line of M0 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L103"]
+
+[[interrupt-outputs]]
+name = "M1"
+description = "The line of M1 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L104"]
+
+[[interrupt-outputs]]
+name = "M2"
+description = "The line of M2 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L105"]
+
+[[interrupt-outputs]]
+name = "M3"
+description = "The line of M3 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L106"]
+
+[[interrupt-outputs]]
+name = "M4"
+description = "The line of M4 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L107"]
+
+[[interrupt-outputs]]
+name = "M5"
+description = "The line of M5 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L108"]
+
+[[interrupt-outputs]]
+name = "M6"
+description = "The line of M6 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L109"]
+
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_APM_REG_H_L1950", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_APM_STRUCT_H_L161"]
 provenance = "reviewed"

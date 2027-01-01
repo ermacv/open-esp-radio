@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use oer_build_registers_model::chip_model::{
-    Absent, Block, ChipModel, ClockSource, Control, Feed, Instance, Joined,
+    Absent, Block, ChipModel, ClockSource, Control, Direction, Feed, Instance, Joined,
 };
 
 /// By what the instances are put together.
@@ -13,6 +13,8 @@ pub enum By {
     Clock,
     Power,
     Reset,
+    /// The maps of the gates that a sleep leaves open.
+    Sleep,
 }
 
 /// `model`'s tree put together `by`, its last lines what is not told.
@@ -23,6 +25,7 @@ pub fn print(model: &ChipModel, by: By) -> String {
         By::Clock => clocks(&mut out, model),
         By::Power => power(&mut out, model),
         By::Reset => resets(&mut out, model),
+        By::Sleep => sleep(&mut out, model),
     }
     untold(&mut out, model);
     text(&out)
@@ -97,6 +100,40 @@ pub fn instance(model: &ChipModel, name: &str) -> Option<String> {
                 .map_or_else(String::new, |output| format!(", its output {output}"))
         ));
         cite(&mut out, &interrupt.sources);
+    }
+    for request in model.dma_requests() {
+        if request.instance != name {
+            continue;
+        }
+        let way = match request.direction {
+            Some(Direction::In) => " into the memory",
+            Some(Direction::Out) => " out of the memory",
+            None => "",
+        };
+        let part = request
+            .part
+            .as_ref()
+            .map_or_else(String::new, |part| format!(" for its {part}"));
+        out.push(format!(
+            "  request {} of {}{way}{part}{}",
+            request.number,
+            request.controller,
+            doubt(request.doubt.as_deref())
+        ));
+        cite(&mut out, &request.sources);
+    }
+    for map in model.sleep_maps() {
+        for gate in &map.gates {
+            if gate.of.iter().any(|of| of == name) {
+                out.push(format!(
+                    "  open in a sleep by bit {} of {}{}",
+                    gate.bit,
+                    map.name,
+                    doubt(gate.doubt.as_deref())
+                ));
+                cite(&mut out, &map.sources);
+            }
+        }
     }
     Some(text(&out))
 }
@@ -319,6 +356,29 @@ fn resets(out: &mut Vec<String>, model: &ChipModel) {
     }
 }
 
+fn sleep(out: &mut Vec<String>, model: &ChipModel) {
+    for map in model.sleep_maps() {
+        out.push(format!("{}  {}", map.name, map.fields.join(" ")));
+        for gate in &map.gates {
+            let of = match &gate.of {
+                Joined::Rows(names) => names.join(", "),
+                Joined::Absent(Absent::None(_)) => "nobody's".to_owned(),
+                Joined::Absent(Absent::Unknown(searched)) => format!("not told: {searched}"),
+            };
+            out.push(format!(
+                "  {:3} {:14} {of}{}",
+                gate.bit,
+                gate.name,
+                doubt(gate.doubt.as_deref())
+            ));
+        }
+    }
+}
+
+fn doubt(why: Option<&str>) -> String {
+    why.map_or_else(String::new, |why| format!("  (in doubt: {why})"))
+}
+
 /// How much no source told.
 fn untold(out: &mut Vec<String>, model: &ChipModel) {
     fn unknown<T>(join: &Joined<T>) -> bool {
@@ -381,7 +441,9 @@ mod tests {
             "chip.toml",
             "[[interrupts]]\n".to_owned(),
             format!(
-                "[[instances]]\n{}type = {{ unread = \"no code touches it\" }}\nbase = 0x60005000\nextent = {{ size = 0x1000 }}\nsources = [\"SRC_HEADER\"]\nungated = [{{ role = \"count\", sources = [\"SRC_HEADER\"] }}]\n{UNKNOWN}\n[[interrupts]]\n",
+                "[[dma-requests]]\ncontroller = \"ETM\"\nnumber = 3\ndirection = \"in\"\ninstance = \"PULSE\"\npart = \"edge\"\nsources = [\"SRC_HEADER\"]\n\n\
+                 [[sleep-maps]]\nname = \"BUS\"\nfields = [\"RADIO0.RAD_CONFIG.RAD_ENABLE\"]\nsources = [\"SRC_HEADER\"]\ngates = [{{ bit = 0, name = \"PULSES\", of = [\"PULSE\"], doubt = \"another has it\" }}]\n\n\
+                 [[instances]]\n{}type = {{ unread = \"no code touches it\" }}\nbase = 0x60005000\nextent = {{ size = 0x1000 }}\nsources = [\"SRC_HEADER\"]\nungated = [{{ role = \"count\", sources = [\"SRC_HEADER\"] }}]\n{UNKNOWN}\n[[interrupts]]\n",
                 row("PULSE")
             ),
         ));
@@ -427,6 +489,22 @@ mod tests {
                 "XTAL  40000000 Hz\n  PLL\nwhat is not told\n  - PULSE.count, no gate\n"
             ),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn what_a_dma_and_a_sleep_have_of_it_is_told() {
+        let model = planted();
+        let text = instance(&model, "PULSE").unwrap();
+        for line in [
+            "  request 3 of ETM into the memory for its edge\n",
+            "  open in a sleep by bit 0 of BUS  (in doubt: another has it)\n",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
+        assert!(
+            print(&model, By::Sleep)
+                .contains("\n    0 PULSES         PULSE  (in doubt: another has it)\n"),
         );
     }
 

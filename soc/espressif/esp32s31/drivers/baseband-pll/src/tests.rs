@@ -122,7 +122,7 @@ impl Vendor<'_> {
         ties.trigger_imm_hp_ck_power_1_tie_high_global_bbpll_icg();
         HpAliveSysPllClock::new(Block::hooked_at(self.0, instances::HpAliveSys))
             .modify_hp_clk_ctrl(|w| {
-                w.set_hp_spll_480m_clk_en();
+                w.set_hp_spll_480m_clk_en(ClockGate::Enabled);
             });
         PmuActiveCkPower::new(Block::hooked_at(self.0, instances::Pmu))
             .modify_hp_active_hp_ck_power(|w| {
@@ -138,7 +138,7 @@ impl Vendor<'_> {
         ties.trigger_imm_hp_ck_power_1_tie_low_xpd_bbpll_i2c();
         HpAliveSysPllClock::new(Block::hooked_at(self.0, instances::HpAliveSys))
             .modify_hp_clk_ctrl(|w| {
-                w.clear_hp_spll_480m_clk_en();
+                w.set_hp_spll_480m_clk_en(ClockGate::Disabled);
             });
         PmuActiveCkPower::new(Block::hooked_at(self.0, instances::Pmu))
             .modify_hp_active_hp_ck_power(|w| {

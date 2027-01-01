@@ -207,6 +207,7 @@ impl ClockTree {
             .expect("the copy holds the block")
             .read_hp_clk_ctrl()
             .hp_cpll_300m_clk_en()
+            == oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled
     }
 
     /// Whether the PLL is powered in the `words` of `PMU`.

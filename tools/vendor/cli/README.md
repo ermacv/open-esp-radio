@@ -2,7 +2,7 @@
 
 `cargo vendor-check`: the vendor checks on a chip's pinned artifacts. Its
 commands are `diff`, `copies`, `lineage`, `provenance`, `check provenance`,
-`check interrupts` and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
+`check interrupts`, `check peripherals` and `phy-archive` ([PHY archive audit](PHY_ARCHIVE.md)). The pins come from
 [`oer-build-pins-artifacts`](../../../build/pins/artifacts/README.md).
 
 ## Interrupt sources
@@ -12,6 +12,14 @@ interrupt source in the chip's rows, bound or not
 (`soc/<vendor>/<soc>/registers/chip.toml`), with the enumeration of the pinned
 `soc/interrupts.h`. It names each source that differs or that one side alone has. Two rows with
 their numbers exchanged load and build, and nothing else sees them.
+
+## Peripherals
+
+`cargo vendor-check check peripherals --chip <chip>` compares the tree of the chip's peripherals
+([format](../../../build/registers/model/README.md#the-tree-of-the-peripherals)) with the pinned lists: every base of
+`soc/reg_base.h`, every number of `hal/gdma_channel.h` and every bit of `soc/pmu_icg_mapping.h` has its row, and no row
+that cites them has another. Whom a number belongs to is not compared, for the vendor's
+names are not ours.
 
 ## Copies
 

@@ -802,7 +802,10 @@ fn the_controller_is_powered_clocked_and_configured_before_its_mode_registers() 
     assert_eq!((ldo.ext_ldo_dref().get(), ldo.ext_ldo_mul().get()), (6, 5));
     assert!(pmu.read_psram_cfg().psram_xpd());
     let alive = HpAliveSysPllClock::new(Block::hooked_at(&log, instances::HpAliveSys));
-    assert!(alive.read_hp_clk_ctrl().hp_mpll_500m_clk_en());
+    assert_eq!(
+        alive.read_hp_clk_ctrl().hp_mpll_500m_clk_en(),
+        ClockGate::Enabled
+    );
 
     let spi2 = Controller::new(Block::hooked_at(&log, instances::Memspi2));
     let clock = spi2.read_sram_clk();
