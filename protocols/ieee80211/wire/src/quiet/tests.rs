@@ -15,13 +15,13 @@ fn an_interval_begins_behind_the_named_beacons_time() {
         let begins = quiet.begins(beacon, INTERVAL).unwrap();
         assert_eq!(begins.as_micros(), 820 * TU);
     }
-    assert_eq!(quiet.lasts().as_micros(), 30 * TU);
-    assert_eq!(quiet.every(INTERVAL), None);
+    assert_eq!(quiet.lasts().get(), 30);
+    assert_eq!(quiet.every(), None);
     let quiet = Quiet::of(&[255, 3, 0x2c, 1, 0, 0, 9]).unwrap();
     let begins = quiet.begins(TsfInstant::EPOCH, INTERVAL).unwrap();
     assert_eq!(begins.as_micros(), 25_500 * TU);
-    assert_eq!(quiet.lasts().as_micros(), 300 * TU);
-    assert_eq!(quiet.every(INTERVAL).unwrap().as_micros(), 300 * TU);
+    assert_eq!(quiet.lasts().get(), 300);
+    assert_eq!(quiet.every(), NonZeroU8::new(3));
 }
 
 /// Values that the standard reserves, and what is not whole, name no interval.

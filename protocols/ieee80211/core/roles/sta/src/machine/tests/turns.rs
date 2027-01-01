@@ -483,14 +483,14 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
             let station = &*world.station;
             let State::Associated(Associated {
                 link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
-                ..
+                member,
             }) = &station.state
             else {
                 panic!("it is connected");
             };
             (
-                frame_room(connected, &station.absence, &station.courier),
-                agreements_room(connected, &station.absence, &station.courier),
+                frame_room((member, connected), &station.absence, &station.courier),
+                agreements_room((member, connected), &station.absence, &station.courier),
             )
         };
         let (free, blocked) = (SendRoom::Free, SendRoom::Blocked);
@@ -535,13 +535,13 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         let station = &*world.station;
         let State::Associated(Associated {
             link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
-            ..
+            member,
         }) = &station.state
         else {
             panic!("it is connected");
         };
         assert_eq!(
-            frame_room(connected, &station.absence, &station.courier),
+            frame_room((member, connected), &station.absence, &station.courier),
             SendRoom::Blocked,
             "its block is out"
         );

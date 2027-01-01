@@ -5,7 +5,7 @@
 
 use core::num::NonZeroU8;
 
-use crate::tsf::{BeaconInterval, NonZeroTimeUnits, Tbtt, TimeUnits, TsfDuration, TsfInstant};
+use crate::tsf::{BeaconInterval, NonZeroTimeUnits, Tbtt, TimeUnits, TsfInstant};
 
 oer_portable_values_wire::bitfield! {
     /// The element's body.
@@ -44,14 +44,13 @@ impl Quiet {
     }
 
     /// How long each interval lasts.
-    pub const fn lasts(&self) -> TsfDuration {
-        self.duration.span()
+    pub const fn lasts(&self) -> TimeUnits {
+        self.duration.get()
     }
 
-    /// The time between the beginnings of two; `None`: there is one.
-    pub fn every(&self, interval: BeaconInterval) -> Option<TsfDuration> {
-        let periods = self.period?.get();
-        interval.span().checked_mul(periods.into())
+    /// So many beacon intervals lie between the beginnings of two; `None`: there is one.
+    pub const fn every(&self) -> Option<NonZeroU8> {
+        self.period
     }
 
     /// When the first begins that a beacon of the time `beacon` tells of, whose network's beacons go every
