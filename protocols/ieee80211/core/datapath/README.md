@@ -788,6 +788,18 @@ over the peers that have a link (`DataPlane::links`), those of whose key a write
 that owe something; none goes over a whole table of peers. With two clients on a board a pass of an access
 point of fifteen places costs what one of four does.
 
+**A client that is silent costs a pass nothing.** Of nearly all clients nearly always the plain is so: its data goes, it
+listens, it is owed nothing and has no time. Each pass looks at the others alone (`Part::looks`), of whom something else may
+be so. What is kept of a peer lies in three tables of one type, its link, its key and the replies that it is owed
+([`PeerTable`](../upper-mac/src/peers.rs)).
+
+- **The set decides nothing.** It says where a look may be left out, and never what is there: who is in it may be plain as well.
+- **Nobody can be passed over by mistake of a place that changes it.** A table gives a peer's place to be changed by one call,
+  which puts the peer in, and its fields are closed. Who is in it leaves by one call, `Part::finds_plain`, once a pass.
+- **What plain means is said once**, in `Part::finds_plain`. A new state that a pass has to notice by itself is added there. In
+  the tests each walk asks those too that it left out.
+- A client that is watched, and has an agreement that ends when it is idle, is looked at in each pass: its watch has a time.
+
 **The air of a category is shared by those that ask for it** (`TxQueues`). A queue asks
 while its data may go and something is still to go: something waits for it at the network and
 it may be granted a buffer, or a frame of it is being written or waits in the port. A held

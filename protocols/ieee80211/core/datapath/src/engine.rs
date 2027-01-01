@@ -1669,8 +1669,10 @@ where
             Goes::Next | Goes::Again(_) | Goes::Reply => true,
             Goes::Nothing | Goes::All | Goes::Ahead | Goes::First => false,
         };
-        let mut links = self.parts.links_now().each().map(Peer::of_index);
-        let stand = if self.parts.window() == WindowIs::Open || links.any(polled) {
+        let mut looks = self.parts.looks_now().each().map(Peer::of_index);
+        #[cfg(test)]
+        self.looks_at_all();
+        let stand = if self.parts.window() == WindowIs::Open || looks.any(polled) {
             Stand::Step
         } else {
             Stand::Section
@@ -1697,8 +1699,8 @@ where
     /// sleeps the one its poll is answered from, and the group's when nobody sleeps or behind a
     /// DTIM beacon.
     fn going(&self, port: &P) -> QueueSet<PEERS> {
-        let mut going = QueueSet::EMPTY;
-        for peer in self.parts.links_now().each().map(Peer::of_index) {
+        let mut going = QueueSet::of_peers(self.parts.plain_go());
+        for peer in self.parts.looks_now().each().map(Peer::of_index) {
             match self.parts.goes(peer) {
                 Goes::Nothing | Goes::Ahead | Goes::Reply => {}
                 Goes::All | Goes::First => going.insert_all(peer),
@@ -1711,6 +1713,25 @@ where
             }
         }
         going
+    }
+
+    /// The reference of every walk over [`Parts::looks_now`]: whoever has a link and is not in it is plain.
+    #[cfg(test)]
+    fn looks_at_all(&self) {
+        let (looks, plain) = (self.parts.looks_now(), self.parts.plain_go());
+        for peer in self.parts.links_now().each().filter(|at| !looks.has(*at)) {
+            let goes = match plain.has(peer) {
+                true => Goes::All,
+                false => Goes::Nothing,
+            };
+            let peer = Peer::of_index(peer);
+            assert_eq!(self.parts.goes(peer), goes, "{peer:?} was not looked at");
+            assert_eq!(
+                self.parts.waits_since(peer),
+                None,
+                "{peer:?} was not looked at"
+            );
+        }
     }
 
     /// The queue that answers `peer`'s poll: of the highest access category that has
@@ -1738,7 +1759,7 @@ where
             let mut queues = WmmUserPriority::ALL.into_iter();
             queues.any(|tid| port.queue(QueueId::new(peer, tid).list()).laid.get() != 0)
         };
-        for peer in self.parts.links_now().each().map(Peer::of_index) {
+        for peer in self.parts.looks_now().each().map(Peer::of_index) {
             match self.parts.goes(peer) {
                 Goes::Nothing | Goes::All | Goes::Ahead | Goes::First | Goes::Reply => {}
                 // A chain of its own from before it slept answers the poll, or misses and does then.
@@ -1947,6 +1968,7 @@ where
         let mut budget = self.lending.section.max(1);
         let mut again = Again::Anyway;
         self.parts.quiet_passes(turn.now);
+        self.parts.finds_plain();
         let mut goers = self.goers(turn.port);
         let rest = loop {
             let mut answered = Answered::Nothing;
@@ -3094,7 +3116,7 @@ where
     /// The key's place, the peer given for it.
     fn into_key(self) -> KeyPlace<'a, engine!(), part!()> {
         let Self { engine, peer } = self;
-        match peer.index().entry(&engine.part().keys).is() {
+        match engine.part().keys.place(peer.index()).is() {
             KeyIs::Empty => KeyPlace::Empty(EmptyKey { engine, peer }),
             KeyIs::Installed => KeyPlace::Installed(InstalledKey { engine, peer }),
             KeyIs::Writing => KeyPlace::Writing(WritingKey(PhantomData)),
@@ -3579,7 +3601,7 @@ where
         let Self { mut engine, peer } = self;
         // Written at once when the peer's air is quiet.
         let part = engine.part_mut();
-        let earlier = peer.index().slot(&mut part.keys).take_home();
+        let earlier = part.keys.change(peer.index()).take_home();
         let home = part.next_key(peer, Some(key));
         engine.0.key_home(peer.peer(), home);
         let places = engine.0.advance_places(turn);
@@ -3654,7 +3676,7 @@ where
         // that came under this one is judged now.
         let read = engine.0.read_out(turn);
         engine.give_up_holes(peer, turn);
-        let slot = peer.index().slot(&mut engine.part_mut().keys);
+        let slot = engine.part_mut().keys.change(peer.index());
         let earlier = slot.take_home();
         let left = Self { engine, peer }.leaves(Some(key), turn);
         (read.and(left), earlier)
@@ -4387,7 +4409,7 @@ where
             })
             .min_by_key(|queue| precedence(queue.tid()))
     };
-    let peers = parts.links_now().each().map(Peer::of_index);
+    let peers = parts.looks_now().each().map(Peer::of_index);
     let longest = peers
         .filter_map(|peer| Some((parts.waits_since(peer)?, laid(peer)?)))
         .min_by_key(|(since, _)| *since);

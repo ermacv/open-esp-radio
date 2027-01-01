@@ -18,8 +18,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
-use crate::names::PeerSet;
 use crate::own::GIVEN_FRAMES;
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerSet;
 
 /// TIDs, hence queues, of one peer.
 const TIDS: usize = 8;
@@ -365,6 +365,15 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     pub fn insert(&mut self, queue: QueueId<PEERS>) {
         let tids = queue.peer.index().slot(&mut self.0);
         *tids = tids.with(queue.tid);
+    }
+
+    /// Every queue of each of `peers`.
+    pub(crate) fn of_peers(peers: PeerSet<PEERS>) -> Self {
+        let mut all = Self::EMPTY;
+        for peer in peers.each() {
+            all.insert_all(Peer::of_index(peer));
+        }
+        all
     }
 
     /// Every queue of `peer`.

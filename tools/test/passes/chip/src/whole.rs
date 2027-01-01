@@ -399,6 +399,10 @@ pub(crate) enum Way {
     /// So many datagrams that a program gives at once, to so many stations by turns, until the air has ended each of
     /// them.
     Sent(u16, u8),
+    /// As [`Self::Sent`], while its controller watches the TIDs of every client.
+    Watched(u16, u8),
+    /// As [`Self::Sent`], while every other client sleeps.
+    Beside(u16, u8),
     /// So many datagrams more of a program that gives all that it has a credit for: the air ends a chain only as
     /// nothing more can be given, so the network waits for room all the while.
     Kept(u16),
@@ -417,7 +421,10 @@ impl Way {
     /// How many of the stations it is of.
     const fn among(self) -> u8 {
         match self {
-            Self::Received(_, among) | Self::Sent(_, among) => among,
+            Self::Received(_, among)
+            | Self::Sent(_, among)
+            | Self::Watched(_, among)
+            | Self::Beside(_, among) => among,
             _ => 1,
         }
     }
@@ -598,7 +605,19 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         Some(text) => text.as_slice(),
         None => panic!("it is linked"),
     };
-    if let Way::Sent(..) | Way::Kept(_) | Way::Asleep(_) | Way::Relayed = way {
+    if let Way::Beside(_, among) = way {
+        for station in among..linked {
+            arrive(&[W::power(station, Power::Sleeps, 1)]);
+            rests!();
+        }
+    }
+    if let Way::Sent(..)
+    | Way::Watched(..)
+    | Way::Beside(..)
+    | Way::Kept(_)
+    | Way::Asleep(_)
+    | Way::Relayed = way
+    {
         udp.reserve_ahead(AHEAD);
         rests!();
     }
@@ -661,7 +680,9 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 DUE.store(true, Ordering::SeqCst);
                 rests!();
             }
-            Way::Sent(at_once, among) => {
+            Way::Sent(at_once, among)
+            | Way::Watched(at_once, among)
+            | Way::Beside(at_once, among) => {
                 if go > WARM {
                     mark(1);
                 }
