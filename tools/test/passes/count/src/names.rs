@@ -13,12 +13,13 @@ pub(crate) enum Writer {
 
 /// Who wrote the function of `path`.
 pub(crate) fn writer(path: &str) -> Writer {
-    const AROUND: [&str; 6] = [
+    const AROUND: [&str; 7] = [
         "oer_protocols_ieee80211_testing_model",
         "oer_tools_test_passes_program",
         "oer_tools_test_passes_chip",
         "oer_tools_test_passes_bridge",
         "oer_tools_test_passes_station",
+        "oer_tools_test_passes_access_point",
         "emballoc",
     ];
     let package = path.split("::").next().unwrap_or("");

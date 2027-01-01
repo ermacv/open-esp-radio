@@ -267,7 +267,7 @@ fn over_the_port(now: &[Case]) -> Vec<Block> {
             "Of them, over the chip's own port. A round is a turn of the data's level. An access of a register waits for \
              a bus, and is given no price here. The bridge has two ends: the radio's runs in its rounds, and the \
              network's in a turn of its own, on another hart where the image has two. A wake tells the end that it names. \
-             The station's cases have the network's service too, and one hart's order."
+             The cases of a station and of an access point have the network's service too, and one hart's order."
                 .to_owned(),
         ),
         Block::Table(Table {

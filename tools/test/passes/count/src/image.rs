@@ -108,7 +108,7 @@ impl Image {
         let fails = begins("::rust_begin_unwind").ok();
         let enters = match of {
             Of::Model => None,
-            Of::Chip | Of::Bridge | Of::Station => Some(Enters {
+            Of::Chip | Of::Bridge | Of::Station | Of::AccessPoint => Some(Enters {
                 at: At::new(begins("runtime_main")?),
                 chosen: says("chosen")?,
                 over: says("over")?,
