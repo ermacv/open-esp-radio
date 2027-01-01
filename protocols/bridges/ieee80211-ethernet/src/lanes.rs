@@ -101,6 +101,10 @@ impl Peers {
         Self(1_u32.wrapping_shl(peer.to_u8() as u32))
     }
 
+    pub(crate) const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+
     pub(crate) const fn and(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
@@ -148,11 +152,15 @@ pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
 /// **Their order.** The network marks what waits for a link behind the mark that it read the
 /// link, and the radio takes them the other way round. So with a mark of a new link it has the
 /// news that this link was read.
+///
+/// **That any was made is a mark of its own**, made behind it and taken before all of them. So a pass of the radio that finds it
+/// unmade reads no other: a mark whose own is yet to come has its wake behind that.
 pub struct Marks<const PEERS: usize> {
     waits: [Latch<Peers>; PRIORITIES],
     read: Latch<Peers>,
     /// The network gives no more places to copy into.
     closed: Latch<Said>,
+    any: Latch<Said>,
     /// The links as the network's end read them, which alone has them.
     links: [Option<Link>; PEERS],
     /// What the radio's end knows of them there, which alone has it.
@@ -187,6 +195,7 @@ pub(crate) struct Marked<'p> {
     pub(crate) waits: [LatchTake<'p, Peers>; PRIORITIES],
     pub(crate) read: LatchTake<'p, Peers>,
     pub(crate) closed: LatchTake<'p, Said>,
+    pub(crate) any: LatchTake<'p, Said>,
 }
 
 /// The network's.
@@ -194,6 +203,15 @@ pub(crate) struct Marking<'p> {
     pub(crate) waits: [LatchRaise<'p, Peers>; PRIORITIES],
     pub(crate) read: LatchRaise<'p, Peers>,
     pub(crate) closed: LatchRaise<'p, Said>,
+    any: LatchRaise<'p, Said>,
+}
+
+impl Marking<'_> {
+    /// Say that a mark was made, behind it, and tell the radio.
+    pub(crate) fn told(&self, radio: &impl QueueNotify) {
+        self.any.raise(Said::It);
+        radio.notify();
+    }
 }
 
 type RadioMarks<'p, const PEERS: usize> = (Marked<'p>, &'p mut [Told; PEERS]);
@@ -207,6 +225,7 @@ impl<const PEERS: usize> Marks<PEERS> {
             waits: [const { Latch::new() }; PRIORITIES],
             read: Latch::new(),
             closed: Latch::new(),
+            any: Latch::new(),
             links: [None; PEERS],
             told: [Told::All; PEERS],
         }
@@ -219,12 +238,14 @@ impl<const PEERS: usize> Marks<PEERS> {
         let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
         let (raise_closed, closed) = self.closed.split();
+        let (raise_any, any) = self.any.split();
         (
             (
                 Marked {
                     waits,
                     read,
                     closed,
+                    any,
                 },
                 &mut self.told,
             ),
@@ -233,6 +254,7 @@ impl<const PEERS: usize> Marks<PEERS> {
                     waits: raise_waits,
                     read: raise_read,
                     closed: raise_closed,
+                    any: raise_any,
                 },
                 &mut self.links,
             ),
