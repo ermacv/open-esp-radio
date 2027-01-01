@@ -373,6 +373,17 @@ impl State {
         }
     }
 
+    /// Whether [`Self::cut`] may find a segment without a text.
+    pub(crate) const fn controls(&self) -> Has {
+        let owes = match self {
+            Self::Opening(opening) => matches!(opening.owes(), Owes::Syn),
+            Self::Open(open) => {
+                matches!(open.owed, Owed::Now(_)) || matches!(open.asked, Asked::Owes(_))
+            }
+        };
+        if owes { Has::Something } else { Has::Nothing }
+    }
+
     /// What goes now.
     pub(crate) fn cut<B, const SIZE: usize>(
         &self,
