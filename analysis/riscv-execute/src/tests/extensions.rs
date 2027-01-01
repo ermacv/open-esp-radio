@@ -284,3 +284,75 @@ fn an_image_s_memory_is_fetched_read_and_written() {
     machine.registers_mut().set(A1, ret);
     returned(machine.run(&mut NoBus, 10));
 }
+
+/// An instruction is kept as it was decoded, and is another one behind a store over any of its octets, the last alone too.
+#[test]
+fn an_instruction_that_ran_is_read_anew_where_the_program_wrote_over_it() {
+    use oer_analysis_riscv_decode::{Base, Imm};
+
+    const A3: Reg = Reg::constant::<13>();
+    let add = |register, more| {
+        Instruction::I(Base::Addi {
+            dest: register,
+            src1: register,
+            imm: Imm::new_i32(more),
+        })
+    };
+    let to = |offset| Imm::new_i32(offset);
+    let (seven, seventeen) = (add(A2, 7), add(A2, 17));
+    let (base, src) = (A0, A1);
+    for (store, written, more) in [
+        (
+            Base::Sw {
+                base,
+                src,
+                offset: to(0),
+            },
+            seven.encode().unwrap(),
+            7,
+        ),
+        (
+            Base::Sh {
+                base,
+                src,
+                offset: to(2),
+            },
+            seven.encode().unwrap() >> 16,
+            7,
+        ),
+        (
+            Base::Sb {
+                base,
+                src,
+                offset: to(3),
+            },
+            seventeen.encode().unwrap() >> 24,
+            17,
+        ),
+    ] {
+        // Twice: the first instruction, and behind the first time the store over it.
+        let program = [
+            add(A2, 1),
+            Instruction::I(Base::Bne {
+                offset: to(16),
+                src1: A3,
+                src2: Reg::ZERO,
+            }),
+            add(A3, 1),
+            Instruction::I(store),
+            Instruction::I(Base::Jal {
+                dest: Reg::ZERO,
+                offset: to(-16),
+            }),
+            RET,
+        ];
+        let image = Contents::Image(encode(&program));
+        let memory = Memory::new(vec![Segment::new(at(CODE), image)]).unwrap();
+        let mut machine = Machine::new(memory, at(CODE), at(SENTINEL), IMAGE).unwrap();
+        for (register, value) in [(A0, CODE), (A1, written), (A2, 0), (A3, 0)] {
+            machine.registers_mut().set(register, value);
+        }
+        let end = returned(machine.run(&mut NoBus, 20));
+        assert_eq!(end.get(A2), Some(1 + more), "{store:?}");
+    }
+}

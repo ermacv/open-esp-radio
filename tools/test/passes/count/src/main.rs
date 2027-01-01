@@ -12,6 +12,7 @@ use std::sync::Arc;
 use clap::{CommandFactory as _, Parser};
 use oer_os_process::Parent;
 
+use crate::places::Places;
 use crate::words::Words;
 
 mod build;
@@ -21,6 +22,7 @@ mod count;
 mod document;
 mod image;
 mod names;
+mod places;
 mod programs;
 mod report;
 mod spread;
@@ -60,7 +62,8 @@ struct Counted {
 
 /// A program that is built and read, and those of its cases that are counted.
 struct Ready {
-    built: build::Built,
+    image: image::Image,
+    misaligned: oer_build_chip_facts::MisalignedAccess,
     bus: programs::Bus,
     words: Arc<Words>,
     /// The packages that stand around what is counted.
@@ -97,7 +100,8 @@ fn ready(parent: Parent, root: &Path, cli: &Cli) -> Result<Option<Vec<Ready>>> {
         let mut around = words.around.clone();
         around.push(of.name.replace('-', "_"));
         ready.push(Ready {
-            built,
+            image,
+            misaligned: built.misaligned,
             bus: of.bus,
             words,
             around,
@@ -109,27 +113,29 @@ fn ready(parent: Parent, root: &Path, cli: &Cli) -> Result<Option<Vec<Ready>>> {
 
 /// The cases of `checkouts`, each run by itself, with all the cores for all of them.
 fn count(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
+    let programs = checkouts.iter().enumerate();
+    let programs: Vec<_> = programs
+        .flat_map(|(of, checkout)| checkout.iter().map(move |program| (of, program)))
+        .map(|(of, program)| {
+            let places = Places::of(&program.image, &program.words, &program.around);
+            (of, program, places)
+        })
+        .collect();
     let mut work = Vec::new();
-    for (of, checkout) in checkouts.iter().enumerate() {
-        for program in *checkout {
-            work.extend(program.cases.iter().map(|case| (of, program, *case)));
-        }
+    for (of, program, places) in &programs {
+        work.extend(
+            program
+                .cases
+                .iter()
+                .map(|case| (*of, *program, places, *case)),
+        );
     }
-    // An image reads the program's lines as it is asked for them, so no two workers have one.
-    let begins = || None::<(&Ready, image::Image)>;
-    let results = spread::spread(&work, spread::cores(), begins, |kept, (_, program, at)| {
-        let image = match kept {
-            Some((of, image)) if core::ptr::eq(*of, *program) => image,
-            _ => {
-                let image = image::Image::read(&program.built.elf, program.bus, &program.words)
-                    .map_err(|error| error.to_string())?;
-                &kept.insert((program, image)).1
-            }
-        };
-        let case = usize::try_from(*at).ok().and_then(|at| image.cases.get(at));
+    let results = spread::spread(&work, spread::cores(), |(_, program, places, at)| {
+        let case = usize::try_from(*at).ok();
+        let case = case.and_then(|at| program.image.cases.get(at));
         let case = case.ok_or("the program has no such case")?;
-        let told = (program.bus, &program.words, program.around.as_slice());
-        count::count(image, (*at, case), program.built.misaligned, told)
+        let told = (program.bus, &program.words, *places);
+        count::count(&program.image, (*at, case), program.misaligned, told)
             .map_err(|error| format!("{}: {error}", case.name))
     })?;
     let mut counted: Vec<_> = checkouts.iter().map(|_| Counted::default()).collect();
