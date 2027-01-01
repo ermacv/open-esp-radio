@@ -22,14 +22,14 @@ use oer_protocols_network_contracts_ethernet::{
     Answer as Written, CopyPlace, FramePort as _, FrameSource as _, Keep, Lent, More,
     PortWakes as _, Priority, Taken, Way as Raises,
 };
-use oer_soc_espressif_esp32s31_ieee80211::{COPIES, LENT, MSDU, UNITS};
+use oer_soc_espressif_esp32s31_ieee80211::{CHAIN, COPIES, LENT, MSDU, UNITS};
 
 use crate::cases::around::{BEHIND, TYPE, client_address};
 use crate::cases::{OfTheLife, Played, Way, play};
 use crate::port::{Caps, ChipPort, PortLent, PortRoom};
 use crate::radio::Session;
 use crate::role::PEERS;
-use crate::says::{asked, cases, mark};
+use crate::says::{Axis, asked, cases, frames, grows, mark};
 
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 /// The octets of an Ethernet header.
@@ -287,7 +287,7 @@ pub(crate) fn run<'id>(
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let (way, linked) = asked(&WAYS);
+    let (way, linked) = asked(&WAYS, &GROWS, &MAKES);
     let network = &mut Bridged::new(way.octets());
     play(port, life, (session, channel), network, (way, linked))
 }
@@ -299,4 +299,10 @@ cases! {
     bridge_sent_1: Way::Sent, 2, 1_u16;
     bridge_sent_4_at_once: Way::SentTogether(4), 2, 4_u16;
     bridge_sent_32_at_once: Way::SentTogether(32), 2, 32_u16;
+}
+
+grows! {
+    bridge_received: Axis::NONE, Axis::of(frames, UNITS, &[1, 4, 8]) => |_, frames| (Way::Received(frames as u16), 1);
+    bridge_sent_together: Axis::NONE, Axis::of(frames, CHAIN, &[1, 4, 8, 32])
+        => |_, frames| (Way::SentTogether(frames as u16), 2);
 }

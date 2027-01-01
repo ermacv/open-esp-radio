@@ -9,6 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::Result;
 use crate::chip::Dma;
+use crate::growth::{self, Point};
 use crate::programs::Bus;
 use crate::words::Words;
 
@@ -28,7 +29,13 @@ pub(crate) struct Function {
 
 /// One case: its function, and how many frames lie between two of its marks.
 pub(crate) struct Case {
+    /// Its place among the cases of the program, by which a program with one entry is asked for it.
+    pub(crate) at: u32,
     pub(crate) name: String,
+    /// What a case that is a function of numbers is called with.
+    pub(crate) numbers: [u32; 2],
+    /// Where it stands, if its way is counted at every point of some axes.
+    pub(crate) point: Option<Point>,
     pub(crate) entry: At,
     pub(crate) together: u32,
 }
@@ -70,6 +77,8 @@ pub(crate) struct Image {
     /// It reads the program's units as they are asked for, so one asks at a time.
     symbolizer: Mutex<Symbolizer>,
     segments: Vec<(At, Use, Vec<u8>)>,
+    /// The sections of functions whose authors marked them for a place: where each begins and ends, and the mark.
+    marked: Vec<(u32, u32, String)>,
 }
 
 fn address(of: u64) -> Result<u32> {
@@ -86,6 +95,23 @@ pub(crate) fn steps_are_there(bytes: &[u8], words: &Words) -> Result<()> {
     let sections = DebugSections::load(elf.contents())?;
     let named = dwarf::functions(&sections.dwarf()?)?;
     words.has_its_steps(named.iter().map(String::as_str))
+}
+
+/// The words of one axis in the table of what grows: the function of its name, and eight numbers.
+const AXIS: usize = 9;
+/// Those of one way: the function of its name, and two axes.
+const WAY: usize = 1 + 2 * AXIS;
+
+/// What the function `name` of a case is called in the report: an ` n ` is the number of its frames.
+fn said(name: &str, together: u32) -> String {
+    let words = name
+        .trim_end_matches('_')
+        .split('_')
+        .map(|word| match word {
+            "n" => together.to_string(),
+            word => word.to_owned(),
+        });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 impl Image {
@@ -187,18 +213,83 @@ impl Image {
             let (words, _) = octets.as_chunks::<4>();
             Ok(words.iter().map(|word| u32::from_le_bytes(*word)).collect())
         };
-        let mut cases = Vec::new();
-        for (entry, together) in table("::CASES")?.into_iter().zip(table("::FRAMES")?) {
+        let called = |entry: u32| {
             let function = functions
                 .iter()
                 .find(|function| function.begins == entry)
                 .ok_or("a case is no function of the program")?;
-            let name = function.name.rsplit("::").next().unwrap_or("");
+            Ok::<_, &str>(function.name.rsplit("::").next().unwrap_or(""))
+        };
+        let mut cases: Vec<Case> = Vec::new();
+        for (at, (entry, together)) in
+            (0..).zip(table("::CASES")?.into_iter().zip(table("::FRAMES")?))
+        {
+            let name = said(called(entry)?, together);
+            // Two whose numbers follow from the image may be one in a small one.
+            if cases.iter().any(|case| case.name == name) {
+                continue;
+            }
             cases.push(Case {
-                name: name.replace('_', " "),
+                at,
+                name,
+                numbers: [0; 2],
+                point: None,
                 entry: At::new(entry),
                 together,
             });
+        }
+        // A program has none where nothing of it grows.
+        let grows = table("::GROWS").unwrap_or_default();
+        let mut at = u32::try_from(table("::CASES")?.len())?;
+        let (ways, _) = grows.as_chunks::<WAY>();
+        for [entry, axes @ ..] in ways {
+            let way = said(called(*entry)?, 0);
+            let (axes, _) = axes.as_chunks::<AXIS>();
+            let axes = axes.iter().map(|[name, numbers @ ..]| {
+                let numbers = numbers.iter().copied().take_while(|number| *number != 0);
+                Ok((called(*name)?, numbers.collect::<Vec<u32>>()))
+            });
+            let axes = axes.collect::<std::result::Result<Vec<_>, &str>>()?;
+            let [many, together] = axes.as_slice() else {
+                return Err(format!("{way} has two axes").into());
+            };
+            let along = |(_, numbers): &(&str, Vec<u32>)| match numbers.as_slice() {
+                [] => vec![0],
+                numbers => numbers.to_vec(),
+            };
+            for first in along(many) {
+                for second in along(together) {
+                    let on = [(many, first), (together, second)].into_iter();
+                    let on = on.filter(|((_, numbers), _)| !numbers.is_empty());
+                    let point = Point {
+                        way: way.clone(),
+                        at: on
+                            .map(|((axis, _), number)| ((*axis).to_owned(), number.into()))
+                            .collect(),
+                    };
+                    cases.push(Case {
+                        at,
+                        name: growth::name(&point),
+                        numbers: [first, second],
+                        point: Some(point),
+                        entry: At::new(*entry),
+                        together: second.max(1),
+                    });
+                    at = at.checked_add(1).ok_or("the cases have numbers")?;
+                }
+            }
+        }
+        let mut marked = Vec::new();
+        for section in elf.sections() {
+            let mark = if section.name.starts_with(".uncached.text.") {
+                "uncached".to_owned()
+            } else if let Some(level) = section.name.strip_prefix(".hot.") {
+                format!("hot {}", level.split('.').next().unwrap_or(""))
+            } else {
+                continue;
+            };
+            let begins = address(section.address)?;
+            marked.push((begins, begins.saturating_add(address(section.size)?), mark));
         }
         Ok(Self {
             functions,
@@ -208,6 +299,7 @@ impl Image {
             fails,
             symbolizer: Mutex::new(Symbolizer::new(bytes)?),
             segments,
+            marked,
         })
     }
 
@@ -227,6 +319,15 @@ impl Image {
         let code = self.segments.iter().filter_map(ends);
         let whole = code.reduce(|(first, last), (from, to)| (first.min(from), last.max(to)));
         whole.map_or((0, 0), |(first, last)| (first, last.saturating_sub(first)))
+    }
+
+    /// What the author of the function at `pc` said of its place.
+    pub(crate) fn marked(&self, pc: u32) -> Option<&str> {
+        let of = self
+            .marked
+            .iter()
+            .find(|(from, to, _)| (*from..*to).contains(&pc));
+        of.map(|(.., mark)| mark.as_str())
     }
 
     /// The function that `pc` lies in.
@@ -279,5 +380,25 @@ impl Image {
     /// The stack's top.
     pub(crate) const fn stack(&self) -> u32 {
         STACK + STACK_BYTES - 16
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A number that follows from the image stands in the name, and a name may end in a mark that is not said.
+    #[test]
+    fn a_case_is_called_by_its_function_and_its_number() {
+        for (name, says) in [
+            ("station_sent_n_more", "station sent 32 more"),
+            ("station_received_n_behind_", "station received 32 behind"),
+            (
+                "network_hears_a_stream_s_2_at_once",
+                "network hears a stream s 2 at once",
+            ),
+        ] {
+            assert_eq!(said(name, 32), says);
+        }
     }
 }
