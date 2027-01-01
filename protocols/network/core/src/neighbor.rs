@@ -15,6 +15,16 @@ pub(crate) const REQUESTS: u8 = 3;
 
 /// RFC 1122, 2.3.2.1: at most one request per second per destination.
 const RETRY: Duration = Duration::from_secs(1);
+
+/// How long a link's door may yet be shut: an access point takes a station's data only once it opened its port, up to
+/// 119 ms behind the handshake's last message as seen on the stand, and the station cannot see that. A question whose
+/// first went so soon behind the link is repeated after as long, once.
+///
+/// DEPARTURE: RFC 1122, 2.3.2.1, recommends one question a second for each destination at the most, and has it that a
+/// flood of them MUST be prevented. Here two go in the first second of a link, the second only where the first had no
+/// answer: what waits for a neighbor as the link comes up would wait a second more for a question that nobody heard. The
+/// owner's word, 2027-01-01.
+const DOOR: Duration = Duration::from_millis(250);
 const LIFETIME: Duration = Duration::from_secs(60);
 
 // `Free` is a zero octet: an empty table is one stretch of zeroes then, and is written where the core stays. One that is
@@ -27,7 +37,9 @@ pub(crate) enum Entry {
         address: Ipv4Address,
         /// This resolution's: a grant names it and no later one.
         serial: Serial,
+        /// Those that the port took, but for one at the door.
         requests: u8,
+        door: Door,
         next: Instant,
         /// A request is owed to the port.
         owed: bool,
@@ -37,6 +49,15 @@ pub(crate) enum Entry {
         hardware: IndividualAddress,
         expires: Instant,
     },
+}
+
+/// The question that goes while the link's door may be shut ([`DOOR`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Door {
+    /// None went.
+    Untried,
+    /// One did, and counts for none of the [`REQUESTS`].
+    Knocked,
 }
 
 /// What a look for an address found.
@@ -139,6 +160,8 @@ pub(crate) struct Neighbors<const N: usize> {
     /// back to a value it had: at [`EXHAUSTED`] it stops, and from then on
     /// nothing found holds, so every frame looks again.
     known: u32,
+    /// When the link came up, if one did.
+    linked: Option<Instant>,
 }
 
 /// Whom an ARP packet was for.
@@ -153,6 +176,7 @@ impl<const N: usize> Neighbors<N> {
         Self {
             entries: [Entry::Free; N],
             known: 0,
+            linked: None,
         }
     }
 
@@ -172,15 +196,17 @@ impl<const N: usize> Neighbors<N> {
     /// was known is past its life, so work that needs it asks for it again, and what was asked for is asked for
     /// from the first request on.
     pub(crate) fn on_another_link(&mut self, now: Instant) {
+        self.linked = Some(now);
         for entry in &mut self.entries {
             match entry {
                 Entry::Known { expires, .. } => *expires = now,
                 Entry::Asking {
                     requests,
+                    door,
                     next,
                     owed,
                     ..
-                } => (*requests, *next, *owed) = (0, now, true),
+                } => (*requests, *door, *next, *owed) = (0, Door::Untried, now, true),
                 Entry::Free => {}
             }
         }
@@ -367,6 +393,7 @@ impl<const N: usize> Neighbors<N> {
             address,
             serial,
             requests: 0,
+            door: Door::Untried,
             next: now,
             owed: true,
         }
@@ -492,17 +519,26 @@ impl<const N: usize> Neighbors<N> {
 
     /// The port took the request of `resolution` at `at`.
     pub(crate) fn request_accepted(&mut self, at: RowIndex, resolution: Serial, now: Instant) {
+        let may_be_shut = self
+            .linked
+            .is_some_and(|linked| now < linked.saturating_add(DOOR));
         if let Entry::Asking {
             serial,
             requests,
+            door,
             next,
             owed,
             ..
         } = at.within().slot(&mut self.entries)
             && *serial == resolution
         {
-            *requests = requests.saturating_add(1);
-            *next = now.saturating_add(RETRY);
+            if may_be_shut && *requests == 0 && *door == Door::Untried {
+                *door = Door::Knocked;
+                *next = now.saturating_add(DOOR);
+            } else {
+                *requests = requests.saturating_add(1);
+                *next = now.saturating_add(RETRY);
+            }
             *owed = false;
         }
     }
