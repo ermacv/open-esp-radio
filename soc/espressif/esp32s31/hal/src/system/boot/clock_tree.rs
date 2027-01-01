@@ -2,14 +2,15 @@
 //! bootstrap, which lends each to the driver that uses it.
 
 use super::CpuProfile;
-use oer_portable_machine_mmio::{At, Placement};
+use crate::system::radio_parts::RadioParts;
+use oer_portable_machine_mmio::{At, On, Placement, Places};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    BootClocks, ClockGate, Reference160Shut, Share, Shares, Trunk, holder, node,
+    BootClocks, ClockGate, Reference160Open, Reference160Shut, Share, Shares, Trunk, holder, node,
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, MemoryPllDivider};
-use oer_soc_espressif_esp32s31_ip_pmu_block::BootPower;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
 use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The clock tree's boot devices, which the bootstrap lends to the CPU
@@ -33,6 +34,28 @@ pub struct BootClockTree<
     pub power: BootPower<S>,
 }
 
+impl BootClockTree {
+    /// Give every share out, by the proof that the last node of them is open. Writes nothing.
+    pub fn share_out(self, last: Reference160Open) -> (SharedClockTree, Shares) {
+        let Self {
+            clocks,
+            divider,
+            memory_divider,
+            gates,
+            power,
+        } = self;
+        let (trunk, shares) = clocks.share_out(last);
+        let tree = SharedClockTree {
+            trunk,
+            divider,
+            memory_divider,
+            gates,
+            power,
+        };
+        (tree, shares)
+    }
+}
+
 /// The clock tree's devices once its shares are out: [`BootClockTree`], whose keeper is the
 /// trunk.
 #[must_use = "dropping a register owner permanently loses its register authority"]
@@ -42,6 +65,21 @@ pub struct SharedClockTree {
     pub memory_divider: MemoryPllDivider,
     pub gates: PllGates,
     pub power: BootPower,
+}
+
+impl SharedClockTree {
+    /// The tree of a program that gave its shares out anew. Writes nothing.
+    pub const fn running(self) -> RunningClocks {
+        RunningClocks { tree: self }
+    }
+}
+
+/// The tree of a program while nobody runs from the 480 MHz PLL, with the word of the active state
+/// that switches it ([`RunningClocks::rejoin`]).
+pub struct RestingClocks<'a, P: Placement = At<instances::Pmu>> {
+    pub tree: BootClockTree,
+    /// The PLLs' power in the active state.
+    pub active: ActivePower<Plls, On<'a, P>>,
 }
 
 /// The clock tree a program is entered with: its own bootstrap switched it on. It gives its
@@ -76,23 +114,33 @@ pub struct RunningClocks {
     tree: SharedClockTree,
 }
 
-/// The words of the harts' clock and of the CPU PLL, lent.
-pub struct HartsClock<'a> {
+/// The words of the harts' clock and of the CPU PLL, all that move them, lent together.
+pub struct HartsClock<'a, P: Placement = At<instances::Pmu>> {
     pub clocks: &'a mut BootClocks,
     pub divider: &'a mut CpllDivider,
     pub gates: &'a mut PllGates,
     pub power: &'a mut BootPower,
+    /// The PLLs' power in the active state.
+    pub active: ActivePower<Plls, On<'a, P>>,
 }
 
 impl RunningClocks {
     /// The harts' clock, which every code of the program runs from and which nobody holds a share of:
-    /// the CPU clock's driver takes it down to the crystal and brings it back. It asks for the PLLs'
-    /// power too, which a program has while its radio is at rest ([`RadioParts::pll_power`]). A
-    /// settle counted in cycles is longer meanwhile and never shorter
+    /// the CPU clock's driver takes it down to the crystal and brings it back. It is lent for the radio's
+    /// parts, so for as long as they are at rest: the PLLs' power lies in a word of theirs, and a
+    /// radio that runs has them. A settle counted in cycles is longer meanwhile and never shorter
     /// ([`CycleCounter`](crate::system::cycles::CycleCounter)).
     ///
-    /// [`RadioParts::pll_power`]: crate::system::radio_parts::RadioParts::pll_power
-    pub const fn harts(&mut self) -> HartsClock<'_> {
+    /// ```compile_fail,E0061
+    /// use oer_soc_espressif_esp32s31_hal::system::boot::RunningClocks;
+    /// fn under_a_radio(clocks: &mut RunningClocks) {
+    ///     let _harts = clocks.harts();
+    /// }
+    /// ```
+    pub fn harts<'a, P: Places>(
+        &'a mut self,
+        radio: &'a mut RadioParts<P>,
+    ) -> HartsClock<'a, P::At<instances::Pmu>> {
         let SharedClockTree {
             trunk,
             divider,
@@ -105,6 +153,34 @@ impl RunningClocks {
             divider,
             gates,
             power,
+            active: radio.pll_power(),
+        }
+    }
+
+    /// The tree again as nobody runs from the 480 MHz PLL ([`Trunk::rejoin`]): every share is back, and
+    /// the radio's parts are at rest, as for [`Self::harts`]. The way back is
+    /// [`BootClockTree::share_out`].
+    pub fn rejoin<P: Places>(
+        self,
+        shares: Shares,
+        radio: &mut RadioParts<P>,
+    ) -> RestingClocks<'_, P::At<instances::Pmu>> {
+        let SharedClockTree {
+            trunk,
+            divider,
+            memory_divider,
+            gates,
+            power,
+        } = self.tree;
+        RestingClocks {
+            tree: BootClockTree {
+                clocks: trunk.rejoin(shares),
+                divider,
+                memory_divider,
+                gates,
+                power,
+            },
+            active: radio.pll_power(),
         }
     }
 

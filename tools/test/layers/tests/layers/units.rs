@@ -132,6 +132,9 @@ mod pac_authority {
     /// voltage monitor's and its clocks' partitions over the register journal
     /// (a dev-dependency; its code names no PAC item).
     const AUTOMATIC_VOLTAGE: &str = "soc/espressif/esp32s31/drivers/automatic-voltage";
+    /// The 480 MHz PLL's driver: its tests place the clock tree's partitions over the
+    /// register journal (a dev-dependency; its code names no PAC item).
+    const BASEBAND_PLL: &str = "soc/espressif/esp32s31/drivers/baseband-pll";
     /// The low-power clocks' driver: its tests place the counter's, its
     /// target word's and LP-fast's selector's partitions over the register
     /// journal (a dev-dependency; its code names no PAC item).
@@ -191,6 +194,7 @@ mod pac_authority {
                             owner,
                             CPU_CLOCK
                                 | AUTOMATIC_VOLTAGE
+                                | BASEBAND_PLL
                                 | BIAS_REFERENCE
                                 | BROWNOUT
                                 | LP_CLOCKS

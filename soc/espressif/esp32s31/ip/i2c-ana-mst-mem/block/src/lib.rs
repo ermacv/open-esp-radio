@@ -23,6 +23,10 @@ use oer_soc_espressif_esp32s31_pac::{
     instances,
 };
 
+/// The registers of the 480 MHz PLL's block, unrouted, for a diagnostic record of what a
+/// way off and back leaves in them.
+pub use oer_soc_espressif_esp32s31_pac::analog_i2c::bbpll;
+
 /// The brownout detector's threshold, unrouted: the detector's driver routes it and writes a level placed on it.
 pub mod brownout {
     /// The threshold's field (`I2C_BOD_THRESHOLD`, ULP_BOD's byte 5, bits 2..0); its values are the [`Level`]s.

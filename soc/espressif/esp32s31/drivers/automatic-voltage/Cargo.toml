@@ -8,7 +8,6 @@ repository.workspace = true
 description = "ESP32-S31 automatic voltage: the regulators of the harts and of the LP system driven by the voltage monitor's loop, as long as its guard lives"
 
 [dependencies]
-oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
 oer-soc-espressif-esp32s31-ip-pvt-block = { path = "../../ip/pvt/block" }

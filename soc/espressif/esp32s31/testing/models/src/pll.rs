@@ -34,6 +34,8 @@ pub const CPU_PLL_CALIBRATED: Duration = Duration::from_micros(12);
 pub enum Pll {
     Cpu,
     Memory,
+    /// The 480 MHz one, let run by its stop bit as the CPU's.
+    Baseband,
 }
 
 /// The calibration of one PLL.
@@ -72,6 +74,7 @@ impl PllCalibration {
         let stop = match self.pll {
             Pll::Cpu => ana_pll_ctrl0::REG_CPU_PLL_CAL_STOP_MASK,
             Pll::Memory => ana_pll_ctrl0::REG_MSPI_CAL_STOP_MASK,
+            Pll::Baseband => ana_pll_ctrl0::REG_BBPLL_CAL_STOP_MASK,
         };
         (write.region, write.offset) == (REGION, offset!(ana_pll_ctrl0::OFFSET))
             && write.word & stop == 0
@@ -85,6 +88,7 @@ impl PllCalibration {
         let end = match self.pll {
             Pll::Cpu => ana_pll_ctrl0::REG_CPU_PLL_CAL_END_MASK,
             Pll::Memory => ana_pll_ctrl0::REG_MSPI_CAL_END_MASK,
+            Pll::Baseband => ana_pll_ctrl0::REG_BBPLL_CAL_END_MASK,
         };
         block.put(
             read.offset,

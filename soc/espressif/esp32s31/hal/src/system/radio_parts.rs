@@ -33,8 +33,9 @@ pub struct RadioParts<P: Places = ChipPlaces> {
 
 impl<P: Places> RadioParts<P> {
     /// The PLLs' power in the PMU's active state, whose word the radio's front end shares, lent
-    /// while the radio is at rest: who has its parts runs no radio.
-    pub fn pll_power(&mut self) -> ActivePower<Plls, On<'_, P::At<instances::Pmu>>> {
+    /// while the radio is at rest, by [`RunningClocks::harts`](crate::system::boot::RunningClocks::harts):
+    /// who has its parts runs no radio.
+    pub(crate) fn pll_power(&mut self) -> ActivePower<Plls, On<'_, P::At<instances::Pmu>>> {
         ActivePower::new(self.radio_phy.pmu_active_ck_power.lent())
     }
 }

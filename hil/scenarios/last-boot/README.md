@@ -97,3 +97,11 @@ PLL switched off, for twelve seconds, and brings them back by the bootstrap's ow
 answers without a pause throughout. The hart counts its cycles against the system timer, so the rate
 is measured and not read, and behind each return the clock's words are those the bootstrap left. The voltage's loop is stopped before and
 started again behind, on a board with a calibration.
+
+A case of its own, `the-baseband-pll-goes-off-and-back`, switches the 480 MHz PLL off for three seconds and
+brings it back calibrated, twice, with the console off USB meanwhile. The program keeps the PLL's words from
+before, its analog registers with them, in memory that a reset keeps, and the words behind the way back have to
+be the same, but one that a radio writes, which comes back as the chip's own. What that is another case reads,
+`the-baseband-pll-has-its-own-words`, which switches nothing off and cuts the power of the board. Where the console does not come back there is no second turn: the program's watchdog
+ends it, and the next start tells the record. A board that stays silent has its port switched off and on. Behind
+the case the flash runs from the crystal until the next start.

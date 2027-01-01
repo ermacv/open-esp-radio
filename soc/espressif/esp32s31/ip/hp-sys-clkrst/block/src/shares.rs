@@ -5,7 +5,7 @@
 //! open, and is the [`Trunk`] from then on:
 //! there is one of each, neither `Copy` nor `Clone`, and no other code makes one. So who
 //! changes a node takes its shares back by value, and holding them proves that nobody runs
-//! from it.
+//! from it: [`Trunk::rejoin`] has all five, and gives [`BootClocks`] back.
 //!
 //! ```compile_fail,E0382
 //! use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Shares;
@@ -172,6 +172,30 @@ impl<P: Placement> Trunk<P> {
         (shut.radio, shut.voltage)
     }
 
+    /// The tree again as nobody runs from it: every share is back, which is the proof. The gate of the
+    /// 160 MHz reference is shut, as who switches the 480 MHz PLL off wants it; who holds that PLL on
+    /// opens it again and has the next proof ([`BootClocks::open_reference_160m`]).
+    ///
+    /// ```compile_fail,E0382
+    /// use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Shares, Trunk};
+    /// fn with_the_console_on(trunk: Trunk, shares: Shares) {
+    ///     let _console = shares.console;
+    ///     let _clocks = trunk.rejoin(shares);
+    /// }
+    /// ```
+    pub fn rejoin(self, shares: Shares) -> BootClocks<P> {
+        let Shares {
+            flash: Share(_),
+            console: Share(_),
+            radio: Share(_),
+            voltage: Share(_),
+            crypto: Share(_),
+        } = shares;
+        let mut clocks = self.clocks;
+        clocks.gate_reference_160m(ClockGate::Disabled);
+        clocks
+    }
+
     /// The words, for the set-up of what nobody runs from yet: the memory PLL.
     pub const fn clocks(&mut self) -> &mut BootClocks<P> {
         &mut self.clocks
@@ -179,6 +203,6 @@ impl<P: Placement> Trunk<P> {
 
     /// The gate of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
     pub fn observe_reference_160m(&self) -> ClockGate {
-        self.clocks.part.read_ref_160m_ctrl0().reg_ref_160m_clk_en()
+        self.clocks.observe_reference_160m()
     }
 }
