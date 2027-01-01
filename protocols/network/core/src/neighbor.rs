@@ -51,14 +51,6 @@ pub(crate) enum Look<const N: usize> {
     /// Every entry holds a neighbor a datagram needs, so this one cannot be.
     Full,
 }
-
-/// An entry whose neighbor expired, and that may be asked for again there.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct Expired<const N: usize> {
-    pub(crate) index: Index<N>,
-    pub(crate) address: Ipv4Address,
-}
-
 /// A request the table owes the port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Owed<const N: usize> {
@@ -411,27 +403,34 @@ impl<const N: usize> Neighbors<N> {
         }
     }
 
-    /// The known entries that expired by `now`: what [`Self::reask`] asks
-    /// again for. Usually none, and never more
-    /// than the table holds, so a caller looks at its own work only for
-    /// these.
-    pub(crate) fn expired(&self, now: Instant) -> [Option<Expired<N>>; N] {
-        let mut expired = [None; N];
-        for ((slot, entry), index) in expired.iter_mut().zip(&self.entries).zip(Index::every()) {
-            if let Entry::Known {
-                address, expires, ..
-            } = *entry
-                && now >= expires
-            {
-                *slot = Some(Expired { index, address });
-            }
-        }
-        expired
+    /// Whether an entry expired by `now`, or the time of a question came: [`Self::expired`] or [`Self::tick`] has work.
+    pub(crate) fn is_due(&self, now: Instant) -> bool {
+        self.entries.iter().any(|entry| match *entry {
+            Entry::Known { expires, .. } => now >= expires,
+            Entry::Asking { next, owed, .. } => !owed && now >= next,
+            Entry::Free => false,
+        })
     }
 
-    /// Ask again for the neighbor of an `expired` entry, in its place.
-    pub(crate) fn reask(&mut self, now: Instant, expired: Expired<N>, serial: Serial) {
-        self.ask_in(expired.index, now, expired.address, serial);
+    /// The address of the known entry `at`, if it expired by `now`: what [`Self::reask`] asks again for.
+    pub(crate) fn expired(&self, now: Instant, at: Index<N>) -> Option<Ipv4Address> {
+        match at.read(&self.entries) {
+            Entry::Known {
+                address, expires, ..
+            } if now >= expires => Some(address),
+            _ => None,
+        }
+    }
+
+    /// Ask again for `address` in its expired entry `at`.
+    pub(crate) fn reask(
+        &mut self,
+        now: Instant,
+        at: Index<N>,
+        address: Ipv4Address,
+        serial: Serial,
+    ) {
+        self.ask_in(at, now, address, serial);
     }
 
     /// Note `address` at `hardware`. RFC 826 merges what it knows, and adds
@@ -602,10 +601,13 @@ mod tests {
         // The first is heard again, so the second expires alone.
         table.learn(at(30), peer, station(FIRST), ArpTarget::Us);
         let now = at(60);
-        let mut expired = table.expired(now).into_iter().flatten();
-        let entry = expired.next().unwrap();
-        assert_eq!((entry.address, expired.next()), (other, None));
-        table.reask(now, entry, crate::serial::Serials::new().next());
+        assert!(!table.is_due(at(59)) && table.is_due(now));
+        let second = Index::constant::<1>();
+        let expired = [Index::FIRST, second].map(|entry| table.expired(now, entry));
+        assert_eq!(expired, [None, Some(other)]);
+        table.reask(now, second, other, crate::serial::Serials::new().next());
+        // The request is owed already, so nothing is due until it went and its time came.
+        assert!(!table.is_due(now));
         assert_eq!(
             table.look(now, peer, |_, _| true),
             Look::Known(Index::FIRST)

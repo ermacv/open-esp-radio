@@ -705,6 +705,11 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
         })
     }
 
+    /// Whether nothing of a frame is at `at`.
+    fn is_free(&self, at: Index<GIVEN_FRAMES>) -> bool {
+        matches!(at.entry(&self.frames).place, FramePlace::Free)
+    }
+
     /// Whether every command but a stop has ended.
     fn stops_alone(&self) -> bool {
         let frames = self.frames.iter();
@@ -1121,6 +1126,10 @@ step! {
     fn follow(engine, turn) -> Rest {
         let mut rest = Rest::Event;
         for at in Index::every() {
+            // Most of the time there is none.
+            if engine.parts.lane().is_free(at) {
+                continue;
+            }
             rest = rest.and(steps!(follow_frame(engine, turn, at)));
         }
         for at in engine.parts.lane().watches.each() {
@@ -1384,6 +1393,9 @@ ends! {
             return Some(BssEnd::Switches(ticket, switches));
         }
         for at in Index::every() {
+            if engine.parts.lane().is_free(at) {
+                continue;
+            }
             let to = at.entry(&engine.parts.lane().frames).to;
             let access_point = clients!(engine);
             let unlinked = to.client().is_none_or(|client| access_point.unlinked(client));

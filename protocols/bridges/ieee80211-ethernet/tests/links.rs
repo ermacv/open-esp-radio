@@ -123,7 +123,7 @@ fn the_next_ends_know_no_link_of_the_last() {
         );
         assert_eq!(port.link().state, LinkState::Down);
         assert_eq!(port.raise(station(5), voice()), Way::Nowhere);
-        radio.linked(peer(0), Eui48::BROADCAST, Duration::ZERO);
+        radio.linked(peer(2), Eui48::BROADCAST, Duration::ZERO);
         radio.linked(peer(1), station(5), Duration::ZERO);
         let _links = port.register(&mut Context::from_waker(Waker::noop()));
         assert_eq!(port.link().state, LinkState::Up);

@@ -13,6 +13,7 @@ use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::{LentData, NextMsdu};
+use oer_protocols_ieee80211_core_datapath::names::group;
 use oer_protocols_ieee80211_core_datapath::network::{self, Partial, Stands};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
@@ -219,12 +220,10 @@ impl<
 
     /// The link that the interface is up with: a station's access point, an access point's group.
     fn bearer(&self) -> Option<Link> {
-        self.links.iter().flatten().copied().find(|link| {
-            matches!(
-                self.interface.reaches(link.station.address),
-                Reaches::Everyone | Reaches::Groups
-            )
-        })
+        match self.interface {
+            Interface::Station => self.links.iter().flatten().next().copied(),
+            Interface::AccessPoint => group::<PEERS>().index().read(self.links),
+        }
     }
 }
 

@@ -9,6 +9,7 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
+use oer_protocols_ieee80211_core_datapath::names::group;
 use oer_protocols_ieee80211_core_datapath::network::{
     CopiesFrames as _, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Sends,
 };
@@ -168,7 +169,7 @@ fn a_new_pair_of_ends_knows_no_link_of_the_last_one() {
         );
         let (radio, port) = lanes.split(&mut marks, places, Interface::AccessPoint);
         assert_eq!(port.link().state, LinkState::Down, "pair {pair}");
-        radio.linked(Peer::new(0).unwrap(), Eui48::BROADCAST, Duration::ZERO);
+        radio.linked(group(), Eui48::BROADCAST, Duration::ZERO);
         let _ready = port.register(&mut Context::from_waker(Waker::noop()));
         let read = port.take_frame(|_, _| unreachable!("no unit was lent"));
         assert!(matches!(read, Taken::Read | Taken::Empty));
