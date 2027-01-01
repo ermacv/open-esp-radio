@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use oer_hil_host_air::Step;
+use oer_hil_host_air::{Heard, Step};
 use oer_hil_host_echo::link::{
     Goes, OCTETS, difference, first_echo, from_the_device, own_chains, own_stops, paced, socket_to,
     speed,
@@ -54,10 +54,10 @@ const CASES: [Case; 6] = [
     },
 ];
 const WITHIN: Duration = Duration::from_secs(480);
-/// What came back is looked at through an ear beside the router: a case of its own, for it takes an hour where nothing fails.
+/// What came back is looked at through an ear beside the router: a case of its own, for it takes a quarter of an hour.
 const HEARD: [Case; 1] = [Case {
     name: "comebacks",
-    within: Duration::from_secs(4_500),
+    within: Duration::from_secs(1_200),
     run: comebacks,
 }];
 
@@ -386,12 +386,12 @@ fn five_in_a_row(cx: &mut Cx<'_>) -> Result<(), Failure> {
     leaves(cx)
 }
 
-/// The station comes back again and again, and each time it is told what went between it and the router, until three times
-/// its first attempt failed: twenty stops as soon as it is linked, then one a minute. Nothing is judged but that it comes back.
+/// The station comes back twenty times, ten as soon as it is linked and ten a minute apart, and each time it is told what went
+/// between it and the router. Its first attempt holds each time, and its request goes once behind the router's refusal, which
+/// it answers within a fifth of a second.
 fn comebacks(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    const AT_ONCE: usize = 20;
-    const A_MINUTE: usize = 40;
-    const FAILED: usize = 3;
+    const AT_ONCE: usize = 10;
+    const A_MINUTE: usize = 10;
     let format = RouterFormat::Ht(RouterChannelWidth::Mhz40Below);
     let network = Network::of(cx, RouterSecurity::Wpa3, format)?;
     let mut in_a_row = IN_A_ROW;
@@ -411,16 +411,16 @@ fn comebacks(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
         failed = usize::from(one_comeback(cx, number, address)?).saturating_add(failed);
         in_a_row = in_a_row.saturating_add(1);
-        if failed == FAILED {
-            break;
-        }
         if number >= AT_ONCE {
             std::thread::sleep(WELL);
             in_a_row = 0;
         }
     }
-    cx.measure("failed-at-first", json!(failed));
-    leaves(cx)
+    leaves(cx)?;
+    check(
+        failed == 0,
+        format!("{failed} comebacks needed a second attempt"),
+    )
 }
 
 /// One stop under an ear, and whether the first attempt behind it failed.
@@ -428,7 +428,7 @@ fn one_comeback(cx: &mut Cx<'_>, number: usize, address: Ipv4Addr) -> Result<boo
     /// Enough for two attempts and the first data.
     const TOLD: usize = 160;
     let own = Eui48::new(stands(cx)?.own);
-    let (refused_before, failures) = (refused(cx)?, stands(cx)?.failures);
+    let refused_before = refused(cx)?;
     let ear =
         Listens::whole_by_the_observer(cx, &format!("{number}.pcap"), CaptureWidth::Ht40Below)?;
     let linked = |link| matches!(link, LinkStands::Linked(_));
@@ -437,7 +437,8 @@ fn one_comeback(cx: &mut Cx<'_>, number: usize, address: Ipv4Addr) -> Result<boo
     let heard = ear.ends_with_frames(own)?;
     let behind = stands(cx)?;
     let refusals = refused(cx)?.since(&refused_before);
-    let failed = behind.failures > failures.saturating_add(1);
+    // Of an attempt that held the stop is the last failure.
+    let failed = behind.last_failure != Some(Why::PortFailed);
     // From the first word of the attempt: before it lie the data that the radio stopped amid.
     let told: Vec<_> = heard
         .iter()
@@ -455,6 +456,7 @@ fn one_comeback(cx: &mut Cx<'_>, number: usize, address: Ipv4Addr) -> Result<boo
             )
         })
         .collect();
+    let requests = requests_behind_a_refusal(&heard);
     cx.measure(
         "comeback",
         json!({
@@ -463,11 +465,38 @@ fn one_comeback(cx: &mut Cx<'_>, number: usize, address: Ipv4Addr) -> Result<boo
             "last_failure": format!("{:?}", behind.last_failure),
             "to_the_stop_ms": came.to_the_stop.as_millis(),
             "to_the_echo_ms": to_the_echo.as_millis(),
+            "requests_behind_the_refusal": requests,
             "message_1": heard.iter().filter(|one| one.step.is_message_1()).count(),
             "sa_queries": heard.iter().filter(|one| one.step.is_sa_query()).count(),
             "refused": format!("{refusals:?}"),
             "frames": told,
         }),
     );
+    check(
+        requests.is_none_or(|requests| requests <= 1),
+        format!("{requests:?} requests behind the refusal"),
+    )?;
     Ok(failed)
+}
+
+/// The Association Requests of the first attempt behind the router's word to come again later, one that the MAC repeated as one;
+/// none where the ear missed that word.
+fn requests_behind_a_refusal(heard: &[Heard]) -> Option<usize> {
+    /// IEEE Std 802.11-2024, 9.4.1.9: refused for now.
+    const LATER: Step = Step::AssociationResponse { status: 30 };
+    let (_, behind) = heard.split_at_checked(
+        heard
+            .iter()
+            .position(|one| one.step == LATER)?
+            .saturating_add(1),
+    )?;
+    let mut numbers: Vec<_> = behind
+        .iter()
+        // Another attempt begins with its authentication.
+        .take_while(|one| !matches!(one.step, Step::Authentication { .. }))
+        .filter(|one| one.from_station && one.step == Step::AssociationRequest)
+        .map(|one| one.sequence)
+        .collect();
+    numbers.dedup();
+    Some(numbers.len())
 }

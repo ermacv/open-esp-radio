@@ -138,7 +138,7 @@ pub const JOINS: StaPolicy = StaPolicy {
     authentications: NonZeroU8::new(3).unwrap(),
     association: StaAssociationPolicy {
         answer: NonZeroDuration::constant::<1_000_000>(),
-        retry: NonZeroDuration::constant::<200_000>(),
+        requests: NonZeroU8::new(3).unwrap(),
         comeback: ComebackTime::new(5_000),
         comeback_margin: ComebackTime::new(100),
     },
