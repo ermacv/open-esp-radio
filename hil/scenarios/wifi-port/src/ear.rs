@@ -62,7 +62,7 @@ pub(crate) fn the_laptop_listens(
     let request = LaptopOperation::Listen {
         channel: channel.primary(),
         width: CaptureWidth::Ht20,
-        octets: CAPTURE_OCTETS,
+        octets: 2_000,
     };
     let listening = cx.operate(file, Operation::Laptop { request })?;
     listening.ready(READY)?;
