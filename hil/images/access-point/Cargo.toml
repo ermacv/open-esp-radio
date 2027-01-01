@@ -8,6 +8,10 @@ repository.workspace = true
 publish.workspace = true
 description = "The HIL image of a Wi-Fi access point: it serves the network that the host names, leases addresses and echoes over UDP and over TCP"
 
+[features]
+## For the figures of a pass: what hart 0 did in a measurement, its waits among it.
+speed = []
+
 [dependencies]
 oer = { path = "../../../oer", features = ["access-point"] }
 oer-hil-services-access-point = { path = "../../services/access-point" }
@@ -34,6 +38,9 @@ workspace = true
 [package.metadata.open-radio]
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
+
+[package.metadata.open-radio.features.speed]
+instrumentation = ["trace", "cpu-load"]
 
 # What it chooses of its radio's memory; the rest follows from it.
 [package.metadata.open-radio.radio]

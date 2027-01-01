@@ -44,7 +44,9 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 | Scenario | Image | Checks |
 | --- | --- | --- |
 | [`access-point`](scenarios/access-point/README.md) | [`hil-access-point`](images/access-point/README.md) | An access point of ours serves the stand's router, by WPA2 and by WPA3: a lease, echoes and datagrams over the air, a network that ends with its client on it and comes again |
+| [`access-point-loads`](scenarios/access-point-loads/README.md) | [`hil-access-point`](images/access-point/README.md) | How two clients share the air of our access point, what a second one costs, how late its beacons go, and ten stops amid its clients; told, not judged |
 | [`access-point-phone`](scenarios/access-point-phone/README.md) | [`hil-access-point`](images/access-point/README.md), beside a phone | A phone on our network: its joins by each way, its sleep, a full stream to it asleep, a network that ends under it; run by hand with the phone unlocked |
+| [`access-point-probed`](scenarios/access-point-probed/README.md) | [`hil-access-point`](images/access-point/README.md), and the port's probe on another board | What fifty Probe Requests a second for its name cost an access point of ours that serves a client |
 | [`access-point-two-harts`](scenarios/access-point-two-harts/README.md) | [`hil-access-point-two-harts`](images/access-point-two-harts/README.md) | The same cases with the network on hart 1, and the radio and the console on hart 0 |
 | [`aes`](scenarios/aes/README.md) | [`hil-aes`](images/aes/README.md) | The product hardware RFC 3394 key unwrap against the RFC's known answer and an independent host wrap |
 | [`network`](scenarios/network/README.md) | [`hil-network`](images/network/README.md) | A network without a radio: a lease from the host, datagrams, pings and a stream there and back over Ethernet frames carried by the console, and what the network counted |

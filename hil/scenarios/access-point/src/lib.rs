@@ -1,11 +1,15 @@
 //! An access point of ours, whose clients are the stand's router and its laptop. See the README.
 #![forbid(unsafe_code)]
 
+mod loads;
 mod network;
 mod others;
 mod phone;
+mod probed;
 
+pub use loads::main as under_load;
 pub use phone::main as with_the_phone;
+pub use probed::main as asked_for;
 
 use std::time::{Duration, Instant};
 

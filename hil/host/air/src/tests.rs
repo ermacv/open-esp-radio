@@ -11,7 +11,7 @@ use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
     Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
-use crate::{Sleep, behind_the_beat};
+use crate::{Sleep, beacons_late, behind_the_beat};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -928,4 +928,30 @@ fn what_waited_is_told_by_the_beat_that_it_was_made_by() {
     }
     assert_eq!(behind_the_beat(&[ms(7)], ms(500)), [Duration::ZERO]);
     assert_eq!(behind_the_beat(&[], ms(500)), []);
+}
+
+/// A beacon says by its own clock how late it went; a stranger's, and one without an interval, say nothing.
+#[test]
+fn a_beacon_s_lateness_is_its_timestamp_behind_the_interval() {
+    const BEACON: [u8; 2] = [0x80, 0];
+    let body = |timestamp: u64, interval: u16| {
+        let mut body = Vec::from(timestamp.to_le_bytes());
+        body.extend(interval.to_le_bytes());
+        body.extend([0x11, 0]);
+        body
+    };
+    let all = [0xff; 6];
+    let mut file = File::new();
+    for frame in [
+        between(BEACON, SENDER, all, &body(102_400 * 7 + 90, 100)),
+        between(BEACON, STRANGER, all, &body(5, 100)),
+        between(BEACON, SENDER, all, &body(77, 0)),
+        between(BEACON, SENDER, all, &body(102_400 * 9 - 1, 100)),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    assert_eq!(
+        beacons_late(&file.octets, Eui48::new(SENDER)).unwrap(),
+        [90, 102_399].map(Duration::from_micros)
+    );
 }

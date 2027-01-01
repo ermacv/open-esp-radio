@@ -509,7 +509,7 @@ fn numbered(socket: &UdpSocket) -> std::collections::BTreeMap<u32, u64> {
 }
 
 /// A socket from `own` to the echo at `address`.
-fn connected(own: Ipv4Addr, address: Ipv4Addr) -> Result<UdpSocket, Failure> {
+pub fn connected(own: Ipv4Addr, address: Ipv4Addr) -> Result<UdpSocket, Failure> {
     UdpSocket::bind((own, 0))
         .and_then(|socket| socket.connect((address, ECHO)).map(|()| socket))
         .map_err(|error| Failure::NotJudged(Cause::Stand, format!("a socket: {error}")))

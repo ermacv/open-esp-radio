@@ -74,8 +74,18 @@ pub struct Network {
 impl Network {
     /// One that is joined by `security`, which the device is told: how long its secret took, in microseconds.
     pub fn named(cx: &mut Cx<'_>, security: Security) -> Result<(Self, u32), Failure> {
+        let name = format!("oer-hil-{}", random(4)?);
+        Self::called(cx, name, security)
+    }
+
+    /// The same of a name that others ask for.
+    pub fn called(
+        cx: &mut Cx<'_>,
+        name: String,
+        security: Security,
+    ) -> Result<(Self, u32), Failure> {
         let network = Self {
-            name: format!("oer-hil-{}", random(4)?),
+            name,
             password: random(16)?,
             security,
         };

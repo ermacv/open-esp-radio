@@ -64,14 +64,19 @@ pub fn quick(address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
         .collect())
 }
 
+/// What `socket` sends is of the class `CS7`, which a radio's queues take for voice by the three bits of the precedence.
+pub fn highest_class(socket: &UdpSocket) -> Result<(), Failure> {
+    /// The six bits of the class above the two of ECN (RFC 2474, section 3).
+    const CS7: u8 = 0b11_1000 << 2;
+    rustix::net::sockopt::set_ip_tos(socket, CS7)
+        .map_err(|error| io("a socket's class")(error.into()))
+}
+
 /// [`quick`] datagrams of the class `CS7`, which an access point sends by its highest user priority (RFC 8325, section 4.1, for
 /// one that maps so; TID 7 by the three bits of the precedence else): how many came back.
 pub fn of_the_highest_class(address: Ipv4Addr) -> Result<usize, Failure> {
-    /// `CS7`, the six bits of the class above the two of ECN (RFC 2474, section 3).
-    const CS7: u8 = 0b11_1000 << 2;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
-    rustix::net::sockopt::set_ip_tos(&socket, CS7)
-        .map_err(|error| io("a socket's class")(error.into()))?;
+    highest_class(&socket)?;
     let trips = series_over(&socket, address, (QUICK.into(), QUICK_PERIOD), QUICK_OCTETS)?;
     Ok(trips.len())
 }

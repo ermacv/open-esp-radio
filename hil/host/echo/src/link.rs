@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cause, Cx, Failure, check};
 use oer_hil_services_link::{
-    Chains, Counts, DatagramsMoved, Mac, MacLosses, MoveDatagrams, MoveStream, Moved, ReadChains,
-    ReadMac, Spent, StreamMoved, StreamWay, Way,
+    Chains, Counts, DatagramsMoved, Mac, MacLosses, MoveDatagrams, MoveStream, Moved, Others,
+    ReadChains, ReadMac, Spent, StreamMoved, StreamWay, Way,
 };
 use serde_json::json;
 
@@ -100,6 +100,82 @@ pub fn socket_to(address: Ipv4Addr) -> Result<UdpSocket, Failure> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
     socket.connect((address, ECHO)).map_err(io("a socket"))?;
     Ok(socket)
+}
+
+/// The two ends of two hosts' datagrams: the socket, and where the device reaches it.
+pub type OfTwo<'a> = [(&'a UdpSocket, Ipv4Addr); 2];
+
+/// The device sends to both for ten seconds, to each as fast as it takes it: what came to each, and the sum.
+pub fn to_two(cx: &mut Cx<'_>, hosts: OfTwo<'_>) -> Result<(serde_json::Value, Moved), Failure> {
+    let mut ends = Vec::new();
+    for (socket, address) in hosts {
+        ends.push(oer_hil_services_link::Host {
+            address: address.octets(),
+            port: opens(socket)?.port(),
+        });
+    }
+    let hosts_of_it =
+        <[_; 2]>::try_from(ends).map_err(|_| Failure::Defect("two hosts are two".to_owned()))?;
+    let posted = cx
+        .device(DUT)?
+        .post(moves(Way::ToTwo { hosts: hosts_of_it }))?;
+    let came = both(hosts.map(|(socket, _)| move || counted(socket)))?;
+    let moved = moved(cx.device(DUT)?.wait(posted, LASTS.saturating_add(BEHIND))?)?;
+    let sent = [moved.datagrams, moved.others.datagrams()];
+    let speeds = came.map(|(_, octets, us)| mbit(octets, us));
+    let told = json!({
+        "mbit_per_s": speeds,
+        "sum_mbit_per_s": speeds.iter().flatten().sum::<f64>(),
+        "came": came.map(|(came, ..)| came),
+        "sent": sent,
+        "device": told(&moved),
+    });
+    Ok((told, moved))
+}
+
+/// Both hosts send `offered` bits a second each in texts of so many octets, and the device counts each.
+pub fn from_two(
+    cx: &mut Cx<'_>,
+    hosts: OfTwo<'_>,
+    offered: (u64, u16),
+) -> Result<(serde_json::Value, Moved), Failure> {
+    let [_, (_, second)] = hosts;
+    let posted = cx.device(DUT)?.post(moves(Way::FromTwo {
+        second: second.octets(),
+    }))?;
+    let whole = LASTS.saturating_add(Duration::from_millis(500));
+    both(hosts.map(|(socket, _)| move || paced(socket, offered, whole)))?;
+    let moved = moved(cx.device(DUT)?.wait(posted, BEHIND)?)?;
+    let Others::Second { datagrams, next } = moved.others else {
+        return Err(Failure::Defect("two hosts are told apart".to_owned()));
+    };
+    let speeds = [moved.datagrams, datagrams].map(|count| {
+        let octets = u64::from(count).saturating_mul(offered.1.into());
+        mbit(octets, moved.us.into())
+    });
+    let told = json!({
+        "offered_mbit_per_s_each": offered.0 / 1_000_000,
+        "mbit_per_s": speeds,
+        "sum_mbit_per_s": speeds.iter().flatten().sum::<f64>(),
+        "missing": [
+            moved.next.saturating_sub(moved.datagrams),
+            next.saturating_sub(datagrams),
+        ],
+        "device": told(&moved),
+        "refused": format!("{:?}", moved.refused),
+    });
+    Ok((told, moved))
+}
+
+/// Do both at once.
+fn both<T: Send>(works: [impl FnOnce() -> T + Send; 2]) -> Result<[T; 2], Failure> {
+    let panicked = |_| Failure::Defect("a host's thread panicked".to_owned());
+    let [one, other] = works;
+    std::thread::scope(|scope| {
+        let other = scope.spawn(other);
+        let one = one();
+        Ok([one, other.join().map_err(panicked)?])
+    })
 }
 
 /// Which way the datagrams go as the device sends.
@@ -312,7 +388,7 @@ pub fn moved(answer: DatagramsMoved) -> Result<Moved, Failure> {
 
 /// Those that went and those that came.
 fn frames(moved: &Moved) -> u64 {
-    u64::from(moved.datagrams).saturating_add(moved.meanwhile.unwrap_or(0).into())
+    u64::from(moved.datagrams).saturating_add(moved.others.datagrams().into())
 }
 
 /// Tell whose the hart's work of `spent` was, in a run that asks for a profile.

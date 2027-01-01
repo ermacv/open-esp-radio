@@ -371,7 +371,7 @@ fn row(
                 "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
                 "came_here": came,
                 "mbit_per_s_here": mbit(octets, us),
-                "at_it_meanwhile": moved.meanwhile,
+                "at_it_meanwhile": moved.others.datagrams(),
                 "went": went,
                 "unsent": unsent,
                 "sent_again": behind.tx_retries.saturating_sub(before.tx_retries),
