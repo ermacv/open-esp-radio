@@ -38,7 +38,7 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{sequence::SequenceNumber, status::ReasonCode};
 
-use crate::peers::{PeerSet, PeerTable};
+use crate::peers::{Found, PeerSet, PeerTable};
 
 use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
@@ -916,10 +916,13 @@ impl<
     }
 
     /// Whoever is owed no reply is not looked at any more, until one is.
-    pub fn plain(&mut self) {
+    pub fn finds_plain(&mut self) {
         let owed = |owed: &Owed| matches!(owed, Owed::Yet(_));
         let replies = &mut self.tables.replies;
-        replies.plain(|replies| !replies.iter().any(owed));
+        replies.find(|replies| match replies.iter().any(owed) {
+            true => Found::Other,
+            false => Found::Plain,
+        });
     }
 
     /// Whether `peer` is owed a reply ([`Self::replies`]).

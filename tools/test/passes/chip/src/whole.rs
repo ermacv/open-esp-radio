@@ -401,6 +401,8 @@ pub(crate) enum Way {
     Sent(u16, u8),
     /// As [`Self::Sent`], while its controller watches the TIDs of every client.
     Watched(u16, u8),
+    /// As [`Self::Watched`], and each client named a time for which its agreement may be idle.
+    Timed(u16, u8),
     /// As [`Self::Sent`], while every other client sleeps.
     Beside(u16, u8),
     /// So many datagrams more of a program that gives all that it has a credit for: the air ends a chain only as
@@ -424,6 +426,7 @@ impl Way {
             Self::Received(_, among)
             | Self::Sent(_, among)
             | Self::Watched(_, among)
+            | Self::Timed(_, among)
             | Self::Beside(_, among) => among,
             _ => 1,
         }
@@ -613,6 +616,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     }
     if let Way::Sent(..)
     | Way::Watched(..)
+    | Way::Timed(..)
     | Way::Beside(..)
     | Way::Kept(_)
     | Way::Asleep(_)
@@ -682,6 +686,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
             }
             Way::Sent(at_once, among)
             | Way::Watched(at_once, among)
+            | Way::Timed(at_once, among)
             | Way::Beside(at_once, among) => {
                 if go > WARM {
                     mark(1);

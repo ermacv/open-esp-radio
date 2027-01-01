@@ -123,23 +123,72 @@ impl<P, const COUNT: usize> Places<COUNT> for Occupied<'_, [P; COUNT]> {
     }
 }
 
+/// What a look at a peer's place found.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Found {
+    /// Nothing that a pass has to ask it for.
+    Plain,
+    /// Nothing but a time at which something will be: it is asked for its time alone.
+    Timed,
+    /// Something else, or maybe.
+    Other,
+}
+
+/// What was found of each peer of a table, two bits of one code: [`Found::Other`] has the first clear, whatever the second
+/// is, so that a change clears one alone.
+#[derive(Clone, Copy, Debug)]
+struct Finds<const COUNT: usize> {
+    /// Plain or timed.
+    left: PeerSet<COUNT>,
+    /// And of these, timed.
+    time: PeerSet<COUNT>,
+}
+
+impl<const COUNT: usize> Finds<COUNT> {
+    const NOTHING: Self = Self {
+        left: PeerSet::EMPTY,
+        time: PeerSet::EMPTY,
+    };
+
+    fn changed(&mut self, at: Index<COUNT>) {
+        self.left.remove(at);
+    }
+
+    fn found(&mut self, at: Index<COUNT>, found: Found) {
+        match found {
+            Found::Plain => self.time.remove(at),
+            Found::Timed => self.time.insert(at),
+            Found::Other => return,
+        }
+        self.left.insert(at);
+    }
+
+    const fn others(self) -> PeerSet<COUNT> {
+        PeerSet::ALL.less(self.left)
+    }
+
+    const fn timed(self) -> PeerSet<COUNT> {
+        self.time.and(self.left)
+    }
+}
+
 /// A table of `COUNT` peers, and the peers at whom a pass has to look.
 ///
 /// Of nearly all peers nearly always the plain is so: the peer listens, and is owed nothing. A pass asks those of
-/// [`Self::looks`] alone.
+/// [`Self::looks`] alone, and for a time those of [`Self::timed`] too.
 ///
 /// **`looks` decides nothing.** It says where a look may be left out, and never what is there: one who is not in it is plain,
 /// and one who is in it may be plain too. So nothing is stored twice, and nobody reads an answer from it.
 ///
 /// **No peer can be passed over by mistake.** Its place is changed through [`Self::change`] alone, which puts the peer in;
-/// the fields are this module's. It leaves by [`Self::plain`] alone, which looks at it.
+/// the fields are this module's. It leaves by [`Self::find`] alone, which looks at it.
 ///
 /// A table of one peer leaves nothing out: to look at it costs what it would to know that one need not.
 #[derive(Debug)]
 pub struct PeerTable<T, const COUNT: usize> {
     places: T,
-    /// Those whom the last look found plain, and nobody changed since. Of a table that nobody looked at it is nought.
-    plain: PeerSet<COUNT>,
+    /// What the last look found of whom nobody changed since. Of a table that nobody looked at it is nought.
+    finds: Finds<COUNT>,
 }
 
 impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
@@ -150,7 +199,7 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
     pub const fn new(places: T) -> Self {
         Self {
             places,
-            plain: PeerSet::EMPTY,
+            finds: Finds::NOTHING,
         }
     }
 
@@ -161,7 +210,7 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
     /// The place, to be changed: the peer is looked at from now on.
     pub fn change(&mut self, at: Index<COUNT>) -> &mut T::Place {
         if Self::LEAVES_OUT {
-            self.plain.remove(at);
+            self.finds.changed(at);
         }
         self.places.place_mut(at)
     }
@@ -181,18 +230,21 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
         if !Self::LEAVES_OUT {
             return PeerSet::ALL;
         }
-        PeerSet::ALL.less(self.plain)
+        self.finds.others()
     }
 
-    /// Those of whom `is_plain` says so are not looked at any more, until one changes.
-    pub fn plain(&mut self, is_plain: impl Fn(&T::Place) -> bool) {
+    /// Who has nothing but a time: none of [`Self::looks`].
+    pub const fn timed(&self) -> PeerSet<COUNT> {
+        self.finds.timed()
+    }
+
+    /// Look at each of [`Self::looks`]: what `found` says is so until the peer changes.
+    pub fn find(&mut self, found: impl Fn(&T::Place) -> Found) {
         if !Self::LEAVES_OUT {
             return;
         }
         for at in self.looks().each() {
-            if is_plain(self.places.place(at)) {
-                self.plain.insert(at);
-            }
+            self.finds.found(at, found(self.places.place(at)));
         }
     }
 }
@@ -209,13 +261,18 @@ mod tests {
             peers.collect::<std::vec::Vec<_>>()
         };
         let at = |number: usize| Index::<5>::new(number).unwrap();
+        let found = |place: &u8| match place {
+            0 => Found::Plain,
+            100.. => Found::Timed,
+            _ => Found::Other,
+        };
         let mut table = PeerTable::new([0_u8, 7, 0, 0, 0]);
         assert_eq!(
             looks(&table),
             [0, 1, 2, 3, 4],
             "a table that nobody looked at"
         );
-        table.plain(|place| *place == 0);
+        table.find(found);
         assert_eq!(looks(&table), [1]);
         *table.change(at(3)) = 9;
         assert_eq!(*table.place(at(3)), 9);
@@ -223,7 +280,7 @@ mod tests {
         *table.change(at(4)) = 0;
         assert_eq!(looks(&table), [1, 3, 4]);
         *table.change(at(1)) = 0;
-        table.plain(|place| *place == 0);
+        table.find(found);
         assert_eq!(looks(&table), [3]);
         // The first of those that are asked, and it alone is looked at.
         let first = table.change_first(PeerSet::ALL, |place| *place == 0);
@@ -231,13 +288,21 @@ mod tests {
         assert_eq!(looks(&table), [0, 3]);
         assert_eq!(table.change_first(PeerSet::EMPTY, |_| true), None);
         assert_eq!(looks(&table), [0, 3]);
+        // One that has a time alone is no more among them, and is one again as it changes.
+        *table.change(at(3)) = 100;
+        assert!(table.timed().is_empty());
+        table.find(found);
+        assert!(table.looks().is_empty() && table.timed().each().eq([at(3)]));
+        *table.change(at(3)) = 100;
+        assert!(table.timed().is_empty());
+        assert_eq!(looks(&table), [3]);
     }
 
     #[test]
     fn of_a_table_of_one_nothing_is_left_out() {
         let mut table = PeerTable::new([0_u8]);
-        table.plain(|_| true);
-        assert!(!table.looks().is_empty());
+        table.find(|_| Found::Timed);
+        assert!(!table.looks().is_empty() && table.timed().is_empty());
     }
 
     #[test]

@@ -1132,9 +1132,11 @@ step! {
             }
             rest = rest.and(steps!(follow_frame(engine, turn, at)));
         }
-        let looks = clients!(engine).looks();
+        #[cfg(test)]
+        clients!(engine).watched_all(turn.now);
+        let times = clients!(engine).times();
         let watches = engine.parts.lane().watches;
-        for at in watches.and(looks).each() {
+        for at in watches.and(times).each() {
             clients!(engine).watched(Client::of_index(at), turn.now);
         }
         let lane = engine.parts.lane();
