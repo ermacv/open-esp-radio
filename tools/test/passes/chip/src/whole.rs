@@ -13,9 +13,9 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
-use core::future::{Future, poll_fn};
+use core::future::Future;
 use core::num::NonZeroU16;
-use core::pin::pin;
+use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
 use oer_hil_plan::radio::{self as plan, AHEAD, CREDITS, DATAGRAMS, PLACES, SIZE, Shares};
@@ -295,13 +295,31 @@ impl Clock for CaseTime {
 }
 impl Timer for CaseTime {
     fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
-        poll_fn(move |_| {
-            if self.now.get() >= at {
-                return Poll::Ready(());
-            }
-            self.waits.set(Some(at));
-            Poll::Pending
-        })
+        Wait { time: self, at }
+    }
+}
+
+/// A wait until `at`, which ends with its future: of one that is let go nothing is due any more.
+struct Wait<'t> {
+    time: &'t CaseTime,
+    at: Instant,
+}
+impl Future for Wait<'_> {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        if self.time.now.get() >= self.at {
+            return Poll::Ready(());
+        }
+        let first = self.time.waits.get().map_or(self.at, |at| at.min(self.at));
+        self.time.waits.set(Some(first));
+        Poll::Pending
+    }
+}
+impl Drop for Wait<'_> {
+    fn drop(&mut self) {
+        if self.time.waits.get() == Some(self.at) {
+            self.time.waits.set(None);
+        }
     }
 }
 
