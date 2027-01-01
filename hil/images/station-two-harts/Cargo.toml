@@ -22,6 +22,7 @@ oer-hil-services-link = { path = "../../services/link" }
 oer-hil-echo = { path = "../../echo" }
 oer-hil-agent = { path = "../../agent" }
 oer-hil-services-profile = { path = "../../services/profile" }
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 embassy-futures = "0.1.2"

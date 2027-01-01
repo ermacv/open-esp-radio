@@ -498,6 +498,7 @@ let access_point = AccessPoint::<
                                         let stands = level.stands();
                                         let shown = Shown {
                                             told: application.log.told,
+                                            failed: application.log.failed,
                                             at: application.log.at,
                                             links: application.log.links,
                                             runs,

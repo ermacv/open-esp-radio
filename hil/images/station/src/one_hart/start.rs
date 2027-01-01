@@ -30,11 +30,13 @@ use oer_hil_echo::speed::Idles;
 use oer_hil_echo::users::{self as echo, Address};
 use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
 use oer_hil_services_station::Request;
+use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use crate::commands::{AsksStanding, Commands};
+use crate::random::Watched;
 use crate::services;
 use crate::settings::start::{PHY, SETTINGS};
 use crate::stands::{NOTHING, Reads, follow};
@@ -112,6 +114,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
+    let random_failures = Latest::new(0);
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
@@ -208,7 +211,14 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_lease, lease_answers) = LEASE.take(lease).split();
     match runs(
         (session, (controller, &mut controller_ends), curves),
-        (&mut engines, &mut Random(entropy)),
+        (
+            &mut engines,
+            &mut Watched {
+                source: Random(entropy),
+                count: |random: &Random| random.0.failures(),
+                failures: &random_failures,
+            },
+        ),
         &timer,
         Beside {
             network: made,
@@ -226,6 +236,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                     wake,
                     irq: lines.irq0,
                 },
+                random_failures: &random_failures,
                 own: addresses.station.get(),
                 clock: time.clock,
                 console,
@@ -258,6 +269,8 @@ struct Beside<'a, C, I> {
 /// What the console has, and the runner of all.
 struct Host<'a, C, I> {
     runner: Runner<'a>,
+    /// How often the random source was refused by its own health tests.
+    random_failures: &'a Latest<u32>,
     /// The station's address.
     own: Eui48,
     clock: C,
@@ -281,7 +294,7 @@ fn runs<C: Clock, I: Idles>(
         (station::Controller, &mut station::ControllerEnds),
         Pin<&mut impl Future<Output = ()>>,
     ),
-    (engines, random): (&mut impl Engines, &mut Random),
+    (engines, random): (&mut impl Engines, &mut impl RandomSource),
     timer: &impl Timer,
     beside: Beside<'_, C, I>,
 ) -> Infallible {
@@ -349,6 +362,7 @@ fn consoles<C: Clock, I: Idles>(
 ) -> Infallible {
     let Host {
         runner,
+        random_failures,
         own,
         clock,
         mut console,
@@ -364,6 +378,7 @@ fn consoles<C: Clock, I: Idles>(
     let stands = Latest::new(NOTHING);
     let reads = Reads {
         stands: &stands,
+        random_failures,
         own,
         clock: &clock,
     };

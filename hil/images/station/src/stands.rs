@@ -3,8 +3,8 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::station::{
-    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StaSaeFailure,
-    StationFailure,
+    self, BeaconRefusals, BeaconsStand, Failures, Link, LinkSecurity, StaDisconnectReason,
+    StaSaeFailure, StationFailure,
 };
 use oer::time::{Clock, Instant};
 use oer_hil_echo::users::Address;
@@ -23,6 +23,9 @@ pub const NOTHING: Stands = Stands {
     own: [0; 6],
     link: LinkStands::None,
     interrupted: 0,
+    failures: 0,
+    last_failure: None,
+    random_failures: 0,
     address: None,
     linked_us: 0,
     leased_us: 0,
@@ -57,6 +60,10 @@ pub async fn follow(
                         }
                         station::LinkStands::GivenUp(reason) => LinkStands::GivenUp(why(reason)),
                     };
+                    if let Failures::Some { count, last } = said.failures {
+                        now.failures = count.get();
+                        now.last_failure = Some(why(last));
+                    }
                     let beacons = match said.beacons {
                         BeaconsStand::Open => Beacons::Open,
                         BeaconsStand::Proven => Beacons::Proven,
@@ -96,6 +103,8 @@ pub async fn follow(
 /// The console's answer.
 pub struct Reads<'a, C> {
     pub stands: &'a Latest<Stands>,
+    /// How often the random source was refused by its own health tests.
+    pub random_failures: &'a Latest<u32>,
     pub own: Eui48,
     pub clock: C,
 }
@@ -106,6 +115,7 @@ impl<C: Clock> Observer for Reads<'_, C> {
         Stands {
             own: self.own.octets(),
             now_us: now.as_micros(),
+            random_failures: self.random_failures.read(),
             ..self.stands.read()
         }
     }
@@ -140,13 +150,16 @@ pub fn linked(link: &Link) -> Linked {
 pub fn why(failure: StationFailure) -> Why {
     match failure {
         StationFailure::Radio(_) | StationFailure::RadioOff(_) => Why::Radio,
-        StationFailure::NotTaken(_) => Why::Other,
+        StationFailure::NotTaken(_) => Why::NotTaken,
         StationFailure::Station(reason) => match reason {
             StaDisconnectReason::NotFound { .. } => Why::NotFound,
             StaDisconnectReason::HandshakeFailed => Why::Handshake,
             StaDisconnectReason::Sae(StaSaeFailure::Rejected { status_code }) => Why::SaeRefused {
                 status: status_code.value(),
             },
+            StaDisconnectReason::NoRandom | StaDisconnectReason::Sae(StaSaeFailure::NoRandom) => {
+                Why::NoRandom
+            }
             StaDisconnectReason::Sae(_) => Why::Sae,
             StaDisconnectReason::NoHashToElement { .. } => Why::NoHashToElement,
             StaDisconnectReason::AuthenticationFailed => Why::Authentication,
@@ -158,7 +171,17 @@ pub fn why(failure: StationFailure) -> Why {
             StaDisconnectReason::BeaconsRefused(refused) => Why::BeaconsRefused(refusals(refused)),
             StaDisconnectReason::BeaconContradicts(_) => Why::BeaconContradicts,
             StaDisconnectReason::Requested => Why::Requested,
-            _ => Why::Other,
+            StaDisconnectReason::SaQueryTimeout => Why::SaQueryTimeout,
+            StaDisconnectReason::NoAdmittedFormat { .. }
+            | StaDisconnectReason::NotAMember { .. }
+            | StaDisconnectReason::HeWithoutHtCapabilities { .. }
+            | StaDisconnectReason::UnsupportedEdca
+            | StaDisconnectReason::NoAdmittedAccessCategory => Why::NotAdmitted,
+            StaDisconnectReason::HeNotGranted | StaDisconnectReason::HtNotGranted => {
+                Why::FormatNotGranted
+            }
+            StaDisconnectReason::TransmitRefused(_) => Why::TransmitRefused,
+            StaDisconnectReason::Refused(_) | StaDisconnectReason::Arbiter(_) => Why::Arbiter,
         },
     }
 }
