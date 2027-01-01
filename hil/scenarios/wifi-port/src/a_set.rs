@@ -111,3 +111,152 @@ pub(crate) fn a_set_of_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
     part(cx, "IV", ap, with(eight), (a, 5, 2), &[3])?;
     part(cx, "control-again", ap, ap, (a ^ 1, 1, 0), &[0])
 }
+
+/// A station joined by HT, told nothing more or the words of HE and of a set.
+pub(crate) fn a_station_of_ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use crate::{
+        ear,
+        he::{CHANNEL, joined},
+    };
+    use oer_hil_services_wifi_port::{Agree, Agreed, Rate, RateSet, SetRate, Width};
+    let [station, _] = STATIONS;
+    for (row, tell) in [("plain-1", 0), ("told-1", 3), ("plain-2", 0), ("told-2", 3)] {
+        let (ap, own) = joined(cx, Protection::Open, Reserves::Nothing)?;
+        let a = ap.octets();
+        told(
+            cx,
+            Some(ToldSet {
+                tell,
+                transmitting: a[5] ^ 1,
+                index: 1,
+                size: 0,
+                watched: [a[2], a[3], a[4], a[5]],
+            }),
+        )?;
+        let listens = cx
+            .device(station)?
+            .call(Listen { to: Hears::Network }, STEP)?;
+        check(listens == Listening::Listens, format!("{listens:?}"))?;
+        let listening = ear::the_laptop_listens(cx, &format!("{row}.pcap"), CHANNEL)?;
+        let ht = |mcs| Rate::Ht {
+            mcs,
+            width: Width::Mhz20,
+        };
+        let mut sent = Vec::new();
+        for aggregates in [false, true] {
+            if aggregates {
+                for role in [station, AP] {
+                    let agreed = cx.device(role)?.call(
+                        Agree {
+                            at: 0,
+                            category: Category::BestEffort,
+                        },
+                        STEP,
+                    )?;
+                    check(
+                        matches!(agreed, Agreed::Agreed { window } if window > 1),
+                        format!("{agreed:?}"),
+                    )?;
+                }
+            }
+            let rates = match aggregates {
+                false => vec![ht(7), ht(0), Rate::Ofdm24M, Rate::Dsss1M],
+                true => vec![ht(7), ht(7), ht(0)],
+            };
+            let mut first = 0;
+            for rate in rates {
+                for from in [AP, station] {
+                    let set = cx.device(from)?.call(SetRate { rate }, STEP)?;
+                    check(set == RateSet::Set, format!("{set:?}"))?;
+                    let frames = if rate == Rate::Dsss1M { 100 } else { 200 };
+                    let went = cx.device(from)?.call(
+                        Send {
+                            to: 0,
+                            first,
+                            frames,
+                            long: Long::Short,
+                            pace: Pace::AtOnce,
+                            category: Category::BestEffort,
+                        },
+                        STEP,
+                    )?;
+                    let oer_hil_services_wifi_port::Sent::Sent(went) = went else {
+                        return Err(Failure::Fail(format!("{row}: {from}: {went:?}")));
+                    };
+                    sent.push(format!(
+                        "{from} {rate:?} {} {}/{frames} unanswered {} aggregates {}",
+                        if aggregates { "agreed" } else { "lone" },
+                        went.acknowledged,
+                        went.unanswered,
+                        went.aggregates
+                    ));
+                }
+                first += 200;
+            }
+        }
+        let (file, _) = ear::heard(listening)?;
+        println!("ROW {row} sent {sent:#?}");
+        let heard = answers(&file, ap.octets(), own.octets());
+        println!("ROW {row} heard {heard:#?}");
+        keep(cx, station, &format!("{row}/sent"), &sent);
+        keep(cx, station, &format!("{row}/heard"), &heard);
+    }
+    Ok(())
+}
+
+/// What the station put on the air: each answer behind a frame to it, by the rates of both, and its own frames.
+fn answers(file: &[u8], ap: [u8; 6], own: [u8; 6]) -> std::collections::BTreeMap<String, u32> {
+    let mut told = std::collections::BTreeMap::new();
+    let mut before: Option<String> = None;
+    let Ok(records) = oer_hil_host_air::Records::new(file) else {
+        return [("no records".to_owned(), 1)].into();
+    };
+    for record in records.flatten() {
+        let Some(read) = oer_hil_host_air::radiotap::read(record.octets) else {
+            continue;
+        };
+        let frame = read.frame;
+        let (Some(&control), Some(to)) = (frame.first(), frame.get(4..10)) else {
+            continue;
+        };
+        let rate = format!(
+            "{:?}{}",
+            read.rate,
+            if read.he.is_some() { " HE" } else { "" }
+        );
+        let from = frame.get(10..16);
+        if control & 0x0c == 0x04 {
+            let kind = match control >> 4 {
+                13 => "ACK",
+                9 => "BlockAck",
+                12 => "CTS",
+                8 => "BlockAckReq",
+                _ => "control",
+            };
+            let of_us =
+                to == ap && (control >> 4 == 13 || control >> 4 == 12 || from == Some(&own[..]));
+            if of_us && let Some(before) = before.take() {
+                *told
+                    .entry(format!("answers {before} by {kind} at {rate}"))
+                    .or_insert(0) += 1;
+            } else if from == Some(&own[..]) {
+                *told.entry(format!("own {kind} at {rate}")).or_insert(0) += 1;
+            }
+            if from == Some(&ap[..]) && to == own && control >> 4 == 8 {
+                before = Some(format!("BlockAckReq at {rate}"));
+            }
+            continue;
+        }
+        if from == Some(&own[..]) {
+            *told
+                .entry(format!("own frame {:#04x} at {rate}", control))
+                .or_insert(0) += 1;
+            before = None;
+        } else if to == own && from == Some(&ap[..]) {
+            before = Some(format!("{:#04x} at {rate}", control));
+        } else {
+            before = None;
+        }
+    }
+    told
+}
