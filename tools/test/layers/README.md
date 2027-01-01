@@ -54,7 +54,7 @@ network's Ethernet contract its two codecs.
 | `HilLibrary` | `hil/echo` | `oer`, HIL bindings, the plan, portable, Embassy adapters. It names no chip |
 | `HilPlan` | `hil/plan` | `protocols/network/*`, portable. The HIL library and the tools read it, no image |
 | `HilImage` | `hil/images/*` | `oer` (each depends on it), the chip's HIL agent, the images' library, HIL bindings, host link, agent and protocol, portable, Embassy adapters; `<image>-two-harts`, `<image>-small` and `<image>-he` the library of `<image>`, whose other forms they are |
-| `Image` | `hil/probes/*`, `examples/*`, a chip's `bootstrap` | its own rules |
+| `Image` | `hil/probes/*`, `examples/*`, a chip's `bootstrap` | its own rules; a probe over an image takes that image's library, and beside `oer` whatever it needs |
 | `TestSupport` | a `model` of `portable/` | portable, hardware access, the tests' time |
 | `Tool` | the computer's roots, `hil/host/*`, `hil/scenarios/*` | its own rules |
 

@@ -25,8 +25,8 @@ pub use oer_protocols_hil_agent::lent;
 pub use oer_protocols_host_link_device::lanes;
 pub use oer_protocols_host_link_device::link::Writer;
 pub use oer_protocols_host_link_device::serve;
-/// The requests of two services, one behind the other.
-pub use oer_protocols_host_link_device::service::Either;
+/// The requests of two services, one behind the other, and of none.
+pub use oer_protocols_host_link_device::service::{Either, NoRequests};
 
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;

@@ -1,0 +1,151 @@
+//! The port whose MAC the probe disturbs: chains that find no free channel, and one that has no end.
+
+use oer_hil_services_wifi_port::{
+    Disturb, Disturbance, Disturbed, Looks, MemoryWatched, SendGroup, TakenBack, WatchMemory,
+};
+
+use super::{
+    AP, Category, Cx, FRAMES, Failure, GroupSent, Key, Long, Pace, Protection, Reinstall,
+    Reinstalled, STATIONS, STEP, Send, Sent, Stop, Stopped, StoppedBy, Traffic, afresh, boot,
+    check, every_way, keep, link_up, meet, take,
+};
+
+/// The chains of each queue that are held.
+const HELD: u16 = 20;
+/// How often the port is stopped with a chain that has no end.
+const TIMES: u32 = 10;
+
+fn disturbs(cx: &mut Cx<'_>, role: &str, by: Disturbance) -> Result<(), Failure> {
+    let answer = cx.device(role)?.call(Disturb { by }, STEP)?;
+    keep(cx, role, "disturbed", &answer);
+    check(
+        matches!(answer, Disturbed::Written { .. }),
+        format!("{role}: {by:?}: {answer:?}"),
+    )
+}
+
+const fn to_the_access_point(first: u16, frames: u16, category: Category) -> Send {
+    Send {
+        to: 0,
+        first,
+        frames,
+        long: Long::Short,
+        pace: Pace::AtOnce,
+        category,
+    }
+}
+
+/// Twenty chains of each of the four data queues, each with the channel held: the port takes every one back by its queue's
+/// timeout edge, whose sequence lets the channel go, and misses none. Then two hundred frames go by that queue.
+pub(super) fn timeouts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, _] = STATIONS;
+    boot(cx)?;
+    link_up(cx, Traffic::Qos)?;
+    for category in [
+        Category::Background,
+        Category::BestEffort,
+        Category::Video,
+        Category::Voice,
+    ] {
+        let before = taken_back(cx, b)?;
+        for number in 0..HELD {
+            disturbs(cx, b, Disturbance::Held)?;
+            let sent = cx
+                .device(b)?
+                .call(to_the_access_point(number, 1, category), STEP)?;
+            keep(cx, b, &format!("held/{category:?}/{number}"), &sent);
+            check(
+                matches!(sent, Sent::Sent(_)),
+                format!("{category:?}: a chain that was held: {sent:?}"),
+            )?;
+        }
+        let behind = taken_back(cx, b)?;
+        let (edges, missed) = (
+            behind.timed_out.wrapping_sub(before.timed_out),
+            behind.edge_missed.wrapping_sub(before.edge_missed),
+        );
+        check(
+            edges >= u32::from(HELD) && missed == 0,
+            format!("{category:?}: {edges} by the edge of {HELD}, and {missed} without one"),
+        )?;
+        disturbs(cx, b, Disturbance::Free)?;
+        let sent = cx
+            .device(b)?
+            .call(to_the_access_point(0, FRAMES, category), STEP)?;
+        keep(cx, b, &format!("behind/{category:?}"), &sent);
+        check(
+            matches!(sent, Sent::Sent(settled) if settled.acknowledged == FRAMES),
+            format!("{category:?}: behind the edges: {sent:?}"),
+        )?;
+    }
+    super::all_stop(cx)
+}
+
+fn taken_back(cx: &mut Cx<'_>, role: &str) -> Result<TakenBack, Failure> {
+    let received = take(cx, role)?;
+    keep(cx, role, "taken-back", &received.taken_back);
+    Ok(received.taken_back)
+}
+
+/// A chain of `b` has no end, and its port asks for the stop, while the access point sends to the group all the time. The
+/// installation is released, and for a second nobody writes to its memory. Ten times, and behind each every frame goes.
+pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [b, other] = STATIONS;
+    afresh(cx, Protection::Open)?;
+    every_way(cx, 0, "before")?;
+    for time in 0..TIMES {
+        // Some four seconds.
+        let group = SendGroup {
+            first: 0,
+            frames: FRAMES,
+            pace: Pace::Every { micros: 20_000 },
+            beside: None,
+        };
+        let posted = cx.device(AP)?.post(group)?;
+        disturbs(cx, b, Disturbance::NoEnd)?;
+        let sent = cx
+            .device(b)?
+            .call(to_the_access_point(0, 20, Category::BestEffort), STEP)?;
+        let stopped = cx.device(b)?.call(Stop {}, STEP)?;
+        keep(cx, b, "stopped", &(sent, stopped));
+        check(
+            matches!(sent, Sent::NeedsStop(_))
+                && matches!(
+                    stopped,
+                    Stopped::Stopped {
+                        home: true,
+                        by: StoppedBy::Port,
+                        ..
+                    }
+                ),
+            format!("{time}: a chain without an end: {sent:?}, {stopped:?}"),
+        )?;
+        let answer = cx.device(b)?.call(Reinstall {}, STEP)?;
+        check(
+            matches!(answer, Reinstalled::Released { .. }),
+            format!("{time}: {answer:?}"),
+        )?;
+        for (look, spoiled) in [(Looks::AtItself, 0), (Looks::AtOneSpoiled, 1)] {
+            let watched = cx.device(b)?.call(WatchMemory { look }, STEP)?;
+            keep(cx, b, &format!("memory/{look:?}"), &watched);
+            check(
+                matches!(
+                    watched,
+                    MemoryWatched::Watched { changed, .. } if changed == [spoiled; 4]
+                ),
+                format!("{time}: {look:?}: {watched:?}"),
+            )?;
+        }
+        let group = cx.device(AP)?.wait(posted, STEP)?;
+        check(
+            matches!(group, GroupSent::Sent { .. }),
+            format!("{time}: the access point meanwhile: {group:?}"),
+        )?;
+        for role in [AP, other] {
+            cx.device(role)?.call(Stop {}, STEP)?;
+        }
+        meet(cx, Protection::Sealed(Key::First))?;
+        every_way(cx, 0, &format!("behind-{time}"))?;
+    }
+    super::all_stop(cx)
+}

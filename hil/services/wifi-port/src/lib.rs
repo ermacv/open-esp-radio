@@ -103,6 +103,10 @@ oer_protocols_host_link_wire::messages! {
     topic Moved = "port/moved";
     endpoint Stop = "port/stop" => Stopped;
     topic Stopped = "port/stopped";
+    endpoint Disturb = "port/disturb" => Disturbed;
+    topic Disturbed = "port/disturbed";
+    endpoint WatchMemory = "port/watch-memory" => MemoryWatched;
+    topic MemoryWatched = "port/memory-watched";
     endpoint Reinstall = "port/reinstall" => Reinstalled;
     topic Reinstalled = "port/reinstalled";
     endpoint AskStart = "port/start" => Started;
@@ -1142,6 +1146,63 @@ pub struct TakenBack {
     pub rts_unnamed: u32,
 }
 
+/// Write the word of the running MAC by which a chain goes or ends, `CCA_CONTROL`. It stays so until another such write or the
+/// MAC's reset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Disturb {
+    pub by: Disturbance,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Disturbance {
+    /// `FORCE` is 3: no chain finds the channel free, until the port takes one back, whose sequence ends with 0 in it.
+    Held,
+    /// `FORCE` is 0, as the port writes it at its start.
+    Free,
+    /// 2 in bits 15:14: a chain has no end.
+    NoEnd,
+}
+
+/// What became of a [`Disturb`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Disturbed {
+    /// The word, before and behind.
+    Written { before: u32, behind: u32 },
+    /// The radio is down.
+    Refused(Refusal),
+}
+
+/// Fill the frames' buffers of a radio at rest with a pattern and look whether anything writes to them or to the two
+/// descriptor tables, for a second.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WatchMemory {
+    pub look: Looks,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Looks {
+    /// At what the hardware writes.
+    AtItself,
+    /// The probe writes one word itself before the first look: it is to be counted.
+    AtOneSpoiled,
+}
+
+/// How many looks a [`WatchMemory`] takes: at once, and 1, 20 and 1 000 ms behind the pattern.
+pub const LOOKS: usize = 4;
+
+/// What a [`WatchMemory`] saw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum MemoryWatched {
+    Watched {
+        /// The words that were looked at.
+        words: u32,
+        /// Those that were otherwise than they had been left, at each look.
+        changed: [u32; LOOKS],
+    },
+    /// The radio is up, or stopped by itself and nobody asked yet.
+    Refused(Refusal),
+}
+
 /// Release the stopped radio's installation and make the next one over the same memory: the next
 /// [`BringUp`] starts it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -1271,6 +1332,8 @@ oer_protocols_host_link_device::service! {
         AskLines(AskLines) => command ask_lines,
         Move(Move) => command move_radio,
         Stop(Stop) => command stop,
+        Disturb(Disturb) => command disturb,
+        WatchMemory(WatchMemory) => command watch_memory,
         Reinstall(Reinstall) => command reinstall,
         AskStart(AskStart) => observe ask_start,
         End(End) => command end,

@@ -6,10 +6,10 @@ use oer_hil_agent::{
     serve::{Ran, Run, Unanswered},
 };
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
-    Forged, GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening,
-    Long, Moved, MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal,
-    Reinstalled, Relayed, Relays, Renewed, Sent, Settled, Stopped, Taken,
+    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Disturbed,
+    Ending, Forged, GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken,
+    Listening, Long, MemoryWatched, Moved, MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet,
+    Received, Refusal, Reinstalled, Relayed, Relays, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
@@ -369,6 +369,8 @@ impl Owner {
             Command::BringUp(_) => Ask::BringUp,
             Command::Stop(_) => Ask::Stop,
             Command::Reinstall(_) => Ask::Reinstall,
+            Command::Disturb(asked) => Ask::Disturb(asked.by),
+            Command::WatchMemory(asked) => Ask::WatchMemory(asked.look),
             Command::Join(join) => Ask::Join(*join),
             Command::Renew(renew) => Ask::Renew(*renew),
             Command::Agree(asked) => Ask::Agree(asked.at, asked.category),
@@ -475,6 +477,8 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
         Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
+        Command::Disturb(_) => Answer::Disturbed(Disturbed::Refused(refusal)),
+        Command::WatchMemory(_) => Answer::MemoryWatched(MemoryWatched::Refused(refusal)),
         Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
         Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }

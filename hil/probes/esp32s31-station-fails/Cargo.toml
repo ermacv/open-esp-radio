@@ -1,0 +1,43 @@
+[package]
+name = "oer-hil-probes-esp32s31-station-fails"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The station's image whose radio is made to fail: each cause of a stop that the radio asks for itself, by one write"
+
+[features]
+## As that of `oer-hil-images-station`.
+speed = []
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer = { path = "../../../oer", features = ["console", "station"] }
+oer-hil-agent = { path = "../../agent", features = ["radio"] }
+oer-hil-images-station = { path = "../../images/station" }
+oer-hil-services-link = { path = "../../services/link" }
+oer-hil-services-station = { path = "../../services/station" }
+oer-hil-services-station-fails = { path = "../../services/station-fails" }
+oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
+oer-ip-espressif-wifi-mac-block = { path = "../../../ip/espressif/wifi-mac/block" }
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
+oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+console = "hil"
+
+[package.metadata.open-radio.features.speed]
+instrumentation = ["trace", "cpu-load"]
+
+# That of `hil-station`.
+[package.metadata.open-radio.radio]
+receive-window = 32
+longest-chain = 32
+gathers = "beside-the-air"
+ring = 32
+units-over-buffers = 4
+highest-format = "ht"

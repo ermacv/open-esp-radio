@@ -411,6 +411,14 @@ pub(crate) struct Words {
 /// The ring's parts while it is not published.
 type RingParts = RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
 
+/// The buffers of the frames, and the two descriptor tables: the address of each and its octets.
+pub(crate) fn of_the_hardware() -> ([usize; 2], [[usize; 2]; 2]) {
+    fn lies<T>(at: &'static T) -> [usize; 2] {
+        [core::ptr::from_ref(at).expose_provenance(), size_of::<T>()]
+    }
+    (lies(PortBuffers::PLACE), [lies(&RX_TABLE), lies(&TX_TABLE)])
+}
+
 /// The ring at rest.
 pub(crate) type RingAtRest = RingRest<PortBuffers, PLACE, RING, ChipPlaces>;
 /// Its server at rest.

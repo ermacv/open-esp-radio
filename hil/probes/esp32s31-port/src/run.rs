@@ -310,6 +310,10 @@ async fn live<'id, 'w>(
                     let rooms = role::ends(radio.on(timer.now()), retired);
                     return (radio.port.release(rooms, right), reply);
                 }
+                (Ask::WatchMemory(look), None) => {
+                    let watched = crate::watch::memory(look, timer).await;
+                    reply.answer(Reply::Host(Answer::MemoryWatched(watched)))
+                }
                 (_, None) => reply.answer(Reply::Refused(Refusal::NotUp)),
             };
         };
@@ -344,7 +348,9 @@ async fn live<'id, 'w>(
                 let (ask, reply) = lent::next(commands).await;
                 let answer = match ask {
                     Ask::Stop => break Asks::Host(reply),
-                    Ask::BringUp | Ask::Reinstall => Reply::Refused(Refusal::AlreadyUp),
+                    Ask::BringUp | Ask::Reinstall | Ask::WatchMemory(_) => {
+                        Reply::Refused(Refusal::AlreadyUp)
+                    }
                     Ask::Join(join) => host(
                         radio.join(join, timer.now()),
                         Answer::Joined(Joined::Joined),
@@ -394,6 +400,7 @@ async fn live<'id, 'w>(
                     Ask::WatchChannel(micros) => {
                         Reply::Host(Answer::ChannelWatched(radio.watches(micros, timer).await))
                     }
+                    Ask::Disturb(by) => Reply::Host(Answer::Disturbed(crate::watch::disturbs(by))),
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),
                     Ask::Settles(chains) => Reply::Settled(radio.settling(chains, timer).await),
