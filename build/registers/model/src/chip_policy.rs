@@ -15,10 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{
-    RegisterEvidenceSet,
-    chip_model::{ChipModel, ExpandedField, ExpandedRegister, Location},
-};
+use crate::chip_model::{ChipModel, ExpandedField, ExpandedRegister, Location};
 use oer_build_registers_shape::mmio::{
     Field, FieldClass, Register, Value, WriteRange, bits,
     forms::{InterruptSnapshot, SequenceStep, WholeWordBits},
@@ -71,18 +68,17 @@ pub struct ChipPolicy {
 
 impl ChipPolicy {
     /// Load the policy at `path` in `fs` over `model` and check every rule.
-    /// Every `sources` entry must be an ID of `evidence`.
+    /// Every `sources` entry must be one `model` may cite.
     pub fn load(
         fs: &dyn oer_os_files::FileSystem,
         path: &Path,
         model: &ChipModel,
-        evidence: &RegisterEvidenceSet,
     ) -> Result<Self, Error> {
         let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", ErrorKind::Read(error)))?;
         let mut file: PolicyFile = toml_edit::de::from_str(&text)
             .map_err(|error| Error::new(path, "", ErrorKind::Parse(error.to_string())))?;
-        let ids = evidence.source_ids();
+        let ids = model.source_ids().iter().map(String::as_str).collect();
         let context = Context {
             path,
             evidence: &ids,

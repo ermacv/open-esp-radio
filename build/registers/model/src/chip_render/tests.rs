@@ -179,7 +179,7 @@ fn observed_words_reject_other_policy_writes_even_in_mixed_words() {
             )
             .expect("model");
             assert!(
-                ChipPolicy::load(&directory, &at("policy.toml"), &model, &evidence).is_err(),
+                ChipPolicy::load(&directory, &at("policy.toml"), &model).is_err(),
                 "{publication} beside {sibling} was admitted"
             );
         }

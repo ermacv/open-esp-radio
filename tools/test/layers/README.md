@@ -318,6 +318,12 @@ leads to a file or a folder, and an anchor of a page to one of its headings, by
 the name the web gives it. A link in a fenced block is code and no link. No
 compiler reads a page, so a move that leaves one behind is found here.
 
+## Records
+
+`records.rs` `a_record_that_one_unit_cites_lies_with_the_unit`: a record of a
+chip's `registers/evidence/` that the files of one unit cite and no other file
+is the unit's, and lies in its `facts/sources.toml`.
+
 ## Terminal-site registry
 
 [`terminal-sites.toml`](terminal-sites.toml) records source sites with their

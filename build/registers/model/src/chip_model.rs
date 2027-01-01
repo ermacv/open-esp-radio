@@ -142,14 +142,15 @@ pub struct ChipModel {
     command_ports: Vec<CommandPort>,
     controls: Vec<ExpandedControl>,
     gate_groups: Vec<ExpandedGateGroup>,
+    sources: BTreeSet<String>,
 }
 
 impl ChipModel {
     /// Load the root at `path` in `fs`, the types and layouts it includes
     /// (relative to its directory) and the units it names (relative to
     /// `checkout`), check every rule and expand every
-    /// instance. Every `sources` entry must be an ID of `evidence`, a
-    /// unit's one of its own; the
+    /// instance. Every `sources` entry must be an ID of `evidence` or of a
+    /// unit the root names, a unit's one of its own; the
     /// symbols of the chip's facts and the places of its memory map a RAM
     /// region names resolve from `facts` (the default for a chip without
     /// facts).
@@ -160,20 +161,23 @@ impl ChipModel {
         evidence: &RegisterEvidenceSet,
         facts: &Facts,
     ) -> Result<Self, Error> {
-        let ids = evidence
-            .source_ids()
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
         let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", mmio::ErrorKind::Read(error)))?;
         let harts = facts.geometry;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
             .map_err(|error| Error::new(path, "", mmio::ErrorKind::Parse(error.to_string())))?;
+        // A unit's directory and its facts refuse for themselves, before any source of the chip's.
+        let nothing = BTreeSet::new();
+        let unsourced = Context {
+            path,
+            evidence: &nothing,
+        };
+        let units = load_units(fs, unsourced, checkout, &root.units)?;
+        let sources = sources(unsourced, evidence, &units)?;
         let context = Context {
             path,
-            evidence: &ids,
+            evidence: &sources,
         };
         let chip = root.chip.clone();
         if chip.is_empty()
@@ -194,7 +198,18 @@ impl ChipModel {
         topology::instances(&mut root, path)?;
         let definitions = load_definitions(fs, context, base, root.definitions.as_deref())?;
         let mut types = load_types(fs, context, base, &root.types, harts, &definitions)?;
-        let units = load_units(fs, context, checkout, &root.units, &mut types)?;
+        for (name, placed) in &units {
+            if types
+                .insert(name.clone(), placed.unit.block().clone())
+                .is_some()
+            {
+                return Err(refused(
+                    context,
+                    &placed.directory,
+                    mmio::ErrorKind::Duplicate(format!("type {name}")),
+                ));
+            }
+        }
         let mut layouts = load_layouts(fs, context, base, &root.layouts)?;
         let ram_regions = resolve_ram_regions(context, &root, facts)?;
         let regions = ram_regions
@@ -233,11 +248,18 @@ impl ChipModel {
             command_ports,
             controls: controls.links,
             gate_groups: controls.groups,
+            sources,
         })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The IDs the chip's root, types, layouts and policy may cite: those of its
+    /// evidence and of every unit it names.
+    pub const fn source_ids(&self) -> &BTreeSet<String> {
+        &self.sources
     }
 
     pub fn chip(&self) -> &str {
@@ -464,7 +486,6 @@ fn load_units(
     context: Context<'_>,
     checkout: &Path,
     directories: &[String],
-    types: &mut BTreeMap<String, BlockType>,
 ) -> Result<BTreeMap<String, PlacedUnit>, Error> {
     let mut seen = BTreeSet::new();
     let mut units = BTreeMap::new();
@@ -483,22 +504,69 @@ fn load_units(
         let unit = Unit::load(fs, &checkout.join(directory))
             .map_err(|error| refused(context, directory, ErrorKind::Unit(error.to_string())))?;
         let name = unit.name().to_owned();
-        if types.insert(name.clone(), unit.block().clone()).is_some() {
+        let placed = PlacedUnit {
+            directory: directory.clone(),
+            unit,
+        };
+        if units.insert(name.clone(), placed).is_some() {
             return Err(refused(
                 context,
                 directory,
                 mmio::ErrorKind::Duplicate(format!("type {name}")),
             ));
         }
-        units.insert(
-            name,
-            PlacedUnit {
-                directory: directory.clone(),
-                unit,
-            },
-        );
     }
     Ok(units)
+}
+
+/// The IDs of the chip's `evidence` and of the `units`' own sources. A record
+/// has one place: the chip's catalogs hold none that a unit holds. Two units
+/// do not see each other, so each may hold a copy, of one text.
+fn sources(
+    context: Context<'_>,
+    evidence: &RegisterEvidenceSet,
+    units: &BTreeMap<String, PlacedUnit>,
+) -> Result<BTreeSet<String>, Error> {
+    let fail = |id: &str, reason| refused(context, id, ErrorKind::Sources(reason));
+    let chip = evidence.source_ids();
+    let mut held = BTreeMap::new();
+    for placed in units.values() {
+        let directory = placed.directory.as_str();
+        for source in placed.unit.sources() {
+            let id = source.id.as_str();
+            if chip.contains(id) {
+                return Err(fail(
+                    id,
+                    format!("{directory} holds it, and so does the chip's evidence"),
+                ));
+            }
+            if let Some((other, text)) = held.insert(id, (directory, source))
+                && text != source
+            {
+                return Err(fail(
+                    id,
+                    format!("{other} and {directory} hold it with two texts"),
+                ));
+            }
+        }
+    }
+    let ids = chip
+        .into_iter()
+        .chain(held.into_keys())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    for range in &evidence.ranges {
+        if let Some(id) = range.sources.iter().find(|id| !ids.contains(*id)) {
+            return Err(fail(
+                id,
+                format!(
+                    "the evidence range {} cites it, and nothing holds it",
+                    range.name
+                ),
+            ));
+        }
+    }
+    Ok(ids)
 }
 
 /// Whether the mux of `role` stands before `clock`: the clock's one selector has its name, and one
