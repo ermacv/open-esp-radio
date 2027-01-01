@@ -82,7 +82,7 @@ both`:
 | `peer 1 ends stream 1`, `program ends stream 1` | that side says no more. Once both have, the stream has to be over by the end of the go, and the program lets it go |
 | `expect peer 1 has its acknowledgement` | of all that it said to the stream |
 | `program sends <n> segments of stream 1`, `peer 1 sends …` | whole segments, of 1460 octets. Behind a comma: `the first lost`, which its sender has to find out; of the program's, `the last lost` and `the last lost twice` too, which a timer alone finds |
-| `beacons with DTIM <n>` (there) | an access point has begun its BSS, and a beacon goes each 102400 us, every `n`th a DTIM's. Without it none goes |
+| `beacons with DTIM <n>` (there) | an access point has begun its BSS, and a beacon goes each 102400 us, every `n`th a DTIM's. Without it none goes, and nothing can be sent to everyone: the network forgets where a client is after a minute, and then has nobody to ask |
 | `expect a beacon`, `… that names client <k>`, `… that names everyone` | one went since the last look, and its TIM has these and nobody else. One that nobody looked for is a failure |
 | `address leased for <n> s` (there) | a station has its address of the other side's server, and has it before the first step |
 | `client <k> asks for an address`, `each client …`; `renews its address` | of an access point's server: until the client has it |

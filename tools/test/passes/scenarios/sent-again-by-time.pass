@@ -1,5 +1,5 @@
 scenario sent-again-by-time
-of both
+of station
 
 before
   peer 1 connects stream 1
