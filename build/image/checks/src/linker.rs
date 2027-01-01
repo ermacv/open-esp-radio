@@ -411,13 +411,51 @@ fn link(
         .parent()
         .ok_or("image linker specification has no directory")?;
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
+    // MEASURE (764/14): a layout from 10 on has the lists of its ten, of this image: the order of the path's functions, and those
+    // of them that lie in the SRAM.
+    let mut image_part = parts::image(&rows, spec.hot.map_or(0, u8::from))?;
+    let seed = arguments.iter().find_map(|argument| {
+        let argument = argument.to_str()?;
+        let seed = argument.strip_prefix("--shuffle-sections=.text.*=")?;
+        seed.parse::<u32>().ok()
+    });
+    if let Some(ten) = seed.map(|seed| seed / 10).filter(|ten| *ten != 0) {
+        let fw = spec.root.join("target/fw");
+        let image = directory
+            .strip_prefix(&fw)
+            .ok()
+            .and_then(|image| image.iter().next());
+        let image = image
+            .ok_or("the image lies below target/fw")?
+            .to_string_lossy();
+        let list = |what: &str| spec.root.join(format!("target/place/{image}-{ten}.{what}"));
+        let mut names = 0;
+        if let Ok(sram) = std::fs::read_to_string(list("sram")) {
+            image_part = parts::image(&rows, 1)?;
+            let all = "*(.hot.1.text.*);";
+            if !image_part.contains(all) {
+                return Err("the hot level has no such line".into());
+            }
+            let each: Vec<_> = sram
+                .lines()
+                .map(|name| format!("*(.text.{name});"))
+                .collect();
+            names += each.len();
+            image_part = image_part.replace(all, &each.join("\n    "));
+        }
+        let order = list("order");
+        if order.exists() {
+            arguments.push(format!("--symbol-ordering-file={}", order.display()).into());
+            arguments.push("--no-warn-symbol-ordering".into());
+            names += 1;
+        }
+        if names == 0 {
+            return Err(format!("no list for {image}, {ten}").into());
+        }
+    }
     // The image's part is its choice, the same in both links; the link's
     // part of a previous build never affects the first link.
-    crate::write_over(
-        fs,
-        directory.join(parts::IMAGE),
-        parts::image(&rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
-    )?;
+    crate::write_over(fs, directory.join(parts::IMAGE), image_part.as_bytes())?;
     let mut data = parts::LinkData {
         purpose: parts::Purpose::Analysis,
         stacks: stacks.clone(),
