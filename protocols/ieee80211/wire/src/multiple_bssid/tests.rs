@@ -87,6 +87,17 @@ fn each_index_of_each_size_is_told_back_and_none_past_it_is_one() {
             assert!(set.is_none_or(|set| set.index() == index));
         }
     }
+    // A network that the set does not reach has no place in it.
+    let (own, far) = (
+        bssid([0x8c, 0xfd, 0x0f, 0x7f, 0x1e, 0xf2]),
+        bssid([2, 0xfd, 0x0f, 0x7f, 0x1e, 0xf2]),
+    );
+    let place =
+        |n, network| BssidSet::of(size(n), bssid(TRANSMITTING), network).map(BssidSet::index);
+    assert_eq!(
+        [place(3, own), place(1, own), place(3, far)],
+        [Some(5), None, None]
+    );
     // The address of zeros is nobody's.
     assert_eq!(BssidSet::new(size(1), 1, bssid([0, 0, 0, 0, 0, 1])), None);
 }
@@ -425,4 +436,59 @@ fn profiles_are_read_where_they_lie_as_by_one_that_puts_them_together() {
 #[ignore = "the full run"]
 fn profiles_are_read_where_they_lie_in_the_full_run() {
     read_as_one_that_puts_together(fuzz::FULL);
+}
+
+/// What a network lets its stations radiate is said by its own capability and by its own Power Constraint, over the
+/// Country element that is always the transmitting one's.
+#[test]
+fn a_network_s_power_is_its_own() {
+    use crate::{network_power::NetworkPower, scan::ScanFrame, scan::ScanRecord};
+    use oer_portable_values_power::Dbm;
+    // The Spectrum Management bit is the first of the second octet.
+    let managed = |index, elements: &[u8]| {
+        let first = [
+            element(83, &[1, 1]),
+            element(0, b"a"),
+            element(85, &[index]),
+        ];
+        [&first.concat()[..], elements].concat()
+    };
+    let constraint = |decibels| element(32, &[decibels]);
+    let mut frame = std::vec![0_u8; 36];
+    frame[0] = 0x80;
+    frame[16..22].copy_from_slice(&TRANSMITTING);
+    (frame[32], frame[35]) = (100, 1);
+    frame.extend(
+        [
+            element(0, b"home"),
+            element(3, &[13]),
+            element(7, &[b'D', b'E', b' ', 1, 13, 20]),
+            constraint(10),
+            set(
+                2,
+                &[
+                    // Its capability has no such bit, whatever it inherits.
+                    &profile(1, "unmanaged", &[]),
+                    &managed(2, &constraint(3)),
+                    &managed(3, &[]),
+                ],
+            ),
+        ]
+        .concat(),
+    );
+    let frame = ScanFrame::parse(&frame).unwrap();
+    let new = || ScanRecord::new(frame.bssid(), frame.beacon_interval());
+    let mut own = new();
+    frame.decode(&mut own, crate::channel::Band::Ghz2_4);
+    let others = frame.profiles().map(|profile| {
+        let mut record = new();
+        frame.decode_profile(&profile, &mut record, crate::channel::Band::Ghz2_4);
+        record.power
+    });
+    let at_most = |dbm| NetworkPower::AtMost(Dbm::new(dbm));
+    assert_eq!(own.power, at_most(10));
+    assert_eq!(
+        others.collect::<Vec<_>>(),
+        [NetworkPower::Unlimited, at_most(17), at_most(10)]
+    );
 }
