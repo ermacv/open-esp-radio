@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::KEYS;
 use crate::he::demanding;
-use crate::measured::{FLOOD, Joined, Wide};
+use crate::measured::{FLOOD, Joined, NEARLY_FULL, Wide};
 use crate::network::{MOVING_NEEDS, Network};
 use crate::station::DUT;
 use crate::turns::{ANSWERS, JOINS, POWER, comes_as_wide, fields, lacks, one};
@@ -66,6 +66,7 @@ fn at_40(cx: &mut Cx<'_>) -> Result<(), Failure> {
         station.received(offered, "received-beside-echoes")
     })?;
     station.beside("beside-sent", |station| station.sent("sent-beside-echoes"))?;
+    station.beside("beside-both-ways-65", Station::both_ways_65)?;
     station.guest.ends()
 }
 
@@ -138,13 +139,46 @@ impl<'c, 'a> Station<'c, 'a> {
         self.tells(row, &moved, told)
     }
 
-    fn sent(&mut self, row: &str) -> Result<(), Failure> {
-        // An echo opens the way back, and what comes then is counted.
+    /// An end of this host's for what the program sends, whose way back an echo opened, and where it is reached.
+    fn opened(&self) -> Result<(UdpSocket, SocketAddrV4), Failure> {
         let socket = socket_at(self.joined.address, ECHO)?;
         let own = opens(&socket)?;
         socket
             .connect(SocketAddrV4::new(self.joined.address, PORT))
             .map_err(io("a socket"))?;
+        Ok((socket, own))
+    }
+
+    /// 65 Mbit/s offered each way at once, as the gate does ([`NEARLY_FULL`]).
+    fn both_ways_65(&mut self) -> Result<(), Failure> {
+        let (offered, pace) = NEARLY_FULL;
+        let (socket, own) = self.opened()?;
+        let (ms, address, port) = (LASTS.as_millis(), own.ip(), own.port());
+        let pace = pace.unwrap_or(0);
+        self.guest.ask(
+            &format!("GO udp-both {ms} {address} {port} {pace}"),
+            ANSWERS,
+        )?;
+        let (sent, (came, octets, us)) = std::thread::scope(|scope| {
+            let sends = scope.spawn(|| paced(&socket, (offered, OCTETS), LASTS));
+            let came = counted(&socket);
+            (sends.join(), came)
+        });
+        let (went, unsent) =
+            sent.map_err(|_| Failure::Defect("this host's datagrams ended".to_owned()))?;
+        let moved = self.ended()?;
+        let told = json!({
+            "went": went,
+            "unsent": unsent,
+            "came": came,
+            "mbit_per_s_by_the_host": mbit(octets, us),
+            "mbit_per_s_to_it": mbit(moved.came_octets, moved.us.into()),
+        });
+        self.tells("both-ways-65", &moved, told)
+    }
+
+    fn sent(&mut self, row: &str) -> Result<(), Failure> {
+        let (socket, own) = self.opened()?;
         let (ms, address, port) = (LASTS.as_millis(), own.ip(), own.port());
         self.guest
             .ask(&format!("GO udp-out {ms} {address} {port}"), ANSWERS)?;
@@ -195,6 +229,7 @@ impl<'c, 'a> Station<'c, 'a> {
         let count = |key: &str| moved.parsed::<u64>(key).ok_or_else(|| lacks("MOVED"));
         Ok(Moved {
             octets: count("octets")?,
+            came_octets: count("came_octets")?,
             us: count("us")?,
             idle_us: [count("idle0_us")?, count("idle1_us")?],
             told: fields(moved),
@@ -217,6 +252,8 @@ impl<'c, 'a> Station<'c, 'a> {
 /// A measurement of the program's.
 struct Moved {
     octets: u64,
+    /// Of a measurement both ways, those that came to it.
+    came_octets: u64,
     us: u64,
     idle_us: [u64; 2],
     told: Value,

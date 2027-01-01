@@ -189,7 +189,7 @@ fn back_within(echoes: &[u64], most: Duration) -> Result<(), Failure> {
 }
 
 /// This host and the device offer 65 Mbit/s each.
-const NEARLY_FULL: (u64, Option<u32>) = (65_000_000, Some(65_000));
+pub const NEARLY_FULL: (u64, Option<u32>) = (65_000_000, Some(65_000));
 /// This host offers 100 Mbit/s, and the device all that it can.
 const FULL: (u64, Option<u32>) = (100_000_000, None);
 

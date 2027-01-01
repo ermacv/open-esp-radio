@@ -7,7 +7,8 @@ only on `JOIN`.
 
 Its settings are those of the SDK's own example for speed, `examples/wifi/iperf`, for this chip
 ([`sdkconfig.defaults`](sdkconfig.defaults) says which two are not taken), so its IP stack runs on hart 1, its hot code lies in the
-SRAM and its windows have 64 frames. [`../esp32s31-wifi-speed-32`](../esp32s31-wifi-speed-32) is the same program with the open
+SRAM and its windows have 64 frames. The sum of a UDP datagram that comes is not checked (`CONFIG_LWIP_CHECKSUM_CHECK_UDP`, off by the
+SDK's default and in the example). [`../esp32s31-wifi-speed-32`](../esp32s31-wifi-speed-32) is the same program with the open
 station's windows of 32. What it has in common with the [receiver](../esp32s31-wifi-udp-rx/README.md), the console and the join, is
 that one's `main/station.c`.
 
@@ -28,9 +29,10 @@ As the receiver's: each line of an answer starts with `@`, and each command is a
 | `LEVEL` | As the receiver's |
 | `GO udp-in <ms>` | Count the datagrams that come to port 5001, for so long from the first |
 | `GO udp-out <ms> <address> <port>` | Send datagrams of 1 472 octets there from port 5001, as many as the stack takes. One that it has no memory for goes again a tick later |
+| `GO udp-both <ms> <address> <port> [<kbit/s>]` | Send so, at a pace where one is named, and count what comes to port 5001 meanwhile: `came` and `came_octets` of the report. `udp-out` takes a pace too |
 | `GO tcp-in <ms>` | Take one connection on port 5001 and read it to its end |
 | `GO tcp-out <ms>` | Take one and send for so long, then end it |
-| `REPORT` | Wait for the end of the measurement: `@LINK state=<state> disconnects=<n>` and `@MOVED way=<way> datagrams=<n> octets=<n> next=<n> refused=<n> us=<n> idle0_us=<n> idle1_us=<n>` |
+| `REPORT` | Wait for the end of the measurement: `@LINK state=<state> disconnects=<n>` and `@MOVED way=<way> datagrams=<n> octets=<n> next=<n> refused=<n> came=<n> came_octets=<n> us=<n> idle0_us=<n> idle1_us=<n>` |
 
 One measurement runs at a time. The first four octets of a datagram are its number, and `next` is the one behind the highest.
 `refused` are the datagrams that the stack had no memory for, and `idle<h>_us` is how long hart `<h>` ran its idle task, by

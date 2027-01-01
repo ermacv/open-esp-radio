@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <inttypes.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -31,18 +32,20 @@
 #define WRITTEN 2880
 #define READ 16384
 #define MAX_MS 600000
+#define MAX_KBIT_PER_S 1000000
 /* How long a measurement waits for its first octet or its peer, and how long behind its end REPORT does. */
 #define FIRST_MS 10000
 #define BEHIND_MS 15000
 
-typedef enum { UDP_IN, UDP_OUT, TCP_IN, TCP_OUT } way_t;
-static const char *const WAYS[] = { "udp-in", "udp-out", "tcp-in", "tcp-out" };
+typedef enum { UDP_IN, UDP_OUT, UDP_BOTH, TCP_IN, TCP_OUT } way_t;
+static const char *const WAYS[] = { "udp-in", "udp-out", "udp-both", "tcp-in", "tcp-out" };
 
 typedef struct {
     way_t way;
     uint32_t ms;
-    /* To whom datagrams go. */
+    /* To whom datagrams go, and how many thousand bits a second of their texts; as many as the stack takes where it is 0. */
     struct sockaddr_in peer;
+    uint32_t kbit_per_s;
 } asked_t;
 
 typedef struct {
@@ -50,6 +53,8 @@ typedef struct {
     const char *failed;
     int error;
     uint64_t datagrams, octets;
+    /* Of a measurement both ways, those that came. */
+    uint64_t came, came_octets;
     /* The number behind the highest that came: the first four octets of a datagram. */
     uint32_t next;
     /* Of the datagrams to send, how often the stack had no memory for one. */
@@ -165,18 +170,21 @@ static told_t udp_in(const asked_t *asked)
     return told;
 }
 
-/* As many as the stack takes, for `ms`: one that it has no memory for is sent again a tick later. */
-static told_t udp_out(const asked_t *asked)
+/* Datagrams to the peer for `ms`, those of a pace each in its turn: one that the stack has no memory for is sent again a
+ * tick later. */
+static told_t sends(int descriptor, const asked_t *asked)
 {
-    int descriptor = bound(SOCK_DGRAM, PORT);
-    if (descriptor < 0) {
-        return failed("bind");
-    }
     told_t told = { 0 };
     memset(s_octets, 0, DATAGRAM);
     window_t window = window_begins();
     int64_t ends = window.begun + (int64_t)asked->ms * 1000;
-    while (esp_timer_get_time() < ends) {
+    for (int64_t now = window.begun; now < ends; now = esp_timer_get_time()) {
+        /* Microseconds by thousands of bits a second are thousandths of a bit. */
+        uint64_t due = (uint64_t)(now - window.begun) * asked->kbit_per_s / (DATAGRAM * 8 * 1000);
+        if (asked->kbit_per_s != 0 && told.datagrams > due) {
+            vTaskDelay(1);
+            continue;
+        }
         uint32_t number = told.next;
         s_octets[0] = number >> 24;
         s_octets[1] = number >> 16;
@@ -192,12 +200,74 @@ static told_t udp_out(const asked_t *asked)
             told.refused++;
             vTaskDelay(1);
         } else {
-            told = failed("sendto");
-            close(descriptor);
-            return told;
+            return failed("sendto");
         }
     }
     window_ends(&window, &told);
+    return told;
+}
+
+static told_t udp_out(const asked_t *asked)
+{
+    int descriptor = bound(SOCK_DGRAM, PORT);
+    if (descriptor < 0) {
+        return failed("bind");
+    }
+    told_t told = sends(descriptor, asked);
+    close(descriptor);
+    return told;
+}
+
+/* What counts beside a sender, on its socket: it ends once the sender did and nothing came for a tenth of a second. */
+typedef struct {
+    int descriptor;
+    atomic_bool over;
+    uint64_t datagrams, octets;
+    TaskHandle_t sender;
+} beside_t;
+
+static void counts(void *argument)
+{
+    beside_t *beside = argument;
+    static uint8_t text[DATAGRAM];
+    for (;;) {
+        int length = recv(beside->descriptor, text, sizeof(text), 0);
+        if (length > 0 && !atomic_load(&beside->over)) {
+            beside->datagrams++;
+            beside->octets += length;
+        } else if (length < 0 && atomic_load(&beside->over)) {
+            break;
+        }
+    }
+    xTaskNotifyGive(beside->sender);
+    vTaskDelete(NULL);
+}
+
+/* Datagrams to the peer for `ms`, and those that come meanwhile. */
+static told_t udp_both(const asked_t *asked)
+{
+    static beside_t beside;
+    int descriptor = bound(SOCK_DGRAM, PORT);
+    if (descriptor < 0) {
+        return failed("bind");
+    }
+    waits_at_most(descriptor, 100);
+    beside.descriptor = descriptor;
+    atomic_store(&beside.over, false);
+    beside.datagrams = 0;
+    beside.octets = 0;
+    beside.sender = xTaskGetCurrentTaskHandle();
+    told_t told;
+    if (xTaskCreate(counts, "counts", STACK, &beside, TASK_PRIORITY, NULL) != pdPASS) {
+        errno = ENOMEM;
+        told = failed("counts");
+    } else {
+        told = sends(descriptor, asked);
+        atomic_store(&beside.over, true);
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+        told.came = beside.datagrams;
+        told.came_octets = beside.octets;
+    }
     close(descriptor);
     return told;
 }
@@ -293,6 +363,9 @@ static void measures(void *argument)
     case UDP_OUT:
         told = udp_out(&s_asked);
         break;
+    case UDP_BOTH:
+        told = udp_both(&s_asked);
+        break;
     case TCP_IN:
         told = tcp_in();
         break;
@@ -353,21 +426,24 @@ static void print_ready(void)
     print_address();
 }
 
-/* `GO <way> <ms> [<address> <port>]`: begin a measurement; datagrams to send name their host. */
+/* `GO <way> <ms> [<address> <port> [<kbit/s>]]`: begin a measurement; datagrams to send name their host, and their pace where
+ * they have one. */
 static void command_go(char **argv, int argc)
 {
     unsigned long ms;
     unsigned long port = 0;
+    unsigned long pace = 0;
     asked_t asked = { .peer = { .sin_family = AF_INET } };
     size_t way = 0;
     while (argc > 1 && way < sizeof(WAYS) / sizeof(WAYS[0]) && strcmp(argv[1], WAYS[way]) != 0) {
         way++;
     }
-    bool out = way == UDP_OUT;
-    if (way == sizeof(WAYS) / sizeof(WAYS[0]) || argc != (out ? 5 : 3) ||
+    bool out = way == UDP_OUT || way == UDP_BOTH;
+    if (way == sizeof(WAYS) / sizeof(WAYS[0]) || (out ? argc != 5 && argc != 6 : argc != 3) ||
         !parse_unsigned(argv[2], MAX_MS, &ms) || ms == 0 ||
         (out && (inet_aton(argv[3], &asked.peer.sin_addr) == 0 ||
-                 !parse_unsigned(argv[4], UINT16_MAX, &port) || port == 0))) {
+                 !parse_unsigned(argv[4], UINT16_MAX, &port) || port == 0)) ||
+        (argc == 6 && !parse_unsigned(argv[5], MAX_KBIT_PER_S, &pace))) {
         reply_error("GO", "invalid");
         return;
     }
@@ -383,6 +459,7 @@ static void command_go(char **argv, int argc)
     asked.way = way;
     asked.ms = ms;
     asked.peer.sin_port = htons(port);
+    asked.kbit_per_s = pace;
     s_asked = asked;
     if (xTaskCreate(measures, "measures", STACK, NULL, TASK_PRIORITY, NULL) != pdPASS) {
         reply_error("GO", "no-task");
@@ -414,8 +491,9 @@ static void command_report(void)
         return;
     }
     printf("@MOVED way=%s datagrams=%" PRIu64 " octets=%" PRIu64 " next=%" PRIu32
-           " refused=%" PRIu32 " us=%" PRId64,
-           WAYS[s_asked.way], told.datagrams, told.octets, told.next, told.refused, told.us);
+           " refused=%" PRIu32 " came=%" PRIu64 " came_octets=%" PRIu64 " us=%" PRId64,
+           WAYS[s_asked.way], told.datagrams, told.octets, told.next, told.refused, told.came,
+           told.came_octets, told.us);
     for (int hart = 0; hart < portNUM_PROCESSORS; hart++) {
         printf(" idle%d_us=%" PRId64, hart, told.idle_us[hart]);
     }
