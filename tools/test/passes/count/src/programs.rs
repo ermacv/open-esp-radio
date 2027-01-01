@@ -7,6 +7,7 @@
 //! chip = "esp32s31"                          # whose processor runs it
 //! bus = "devices"                            # what answers it: the models of the chip's devices, or "nothing"
 //! image = "oer-hil-images-station"           # whose radio's numbers its build is handed; left out, none
+//! words = "tools/test/passes/radio.toml"     # what its cases are told by ([`crate::words`]); left out, as a whole
 //! ```
 
 use serde::Deserialize;
@@ -35,6 +36,8 @@ pub(crate) struct Program {
     pub(crate) bus: Bus,
     /// The package of the image whose radio's numbers it has.
     pub(crate) image: Option<String>,
+    /// The file of its words, by its path in the checkout.
+    pub(crate) words: Option<String>,
     /// The package that it is a binary of, and the features that the binary asks for.
     #[serde(skip)]
     pub(crate) package: String,
@@ -162,6 +165,7 @@ mod tests {
             chip: "c".to_owned(),
             bus: Bus::Nothing,
             image: None,
+            words: None,
             package: "has".to_owned(),
             features: Vec::new(),
         };

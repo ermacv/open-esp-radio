@@ -47,13 +47,17 @@ pub(crate) fn copies(path: &str) -> bool {
     matches!(path.rsplit("::").next(), Some("memcpy" | "memmove"))
 }
 
-/// The copy of `octets` that is asked for inside `around`, the innermost first.
-pub(crate) fn copy(around: impl IntoIterator<Item = Around>, octets: u32) -> Copy {
+/// The copy of `octets` that is asked for inside `around`, the innermost first, where the packages `beside` are of a case.
+pub(crate) fn copy(
+    around: impl IntoIterator<Item = Around>,
+    octets: u32,
+    beside: &[String],
+) -> Copy {
     let mut moved = Moved::State;
     let mut by = String::new();
     for Around { name, at } in around {
         let path = path(&name);
-        if writer(&path) == Writer::Language {
+        if writer(&path, beside) == Writer::Language {
             // Of a library's functions those that lie inside the first of the program's are the copy's own.
             if by.is_empty() && path.starts_with("[u8]::") {
                 moved = Moved::Frame;
@@ -103,7 +107,7 @@ mod tests {
             name: (*name).to_owned(),
             at: format!("a.rs:{line}"),
         });
-        copy(around, octets)
+        copy(around, octets, &[])
     }
 
     /// A value that is replaced is state, octets of a slice are a frame's, and each is of the function that is no

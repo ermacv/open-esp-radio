@@ -2,13 +2,14 @@
 //!
 //! An instruction is of the innermost function around it that is no library's: of those inlined
 //! at it, by the program's debug information, and of its callers', which a shadow of the stack
-//! knows. If the engine wrote that function, the engine is charged; if the model of the port or
-//! the network of the case did, it is not. A step has every instruction that it or anything under
+//! knows. If what is counted wrote that function, it is charged; if what stands around it in the case
+//! did, it is not. A step has every instruction that it or anything under
 //! it runs.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{
@@ -24,9 +25,10 @@ use crate::chip::Chip;
 use crate::copies::{self, Around, Copies, Copy};
 use crate::image::{self, At, Image};
 use oer_analysis_profile::names::{path, short};
-use oer_build_repository_owners::{Group, group};
 
 use crate::names::{Writer, writer};
+use crate::programs;
+use crate::words::{Whose, Words};
 
 const RUNS: Runs = Runs::base()
     .with(M)
@@ -47,28 +49,8 @@ const MOST: u64 = 400_000_000;
 /// The octets of a line of the code's cache.
 use oer_ip_espressif_cache_block::LINE_BYTES as LINE;
 
-/// The engine's steps that the report tells, by the names of their functions: those that the
-/// counters of a stand run stood around ([the page](../README.md)). They lie in each other:
-/// `intake` holds those from `answers` to `publish`, `grants` asks too, `publish` has the attempts.
-pub(crate) const STEPS: [&str; 14] = [
-    "receive_round",
-    "settled",
-    "advance_places",
-    "intake",
-    "answers",
-    "raises",
-    "asking",
-    "level",
-    "grants",
-    "write_own",
-    "publish",
-    "publish_own",
-    "publish_chosen",
-    "attempt",
-];
-
-/// The steps an instruction lies in, a bit each by its place in [`STEPS`].
-type InSteps = u32;
+/// The steps an instruction lies in, a bit each by its place in [`Words::steps`].
+type InSteps = u64;
 
 /// What one function had.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -84,30 +66,30 @@ pub(crate) struct Of {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Case {
     pub(crate) name: String,
+    /// What it is told by.
+    pub(crate) words: Arc<Words>,
+    /// What lies behind its bus.
+    pub(crate) bus: Option<programs::Bus>,
     /// The goes counted, each from a mark to a mark, and the frames of them all.
     pub(crate) goes: u64,
     pub(crate) frames: u64,
-    pub(crate) engine: Of,
-    /// The instructions of the model's port and of the case's network.
+    /// All that is counted.
+    pub(crate) whole: Of,
+    /// The instructions of what stands around it in the case.
     pub(crate) around: u64,
-    /// Over the chip's port: how many of [`Self::engine`] are the driver's, and the loads and stores of registers.
-    pub(crate) driver: u64,
-    /// Those of the bridge in the radio's rounds, and all that the network's own turn runs of ours.
-    pub(crate) bridge: u64,
-    pub(crate) network: u64,
-    /// Those of the network's service, where a case has it over the bridge.
-    pub(crate) service: u64,
-    /// The wakes over the bridge: of the data's level, and of the network.
-    pub(crate) wakes: [u64; 2],
+    /// Those of [`Self::whole`] by whose they are, in the order of [`Words::owners`].
+    pub(crate) owners: Vec<u64>,
+    /// What the marks told of, in the order of [`Words::events`].
+    pub(crate) events: Vec<u64>,
+    /// The loads and stores of registers.
     pub(crate) accesses: [u64; 2],
-    /// The rounds of the level.
-    pub(crate) rounds: u64,
-    pub(crate) steps: [u64; STEPS.len()],
-    /// The engine's functions as the image has them, with what is inlined in each.
+    /// In the order of [`Words::steps`].
+    pub(crate) steps: Vec<u64>,
+    /// The functions as the image has them, with what is inlined in each.
     pub(crate) placed: BTreeMap<String, Of>,
-    /// The engine's functions as they were written, wherever they are inlined.
+    /// The functions as they were written, wherever they are inlined.
     pub(crate) written: BTreeMap<String, Of>,
-    /// The copies that the engine made.
+    /// The copies that what is counted made.
     pub(crate) copies: Copies,
 }
 
@@ -119,7 +101,7 @@ struct Place {
     octets: u32,
     /// The innermost function around it that is no library's, if one is inlined there.
     written: Option<(Rc<str>, Writer)>,
-    group: Option<Group>,
+    owner: Option<usize>,
     steps: InSteps,
     /// Whether the function that holds it copies memory.
     copies: bool,
@@ -131,7 +113,7 @@ struct Caller {
     back: u32,
     steps: InSteps,
     written: Option<(Rc<str>, Writer)>,
-    group: Option<Group>,
+    owner: Option<usize>,
 }
 
 /// What the evaluator's bus saw at the last instruction.
@@ -244,16 +226,10 @@ impl Lines {
     }
 }
 
-/// Whose turn runs.
-#[derive(Clone, Copy)]
-enum Whose {
-    Radio,
-    /// The network's, behind the bridge.
-    Network,
-}
-
 struct Counting<'a> {
     image: &'a Image,
+    /// The packages that stand around what is counted.
+    around: &'a [String],
     seen: &'a Seen,
     places: BTreeMap<u32, Place>,
     callers: Vec<Caller>,
@@ -277,7 +253,7 @@ impl Counting<'_> {
             .callers
             .iter()
             .rev()
-            .filter_map(|caller| written_at(self.image, caller.back));
+            .filter_map(|caller| written_at(self.image, self.around, caller.back));
         places.take(most).collect::<Vec<String>>().join(", from ")
     }
 
@@ -306,21 +282,21 @@ impl Counting<'_> {
             placed: short(&path(name)).into(),
             octets: function.map_or(0, |function| function.octets),
             written: None,
-            group: None,
+            owner: None,
             steps: 0,
             copies: copies::copies(&path(name)),
         };
         for path in &around {
-            let by = writer(path);
+            let by = writer(path, self.around);
             if by == Writer::Language {
                 continue;
             }
-            if place.group.is_none() {
-                place.group = group(path);
+            if place.owner.is_none() {
+                place.owner = self.case.words.owner(path);
             }
             let name = short(path);
-            if by == Writer::Engine {
-                place.steps |= steps_named(&name);
+            if by == Writer::Ours {
+                place.steps |= self.case.words.steps(path);
             }
             place.written.get_or_insert_with(|| (name.into(), by));
         }
@@ -345,7 +321,7 @@ impl Counting<'_> {
                 })
             })
         });
-        copies::copy(around, self.seen.octets.get())
+        copies::copy(around, self.seen.octets.get(), self.around)
     }
 
     /// The callers of the instruction at `pc`, which runs behind [`Self::last`].
@@ -361,7 +337,7 @@ impl Counting<'_> {
             let caller = Caller {
                 back,
                 steps: from.steps | above.map_or(0, |caller| caller.steps),
-                group: from.group.or_else(|| above.and_then(|caller| caller.group)),
+                owner: from.owner.or_else(|| above.and_then(|caller| caller.owner)),
                 written: from
                     .written
                     .or_else(|| above.and_then(|caller| caller.written.clone())),
@@ -372,16 +348,6 @@ impl Counting<'_> {
             self.callers.pop();
         }
     }
-}
-
-/// The steps that the function `name` is.
-fn steps_named(name: &str) -> InSteps {
-    let last = name.rsplit("::").next().unwrap_or("");
-    STEPS
-        .iter()
-        .zip(0_u32..)
-        .filter(|(step, _)| **step == last)
-        .fold(0, |steps, (_, bit)| steps | 1 << bit)
 }
 
 impl Watch for Counting<'_> {
@@ -395,13 +361,13 @@ impl Watch for Counting<'_> {
         let place = self.place(pc);
         let above = self.callers.last();
         let steps = place.steps | above.map_or(0, |caller| caller.steps);
-        let group = place
-            .group
-            .or_else(|| above.and_then(|caller| caller.group));
+        let owner = place
+            .owner
+            .or_else(|| above.and_then(|caller| caller.owner));
         let written = place
             .written
             .or_else(|| above.and_then(|caller| caller.written.clone()));
-        let Some((written, Writer::Engine)) = written else {
+        let Some((written, Writer::Ours)) = written else {
             self.case.around = self.case.around.saturating_add(1);
             return;
         };
@@ -427,15 +393,9 @@ impl Watch for Counting<'_> {
         self.placed.ran(&place.placed, line);
         self.written.ran(&written, line);
         let one = |of: &mut Of| of.instructions = of.instructions.saturating_add(1);
-        one(&mut self.case.engine);
-        let of = match (self.turn, group) {
-            (_, Some(Group::Network)) => Some(&mut self.case.service),
-            (Whose::Network, _) => Some(&mut self.case.network),
-            (Whose::Radio, Some(Group::Driver | Group::Platform)) => Some(&mut self.case.driver),
-            (Whose::Radio, Some(Group::Bridge)) => Some(&mut self.case.bridge),
-            (Whose::Radio, Some(Group::Engine | Group::Program) | None) => None,
-        };
-        if let Some(of) = of {
+        one(&mut self.case.whole);
+        let charged = self.case.words.charged(owner, self.turn);
+        if let Some(of) = self.case.owners.get_mut(charged) {
             *of = of.saturating_add(1);
         }
         let placed = self
@@ -457,13 +417,13 @@ impl Watch for Counting<'_> {
 }
 
 /// The file and the line of the call that returns to `back`, unless a library made it.
-fn written_at(image: &Image, back: u32) -> Option<String> {
+fn written_at(image: &Image, around: &[String], back: u32) -> Option<String> {
     let frames = image
         .symbolizer
         .frames(At::new(back.wrapping_sub(2)))
         .ok()?;
     frames.into_iter().find_map(|frame| {
-        let by = writer(&path(frame.function.as_deref()?));
+        let by = writer(&path(frame.function.as_deref()?), around);
         let file = frame.file.filter(|_| by != Writer::Language)?;
         Some(format!("{file}:{}", frame.line.unwrap_or(0)))
     })
@@ -474,6 +434,7 @@ pub(crate) fn count(
     image: &Image,
     (at, case): (u32, &image::Case),
     misaligned: MisalignedAccess,
+    (bus, words, around): (programs::Bus, &Arc<Words>, &[String]),
 ) -> Result<Case> {
     let runs = match misaligned {
         MisalignedAccess::Fast => RUNS.with_misaligned(),
@@ -504,14 +465,20 @@ pub(crate) fn count(
     };
     let mut counting = Counting {
         image,
+        around,
         seen: &seen,
         places: BTreeMap::new(),
         callers: Vec::new(),
         last: 0,
         counts: false,
-        turn: Whose::Radio,
+        turn: Whose::Firsts,
         case: Case {
             name: case.name.clone(),
+            words: words.clone(),
+            bus: Some(bus),
+            owners: vec![0; words.owners.len()],
+            events: vec![0; words.events.len()],
+            steps: vec![0; words.steps.len()],
             ..Case::default()
         },
         lines: BTreeSet::new(),
@@ -536,7 +503,7 @@ pub(crate) fn count(
             return Ok(counting.case);
         }
         if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
-            && machine.pc().get() == enters.lands
+            && Some(machine.pc().get()) == enters.lands
         {
             let registers = machine.registers_mut();
             let argument = |register| registers.get(register).unwrap_or(0);
@@ -547,12 +514,13 @@ pub(crate) fn count(
                 .ok_or("a frame that lands lies in the program's memory")?;
             chip.lands(&frame)?;
         }
-        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port) {
-            let at = machine.pc().get();
-            // The handler returns to who said that the MAC interrupts.
-            if at == enters.interrupts && chip.interrupts() {
-                machine.go_on_at(enters.interrupt);
-            }
+        // The handler returns to who said that the device interrupts.
+        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
+            && let Some((says, entry)) = enters.interrupts
+            && machine.pc().get() == says
+            && chip.interrupts()
+        {
+            machine.go_on_at(entry);
         }
         if Some(machine.pc().get()) == image.fails {
             return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());
@@ -566,20 +534,19 @@ pub(crate) fn count(
                     }
                 }
             }
-            Some(3) => {
-                if counting.counts {
-                    counting.case.rounds = counting.case.rounds.saturating_add(1);
+            Some(6) => counting.turn = Whose::Others,
+            Some(7) => counting.turn = Whose::Firsts,
+            Some(of @ (3..=5 | 8..)) => {
+                let at = of.saturating_sub(if of < 6 { 3 } else { 5 });
+                let events = &mut counting.case.events;
+                // Without words nothing of it is told.
+                if !events.is_empty() {
+                    let event = events.get_mut(usize::try_from(at)?).ok_or_else(|| {
+                        format!("{}: the words have no event for the mark {of}", case.name)
+                    })?;
+                    *event = event.saturating_add(counting.counts.into());
                 }
             }
-            Some(of @ (4 | 5)) => {
-                let [radio, network] = &mut counting.case.wakes;
-                let wakes = if of == 4 { radio } else { network };
-                if counting.counts {
-                    *wakes = wakes.saturating_add(1);
-                }
-            }
-            Some(6) => counting.turn = Whose::Network,
-            Some(7) => counting.turn = Whose::Radio,
             Some(_) => {
                 counting.counts = false;
                 let of = &mut counting.case;
@@ -591,7 +558,7 @@ pub(crate) fn count(
                 of.goes = of.goes.saturating_add(1);
                 of.frames = of.frames.saturating_add(case.together.into());
                 let lines = core::mem::take(&mut counting.lines).len() as u64;
-                of.engine.lines = of.engine.lines.saturating_add(lines);
+                of.whole.lines = of.whole.lines.saturating_add(lines);
                 counting.placed.over(&mut of.placed);
                 counting.written.over(&mut of.written);
             }

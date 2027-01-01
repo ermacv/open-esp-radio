@@ -1,6 +1,6 @@
 //! The program's ELF as the evaluator takes it: its memory, its functions, and its cases.
 
-use oer_analysis_elf::dwarf::Symbolizer;
+use oer_analysis_elf::dwarf::{self, DebugSections, Symbolizer};
 use oer_analysis_elf::{Executable, ProgramHeaderKind, SymbolKind};
 use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_portable_values_address_space::{Address, Image as Space};
@@ -8,12 +8,10 @@ use oer_portable_values_address_space::{Address, Image as Space};
 use crate::Result;
 use crate::chip::Dma;
 use crate::programs::Bus;
+use crate::words::Words;
 
 pub(crate) type At = Address<Space>;
 
-/// Where the link places the memory of the MAC (`build.rs`).
-/// The symbol of the entry of hart 0's line 19, which the program's table gives to the MAC.
-const MAC_INTERRUPT: &str = "__oer_interrupt_h0_l19";
 const DMA_AT: u32 = 0x2f00_1000;
 /// Where the stack of a case lies: behind every address of the program's.
 const STACK: u32 = 0x8000_0000;
@@ -51,13 +49,11 @@ pub(crate) struct Enters {
     /// The function that a case ends in.
     pub(crate) over: u32,
     /// The function that is called with a frame that lands.
-    pub(crate) lands: u32,
+    pub(crate) lands: Option<u32>,
     /// The function that is called as the air takes what is published and ends it.
-    pub(crate) aired: u32,
-    /// The function that is called as the MAC interrupts.
-    pub(crate) interrupts: u32,
-    /// The entry of the MAC's interrupt, as the program's table has it.
-    pub(crate) interrupt: At,
+    pub(crate) aired: Option<u32>,
+    /// The function that is called as a device interrupts, and the entry that its words give it.
+    pub(crate) interrupts: Option<(u32, At)>,
 }
 
 pub(crate) struct Image {
@@ -78,8 +74,11 @@ fn address(of: u64) -> Result<u32> {
 }
 
 impl Image {
-    pub(crate) fn read(bytes: &[u8], bus: Bus) -> Result<Self> {
+    pub(crate) fn read(bytes: &[u8], bus: Bus, words: &Words) -> Result<Self> {
         let elf = Executable::read(bytes)?;
+        let sections = DebugSections::load(elf.contents())?;
+        let named = dwarf::functions(&sections.dwarf()?)?;
+        words.has_its_steps(named.iter().map(String::as_str))?;
         let mut functions = Vec::new();
         for symbol in elf.symbols() {
             if symbol.kind == SymbolKind::Text && symbol.size != 0 {
@@ -112,10 +111,15 @@ impl Image {
                 at: At::new(begins("runtime_main")?),
                 chosen: says("chosen")?,
                 over: says("over")?,
-                lands: says("lands")?,
-                aired: says("aired")?,
-                interrupts: says("interrupts")?,
-                interrupt: At::new(begins(MAC_INTERRUPT)?),
+                lands: says("lands").ok(),
+                aired: says("aired").ok(),
+                interrupts: match (says("interrupts"), &words.interrupt) {
+                    (Ok(says), Some(entry)) => Some((says, At::new(begins(entry)?))),
+                    (Ok(_), None) => {
+                        return Err("the program says that a device interrupts, and its words name no entry".into());
+                    }
+                    (Err(_), _) => None,
+                },
             }),
         };
 

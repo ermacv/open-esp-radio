@@ -169,12 +169,17 @@ pub(crate) struct Chip<'a> {
     /// The function that asks for the case, and the case.
     chosen: (u32, u32),
     /// The function that asks what the air ended.
-    aired: u32,
+    aired: Option<u32>,
     cycles: u32,
 }
 
 impl<'a> Chip<'a> {
-    pub(crate) fn new(image: &Image, chosen: (u32, u32), aired: u32, seen: &'a Seen) -> Self {
+    pub(crate) fn new(
+        image: &Image,
+        chosen: (u32, u32),
+        aired: Option<u32>,
+        seen: &'a Seen,
+    ) -> Self {
         let dma = Rc::new(image.dma());
         let busy = BusyFor::Time(IDLE_BEHIND_A_STOP);
         let log = Log::new(Mac::at_reset(
@@ -385,7 +390,7 @@ impl Bus for Chip<'_> {
             registers.set(Reg::A0, case);
             return Called::Taken;
         }
-        if target.get() == self.aired {
+        if Some(target.get()) == self.aired {
             let ended = u32::try_from(self.airs()).unwrap_or(u32::MAX);
             registers.set(Reg::A0, ended);
             return Called::Taken;

@@ -7,9 +7,12 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use clap::{CommandFactory as _, Parser};
 use oer_os_process::Parent;
+
+use crate::words::Words;
 
 mod build;
 mod chip;
@@ -20,12 +23,13 @@ mod image;
 mod names;
 mod programs;
 mod report;
+mod words;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Parser)]
 #[command(
-    about = "What a pass of the data engine and a turn of the network cost in instructions, by step and by function"
+    about = "What the cases of the passes cost in instructions, by owner, by step and by function"
 )]
 struct Cli {
     /// A checkout of another revision, counted beside this one.
@@ -64,10 +68,17 @@ fn counted(parent: Parent, root: &Path, cli: &Cli) -> Result<Option<Counted>> {
     let mut counted = Counted::default();
     for of in programs::asked(programs, cli.program.as_deref(), cli.image.as_deref())? {
         let built = build::program(parent, root, &workspace, &of)?;
-        let image = image::Image::read(&built.elf, of.bus)?;
+        let words = Arc::new(match &of.words {
+            Some(named) => Words::read(root, named)?,
+            None => Words::default(),
+        });
+        let image = image::Image::read(&built.elf, of.bus, &words)
+            .map_err(|error| format!("{}: {error}", of.name))?;
+        let mut around = words.around.clone();
+        around.push(of.name.replace('-', "_"));
         let wanted = |(_, case): &(u32, &image::Case)| case.name.contains(&cli.case);
         for case in (0..).zip(&image.cases).filter(wanted) {
-            match count::count(&image, case, built.misaligned) {
+            match count::count(&image, case, built.misaligned, (of.bus, &words, &around)) {
                 Ok(case) => counted.cases.push(case),
                 Err(error) => counted.failed.push(format!("{}: {error}", case.1.name)),
             }
