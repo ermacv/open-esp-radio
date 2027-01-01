@@ -28,7 +28,7 @@ router.
 | `echoes` | The same datagrams in a network of 40 MHz |
 | `absent` | A network that is not on the air is not found, three times, and the device says so; then it is on the air, and is joined |
 | `gone-for-good` | The access point says farewell and is gone: the station looks for it as often as its policy says and gives up; then it is there again, and is joined |
-| `lost-and-found` | The access point's frames end without a word: the station says that it lost it, and joins it by itself once it is there again, three times, with datagrams each time |
+| `lost-and-found` | The access point's frames end without a word: the station says that it lost it, and joins it by itself once it is there again, three times, within ten seconds of that, with datagrams each time |
 | `restarts` | The radio ends with its link up and starts again, three times in one boot, at 40 MHz by WPA2: the same link, and datagrams each time |
 | `cold-starts` | Ten boots from no power, each with three joinings at 40 MHz by WPA3, and datagrams in each |
 | `fifty-runs` | Fifty runs of the radio in one boot, at 40 MHz by WPA3: a start, a joining, a lease, two seconds of datagrams each way, an end. The same link each time, and the radio never stops by itself; the median of the last ten is within 10 % of the first ten's each way, and within 20 % in the time to the link |
