@@ -199,6 +199,11 @@ its marks, and the loads and stores of registers: **they are a number and no tim
   namesake in another package is none. **A step that is no function of the
   program refuses the run**: renamed, it would be read as one that costs
   nothing. A step that no case runs has no row.
+- **Who called whom**, a tree for each case on the page, and in the text where cases are asked for by `--case`: a function under
+  each that called it, its instructions with those of all under it, those of its own, and how often it was called, by the
+  frame. What is inlined stands where it was written, and no calls of it are told. What has less than a hundredth of the case
+  is one branch with its neighbors. Under `--against` a branch has its difference to the same calls of the other revision. A
+  way that grows has no tree.
 - **Functions as they were written**: each instruction once,
   wherever the compiler inlined it. This list shows what is run needlessly.
 - **Functions of the image**: each instruction once too, by the function that
