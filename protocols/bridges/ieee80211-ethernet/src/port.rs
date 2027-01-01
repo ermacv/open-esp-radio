@@ -398,7 +398,7 @@ impl<
                 *raised = raised.without(this);
             }
             match write(of, &mut Slot::new(grant.frame())) {
-                Answer::Unused => cell.send(grant.unused()),
+                Answer::Unused => cell.send_held(grant.unused()),
                 Answer::Written { frame, more } => {
                     if more != More::NONE {
                         for priority in asked.each() {
