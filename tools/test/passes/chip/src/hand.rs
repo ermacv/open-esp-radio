@@ -1,12 +1,14 @@
 //! The network that is called and answers at once, and its cases.
 
 use oer_protocols_ieee80211_contracts_lower_mac::SupportedChannel;
+use oer_soc_espressif_esp32s31_ieee80211::{CHAIN, RING};
 
 use crate::cases::around::{Does, Network, Takes};
 use crate::cases::{OfTheLife, Played, Way, play};
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
-use crate::says::{asked, cases};
+use crate::role::CLIENTS;
+use crate::says::{Axis, asked, cases, clients, frames, grows, of_clients};
 
 /// The case that the evaluator asks for.
 pub(crate) fn run<'id>(
@@ -15,7 +17,7 @@ pub(crate) fn run<'id>(
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let (way, linked) = asked(&WAYS);
+    let (way, linked) = asked(&WAYS, &GROWS, &MAKES);
     let does = match way {
         Way::Relayed => Does::Relays,
         Way::HomeLate => Does::Keeps,
@@ -64,4 +66,14 @@ cases! {
     port_sent_8_at_once: Way::SentTogether(8), 2, 8_u16;
     port_sent_32_at_once: Way::SentTogether(32), 2, 32_u16;
     port_sent_32_with_15_clients: Way::SentTogether(32), 15, 32_u16;
+}
+
+/// As many as one interrupt is let wait for here, and as one aggregate may have.
+const RECEIVED: Axis = Axis::of(frames, RING / 2, &[1, 4, 8, 16]);
+const SENT: Axis = Axis::of(frames, CHAIN, &[1, 4, 8, 32]);
+
+grows! {
+    port_received: of_clients(CLIENTS), RECEIVED => |clients, frames| (Way::Received(frames as u16), clients as u8);
+    port_sent_together: Axis::of(clients, CLIENTS, &[2, 4, 8, 15]), SENT
+        => |clients, frames| (Way::SentTogether(frames as u16), clients as u8);
 }

@@ -430,6 +430,35 @@ macro_rules! cases {
     };
 }
 
+#[path = "grows.rs"]
+mod grows;
+use grows::{Axis, Grows};
+
+/// So many datagrams, or segments of a stream, that go together.
+#[inline(never)]
+fn datagrams() {
+    core::hint::black_box("datagrams");
+}
+#[inline(never)]
+fn segments() {
+    core::hint::black_box("segments");
+}
+
+/// The ways that grow, each its own function of its two numbers.
+macro_rules! grows {
+    ($($name:ident: $many:expr, $together:expr => $run:expr;)*) => {
+        $(#[inline(never)]
+        fn $name(many: u32, together: u32) {
+            $run(many as usize, together as usize);
+        })*
+
+        // USED-BY: `oer-tools-test-passes-count` reads the table from the ELF by its name.
+        #[used]
+        static GROWS: [Grows; [$(stringify!($name)),*].len()] =
+            [$(Grows { name: $name, axes: [$many, $together] }),*];
+    };
+}
+
 cases! {
     relayed_with_2_clients: run(Way::Relayed, 2), 1_u16;
     relayed_with_15_clients: run(Way::Relayed, 15), 1_u16;
@@ -458,4 +487,15 @@ cases! {
     network_is_acknowledged_2: network::streams(2, Stream::Acknowledged), 1_u16;
     network_hears_a_stream_s_2_at_once: network::streams(2, Stream::In), 2_u16;
     network_hears_a_stream_s_8_at_once: network::streams(8, Stream::In), 8_u16;
+}
+
+const DATAGRAMS: Axis = Axis::of(datagrams, 32, &[1, 4, 8, 32]);
+
+grows! {
+    network_sends: Axis::NONE, DATAGRAMS => |_, datagrams| network::run(datagrams, datagrams);
+    network_hears: Axis::NONE, DATAGRAMS => |_, datagrams| network::hears(datagrams);
+    network_streams: Axis::NONE, Axis::of(segments, 8, &[1, 2, 4, 8])
+        => |_, segments| network::streams(segments, Stream::Out);
+    network_hears_a_stream: Axis::NONE, Axis::of(segments, 8, &[2, 4, 8])
+        => |_, segments| network::streams(segments, Stream::In);
 }

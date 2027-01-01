@@ -235,8 +235,9 @@ impl<P: FrameSource, L: FnMut()> FrameSource for Cut<'_, P, L> {
     ) -> Taken<P::Held, P::CopyPlace> {
         let taken = self.port.take_frame(read);
         let meanwhile = self.meanwhile.take();
-        if !meanwhile.is_empty() {
-            arrive(&meanwhile);
+        for told in meanwhile.chunks(TOLD) {
+            arrive(told);
+            self.cut();
         }
         self.cut();
         taken
@@ -387,7 +388,8 @@ pub(crate) trait Whose {
 /// What one go of a case is.
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Way {
-    /// So many datagrams of so many stations by turns, which one interrupt tells of, until a program read them.
+    /// So many datagrams of so many stations by turns, until a program read them: one interrupt tells of [`TOLD`] at the most,
+    /// and a program reads those before the next lands.
     Received(u16, u8),
     /// As many of the first, and as many again that land as the network takes the first of them.
     Meanwhile(u16),
@@ -648,26 +650,32 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 if go > WARM {
                     mark(1);
                 }
-                match way {
-                    Way::Behind(_) | Way::Hole(_) => {
-                        for told in first.chunks(TOLD) {
-                            arrive(told);
-                            runs(level);
+                macro_rules! reads {
+                    () => {
+                        rests!();
+                        while let Some(arrival) = udp.try_receive() {
+                            let Arrival::Datagram(datagram) = arrival else {
+                                panic!("each of ours arrived");
+                            };
+                            if datagram.block.octets().len() != WHOLE {
+                                panic!("a datagram is whole");
+                            }
+                            left -= 1;
+                            drop(datagram);
+                            rests!();
                         }
-                    }
-                    _ => arrive(&first),
-                }
-                rests!();
-                while let Some(arrival) = udp.try_receive() {
-                    let Arrival::Datagram(datagram) = arrival else {
-                        panic!("each of ours arrived");
                     };
-                    if datagram.block.octets().len() != WHOLE {
-                        panic!("a datagram is whole");
+                }
+                for told in first.chunks(TOLD) {
+                    arrive(told);
+                    if let Way::Behind(_) | Way::Hole(_) = way {
+                        runs(level);
+                    } else {
+                        reads!();
                     }
-                    left -= 1;
-                    drop(datagram);
-                    rests!();
+                }
+                if let Way::Behind(_) | Way::Hole(_) = way {
+                    reads!();
                 }
                 if left != 0 {
                     panic!("a program reads all that came");

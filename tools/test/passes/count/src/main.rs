@@ -21,8 +21,10 @@ mod chip;
 mod copies;
 mod count;
 mod document;
+mod growth;
 mod image;
 mod names;
+mod never;
 mod places;
 mod programs;
 mod report;
@@ -67,6 +69,8 @@ struct Counted {
     cases: Vec<count::Case>,
     /// Of each that did not come to its end, its name and why: an image may have fewer places than a case asks for.
     failed: Vec<String>,
+    /// The functions of its programs.
+    functions: never::Functions,
 }
 
 /// A program that is built and read, and those of its cases that are counted.
@@ -77,8 +81,8 @@ struct Ready {
     words: Arc<Words>,
     /// The packages that stand around what is counted.
     around: Vec<String>,
-    /// By their places in the program's table.
-    cases: Vec<u32>,
+    /// By their places among the image's.
+    cases: Vec<usize>,
 }
 
 /// The programs of the checkout at `root` that `cli` asks for; none where no package of it has one. A program none of whose
@@ -119,10 +123,16 @@ fn read(root: &Path, of: &Program, built: &build::Built, text: &str) -> Result<R
     });
     image::steps_are_there(&built.elf, &words)?;
     let image = image::Image::read(&built.elf, of.bus, &words)?;
-    let wanted = (0..)
-        .zip(&image.cases)
-        .filter(|(_, case)| case.name.contains(text));
-    let cases = wanted.map(|(at, _)| at).collect();
+    // A way that grows is counted at all its points or at none.
+    let called = |case: &image::Case| match &case.point {
+        Some(point) => point.way.contains(text),
+        None => case.name.contains(text),
+    };
+    let cases = image.cases.iter().enumerate();
+    let cases = cases
+        .filter(|(_, case)| called(case))
+        .map(|(at, _)| at)
+        .collect();
     let own = of.name.replace('-', "_");
     if !names::has_one_of(image.functions.iter().map(|of| of.name.as_str()), &own) {
         return Err("the ELF has no function of this program: it is another's".into());
@@ -159,11 +169,10 @@ fn count(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
         );
     }
     let results = spread::spread(&work, spread::cores(), |(_, program, places, at)| {
-        let case = usize::try_from(*at).ok();
-        let case = case.and_then(|at| program.image.cases.get(at));
+        let case = program.image.cases.get(*at);
         let case = case.ok_or("the program has no such case")?;
         let told = (program.bus, &program.words, *places);
-        count::count(&program.image, (*at, case), program.misaligned, told)
+        count::count(&program.image, case, program.misaligned, told)
             .map_err(|error| format!("{}: {error}", case.name))
     })?;
     let mut counted: Vec<_> = checkouts.iter().map(|_| Counted::default()).collect();
@@ -173,6 +182,11 @@ fn count(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
                 Ok(case) => counted.cases.push(case),
                 Err(error) => counted.failed.push(error),
             }
+        }
+    }
+    for (of, _, places) in &programs {
+        if let Some(counted) = counted.get_mut(*of) {
+            places.functions(&mut counted.functions);
         }
     }
     Ok(counted)
@@ -213,7 +227,10 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
         );
     }
     let was = before.as_ref().map(|before| before.cases.as_slice());
-    print!("{}", report::text(&now.cases, was, cli.functions));
+    // What is not asked for is not said to be run by no case.
+    let whole = cli.program.is_none() && cli.case.is_empty();
+    let all = whole.then_some(&now.functions);
+    print!("{}", report::text(&now.cases, was, all, cli.functions));
     let of = match &cli.elf {
         Some(elf) => elf.display().to_string(),
         None => revision(parent, &root)?,
@@ -226,7 +243,7 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
         "" => of,
         case => format!("{of}, the cases with \"{case}\" in their names alone"),
     };
-    let page = write(&root, &report::page(&now.cases, was, &of))?;
+    let page = write(&root, &report::page(&now.cases, was, all, &of))?;
     eprintln!("passes: the page is {}", page.display());
     if failed.is_empty() {
         return Ok(());

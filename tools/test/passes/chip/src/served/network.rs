@@ -14,6 +14,7 @@ use core::task::{Context, Waker};
 use oer_portable_values_bounded::Index;
 
 use crate::port::Nobody;
+use oer_hil_plan::radio::DATAGRAMS;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
@@ -67,7 +68,7 @@ use oer_soc_espressif_esp32s31_ieee80211::{
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, CLIENTS, GROUPS, PEERS};
-use crate::says::{asked, cases, over};
+use crate::says::{Axis, asked, cases, frames, grows, of_clients, over};
 use crate::whole::{
     Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OUR_IP, OfNetwork, OfRadio, Power,
     Rounds, Way, Whose, address, plays,
@@ -175,7 +176,7 @@ pub(crate) fn run<'id>(
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let case = asked(&WAYS);
+    let case = asked(&WAYS, &GROWS, &MAKES);
     with_local_network(|right| {
         let all = pin!(generation(async |radio| {
             generation(async |bss| {
@@ -517,4 +518,20 @@ cases! {
     access_point_sent_8_to_a_sleeper: Way::Asleep(8), 1, 8_u16;
     access_point_relayed_by_a_program: Way::Relayed, 2, 1_u16;
     access_point_received_for_another_client: Way::ForAnother, 2, 1_u16;
+}
+
+/// No more than a program's socket holds unread.
+const RECEIVED: Axis = Axis::of(frames, DATAGRAMS, &[1, 4, 8, 32]);
+const SENT: Axis = Axis::of(frames, CHAIN, &[1, 4, 8, 32]);
+
+grows! {
+    access_point_nothing_to_do: of_clients(CLIENTS), Axis::NONE => |clients, _| (Way::Nothing, clients as u8);
+    access_point_received_from_one: of_clients(CLIENTS), RECEIVED
+        => |clients, frames| (Way::Received(frames as u16, 1), clients as u8);
+    access_point_received_by_turns: of_clients(CLIENTS), RECEIVED
+        => |clients, frames| (Way::Received(frames as u16, clients as u8), clients as u8);
+    access_point_sent_to_one: of_clients(CLIENTS), SENT
+        => |clients, frames| (Way::Sent(frames as u16, 1), clients as u8);
+    access_point_sent_by_turns: of_clients(CLIENTS), SENT
+        => |clients, frames| (Way::Sent(frames as u16, clients as u8), clients as u8);
 }
