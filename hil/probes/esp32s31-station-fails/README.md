@@ -8,7 +8,7 @@ stop, and the probe makes it by a write or two (`src/provoke.rs`). Nothing of it
 | --- | --- |
 | `Fatal` | bit 21 into the RAW word of the MAC's first bank, which takes it and raises the line (`HW_WIFIMAC_INTERRUPT_RAW_IS_WRITTEN_20261225`) |
 | `Nothing` | the second bank's collision of BSS colors, its enable and its RAW word: it raises the first bank's line, whose STATUS says nothing (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`) |
-| `Walker` | the link of the descriptor that the walker is at, turned to four descriptors of the probe's own |
+| `Walker` | the links of the descriptor that the walker is at and of the next seven, turned to four descriptors of the probe's own |
 | `NoEnd` | 2 in bits 15:14 of `CCA_CONTROL`, by which a chain has no end |
 | `Completion` | status 3 into the completion word of the next chain that ends, before the port reads it: no interrupt is taken from the chain's end to the store (`HW_WIFIMAC_TX_COMPLETION_IS_WRITTEN_20270101`) |
 

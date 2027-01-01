@@ -160,8 +160,10 @@ fn ends_without_a_name() -> Provoked {
     Provoked::NoChain
 }
 
-/// The link of the descriptor that the walker is at, turned to memory of this probe.
+/// The links of the descriptor that the walker is at and of the next ones, turned to memory of this probe: it may have read the
+/// first ones already, and the port writes a link again as it gives a descriptor back. It answers with where the first lies.
 fn leads_away() -> Provoked {
+    const TURNED: usize = 8;
     let word = |offset: usize| {
         let at = <WifiMac as Instance>::BASE.wrapping_add(offset);
         // SAFETY: a word of the MAC's block, aligned to four octets, which a read does not change.
@@ -178,17 +180,29 @@ fn leads_away() -> Provoked {
         return Provoked::NoRadio;
     }
     let foreign = foreign();
-    let link = ptr::with_exposed_provenance_mut::<u32>(at).wrapping_add(2);
-    // SAFETY: the walker names a descriptor of the port's ring there, which lies in the image's DMA memory for the program's
-    // life and is three words long.
-    let before = unsafe { link.read_volatile() };
-    // SAFETY: the same word. It is the port's: its ring writes the links and reaches no memory by what it reads of one. From
-    // here on the walker writes what comes into the static above, which is nobody's; the port sees it outside its list and
-    // asks for the stop, whose reset ends the walk.
-    unsafe { link.write_volatile(foreign) };
-    Provoked::Written {
-        before,
-        // SAFETY: the same word.
-        behind: unsafe { link.read_volatile() },
+    let (first, mut at) = (at, at);
+    for _ in 0..TURNED {
+        let link = link_of(at);
+        // SAFETY: a link, as `link_of` says.
+        let before = unsafe { link.read_volatile() };
+        // SAFETY: the same word. It is the port's: its ring writes the links and reaches no memory by what it reads of one.
+        // From here on the walker writes what comes into the static above, which is nobody's; the port sees it outside its
+        // list and asks for the stop, whose reset ends the walk.
+        unsafe { link.write_volatile(foreign) };
+        match usize::try_from(before) {
+            Ok(next) if before != 0 && before != foreign => at = next,
+            Ok(_) | Err(_) => break,
+        }
     }
+    Provoked::Written {
+        before: u32::try_from(first).unwrap_or(0),
+        // SAFETY: a link, as `link_of` says.
+        behind: unsafe { link_of(first).read_volatile() },
+    }
+}
+
+/// The link of the descriptor at `at`, which the walker or another link names: one of the port's ring, which lies in the
+/// image's DMA memory for the program's life and is three words long.
+fn link_of(at: usize) -> *mut u32 {
+    ptr::with_exposed_provenance_mut::<u32>(at).wrapping_add(2)
 }

@@ -4,7 +4,8 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use oer_hil_host_echo::link::{
-    Goes, OCTETS, first_echo, from_the_device, own_stops, paced, socket_to, speed,
+    Goes, OCTETS, difference, first_echo, from_the_device, own_chains, own_stops, paced, socket_to,
+    speed,
 };
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_link::{ChainEnd, HandlerCause, OwnStops, RingSaw, TransmitSaw};
@@ -163,6 +164,7 @@ fn fails(
     let sender =
         std::thread::spawn(move || paced(&socket, (20_000_000, OCTETS), Duration::from_secs(3)));
     std::thread::sleep(Duration::from_secs(1));
+    let chains = own_chains(cx)?;
     let begun = Instant::now();
     let provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
     cx.measure("provoked", json!(format!("{cause:?}: {provoked:x?}")));
@@ -186,10 +188,12 @@ fn fails(
         {
             break to_the_stop;
         }
-        check(
-            begun.elapsed() < SOON,
-            format!("{cause:?}, and behind {SOON:?} the station said {said:?}"),
-        )?;
+        if begun.elapsed() > SOON {
+            goes_on(cx, cause, &chains)?;
+            return Err(Failure::Fail(format!(
+                "{cause:?}, and behind {SOON:?} the station said {said:?}"
+            )));
+        }
         std::thread::sleep(LOOK);
     };
     let took = begun.elapsed();
@@ -206,10 +210,16 @@ fn fails(
             "whole_ms": took.as_millis(),
         }),
     );
-    let said_last = stands(cx)?.last_failure;
+    // An attempt of the way back may fail too, and is the last failure then.
+    let last = stands(cx)?;
+    cx.measure(
+        "failures",
+        json!({ "all": last.failures, "last": format!("{:?}", last.last_failure) }),
+    );
     check(
-        said_last == Some(why),
-        format!("the station says that its link ended by {said_last:?}"),
+        said.iter()
+            .any(|link| *link == LinkStands::Interrupted(why) || *link == LinkStands::GivenUp(why)),
+        format!("the station does not say that its link ended by {why:?}: {said:?}"),
     )?;
     check(
         own.stops == before.stops.wrapping_add(1),
@@ -220,6 +230,25 @@ fn fails(
         said,
         to_the_stop: came,
     })
+}
+
+/// Tell what the radio does that did not stop: its chains since `before` and in the second from here, and the word of the
+/// cause, which is made once more.
+fn goes_on(cx: &mut Cx<'_>, cause: Cause, before: &[(&'static str, u32)]) -> Result<(), Failure> {
+    let now = own_chains(cx)?;
+    std::thread::sleep(Duration::from_secs(1));
+    let behind = own_chains(cx)?;
+    let again = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
+    cx.measure(
+        "goes-on",
+        json!({
+            "chains": difference(before, &now),
+            "chains_of_a_second": difference(&now, &behind),
+            "made_again": format!("{again:x?}"),
+            "own_stops": format!("{:?}", own_stops(cx)?),
+        }),
+    );
+    Ok(())
 }
 
 /// What the device sends in ten seconds, in Mbit/s.
