@@ -123,8 +123,12 @@ fn read(root: &Path, of: &Program, built: &build::Built, text: &str) -> Result<R
         .zip(&image.cases)
         .filter(|(_, case)| case.name.contains(text));
     let cases = wanted.map(|(at, _)| at).collect();
+    let own = of.name.replace('-', "_");
+    if !names::has_one_of(image.functions.iter().map(|of| of.name.as_str()), &own) {
+        return Err("the ELF has no function of this program: it is another's".into());
+    }
     let mut around = words.around.clone();
-    around.push(of.name.replace('-', "_"));
+    around.push(own);
     Ok(Ready {
         image,
         misaligned: built.misaligned,
