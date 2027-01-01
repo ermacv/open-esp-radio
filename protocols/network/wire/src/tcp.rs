@@ -134,6 +134,9 @@ oer_portable_values_wire::bitfield! {
     }
 }
 
+/// The octets of one block in the SACK option.
+const SACK_BLOCK_LEN: usize = size_of::<[u32; 2]>();
+
 /// A segment that cannot be TCP's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TcpError {
@@ -481,7 +484,8 @@ impl<'a> Segment<'a> {
         let fixed = Fixed::from_bytes(*fixed);
         let length = usize::from(fixed.words()) << 2;
         let (header, text) = octets.split_at_checked(length).ok_or(TcpError::Offset)?;
-        let options = Options::read(header.get(HEADER_LEN..).ok_or(TcpError::Offset)?)?;
+        let listed = header.get(HEADER_LEN..).ok_or(TcpError::Offset)?;
+        let options = Options::read(listed)?;
         let control = if fixed.rst() {
             Control::Reset
         } else if fixed.syn() {
@@ -493,7 +497,11 @@ impl<'a> Segment<'a> {
                     (false, true) => Then::Push,
                     (false, false) => Then::More,
                 },
-                sacks: options.sacks,
+                // They are seldom there, and are built where they stay.
+                sacks: match options.sacks {
+                    Sacks::Nothing => SackBlocks::NONE,
+                    Sacks::Some => blocks_of(listed)?,
+                },
             }
         };
         Ok(Self {
@@ -535,65 +543,44 @@ impl<'a> Segment<'a> {
     }
 }
 
-/// Every option of one header that this codec names.
+/// What the options of one header say that this codec names.
 #[derive(Default)]
 struct Options {
     syn: SynOptions,
-    sacks: SackBlocks,
+    sacks: Sacks,
+}
+
+/// Whether a header has selective acknowledgements.
+#[derive(Clone, Copy, Default)]
+enum Sacks {
+    #[default]
+    Nothing,
+    Some,
 }
 
 impl Options {
-    /// Read the options' octets, up to the end of the list. An option may
-    /// begin at any octet (MUST-64); one said twice counts as said last.
+    /// Read the options' octets, up to the end of the list; each is as long as its kind may be. One said twice counts as
+    /// said last.
     fn read(octets: &[u8]) -> Result<Self, TcpError> {
         let mut options = Self::default();
-        let mut reader = Reader::new(octets);
-        while let Ok(kind) = reader.u8() {
-            let kind = OptionKind::new(kind);
-            match kind {
-                OptionKind::END => break,
-                OptionKind::NO_OPERATION => continue,
-                _ => {}
-            }
-            // The length counts its own octet and the kind's.
-            let value = reader
-                .u8()
-                .ok()
-                .and_then(|length| usize::from(length).checked_sub(2))
-                .and_then(|length| reader.take(length).ok())
-                .ok_or(TcpError::Option)?;
-            options.take(kind, value)?;
-        }
+        each_option(octets, |kind, value| options.take(kind, value))?;
         Ok(options)
     }
 
     fn take(&mut self, kind: OptionKind, value: &[u8]) -> Result<(), TcpError> {
         match (kind, value) {
             (OptionKind::MAXIMUM_SEGMENT_SIZE, [high, low]) => {
-                let octets = MssValue::from_bytes([*high, *low]).octets();
-                self.syn = SynOptions {
-                    segment: SegmentSize::new(octets),
-                    ..self.syn
-                };
+                self.syn.segment = SegmentSize::new(MssValue::from_bytes([*high, *low]).octets());
             }
             (OptionKind::WINDOW_SCALE, [shift]) => {
-                self.syn = SynOptions {
-                    scale: Some(WindowScale::of_option(*shift)),
-                    ..self.syn
-                };
+                self.syn.scale = Some(WindowScale::of_option(*shift));
             }
             (OptionKind::SACK_PERMITTED, []) => self.syn.sack = true,
             (OptionKind::SACK, blocks) => {
-                let mut reader = Reader::new(blocks);
-                while !reader.is_empty() {
-                    let edges = SackEdges::from_bytes(reader.read().map_err(|_| TcpError::Option)?);
-                    self.sacks
-                        .push(SackBlock {
-                            left: SequenceNumber::new(edges.left()),
-                            right: SequenceNumber::new(edges.right()),
-                        })
-                        .map_err(|SackBlocksFull| TcpError::Option)?;
+                if !blocks.len().is_multiple_of(SACK_BLOCK_LEN) {
+                    return Err(TcpError::Option);
                 }
+                self.sacks = Sacks::Some;
             }
             (
                 OptionKind::MAXIMUM_SEGMENT_SIZE
@@ -605,6 +592,56 @@ impl Options {
         }
         Ok(())
     }
+}
+
+/// Give `take` each option of the list `octets` with its value, up to the list's end. An option may begin at any octet
+/// (MUST-64).
+fn each_option(
+    octets: &[u8],
+    mut take: impl FnMut(OptionKind, &[u8]) -> Result<(), TcpError>,
+) -> Result<(), TcpError> {
+    let mut reader = Reader::new(octets);
+    while let Ok(kind) = reader.u8() {
+        let kind = OptionKind::new(kind);
+        match kind {
+            OptionKind::END => break,
+            OptionKind::NO_OPERATION => continue,
+            _ => {}
+        }
+        // The length counts its own octet and the kind's.
+        let value = reader
+            .u8()
+            .ok()
+            .and_then(|length| usize::from(length).checked_sub(2))
+            .and_then(|length| reader.take(length).ok())
+            .ok_or(TcpError::Option)?;
+        take(kind, value)?;
+    }
+    Ok(())
+}
+
+/// The selective acknowledgements of the options `octets`, in their order.
+#[cold]
+fn blocks_of(octets: &[u8]) -> Result<SackBlocks, TcpError> {
+    let mut sacks = SackBlocks::NONE;
+    each_option(octets, |kind, value| {
+        if kind != OptionKind::SACK {
+            return Ok(());
+        }
+        let mut reader = Reader::new(value);
+        while !reader.is_empty() {
+            let edges = SackEdges::from_bytes(reader.read().map_err(|_| TcpError::Option)?);
+            let block = SackBlock {
+                left: SequenceNumber::new(edges.left()),
+                right: SequenceNumber::new(edges.right()),
+            };
+            sacks
+                .push(block)
+                .map_err(|SackBlocksFull| TcpError::Option)?;
+        }
+        Ok(())
+    })?;
+    Ok(sacks)
 }
 
 #[cfg(test)]

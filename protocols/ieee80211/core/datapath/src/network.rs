@@ -268,11 +268,11 @@ pub trait Sends<B, const PEERS: usize, const MSDU: usize> {
     /// written in a buffer granted before is laid nowhere.
     fn left(&mut self, peer: Peer<PEERS>);
 
-    /// What was raised since the last call, taken whole: a bit a peer and the user
+    /// Put what was raised since the last call into `into`, all of it, beside what lies there: a bit a peer and the user
     /// priority the network asks for. One for a peer without a link is dropped.
     ///
     /// An intake asks it behind the answers that it took, and before it grants.
-    fn raised(&mut self) -> QueueSet<PEERS>;
+    fn raised(&mut self, into: &mut QueueSet<PEERS>);
 
     /// The way of one buffer, borrowed until it goes there.
     type Way<'n>: TakesGrant<B, PEERS, MSDU>

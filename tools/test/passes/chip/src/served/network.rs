@@ -50,10 +50,10 @@ use crate::clients;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, CLIENTS, GROUPS, PEERS};
-use crate::says::{Axis, asked, cases, frames, grows, of_clients, over};
+use crate::says::{Axis, asked_or_told, cases, frames, grows, of_clients, over};
 use crate::whole::{
     Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
-    address, plays,
+    address, plays, told_way,
 };
 
 type Engine<'r, 'p, 'id, S, C, Q, W> = EngineOfAccessPoint<
@@ -90,7 +90,7 @@ pub(crate) fn run<'id>(
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let case = asked(&WAYS, &GROWS, &MAKES);
+    let case = asked_or_told(&WAYS, &GROWS, &MAKES, || told_way(CLIENTS as u32));
     with_local_network(|right| {
         let all = pin!(generation(async |radio| {
             generation(async |bss| {

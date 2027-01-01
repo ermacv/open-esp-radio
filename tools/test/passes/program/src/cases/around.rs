@@ -236,8 +236,10 @@ impl Sends<PortRoom, PEERS, MSDU> for Network {
         }
     }
     fn left(&mut self, _: Peer<PEERS>) {}
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        core::mem::replace(&mut self.raised, QueueSet::EMPTY)
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        for queue in core::mem::replace(&mut self.raised, QueueSet::EMPTY).each() {
+            into.insert(queue);
+        }
     }
     type Way<'n>
         = &'n mut Self

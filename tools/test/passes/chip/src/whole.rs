@@ -13,7 +13,7 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
-use core::future::{Future, pending};
+use core::future::{Future, pending, poll_fn};
 use core::num::NonZeroU16;
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -53,10 +53,11 @@ use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields};
 use oer_protocols_network_wire::transport::Ports;
 use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate};
 use oer_soc_espressif_esp32s31_ieee80211::{COPIES, LENT, MSDU, UNITS};
+use oer_tools_test_passes_told as told;
 
 use crate::port::{PortLent, PortRoom};
 use crate::role::PEERS;
-use crate::says::{Air, airs, interrupts, lands, mark};
+use crate::says::{self, Air, airs, fact, interrupts, lands, mark};
 
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 pub(crate) const OUR_IP: [u8; 4] = [192, 0, 2, 1];
@@ -332,8 +333,8 @@ impl<R: Sends<PortRoom, PEERS, MSDU>> Sends<PortRoom, PEERS, MSDU> for Joined<'_
     fn left(&mut self, peer: Peer<PEERS>) {
         self.0.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.0.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.0.raised(into);
     }
     type Way<'n>
         = <R as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
@@ -347,16 +348,37 @@ impl<R: Sends<PortRoom, PEERS, MSDU>> Sends<PortRoom, PEERS, MSDU> for Joined<'_
     }
 }
 
-/// The time of the network, which stands.
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Instant {
-        Instant::from_micros(1_000_000)
+/// The time of the network. It stands but where a scenario lets it pass.
+struct NetworkTime {
+    now: Cell<Instant>,
+    /// What it waits for, until that is come.
+    waits: Cell<Option<Instant>>,
+}
+impl NetworkTime {
+    /// `more` passes: whether what was waited for is come.
+    fn passes(&self, more: Duration) -> bool {
+        self.now.set(self.now.get().saturating_add(more));
+        let is_come = self.waits.get().is_some_and(|at| at <= self.now.get());
+        if is_come {
+            self.waits.set(None);
+        }
+        is_come
     }
 }
-impl Timer for Still {
-    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
-        pending()
+impl Clock for NetworkTime {
+    fn now(&self) -> Instant {
+        self.now.get()
+    }
+}
+impl Timer for NetworkTime {
+    fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
+        poll_fn(move |_| {
+            if self.now.get() >= at {
+                return Poll::Ready(());
+            }
+            self.waits.set(Some(at));
+            Poll::Pending
+        })
     }
 }
 
@@ -366,6 +388,15 @@ impl alloc::task::Wake for Flag {
     fn wake(self: Arc<Self>) {
         self.0.store(true, Ordering::SeqCst);
     }
+}
+
+/// `address` in two words.
+fn words(address: [u8; 6]) -> [u32; 2] {
+    let [a, b, c, d, e, f] = address;
+    [
+        u32::from_be_bytes([a, b, c, d]),
+        u32::from_be_bytes([0, 0, e, f]),
+    ]
 }
 
 /// The units that one interrupt tells of, at the most.
@@ -425,6 +456,14 @@ pub(crate) enum Way {
     ForAnother,
     /// The level is woken, and nobody has anything.
     Nothing,
+    /// What the application is told, one thing after the other: a scenario.
+    Told,
+}
+
+/// The way of a scenario, in an image with `places` for stations, and how many of them it links.
+pub(crate) fn told_way(places: u32) -> (Way, u8) {
+    fact(told::PLACES, places);
+    (Way::Told, says::told(told::LINKED) as u8)
 }
 
 impl Way {
@@ -546,7 +585,11 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     let waker = Waker::from(flag.clone());
     let mut cx = Context::from_waker(&waker);
     let mut events = ();
-    let mut serves = pin!(service.run(port, &Still, &mut events));
+    let time = NetworkTime {
+        now: Cell::new(Instant::from_micros(1_000_000)),
+        waits: Cell::new(None),
+    };
+    let mut serves = pin!(service.run(port, &time, &mut events));
     // What is due goes first, and then what was woken, until nothing is left: a hart's order.
     macro_rules! rests {
         () => {
@@ -594,7 +637,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         rests!();
         airs!();
     }
-    let sends = |udp: &mut Udp<'t, B>, to: u8| {
+    let sends = |udp: &mut Udp<'t, B>, to: u8, octets: usize| {
         let credit = pin!(udp.credit()).poll(&mut Context::from_waker(Waker::noop()));
         if credit.is_pending() {
             return false;
@@ -606,7 +649,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
             address: Ipv4Address::new(W::station(to).1),
             port: 9,
         };
-        if block.set_length(WHOLE).is_err() || udp.send(to, block).is_err() {
+        if block.set_length(octets).is_err() || udp.send(to, block).is_err() {
             panic!("it has a credit");
         }
         true
@@ -632,6 +675,80 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     {
         udp.reserve_ahead(AHEAD);
         rests!();
+    }
+    if way == Way::Told {
+        for (at, is) in [
+            (told::TOLD_AT_ONCE, TOLD as u32),
+            (told::OWN[0], words(W::OWN)[0]),
+            (told::OWN[1], words(W::OWN)[1]),
+            (told::STATION[0], words(W::station(0).0)[0]),
+            (told::STATION[1], words(W::station(0).0)[1]),
+            (told::OWN_IP, u32::from_be_bytes(OUR_IP)),
+            (told::STATION_IP, u32::from_be_bytes(W::station(0).1)),
+            (told::PORT, SERVED.into()),
+        ] {
+            fact(at, is);
+        }
+        if says::told(told::DOES_GIVE) != 0 {
+            udp.reserve_ahead(AHEAD);
+            rests!();
+        }
+        loop {
+            match says::told(0) {
+                told::OVER => return,
+                told::MARKS => mark(says::told(1)),
+                told::LATER => {
+                    let more = Duration::from_micros(says::told(1).into());
+                    now.set(now.get().saturating_add(more));
+                    if time.passes(more) {
+                        flag.0.store(true, Ordering::SeqCst);
+                    }
+                    rests!();
+                }
+                told::INTERRUPTED => {
+                    interrupts();
+                    DUE.store(true, Ordering::SeqCst);
+                    match says::told(1) {
+                        told::RESTS => rests!(),
+                        told::LEVEL_ALONE => runs(level),
+                        _ => panic!("the hart rests, or the level alone runs"),
+                    }
+                }
+                told::GIVES => {
+                    let [count, octets, first, among] = [1, 2, 3, 4].map(says::told);
+                    let mut left = count;
+                    while left != 0 {
+                        let to = first + left % among;
+                        if sends(&mut udp, to as u8, octets as usize) {
+                            left -= 1;
+                        } else {
+                            rests!();
+                        }
+                    }
+                    rests!();
+                }
+                told::READS => {
+                    rests!();
+                    let mut heard = 0;
+                    while let Some(arrival) = udp.try_receive() {
+                        let Arrival::Datagram(datagram) = arrival else {
+                            panic!("each of ours arrived");
+                        };
+                        heard += 1;
+                        drop(datagram);
+                        rests!();
+                    }
+                    fact(told::HEARD, heard);
+                }
+                told::REST => rests!(),
+                told::AIR => airs!(),
+                told::NOTHING => {
+                    DUE.store(true, Ordering::SeqCst);
+                    rests!();
+                }
+                _ => panic!("the evaluator tells of a thing that there is"),
+            }
+        }
     }
     for go in 1..=WARM + COUNTED {
         now.set(now.get().saturating_add(Duration::from_millis(1)));
@@ -691,6 +808,8 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                     panic!("a program reads all that came");
                 }
             }
+            // It was told above, and never comes here.
+            Way::Told => return,
             Way::Nothing => {
                 if go > WARM {
                     mark(1);
@@ -708,7 +827,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 let mut left = at_once;
                 while left != 0 {
                     let to = u8::try_from(left % u16::from(among)).unwrap_or(0);
-                    if sends(&mut udp, to) {
+                    if sends(&mut udp, to, WHOLE) {
                         left -= 1;
                     } else {
                         rests!();
@@ -725,7 +844,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 }
                 let mut left = at_once;
                 while left != 0 {
-                    if sends(&mut udp, 0) {
+                    if sends(&mut udp, 0, WHOLE) {
                         left -= 1;
                     } else {
                         rests!();
@@ -750,7 +869,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                     panic!("it arrived");
                 };
                 drop(datagram);
-                while !sends(&mut udp, 1) {
+                while !sends(&mut udp, 1, WHOLE) {
                     rests!();
                 }
                 rests!();
@@ -773,12 +892,12 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 }
                 let mut left = more;
                 while left != 0 {
-                    if sends(&mut udp, 0) {
+                    if sends(&mut udp, 0, WHOLE) {
                         left -= 1;
                         continue;
                     }
                     rests!();
-                    if sends(&mut udp, 0) {
+                    if sends(&mut udp, 0, WHOLE) {
                         left -= 1;
                         continue;
                     }

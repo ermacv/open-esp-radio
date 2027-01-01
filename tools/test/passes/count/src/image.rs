@@ -5,12 +5,13 @@ use oer_analysis_elf::{Executable, ProgramHeaderKind, SymbolKind};
 use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_portable_values_address_space::{Address, Image as Space};
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::Result;
 use crate::chip::Dma;
 use crate::growth::{self, Point};
 use crate::programs::Bus;
+use crate::radio::Play;
 use crate::words::Words;
 
 pub(crate) type At = Address<Space>;
@@ -38,6 +39,8 @@ pub(crate) struct Case {
     pub(crate) point: Option<Point>,
     pub(crate) entry: At,
     pub(crate) together: u32,
+    /// What its application is told, of one that is a scenario.
+    pub(crate) play: Option<Arc<Play>>,
 }
 
 /// What a segment may be used for.
@@ -61,6 +64,9 @@ pub(crate) struct Enters {
     pub(crate) lands: Option<u32>,
     /// The function that is called as the air takes what is published and ends it.
     pub(crate) aired: Option<u32>,
+    /// Those by which the application of a scenario asks what it does next, and says what it is.
+    pub(crate) told: Option<u32>,
+    pub(crate) fact: Option<u32>,
     /// The function that is called as a device interrupts, and the entry that its words give it.
     pub(crate) interrupts: Option<(u32, At)>,
 }
@@ -166,6 +172,8 @@ impl Image {
                 over: says("over")?,
                 lands: says("lands").ok(),
                 aired: says("aired").ok(),
+                told: says("told").ok(),
+                fact: says("fact").ok(),
                 interrupts: match (says("interrupts"), &words.interrupt) {
                     (Ok(says), Some(entry)) => Some((says, At::new(begins(entry)?))),
                     (Ok(_), None) => {
@@ -236,6 +244,7 @@ impl Image {
                 point: None,
                 entry: At::new(entry),
                 together,
+                play: None,
             });
         }
         // A program has none where nothing of it grows.
@@ -274,6 +283,7 @@ impl Image {
                         point: Some(point),
                         entry: At::new(*entry),
                         together: second.max(1),
+                        play: None,
                     });
                     at = at.checked_add(1).ok_or("the cases have numbers")?;
                 }

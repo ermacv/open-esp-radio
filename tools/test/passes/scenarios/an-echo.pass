@@ -1,0 +1,9 @@
+scenario an-echo
+of both
+
+# What a ping asks of the network, which answers it itself: no socket and no program is in it. One that comes each second finds
+# the limit of answers a second untouched.
+go
+  1 s pass
+  peer 1 sends 1 echo
+  air ends

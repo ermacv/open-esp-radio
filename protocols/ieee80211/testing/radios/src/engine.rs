@@ -121,9 +121,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        QueueSet::EMPTY
-    }
+    fn raised(&mut self, _into: &mut QueueSet<PEERS>) {}
     type Way<'n>
         = NoWay
     where
@@ -245,18 +243,16 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
     fn left(&mut self, _: Peer<PEERS>) {
         (self.linked, self.waits) = (None, 0);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        let mut raised = QueueSet::EMPTY;
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
         let Some((peer, _, next)) = &mut self.linked else {
-            return raised;
+            return;
         };
         if self.left != 0 && *next <= self.now {
             self.left -= 1;
             self.waits += BURST;
             *next = self.now.saturating_add(APART);
-            raised.insert(QueueId::new(*peer, WmmUserPriority::UP0));
+            into.insert(QueueId::new(*peer, WmmUserPriority::UP0));
         }
-        raised
     }
     type Way<'n>
         = &'n mut Self

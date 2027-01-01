@@ -445,8 +445,8 @@ where
     fn left(&mut self, peer: Peer<PEERS>) {
         self.0.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.0.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.0.raised(into);
     }
     type Way<'n>
         = R::Way<'n>

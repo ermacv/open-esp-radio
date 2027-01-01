@@ -311,8 +311,8 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
         self.bridge.left(peer);
     }
 
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.bridge.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.bridge.raised(into);
     }
 
     type Way<'n>
