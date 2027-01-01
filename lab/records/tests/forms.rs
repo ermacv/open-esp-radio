@@ -905,6 +905,7 @@ fn a_station_s_membership_keeps_its_form() {
         r#"{"laptop":"try","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"saves"},"seconds":15}"#,
     );
     assert!(!format!("{tries:?}").contains("a-secret"));
+    form(&StationSecurity::Wpa2Unprotected, r#""wpa2-unprotected""#);
     form(
         &StationTried {
             joins: 0,

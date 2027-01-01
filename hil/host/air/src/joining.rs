@@ -4,6 +4,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 use oer_protocols_ieee80211_wire::he::HePhyCapabilities;
+use oer_protocols_ieee80211_wire::management::{AidField, AssociationId};
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 use oer_protocols_ieee80211_wire::security::rsn::{RsnCapabilities, RsnElement};
 use oer_protocols_ieee80211_wire::status::StatusCode;
@@ -20,6 +21,8 @@ const HEADERS: [usize; 2] = [24, 26];
 const ASSOCIATION_REQUEST: usize = HEADERS[0] + 4;
 /// The octets before the status of an Association Response: its header and its capabilities (9.3.3.6).
 const RESPONSE_STATUS: usize = HEADERS[0] + 2;
+/// Those before its identifier.
+const RESPONSE_ASSOCIATION: usize = RESPONSE_STATUS + 2;
 /// Those of an Association Response: its header, its capabilities, its status and its identifier (9.3.3.6).
 const ASSOCIATION_RESPONSE: usize = HEADERS[0] + 6;
 /// SAE's Authentication Algorithm Number (IEEE Std 802.11-2024, 9.4.1.1).
@@ -57,6 +60,8 @@ pub struct Joining {
     /// Its last Association Request, and the last response to it.
     pub request: Option<Request>,
     pub response: Option<Response>,
+    /// The identifier that the last response that took it gave it (9.4.1.8).
+    pub association: Option<u16>,
     /// Its Association Responses that put it off: refused for now, with a time to come again
     /// (IEEE Std 802.11-2024, 11.3.5.3).
     pub put_off: usize,
@@ -77,6 +82,8 @@ pub struct Request {
     pub ul_mu_power: Option<[u8; 11]>,
 }
 
+/// The status of a response that takes the station.
+const TAKEN: u16 = StatusCode::SUCCESS.value();
 /// The status of a response that names a time to come again.
 const PUT_OFF: u16 = StatusCode::REFUSED_TEMPORARILY.value();
 
@@ -187,6 +194,12 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                         status: u16::from_le_bytes(*status),
                         basic_he: basic_he(behind(ASSOCIATION_RESPONSE)),
                     });
+                if heard.response.is_some_and(|said| said.status == TAKEN) {
+                    heard.association = behind(RESPONSE_ASSOCIATION)
+                        .first_chunk()
+                        .and_then(|field| AssociationId::from_field(AidField::from_bytes(*field)))
+                        .map(AssociationId::value);
+                }
                 if heard.response.is_some_and(|said| said.status == PUT_OFF) {
                     heard.put_off = heard.put_off.saturating_add(1);
                 }
