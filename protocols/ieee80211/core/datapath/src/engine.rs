@@ -133,6 +133,7 @@ use crate::plane::{
 use crate::queues::{CONTENDERS, QueueId, QueueSet, TxList, TxQueues, precedence};
 use crate::record::{Attempt, Settled, What, engaged, publish_chosen};
 pub use crate::record::{EnginePort, EngineTx, Frame};
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerSet;
 
 pub use crate::network::{
     Answer, BelowTheLevel, Grant, More, Network, OnItsOwnHart, Receives, Sends, Stands,
@@ -1117,18 +1118,55 @@ enum Again {
 /// Whose data goes, as it was worked out in a turn of the intake ([`Engine::goers`]).
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Goers<const PEERS: usize> {
-    /// The queues whose data goes ([`Engine::going`]).
-    standing: QueueSet<PEERS>,
-    /// Those of them that go now, the clients behind the group's window left out ([`Parts::behind`]).
+    /// The peers of whom every queue goes.
+    all: PeerSet<PEERS>,
+    /// Of the others the queues that go: of a client that sleeps the one its poll is answered from.
+    alone: QueueSet<PEERS>,
+    /// The clients behind the group's window, which do not go now ([`Parts::behind`]).
     /// Who waits there asks for nothing, is lent nothing and bars nobody, the station least of all: its
     /// frames are another BSS's.
-    now: QueueSet<PEERS>,
-    /// What of the group's data goes.
+    behind: PeerSet<PEERS>,
+    /// How the group's data goes, where it does first or with one frame ahead.
     group: Goes,
     stand: Stand,
 }
 
+/// The queues that ask, as they were worked out in a turn of the intake ([`Engine::asking`]).
+struct Asks<const PEERS: usize> {
+    /// Those that ask for a turn.
+    asking: QueueSet<PEERS>,
+    /// Those that something waits for and that a buffer may be granted for, the group's that waits with one frame ahead among
+    /// these.
+    granted: QueueSet<PEERS>,
+}
+
+impl<const PEERS: usize> Asks<PEERS> {
+    const EMPTY: Self = Self {
+        asking: QueueSet::EMPTY,
+        granted: QueueSet::EMPTY,
+    };
+}
+
 impl<const PEERS: usize> Goers<PEERS> {
+    /// Nobody's: a place for them.
+    const NOBODY: Self = Self {
+        all: PeerSet::EMPTY,
+        alone: QueueSet::EMPTY,
+        behind: PeerSet::EMPTY,
+        group: Goes::Nothing,
+        stand: Stand::Section,
+    };
+
+    /// Whether `queue` is of those that go, now or behind the group's window.
+    fn stands(&self, queue: QueueId<PEERS>) -> bool {
+        self.all.has(queue.peer().index()) || self.alone.has(queue)
+    }
+
+    /// Whether `queue` goes now.
+    fn has(&self, queue: QueueId<PEERS>) -> bool {
+        self.stands(queue) && !self.behind.has(queue.peer().index())
+    }
+
     /// The group's queue, while its window is open and it may go ([`Goes::First`]).
     fn first(&self) -> Option<QueueId<PEERS>> {
         (self.group == Goes::First).then(|| QueueId::new(names::group(), GROUP_TID))
@@ -1628,91 +1666,100 @@ where
         answered
     }
 
-    /// Take what the network raised. A bit for a peer
-    /// without a link is dropped, as every bit is while the data is stopped.
+    /// Take what the network raised. A bit for a peer without a link lies where nobody reads it, and is dropped as a
+    /// link begins.
     fn raises<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
-        for raised in turn.network.raised().each() {
-            let (peer, asked) = (raised.peer(), raised.tid());
-            if self.parts.link_of(peer).is_none() {
+        turn.network.raised(self.queues.raised());
+    }
+
+    /// Put into `asks`, which are empty, the queues that ask for a turn: their data goes, and something waits for one that may
+    /// be lent a buffer, or a frame of it is being written or waits in the port; and those a buffer may be granted for.
+    ///
+    /// Each priority that the network asked for goes the way admission control and its link give it now. One whose
+    /// category is closed, and every lower one, has no queue: it waits until that opens, or ends by its age where it lies.
+    fn asking(&self, port: &P, goers: &Goers<PEERS>, asks: &mut Asks<PEERS>) {
+        let ahead = goers.ahead();
+        for asked in self.queues.waits().each() {
+            let peer = asked.peer();
+            let Some(tid) = self.parts.tid(peer, asked.tid()) else {
+                continue;
+            };
+            let queue = QueueId::new(peer, tid);
+            let one_ahead = ahead == Some(queue);
+            if !(one_ahead || goers.has(queue)) || self.parts.grantee(queue).is_none() {
                 continue;
             }
-            self.queues.wait(peer, asked);
-        }
-    }
-
-    /// The queues that ask for a turn: their data goes, and something waits for one that may
-    /// be lent a buffer, or a frame of it is being written or waits in the port.
-    ///
-    /// And beside them those of them that a buffer may be granted for, the group's that waits with one
-    /// frame ahead among these.
-    fn asking(&self, port: &P, goers: &Goers<PEERS>) -> (QueueSet<PEERS>, QueueSet<PEERS>) {
-        let ahead = goers.ahead();
-        let granted = self.waiting(|queue| goers.now.has(queue) || ahead == Some(queue));
-        let granted = self.parts.grantees(&granted);
-        let mut asking = granted.clone();
-        if let Some(ahead) = ahead {
-            asking.remove(ahead);
-        }
-        let held = port.held();
-        for queue in held.data.each_both(&goers.now) {
-            if here(port, queue) != 0 {
-                asking.insert(queue);
+            asks.granted.insert(queue);
+            if !one_ahead {
+                asks.asking.insert(queue);
             }
         }
-        (asking, granted)
+        let held = port.held();
+        for queue in held.data.each() {
+            if goers.has(queue) && here(port, queue) != 0 {
+                asks.asking.insert(queue);
+            }
+        }
     }
 
-    /// Whose data goes.
-    fn goers(&self, port: &P) -> Goers<PEERS> {
-        let standing = self.going(port);
-        let polled = |peer| match self.parts.goes(peer) {
-            Goes::Next | Goes::Again(_) | Goes::Reply => true,
-            Goes::Nothing | Goes::All | Goes::Ahead | Goes::First => false,
-        };
-        let mut looks = self.parts.looks_now().each().map(Peer::of_index);
+    /// Work out in `goers` whose data goes: every queue of a peer that listens, of a client that sleeps the one its poll is
+    /// answered from, and the group's when nobody sleeps or behind a DTIM beacon.
+    fn goers(&self, port: &P, goers: &mut Goers<PEERS>) {
         #[cfg(test)]
         self.looks_at_all();
-        let stand = if self.parts.window() == WindowIs::Open || looks.any(polled) {
-            Stand::Step
-        } else {
-            Stand::Section
-        };
-        Goers {
-            now: standing.clone().less(&self.parts.behind(port)),
-            standing,
-            group: self.parts.goes(names::group()),
-            stand,
+        goers.all = self.parts.plain_go();
+        // One that goes alone is of a step.
+        if goers.stand == Stand::Step {
+            goers.alone = QueueSet::EMPTY;
         }
+        goers.behind = self.parts.behind(port);
+        goers.group = Goes::Nothing;
+        goers.stand = match self.parts.window() {
+            WindowIs::Open => Stand::Step,
+            WindowIs::Shut => Stand::Section,
+        };
+        for peer in self.parts.looks_now().each().map(Peer::of_index) {
+            let goes = self.parts.goes(peer);
+            match goes {
+                Goes::Nothing => {}
+                Goes::All => goers.all.insert(peer.index()),
+                // The group alone goes so.
+                Goes::Ahead => goers.group = goes,
+                Goes::First => {
+                    goers.group = goes;
+                    goers.all.insert(peer.index());
+                }
+                Goes::Reply => goers.stand = Stand::Step,
+                Goes::Next => {
+                    goers.stand = Stand::Step;
+                    if let Some(queue) = self.next_of(port, peer) {
+                        goers.alone.insert(queue);
+                    }
+                }
+                Goes::Again(tid) => {
+                    goers.stand = Stand::Step;
+                    goers.alone.insert(QueueId::new(peer, tid));
+                }
+            }
+        }
+    }
+
+    /// The same of `port` anew, which a test compares with what was kept.
+    #[cfg(test)]
+    fn goers_anew(&self, port: &P) -> Goers<PEERS> {
+        let mut goers = Goers::NOBODY;
+        self.goers(port, &mut goers);
+        goers
     }
 
     /// `goers` behind a step of the intake that may have changed them: [`Stand`] says of which it cannot.
     fn goers_behind(&self, goers: &mut Goers<PEERS>, port: &P) {
         if goers.stand == Stand::Section {
             #[cfg(test)]
-            assert_eq!(*goers, self.goers(port));
+            assert_eq!(*goers, self.goers_anew(port));
             return;
         }
-        *goers = self.goers(port);
-    }
-
-    /// The queues whose data goes: every one of a peer that listens, of a client that
-    /// sleeps the one its poll is answered from, and the group's when nobody sleeps or behind a
-    /// DTIM beacon.
-    fn going(&self, port: &P) -> QueueSet<PEERS> {
-        let mut going = QueueSet::of_peers(self.parts.plain_go());
-        for peer in self.parts.looks_now().each().map(Peer::of_index) {
-            match self.parts.goes(peer) {
-                Goes::Nothing | Goes::Ahead | Goes::Reply => {}
-                Goes::All | Goes::First => going.insert_all(peer),
-                Goes::Next => {
-                    if let Some(queue) = self.next_of(port, peer) {
-                        going.insert(queue);
-                    }
-                }
-                Goes::Again(tid) => going.insert(QueueId::new(peer, tid)),
-            }
-        }
-        going
+        self.goers(port, goers);
     }
 
     /// The reference of every walk over [`Parts::looks_now`]: whoever has a link and is not in it is plain.
@@ -1738,15 +1785,19 @@ where
     /// anything, and there one whose frame is laid or being written (IEEE Std 802.11-2024,
     /// 11.2.3.6, h)). `None` when nothing waits for it.
     fn next_of(&self, port: &P, peer: Peer<PEERS>) -> Option<QueueId<PEERS>> {
-        let waiting = self
-            .parts
-            .grantees(&self.waiting(|queue| queue.peer() == peer));
+        let asked = |asked: &WmmUserPriority| self.queues.waits().has(QueueId::new(peer, *asked));
+        let waiting = WmmUserPriority::ALL
+            .into_iter()
+            .filter(asked)
+            .filter_map(|asked| self.parts.tid(peer, asked))
+            .filter_map(|tid| self.parts.grantee(QueueId::new(peer, tid)))
+            .fold(Priorities::EMPTY, |tids, queue| tids.with(queue.tid()));
         let held = port.held();
         let here = |queue| held.data.has(queue) && here(port, queue) != 0;
         WmmUserPriority::ALL
             .into_iter()
             .map(|tid| QueueId::new(peer, tid))
-            .filter(|queue| waiting.has(*queue) || here(*queue))
+            .filter(|queue| waiting.has(queue.tid()) || here(*queue))
             .max_by_key(|queue| (precedence(queue.tid()), here(*queue)))
     }
 
@@ -1772,24 +1823,6 @@ where
                 Goes::Next | Goes::Again(_) => {}
             }
         }
-    }
-
-    /// The queues something waits for, of those `goes` names: each priority the
-    /// network asked for goes the way admission control and its link give it now. One whose
-    /// category is closed, and every lower one, has no queue: it waits until that opens,
-    /// or ends by its age where it lies.
-    fn waiting(&self, goes: impl Fn(QueueId<PEERS>) -> bool) -> QueueSet<PEERS> {
-        let mut waiting = QueueSet::EMPTY;
-        for asked in self.queues.waits().each() {
-            let peer = asked.peer();
-            if let Some(tid) = self.parts.tid(peer, asked.tid()) {
-                let queue = QueueId::new(peer, tid);
-                if goes(queue) {
-                    waiting.insert(queue);
-                }
-            }
-        }
-        waiting
     }
 
     /// The priorities the network asked for that go to `queue` now.
@@ -1969,13 +2002,14 @@ where
         let mut again = Again::Anyway;
         self.parts.quiet_passes(turn.now);
         self.parts.finds_plain();
-        let mut goers = self.goers(turn.port);
+        let mut goers = Goers::NOBODY;
+        self.goers(turn.port, &mut goers);
         let rest = loop {
             let mut answered = Answered::Nothing;
             if self.data == Data::Flowing {
                 let beaten = self.parts.beat(turn.port, &self.queues, turn.now);
                 if beaten == Beaten::Changed {
-                    goers = self.goers(turn.port);
+                    self.goers(turn.port, &mut goers);
                 }
             }
             let granted = loop {
@@ -1984,15 +2018,18 @@ where
                 }
                 self.raises(turn);
                 self.goers_behind(&mut goers, turn.port);
-                let (asking, granted) = self.asking(turn.port, &goers);
-                self.queues.level(&asking);
-                match self.grants(turn, (&goers, granted), &mut budget) {
+                let mut asks = Asks::EMPTY;
+                self.asking(turn.port, &goers, &mut asks);
+                self.queues.level(&asks.asking);
+                match self.grants(turn, (&goers, &mut asks.granted), &mut budget) {
                     Granting::Granted => {}
                     ended => break ended,
                 }
             };
-            // A poll that finds nothing is known once the network has answered.
-            self.end_polls(turn.port);
+            // A poll that finds nothing is known once the network has answered. In a section nobody polled ([`Stand`]).
+            if goers.stand == Stand::Step {
+                self.end_polls(turn.port);
+            }
             // Behind the grants: what the data left the port is the engine's own.
             self.parts.write_own(turn.port, turn.now);
             let did = if again == Again::ByAFrame
@@ -2039,7 +2076,7 @@ where
     fn grantable(
         &self,
         port: &P,
-        (goers, asking): (&Goers<PEERS>, &QueueSet<PEERS>),
+        (goers, asking): (&Goers<PEERS>, Priorities),
         (queue, beside): (QueueId<PEERS>, Beside),
     ) -> Result<FrontLength, Barred<PEERS>> {
         #[cfg(test)]
@@ -2063,7 +2100,8 @@ where
         if beside == Beside::Others {
             // One that holds nothing bars nobody ([`engaged`]).
             let held = port.held();
-            let others = held.data.each_of_both(&goers.now, queue.category());
+            let others = held.data.each_of(queue.category());
+            let others = others.filter(|other| goers.has(*other));
             if let Some(rival) = others
                 .filter(bars)
                 .find(|other| *other != queue && engaged(port, *other))
@@ -2076,17 +2114,12 @@ where
     }
 
     /// Whether `queue` has a chain on the air, and what it would gather behind it is a higher
-    /// category's, one of `asking`.
-    fn second_share_waits(
-        &self,
-        port: &P,
-        asking: &QueueSet<PEERS>,
-        queue: QueueId<PEERS>,
-    ) -> bool {
+    /// category's, one of `asking`: of the TIDs by which any queue asks.
+    fn second_share_waits(&self, port: &P, asking: Priorities, queue: QueueId<PEERS>) -> bool {
         let whole = P::Caps::CAPS.ampdu.max_subframes.get();
         port.queue(queue.list()).out != ChainLength::ZERO
             && port.buffers_free().get() <= whole.saturating_add(S::OWN_BLOCKS)
-            && asking.has_higher(queue.category())
+            && crate::queues::has_higher(asking, queue.category())
     }
 
     /// Grant the network buffers for what waits, a grant against the `budget`: of the
@@ -2104,7 +2137,7 @@ where
     fn grants<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
-        of: (&Goers<PEERS>, QueueSet<PEERS>),
+        of: (&Goers<PEERS>, &mut QueueSet<PEERS>),
         budget: &mut u8,
     ) -> Granting {
         const { Holds::<X::Network, P::Room, PEERS, MSDU, LENT>::PROVEN }
@@ -2134,18 +2167,17 @@ where
     fn grants_among<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
-        of: (&Goers<PEERS>, QueueSet<PEERS>),
+        (goers, among): (&Goers<PEERS>, &mut QueueSet<PEERS>),
         (budget, mut out): (&mut u8, usize),
     ) -> Granting {
-        let (goers, asking) = of;
-        let mut among = asking.clone();
+        let asking = among.of_any();
         let mut done = Granting::Nothing;
         let first = goers.first();
         #[cfg(test)]
-        let mut each = asking.clone();
-        while let Some(queue) = first_of(first, &among, &self.queues) {
+        let mut each = among.clone();
+        while let Some(queue) = first_of(first, among, &self.queues) {
             #[cfg(test)]
-            self.passes_over(turn.port, (goers, &asking), &mut each, Some(queue));
+            self.passes_over(turn.port, (goers, asking), &mut each, Some(queue));
             among.remove(queue);
             let priorities = self.asked_of(queue);
             // As many as are known to wait, one of a queue that only asked. A held client gives a
@@ -2156,7 +2188,7 @@ where
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
             loop {
-                let front = match self.grantable(turn.port, (goers, &asking), (queue, beside)) {
+                let front = match self.grantable(turn.port, (goers, asking), (queue, beside)) {
                     Ok(front) => front,
                     Err(Barred::ByItself) => break,
                     Err(Barred::By(rival)) => {
@@ -2189,8 +2221,7 @@ where
                 };
                 let Ok(room) = room else {
                     // Whose frames stay when a buffer is short: also a poll's answer behind the window.
-                    let stay = &goers.standing;
-                    if first_of_it && give_up_held(turn.port, &mut self.parts, stay, turn.events) {
+                    if first_of_it && give_up_held(turn.port, &mut self.parts, goers, turn.events) {
                         continue;
                     }
                     return done;
@@ -2207,7 +2238,7 @@ where
             }
         }
         #[cfg(test)]
-        self.passes_over(turn.port, (goers, &asking), &mut each, None);
+        self.passes_over(turn.port, (goers, asking), &mut each, None);
         done
     }
 
@@ -2217,7 +2248,7 @@ where
     fn passes_over(
         &self,
         port: &P,
-        (goers, asking): (&Goers<PEERS>, &QueueSet<PEERS>),
+        (goers, asking): (&Goers<PEERS>, Priorities),
         each: &mut QueueSet<PEERS>,
         next: Option<QueueId<PEERS>>,
     ) {
@@ -2243,12 +2274,10 @@ where
     ) -> (Publishing, Again) {
         self.parts.end_window(turn.port, &self.queues);
         self.goers_behind(goers, turn.port);
-        let mut going = goers.now.clone();
         // The controller's frame goes on a held link too: a handshake is what lets its data go.
-        let given = self.parts.gives();
-        for queue in given.each() {
-            going.insert(queue);
-        }
+        let mut given = QueueSet::EMPTY;
+        self.parts.gives(&mut given);
+        let given = |queue| given.has(queue);
         let first = goers.first();
         let GateNow::Open(gate) = self.gate.now() else {
             return (Publishing::Nothing, Again::Anyway);
@@ -2279,17 +2308,20 @@ where
             parts.publish_own(port, &gate, starting, turn, &more)
         };
         let beacon = publish_own(parts, turn.port, &mut starting, OwnTurn::Beacon);
-        parts.rest_behind(&mut going, turn.now);
+        let rest = parts.rest_behind(turn.now);
+        let goes = |queue: QueueId<PEERS>| {
+            !rest.has(queue.peer().index()) && (goers.has(queue) || given(queue))
+        };
         let own = publish_own(parts, turn.port, &mut starting, OwnTurn::First);
         let air = |port: &P, category| port.air(TxContender::Category(category));
         let free = WmmAccessCategory::ALL.map(|category| air(turn.port, category));
         let data = publish_chosen(
             turn.port,
-            &going,
+            goes,
             |among| first_of(first, among, queues),
             |port, queue| {
                 let form = match parts.goes(queue.peer()) {
-                    Goes::Nothing if given.has(queue) => Form::Given,
+                    Goes::Nothing if given(queue) => Form::Given,
                     // The poll ended in this pass, with the frame given up.
                     Goes::Nothing | Goes::Ahead | Goes::Reply => return Attempt::Waits,
                     // While the network writes, on a hart that this level takes from it, a chain of what is
@@ -2302,7 +2334,7 @@ where
                                 queue.category(),
                                 WmmAccessCategory::BestEffort | WmmAccessCategory::Background
                             )
-                            && !given.has(queue)
+                            && !given(queue)
                             && port.queue(queue.list()).lent.get() != 0 =>
                     {
                         Form::Whole
@@ -2355,7 +2387,7 @@ where
             };
             let completed = self
                 .parts
-                .completed(turn.port, &may, &mut starting, turn.events);
+                .completed(turn.port, may, &mut starting, turn.events);
             let Some(Completed { settled, next }) = completed else {
                 break;
             };
@@ -2388,25 +2420,23 @@ where
         &mut self,
         turn: &Turn<'_, P, X>,
         ready: [Option<QueueId<PEERS>>; 4],
-    ) -> QueueSet<PEERS> {
-        let mut may = QueueSet::EMPTY;
-        let mut ready = ready.into_iter().flatten().peekable();
-        if ready.peek().is_none()
+    ) -> [Option<QueueId<PEERS>>; 4] {
+        if ready.iter().all(Option::is_none)
             || self.data != Data::Flowing
             || !matches!(self.gate.now(), GateNow::Open(_))
             || self.parts.own_frames(turn.port) == OwnFrames::Lie
             || self.parts.goes(names::group()) == Goes::First
         {
-            return may;
+            return [None; 4];
         }
         let behind = self.parts.behind(turn.port);
-        for queue in ready {
-            if self.parts.goes(queue.peer()) == Goes::All && !behind.has(queue) {
-                may.insert(queue);
-            }
-        }
-        self.parts.rest_behind(&mut may, turn.now);
-        may
+        let rest = self.parts.rest_behind(turn.now);
+        let waits = behind.or(rest);
+        ready.map(|queue| {
+            queue.filter(|queue| {
+                self.parts.goes(queue.peer()) == Goes::All && !waits.has(queue.peer().index())
+            })
+        })
     }
 
     /// Of each category with a chain on the air and none ready behind it, make the next publication
@@ -2438,16 +2468,17 @@ where
             if goers.first().is_some() {
                 return;
             }
-            let (asking, _) = self.asking(turn.port, goers);
+            let mut asks = Asks::EMPTY;
+            self.asking(turn.port, goers, &mut asks);
             let mut among = QueueSet::EMPTY;
-            for queue in asking.each_of(category) {
+            for queue in asks.asking.each_of(category) {
                 among.insert(queue);
             }
             let goes_now = |queue: &QueueId<PEERS>| turn.port.queue(queue.list()).out.get() != 0;
             let out = turn.port.held().data.each_of(category).find(goes_now);
             let next = match out {
                 Some(out) if among.each().nth(1).is_some() => {
-                    self.queues.level(&asking);
+                    self.queues.level(&asks.asking);
                     let cost = self.parts.costs(out);
                     self.queues.least_air_behind(&among, (out, cost))
                 }
@@ -2544,6 +2575,7 @@ where
         };
         let (station, sleeps) = (link.data.ends.receiver(), link.data.sleeps);
         self.part_mut().plane.link(peer, link, kept, turn.now);
+        self.0.queues.left(peer.peer());
         turn.network.linked(peer.peer(), station, sleeps);
         self.0.intake(turn)
     }
@@ -4182,6 +4214,7 @@ where
     ) -> Rest {
         let Self(mut engine, _) = self;
         engine.part_mut().link(link, turn.now);
+        engine.0.queues.left(names::group());
         turn.network
             .linked(names::group(), GROUP_ADDRESS, Duration::ZERO);
         engine.0.intake(turn)
@@ -4248,7 +4281,8 @@ impl Beside {
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let held = port.held();
-        let mut all = held.data.each_of_both(&goers.now, queue.category());
+        let all = held.data.each_of(queue.category());
+        let mut all = all.filter(|other| goers.has(*other));
         if all.any(|other| other != queue) {
             Self::Others
         } else {
@@ -4366,7 +4400,7 @@ where
 /// Of a queue whose chain is on the air none is taken: the chain's frames are older, and
 /// the window would pass them. Its end makes them ask again.
 ///
-/// Nor is one taken of a queue in `going`, which a client's poll is answered from. Its other
+/// Nor is one taken of a queue of `goers`, which a client's poll is answered from. Its other
 /// queues give theirs: the answer may wait for a buffer itself, and with every buffer the
 /// client's own nobody would ever be sent anything.
 ///
@@ -4392,7 +4426,7 @@ fn give_up_held<
 >(
     port: &mut P,
     parts: &mut S,
-    going: &QueueSet<PEERS>,
+    goers: &Goers<PEERS>,
     events: &mut E,
 ) -> bool
 where
@@ -4405,7 +4439,7 @@ where
             .map(move |tid| QueueId::new(peer, tid))
             .filter(|queue| {
                 let now = port.queue(queue.list());
-                !going.has(*queue) && now.waiting().get() != 0 && now.out.get() == 0
+                !goers.stands(*queue) && now.waiting().get() != 0 && now.out.get() == 0
             })
             .min_by_key(|queue| precedence(queue.tid()))
     };

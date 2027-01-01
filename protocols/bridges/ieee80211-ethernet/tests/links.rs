@@ -17,6 +17,7 @@ use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{
     First, Gives, GivesPlaces, OnItsOwnHart, Receives as _, Sends as _,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort, FrameSource as _, LinkState, PortWakes as _, Priority, Reaches, Way,
@@ -156,8 +157,9 @@ fn look(port: &mut Port) -> Poll<()> {
 
 /// What the engine takes at an intake: each peer and priority.
 fn raised(radio: &mut Radio) -> Vec<(u8, u8)> {
-    radio
-        .raised()
+    let mut raised = QueueSet::EMPTY;
+    radio.raised(&mut raised);
+    raised
         .each()
         .map(|queue| (queue.peer().to_u8(), queue.tid().value()))
         .collect()

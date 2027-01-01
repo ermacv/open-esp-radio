@@ -7,7 +7,7 @@ use core::{
     pin::pin,
     task::{Context, Waker},
 };
-use std::{boxed::Box, vec::Vec};
+use std::boxed::Box;
 
 use loom::thread;
 use oer_portable_memory_hand_over::AtomicWaker;
@@ -15,6 +15,7 @@ use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{OnItsOwnHart, Receives as _, Sends as _};
+use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort as _, FrameSource as _, LinkState, PortWakes as _, Priority, Way,
@@ -131,7 +132,9 @@ fn waits(port: &mut Port) {
 
 /// How many queues the engine takes at an intake.
 fn taken(radio: &mut Radio) -> usize {
-    radio.raised().each().collect::<Vec<_>>().len()
+    let mut raised = QueueSet::EMPTY;
+    radio.raised(&mut raised);
+    raised.each().count()
 }
 
 /// The network on its hart reads that the link ended and that another began, and says that
