@@ -318,6 +318,11 @@ impl Chip<'_> {
         Ok(())
     }
 
+    /// What the image has no room for of the scenario that is played.
+    pub(crate) fn left_out(&self) -> Option<&str> {
+        self.played.as_ref()?.left_out.as_deref()
+    }
+
     /// Why the scenario that is played does not hold.
     pub(crate) fn failure(&self) -> Option<&str> {
         self.played.as_ref()?.failure.as_deref()

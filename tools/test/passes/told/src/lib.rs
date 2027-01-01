@@ -37,9 +37,10 @@ pub const WRITES: u32 = 10;
 pub const ENDS: u32 = 11;
 /// Its stream is over, and it lets it go.
 pub const LETS_GO: u32 = 12;
-/// As the network takes the next frame from its port, the things that follow are done, and not before: up to [`RESUMES`].
+/// Frames land as the network takes the next one from its port, whenever that is. The program asks for them then by the part
+/// [`LANDS_MEANWHILE`], until the answer is nought: each time the MAC has interrupted for some.
 pub const MEANWHILE: u32 = 13;
-pub const RESUMES: u32 = 14;
+pub const LANDS_MEANWHILE: u32 = 15;
 
 /// What is asked before the first thing: the stations that are linked, whether the program gives anything, whether the
 /// network of a station has its address by a lease, and of how many beacons of an access point one is a DTIM's: nought sends none;
@@ -72,3 +73,8 @@ pub const PORT: u32 = 8;
 /// and how many datagrams it read, and octets of its stream.
 pub const HEARD: u32 = 9;
 pub const STREAMED: u32 = 10;
+/// Before that it says what its image has room for: the datagrams that lie unread in its socket, and the whole segments of its
+/// stream that are under way at once, from it and to it.
+pub const UNREAD: u32 = 11;
+pub const WRITTEN: u32 = 12;
+pub const WINDOW: u32 = 13;

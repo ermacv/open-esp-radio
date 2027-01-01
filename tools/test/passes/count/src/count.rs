@@ -128,6 +128,18 @@ impl Seen {
     }
 }
 
+/// A case asks for more than its image has room for, and is not counted: this is what.
+#[derive(Debug)]
+pub(crate) struct LeftOut(pub(crate) String);
+
+impl core::fmt::Display for LeftOut {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl core::error::Error for LeftOut {}
+
 struct Port<'a> {
     mark: u32,
     pauses: Vec<u32>,
@@ -559,10 +571,13 @@ pub(crate) fn count(
             .enters
             .is_some_and(|enters| enters.over == machine.pc().get())
         {
-            if let Behind::Chip(chip) = &port
-                && let Some(why) = chip.failure()
-            {
-                return Err(why.into());
+            if let Behind::Chip(chip) = &port {
+                if let Some(why) = chip.left_out() {
+                    return Err(LeftOut(why.to_owned()).into());
+                }
+                if let Some(why) = chip.failure() {
+                    return Err(why.into());
+                }
             }
             return Ok(counting.over());
         }

@@ -89,6 +89,8 @@ pub(crate) struct Played {
     stream: Option<Stream>,
     connections: u16,
     answers: Vec<Answer>,
+    /// What lands as the network takes the next frame, by interrupts.
+    meanwhile: VecDeque<Vec<Vec<u8>>>,
     leases: Leases,
     /// Whom each beacon named that went since the last look.
     beacons: Vec<Option<Names>>,
@@ -102,6 +104,8 @@ pub(crate) struct Played {
     /// The frames with data that went, whatever they carry, and those at the last look.
     went: u64,
     looked: u64,
+    /// What the image has no room for: it is no fault of anybody's.
+    pub(crate) left_out: Option<String>,
     /// Why it does not hold, with its line.
     pub(crate) failure: Option<String>,
 }
@@ -157,6 +161,7 @@ impl Played {
             stream: None,
             connections: 0,
             answers: Vec::new(),
+            meanwhile: VecDeque::new(),
             leases,
             beacons: Vec::new(),
             early: Vec::new(),
@@ -164,6 +169,7 @@ impl Played {
             out: Out::default(),
             went: 0,
             looked: 0,
+            left_out: None,
             failure: None,
         }
     }
@@ -183,12 +189,17 @@ impl Played {
             self.out.streamed_in = self.out.streamed_in.saturating_add(is.into());
             return;
         }
-        if of == told::PLACES && u32::from(self.play.linked) > is {
-            let why = format!(
-                "the image has {is} places for clients, not {}",
-                self.play.linked
-            );
-            self.fails(1, &why);
+        let needs = self.play.asks_for();
+        for (what, asks, room) in [
+            (told::PLACES, self.play.linked.into(), "clients"),
+            (told::UNREAD, needs.unread, "datagrams unread"),
+            (told::WRITTEN, needs.written, "segments that it sent"),
+            (told::WINDOW, needs.window, "segments that come"),
+        ] {
+            if of == what && asks > is {
+                let why = format!("the image has room for {is} {room}, not {asks}");
+                self.left_out.get_or_insert(why);
+            }
         }
         let Ok(at) = usize::try_from(of) else { return };
         if at >= self.facts.len() {
@@ -289,6 +300,17 @@ impl Played {
         part: u32,
         mut lands: impl FnMut(&[u8]) -> Result<(), String>,
     ) -> u32 {
+        if part == told::LANDS_MEANWHILE {
+            let Some(frames) = self.meanwhile.pop_front() else {
+                return 0;
+            };
+            for frame in frames {
+                if let Err(why) = lands(&frame) {
+                    self.fails(self.last_line(), &why);
+                }
+            }
+            return 1;
+        }
         if part != 0 {
             let part = usize::try_from(part).ok();
             let said = if self.go == 0 {
@@ -299,7 +321,7 @@ impl Played {
             return part.and_then(|at| said.get(at)).copied().unwrap_or(0);
         }
         loop {
-            if self.failure.is_some() {
+            if self.failure.is_some() || self.left_out.is_some() {
                 return told::OVER;
             }
             let Some((line, act)) = self.left.pop_front() else {
@@ -454,6 +476,12 @@ impl Played {
             let why = format!("{} frames were on the air of {}", out.aired, due.aired);
             self.fails(line, &why);
         }
+        if !self.meanwhile.is_empty() {
+            self.fails(
+                line,
+                "the network took nothing, and so nothing landed meanwhile",
+            );
+        }
         if !self.beacons.is_empty() {
             self.fails(line, "a beacon went that nobody looked for");
         }
@@ -577,13 +605,8 @@ impl Played {
                     self.lands(line, frames, turn);
                 } else {
                     self.tell(line, [told::MEANWHILE, 0, 0, 0, 0]);
-                    self.left.push_back((line, Act::Land(frames)));
-                    self.tell(line, [told::INTERRUPTED, told::RESTS, 0, 0, 0]);
-                    for more in more.chunks(self.at_once()) {
-                        self.left.push_back((line, Act::Land(more.to_vec())));
-                        self.tell(line, [told::INTERRUPTED, told::LEVEL_ALONE, 0, 0, 0]);
-                    }
-                    self.tell(line, [told::RESUMES, 0, 0, 0, 0]);
+                    self.meanwhile = more.chunks(self.at_once()).map(<[_]>::to_vec).collect();
+                    self.lands(line, frames, turn);
                 }
                 let count = count.saturating_add(meanwhile);
                 match what {
@@ -930,32 +953,41 @@ mod tests {
         );
     }
 
-    /// What lands as the network takes the first is told between two words of its own, behind the interrupt whose rest asks for it; and
-    /// by turns each station sends under its own address.
+    /// What lands as the network takes a frame lands as the program asks for it, whenever that is; and a go in which it never asked
+    /// fails.
     #[test]
-    fn what_lands_meanwhile_is_told_inside_the_rest() {
-        let text = "scenario a\nof station\ngo\n  peer 1 sends 2 datagrams, and 3 as the network takes the first\n  program reads\n";
-        let scenario = Scenario::read("a.pass", text).unwrap();
-        let play = crate::radio::play(&scenario, "station").unwrap();
-        assert_eq!(play.together(), 5);
-        let mut played = Played::new(Arc::new(play));
-        for (of, is) in [(told::PLACES, 1), (told::TOLD_AT_ONCE, 8), (told::PORT, 7)] {
-            played.says(of, is);
-        }
-        let things = told_of(&mut played, |played, thing| {
-            if thing == told::READS {
-                played.says(told::HEARD, 5);
+    fn what_lands_meanwhile_lands_as_it_is_asked_for() {
+        let text = "scenario a\nof station\ngo\n  peer 1 sends 2 datagrams, and 9 as the network takes the first\n  program reads\n";
+        let goes = |takes: bool| {
+            let scenario = Scenario::read("a.pass", text).unwrap();
+            let play = crate::radio::play(&scenario, "station").unwrap();
+            assert_eq!(play.together(), 11);
+            let mut played = Played::new(Arc::new(play));
+            for (of, is) in [(told::PLACES, 1), (told::TOLD_AT_ONCE, 8), (told::PORT, 7)] {
+                played.says(of, is);
             }
-        });
-        assert_eq!(played.failure, None);
-        let go = [
-            (told::MEANWHILE, 0),
-            (told::INTERRUPTED, 2),
-            (told::INTERRUPTED, 3),
-            (told::RESUMES, 0),
-            (told::READS, 0),
-        ];
-        assert_eq!(things[1..6], go);
+            let mut landed = Vec::new();
+            told_of(&mut played, |played, thing| {
+                if thing == told::INTERRUPTED && takes {
+                    let mut lands = || {
+                        let mut some = 0;
+                        let is_more = played.told(told::LANDS_MEANWHILE, |_| {
+                            some += 1;
+                            Ok(())
+                        });
+                        (is_more, some)
+                    };
+                    landed = vec![lands(), lands(), lands()];
+                }
+                if thing == told::READS {
+                    played.says(told::HEARD, 11);
+                }
+            });
+            (played.failure, landed)
+        };
+        assert_eq!(goes(true), (None, vec![(1, 8), (1, 1), (0, 0)]));
+        let why = "a.pass:5: the network took nothing, and so nothing landed meanwhile";
+        assert_eq!(goes(false).0.as_deref(), Some(why));
     }
 
     /// A program that sends without a stop may have some under way behind each go, and fails where nothing goes.
@@ -981,14 +1013,15 @@ mod tests {
     }
 
     #[test]
-    fn an_image_with_fewer_places_refuses_the_scenario() {
+    fn an_image_with_less_room_leaves_the_scenario_out() {
         let text = "scenario a\nof access point\nthere\n  clients 3\ngo\n  air ends\n";
         let scenario = Scenario::read("a.pass", text).unwrap();
         let play = crate::radio::play(&scenario, "access point").unwrap();
         let mut played = Played::new(Arc::new(play));
         played.says(told::PLACES, 2);
         assert_eq!(played.told(0, |_| Ok(())), told::OVER);
-        let why = "a.pass:1: the image has 2 places for clients, not 3";
-        assert_eq!(played.failure.as_deref(), Some(why));
+        let why = "the image has room for 2 clients, not 3";
+        assert_eq!(played.left_out.as_deref(), Some(why));
+        assert_eq!(played.failure, None);
     }
 }

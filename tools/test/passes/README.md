@@ -46,7 +46,8 @@ declares; so one that a run of CI kept, or that was built with an option of its 
 cargo passes --program oer-tools-test-passes-station --elf <file>
 ```
 
-A case in Rust whose size follows from the image has its number in its name. A case that does not come to its end is named with what stopped it. The others are in the report, and the command fails.
+A case in Rust whose size follows from the image has its number in its name. **A scenario that asks for more than the image has
+room for is left out**, and the command says what of it: clients, datagrams unread, segments under way. A case that does not come to its end is named with what stopped it. The others are in the report, and the command fails.
 
 ## Scenarios
 

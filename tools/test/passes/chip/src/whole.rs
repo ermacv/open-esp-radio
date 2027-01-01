@@ -234,16 +234,10 @@ impl<P: FrameSource, L: FnMut()> FrameSource for Cut<'_, P, L> {
     ) -> Taken<P::Held, P::CopyPlace> {
         let taken = self.port.take_frame(read);
         if self.meanwhile.replace(false) {
-            loop {
-                match says::told(0) {
-                    told::INTERRUPTED => {
-                        interrupts();
-                        DUE.store(true, Ordering::SeqCst);
-                        self.cut();
-                    }
-                    told::RESUMES => break,
-                    _ => panic!("frames land meanwhile, and nothing else"),
-                }
+            while says::told(told::LANDS_MEANWHILE) != 0 {
+                interrupts();
+                DUE.store(true, Ordering::SeqCst);
+                self.cut();
             }
         }
         self.cut();
@@ -584,6 +578,9 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         (told::OWN_IP, u32::from_be_bytes(OUR_IP)),
         (told::STATION_IP, u32::from_be_bytes(W::station(0).1)),
         (told::PORT, SERVED.into()),
+        (told::UNREAD, DATAGRAMS as u32),
+        (told::WRITTEN, Shares::GIVEN as u32),
+        (told::WINDOW, Shares::WINDOW as u32),
     ] {
         fact(at, is);
     }

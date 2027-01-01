@@ -160,6 +160,14 @@ pub(crate) struct Play {
     pub(crate) go: Vec<(usize, Step)>,
 }
 
+/// What a scenario asks an image to have room for at once.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Needs {
+    pub(crate) unread: u32,
+    pub(crate) written: u32,
+    pub(crate) window: u32,
+}
+
 impl Play {
     /// What a go handles, by which its count is told: all that lands and all that the program gives, and one where there is
     /// neither.
@@ -177,6 +185,35 @@ impl Play {
             _ => 0,
         });
         counts.sum::<u32>().max(1)
+    }
+
+    /// The most that a step asks of an image: the datagrams that lie unread, and the segments under way from us and to us.
+    pub(crate) fn asks_for(&self) -> Needs {
+        let steps = self.before.iter().chain(&self.go);
+        steps.fold(Needs::default(), |most, (_, step)| match step {
+            Step::Lands {
+                what: What::Datagram,
+                count,
+                meanwhile,
+                ..
+            } => Needs {
+                unread: most.unread.max(count.saturating_add(*meanwhile)),
+                ..most
+            },
+            Step::Lands {
+                what: What::Segment,
+                count,
+                ..
+            } => Needs {
+                window: most.window.max(*count),
+                ..most
+            },
+            Step::Writes { count, .. } => Needs {
+                written: most.written.max(*count),
+                ..most
+            },
+            _ => most,
+        })
     }
 
     pub(crate) fn does_give(&self) -> bool {

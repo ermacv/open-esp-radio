@@ -159,6 +159,9 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
     };
     let page = write(&root, &report::page(&now.cases, was, all, &of))?;
     eprintln!("passes: the page is {}", page.display());
+    for case in &now.left_out {
+        eprintln!("passes: left out: {case}");
+    }
     if failed.is_empty() {
         return Ok(());
     }
