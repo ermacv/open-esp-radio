@@ -737,7 +737,18 @@ impl<M: MacPlaces> Reception for Heard<'_, M> {
     fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
         if let Some(qos) = header.qos {
             let age = self.mac.mac_local_time().since(began).count();
-            oer_portable_machine_riscv::probe::read(qos.tid().get(), age);
+            use core::sync::atomic::Ordering::Relaxed;
+            let class = match qos.tid().get() & 7 {
+                1 | 2 => 3,
+                4 | 5 => 6,
+                6 | 7 => 9,
+                _ => 0,
+            };
+            if let [read, sum, most, ..] = crate::AGES.shared().get(class..).unwrap_or(&[]) {
+                read.fetch_add(1, Relaxed);
+                sum.fetch_add(age, Relaxed);
+                most.fetch_max(age, Relaxed);
+            }
         }
         self.writes
             .verified((header, began), || self.mac.mac_local_time())
@@ -924,6 +935,14 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const RING: RingUnits = W::UNITS;
 
     fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
+        for (class, of) in crate::AGES.shared().chunks_exact(3).enumerate() {
+            if let [read, sum, most] = of {
+                let take = |of: &core::sync::atomic::AtomicU32| {
+                    of.swap(0, core::sync::atomic::Ordering::Relaxed)
+                };
+                oer_portable_machine_riscv::probe::read(class, [take(read), take(sum), take(most)]);
+            }
+        }
         let served = self.parts.radio.runs().map(|runs| &mut runs.served);
         self.parts.rx.open(served)
     }

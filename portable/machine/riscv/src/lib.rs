@@ -359,10 +359,10 @@ pub mod probe {
         }
     }
     /// 0: read from the ring; 1, 2: the sum and the most of how long its PPDU began before, in us.
-    pub fn read(tid: u8, age: u32) {
-        add(class(tid), 0, 1);
-        add(class(tid), 1, age);
-        most(class(tid), 2, age);
+    pub fn read(class: usize, [read, sum, longest]: [u32; 3]) {
+        add(class, 0, read);
+        add(class, 1, sum);
+        most(class, 2, longest);
     }
     pub fn waited(us: u32) {
         WAITED.store(us, Relaxed);
