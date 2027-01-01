@@ -206,6 +206,8 @@ pub struct Parts {
     pub secrets: shared::Asker<'static>,
     /// The application's end for what the data's level counted.
     pub counted: shared::CountedAsks<Table>,
+    /// The application's end to stop the radio, whatever its role does.
+    pub stop: shared::RadioStop<'static>,
     /// The right to make the network behind the radio.
     pub network: NetworkClaim<NetworkBrand>,
     /// The port that it has.
@@ -332,6 +334,7 @@ pub fn start(
         asks,
         secrets,
         counted,
+        stop,
         net,
     } = made;
 
@@ -376,6 +379,7 @@ pub fn start(
         asks,
         secrets,
         counted,
+        stop,
         network: NetworkClaim::of(of_network),
         net,
     };

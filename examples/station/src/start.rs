@@ -129,6 +129,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         network: right,
         net,
         counted: _,
+        // It never stops its radio.
+        stop: _,
     } = made;
     let service = network::network(
         right,

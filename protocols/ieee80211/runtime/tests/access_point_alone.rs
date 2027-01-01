@@ -15,7 +15,7 @@ use std::task::Wake;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_crypto_software_curve as curve;
-use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
@@ -47,13 +47,14 @@ use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::access_point::{self, LaneTickets, OfClient};
 use oer_protocols_ieee80211_runtime::access_point_alone::{
-    self, ArbiterOf, Asks, AtRest, Book, Composed, ControllerOf, Desk, Ends, ExchangesAtOnce,
-    Grounds, Lent, MachineOf as ApMachineOf, NetworkStands, Policies, Program,
+    self, ArbiterOf, AtRest, Book, Composed, ControllerOf, Desk, Ends, ExchangesAtOnce, Grounds,
+    Lent, MachineOf as ApMachineOf, NetworkStands, Policies, Program,
 };
 use oer_protocols_ieee80211_runtime::data::{self, Came};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Between, Up};
+use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopDesk};
 use oer_protocols_ieee80211_runtime::{radio, secret};
 use oer_protocols_ieee80211_testing_model::engines::software;
 use oer_protocols_ieee80211_testing_model::{
@@ -417,6 +418,16 @@ impl Beside<'_> {
     }
 }
 
+/// The application's ends: the access point's, and the radio's.
+struct Asks<'d, 't, const CLIENTS: usize> {
+    network: Asking<'d, ApProfile<CLIENTS>, access_point_alone::Named<CLIENTS>>,
+    serve: Asking<'d, (), access_point_alone::ServeEnd>,
+    halt: Asking<'d, (), ()>,
+    stop: RadioStop<'d>,
+    standing: Asking<'d, (), NetworkStands>,
+    clients: Asking<'d, &'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
+}
+
 /// Run `script` as the application of a radio whose level is `by`: how many installations ended, and how often all
 /// under the port went down.
 fn access_point_of<T: Once>(
@@ -444,7 +455,7 @@ fn access_point_of<T: Once>(
         );
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, PEERS, UNITS>::new();
     let mut place = Clients::nobody();
-    let table = &mut Desk::new();
+    let (table, stop) = (&mut Desk::new(), &mut RadioStopDesk::new());
     let permits = &mut MaybeUninit::uninit();
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
     let (of_radio, rights) = Rights::<Own<T>>::of_one_test().next();
@@ -489,6 +500,15 @@ fn access_point_of<T: Once>(
     let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
     let (secrets, token) = (&mut secrets, &mut token);
     let (asks, mut answers) = table.split();
+    let (stop, mut stops) = stop.split();
+    let asks = Asks {
+        network: asks.network,
+        serve: asks.serve,
+        halt: asks.halt,
+        stop,
+        standing: asks.standing,
+        clients: asks.clients,
+    };
     let (ask_curve, asked_curve) = curve.split();
     let (ask_down, asked_down) = down.split();
     let (_asker, secret_answers) = secrets.split();
@@ -585,6 +605,7 @@ fn access_point_of<T: Once>(
                         under_the_port: ask_down,
                     },
                     answers: &mut answers,
+                    stop: &mut stops,
                     secrets: (secret_answers, ask_token),
                     making,
                     book,

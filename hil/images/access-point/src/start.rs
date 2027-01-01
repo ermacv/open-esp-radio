@@ -141,6 +141,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         asks,
         secrets,
         counted,
+        stop,
         network,
         net,
     } = parts;
@@ -204,7 +205,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 last: &last,
                 writer: WRITER.take(writer),
                 clients: CLIENTS.take(clients),
-                access_point: Commands::over(asks, secrets, time.clock, &restarts),
+                access_point: Commands::over((asks, stop), secrets, time.clock, &restarts),
                 ends: (&restarts, chip.cores),
                 moves: Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole)),
             },

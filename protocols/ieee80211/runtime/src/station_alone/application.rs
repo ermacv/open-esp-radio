@@ -1,11 +1,11 @@
 //! The task that has the radio's controller, on the application's level, and what an application asks it
 //! by.
 //!
-//! **An application has five ends** ([`Asks`]), one a kind of question, each spent while its question is in
+//! **An application has four ends** ([`Asks`]), one a kind of question, each spent while its question is in
 //! work: so it asks one thing of a kind at a time by the types, and a Disconnect while its Connect is out.
 //! It sees no lane, no ticket and no proof.
 //!
-//! A stop ends the installation and all that is under the port, and the next one is there at once, its
+//! The [radio's stop](program::RadioStop) ends the installation and all that is under the port, and the next one is there at once, its
 //! radio off: the network is named anew, and a Connect makes the whole start.
 
 use core::convert::Infallible;
@@ -48,7 +48,7 @@ use oer_protocols_radio_contracts_installation::Child;
 use crate::asks::{InWork, Permit, give};
 use crate::controller::StationLanes;
 use crate::heard::ControllerUnits;
-use crate::program::{self, Installation, Installed, Path, Whole};
+use crate::program::{self, Installation, Installed, Path, RadioStopAnswers, Whole};
 use crate::radio::{self, RadioTicket};
 use crate::secret::{self, Making};
 use crate::station::{self, StationTicket};
@@ -122,7 +122,6 @@ pub struct Desk<K> {
     network: Exchange<StaProfile<K>, Named<K>>,
     connect: Exchange<(), ConnectEnd>,
     disconnect: Exchange<(), ()>,
-    stop: Exchange<(), ()>,
     standing: Exchange<(), Standing>,
 }
 
@@ -134,9 +133,6 @@ pub struct Asks<'d, K> {
     pub connect: Asking<'d, (), ConnectEnd>,
     /// End its link, and its Connect.
     pub disconnect: Asking<'d, (), ()>,
-    /// End the installation, and take down all that is under the port. The network it was named is forgotten
-    /// with it: the next installation is as the first, and is named one before a Connect.
-    pub stop: Asking<'d, (), ()>,
     /// Where the station stands, once that is not what was answered last: the last state alone, of those
     /// that came between.
     pub standing: Asking<'d, (), Standing>,
@@ -144,12 +140,6 @@ pub struct Asks<'d, K> {
 
 /// The ends of the task that answers it.
 pub struct Answers<'d, K> {
-    station: OfStation<'d, K>,
-    stop: Answering<'d, (), ()>,
-}
-
-/// Those of the station.
-struct OfStation<'d, K> {
     network: Answering<'d, StaProfile<K>, Named<K>>,
     connect: Answering<'d, (), ConnectEnd>,
     disconnect: Answering<'d, (), ()>,
@@ -163,7 +153,6 @@ impl<K> Desk<K> {
             network: Exchange::new(),
             connect: Exchange::new(),
             disconnect: Exchange::new(),
-            stop: Exchange::new(),
             standing: Exchange::new(),
         }
     }
@@ -173,24 +162,19 @@ impl<K> Desk<K> {
         let (ask_network, network) = self.network.split();
         let (ask_connect, connect) = self.connect.split();
         let (ask_disconnect, disconnect) = self.disconnect.split();
-        let (ask_stop, stop) = self.stop.split();
         let (ask_standing, standing) = self.standing.split();
         (
             Asks {
                 network: ask_network,
                 connect: ask_connect,
                 disconnect: ask_disconnect,
-                stop: ask_stop,
                 standing: ask_standing,
             },
             Answers {
-                station: OfStation {
-                    network,
-                    connect,
-                    disconnect,
-                    standing,
-                },
-                stop,
+                network,
+                connect,
+                disconnect,
+                standing,
             },
         )
     }
@@ -241,9 +225,10 @@ impl<'id, 'p, X: Composed> StaTypes for Types<'id, 'p, X> {
     type Curve = Curve<'p>;
 }
 
-type Alone<'r, 'id, 'p, X> = StationAlone<'r, 'id, Types<'id, 'p, X>, <X as Composed>::Channel>;
+pub(crate) type Alone<'r, 'id, 'p, X> =
+    StationAlone<'r, 'id, Types<'id, 'p, X>, <X as Composed>::Channel>;
 type Ticket<X> = RadioTicket<<X as Composed>::OfRadio>;
-type PermitsOf<'id, 'p, X> = StationPermits<Types<'id, 'p, X>, Caps<X>>;
+pub(crate) type PermitsOf<'id, 'p, X> = StationPermits<Types<'id, 'p, X>, Caps<X>>;
 /// What lies in the place of the arbiter.
 pub type ArbiterOf<'id, X> = Arbiter<'id, <X as Composed>::Channel, Path<'id>>;
 /// What lies in the place of the station's machine.
@@ -300,7 +285,7 @@ enum Say {
 }
 
 /// What the application has of one station.
-struct Permits<'id> {
+pub(crate) struct Permits<'id> {
     connect: Permit<'id, kind::Connect>,
     disconnect: Permit<'id, kind::Disconnect>,
 }
@@ -366,17 +351,39 @@ impl Book {
 
 /// What the application asks next of the station.
 #[derive(Clone, Copy)]
-enum Next {
+pub(crate) enum Next {
     Connect,
     Disconnect,
 }
 
 /// What the application asks of a station, and is told of it.
-struct Application<'t, 'p, X: Composed, W> {
-    answers: &'t mut OfStation<'p, Caps<X>>,
+pub(crate) struct Application<'t, 'p, X: Composed, W> {
+    answers: &'t mut Answers<'p, Caps<X>>,
     book: &'t mut Book,
     curve: &'t mut InWork<'p, Question<StationAsker>, Completion<StationAsker>>,
     drops: &'t mut W,
+}
+
+impl<X: Composed, W> Application<'_, '_, X, W> {
+    /// Have `takes` take the network that is named, if one is, and answer.
+    pub(crate) fn names(
+        &mut self,
+        takes: impl FnOnce(StaProfile<Caps<X>>) -> Named<Caps<X>>,
+        cx: &mut Context<'_>,
+    ) {
+        if self.answers.network.poll_arrived(cx).is_ready()
+            && let Some(reply) = self.answers.network.try_next()
+        {
+            let (_, named) = reply.answer(|profile| {
+                let named = takes(profile);
+                let taken = named.is_ok();
+                (named, taken)
+            });
+            if named {
+                self.book.transition(Transition::Unsaid);
+            }
+        }
+    }
 }
 
 impl<'r, 'id, 'p, X, W, S> program::Application<'id, Alone<'r, 'id, 'p, X>, S>
@@ -407,23 +414,16 @@ where
         next
     }
 
+    #[expect(
+        clippy::result_large_err,
+        reason = "a refused profile returns by value so its secrets stay with their owner"
+    )]
     fn names<T, D>(
         &mut self,
         controller: &mut Controller<'_, 'id, Alone<'r, 'id, 'p, X>, T, D>,
         cx: &mut Context<'_>,
     ) {
-        if self.answers.network.poll_arrived(cx).is_ready()
-            && let Some(reply) = self.answers.network.try_next()
-        {
-            let (_, named) = reply.answer(|profile| {
-                let named = controller.set_profile(profile);
-                let taken = named.is_ok();
-                (named, taken)
-            });
-            if named {
-                self.book.transition(Transition::Unsaid);
-            }
-        }
+        self.names(|profile| controller.set_profile(profile), cx);
     }
 
     fn command(permits: &mut Permits<'id>, next: Next) -> Option<StationAsk<'id>> {
@@ -519,7 +519,94 @@ where
     }
 }
 
-/// What the program of a station keeps over its installations.
+/// What a program keeps of its station over the installations.
+pub(crate) struct Kept<'t, 'p, X: Composed, W, F, const GROUPS: usize, const MACHINE: usize> {
+    answers: &'t mut Answers<'p, Caps<X>>,
+    book: Book,
+    /// It goes on over a turn, and never over an installation: that retires with its end.
+    curve: InWork<'p, Question<StationAsker>, Completion<StationAsker>>,
+    drops: &'t mut W,
+    machine: &'t mut Ground<MACHINE>,
+    config: F,
+    policy: &'t StationPolicy,
+}
+
+impl<'t, 'p, X, W, F, const GROUPS: usize, const MACHINE: usize>
+    Kept<'t, 'p, X, W, F, GROUPS, MACHINE>
+where
+    X: Composed,
+    F: Fn() -> StaConfig<X::Channel>,
+{
+    pub(crate) const fn new(
+        answers: &'t mut Answers<'p, Caps<X>>,
+        drops: &'t mut W,
+        machine: &'t mut Ground<MACHINE>,
+        config: F,
+        policy: &'t StationPolicy,
+    ) -> Self {
+        Self {
+            answers,
+            book: Book::new(),
+            curve: InWork::Nothing,
+            drops,
+            machine,
+            config,
+            policy,
+        }
+    }
+
+    /// The station of the next installation, of what rests, and what the application asks of it.
+    pub(crate) fn makes<'r, 'id>(
+        &'r mut self,
+        places: StationPlaces<'id, Path<'id>>,
+        rest: Rest<'p, X>,
+    ) -> (
+        StationParts<'r, 'id, Types<'id, 'p, X>, X::Channel>,
+        Application<'r, 'p, X, W>,
+    ) {
+        let Rest {
+            station,
+            block,
+            link,
+            pairwise,
+            group,
+            curve,
+        } = rest;
+        let permits = StationPermits {
+            tickets: station,
+            block,
+            link,
+            pairwise,
+            group,
+            curve,
+        };
+        let (machine, credits) = Station::<'r, 'id, Types<'id, 'p, X>, X::Channel>::build(
+            self.machine.lay(),
+            (self.config)(),
+            StationResources { places, permits },
+            GroupCapacity::<GROUPS>::new(),
+        );
+        let parts = StationParts {
+            machine,
+            credits,
+            policy: *self.policy,
+        };
+        let application = Application {
+            answers: self.answers,
+            book: &mut self.book,
+            curve: &mut self.curve,
+            drops: self.drops,
+        };
+        (parts, application)
+    }
+
+    /// The installation is over.
+    pub(crate) fn is_over(&mut self) {
+        self.book.stands(Book::new().standing);
+    }
+}
+
+/// The program of a station.
 struct Alones<
     't,
     'p,
@@ -531,14 +618,7 @@ struct Alones<
     const MACHINE: usize,
 > {
     ends: &'t mut Ends<'p, X, UNITS>,
-    answers: &'t mut OfStation<'p, Caps<X>>,
-    book: Book,
-    /// It goes on over a turn, and never over an installation: that retires with its end.
-    curve: InWork<'p, Question<StationAsker>, Completion<StationAsker>>,
-    drops: &'t mut W,
-    machine: &'t mut Ground<MACHINE>,
-    config: F,
-    policies: &'t Policies<X::Channel>,
+    kept: Kept<'t, 'p, X, W, F, GROUPS, MACHINE>,
 }
 
 impl<'p, X, W, F, S, const UNITS: usize, const GROUPS: usize, const MACHINE: usize>
@@ -592,45 +672,15 @@ where
     where
         'id: 'r,
     {
-        let Rest {
-            station,
-            block,
-            link,
-            pairwise,
-            group,
-            curve,
-        } = rest;
-        let permits = StationPermits {
-            tickets: station,
-            block,
-            link,
-            pairwise,
-            group,
-            curve,
-        };
-        let (machine, credits) = Station::<'r, 'id, Types<'id, 'p, X>, X::Channel>::build(
-            self.machine.lay(),
-            (self.config)(),
-            StationResources { places, permits },
-            GroupCapacity::<GROUPS>::new(),
-        );
+        let (parts, application) = self.kept.makes(places, rest);
         Installed {
-            parts: StationParts {
-                machine,
-                credits,
-                policy: self.policies.station,
-            },
+            parts,
             lanes: StationLanes {
                 radio: &mut self.ends.radio,
                 station: &mut self.ends.station,
                 units: &mut self.ends.units,
             },
-            application: Application {
-                answers: self.answers,
-                book: &mut self.book,
-                curve: &mut self.curve,
-                drops: self.drops,
-            },
+            application,
         }
     }
 
@@ -639,6 +689,28 @@ where
         Self: 'r,
         'id: 'r,
     {
+        Rest::of(permits)
+    }
+
+    fn is_over(&mut self) {
+        self.kept.is_over();
+    }
+}
+
+/// What a station is made with and leaves whole.
+pub struct Rest<'p, X: Composed> {
+    pub station: StationTickets<StationTicket<X::OfStation>>,
+    /// The block of its frames, one for the program's life.
+    pub block: X::Block,
+    pub link: EmptyLinkRoom<Caps<X>>,
+    pub pairwise: EmptyKeyRoom,
+    pub group: EmptyGroupRoom,
+    pub curve: Curve<'p>,
+}
+
+impl<'p, X: Composed> Rest<'p, X> {
+    /// Of what a station retired with.
+    pub(crate) fn of(permits: PermitsOf<'_, 'p, X>) -> Self {
         let StationPermits {
             tickets,
             block,
@@ -647,7 +719,7 @@ where
             group,
             curve,
         } = permits;
-        Rest {
+        Self {
             station: tickets,
             block,
             link,
@@ -656,20 +728,6 @@ where
             curve,
         }
     }
-
-    fn is_over(&mut self) {
-        self.book.stands(Book::new().standing);
-    }
-}
-
-/// What a station is made with and leaves whole, of [`AtRest`].
-struct Rest<'p, X: Composed> {
-    station: StationTickets<StationTicket<X::OfStation>>,
-    block: X::Block,
-    link: EmptyLinkRoom<Caps<X>>,
-    pairwise: EmptyKeyRoom,
-    group: EmptyGroupRoom,
-    curve: Curve<'p>,
 }
 
 /// What the task has for the program's life beside its machines' grounds.
@@ -677,6 +735,7 @@ pub struct Program<'t, 'p, X: Composed, const UNITS: usize> {
     /// The task's future borrows these and the answers, which are the most of it: they stay where they were made.
     pub ends: &'t mut Ends<'p, X, UNITS>,
     pub answers: &'t mut Answers<'p, Caps<X>>,
+    pub stop: &'t mut RadioStopAnswers<'p>,
     pub rest: AtRest<'p, X>,
     /// The questions for a network's secret ([`secret`]), and the right to ask the curve's engine for it.
     pub secrets: (secret::Answers<'p>, secret::Curve<'p>),
@@ -734,7 +793,8 @@ where
 {
     let Program {
         ends,
-        answers: Answers { station, stop },
+        answers,
+        stop,
         rest:
             AtRest {
                 radio,
@@ -754,13 +814,13 @@ where
     program::serve(
         Alones::<'_, '_, X, W, _, UNITS, GROUPS, MACHINE> {
             ends,
-            answers: station,
-            book: Book::new(),
-            curve: InWork::Nothing,
-            drops: lent.drops,
-            machine: grounds.machine,
-            config,
-            policies,
+            kept: Kept::new(
+                answers,
+                lent.drops,
+                grounds.machine,
+                config,
+                &policies.station,
+            ),
         },
         program::AtRest {
             radio,

@@ -178,6 +178,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         asks,
         secrets,
         counted,
+        stop,
         network,
         net,
     } = station;
@@ -217,7 +218,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
     let (ask_lease, lease_answers) = LEASE.take(lease).split();
-    let (commands, standing) = Commands::over(asks, secrets, PHY, time.clock);
+    let (commands, standing) = Commands::over((asks, stop), secrets, PHY, time.clock);
     let moves = Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole));
     let mut commands = serving((moves, commands));
     match runs(
