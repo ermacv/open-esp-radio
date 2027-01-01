@@ -222,6 +222,10 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/images/access-point/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/access-point", classes = ["rust-panic"], stays = "language" }
 "hil/images/access-point/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/access-point", classes = ["unexpected-hardware"], stays = "start" }
 
+# hil/images/access-point-two-harts/src/start.rs
+"hil/images/access-point-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/access-point-two-harts", classes = ["rust-panic"], stays = "language" }
+"hil/images/access-point-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/access-point-two-harts", classes = ["unexpected-hardware"], stays = "start" }
+
 # hil/images/aes/src/start.rs
 "hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic"], stays = "language" }
 "hil/images/aes/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/aes", classes = ["unexpected-hardware"], stays = "start" }

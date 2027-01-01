@@ -9,9 +9,9 @@ use core::future::Future;
 use core::pin::Pin;
 
 use embassy_futures::select::select;
-use oer::access_point::{ArbiterPolicy, EdcaParameterSet, Engines, Pair, SupportedEdca};
+use oer::access_point::{Engines, Pair};
 use oer::esp32s31::access_point::{
-    self, Addresses, Heard, NetPort, NetworkBrand, Random, RfPolicy, Settings, TellsLevel as Level,
+    self, Addresses, Heard, NetPort, NetworkBrand, Random, TellsLevel as Level,
 };
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::{
@@ -20,11 +20,11 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::Server;
-use oer::time::{Clock, Duration, Timer};
+use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::Ends;
-use oer_hil_echo::radio::{self, COPIES, Made, Places};
+use oer_hil_echo::radio::{self, Made, Places};
 use oer_hil_echo::speed::NothingBeside;
 use oer_hil_echo::users as echo;
 use oer_hil_services_access_point::Request;
@@ -34,34 +34,9 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use oer_hil_images_access_point::commands::Commands;
 use oer_hil_images_access_point::network::{self, serving};
+use oer_hil_images_access_point::services;
+use oer_hil_images_access_point::settings::start::SETTINGS;
 use oer_hil_images_access_point::stands::{AsksClients, AsksStanding, Reads, Said, Table, follow};
-use oer_hil_images_access_point::{services, settings};
-
-/// The numbers of the radio's composition, none of them tuned.
-static SETTINGS: Settings = Settings {
-    serving: match access_point::serving(&settings::DOMAIN, settings::CHANNEL, None) {
-        Ok(serving) => serving,
-        Err(_) => panic!("the domain or the chip refuses the channel"),
-    },
-    rf: RfPolicy::vendor(Duration::from_secs(1)),
-    failing: &settings::FAILING,
-    retry: &settings::RETRY,
-    arbiter: match ArbiterPolicy::DEFAULT.beside(settings::BEACONS) {
-        Ok(policy) => policy,
-        Err(_) => panic!("the times fit together"),
-    },
-    edca: match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
-        Some(edca) => edca,
-        None => panic!("the chip contends by them"),
-    },
-    policy: settings::CLIENTS,
-};
-
-const _: () = {
-    if COPIES != access_point::COPIES {
-        panic!("the pool has a block for each place that the data's level copies into");
-    }
-};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
