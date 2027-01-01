@@ -94,6 +94,8 @@ impl ReasonCode {
     pub const INVALID_CLASS2_FRAME: Self = Self(6);
     /// Class 3 frame received from a nonassociated STA.
     pub const INVALID_CLASS3_FRAME: Self = Self(7);
+    /// Disassociated because the sending STA is leaving (or has left) the BSS.
+    pub const DISASSOC_LEAVING: Self = Self(8);
     /// The STA requesting (re)association is not authenticated.
     pub const NOT_AUTHENTICATED: Self = Self(9);
     /// 4-way handshake timeout.

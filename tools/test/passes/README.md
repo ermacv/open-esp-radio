@@ -112,6 +112,26 @@ A chain goes as the bridge of a network below the level lets it
 ([`BelowTheLevel`](../../../protocols/ieee80211/core/datapath/src/network.rs)). What the hart's entries and the executor
 cost is not in it.
 
+### An access point whole, on one hart
+
+The names of these begin with `access point`: the same with the engine of an access point, places for fifteen clients, a
+DHCP server in the network, and the numbers of the access point's image. The clients' links are open, no beacon is begun, and the controller is not in it.
+
+| Case | What one is |
+|---|---|
+| nothing, nothing with 15 clients | As a station's |
+| received 1, 4, 8 at once | As a station's, of one client |
+| received 8 with 15 clients | The same with fourteen that say nothing |
+| received 8 of two, of 15 | Of so many clients by turns, one interrupt for all |
+| sent 1, 4, 32 at once; 32 with 15 clients | To one client, and with fourteen that nothing goes to |
+| sent 32 to two, to 15 by turns | So many that a program gives at once, each to the next client |
+| sent 32 more | As a station's |
+| sent 8 to a sleeper | So many for a client that sleeps, which says then that it is awake, until it has them |
+| relayed by a program | A client's datagram that a program reads, and one of the program's to another client |
+| received for another client | A client's frame for another, which the network drops: the product passes nothing on |
+
+What the two whole radios have in common lies in `chip/src/whole.rs`.
+
 ## What is counted
 
 An instruction is the engine's, or in its cases the network's, if the innermost
@@ -119,8 +139,8 @@ function around it that is no library's is of it or of what it stands on. The mo
 the network of the case are apart: their numbers say nothing of the chip's.
 
 Over the chip's port a second table parts the engine from the driver, from the bridge, whose
-network's end stands apart, for it runs on the network's hart where there are two, and in the
-station's cases from the network. What several use, a queue or a number's type, is of whoever called
+network's end stands apart, for it runs on the network's hart where there are two, and in the cases of
+a station and of an access point whole from the network. What several use, a queue or a number's type, is of whoever called
 it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
 number and no time**, for each waits for a bus.
 

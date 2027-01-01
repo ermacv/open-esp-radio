@@ -26,16 +26,26 @@ pub(crate) enum Of {
     Bridge,
     /// A station whole, on one hart.
     Station,
+    /// An access point whole, on one hart.
+    AccessPoint,
 }
 
 impl Of {
     /// All, in the order of the report.
-    pub(crate) const ALL: [Self; 4] = [Self::Model, Self::Chip, Self::Bridge, Self::Station];
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Model,
+        Self::Chip,
+        Self::Bridge,
+        Self::Station,
+        Self::AccessPoint,
+    ];
 
     const fn package(self) -> &'static str {
         match self {
             Self::Model => "oer-tools-test-passes-program",
-            Self::Chip | Self::Bridge | Self::Station => "oer-tools-test-passes-chip",
+            Self::Chip | Self::Bridge | Self::Station | Self::AccessPoint => {
+                "oer-tools-test-passes-chip"
+            }
         }
     }
 
@@ -45,12 +55,16 @@ impl Of {
             Self::Model | Self::Chip => self.package(),
             Self::Bridge => "oer-tools-test-passes-bridge",
             Self::Station => "oer-tools-test-passes-station",
+            Self::AccessPoint => "oer-tools-test-passes-access-point",
         }
     }
 
     /// Whether it runs over the chip's own port.
     pub(crate) const fn is_over_the_chip(self) -> bool {
-        matches!(self, Self::Chip | Self::Bridge | Self::Station)
+        matches!(
+            self,
+            Self::Chip | Self::Bridge | Self::Station | Self::AccessPoint
+        )
     }
 
     /// The file of the package that a checkout has it by.
@@ -59,13 +73,16 @@ impl Of {
             Self::Model | Self::Chip => "Cargo.toml",
             Self::Bridge => "src/bridge.rs",
             Self::Station => "src/station.rs",
+            Self::AccessPoint => "src/served.rs",
         }
     }
 
     const fn folder(self) -> &'static str {
         match self {
             Self::Model => "tools/test/passes/program",
-            Self::Chip | Self::Bridge | Self::Station => "tools/test/passes/chip",
+            Self::Chip | Self::Bridge | Self::Station | Self::AccessPoint => {
+                "tools/test/passes/chip"
+            }
         }
     }
 }

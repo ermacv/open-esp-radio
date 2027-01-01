@@ -1,5 +1,6 @@
 //! The count over frames made here, as the octets of a file.
 
+use crate::farewells::{Farewell, farewells};
 use std::time::Duration;
 
 use oer_portable_values_power::Dbm;
@@ -953,5 +954,25 @@ fn a_beacon_s_lateness_is_its_timestamp_behind_the_interval() {
     assert_eq!(
         beacons_late(&file.octets, Eui48::new(SENDER)).unwrap(),
         [90, 102_399].map(Duration::from_micros)
+    );
+}
+
+#[test]
+fn a_farewell_is_told_by_its_reason_or_as_encrypted() {
+    let (ap, client) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+    let file = File::new()
+        .heard(Ppdu::Alone, &between([0xa0, 0], ap, client, &[8, 0]), 0)
+        // The same again, and one of the client's own.
+        .heard(Ppdu::Alone, &between([0xa0, 0x08], ap, client, &[8, 0]), 0)
+        .heard(Ppdu::Alone, &between([0xc0, 0], client, ap, &[3, 0]), 0)
+        .heard(Ppdu::Alone, &between([0xc0, 0], ap, client, &[3, 0]), 0)
+        .heard(Ppdu::Alone, &between([0xc0, 0x40], ap, client, &[0; 18]), 0);
+    assert_eq!(
+        farewells(&file.octets, Eui48::new(ap), Eui48::new(client)),
+        Ok(vec![
+            Farewell::Disassociation(8),
+            Farewell::Deauthentication(3),
+            Farewell::Protected,
+        ])
     );
 }

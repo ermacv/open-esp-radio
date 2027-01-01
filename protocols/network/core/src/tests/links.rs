@@ -37,6 +37,7 @@ impl Links {
 }
 
 impl FramePort for Links {
+    const STATIONS: usize = 0;
     fn priority(dscp: Dscp) -> Priority {
         priority(dscp.class_selector())
     }

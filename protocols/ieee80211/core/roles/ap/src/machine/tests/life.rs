@@ -415,7 +415,7 @@ fn an_open_network_stops_with_a_client_that_only_authenticated() {
     assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
     assert_eq!(bench.ended(Delivered), "");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: deauthentication 2");
+    assert_eq!(bench.steps(), "0: deauthentication 3");
     assert_eq!(bench.ended(Delivered), "bss stops");
     assert_eq!(bench.stopped(), "stopped");
     // The network is idle: it starts again.
@@ -599,8 +599,8 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
             "bss starts",
             "started",
             "",
-            "0: disassociation 2, then more",
-            "0: deauthentication 2, then its link's end",
+            "0: disassociation 8, then more",
+            "0: deauthentication 3, then its link's end",
             "0: left Stopped, bss stops",
             "stopped",
         ]
@@ -846,10 +846,10 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
     );
     assert_eq!(bench.ended(Delivered), "0: joined");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: disassociation 2, then more");
+    assert_eq!(bench.steps(), "0: disassociation 8, then more");
     assert_eq!(
         bench.ended(Delivered),
-        "0: deauthentication 2, then its link's end"
+        "0: deauthentication 3, then its link's end"
     );
     assert_eq!(bench.ended(Delivered), "0: left Stopped, bss stops");
     assert_eq!(bench.stopped(), "stopped");

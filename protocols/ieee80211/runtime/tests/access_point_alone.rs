@@ -13,6 +13,8 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 use std::task::Wake;
 
+use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
+use oer_portable_crypto_software_curve as curve;
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant};
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
@@ -62,7 +64,7 @@ use oer_protocols_ieee80211_testing_radios::both::{
     ACCESS_POINT, CLIENTS, OWN_ON, OWN_SSID, access_point_configuration, channels,
 };
 use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
-use oer_protocols_ieee80211_testing_radios::network::client;
+use oer_protocols_ieee80211_testing_radios::network::{client, credential};
 use oer_protocols_ieee80211_testing_radios::own::PEERS;
 use oer_protocols_ieee80211_testing_radios::stand::{
     Draws, PortOn, STEADY, UNITS, WINDOW, channel, leaked, ms, port_on, retry,
@@ -70,11 +72,12 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_wire::beacon::DtimPeriod;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::security::LinkSecurity;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Lives; Halted; Failed; Untouched; }
+own_series! { Lives; Halted; Failed; Untouched; Secured; Felled; }
 type OfRadio<T> = Right<Own<T>>;
 type OfBss<T> = Right<Next<Own<T>>>;
 type OfClients<T> = Right<Next<Next<Own<T>>>>;
@@ -380,6 +383,15 @@ async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<usize>)
     }
 }
 
+/// The owner of the curve's engine.
+async fn the_curve<A>(mut asked: Answering<'_, Question<A>, Completion<A>>) {
+    loop {
+        let reply = asked.next().await;
+        let ended = reply.look(|question| curve::run(question.operation()));
+        reply.answer(|question| (question.answered(ended), ()));
+    }
+}
+
 type MachineIn = ApMachineOf<'static, 'static, Model<Lives>, CLIENTS, 1>;
 type ControllerIn = ControllerOf<'static, 'static, 'static, 'static, Model<Lives>, CLIENTS, 1>;
 
@@ -477,7 +489,7 @@ fn access_point_of<T: Once>(
     let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
     let (secrets, token) = (&mut secrets, &mut token);
     let (asks, mut answers) = table.split();
-    let (ask_curve, _nobody_asks) = curve.split();
+    let (ask_curve, asked_curve) = curve.split();
     let (ask_down, asked_down) = down.split();
     let (_asker, secret_answers) = secrets.split();
     let (ask_token, _token) = token.split();
@@ -597,13 +609,14 @@ fn access_point_of<T: Once>(
             .await {}
         });
         let under = pin!(under_the_port(asked_down, &downs));
+        let curve = pin!(the_curve(asked_curve));
         let beside = Beside {
             world: &world,
             level: &level_told,
             clock: &clock,
         };
         let script = pin!(script(asks, beside, &mut place));
-        runs(&clock, &mut [script, level, controller, under]);
+        runs(&clock, &mut [script, level, controller, under, curve]);
     }
     (world.over.get(), downs.get())
 }
@@ -750,4 +763,38 @@ fn the_loop_of_the_level_serves_an_access_point() {
         }
     });
     assert_eq!(over, (3, 3));
+}
+
+/// The first Commit of the program's life is answered though nothing else wakes the controller, and so is the next.
+#[test]
+fn the_first_commit_is_answered_as_the_next_is() {
+    access_point_of::<Secured>(By::Test, async |mut asks, beside, _| {
+        let network = ApProfile {
+            security: ApSecurity::Wpa3 {
+                credential: credential(),
+                transition: PersonalTransition::Unsaid,
+            },
+            ..profile()
+        };
+        assert!(asked!(asks.network, network).is_ok());
+        assert!(asked!(asks.serve, ()).is_ok());
+        for from in [3, 4] {
+            beside.says(client::commits(from)).await;
+        }
+        let went = beside.world.went.borrow().clone();
+        assert_eq!(went, [(0xb0, 3), (0xb0, 4)]);
+        let _ = asks.stop.ask(()).answered().await;
+    });
+}
+
+/// What is under the port goes down in the moment in which the stop is asked.
+#[test]
+fn a_stop_ends_with_no_time_between() {
+    access_point_of::<Felled>(By::Test, async |mut asks, beside, _| {
+        assert!(asked!(asks.network, profile()).is_ok());
+        assert!(asked!(asks.serve, ()).is_ok());
+        let then = beside.clock.now();
+        let _ = asks.stop.ask(()).answered().await;
+        assert_eq!(beside.clock.now(), then);
+    });
 }

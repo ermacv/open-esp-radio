@@ -36,6 +36,7 @@ impl<W, P> HostPort<W, P> {
 }
 
 impl<W: QueueNotify, P: QueueNotify> FramePort for HostPort<W, P> {
+    const STATIONS: usize = 0;
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
     }

@@ -372,6 +372,7 @@ impl LocalPort {
 }
 
 impl FramePort for LocalPort {
+    const STATIONS: usize = 0;
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
     }

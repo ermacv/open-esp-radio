@@ -300,6 +300,7 @@ enum Raised {
 const BUFFER: usize = 1514;
 
 impl FramePort for Medium {
+    const STATIONS: usize = 0;
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
     }

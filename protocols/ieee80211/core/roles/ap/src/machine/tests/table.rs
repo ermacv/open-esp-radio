@@ -506,12 +506,12 @@ fn a_removed_client_is_told_and_leaves() {
 
 #[test]
 fn a_stop_ends_every_client_and_then_the_group_key() {
-    let told = "0: disassociation 2, then more -> leaving";
+    let told = "0: disassociation 8, then more -> leaving";
     check(
         "stop",
         [
             "bss stops",
-            "0: deauthentication 2 -> leaving",
+            "0: deauthentication 3 -> leaving",
             "-> leaving",
             told,
             "-> leaving",

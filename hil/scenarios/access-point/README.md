@@ -16,5 +16,6 @@ this host, joins by its own radio.
 | `a-wrong-password` | By WPA2 and by WPA3 the laptop tries for 15 s with another password: it is refused, and the access point never names it as a client. With the network's own it joins straight behind that |
 | `two-clients` | The router and the laptop at once. The device sends to one for ten seconds as fast as it can, and the other's streams go there and back meanwhile; then the other way about. Neither falls off, no stream breaks, and no frame that the MAC acknowledged was lost for want of room |
 | `a-sleeper` | The device sends the laptop a datagram each half second, alone and beside the router's streams, while the laptop stays awake and then while it sleeps between its frames. One of a series may be lost. How late each came behind the quickest is told. A laptop that did not sleep judges nothing |
+| `a-farewell` | The network ends with the laptop on it, awake and then asleep, its management frames in the open: the router hears a Disassociation by reason 8 and a Deauthentication by reason 3, each once |
 
 `cargo hil run access-point --board <board>` runs it.

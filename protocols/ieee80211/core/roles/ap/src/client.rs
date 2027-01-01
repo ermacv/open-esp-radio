@@ -425,8 +425,8 @@ pub(crate) enum Stage {
 /// What a leaving client is told next.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Farewell {
-    /// A Disassociation, then a Deauthentication for the reason 2.
-    Disassociation(ReasonCode),
+    /// A Disassociation, then a Deauthentication for the second reason.
+    Disassociation(ReasonCode, ReasonCode),
     Deauthentication(ReasonCode),
     /// Nothing more is said.
     Silent,
@@ -435,7 +435,7 @@ pub(crate) enum Farewell {
 impl Farewell {
     /// What a client that leaves for `cause` is told.
     ///
-    /// SOURCE(esp32s31): inactivity and the access point's stop are a Disassociation
+    /// SOURCE(esp32s31): the vendor's: inactivity and the access point's stop are a Disassociation
     /// (4 and 2) and then a Deauthentication (2), a handshake's end (15) and
     /// a late association (2) a Deauthentication alone: pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_handle_timer_process`
@@ -446,16 +446,25 @@ impl Farewell {
     const fn of(cause: ApLeaveCause, stage: Stage) -> Self {
         match (cause, stage) {
             (ApLeaveCause::Departed, _) => Self::Silent,
-            (ApLeaveCause::Inactivity, _) => Self::Disassociation(ReasonCode::INACTIVITY),
+            (ApLeaveCause::Inactivity, _) => Self::Disassociation(
+                ReasonCode::INACTIVITY,
+                ReasonCode::PREVIOUS_AUTHENTICATION_INVALID,
+            ),
+            // An access point that stops leaves its BSS: IEEE Std 802.11-2024, Table 9-79, has 8 for the
+            // Disassociation and 3 for the Deauthentication of a station that leaves. The vendor says 2 in
+            // both (the source above), that the previous authentication is no longer valid, which a client
+            // may take for a refusal. Ours departs from the vendor here.
             (ApLeaveCause::Stopped, Stage::Associated) => {
-                Self::Disassociation(ReasonCode::PREVIOUS_AUTHENTICATION_INVALID)
+                Self::Disassociation(ReasonCode::DISASSOC_LEAVING, ReasonCode::DEAUTH_LEAVING)
+            }
+            (ApLeaveCause::Stopped, Stage::Authenticated) => {
+                Self::Deauthentication(ReasonCode::DEAUTH_LEAVING)
             }
             (ApLeaveCause::HandshakeTimeout, _) => {
                 Self::Deauthentication(ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT)
             }
             (
-                ApLeaveCause::Stopped
-                | ApLeaveCause::AssociationTimeout
+                ApLeaveCause::AssociationTimeout
                 | ApLeaveCause::SecurityMismatch
                 | ApLeaveCause::Removed,
                 _,
@@ -466,10 +475,10 @@ impl Farewell {
     /// The next frame, its reason and what is said after it.
     const fn frame(self) -> Option<(ApPeerDisconnectKind, ReasonCode, Self)> {
         match self {
-            Self::Disassociation(reason) => Some((
+            Self::Disassociation(reason, then) => Some((
                 ApPeerDisconnectKind::Disassociation,
                 reason,
-                Self::Deauthentication(ReasonCode::PREVIOUS_AUTHENTICATION_INVALID),
+                Self::Deauthentication(then),
             )),
             Self::Deauthentication(reason) => {
                 Some((ApPeerDisconnectKind::Deauthentication, reason, Self::Silent))
@@ -1079,7 +1088,7 @@ impl Place {
                     let (kind, reason, next) = farewell.frame().filter(|_| goes)?;
                     let next = match next {
                         Farewell::Silent => Leave::Clear,
-                        next @ (Farewell::Disassociation(_) | Farewell::Deauthentication(_)) => {
+                        next @ (Farewell::Disassociation(..) | Farewell::Deauthentication(_)) => {
                             Leave::Say(next, under)
                         }
                     };
