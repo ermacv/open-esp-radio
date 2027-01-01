@@ -17,6 +17,8 @@ The data's level runs beside them, below the interrupt handlers.
 `start.rs` alone names the chip. It has three functions: `start` makes everything and places it; `runs` and
 `users` hold the futures in their frames for good, the radio's and its users'.
 
+`start_with` is the same start with one service more (`services::Extra`), for a probe over this image; the images have none.
+
 It joins at 40 MHz where the network has them, and asks for a window of 32 frames.
 
 With the feature `speed` the image counts the chains that the station sent, keeps the account of hart 0's idle time

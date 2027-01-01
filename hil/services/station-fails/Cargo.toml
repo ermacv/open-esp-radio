@@ -1,0 +1,18 @@
+[package]
+name = "oer-hil-services-station-fails"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL service of a station whose radio is made to fail: each cause for which the radio asks for its own stop, by one write of the probe's"
+
+[dependencies]
+oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+postcard-schema = { version = "0.2.5", default-features = false, features = ["derive"] }
+serde = { version = "1.0.219", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true

@@ -43,6 +43,8 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
             role(&member.path),
             Some(Role::Image | Role::HilImage | Role::HilLibrary)
         ) && !member.dependencies.is_disjoint(&application)
+            // A probe may use whatever it needs, over an image's start too.
+            && !member.path.starts_with("hil/probes/")
     };
     forbidden_edges(members, |from, to| {
         on_the_entry(from)

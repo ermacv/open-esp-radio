@@ -15,6 +15,7 @@ use serde_json::json;
 
 use crate::KEYS;
 use crate::a_set;
+use crate::many;
 use crate::measured::{Joined, Went, one_after_the_other};
 use crate::network::{Listens, NEEDS, Network};
 use crate::pings;
@@ -56,6 +57,7 @@ pub fn main() -> Main {
         &[
             Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS),
             Group::built(&[("dut", &["speed"])], &a_set::CASES).leasing(&NEEDS),
+            Group::built(&[("dut", &[])], &many::OF_HE).leasing(&NEEDS),
         ],
     )
 }

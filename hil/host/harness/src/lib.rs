@@ -30,8 +30,10 @@
 
 use std::{num::NonZeroU16, process::ExitCode, sync::Arc, time::Duration};
 
+/// What [`DeviceCx::post`] gives and [`DeviceCx::wait`] takes.
+pub use oer_board_host_link::Posted;
 pub use oer_board_host_link::Stream;
-use oer_board_host_link::{Boot, CallError, Link, Posted};
+use oer_board_host_link::{Boot, CallError, Link};
 pub use oer_board_host_link::{LineShown, SaidLine, SaidValue};
 use oer_protocols_host_link_wire::{Endpoint, Key, Opens, Whole};
 use serde::Deserialize;

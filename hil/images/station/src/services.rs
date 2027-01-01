@@ -15,6 +15,28 @@ oer_protocols_hil_agent::image_keys! {
     ]
 }
 
+/// One service more than the images have, for a probe that starts as they do.
+#[cfg(target_arch = "riscv32")]
+pub trait Extra: Sized {
+    type Requests: oer_hil_agent::serve::Serve<Self, Command: oer_hil_agent::serve::Run<Self::Commander>>;
+    /// It runs the service's commands.
+    type Commander;
+    const COMMANDER: Self::Commander;
+    /// What the image announces in its Hello, the service's keys among the others.
+    const IMAGE: oer_hil_agent::Image;
+}
+
+/// The images have none.
+#[cfg(target_arch = "riscv32")]
+pub struct NoExtra;
+#[cfg(target_arch = "riscv32")]
+impl Extra for NoExtra {
+    type Requests = oer_hil_agent::NoRequests;
+    type Commander = ();
+    const COMMANDER: () = ();
+    const IMAGE: oer_hil_agent::Image = IMAGE;
+}
+
 /// What the image announces in its Hello.
 #[cfg(target_arch = "riscv32")]
 pub const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {

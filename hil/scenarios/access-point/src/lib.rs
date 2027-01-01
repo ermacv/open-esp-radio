@@ -18,14 +18,16 @@ pub use probed::main as asked_for;
 
 use std::time::{Duration, Instant};
 
-use oer_hil_host_echo::link::{Goes, LASTS, OCTETS, from_the_device_at, socket_to, to_the_device};
+use oer_hil_host_echo::link::{
+    Goes, LASTS, OCTETS, from_the_device_at, own_stops, socket_to, to_the_device,
+};
 use oer_hil_host_echo::traffic;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_access_point::{
     Akm, Client, Clients, EndRadio, Halt, Halted, Management, NetworkStands, Protection,
     RadioEnded, Read, ReadClients, Security, Stands,
 };
-use oer_hil_services_link::{Counts, ReadRefused, Refused};
+use oer_hil_services_link::{Counts, OwnStops, ReadRefused, Refused};
 use oer_lab_records::station::ACCESS_POINT_OVER_THE_ROUTER;
 use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
@@ -44,7 +46,7 @@ const DOWN: Duration = Duration::from_secs(5);
 /// The octets that go over TCP and come back.
 const STREAM: usize = 64 * 1024;
 
-const CASES: [Case; 4] = [
+const CASES: [Case; 5] = [
     Case {
         name: "wpa2",
         within: Duration::from_secs(300),
@@ -59,6 +61,11 @@ const CASES: [Case; 4] = [
         name: "again",
         within: Duration::from_secs(420),
         run: again,
+    },
+    Case {
+        name: "twenty-ends",
+        within: Duration::from_secs(1_200),
+        run: twenty_ends,
     },
     Case {
         name: "ten-seconds",
@@ -220,6 +227,38 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
         joined.leaves()?;
         awaits(cx, |now| now.iter().count() == 0)?;
     }
+    ends(cx)
+}
+
+/// The radio ends twenty times with its client on it. Each time the client is back by itself and is answered as at first.
+fn twenty_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const TIMES: u32 = 20;
+    let (network, _) = Network::named(cx, Security::Wpa3)?;
+    network.serves(cx)?;
+    let joined = network.joined_by_the_router(cx, "joined")?;
+    let first = the_one(&awaits_long(cx)?)?.protection;
+    answers(cx, "at-first")?;
+    for time in 0..TIMES {
+        ends(cx)?;
+        // The radio's end forgot the network too.
+        network.names(cx)?;
+        let begun = Instant::now();
+        network.serves(cx)?;
+        let back = the_one(&awaits_long(cx)?)?.protection;
+        cx.measure(
+            "back",
+            json!({ "time": time, "ms": begun.elapsed().as_millis() }),
+        );
+        check(back == first, format!("{back:?} behind {first:?}"))?;
+        answers(cx, &format!("behind-{time}"))?;
+    }
+    let (_, left) = joined.leaves()?;
+    let (now, own) = (stands(cx)?, own_stops(cx)?);
+    cx.measure("the-router-joined", json!(left.joins));
+    check(
+        now.interrupted == 0 && own == OwnStops::default(),
+        format!("it ended by itself: {now:?}, {own:?}"),
+    )?;
     ends(cx)
 }
 

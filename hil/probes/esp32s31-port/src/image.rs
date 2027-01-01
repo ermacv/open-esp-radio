@@ -206,6 +206,8 @@ pub(crate) enum Answer {
     Lines(service::LinesTaken),
     Stopped(service::Stopped),
     Moved(service::Moved),
+    Disturbed(service::Disturbed),
+    MemoryWatched(service::MemoryWatched),
     Reinstalled(service::Reinstalled),
     Ending(service::Ending),
 }
@@ -239,6 +241,8 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Lines(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Moved(answer) => frame.write(answer),
+            Self::Disturbed(answer) => frame.write(answer),
+            Self::MemoryWatched(answer) => frame.write(answer),
             Self::Reinstalled(answer) => frame.write(answer),
             Self::Ending(answer) => frame.write(answer),
         }

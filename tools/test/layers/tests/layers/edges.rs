@@ -87,13 +87,32 @@ pub(crate) fn a_form_of_the_same_image(from: &str, to: &str) -> bool {
                 })
 }
 
+/// A probe over an image takes that image's library, whose start it is: what it asks is asked of the image as it is.
+pub(crate) fn a_probe_over_an_image(from: &str, to: &str) -> bool {
+    from.starts_with("hil/probes/") && to.starts_with("hil/images/")
+}
+
 fn image_or_program(from: &Member, to: &Member) -> bool {
-    (image_path(&to.path) && !a_form_of_the_same_image(&from.path, &to.path))
+    (image_path(&to.path)
+        && !a_form_of_the_same_image(&from.path, &to.path)
+        && !a_probe_over_an_image(&from.path, &to.path))
         || (on_the_developers_machine(&to.path) && to.executable)
 }
 
 #[test]
-fn an_image_is_taken_by_its_forms_alone() {
+fn an_image_is_taken_by_its_forms_and_a_probe_alone() {
+    assert!(a_probe_over_an_image(
+        "hil/probes/example",
+        "hil/images/example"
+    ));
+    assert!(!a_probe_over_an_image(
+        "hil/probes/example",
+        "hil/probes/other"
+    ));
+    assert!(!a_probe_over_an_image(
+        "hil/scenarios/example",
+        "hil/images/example"
+    ));
     let image = "hil/images/example";
     for form in [
         "hil/images/example-two-harts",

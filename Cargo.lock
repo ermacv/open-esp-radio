@@ -2399,6 +2399,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-station-fails"
+version = "0.1.0"
+dependencies = [
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-images-station",
+ "oer-hil-services-link",
+ "oer-hil-services-station",
+ "oer-hil-services-station-fails",
+ "oer-ip-espressif-wifi-mac-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-values-bounded",
+ "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-hal",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-timer-facts"
 version = "0.1.0"
 dependencies = [
@@ -2618,6 +2636,7 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-link",
  "oer-hil-services-station",
+ "oer-hil-services-station-fails",
  "oer-hil-services-wifi-port",
  "oer-lab-records",
  "oer-protocols-host-link-wire",
@@ -2644,6 +2663,14 @@ dependencies = [
 
 [[package]]
 name = "oer-hil-scenarios-station-beside-others"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
+]
+
+[[package]]
+name = "oer-hil-scenarios-station-fails"
 version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
@@ -2874,6 +2901,16 @@ name = "oer-hil-services-station"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-station-fails"
+version = "0.1.0"
+dependencies = [
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
  "postcard-schema",

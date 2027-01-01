@@ -37,7 +37,7 @@ use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
 use crate::commands::{Commands, NamedNetwork};
 use crate::random::Watched;
-use crate::services;
+use crate::services::{Extra, NoExtra};
 use crate::settings::start::{PHY, SETTINGS};
 use crate::stands::{NOTHING, Reads, follow};
 
@@ -102,6 +102,15 @@ impl profile::Commander for NoCommand {}
 ///
 /// The step that refused.
 pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
+    start_with(chip, NoExtra)
+}
+
+/// The same with a service `extra`, a probe's.
+///
+/// # Errors
+///
+/// The step that refused.
+pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFault> {
     let last = chip.last();
     let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
@@ -229,7 +238,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         time.clock,
     );
     let moves = Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole));
-    let mut commands = serving((moves, commands));
+    let mut commands = serving::<_, _, X>((moves, commands));
     match runs(
         (session, (controller, &mut controller_ends), curves),
         (
@@ -268,13 +277,14 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 sampler,
                 standing,
                 commands: &mut commands,
+                extra,
             },
         },
     ) {}
 }
 
 /// What the users of the radio have.
-struct Beside<'a, C, I> {
+struct Beside<'a, C, I, X: Extra> {
     network: Made<NetworkBrand, NetPort>,
     address: &'static mut ConfigurationWatch,
     port: &'static mut NetPort,
@@ -284,7 +294,7 @@ struct Beside<'a, C, I> {
     streams: Answering<'static, MoveStream, StreamMoved>,
     /// The end that answers for the network's address.
     lease: Answering<'static, (), Address>,
-    host: Host<'a, C, I>,
+    host: Host<'a, C, I, X>,
 }
 
 /// The questions of the link and the station's commands.
@@ -292,23 +302,23 @@ type OfTheLink<C, I> = (
     Moves<'static, Heard, RadioTells, Level, C, I>,
     Commands<'static, Caps, C>,
 );
-/// What serves the host's commands: those, and beside the profile's service, which has none.
+/// What serves the host's commands: those, a probe's, and beside them the profile's, which has none.
 #[cfg(oer_profile)]
-type Serves<C, I> = (NoCommand, OfTheLink<C, I>);
+type Serves<C, I, X> = (<X as Extra>::Commander, (NoCommand, OfTheLink<C, I>));
 #[cfg(not(oer_profile))]
-type Serves<C, I> = OfTheLink<C, I>;
+type Serves<C, I, X> = (<X as Extra>::Commander, OfTheLink<C, I>);
 
 #[cfg(oer_profile)]
-const fn serving<C, I>(of_the_link: OfTheLink<C, I>) -> Serves<C, I> {
-    (NoCommand, of_the_link)
+const fn serving<C, I, X: Extra>(of_the_link: OfTheLink<C, I>) -> Serves<C, I, X> {
+    (X::COMMANDER, (NoCommand, of_the_link))
 }
 #[cfg(not(oer_profile))]
-const fn serving<C, I>(of_the_link: OfTheLink<C, I>) -> Serves<C, I> {
-    of_the_link
+const fn serving<C, I, X: Extra>(of_the_link: OfTheLink<C, I>) -> Serves<C, I, X> {
+    (X::COMMANDER, of_the_link)
 }
 
 /// What the console has, and the runner of all.
-struct Host<'a, C, I> {
+struct Host<'a, C, I, X: Extra> {
     runner: Runner<'a>,
     /// How often the random source was refused by its own health tests.
     random_failures: &'a Latest<u32>,
@@ -325,11 +335,13 @@ struct Host<'a, C, I> {
     /// Where the station stands.
     standing: StationWatch<'static>,
     /// What serves the host's commands. It stays where the start made it.
-    commands: &'a mut Serves<C, I>,
+    commands: &'a mut Serves<C, I, X>,
+    /// A probe's own service.
+    extra: X,
 }
 
 /// The radio's futures lie here, and none of them ends.
-fn runs<C: Clock, I: Idles>(
+fn runs<C: Clock, I: Idles, X: Extra>(
     (session, (controller, ends), curves): (
         station::Session,
         (station::Controller, &mut station::ControllerEnds),
@@ -337,7 +349,7 @@ fn runs<C: Clock, I: Idles>(
     ),
     (engines, random): (&mut impl Engines, &mut impl RandomSource),
     timer: &impl Timer,
-    beside: Beside<'_, C, I>,
+    beside: Beside<'_, C, I, X>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
     pinned!(control = controller.run(ends, engines, random, timer));
@@ -345,14 +357,14 @@ fn runs<C: Clock, I: Idles>(
 }
 
 /// Those of the network lie here.
-fn users<C: Clock, I: Idles>(
+fn users<C: Clock, I: Idles, X: Extra>(
     (radio, control, curves): (
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
     ),
     timer: &impl Timer,
-    beside: Beside<'_, C, I>,
+    beside: Beside<'_, C, I, X>,
 ) -> Infallible {
     let Beside {
         network: Made { mut service, ends },
@@ -388,7 +400,7 @@ fn users<C: Clock, I: Idles>(
 
 /// Those of the console lie here, apart from the others, so that no frame of a call has them all; and the executor runs
 /// each for good.
-fn consoles<C: Clock, I: Idles>(
+fn consoles<C: Clock, I: Idles, X: Extra>(
     (radio, control, curves): (
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
@@ -399,7 +411,7 @@ fn consoles<C: Clock, I: Idles>(
         Pin<&mut impl Future<Output = ()>>,
     ),
     timer: &impl Timer,
-    host: Host<'_, C, I>,
+    host: Host<'_, C, I, X>,
 ) -> Infallible {
     let Host {
         runner,
@@ -414,6 +426,7 @@ fn consoles<C: Clock, I: Idles>(
         sampler,
         standing,
         commands,
+        extra,
     } = host;
     let on_hart = runner.hart.on_hart();
     let stands = Latest::new(NOTHING);
@@ -424,21 +437,22 @@ fn consoles<C: Clock, I: Idles>(
         clock: &clock,
     };
     #[cfg(oer_profile)]
-    let mut reads = (
+    let reads = (
         oer_hil_agent::profile::served(sampler),
         (NothingRead, reads),
     );
     #[cfg(not(oer_profile))]
-    let (core::marker::PhantomData, mut reads) = (sampler, (NothingRead, reads));
+    let (core::marker::PhantomData, reads) = (sampler, (NothingRead, reads));
+    let mut reads = (extra, reads);
     pinned!(follows = follow(standing, ask_lease, &clock, &stands));
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, timer).await;
-            oer_hil_agent::serve::<Requests, _, _>(
+            oer_hil_agent::serve::<oer_hil_agent::Either<X::Requests, Requests>, _, _>(
                 console.stream(),
                 boot,
                 (last, timer),
-                services::IMAGE,
+                X::IMAGE,
                 Mount {
                     writer,
                     observer: &mut reads,

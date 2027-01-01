@@ -9,6 +9,7 @@ library is that of [`station`](../station/README.md).
 | `he-basic-0-9` | HE, 0 to 9 | HE |
 | `he-basic-0-11` | HE, 0 to 11, which the station has not | HT |
 | `ht` | HT | HT |
+| `fifty-runs` | HE, 0 to 9 | HE, fifty times in one boot, as the case of that name of [`station`](../station/README.md) |
 
 **That a join was one of HE has three witnesses:** the Association Request, which the laptop hears, with the HE-MCSs and
 the powers written down in the scenario octet for octet; the router's program, which holds the station for one of HE; and the rate
