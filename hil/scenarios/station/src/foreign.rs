@@ -176,11 +176,13 @@ fn network_of(
             Moves::GivesStream => {
                 let ms = u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX);
                 let way = StreamWay::ToTheHost { ms };
-                let streamed = streams(cx, address, way, traffic::read_stream)?;
+                let streamed = streams(cx, address, way, |address| {
+                    traffic::read_stream((address, traffic::ECHO))
+                })?;
                 (streamed.told, streamed.whole)
             }
             Moves::TakesStream => {
-                let host = |address| traffic::write_stream(address, LASTS);
+                let host = |address| traffic::write_stream((address, traffic::ECHO), LASTS);
                 let streamed = streams(cx, address, StreamWay::FromTheHost, host)?;
                 (streamed.told, streamed.whole)
             }
