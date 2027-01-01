@@ -39,8 +39,8 @@ const CASES: [Case; 6] = [
     },
     Case {
         name: "completion",
-        within: Duration::from_secs(120),
-        run: completion,
+        within: WITHIN,
+        run: |cx| comes_back(cx, Cause::Completion),
     },
     Case {
         name: "five-in-a-row",
@@ -124,7 +124,18 @@ fn is_told(own: &OwnStops, cause: Cause) -> bool {
                 ..*own
             } == none
         }
-        Cause::Completion => false,
+        Cause::Completion => {
+            matches!(
+                own.transmit,
+                Some(TransmitSaw {
+                    end: ChainEnd::Status { status: 3, .. },
+                    ..
+                })
+            ) && OwnStops {
+                transmit: None,
+                ..*own
+            } == none
+        }
     }
 }
 
@@ -141,7 +152,7 @@ fn fails(
     cx: &mut Cx<'_>,
     address: Ipv4Addr,
     cause: Cause,
-    is_over: impl Fn(LinkStands) -> bool,
+    (is_over, why): (impl Fn(LinkStands) -> bool, Why),
 ) -> Result<Failed, Failure> {
     let socket = socket_to(address)?;
     let before = own_stops(cx)?;
@@ -152,7 +163,11 @@ fn fails(
     std::thread::sleep(Duration::from_secs(1));
     let begun = Instant::now();
     let provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
-    cx.measure("provoked", json!(format!("{cause:?}: {provoked:?}")));
+    cx.measure("provoked", json!(format!("{cause:?}: {provoked:x?}")));
+    check(
+        matches!(provoked, Provoked::Written { .. }),
+        format!("{cause:?} was not made: {provoked:?}"),
+    )?;
     let mut said = Vec::new();
     let mut stopped = None;
     let came = loop {
@@ -189,10 +204,10 @@ fn fails(
             "whole_ms": took.as_millis(),
         }),
     );
-    let why = stands(cx)?.last_failure;
+    let said_last = stands(cx)?.last_failure;
     check(
-        why == Some(Why::PortFailed),
-        format!("the station says that its link ended by {why:?}"),
+        said_last == Some(why),
+        format!("the station says that its link ended by {said_last:?}"),
     )?;
     check(
         own.stops == before.stops.wrapping_add(1),
@@ -219,7 +234,7 @@ fn comes_back(cx: &mut Cx<'_>, cause: Cause) -> Result<(), Failure> {
     cx.measure("sent-before", json!({ "mbit_per_s": before }));
     for time in 0..TIMES {
         let linked = |link| matches!(link, LinkStands::Linked(_));
-        let failed = fails(cx, address, cause, linked)?;
+        let failed = fails(cx, address, cause, (linked, Why::PortFailed))?;
         let well = Instant::now();
         address = leases(cx, LINK)?;
         let behind = sends(cx, address)?;
@@ -244,55 +259,27 @@ fn comes_back(cx: &mut Cx<'_>, cause: Cause) -> Result<(), Failure> {
     leaves(cx)
 }
 
-/// Whether the word of a completion takes a store. Told, and nothing judged but that the station goes on.
-fn completion(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let address = joined(cx)?;
-    let before = own_stops(cx)?;
-    for _ in 0..TIMES {
-        let provoked = cx.device(DUT)?.call(
-            Provoke {
-                cause: Cause::Completion,
-            },
-            ANSWER,
-        )?;
-        let (stored, kept) = match provoked {
-            Provoked::Written { before, behind } => ((before & !0xf000) | 0x3000, behind),
-            Provoked::NoRadio => return Err(Failure::Fail("no radio runs".to_owned())),
-        };
-        cx.measure(
-            "completion",
-            json!({ "answer": format!("{provoked:x?}"), "takes_a_store": stored == kept }),
-        );
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    let sent = sends(cx, address)?;
-    cx.measure("sends-behind-it", json!({ "mbit_per_s": sent }));
-    let own = own_stops(cx)?;
-    cx.measure(
-        "own-stops",
-        json!(format!("{before:?} before, {own:?} behind")),
-    );
-    leaves(cx)
-}
-
 /// The fatal assertion each time that the link stands again: behind the fifth in a row the radio stays off, until the
 /// host asks for the network anew.
 fn five_in_a_row(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let mut address = joined(cx)?;
     for time in 1..=IN_A_ROW {
         let last = time == IN_A_ROW;
-        let failed = fails(cx, address, Cause::Fatal, |link| match link {
+        let is_over = |link| match link {
             LinkStands::Linked(_) => !last,
             LinkStands::GivenUp(_) => last,
             LinkStands::None | LinkStands::Interrupted(_) => false,
-        })?;
+        };
+        // A radio that is off is the last failure's word: the record has the cause of both.
+        let why = if last { Why::Radio } else { Why::PortFailed };
+        let failed = fails(cx, address, Cause::Fatal, (is_over, why))?;
         check(
             is_told(&failed.own, Cause::Fatal),
             format!("the assertion is told so: {:?}", failed.own),
         )?;
         if last {
             check(
-                failed.said.last() == Some(&LinkStands::GivenUp(Why::PortFailed)),
+                failed.said.last() == Some(&LinkStands::GivenUp(Why::Radio)),
                 format!("it gave up by {:?}", failed.said.last()),
             )?;
         } else {
@@ -302,7 +289,7 @@ fn five_in_a_row(cx: &mut Cx<'_>) -> Result<(), Failure> {
     std::thread::sleep(SOON);
     let now = stands(cx)?.link;
     check(
-        now == LinkStands::GivenUp(Why::PortFailed),
+        now == LinkStands::GivenUp(Why::Radio),
         format!("behind {SOON:?} the station says {now:?}"),
     )?;
     let begun = Instant::now();

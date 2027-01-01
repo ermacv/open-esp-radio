@@ -27,7 +27,7 @@ pub enum Cause {
     Walker,
     /// No chain has an end any more.
     NoEnd,
-    /// The word of a queue's completion is written, to see whether it takes a status that has no name. The radio goes on.
+    /// A chain's end is given a status that has no name, before the port reads it.
     Completion,
 }
 
@@ -38,6 +38,8 @@ pub enum Provoked {
         before: u32,
         behind: u32,
     },
+    /// No chain ended while the probe waited for one.
+    NoChain,
     /// No radio runs.
     NoRadio,
 }

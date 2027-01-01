@@ -2410,6 +2410,8 @@ dependencies = [
  "oer-hil-services-station-fails",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-values-bounded",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-hal",
 ]

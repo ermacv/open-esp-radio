@@ -3266,3 +3266,8 @@ description = "SOURCE: s31-a, an access point with the access point's half of th
 [[sources]]
 id = "BLOB_LIBPP_ONE_RECEIVE_RING_20270101"
 description = "SOURCE: Blobray, esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, 2027-01-01. Nothing was found by which the MAC sorts what it receives into more than one ring, by TID, access category or interface. Complete libpp[hal_mac.o]::hal_mac_rx_set_base is one store of its argument at 0x20104084. Complete libpp[pp.o]::ppEnqueueRxq puts a frame at the end of one list whatever its TID, and complete libpp[pp.o]::ppDequeueRxq_Locked takes the first of it. What the vendor calls a receive queue is none: complete libpp[hal_mac.o]::hal_mac_set_rxq_policy(queue, on) sets, or clears, bit 8 and then bit 1 of the word at 0x201040d8 + 4 * queue, which says what an interface takes. Searched: the symbols of libpp by rxq, rx_set, rxbuf, rx_link, rx_base, rx_dscr and policy, these bodies and libpp[hal_mac.o]::mac_last_rxbuf_init, and the registers of this model that are named for receiving. Not read whole: wDev_Rxbuf_Init, whose calls were not followed. Not searched: what words without a name do."
+
+[[sources]]
+id = "HW_WIFIMAC_TX_COMPLETION_IS_WRITTEN_20270101"
+kind = "unattested-hil-observation"
+description = "SOURCE: branch eng/764-8-station-fails at 14a122473, 2027-01-01, s31-c rev v0.0, run station-fails-1798826388008074580, case completion: a linked station, no chain of its own ending between the store and the read. Status 3 stored by the hart into bits 15:12 of PRIMARY of queue 2 (the element 5), 0x02df0000 before, read back as 0x02df3000, and stood for two seconds; it raised nothing."

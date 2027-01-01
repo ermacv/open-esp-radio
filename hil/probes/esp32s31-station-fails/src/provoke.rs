@@ -7,7 +7,12 @@ use core::sync::atomic::{AtomicU32, Ordering, fence};
 use oer_hil_services_station_fails::{Cause, Provoked};
 use oer_ip_espressif_wifi_mac_block::registers;
 use oer_portable_machine_mmio::Instance;
+use oer_portable_machine_riscv::interrupt_free;
+use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_hal::instances::WifiMac;
+
+/// The queues of the network's frames.
+const QUEUES: usize = 4;
 
 /// The MAC's words that are read and written here. None of them is an address that the MAC reads or writes memory by, and
 /// a read changes none.
@@ -20,8 +25,10 @@ enum Word {
     SecondEnable,
     SecondRaw,
     CcaControl,
-    /// The completion of best effort's queue, 2, whose element is 7 - 2.
-    Completion,
+    /// The queues whose chain has ended, a bit each.
+    Complete,
+    /// How the chain of a queue ended, 0 to 3, whose element is 7 less the queue.
+    Completion(Index<QUEUES>),
 }
 
 impl Word {
@@ -32,7 +39,9 @@ impl Word {
             Self::SecondEnable => registers::interrupt_1_enable::OFFSET,
             Self::SecondRaw => registers::interrupt_1_raw::OFFSET,
             Self::CcaControl => registers::cca_control::OFFSET,
-            Self::Completion => const { registers::primary::OFFSET + 5 * 0x7c },
+            Self::Complete => registers::complete_state::OFFSET,
+            Self::Completion(queue) => registers::primary::OFFSET
+                .wrapping_add(7_usize.wrapping_sub(queue.get()).wrapping_mul(0x7c)),
         }
     }
 
@@ -117,11 +126,7 @@ pub(crate) fn provoke(cause: Cause) -> Provoked {
             Word::CcaControl,
             Word::CcaControl.read() & !(3 << 14) | 2 << 14,
         ),
-        // Status 3 at bits 15:12.
-        Cause::Completion => (
-            Word::Completion,
-            Word::Completion.read() & !(0xf << 12) | 3 << 12,
-        ),
+        Cause::Completion => return interrupt_free(ends_without_a_name),
         Cause::Walker => return leads_away(),
     };
     let before = at.read();
@@ -130,6 +135,29 @@ pub(crate) fn provoke(cause: Cause) -> Provoked {
         before,
         behind: at.read(),
     }
+}
+
+/// The next chain that ends gets status 3, which the model does not name. No interrupt comes between its end and the store,
+/// so the port reads the status behind it: the word takes a store (HW_WIFIMAC_TX_COMPLETION_IS_WRITTEN_20270101).
+///
+/// It holds every level off for 10 ms at the most: the probe's own, in an image whose radio is made to fail.
+fn ends_without_a_name() -> Provoked {
+    /// A read of the MAC takes some tens of the hart's cycles: 10 ms by the least of them.
+    const LOOKS: u32 = 100_000;
+    for _ in 0..LOOKS {
+        let ended = Word::Complete.read();
+        let Some(queue) = Index::every().find(|queue| ended >> queue.get() & 1 == 1) else {
+            continue;
+        };
+        let at = Word::Completion(queue);
+        let before = at.read();
+        at.write(before & !registers::primary::STATUS_MASK | 3 << registers::primary::STATUS_START);
+        return Provoked::Written {
+            before,
+            behind: at.read(),
+        };
+    }
+    Provoked::NoChain
 }
 
 /// The link of the descriptor that the walker is at, turned to memory of this probe.

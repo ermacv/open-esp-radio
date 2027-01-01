@@ -10,7 +10,7 @@ stop, and the probe makes it by a write or two (`src/provoke.rs`). Nothing of it
 | `Nothing` | the second bank's collision of BSS colors, its enable and its RAW word: it raises the first bank's line, whose STATUS says nothing (`HW_WIFIMAC_SECOND_BANK_RAISES_THE_FIRST_S_SOURCE_20261225`) |
 | `Walker` | the link of the descriptor that the walker is at, turned to four descriptors of the probe's own |
 | `NoEnd` | 2 in bits 15:14 of `CCA_CONTROL`, by which a chain has no end |
-| `Completion` | status 3 into a queue's completion word, and the word read behind it: whether it takes a store is not known |
+| `Completion` | status 3 into the completion word of the next chain that ends, before the port reads it: no interrupt is taken from the chain's end to the store (`HW_WIFIMAC_TX_COMPLETION_IS_WRITTEN_20270101`) |
 
 What the radio saw is read by the link service's `ReadOwnStops`. The scenario is
 [`station-fails`](../../scenarios/station-fails/README.md).
