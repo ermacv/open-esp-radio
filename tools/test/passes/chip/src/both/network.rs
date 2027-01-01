@@ -5,7 +5,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -50,7 +50,7 @@ use crate::radio::Session;
 use crate::role::{BUFFERS, CLIENTS, PEERS, ROUTER};
 use crate::says::{Axis, asked, cases, frames, grows, of_clients, over};
 use crate::whole::{
-    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds,
+    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds,
     Way as Plays, address, plays,
 };
 use crate::{link, role};
@@ -181,7 +181,7 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
     let (its_radio, its_net) = bridged::<B>(Between::Station);
     let (own_radio, own_net) = bridged::<O>(Between::AccessPoint);
     let mut radio: Networks<'_, '_, B, O> = Both::new(its_radio, own_radio);
-    let now = Cell::new(Instant::from_micros(1));
+    let now = CaseTime::from(Instant::from_micros(1));
     let mut room = Box::new(MaybeUninit::uninit());
     let mut fragments = [const { FragmentContext::new() }; 3];
     let mut engine: Occupied<'_, Engine<'_, '_, '_, T, S, C, Q, W>> = Engine::place(
@@ -259,7 +259,6 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
         lane: &mut radio_lane,
     };
     let mut net_radio = Joined(&mut radio);
-    let timer = Moves(&now);
     let (mut events, mut draws, mut reads) = ((), NoDraw, Rounds);
     macro_rules! serve {
         () => {
@@ -276,7 +275,7 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
                 },
                 &mut told,
                 (&Nobody, &Nobody),
-                &timer,
+                &now,
             )
         };
     }
@@ -293,7 +292,7 @@ fn both<'id, B: Brand, O: Brand, R, U, T, S, C, Q, W>(
         let mut cx = Context::from_waker(Waker::noop());
         let mut starts = pin!(serve!());
         loop {
-            now.set(now.get().saturating_add(Duration::from_micros(10)));
+            let _ = now.passes(Duration::from_micros(10));
             let _ = starts.as_mut().poll(&mut cx);
             session.answers(&mut cx);
             if controller.take().is_some() {

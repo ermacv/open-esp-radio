@@ -32,6 +32,7 @@ oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/mo
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
+oer-protocols-ieee80211-wire = { path = "../../../../protocols/ieee80211/wire" }
 oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
 oer-protocols-network-wire = { path = "../../../../protocols/network/wire" }
 oer-portable-values-wire = { path = "../../../../portable/values/wire" }

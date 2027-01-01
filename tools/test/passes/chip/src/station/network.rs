@@ -5,7 +5,7 @@
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -52,7 +52,7 @@ use crate::radio::Session;
 use crate::role::{AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, ROUTER, STATION};
 use crate::says::{Axis, asked_or_told, cases, frames, grows, over};
 use crate::whole::{
-    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
+    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
     address, plays, told_way,
 };
 
@@ -138,7 +138,7 @@ fn station<'id, B: Brand, R, S, U>(
         ),
         Between::Station,
     );
-    let now = Cell::new(Instant::from_micros(1));
+    let now = CaseTime::from(Instant::from_micros(1));
     let mut room = Box::new(MaybeUninit::uninit());
     let mut fragments = [const { FragmentContext::new() }; 3];
     let mut engine: Occupied<'_, Engine<'_, '_, '_, S>> = Engine::place(
@@ -192,7 +192,6 @@ fn station<'id, B: Brand, R, S, U>(
         lane: &mut radio_lane,
     };
     let mut net_radio = Joined(radio);
-    let timer = Moves(&now);
     let (mut events, mut draws, mut reads) = ((), NoDraw, Rounds);
     macro_rules! serve {
         () => {
@@ -209,7 +208,7 @@ fn station<'id, B: Brand, R, S, U>(
                 },
                 &mut told,
                 (&Nobody, &Nobody),
-                &timer,
+                &now,
             )
         };
     }
@@ -226,7 +225,7 @@ fn station<'id, B: Brand, R, S, U>(
         let mut cx = Context::from_waker(Waker::noop());
         let mut starts = pin!(serve!());
         loop {
-            now.set(now.get().saturating_add(Duration::from_micros(10)));
+            let _ = now.passes(Duration::from_micros(10));
             let _ = starts.as_mut().poll(&mut cx);
             session.answers(&mut cx);
             if controller.take().is_some() {

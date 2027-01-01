@@ -185,6 +185,13 @@ impl Ends {
     }
 }
 
+/// The first octets of a frame: of a beacon, of data for the group, and of data with QoS.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1.
+pub(crate) const BEACON: u8 = 0x80;
+pub(crate) const DATA: u8 = 0x08;
+pub(crate) const QOS_DATA: u8 = 0x88;
+
 /// What a frame of ours carries, as far as a scenario asks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Carries<'f> {
@@ -208,14 +215,18 @@ fn is_of_a_lease(packet: &[u8]) -> bool {
         .any(|port| to == Some(&port.to_be_bytes()))
 }
 
-/// What `frame`, one of QoS Data that we put on the air, carries: none where it is not of one packet in the open.
+/// What `frame`, one of data that we put on the air, carries: none where it is not of one packet in the open. One for the group
+/// is none of QoS.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1 (Protected Frame), 9.2.4.5 (A-MSDU Present, bit 7) and 9.3.2.1.
 pub(crate) fn carries(frame: &[u8]) -> Option<Carries<'_>> {
-    const QOS_DATA: usize = 26;
     const SNAP: usize = 8;
-    let is_plain = frame.get(1)? & 0x40 == 0 && frame.get(24)? & 0x80 == 0;
-    let (snap, packet) = frame.get(QOS_DATA..)?.split_at_checked(SNAP)?;
+    let (header, is_one) = match *frame.first()? {
+        QOS_DATA => (26, frame.get(24)? & 0x80 == 0),
+        _ => (24, true),
+    };
+    let is_plain = frame.get(1)? & 0x40 == 0 && is_one;
+    let (snap, packet) = frame.get(header..)?.split_at_checked(SNAP)?;
     if !is_plain || snap.get(..6)? != [0xaa, 0xaa, 3, 0, 0, 0] {
         return None;
     }

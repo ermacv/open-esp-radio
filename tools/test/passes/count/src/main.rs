@@ -13,6 +13,7 @@ use oer_os_process::Parent;
 
 use crate::checkout::{Asked, Read, ready};
 
+mod beacon;
 mod build;
 mod calls;
 mod checkout;
