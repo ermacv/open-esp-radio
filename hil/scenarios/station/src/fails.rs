@@ -3,7 +3,9 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use oer_hil_host_echo::link::{Goes, OCTETS, from_the_device, own_stops, paced, socket_to, speed};
+use oer_hil_host_echo::link::{
+    Goes, OCTETS, first_echo, from_the_device, own_stops, paced, socket_to, speed,
+};
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_link::{ChainEnd, HandlerCause, OwnStops, RingSaw, TransmitSaw};
 use oer_hil_services_station::{Connect, Connected, LinkStands, Security, Why};
@@ -237,12 +239,14 @@ fn comes_back(cx: &mut Cx<'_>, cause: Cause) -> Result<(), Failure> {
         let failed = fails(cx, address, cause, (linked, Why::PortFailed))?;
         let well = Instant::now();
         address = leases(cx, LINK)?;
+        let to_the_echo = first_echo(address, LINK)?;
         let behind = sends(cx, address)?;
         cx.measure(
             "came-back",
             json!({
                 "time": time,
                 "to_the_stop_ms": failed.to_the_stop.as_millis(),
+                "to_the_echo_ms": to_the_echo.as_millis(),
                 "mbit_per_s": behind,
             }),
         );

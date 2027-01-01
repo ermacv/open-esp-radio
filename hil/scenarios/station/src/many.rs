@@ -3,7 +3,8 @@
 use std::time::{Duration, Instant};
 
 use oer_hil_host_echo::link::{
-    BEHIND, Goes, OCTETS, counted, mbit, moved, moves, opens, own_stops, paced, socket_to, way_to,
+    BEHIND, Goes, OCTETS, counted, first_echo, mbit, moved, moves, opens, own_stops, paced,
+    socket_to, way_to,
 };
 use oer_hil_host_harness::{Case, Cx, Failure, check};
 use oer_hil_services_link::{MoveDatagrams, OwnStops, Way};
@@ -41,12 +42,14 @@ const TEN: usize = 10;
 /// How long data goes each way in a run, in milliseconds.
 const TWO_SECONDS: u32 = 2_000;
 /// More than the image takes at either format: it says how fast that is.
-const OFFERED: u64 = 80_000_000;
+const OFFERED: u64 = 120_000_000;
 
 struct Run {
     linked: Linked,
     /// From the Connect, which starts the radio, to the link.
     to_the_link: Duration,
+    /// From the address to the first echo.
+    to_the_echo: Duration,
     from_it: f64,
     to_it: f64,
 }
@@ -62,6 +65,7 @@ fn fifty(cx: &mut Cx<'_>, format: RouterFormat) -> Result<(), Failure> {
             json!({
                 "number": number,
                 "to_the_link_ms": run.to_the_link.as_millis(),
+                "to_the_echo_ms": run.to_the_echo.as_millis(),
                 "mbit_per_s_from_it": run.from_it,
                 "mbit_per_s_to_it": run.to_it,
             }),
@@ -141,6 +145,7 @@ fn one(cx: &mut Cx<'_>, network: &Network) -> Result<Run, Failure> {
     let linked = joins(cx, LINK)?;
     let to_the_link = begun.elapsed();
     let address = leases(cx, LINK)?;
+    let to_the_echo = first_echo(address, LINK)?;
     let socket = socket_to(address)?;
     let own = opens(&socket)?;
     let posted = cx.device(DUT)?.post(MoveDatagrams {
@@ -159,6 +164,7 @@ fn one(cx: &mut Cx<'_>, network: &Network) -> Result<Run, Failure> {
     Ok(Run {
         linked,
         to_the_link,
+        to_the_echo,
         from_it: mbit(octets, us).unwrap_or(0.0),
         to_it: mbit(taken.octets.into(), taken.us.into()).unwrap_or(0.0),
     })
