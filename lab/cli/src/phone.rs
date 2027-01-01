@@ -337,6 +337,7 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
                         RouterCoexistence::Heeded { scan_seconds }
                     }),
                 forward_host: None,
+                told: None,
             },
         )?;
         println!("network: {:?}, {profile}", args.security);

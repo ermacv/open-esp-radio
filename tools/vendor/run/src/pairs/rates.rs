@@ -44,7 +44,7 @@ impl Ieee80211Capabilities for Minted {
         ),
         station_receive_filters: ReceiveRule::BSS_MEMBER
             .union(ReceiveRule::OtherBssManagement.set()),
-        access_point_receive_filters: ReceiveRule::BSS_MEMBER,
+        access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::Keyless.set()),
         rx_block_ack_max_tid: Tid::constant::<7>(),
         rx_block_ack_max_window: Some(
             oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),

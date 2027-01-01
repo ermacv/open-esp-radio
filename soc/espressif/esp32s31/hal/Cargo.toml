@@ -25,6 +25,7 @@ oer-ip-espressif-sha-block = { path = "../../../../ip/espressif/sha/block" }
 oer-ip-espressif-timg-block = { path = "../../../../ip/espressif/timg/block" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-tsens-block = { path = "../../../../ip/espressif/tsens/block" }
+oer-ip-riscv-clic-block = { path = "../../../../ip/riscv/clic/block" }
 oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../ip/espressif/usb-serial-jtag/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
@@ -56,6 +57,7 @@ oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../soc/
 oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../ip/modem-syscon/block" }
 oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../ip/modem-lpcon/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-block = { path = "../ip/hp-sys/block" }
+oer-soc-espressif-esp32s31-ip-interrupt-core-block = { path = "../ip/interrupt-core/block" }
 oer-ip-espressif-lp-ana-block = { path = "../../../../ip/espressif/lp-ana/block" }
 oer-soc-espressif-esp32s31-ip-efuse-block = { path = "../ip/efuse/block" }
 oer-soc-espressif-esp32s31-ip-lp-periclkrst-block = { path = "../ip/lp-periclkrst/block" }

@@ -4,6 +4,7 @@
 
 use super::receive::{IPV4, asks, ciphered, data, meta, refusals_ap, tags, uplink, verified};
 use super::*;
+use oer_protocols_ieee80211_contracts_lower_mac::{RxEvidence, RxMeta};
 
 const UP0: WmmUserPriority = WmmUserPriority::UP0;
 const UP5: WmmUserPriority = WmmUserPriority::UP5;
@@ -407,13 +408,24 @@ fn a_number_a_sleeper_may_have_seen_is_not_drawn_again() {
 fn a_client_is_verified_by_new_frames_under_its_key_alone() {
     on_keyed_clients(|engine, mut around| {
         let other = engine.parts.0.last_heard(Client::new(1).unwrap());
-        let mut hear = |frame: &[u8], meta| {
+        let mut last = engine
+            .parts
+            .0
+            .last_heard(Client::new(0).unwrap())
+            .unwrap()
+            .frame;
+        let mut hear = |frame: &[u8], meta: RxMeta| {
             around.pass(1_000);
             around.port.land(frame, meta);
             let _ = engine.received(&mut around.turn());
             let now = Instant::from_micros(around.micros);
             let heard = engine.parts.0.last_heard(Client::new(0).unwrap()).unwrap();
-            assert_eq!(heard.frame, now);
+            // Of data that the port has no key for not even that it came is known of the client.
+            let keyless = frame[0] & 0x0c == 0x08
+                && frame[1] & 0x40 != 0
+                && meta.crypto == RxEvidence::Unavailable;
+            last = if keyless { last } else { now };
+            assert_eq!(heard.frame, last);
             assert_eq!(engine.parts.0.last_heard(Client::new(1).unwrap()), other);
             (heard.verified, now)
         };

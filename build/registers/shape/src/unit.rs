@@ -126,6 +126,9 @@ pub struct DivisionEntry {
     /// (`%s`) with every element.
     #[serde(default)]
     pub registers: Vec<String>,
+    /// Byte registers of shared divisions that it reads and never writes.
+    #[serde(default)]
+    pub observes: Vec<String>,
     /// Its fields of words of write triggers that divisions split.
     #[serde(default)]
     pub triggers: Vec<TriggerFields>,
@@ -598,6 +601,7 @@ impl Unit {
             }
             reached.push(words);
         }
+        observe(&block, &file.divisions, &mut reached)?;
         if let Some(undivided) = &file.undivided {
             let entity = format!("{name}.undivided");
             if undivided.reason.trim().is_empty() {
@@ -1224,6 +1228,46 @@ fn take(
             .extend(split.fields.iter().cloned());
     }
     Ok(reached)
+}
+
+/// Give each division the bytes that it observes: whole registers of a shared division, whose holders all store them,
+/// so that one more who reads them takes nothing from anybody.
+fn observe(
+    block: &BlockType,
+    divisions: &[DivisionEntry],
+    reached: &mut [Reached],
+) -> Result<(), Error> {
+    for (position, division) in divisions.iter().enumerate() {
+        for name in &division.observes {
+            let fail = |why: &str| {
+                let entity = format!("{}.{}", block.name(), division.name);
+                Error::new(&entity, format!("{name} {why}"))
+            };
+            let observed = block
+                .elements
+                .iter()
+                .filter(|element| element.key == *name)
+                .map(|element| element.offset)
+                .collect::<BTreeSet<_>>();
+            if observed.is_empty() {
+                return Err(fail("is no register of the type"));
+            }
+            let shared = divisions.iter().zip(reached.iter()).any(|(holder, words)| {
+                holder.shared
+                    && observed.is_subset(&words.owned)
+                    && observed.is_subset(&words.bytes)
+            });
+            if !shared || division.shared {
+                return Err(fail(
+                    "is observed, which is for the bytes of a shared division, by one that is not",
+                ));
+            }
+            if let Some(words) = reached.get_mut(position) {
+                words.observed_shared.extend(observed);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The words of a shared division: whole ones, each a register every context

@@ -131,8 +131,8 @@ fn a_station_joins_a_network_that_another_tells_of() {
             let settings = he_settings(&seen);
             let by_he = request_elements(&request).contains(&(255, Some(35)));
             match settings[1..] {
-                [StationHe::He(association)] if by_he => {
-                    assert_eq!(association.set(), Some(set));
+                [StationHe::He { set: told, .. }] if by_he => {
+                    assert_eq!(told, Some(set));
                 }
                 [] if !by_he => {}
                 _ => panic!("{settings:?}"),
@@ -146,7 +146,8 @@ fn a_station_joins_a_network_that_another_tells_of() {
     }
 }
 
-/// The link stands by the beacons of the transmitting network that tell of its set, whether they tell of it or not; by
+/// The link stands by the beacons of the transmitting network that tell of its set, whether they tell of it or not, but for
+/// one that says all the set's networks (11.1.3.8.3); by
 /// no other, and by no Probe Response of the transmitting network, which does not say that the others are there.
 #[test]
 fn a_link_stands_by_the_beacons_of_its_set_alone() {
@@ -155,6 +156,11 @@ fn a_link_stands_by_the_beacons_of_its_set_alone() {
         telling((3, INDEX + 1, b"other"), &own, &[]),
         telling((3, INDEX, b"other"), &own, &[]),
     );
+    let gone = |octet| {
+        let mut capabilities = std::vec![0; 11];
+        capabilities[10] = octet;
+        with_element(&silent, &element(127, &capabilities))
+    };
     let mut answer = told(&own);
     answer[0] = 0x50;
     answer[4..10].copy_from_slice(&LOCAL);
@@ -163,7 +169,9 @@ fn a_link_stands_by_the_beacons_of_its_set_alone() {
     hidden[name.unwrap()..][..SSID.len()].fill(0);
     for (what, frame, holds) in [
         ("told", told(&own), true),
-        ("not told of this time", silent, true),
+        ("not told of this time", silent.clone(), true),
+        ("a part of the set, and not ours", gone(0xfe), true),
+        ("all of the set, and not ours", gone(1), false),
         ("a hidden name", hidden, true),
         ("another in its place", renamed, false),
         ("another size", telling((4, INDEX, SSID), &own, &[]), false),

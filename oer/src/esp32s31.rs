@@ -15,6 +15,8 @@ pub use oer_soc_espressif_esp32s31_composition::{
     entry,
     start::{Chip, First, Hart0, StartFault, Time, Timer},
 };
+/// Both harts of the chip, which its restart and a fault of the program's own take.
+pub use oer_soc_espressif_esp32s31_hal::system::cores::Cores;
 /// The interrupt table and its tokens.
 pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts, Runner};
 /// How long a hart waited for an interrupt, in an image of the `cpu-load` class.

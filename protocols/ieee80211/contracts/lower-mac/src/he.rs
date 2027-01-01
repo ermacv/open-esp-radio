@@ -43,7 +43,13 @@ pub enum StationHe {
     /// color included, which replaces the scan's for the MAC and the
     /// station's HE transmissions), the AID and the minimum MPDU start
     /// spacing.
-    He(HeAssociation),
+    He {
+        /// They.
+        association: HeAssociation,
+        /// The BSS's place in its set, where it is in one: as [`Self::Bss`] told it. It lies beside the association, which every
+        /// peer's rate controller keeps.
+        set: Option<BssidSet>,
+    },
     /// In a standing association: its BSS has this color from now on, as a later HE Operation or an
     /// announced change says (IEEE Std 802.11-2024, 26.11.4). Nothing else of the association changes, nor
     /// how the reports of a sounding go. Behind [`Self::Off`] it says nothing.
@@ -160,7 +166,6 @@ pub struct HeAssociation {
     default_packet_extension: oer_protocols_ieee80211_wire::he::DefaultPeDuration,
     max_co_hosted_bssid_indicator: Option<MaxCoHostedBssidIndicator>,
     extended_range_single_user_disabled: bool,
-    set: Option<BssidSet>,
 }
 
 /// Why an HE20 association's values are none.
@@ -201,7 +206,6 @@ impl HeAssociation {
             default_packet_extension: peer.default_packet_extension_duration(),
             max_co_hosted_bssid_indicator: peer.max_co_hosted_bssid_indicator,
             extended_range_single_user_disabled: peer.extended_range_single_user_disabled(),
-            set: None,
         })
     }
 
@@ -214,17 +218,6 @@ impl HeAssociation {
     #[must_use]
     pub const fn in_color(self, color: HeBssColor) -> Self {
         Self { color, ..self }
-    }
-
-    /// The same association with a BSS that has this place in a set of BSSIDs, or is in none.
-    #[must_use]
-    pub const fn in_set(self, set: Option<BssidSet>) -> Self {
-        Self { set, ..self }
-    }
-
-    /// The BSS's place in its set of BSSIDs, where it is in one.
-    pub const fn set(&self) -> Option<BssidSet> {
-        self.set
     }
 
     /// The station's AID.

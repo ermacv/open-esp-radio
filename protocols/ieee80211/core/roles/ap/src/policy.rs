@@ -50,6 +50,9 @@ pub struct ApPolicyValues {
     /// The numbers of the SA Query a WPA3 network asks its client by, when
     /// an association request comes in the client's name.
     pub sa_query: SaQueryNumbers,
+    /// How long an address is not told again that it has no link. The places for these are
+    /// [`STRANGERS`](crate::machine::STRANGERS), so no more of them are told in this time, whoever asks.
+    pub stranger: NonZeroDuration,
     /// Whether it negotiates agreements for what it sends to its clients.
     pub agreements: ClientAgreements,
 }
@@ -108,6 +111,7 @@ mod tests {
             retry: NonZeroDuration::constant::<1_000>(),
             timeout: NonZeroDuration::constant::<2_000>(),
         },
+        stranger: NonZeroDuration::constant::<1_000_000>(),
         agreements: ClientAgreements::Nothing,
     };
 

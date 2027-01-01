@@ -12,7 +12,7 @@ use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
     Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
-use crate::{Sleep, beacons_late, behind_the_beat};
+use crate::{Sleep, Told, beacons_late, behind_the_beat, open_ends, told};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -957,6 +957,24 @@ fn a_beacon_s_lateness_is_its_timestamp_behind_the_interval() {
     );
 }
 
+/// An access point's open Deauthentications are told with whom they are to and why; a sealed one, another's and another frame are not.
+#[test]
+fn the_open_ends_of_an_access_point_are_told() {
+    const ENDS: [u8; 2] = [0xc0, 0];
+    let mut file = File::new();
+    for frame in [
+        between(ENDS, SENDER, STRANGER, &[6, 0]),
+        between([0xc0, 0x40], SENDER, STRANGER, &[7, 0]),
+        between(ENDS, STRANGER, SENDER, &[3, 0]),
+        between([0x80, 0], SENDER, STRANGER, &[9, 0]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let told = open_ends(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = told.iter().map(|end| (end.to, end.reason));
+    assert_eq!(told.collect::<Vec<_>>(), [(Eui48::new(STRANGER), 6)]);
+}
+
 #[test]
 fn a_farewell_is_told_by_its_reason_or_as_encrypted() {
     let (ap, client) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
@@ -975,4 +993,48 @@ fn a_farewell_is_told_by_its_reason_or_as_encrypted() {
             Farewell::Protected,
         ])
     );
+}
+
+/// Two networks of one beacon: the first one's, and "guest" with an RSN element of its own.
+#[test]
+fn a_beacon_of_a_set_tells_of_the_network_by_its_profile() {
+    let guest = [
+        &[83, 2, 0x11, 0, 0, 5][..],
+        b"guest",
+        &[85, 3, 1, 2, 0],
+        &[48, 2, 1, 0],
+    ]
+    .concat();
+    let all = |octet: u8| {
+        let mut body = vec![0_u8; 12];
+        (body[8], body[10]) = (100, 0x11);
+        body.extend(b"\x00\x04home");
+        body.extend([71, guest.len() as u8 + 3, 1, 0, guest.len() as u8]);
+        body.extend(&guest);
+        body.extend([127, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, octet]);
+        let mut frame = between([0x80, 0], SENDER, [0xff; 6], &body);
+        frame[16..22].copy_from_slice(&SENDER);
+        frame
+    };
+    let heard = |octet| {
+        let file = File::new().heard(Ppdu::Alone, &all(octet), 0);
+        file.heard(Ppdu::Alone, &all(octet), 0).octets
+    };
+    let guest = Told {
+        by_another: true,
+        index: 1,
+        members: 2,
+        of_all: true,
+        profile: vec![(0, None), (48, None)],
+        beacons: 2,
+    };
+    assert_eq!(told(&heard(1), b"guest").unwrap(), Some(guest.clone()));
+    let part = Told {
+        of_all: false,
+        ..guest
+    };
+    assert_eq!(told(&heard(0), b"guest").unwrap(), Some(part));
+    let home = told(&heard(1), b"home").unwrap().unwrap();
+    assert_eq!((home.by_another, home.index), (false, 0));
+    assert_eq!(told(&heard(1), b"nobody").unwrap(), None);
 }

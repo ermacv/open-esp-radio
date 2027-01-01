@@ -270,6 +270,16 @@ pub struct CaptureReport {
     pub diagnostics: String,
 }
 
+/// A second network of the radio, of which the profile's beacons tell: the two are a set of BSSIDs with one beacon (IEEE Std
+/// 802.11-2024, 11.1.3.8).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouterToldNetwork {
+    pub ssid: String,
+    pub passphrase: String,
+    pub security: RouterSecurity,
+}
+
 /// One operation on the lab router.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "router", rename_all = "kebab-case", deny_unknown_fields)]
@@ -294,7 +304,12 @@ pub enum RouterOperation {
         coexistence: RouterCoexistence,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
+        /// Of an HE network alone. Its stations are on the same isolated network.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        told: Option<RouterToldNetwork>,
     },
+    /// The told network of the applied profile ends, and the profile's goes on. Result: null, once its interface is gone.
+    EndToldNetwork,
     /// Join the access point of `profile`, on one of the router's channels, and leave it when the operation stops. The
     /// output is a [`StationJoined`], and then the client hears `Ready`. With `forward_host` what that host sends to
     /// [`ACCESS_POINT_OVER_THE_ROUTER`] reaches the access point by the router's radio, and the answers come back.
@@ -333,6 +348,9 @@ pub enum RouterOperation {
     Lease { mac: String },
     /// `count` pings from the router to `address`, a second apart.
     Ping { address: Ipv4Addr, count: EchoCount },
+    /// Have the router forget the hardware address of the station at `address`, so that it asks everybody for it before it
+    /// sends the next packet there. Result: what it knew of it before and right behind.
+    ForgetStation { address: Ipv4Addr },
     /// Ask the AP to deauthenticate station `mac`.
     Deauthenticate { mac: String },
     /// Have the isolated station network's DHCP server serve (`serve`) or

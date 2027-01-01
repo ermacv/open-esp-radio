@@ -16,7 +16,7 @@ hardware = "a cause of the hardware that no stop takes down: a CPU exception, a 
 language = "the panic's handler, which the compiler asks for: whether anything reaches it is said by an image's count of panic sites"
 mechanism = "the one way the chip ends, whoever decides it: it names no class"
 start = "a program's start, whose steps refuse with one type: before its executor runs no level could handle a failure"
-asked = "an end that a probe's host asks for: it is the case itself"
+asked = "an end that the host of a probe or of a HIL image asks for: it is the case itself"
 
 [sites]
 
@@ -221,10 +221,12 @@ asked = "an end that a probe's host asks for: it is the case itself"
 # hil/images/access-point/src/start.rs
 "hil/images/access-point/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/access-point", classes = ["rust-panic"], stays = "language" }
 "hil/images/access-point/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/access-point", classes = ["unexpected-hardware"], stays = "start" }
+"hil/images/access-point/src/start.rs:crate::start::consoles:terminal-reference:restart_chip:1" = { owner = "hil/images/access-point", classes = ["requested-reset"], stays = "asked" }
 
 # hil/images/access-point-two-harts/src/start.rs
 "hil/images/access-point-two-harts/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/access-point-two-harts", classes = ["rust-panic"], stays = "language" }
 "hil/images/access-point-two-harts/src/start.rs:crate::start::main:terminal-entry:main:1" = { owner = "hil/images/access-point-two-harts", classes = ["unexpected-hardware"], stays = "start" }
+"hil/images/access-point-two-harts/src/start.rs:crate::start::users:terminal-reference:restart_chip:1" = { owner = "hil/images/access-point-two-harts", classes = ["requested-reset"], stays = "asked" }
 
 # hil/images/aes/src/start.rs
 "hil/images/aes/src/start.rs:crate::start:terminal-binding:entry:1" = { owner = "hil/images/aes", classes = ["rust-panic"], stays = "language" }

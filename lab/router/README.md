@@ -324,6 +324,11 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
 - **What an HE network demands of each station** (`HeBasicSet`): HE-MCS 0 to 7, 0 to 9 or 0 to 11 of one stream, or
   0 to 7 of each of eight, a field of all zeroes that the router does not meet itself. OpenWrt
   has no setting for it: `he_basic_mcs_nss_set=N` goes into `hostapd_options` too.
+- **A network that it tells of** (`told`, a name, a passphrase and a security of its own; of an HE network alone, for OpenWrt
+  writes the radio's word for no other): the two are a set of two BSSIDs, and the profile's network sends one beacon for both
+  (IEEE Std 802.11-2024, 11.1.3.8). It is the section `oer_told` with the interface `oer-told`, in the same isolated network,
+  and the radio's `mbssid=1`. The two come by one commit; the next profile, the end state and a run behind one that was cut
+  take both away, and a radio's `mbssid` without our section is left as it is. `EndToldNetwork` ends it alone, and the profile's network goes on.
 - `wpa_group_rekey=30` for the run's GTK-change gate.
 
 Before anything is set, `router::admit` refuses a mode that the stand file's `phys` (`legacy`, `ht20`, `ht40`, `he20`,
@@ -364,7 +369,7 @@ the station. It calls the router's own hostapd ubus object
 also use the same redacted command log. Callers hold
 router and exclusive air ownership for the complete run.
 
-`station_wpa2::refresh_neighbor` checks native `ip` availability, then reads only the
+`station_wpa2::refresh_neighbor` (`RouterOperation::ForgetStation`) checks native `ip` availability, then reads only the
 station's neighbor entry on the isolated bridge. An absent entry is already
 the required state and is recorded without deletion. A present entry is
 deleted, then read again: even a nonzero deletion status requires an observed

@@ -56,7 +56,10 @@ fn nobody_is_heard_before_the_engine_has_the_group_key() {
         .unwrap();
     assert_eq!(bench.steps(), "bss starts");
     assert_eq!(bench.take(&request, Integrity::Unverified), dropped);
-    assert_eq!(bench.ap.stranger(client.individual()), dropped);
+    assert_eq!(
+        bench.ap.stranger(at(bench.now), client.individual()),
+        dropped
+    );
     assert_eq!(bench.started(Ok(())), "started");
     assert_eq!(bench.hear(&request), "0: authentication 0");
 }
@@ -67,8 +70,88 @@ fn a_stranger_is_told_that_it_is_no_client() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
     let stranger = Client::new(2).individual();
-    assert_eq!(bench.ap.stranger(stranger), ApReceived::Taken);
+    assert_eq!(
+        bench.ap.stranger(at(bench.now), stranger),
+        ApReceived::Taken
+    );
     assert_eq!(bench.steps(), "reply: deauthentication 6");
+}
+
+/// The address of the station `number`, which nobody knows.
+fn of(number: u32) -> IndividualAddress {
+    let [a, b, c, d] = number.to_be_bytes();
+    IndividualAddress::new(Eui48::new([2, 0x55, a, b, c, d])).unwrap()
+}
+
+/// An address is told once in the policy's time, and so many addresses in all, whoever sends and however often. Behind it each is
+/// told again.
+#[test]
+fn a_flood_of_strangers_is_told_four_a_second() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut told = Vec::new();
+    for number in 0..3_000 {
+        // Each address twice, one right behind the other.
+        for again in [false, true] {
+            let heard = bench.ap.stranger(at(bench.now), of(number));
+            if heard == ApReceived::Taken {
+                assert!(!again);
+                assert_eq!(bench.steps(), "reply: deauthentication 6");
+                bench.reply_ended();
+                told.push(bench.now);
+            }
+        }
+        bench.now += 1_000;
+    }
+    assert_eq!(told.len(), 3 * STRANGERS);
+    for (first, later) in told.iter().zip(&told[STRANGERS..]) {
+        assert!(later - first >= 1_000_000, "{told:?}");
+    }
+    let twice = [0, 999_999, 1_000_000].map(|wait| {
+        let heard = bench.ap.stranger(at(5_000_000 + wait), of(1));
+        bench.steps();
+        bench.reply_ended();
+        heard
+    });
+    let before = ApReceived::Dropped(ApDrop::ToldBefore);
+    assert_eq!(twice, [ApReceived::Taken, before, ApReceived::Taken]);
+}
+
+/// Under a flood of forged addresses, a word before each of his frames, who joins is answered as ever.
+#[test]
+fn who_joins_is_answered_through_a_flood() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    for number in 0..100 {
+        bench.ap.stranger(at(bench.now), of(number));
+        bench.steps();
+        bench.reply_ended();
+    }
+    let request = Client::new(1).authentication();
+    bench.ap.stranger(at(bench.now), of(200));
+    assert_eq!(bench.hear(&request), "0: authentication 0");
+}
+
+/// The access point was reset under fifteen clients, each of which goes on sending ten frames a second until it is told. The
+/// last knows within four seconds.
+#[test]
+fn fifteen_lost_clients_are_told_within_four_seconds() {
+    let mut slot = MaybeUninit::uninit();
+    let mut bench = Bench::serving(&mut slot, wpa2(), CLIENTS);
+    let mut lost: Vec<u32> = (0..15).collect();
+    for turn in 0.. {
+        bench.now = turn * 100_000;
+        assert!(bench.now < 4_000_000, "not told: {lost:?}");
+        lost.retain(|client| {
+            let heard = bench.ap.stranger(at(bench.now), of(*client));
+            bench.steps();
+            bench.reply_ended();
+            heard != ApReceived::Taken
+        });
+        if lost.is_empty() {
+            break;
+        }
+    }
 }
 
 /// The engine is told what a network is made of, with the run's group key.
@@ -572,6 +655,9 @@ fn run(bench: &mut Bench<'_>) -> Vec<String> {
     steps.push(bench.started(Ok(())));
     bench.admit(&mut client, 0);
     steps.push(bench.steps());
+    bench.ap.stranger(at(bench.now), of(1));
+    steps.push(bench.steps());
+    bench.reply_ended();
     bench.ap.stop().unwrap();
     assert_eq!(bench.ap.stop(), Err(ApNotServing));
     steps.push(bench.steps());
@@ -599,6 +685,7 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
             "bss starts",
             "started",
             "",
+            "reply: deauthentication 6",
             "0: disassociation 8, then more",
             "0: deauthentication 3, then its link's end",
             "0: left Stopped, bss stops",

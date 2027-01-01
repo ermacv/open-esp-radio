@@ -7,13 +7,13 @@ use oer_hil_agent::{
 };
 use oer_hil_services_wifi_port::{
     self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
-    GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Long, Moved,
-    MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal, Reinstalled, Relayed,
-    Relays, Renewed, Sent, Settled, Stopped, Taken,
+    Forged, GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening,
+    Long, Moved, MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal,
+    Reinstalled, Relayed, Relays, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
-use crate::ask::{Ask, Reply, Settling, To};
+use crate::ask::{Ask, Own, Reply, Settling, To};
 use crate::image::{Answer, DataNotify};
 use crate::network::{Came, Offer, Order, Said};
 
@@ -364,48 +364,48 @@ impl Owner {
     }
 
     async fn answers(&mut self, command: &Command) -> Result<Answer, Unanswered> {
-        Ok(match command {
-            Command::BringUp(_) => self.whole(command, Ask::BringUp).await?,
-            Command::Stop(_) => self.whole(command, Ask::Stop).await?,
-            Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
-            Command::Join(join) => self.whole(command, Ask::Join(*join)).await?,
-            Command::Renew(renew) => self.whole(command, Ask::Renew(*renew)).await?,
-            Command::Agree(asked) => {
-                self.whole(command, Ask::Agree(asked.at, asked.category))
-                    .await?
+        // What the data's level answers alone is asked at one place below: a future for each would lie in this one's frame.
+        let ask = match command {
+            Command::BringUp(_) => Ask::BringUp,
+            Command::Stop(_) => Ask::Stop,
+            Command::Reinstall(_) => Ask::Reinstall,
+            Command::Join(join) => Ask::Join(*join),
+            Command::Renew(renew) => Ask::Renew(*renew),
+            Command::Agree(asked) => Ask::Agree(asked.at, asked.category),
+            Command::StartBss(asked) => Ask::StartBss(*asked),
+            Command::HearGroup(asked) => Ask::HearGroup(asked.key),
+            Command::Probe(asked) => Ask::Own(Own::Probes, asked.frames),
+            Command::Forge(asked) => Ask::Own(Own::Forged(*asked), asked.frames),
+            Command::Listen(asked) => Ask::Listen(*asked),
+            Command::SetPowerMode(asked) => Ask::SetPowerMode(asked.mode),
+            Command::Move(asked) => Ask::Move(*asked),
+            Command::SetRate(asked) => Ask::SetRate(asked.rate),
+            Command::WatchChannel(asked) => Ask::WatchChannel(asked.micros),
+            Command::AskLines(_) => Ask::Lines,
+            Command::Send(asked) => return Ok(Answer::Sent(self.send(asked).await?)),
+            Command::SendGroup(asked) => {
+                return Ok(Answer::GroupSent(self.send_group(asked).await?));
             }
-            Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
-            Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
-            Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
-            Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
-            Command::SetPowerMode(asked) => {
-                self.whole(command, Ask::SetPowerMode(asked.mode)).await?
-            }
-            Command::Move(asked) => self.whole(command, Ask::Move(*asked)).await?,
-            Command::SetRate(asked) => self.whole(command, Ask::SetRate(asked.rate)).await?,
-            Command::WatchChannel(asked) => {
-                self.whole(command, Ask::WatchChannel(asked.micros)).await?
-            }
-            Command::AskLines(_) => self.whole(command, Ask::Lines).await?,
-            Command::Send(asked) => Answer::Sent(self.send(asked).await?),
-            Command::SendGroup(asked) => Answer::GroupSent(self.send_group(asked).await?),
-            Command::Leave(asked) => Answer::Left(self.leave(asked).await?),
+            Command::Leave(asked) => return Ok(Answer::Left(self.leave(asked).await?)),
             Command::EndInterface(asked) => {
-                Answer::InterfaceEnded(self.end_interface(asked).await?)
+                return Ok(Answer::InterfaceEnded(self.end_interface(asked).await?));
             }
-            Command::MoveUnder(asked) => Answer::MovedUnder(self.move_under(asked).await?),
-            Command::Relay(asked) => Answer::Relays(self.relay(asked).await?),
-            Command::EndRelay(_) => Answer::Relayed(self.end_relay().await?),
-            Command::Take(_) => Answer::Taken(self.take().await?),
+            Command::MoveUnder(asked) => {
+                return Ok(Answer::MovedUnder(self.move_under(asked).await?));
+            }
+            Command::Relay(asked) => return Ok(Answer::Relays(self.relay(asked).await?)),
+            Command::EndRelay(_) => return Ok(Answer::Relayed(self.end_relay().await?)),
+            Command::Take(_) => return Ok(Answer::Taken(self.take().await?)),
             Command::End(asked) => {
                 // The counts of a radio that is up.
                 if let Taken::Refused(refusal) = self.take().await? {
                     return Ok(refused(command, refusal));
                 }
                 let _came = self.network(Order::Receives(asked.behind)).await?;
-                Answer::Ending(Ending::Ends)
+                return Ok(Answer::Ending(Ending::Ends));
             }
-        })
+        };
+        self.whole(command, ask).await
     }
 }
 
@@ -462,6 +462,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
+        Command::Forge(_) => Answer::Forged(Forged::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
         Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),

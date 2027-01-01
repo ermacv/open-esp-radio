@@ -3,7 +3,7 @@
 mod forms;
 mod layouts;
 
-use oer_os_files::Memory;
+use oer_os_files::{FileSystem, Memory};
 use std::path::Path;
 
 use super::{Claim, Unit};
@@ -615,4 +615,55 @@ fn a_division_holds_bytes_and_no_half_word() {
         refused.to_string().contains("32-bit words and bytes"),
         "{refused}"
     );
+}
+
+/// A division reads the bytes of a shared one and stores none of them; a word of a division that one holder has is
+/// observed by nobody.
+#[test]
+fn a_division_observes_the_bytes_of_a_shared_one_alone() {
+    let observing = |register: &str, shared: bool| {
+        let fs = files(&[(
+            "registers = [\"STATUS\"]\n",
+            &format!("registers = [\"STATUS\"]\nobserves = [\"{register}\"]\n"),
+        )]);
+        let directory = Path::new(DIRECTORY);
+        let unit = directory.join("facts/unit.toml");
+        let text = FileSystem::read(&fs, &unit).expect("the unit's file");
+        let mut text = String::from_utf8(text).expect("text");
+        text.insert_str(0, "hart-local = true\n\n");
+        if shared {
+            text.push_str("\n[[images]]\nname = \"pend\"\nregister = \"PENDING%s\"\nvalue = 1\nsources = [\"SRC\"]\n");
+        }
+        text.push_str(&format!(
+            "\n[[divisions]]\nname = \"Bytes\"\ndescription = \"Its bytes.\"\nregisters = [\"PENDING%s\"]\nshared = {shared}\nsources = [\"SRC\"]\n"
+        ));
+        fs.put(&unit, text.as_bytes()).expect("the unit is kept");
+        let bytes = "\n[[registers]]\nname = \"PENDING%s\"\noffset = 0x40\nwidth = 8\n\
+                     dim = { count = 2, stride = 1 }\n\n\
+                     [[registers.fields]]\nname = \"ON\"\nbits = \"0\"\nclass = \"plain\"\n";
+        fs.put(
+            &directory.join("facts/type.toml"),
+            format!("{TYPE}{bytes}").as_bytes(),
+        )
+        .expect("the type is kept");
+        Unit::load(&fs, directory)
+    };
+    let rendered = observing("PENDING%s", true)
+        .expect("the unit loads")
+        .render()
+        .expect("the unit renders");
+    assert!(
+        rendered.contains("const OBSERVED_SHARED_BYTES: &'static [usize] = &[0x40, 0x41];"),
+        "{rendered}"
+    );
+    // Its stores are its images alone, for its hart's proof.
+    assert!(rendered.contains("pub fn pend(&self, index: oer_portable_values_bounded::Index<2>, _hart: &oer_portable_machine_riscv::OnHart<H>)"));
+    for (register, shared, why) in [
+        ("PENDING%s", false, "for the bytes of a shared division"),
+        ("CONTROL", true, "for the bytes of a shared division"),
+        ("NONE", true, "is no register of the type"),
+    ] {
+        let refused = observing(register, shared).expect_err("the unit is refused");
+        assert!(refused.to_string().contains(why), "{refused}");
+    }
 }

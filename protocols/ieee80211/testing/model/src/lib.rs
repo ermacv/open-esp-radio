@@ -155,7 +155,9 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
         MODEL_MAX_MPDU,
     >(),
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
-    access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
+    access_point_receive_filters: ReceiveRule::BSS_MEMBER
+        .union(ReceiveRule::ProbeRequests.set())
+        .union(ReceiveRule::Keyless.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
     rx_block_ack_max_window: Some(
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
@@ -3383,7 +3385,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
                     // The rest of what the MAC holds of the BSS stands, and the report with it.
                     self.values.he = self.values.he.map(|held| match held {
                         StationHe::Bss { set, .. } => StationHe::Bss { color, set },
-                        StationHe::He(association) => StationHe::He(association.in_color(color)),
+                        StationHe::He { association, set } => StationHe::He {
+                            association: association.in_color(color),
+                            set,
+                        },
                         StationHe::Off | StationHe::Color(_) => held,
                     });
                 } else {
@@ -3564,7 +3569,20 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
                 });
             }
             self.counts.decodes = self.counts.decodes.saturating_add(1);
-            let head = RxHead::of(&bytes).filter(|head| self.asked(head));
+            let mut head = RxHead::of(&bytes);
+            let mut bytes = bytes;
+            // Of sealed data whose key it lacks the port says the header alone, where the access point's rule asks for it.
+            if meta.crypto == RxEvidence::Unavailable
+                && let Some(mut sealed) = head
+                && sealed.without_key().is_some()
+                && self
+                    .access_point
+                    .receive
+                    .is_some_and(|rule| rule.admits(&sealed))
+            {
+                (head, bytes) = (Some(sealed), Vec::new());
+            }
+            let head = head.filter(|head| self.asked(head));
             let Some(head) = head else {
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
                 if self.has(Fault::DropKeepsPlace) {

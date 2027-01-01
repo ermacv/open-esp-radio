@@ -37,6 +37,9 @@ oer_portable_values_bounded::members! {
         /// Probe Requests to the interface or broadcast, carrying its BSSID or
         /// the wildcard BSSID: what an access point answers.
         ProbeRequests,
+        /// Data frames to the interface that are sealed under a key that the port lacks, as
+        /// [`RxHead::Keyless`]: what tells an access point of a client that it has lost.
+        Keyless,
     }
 }
 
@@ -56,6 +59,9 @@ impl ReceiveRule {
     pub fn admitting(head: &RxHead, address: Eui48, bss: Option<&NamedBss>) -> ReceiveFilter {
         let header = match head {
             RxHead::Control(_) => return Self::OwnControl.set(),
+            // By no other rule: whoever asks for its own frames alone hears nothing of these.
+            RxHead::Keyless(header) if header.receiver == address => return Self::Keyless.set(),
+            RxHead::Keyless(_) => return ReceiveFilter::EMPTY,
             RxHead::Frame(header) => header,
         };
         let own = header.receiver == address;
@@ -112,3 +118,33 @@ impl ReceiveRule {
 /// [`ReceiveRule::OtherBssManagement`]. Receiving every frame regardless of
 /// address is a monitor's, not a filter rule.
 pub type ReceiveFilter = Set<ReceiveRule>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame whose key the port lacks is admitted by its own rule and by no other, to the interface's address
+    /// alone: a station that asks for its BSS hears none, of a network beside its own neither.
+    #[test]
+    fn a_frame_without_a_key_has_a_rule_of_its_own() {
+        let [own, bssid] = [[2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]].map(Eui48::new);
+        let mut sealed = [0; 28];
+        sealed[..2].copy_from_slice(&[0x08, 0x42]);
+        for (receiver, expected) in [
+            (own, ReceiveRule::Keyless.set()),
+            (bssid, ReceiveFilter::EMPTY),
+            (Eui48::BROADCAST, ReceiveFilter::EMPTY),
+        ] {
+            sealed[4..10].copy_from_slice(&receiver.octets());
+            sealed[10..16].copy_from_slice(&bssid.octets());
+            let mut head = RxHead::of(&sealed).unwrap();
+            head.without_key().unwrap();
+            let bss =
+                NamedBss::alone(oer_protocols_ieee802_wire::IndividualAddress::new(bssid).unwrap())
+                    .unwrap();
+            let by = ReceiveRule::admitting(&head, own, Some(&bss));
+            assert_eq!(by, expected);
+            assert!(ReceiveRule::BSS_MEMBER.intersection(by).is_empty());
+        }
+    }
+}

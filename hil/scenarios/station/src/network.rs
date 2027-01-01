@@ -6,7 +6,8 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_air::{
-    Joining, Levels, Overlap, Rates, Sent, Way, Widening, block_acks, joining, levels, sent_by,
+    Joining, Levels, Overlap, Rates, Sent, Told, Way, Widening, block_acks, joining, levels,
+    sent_by, told,
 };
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
@@ -15,8 +16,9 @@ use oer_lab_records::{
     phone::{PhoneJoined, PhoneOperation},
     readiness::{LAPTOP, OBSERVER, ROUTER},
     router::{
-        CAPTURE_OCTETS, CaptureWidth, HeldRate, ManagementProtection, RouterChannelWidth,
-        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
+        CAPTURE_OCTETS, CaptureWidth, HeBasicSet, HeldRate, ManagementProtection,
+        RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity,
+        RouterStation, RouterToldNetwork,
     },
     second_router::{SecondServe, SecondState},
     station::{StationAddress, StationPower, StationProfile, StationSecurity},
@@ -109,7 +111,7 @@ impl Network {
             RouterSecurity::Wpa2(ManagementProtection::Offered),
             RouterFormat::NonHt,
         );
-        network.applied_on(cx, "neighbour", SECONDARY, of_it, None)?;
+        network.applied_on(cx, "neighbour", SECONDARY, of_it, (None, None))?;
         Ok(network)
     }
 
@@ -145,6 +147,45 @@ impl Network {
         Ok((network, identifier))
     }
 
+    /// Two of HE in one set of BSSIDs, joined by their `security`: the one whose beacons tell of both, and the told one.
+    pub fn telling(
+        cx: &mut Cx<'_>,
+        tells: RouterSecurity,
+        told: RouterSecurity,
+    ) -> Result<(Self, Self), Failure> {
+        let (first, second) = (Self::drawn()?, Self::drawn()?);
+        let format = RouterFormat::He {
+            width: RouterChannelWidth::Mhz20,
+            basic: HeBasicSet::To7,
+        };
+        let network = RouterToldNetwork {
+            ssid: second.name.clone(),
+            passphrase: second.passphrase.clone(),
+            security: told,
+        };
+        let of_it = (tells, format);
+        first.applied_on(cx, "a-set", CHANNEL, of_it, (None, Some(network)))?;
+        Ok((first, second))
+    }
+
+    /// The router forgets where the station at `address` is, by the operation `name`.
+    pub fn forgets(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<(), Failure> {
+        let request = RouterOperation::ForgetStation { address };
+        let given = cx
+            .operate(name, Operation::Router { request })?
+            .finished(READY)?;
+        cx.measure(name, given.result);
+        Ok(())
+    }
+
+    /// The told one of them ends, and the other goes on.
+    pub fn told_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let request = RouterOperation::EndToldNetwork;
+        cx.operate("told-network-ends", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
     /// The network of this name and passphrase is joined by `security` from here on, by the operation `name`.
     pub fn joined_by(
         &self,
@@ -168,7 +209,8 @@ impl Network {
         (security, format): (RouterSecurity, RouterFormat),
         password_identifier: Option<String>,
     ) -> Result<(), Failure> {
-        self.applied_on(cx, name, CHANNEL, (security, format), password_identifier)
+        let more = (password_identifier, None);
+        self.applied_on(cx, name, CHANNEL, (security, format), more)
     }
 
     fn applied_on(
@@ -177,7 +219,7 @@ impl Network {
         name: &str,
         channel: u8,
         (security, format): (RouterSecurity, RouterFormat),
-        password_identifier: Option<String>,
+        (password_identifier, told): (Option<String>, Option<RouterToldNetwork>),
     ) -> Result<(), Failure> {
         cx.operate(
             name,
@@ -191,6 +233,7 @@ impl Network {
                     security,
                     coexistence: RouterCoexistence::Ignored,
                     forward_host: Some(this_host()?),
+                    told,
                 },
             },
         )?
@@ -602,6 +645,13 @@ impl Listens {
         width: CaptureWidth,
     ) -> Result<Self, Failure> {
         Self::kept_by_the_observer(cx, name, (width, WHOLE_REQUEST))
+    }
+
+    /// It ends: what the beacons of a set say of each of `networks`, in their order.
+    pub fn ends_with_told(self, networks: [&Network; 2]) -> Result<[Option<Told>; 2], Failure> {
+        let octets = self.octets()?;
+        let [first, second] = networks.map(|network| told(&octets, network.name.as_bytes()));
+        Ok([first.map_err(cut)?, second.map_err(cut)?])
     }
 
     /// It ends: how the network widened under the link of `station`, by a capture whose beacons are whole.

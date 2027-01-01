@@ -126,6 +126,10 @@ protected frames (`InterfaceProtection`); `RuleSet::change` gives the last two a
 interface is still installed, as its last key goes: then the hardware is as before the setting. Receiving nothing is the
 right off, no value of a rule.
 
+An access point's rule may ask for what it has no key for (`ReceiveRule::Keyless`): Data to its own address that says it is
+sealed. Of such a frame the port gives the header alone (`RxHead::Keyless`) and no octet, so nobody takes it for a frame; one
+of a port that has none offers no such rule in its capabilities.
+
 `InterfaceProtection` is one value for all the interface's associations: open, or CCMP-128 with one
 decision of SPP A-MSDUs. Under it the port gives a protected data frame, and a protected
 individually addressed management frame, verified or not at all. It changes only while the

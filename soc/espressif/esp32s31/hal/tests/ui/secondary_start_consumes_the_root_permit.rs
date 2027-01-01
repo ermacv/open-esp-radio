@@ -10,15 +10,18 @@ pub fn start(cores: &mut Cores, permit: LaunchPermit, entry: SecondaryEntry) {
 }
 
 #[cfg(ui_reject)]
+type OfClic =
+    oer_portable_machine_mmio::At<oer_soc_espressif_esp32s31_pac::instances::Clic>;
+
+#[cfg(ui_reject)]
 pub fn forge(
     peripherals: oer_soc_espressif_esp32s31_pac::ownership::SecondaryLaunchPeripherals,
-    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<1>,
-    observer: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<1>,
-    pending: &'static oer_soc_espressif_esp32s31_pac::clic::ClicPending<1>,
-    enables: &'static oer_soc_espressif_esp32s31_pac::clic::ClicEnables<1>,
+    clic: oer_ip_riscv_clic_block::Parts<1, OfClic>,
+    pending: &'static oer_ip_riscv_clic_block::registers::Pending<1, OfClic>,
+    enables: &'static oer_ip_riscv_clic_block::registers::Enables<1, OfClic>,
     monitor: oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::BusMonitor,
 ) -> LaunchPermit {
-    LaunchPermit::new(peripherals, clic, observer, pending, enables, monitor) // ui-error: E0624
+    LaunchPermit::new(peripherals, clic, pending, enables, monitor) // ui-error: E0624
 }
 
 pub fn containment(registers: &mut CoreControlRegisters, hart: SecondaryHart) {
