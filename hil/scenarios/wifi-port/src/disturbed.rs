@@ -97,7 +97,7 @@ fn taken_back(cx: &mut Cx<'_>, role: &str) -> Result<TakenBack, Failure> {
 /// what the access point sends yet, and what `b`'s frames came to. A chain that was not on the air is taken back as on a
 /// busy channel, and the word is written back for the next try.
 fn without_an_end(cx: &mut Cx<'_>, b: &str) -> Result<(Posted<Send>, Sent), Failure> {
-    const TRIES: u32 = 10;
+    const TRIES: u32 = 40;
     for _ in 0..TRIES {
         // Some four seconds.
         let posted = cx.device(AP)?.post(Send {
@@ -106,7 +106,7 @@ fn without_an_end(cx: &mut Cx<'_>, b: &str) -> Result<(Posted<Send>, Sent), Fail
         })?;
         let sent = cx
             .device(b)?
-            .call(SendWithoutAnEnd { to: 0, frames: 20 }, STEP)?;
+            .call(SendWithoutAnEnd { to: 0, frames: 60 }, STEP)?;
         keep(cx, b, "without-an-end", &sent);
         if let Sent::NeedsStop(_) = sent {
             return Ok((posted, sent));
