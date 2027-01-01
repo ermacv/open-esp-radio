@@ -53,7 +53,7 @@ pub use channels::{Scan, ScanRefused, Scanning, scanned, wide};
 pub type On = StationChannel<Caps>;
 
 /// The group keys and the receive agreements of its interface.
-pub(crate) const GROUPS: usize = 2;
+pub const GROUPS: usize = 2;
 /// The receive agreements that the access point may have at once, each of a TID.
 ///
 /// It asks for a TID as it has a frame of it, and no timeout ends what was granted. With one for all of them whoever asked
@@ -67,9 +67,9 @@ pub(crate) const GROUPS: usize = 2;
 /// Where each frame comes alone every request is declined.
 ///
 /// SOURCE(esp32s31): `HW_S31_ONE_RECEIVE_AGREEMENT_FOR_ALL_TIDS_20261231`.
-pub(crate) const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { 4 } else { 0 };
+pub const RECEIVE_AGREEMENTS: u8 = if WINDOW > 1 { 4 } else { 0 };
 /// The places for them: the engine has one where none is granted, too.
-const AGREEMENTS: usize = if WINDOW > 1 {
+pub const AGREEMENTS: usize = if WINDOW > 1 {
     RECEIVE_AGREEMENTS as usize
 } else {
     1
@@ -89,8 +89,11 @@ radio_of_a_role! {
     engine: Engine,
     lanes: station::RadioEnd<'static, OfStation, OwnFrame, Caps>,
     address: station,
-    agreements: BankShare::new(RECEIVE_AGREEMENTS),
+    agreements: AGREED,
 }
+
+/// Those of them that a link may have.
+pub const AGREED: BankShare = BankShare::new(RECEIVE_AGREEMENTS);
 
 /// The rates of the link, by the family's policy.
 type Rates = EspressifRateControl<Caps>;

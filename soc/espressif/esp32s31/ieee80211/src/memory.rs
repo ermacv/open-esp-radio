@@ -13,6 +13,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     MpduOctets, PhyFormat, RateSupport, Support, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{FragmentContext, Lending, ReceivePolicy};
+use oer_protocols_ieee80211_core_datapath::heard::Shares as HeardShares;
 use oer_protocols_ieee80211_core_datapath::network::Stands;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::LEAST_CONTEXTS;
 use oer_protocols_ieee80211_runtime::station_alone::chains::Hears;
@@ -56,7 +57,7 @@ pub const LONGEST_RECEIVED: usize = longest_in(LONG_PLACE);
 /// The buffers of the receive side, for what the station announces.
 pub const RECEIVE_BUFFERS: usize = RECEIVED;
 /// A cell for every buffer beyond the ring's and for each long place.
-pub(crate) const DOWN: usize = RECEIVED - RING + LONG;
+pub const DOWN: usize = RECEIVED - RING + LONG;
 /// The longest MPDU of a buffer, without its MIC and FCS.
 pub const MPDU: usize = longest_mpdu(BUFFER);
 /// The longest payload behind an Ethernet header.
@@ -70,7 +71,7 @@ pub const LENT: usize = if CHAIN + 4 < IN_CHAINS {
     IN_CHAINS
 };
 /// How many units of a PPDU come for one interrupt.
-pub(crate) const TOLD: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
+pub const TOLD: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
 /// The received units that the network has at once: as many as a pass brings, so that hardly any is copied for want
 /// of a cell, and four at the least. With four for a pass of eight 12 of a hundred were copied, and with eight none
 /// of a hundred.
@@ -80,15 +81,17 @@ pub const UNITS: usize = if TOLD as usize > 4 { TOLD as usize } else { 4 };
 /// Its places to copy into: of a unit with more MSDUs the rest follows as they are free again.
 pub const COPIES: usize = 4;
 /// The received units that the controller has at once.
-pub(crate) const HEARD: usize = 4;
+pub const HEARD: usize = 4;
+/// How its interfaces share them.
+pub const HEARD_SHARES: HeardShares = HeardShares::constant::<2, 3, 4>();
 
 /// The MSDUs that come in fragments, as many as a receiver has at least.
-pub(crate) type Fragments = [FragmentContext; LEAST_CONTEXTS];
+pub type Fragments = [FragmentContext; LEAST_CONTEXTS];
 
 /// How the engine lends its buffers. A section lends half a chain: a grant is some 3 300 cycles and the
 /// answer to one 6 700, so with as many answers it holds the data's level for 0.5 ms, while the ring
 /// takes 32 full frames in 2.9 ms at HT40.
-pub(crate) const LENDING: Lending = Lending {
+pub const LENDING: Lending = Lending {
     section: 16,
     left_free: 4,
 };
@@ -103,7 +106,7 @@ const LONGEST_TURN: Duration = Duration::from_millis(20);
 const TURNS_TO_A_LINK: u64 = 3;
 
 /// What the receive half goes by.
-pub(crate) const RECEIVE: ReceivePolicy = ReceivePolicy {
+pub const RECEIVE: ReceivePolicy = ReceivePolicy {
     late: Duration::from_millis(20),
     first: LONGEST_TURN.saturating_mul(TURNS_TO_A_LINK),
     gap: match NonZeroDuration::new(RX_REORDER_GAP_TIMEOUT) {

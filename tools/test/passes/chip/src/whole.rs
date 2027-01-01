@@ -18,6 +18,8 @@ use core::num::NonZeroU16;
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
+use oer_hil_plan::radio::{AHEAD, CREDITS, DATAGRAMS, NEIGHBORS, PLACES, SIZE, Shares};
+use oer_hil_plan::{CONNECTIONS, ECHO, TERMS};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
@@ -38,74 +40,42 @@ use oer_protocols_network_contracts_ethernet::{
     LinkSnapshot, PortWakes, Priority, Slot, Taken, Way as Raises,
 };
 use oer_protocols_network_core::{
-    Arrival, Away, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions,
-    ConnectionStorage, CopyPlaces, Group, Interface, KeepAlive, Mtu, NetworkClaim, Remote, Secret,
-    Serves, TcpTerms,
+    Arrival, Away, BlockStorage, Brand, ConnectionStorage, Group, Interface, NetworkClaim, Remote,
+    Secret, Serves,
 };
 use oer_protocols_network_runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, RoomOf, SeatStorage,
-    Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
+    Born, LongestTurn, MemoryPolicy, Opening, RoomOf, SeatStorage, Service, Sizes, Socket,
+    SocketLanes, StopLane, WithTcp, born,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields};
 use oer_protocols_network_wire::transport::Ports;
 use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate};
+use oer_soc_espressif_esp32s31_ieee80211::{COPIES, LENT, MSDU, UNITS};
 
-use crate::cases::{MSDU, PEERS};
-use crate::numbers::{CHAIN, COPIES, LENT, NEIGHBORS, UNITS};
 use crate::port::{PortLent, PortRoom};
+use crate::role::PEERS;
 use crate::says::{Air, airs, interrupts, lands, mark};
 
-const SIZE: usize = 1500;
-/// The image's: a socket's datagrams, those of them whose blocks it holds ready, and its commands.
-const DATAGRAMS: usize = 2 * CHAIN;
-const AHEAD: usize = DATAGRAMS / 8 * 3;
-const CREDITS: usize = DATAGRAMS - AHEAD;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 pub(crate) const OUR_IP: [u8; 4] = [192, 0, 2, 1];
-const SERVED: u16 = 7;
+const SERVED: u16 = ECHO;
 /// The octets of a datagram that fills an Ethernet's packet.
 const WHOLE: usize = 1472;
 /// The goes before the count begins, and those that are counted.
 const WARM: u16 = 24;
 const COUNTED: u16 = 16;
 
-/// The plan of the image, a station's as an access point's.
-struct Shape;
-impl Plan<1> for Shape {
-    const SEATS: [Share; 1] = [Share::new(32, 32, 8).unwrap()];
-    const WAITING: Waiting = Waiting::new(1, 1).unwrap();
-    const DATAGRAMS: usize = DATAGRAMS + CHAIN + COPIES;
-}
-const NONE: Dscp = Dscp::new(0).unwrap();
-impl Birth<1> for Shape {
-    const LISTEN: Listen = Listen {
-        port: SERVED,
-        waiting: 1,
-        options: ConnectionOptions {
-            dscp: NONE,
-            coalesce: Coalesce::Never,
-            user_timeout: Duration::from_secs(60),
-            closed_window: ClosedWindow::Forever,
-            keep_alive: KeepAlive::Never,
-        },
-    };
-    const SOCKET: Datagrams = Datagrams {
-        port: SERVED,
-        dscp: NONE,
-    };
-}
-
 type Storage<'t, B> = ConnectionStorage<
     't,
     't,
     B,
     SIZE,
-    { Shape::PLACES },
-    { Shape::GIVEN },
-    { Shape::WINDOW },
-    { Shape::SEGMENTS },
+    CONNECTIONS,
+    { Shares::GIVEN },
+    { Shares::WINDOW },
+    { Shares::SEGMENTS },
     2,
     1,
 >;
@@ -392,7 +362,7 @@ impl alloc::task::Wake for Flag {
 }
 
 /// The units that one interrupt tells of, at the most.
-const TOLD: usize = 8;
+const TOLD: usize = oer_soc_espressif_esp32s31_ieee80211::TOLD as usize;
 
 /// Whether a client sleeps from here on.
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -519,19 +489,15 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     (way, linked): (Way, u8),
 ) {
     let table = Box::leak(Box::new(Storage::<'t, B>::uninit()));
-    let Ok(terms) = TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)) else {
-        panic!("an acknowledgement waits less than half a second");
-    };
-    let blocks = Box::leak(Box::new(BlockStorage::<'t, SIZE, { Shape::POOL }>::uninit()));
+    let blocks = Box::leak(Box::new(
+        BlockStorage::<'t, SIZE, { Shares::POOL }>::uninit(),
+    ));
     let Born {
         brand,
         pool,
         tcp,
         seats,
-    }: Born<'_, '_, _, Shape, SIZE, 1> = born(right, blocks, table, terms, Secret::new([1, 2]));
-    let Some(places) = CopyPlaces::<SIZE>::new(Mtu::ETHERNET) else {
-        panic!("the network's numbers fit");
-    };
+    }: Born<'_, '_, _, Shares, SIZE, 1> = born(right, blocks, table, TERMS, Secret::new([1, 2]));
     let (_stop, stop) = Box::leak(Box::new(StopLane::empty())).split();
     let (seats, _server) = seats.open(SeatStorage::<'t, 't, B, SIZE, 1>::place(Box::leak(
         Box::new_uninit(),
@@ -539,7 +505,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
     let room: &mut RoomOf<Net<'t, B, Cut<'p, &'t mut NetPort<'t, B>, L>, S>> =
         Box::leak(Box::default());
-    let (mut service, mut udp): (_, Udp<'t, B>) = Service::place_with::<Shape, 1>(
+    let (mut service, mut udp): (_, Udp<'t, B>) = Service::place_with::<Shares, 1>(
         room,
         Opening {
             brand,
@@ -556,7 +522,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         Group::shared(),
         lanes,
     );
-    service.copy_into(Group::shared(), places);
+    service.copy_into(Group::shared(), PLACES);
 
     let flag = Arc::new(Flag(AtomicBool::new(true)));
     let waker = Waker::from(flag.clone());

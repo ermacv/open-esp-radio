@@ -36,6 +36,8 @@ oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features =
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-ip-espressif-cache-block = { path = "../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../../soc/espressif/esp32s31/testing/models" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
 
 [lints]

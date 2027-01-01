@@ -15,7 +15,8 @@
 //! A role gives them once, by [`radio_of_a_role`]: its statics, and the names of these types over its numbers.
 
 use crate::memory::{
-    COPIES, Caps, DOWN, Fragments, HEARD, LENT, MPDU, MSDU, PortOn, STAGING, TOLD, Table, UNITS,
+    COPIES, Caps, DOWN, Fragments, HEARD, HEARD_SHARES, LENT, MPDU, MSDU, PortOn, STAGING, TOLD,
+    Table, UNITS,
 };
 use crate::numbers::{LONG, RING, WINDOW};
 use crate::parts::{self, Identity, Sources};
@@ -45,7 +46,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{Layout, Signal};
 use oer_protocols_ieee80211_core_datapath::engine::{
     FragmentContext, Peer, RxRefusals, UnitsInParts,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
+use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
 use oer_protocols_ieee80211_core_datapath::network::{
     Answer, First, Gives, GivesPlaces, GrantWay, Partial, Receives, Room as HasRoom, Sends, Stands,
 };
@@ -679,7 +680,7 @@ pub(crate) fn laid<
 
     let whole = places.unit_lane.split(Grant::of(of_units));
     let up = Up::new(RadioUnits {
-        desk: UnitDesk::new::<WINDOW, STAGING>(whole.tickets, Shares::constant::<2, 3, 4>()),
+        desk: UnitDesk::new::<WINDOW, STAGING>(whole.tickets, HEARD_SHARES),
         units: whole.send,
         read: whole.take,
     });

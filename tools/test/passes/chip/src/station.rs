@@ -13,18 +13,15 @@ extern crate alloc;
 static HEAP: emballoc::Allocator<0x20_0000> = emballoc::Allocator::new();
 
 #[cfg(target_arch = "riscv32")]
-#[path = "station/cases.rs"]
-mod cases;
-#[cfg(target_arch = "riscv32")]
 #[path = "station/network.rs"]
 mod network;
-#[cfg(target_arch = "riscv32")]
-#[path = "station/numbers.rs"]
-mod numbers;
 #[cfg(target_arch = "riscv32")]
 mod port;
 #[cfg(target_arch = "riscv32")]
 mod radio;
+#[cfg(target_arch = "riscv32")]
+#[path = "a_station.rs"]
+mod role;
 #[cfg(target_arch = "riscv32")]
 mod says;
 #[cfg(target_arch = "riscv32")]
