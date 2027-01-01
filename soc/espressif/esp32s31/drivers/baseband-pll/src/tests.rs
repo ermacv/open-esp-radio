@@ -26,7 +26,7 @@ use oer_soc_espressif_esp32s31_testing_models::{
 };
 use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline, WaitFailure};
 
-use super::{Devices, bring_up, hold, take_down};
+use super::{Devices, bring_up, take_down};
 
 /// The blocks with the PLL's calibration behind them.
 struct Tree(PllCalibration);
@@ -170,16 +170,31 @@ impl Vendor<'_> {
     }
 }
 
-/// The reference opens behind the PLL, so who runs from it starts behind both. A PLL that an
-/// earlier stage left running is not calibrated.
+/// What a start finds makes no difference to what it writes: the PLL as the reset leaves it, and one whose
+/// calibration a program held stopped. The reference opens last, so who runs from it starts behind the PLL.
 #[test]
-fn it_is_held_on_before_its_reference_opens() {
-    let ours = log(ENDS);
-    let _open = over(&ours, hold);
-    let vendor = log(ENDS);
-    Vendor(&vendor).enable();
-    Vendor(&vendor).reference(ClockGate::Enabled);
-    assert_eq!(writes(&ours), writes(&vendor));
+fn a_start_brings_it_on_by_the_same_steps_whatever_it_finds() {
+    for stopped in [false, true] {
+        let of = |operate: &dyn Fn(&Log)| {
+            let log = log(ENDS);
+            if stopped {
+                HpSysClkrstBootClock::new(Block::hooked_at(&log, instances::HpSysClkrst))
+                    .modify_ana_pll_ctrl0(|w| {
+                        w.set_reg_bbpll_cal_stop();
+                    });
+            }
+            let found = writes(&log).len();
+            operate(&log);
+            writes(&log).split_off(found)
+        };
+        let ours = of(&|log| assert_eq!(up(log), Ok(())));
+        let vendor = of(&|log| {
+            Vendor(log).enable();
+            Vendor(log).calibrate();
+            Vendor(log).reference(ClockGate::Enabled);
+        });
+        assert_eq!(ours, vendor, "{stopped}");
+    }
 }
 
 /// The reference is shut as the last share comes back, before the PLL loses anything. The way back

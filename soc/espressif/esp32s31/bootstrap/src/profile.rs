@@ -145,6 +145,12 @@ const _: () = {
     }
 };
 
+const _: () = {
+    if !boot::BOOT_BUDGET.admits(oer_soc_espressif_esp32s31_drivers_baseband_pll::CALIBRATION) {
+        panic!("the boot budget admits the shared PLL's calibration");
+    }
+};
+
 /// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
 /// memory PLL's analog values the HAL names.
 pub const PSRAM: psram::PsramProfile = const {

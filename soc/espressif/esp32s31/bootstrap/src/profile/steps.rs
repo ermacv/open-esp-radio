@@ -195,22 +195,27 @@ pub(crate) fn cpu_clock(
     })
 }
 
-/// Hold the PLL on that the flash, the console and the radio run from, over `clock` and
-/// `active`, whatever stage left it running and whatever this chip carries. Known values alone, no wait and no failure.
-/// It gives the tree as it is once somebody runs from it, and the loop's right to.
-pub(crate) fn hold_shared_pll(
+/// Bring the PLL on that the flash, the console and the radio run from, over `clock` and
+/// `active`, whatever stage left it running or off and whatever this chip carries: one set-up, its calibration
+/// awaited. It gives the tree as it is once somebody runs from it, and the loop's right to.
+///
+/// # Errors
+/// The calibration did not end, as the bootstrap reports it.
+pub(crate) fn shared_pll(
     mut clock: boot::BootClockTree,
     active: &mut Active,
-) -> (boot::SharedClockTree, VoltagesPll) {
-    let last = baseband_pll::hold(baseband_pll::Devices {
+    deadline: &Deadline<'_>,
+) -> Result<(boot::SharedClockTree, VoltagesPll), BootFailure> {
+    let devices = baseband_pll::Devices {
         clocks: &mut clock.clocks,
         gates: &mut clock.gates,
         power: &mut clock.power,
         active,
-    });
+    };
+    let last = baseband_pll::bring_up(devices, deadline)?;
     // The other holders are the next program's: it gives the same shares out anew.
     let (shared, Shares { voltage, .. }) = clock.share_out(last);
-    (shared, voltage)
+    Ok((shared, voltage))
 }
 
 /// Give the regulators of `voltage` to the loop, which runs from `pll`, on a chip that
