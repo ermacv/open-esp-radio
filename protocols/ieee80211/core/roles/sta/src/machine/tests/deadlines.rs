@@ -30,7 +30,6 @@ fn each_wait_of_a_join_is_its_own_number() {
         let mut world = World::with_groups::<2>(mint, 3, personal());
         let mut values = crate::policy::tests::VALUES;
         values.authentication = some(700);
-        values.association.retry = some(150);
         values.association.answer = some(800);
         values.message1 = some(900);
         values.message3 = some(1_100);
@@ -48,16 +47,8 @@ fn each_wait_of_a_join_is_its_own_number() {
         now = now.saturating_add(ms(1));
         world.answer_authentication(now, 0);
         world.run(now);
-        assert_eq!(world.deadline(), Some(now.saturating_add(ms(150))));
-        let State::Join(Join {
-            step: JoinStep::Associate(runtime, _),
-            ..
-        }) = &world.station.state
-        else {
-            panic!("the station associates");
-        };
-        let until = now.saturating_add(ms(800));
-        assert_eq!(runtime.response_deadline(), until);
+        // The same of the association's request.
+        assert_eq!(world.deadline(), Some(now.saturating_add(ms(800))));
         now = now.saturating_add(ms(1));
         world.receive(now, &association_response(0));
         world.run(now);
@@ -66,5 +57,38 @@ fn each_wait_of_a_join_is_its_own_number() {
         world.receive(now, &open_message1(1, ANONCE));
         world.run(now);
         assert_eq!(world.deadline(), Some(now.saturating_add(ms(1_100))));
+    });
+}
+
+/// The access point answers 250 ms behind the request, as one does that first takes the station's association before
+/// down: one request went.
+#[test]
+fn a_slow_answer_is_crossed_by_no_second_request() {
+    installed(|mint| {
+        let mut world = World::with_groups::<2>(mint, 3, personal());
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
+        world.run(at(0));
+        world.advance();
+        world.receive(at(13), &wpa2_beacon());
+        let mut now = at(13);
+        while !world.frames.iter().any(|frame| frame[0] == 0xb0) {
+            now = world.advance();
+        }
+        world.answer_authentication(now, 0);
+        world.run(now);
+        let requests = |world: &World<'_>| {
+            let sent = world.frames.iter();
+            sent.filter(|frame| frame[0] == 0x00).count()
+        };
+        assert_eq!(requests(&world), 1);
+        for _ in 0..25 {
+            now = now.saturating_add(Duration::from_millis(10));
+            world.input(now, StaInput::Tick);
+            world.run(now);
+        }
+        world.receive(now, &association_response(0));
+        world.run(now);
+        assert_eq!(requests(&world), 1);
+        assert!(matches!(world.station.state, State::Associated(_)));
     });
 }

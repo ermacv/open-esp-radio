@@ -378,12 +378,12 @@ Module map:
 
 This is not a generic 802.11 frame crate and it is not an ESP32 backend.
 
-`StaAssociationRuntime` owns the initial request epoch or the one behind a temporary
-refusal, which begins at its comeback time. Both polling and management RX consume this owner;
-only a continuing result returns it. Success, rejection and timeout consume
-the association, so no terminal flag or repeatable terminal operation remains.
-A comeback retains the received-frame count and gets a fresh request schedule
-and response deadline after its wait. A second temporary refusal ends it.
+`StaAssociationRuntime` has the requests of an association and the wait for their answer. A request that
+the access point acknowledged is not repeated until its answer's time is over, for an access point that still has an
+association of the station takes that down first, and a second request would cross its answer; one that nobody heard is
+followed by the next at once. The end of a request that is not out changes nothing, and an answer is taken
+wherever its request stands. A temporary refusal is waited out once, with as many requests behind it as at first; a second
+ends the association.
 
 The FTM requester has one session at a time, in an `FtmRoom` that it borrows. `place` lends what may
 be asked now: an idle one starts, one that runs is cancelled, and one that ended is read. Its request
@@ -736,8 +736,7 @@ where it has none, those that were run on a board:
 | Value | Vendor | Source |
 | --- | --- | --- |
 | `authentication`, `association.answer` | 1 s | `libnet80211.a[ieee80211_sta.o]::ieee80211_sta_new_state`: +0xd1e and +0xdec arm the state timer with 0x3e8 |
-| `authentications` | none; three | ours |
-| `association.retry` | not recovered; 160 ms | runs with an open network |
+| `authentications`, `association.requests` | none; three | ours |
 | `association.comeback`, `comeback_margin` | 5 000 and 100 time units | `ieee80211_sta.o`, `sta_recv_assoc` and `sta_assoc_comeback` |
 | `sae` | 4 s for a Commit, 2 s for a Confirm | `ieee80211_sta.o`, `sta_auth_sae` and the SAE branch of `ieee80211_sta_new_state` |
 | `message1` | not recovered; 3 s | runs with a protected network |

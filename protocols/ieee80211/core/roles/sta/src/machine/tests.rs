@@ -3979,7 +3979,7 @@ fn irrelevant_management_while_authentication_waits_for_its_frame_preserves_join
 }
 
 #[test]
-fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires() {
+fn association_waits_for_its_frame_without_consuming_a_request() {
     installed(|mint| {
         let mut world = connected_world(mint);
         // An association request is still out.
@@ -4006,7 +4006,6 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
                     )
                     .unwrap(),
                     oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-                    at(100),
                     &crate::policy::tests::VALUES.association,
                 ),
                 AssociationKey::Open,
@@ -4016,23 +4015,25 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
         // The fixture's link is the connected station's: this join has none.
         world.station.link = LinkCustody::None;
         assert!(poll!(world, at(100)).is_none());
-        assert_eq!(world.station.poll_deadline(), Some(at(1100)));
         world.end_transmission(at(100), earlier, FrameEnd::NotAcknowledged);
-        let transmit = given!(world, at(100), "the frame's end resumes the first request");
-        assert_eq!(transmit.order().until, at(1100));
-        // This request has the block while the next retry
-        // becomes due. The association's absolute deadline must remain armed.
-        assert!(poll!(world, at(300)).is_none());
-        assert_eq!(world.station.poll_deadline(), Some(at(1100)));
-        world.input(at(1100), StaInput::Tick);
-        let Some(StaAction::Command(StationCommand::Stop(_))) = poll!(world, at(1100)) else {
-            panic!("association must leave at its absolute deadline")
+        let first = given!(world, at(100), "the frame's end resumes the first request");
+        assert_eq!(first.order().until, at(1100));
+        // Waiting took no request: two are left behind it. One that nobody heard goes again at once.
+        world.end_transmission(at(110), first, FrameEnd::NotAcknowledged);
+        let second = given!(world, at(110), "the second request");
+        // One that was heard has its time, and a tick within changes nothing.
+        world.end_transmission(at(120), second, FrameEnd::Delivered);
+        world.input(at(320), StaInput::Tick);
+        assert!(poll!(world, at(320)).is_none());
+        assert_eq!(world.station.poll_deadline(), Some(at(1120)));
+        world.input(at(1120), StaInput::Tick);
+        let third = given!(world, at(1120), "the third request");
+        world.end_transmission(at(1121), third, FrameEnd::NotAcknowledged);
+        let Some(StaAction::Command(StationCommand::Stop(_))) = poll!(world, at(1121)) else {
+            panic!("the association must leave behind its last request")
         };
-        world.input(at(1100), stopped());
-        world.end_transmission(at(1100), transmit, FrameEnd::NotSent(Unsent::Over));
-        world.run(at(1100));
-        world.input(at(1101), StaInput::Tick);
-        world.run(at(1101));
+        world.input(at(1121), stopped());
+        world.run(at(1121));
         assert_eq!(
             world
                 .take()

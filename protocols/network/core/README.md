@@ -219,6 +219,11 @@ its life there, and an ARP reply owed to the link before is dropped. A datagram
 or a connection that needs a neighbor asks once more, from the first request
 on, and ends as ever if nobody answers: one exchange a link is the price.
 
+An access point may not let a station's data pass in the first moment of a link,
+and the station cannot see that. So a question that first goes within 250 ms of
+a link, and has no answer, is repeated once after 250 ms. That one is beside the
+three, and the others follow a second apart.
+
 The client has no address conflict detection: an offered address is bound
 on its ACK without an ARP probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no
 DECLINE is sent. A reply that returns another client's identifier is dropped

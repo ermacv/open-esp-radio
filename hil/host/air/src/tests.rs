@@ -1169,3 +1169,52 @@ fn a_joining_tells_the_identifier_it_was_given() {
     assert_eq!(of(&[response(0, 3), response(30, 9)]), Some(3));
     assert_eq!(of(&[response(17, 9)]), None);
 }
+
+/// Each frame between a station and its access point, with whether the next on the air answered it: a Message 1 that was
+/// sent twice, the second time acknowledged, and what is no frame of the two between them.
+#[test]
+fn a_comeback_is_told_frame_by_frame() {
+    use crate::{Step, between as comeback};
+    const ACK: [u8; 2] = [0xd4, 0];
+    let acknowledges = |to: [u8; 6]| [&ACK[..], &[0, 0], &to].concat();
+    let message_1 = [
+        &[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 2, 3, 0, 117, 2, 0, 0x8a][..],
+        &[0; 16],
+    ]
+    .concat();
+    let mut file = File::new();
+    for frame in [
+        between([0xb0, 0], SENDER, RECEIVER, &[3, 0, 1, 0, 0, 0]),
+        acknowledges(SENDER),
+        between([0x10, 0], RECEIVER, SENDER, &[0, 0, 30, 0]),
+        between([8, 2], RECEIVER, SENDER, &message_1),
+        between([8, 2], STRANGER, RECEIVER, &message_1),
+        acknowledges(RECEIVER),
+        between([8, 0x0a], RECEIVER, SENDER, &message_1),
+        acknowledges(RECEIVER),
+        between([8, 0x42], RECEIVER, SENDER, &[0; 40]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let heard = comeback(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = heard.iter().map(|one| {
+        let is = match one.step {
+            Step::Authentication { algorithm: 3, .. } => "sae",
+            Step::AssociationResponse { status: 30 } => "put off",
+            step if step.is_message_1() => "message 1",
+            Step::Sealed { data: true, .. } => "sealed",
+            _ => "another",
+        };
+        (is, one.from_station, one.retry, one.answered)
+    });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            ("sae", true, false, true),
+            ("put off", false, false, false),
+            ("message 1", false, false, false),
+            ("message 1", false, true, true),
+            ("sealed", false, false, false),
+        ]
+    );
+}
