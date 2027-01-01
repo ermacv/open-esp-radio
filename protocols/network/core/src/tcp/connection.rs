@@ -224,7 +224,7 @@ pub enum Cut {
 /// A segment for a connection, with what its reader needs of the core.
 pub(crate) struct Arrival<'a> {
     pub(crate) now: Instant,
-    pub(crate) segment: Segment<'a>,
+    pub(crate) segment: &'a Segment<'a>,
     /// The sum of the pseudo header and the segment's header.
     pub(crate) sum: Checksum,
     /// The largest text we take in a segment.
@@ -1233,7 +1233,7 @@ impl Open {
         options: &ConnectionOptions,
         pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Reaction, BadChecksum> {
-        let segment = &arrival.segment;
+        let segment = arrival.segment;
         let now = arrival.now;
         let verdict = self.judge(segment, stores);
         let entered = match (&verdict, self.theirs) {
