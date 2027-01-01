@@ -3,10 +3,10 @@
 use crate::block::{CopyPlaces, PlaceOfBlocks};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, RowIndex};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Taken, Way,
+    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Reaches, Taken, Way,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -16,7 +16,7 @@ use crate::diagnostics::{Count, counted};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
+    Alike, Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
     Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused, Outcome,
     Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
     Undelivered, Went, WorkId,
@@ -130,8 +130,10 @@ fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> boo
 /// Where a walk over the works that may go goes on.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Onward {
-    /// Behind the last one.
+    /// Behind the last one, if there was one.
     Here,
+    /// Behind this datagram at the first of each other neighbor's in its socket, and then at the next source.
+    NextWay(Option<(RowIndex, RowIndex)>),
     /// At the next source's first.
     NextSource,
 }
@@ -273,6 +275,7 @@ impl<
             let mut follows = |into: &mut Option<Grant<B>>, onward: Onward| {
                 match onward {
                     Onward::Here => {}
+                    Onward::NextWay(last) => demands.next_way(last),
                     Onward::NextSource => demands.next_source(),
                 }
                 loop {
@@ -293,7 +296,9 @@ impl<
                     Way::Raised(asked) if asked.is_any() => return first,
                     Way::Later => return first,
                     Way::Raised(_) if tells == Tells::Firsts => Onward::NextSource,
-                    Way::Raised(_) => Onward::Here,
+                    Way::Raised(_) => {
+                        Onward::NextWay(other.as_ref().or(first.as_ref()).and_then(Grant::datagram))
+                    }
                     Way::Nowhere => break,
                 };
                 let Some(next) = follows(&mut other, onward) else {
@@ -338,7 +343,7 @@ impl<
                        asked: Asked,
                        next: &mut Option<Grant<B>>| {
             let takes = |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-            core.first(now, takes, count, next);
+            core.first(now, (asked.reaches, None), takes, count, next);
         };
         self.fill(port, now, (next, another), produce, (&goes, &behind), count)
     }
@@ -409,14 +414,29 @@ impl<
                 Some(Ok(frame)) => {
                     counted(count, Count::materialised);
                     let (flow, (_, dscp)) = (grant.flow(), grant.goes_to());
+                    let near = match asked.reaches {
+                        Reaches::Station(_) => core.way(grant),
+                        _ => None,
+                    };
                     let ended = core.commit(now, grant, pool);
                     sent = Ok(Transmitted { ended, dscp });
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    core.first(now, takes, count, next);
-                    let runs = next.as_ref().map_or(0, |next| core.source_of(next));
+                    core.first(now, (asked.reaches, near), takes, count, next);
                     let of = next.as_ref().map_or(flow, Grant::flow);
-                    let lies = u8::try_from(of.map_or(0, &behind)).unwrap_or(u8::MAX);
+                    let (runs, alike) = match (next.as_ref(), asked.reaches) {
+                        (Some(next), Reaches::Everyone) => (core.source_of(next), Alike::All),
+                        (Some(next), _) => core.waits_as(next),
+                        (None, Reaches::Everyone) => (0, Alike::All),
+                        (None, _) => (0, of.map_or(Alike::All, |of| core.rests(of))),
+                    };
+                    // What lies on its way to a socket is for nobody yet: it is counted while all that the socket has
+                    // is for this buffer's.
+                    let lies = match alike {
+                        Alike::All => of.map_or(0, &behind),
+                        Alike::Some => 0,
+                    };
+                    let lies = u8::try_from(lies).unwrap_or(u8::MAX);
                     let more = More::of(runs.saturating_add(lies));
                     return Answer::Written { frame, more };
                 }

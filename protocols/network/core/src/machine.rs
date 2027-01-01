@@ -16,7 +16,7 @@ use oer_portable_values_bounded::{Index, Length, RowIndex, copy};
 use oer_portable_values_wire::Writer;
 use oer_protocols_ieee802_wire::ethernet::{self, EthernetHeader};
 use oer_protocols_network_contracts_ethernet::{
-    CopiedFrame, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState,
+    CopiedFrame, CopyReason, EthernetFrameView, Filled, Holding, LinkSnapshot, LinkState, Reaches,
 };
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
 use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
@@ -39,7 +39,7 @@ use crate::loans::{Lender, LoansRefused, NotLent};
 use crate::neighbor::{Holds, Learned, Look, NeighborWrites, Neighbors};
 use crate::payload::Payload;
 use crate::places::{
-    Command, Declared, Places, Protection, Running, Sending, Swept, ToldEnd, Vacant, Verdict,
+    By, Command, Declared, Places, Protection, Running, Sending, Swept, ToldEnd, Vacant, Verdict,
     Waits, Whose,
 };
 use crate::serial::{Serial, Serials};
@@ -220,6 +220,14 @@ impl<B> Grant<B> {
     /// Whose data it carries.
     pub(crate) const fn flow(&self) -> Option<Flow> {
         self.0.flow()
+    }
+
+    /// The socket and the place of a datagram; none of other work.
+    pub(crate) const fn datagram(&self) -> Option<(RowIndex, RowIndex)> {
+        match self.0.work {
+            Work::Datagram { socket, place, .. } => Some((socket, place)),
+            _ => None,
+        }
     }
 }
 
@@ -461,34 +469,36 @@ fn open_headers<'s>(
 /// the route, the neighbor table and the headers' assembly; one it does not
 /// serve takes them and prepares the next.
 #[derive(Clone, Copy, Debug)]
-struct Prepared {
+struct Prepared<const NEIGHBORS: usize> {
     remote: Remote,
     version: u32,
     hop: Option<Ipv4Address>,
+    /// The neighbor's entry; none for a broadcast.
+    through: Option<Index<NEIGHBORS>>,
     /// The look and the station address it found; none for a broadcast.
     found: Option<(Holds, Eui48)>,
     template: UdpFrameTemplate,
 }
 
 /// Where a socket's next datagrams go: to `remote` through `hop`.
-struct Through {
+struct Through<const NEIGHBORS: usize> {
     remote: Remote,
     /// The address in use, by its changes.
     version: u32,
-    /// None for a broadcast.
-    hop: Option<Ipv4Address>,
+    /// None for a broadcast, with its entry.
+    hop: Option<(Ipv4Address, Index<NEIGHBORS>)>,
     /// The station, its address and the socket's port.
     from: (Eui48, Ipv4Address, u16),
     services: DsField,
 }
 
-impl Through {
+impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
     /// What those datagrams have in common, for as long as the neighbor's entry holds; none where it has none any more.
-    fn prepare<const NEIGHBORS: usize>(
+    fn prepare(
         &self,
         now: Instant,
         neighbors: &Neighbors<NEIGHBORS>,
-    ) -> Option<Prepared> {
+    ) -> Option<Prepared<NEIGHBORS>> {
         let Self {
             remote,
             version,
@@ -497,8 +507,8 @@ impl Through {
             services,
         } = *self;
         let found = match hop {
-            Some(hop) => {
-                let found = neighbors.find(now, hop)?;
+            Some((_, at)) => {
+                let found = neighbors.at(now, at)?;
                 Some((found.holds(), found.hardware.get()))
             }
             None => None,
@@ -527,11 +537,11 @@ impl Through {
     }
 }
 
-impl Prepared {
+impl<const NEIGHBORS: usize> Prepared<NEIGHBORS> {
     fn new(
         remote: Remote,
         version: u32,
-        hop: Option<Ipv4Address>,
+        hop: Option<(Ipv4Address, Index<NEIGHBORS>)>,
         found: Option<(Holds, Eui48)>,
         ethernet: &EthernetHeader,
         ip: &Ipv4Fields,
@@ -540,27 +550,69 @@ impl Prepared {
         Self {
             remote,
             version,
-            hop,
+            hop: hop.map(|(hop, _)| hop),
+            through: hop.map(|(_, at)| at),
             found,
             template: UdpFrameTemplate::new(ethernet, ip, ports),
         }
     }
 
-    /// Whether this serves a datagram to `remote` through `hop` now.
-    fn serves<const N: usize>(
+    /// Whether this serves a datagram to `remote` now. Under the same address of the interface it goes through the same
+    /// neighbor: a change of that ends whatever was accepted before.
+    fn serves(
         &self,
         remote: Remote,
-        hop: Option<Ipv4Address>,
         version: u32,
-        neighbors: &Neighbors<N>,
+        neighbors: &Neighbors<NEIGHBORS>,
         now: Instant,
     ) -> bool {
         self.remote == remote
-            && self.hop == hop
             && self.version == version
             && self
                 .found
                 .is_none_or(|(holds, _)| neighbors.holds_still(&holds, now))
+    }
+}
+
+/// What a socket's last datagrams prepared for the next to the same remotes, each by the last bits of its address: as many
+/// as there are neighbors. One that is not there, or serves no more, is made anew and takes its place, so nothing is refused
+/// for want of one.
+#[derive(Debug)]
+struct Remembered<const NEIGHBORS: usize>([Kept<NEIGHBORS>; NEIGHBORS]);
+
+/// `Nothing` is a zero octet, as an empty place of [`Places`] is, and so the table is written where it stays.
+#[derive(Debug)]
+#[repr(u8)]
+enum Kept<const NEIGHBORS: usize> {
+    Nothing,
+    Is(Prepared<NEIGHBORS>),
+}
+
+impl<const NEIGHBORS: usize> Remembered<NEIGHBORS> {
+    const fn nothing() -> Self {
+        Self([const { Kept::Nothing }; NEIGHBORS])
+    }
+
+    fn forget(&mut self) {
+        for place in &mut self.0 {
+            *place = Kept::Nothing;
+        }
+    }
+
+    fn place(remote: Remote) -> Index<NEIGHBORS> {
+        let [.., last] = remote.address.octets();
+        Index::residue(last.into())
+    }
+
+    fn of(&self, remote: Remote) -> Option<&Prepared<NEIGHBORS>> {
+        match Self::place(remote).entry(&self.0) {
+            Kept::Nothing => None,
+            Kept::Is(prepared) => Some(prepared),
+        }
+    }
+
+    fn keep(&mut self, prepared: Prepared<NEIGHBORS>) {
+        *Self::place(prepared.remote).slot(&mut self.0) = Kept::Is(prepared);
     }
 }
 
@@ -1012,9 +1064,6 @@ enum Opened<B> {
         /// The bound port.
         port: u16,
         mode: Mode<B>,
-        /// What its last datagram prepared for the next to the same remote;
-        /// none before a datagram went through a known neighbor.
-        prepared: Option<Prepared>,
     },
 }
 
@@ -1023,13 +1072,6 @@ impl<B> Opened<B> {
         match self {
             Self::Closed => None,
             Self::Open { port, .. } => Some(*port),
-        }
-    }
-
-    const fn prepared(&self) -> Option<&Prepared> {
-        match self {
-            Self::Closed => None,
-            Self::Open { prepared, .. } => prepared.as_ref(),
         }
     }
 }
@@ -1090,8 +1132,16 @@ pub enum NetEvent {
 }
 
 /// End every datagram that waits for `address` as `outcome`, its block home.
-fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>(
-    sockets: &mut [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>],
+fn end_waiting<
+    'm,
+    B,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+>(
+    sockets: &mut [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>>],
     address: Ipv4Address,
     outcome: Outcome,
     pool: &mut Pool<'m, B, SIZE>,
@@ -1103,10 +1153,20 @@ fn end_waiting<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: u
 
 /// What data protects in the neighbor table: the neighbors of datagrams, of
 /// echo replies and of connections.
-struct DataNeeds<'s, 'm, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T, X> {
-    sockets: [&'s [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>]; 2],
+struct DataNeeds<
+    's,
+    'm,
+    B,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T,
+    X,
+> {
+    sockets: [&'s [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>>]; 2],
     /// The places of the socket that is written beside this, which is not among those.
-    apart: Option<&'s Places<'m, B, SIZE, CREDITS, T>>,
+    apart: Option<&'s Places<'m, B, SIZE, CREDITS, NEIGHBORS, T>>,
     echoes: &'s Echoes<'m, B, SIZE>,
     connections: &'s X,
 }
@@ -1117,32 +1177,31 @@ impl<
     const SIZE: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
+    const NEIGHBORS: usize,
     T: Copy,
     X: Streams<'m, B, SIZE>,
-> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X>
+> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T, X>
 {
-    /// Whether something goes through `address`, now or later: a connection
+    /// Whether something goes through `address`, whose entry is `at`, now or later: a connection
     /// keeps its neighbor's entry for as long as it lasts.
-    fn keeps(&self, address: Ipv4Address) -> bool {
-        self.packets(address) || self.streams(address, |_| true)
+    fn keeps(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
+        self.packets(at, address) || self.streams(address, |_| true)
     }
 
-    /// Whether something waits to go through `address`: a connection at rest
+    /// Whether something waits to go through `address`, whose entry is `at`: a connection at rest
     /// asks for nobody.
-    fn asks(&self, address: Ipv4Address) -> bool {
-        self.packets(address) || self.streams(address, |works| works == Works::Now)
+    fn asks(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
+        self.packets(at, address) || self.streams(address, |works| works == Works::Now)
     }
 
-    fn packets(&self, address: Ipv4Address) -> bool {
-        let socket = |places: &Places<'m, B, SIZE, CREDITS, T>| places.needs(address);
-        self.apart.is_some_and(socket)
-            || self
-                .sockets
-                .iter()
-                .copied()
-                .flatten()
-                .any(|it| socket(&it.places))
-            || self.echoes.needs(address)
+    /// Of the datagrams each protects the entry that it goes through, so without one there is none.
+    fn packets(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
+        let of_a_socket = at.is_some_and(|at| {
+            let sockets = self.sockets.iter().copied().flatten();
+            self.apart.is_some_and(|places| places.needs(at))
+                || sockets.into_iter().any(|it| it.places.needs(at))
+        });
+        of_a_socket || self.echoes.needs(address)
     }
 
     fn streams(&self, address: Ipv4Address, counts: impl Fn(Works) -> bool) -> bool {
@@ -1166,13 +1225,13 @@ fn may_resolve<
 >(
     address: &Address<S>,
     neighbors: &Neighbors<NEIGHBORS>,
-    needs: &DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X>,
+    needs: &DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T, X>,
     hop: Ipv4Address,
 ) -> bool {
-    if address.client().is_none() || needs.keeps(hop) {
+    if address.client().is_none() || needs.keeps(neighbors.place_of(hop), hop) {
         return true;
     }
-    neighbors.count(|address| needs.keeps(address)) < NEIGHBORS.saturating_sub(1)
+    neighbors.count(|at, address| needs.keeps(Some(at), address)) < NEIGHBORS.saturating_sub(1)
 }
 
 /// [`Core::resolve_for_data`], of what the core has.
@@ -1189,15 +1248,15 @@ fn resolve<
 >(
     address: &Address<S>,
     (neighbors, serial): (&mut Neighbors<NEIGHBORS>, &mut Serials),
-    needs: &DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X>,
+    needs: &DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T, X>,
     (now, hop): (Instant, Ipv4Address),
 ) -> Look<NEIGHBORS> {
     if !may_resolve(address, neighbors, needs, hop) {
         return Look::Full;
     }
     let dhcp = address.dhcp_hop();
-    neighbors.resolve(now, hop, serial.next(), |address| {
-        needs.keeps(address) || dhcp == Some(address)
+    neighbors.resolve(now, hop, serial.next(), |at, address| {
+        needs.keeps(Some(at), address) || dhcp == Some(address)
     })
 }
 
@@ -1316,7 +1375,15 @@ enum Opening {
 }
 
 #[derive(Debug)]
-struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T> {
+struct Socket<
+    'm,
+    B,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T,
+> {
     /// Its last opening, kept after a close for its ends and its results.
     serial: Opening,
     opened: Opened<B>,
@@ -1325,12 +1392,20 @@ struct Socket<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: us
     group: Group<B>,
     /// Its commands' places, the close's among them: held from the
     /// socket's creation, so a close always has a place.
-    places: Places<'m, B, SIZE, CREDITS, T>,
+    places: Places<'m, B, SIZE, CREDITS, NEIGHBORS, T>,
+    remembered: Remembered<NEIGHBORS>,
     received: heapless::Deque<Arrival<'m, B, SIZE>, RECEIVED>,
 }
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: Copy>
-    Socket<'m, B, SIZE, CREDITS, RECEIVED, T>
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+> Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>
 {
     const fn new() -> Self {
         Self {
@@ -1339,31 +1414,29 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
             dscp: BEST_EFFORT,
             group: Group::shared(),
             places: Places::new(),
+            remembered: Remembered::nothing(),
             received: heapless::Deque::new(),
         }
     }
 
-    /// The one that a core is made with, open.
-    const fn born(
+    /// The one that a core is made with is open. It is opened where it lies: a place filled with one of two whole sockets
+    /// has the chosen one built on the stack.
+    fn opens(
+        &mut self,
         FirstSocket {
             serial,
             port,
             dscp,
             group,
         }: FirstSocket<B>,
-    ) -> Self {
-        Self {
-            serial: Opening::Last(serial),
-            opened: Opened::Open {
-                port,
-                mode: Mode::Copy,
-                prepared: None,
-            },
-            dscp,
-            group,
-            places: Places::new(),
-            received: heapless::Deque::new(),
-        }
+    ) {
+        self.serial = Opening::Last(serial);
+        self.opened = Opened::Open {
+            port,
+            mode: Mode::Copy,
+        };
+        self.dscp = dscp;
+        self.group = group;
     }
 
     /// As a new one's: nobody has it, and nothing of its last holder is in it.
@@ -1371,6 +1444,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const RECEIVED: usize, T: C
         self.serial = Opening::Never;
         self.opened = Opened::Closed;
         self.places.begins();
+        self.remembered.forget();
         self.received.clear();
     }
 
@@ -1410,15 +1484,16 @@ enum Laid {
 }
 
 /// A free place of an open socket that a datagram may run in, and the neighbor it goes through.
-struct Admitted<'s, 'm, B, const SIZE: usize, const CREDITS: usize, T> {
-    places: &'s mut Places<'m, B, SIZE, CREDITS, T>,
+struct Admitted<'s, 'm, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T> {
+    places: &'s mut Places<'m, B, SIZE, CREDITS, NEIGHBORS, T>,
     vacant: Vacant<CREDITS>,
-    hop: Option<Ipv4Address>,
+    /// With its entry.
+    hop: Option<(Ipv4Address, Index<NEIGHBORS>)>,
     serial: &'s mut Serials,
 }
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy>
-    Admitted<'_, 'm, B, SIZE, CREDITS, T>
+impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: Copy>
+    Admitted<'_, 'm, B, SIZE, CREDITS, NEIGHBORS, T>
 {
     /// Run what `run` makes in the place that was found free.
     fn start(
@@ -1433,7 +1508,9 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy>
         } = self;
         let serial = serial.next();
         let place = vacant.number().erased();
-        places.start(vacant, serial, run(hop));
+        let through = hop.map_or(By::Broadcast, |(_, at)| By::Neighbor(at));
+        let hop = hop.map(|(hop, _)| hop);
+        places.start(vacant, serial, run(hop), through);
         WorkId { serial, place }
     }
 }
@@ -1460,7 +1537,7 @@ pub struct CoreRoom<
     const NEIGHBORS: usize,
     T = (),
 > {
-    sockets: [MaybeUninit<Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>; SOCKETS],
+    sockets: [MaybeUninit<Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>>; SOCKETS],
     neighbors: MaybeUninit<Neighbors<NEIGHBORS>>,
     replies: MaybeUninit<Replies<NEIGHBORS>>,
 }
@@ -1535,7 +1612,7 @@ pub struct Core<
     /// These three lie in their places of the [`CoreRoom`], which goes with this.
     neighbors: Occupied<'m, Neighbors<NEIGHBORS>>,
     replies: Occupied<'m, Replies<NEIGHBORS>>,
-    sockets: [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>; SOCKETS],
+    sockets: [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>>; SOCKETS],
     /// Where the next look for a datagram starts, so sockets take turns: every
     /// end at publication, a commit or a reject, moves it past its socket.
     cursor: usize,
@@ -1667,7 +1744,11 @@ impl<
             neighbors: Occupied::fill(&mut room.neighbors, const { Neighbors::new() }),
             replies: Occupied::fill(&mut room.replies, heapless::Vec::new()),
             sockets: room.sockets.each_mut().map(|place| {
-                Occupied::fill(place, first.next().map_or_else(Socket::new, Socket::born))
+                let mut socket = Occupied::fill(place, Socket::new());
+                if let Some(first) = first.next() {
+                    socket.opens(first);
+                }
+                socket
             }),
             cursor: 0,
             identification: 0,
@@ -1859,7 +1940,7 @@ impl<
         may_resolve(&self.address, &self.neighbors, &self.data_needs(), hop)
     }
 
-    const fn data_needs(&self) -> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, T, X> {
+    const fn data_needs(&self) -> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T, X> {
         DataNeeds {
             sockets: [&self.sockets, &[]],
             apart: None,
@@ -1970,11 +2051,8 @@ impl<
         let mode = admit()?;
         let socket = index.slot(&mut self.sockets);
         socket.serial = Opening::Last(serial);
-        socket.opened = Opened::Open {
-            port,
-            mode,
-            prepared: None,
-        };
+        socket.opened = Opened::Open { port, mode };
+        socket.remembered.forget();
         socket.dscp = dscp;
         socket.group = group;
         Ok(SocketId {
@@ -1988,7 +2066,7 @@ impl<
         &mut self,
         index: RowIndex,
         serial: Serial,
-    ) -> Option<&mut Socket<'m, B, SIZE, CREDITS, RECEIVED, T>> {
+    ) -> Option<&mut Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>> {
         Some(&mut **index.within().slot(&mut self.sockets))
             .filter(|socket| socket.serial == Opening::Last(serial))
     }
@@ -2062,7 +2140,7 @@ impl<
         socket: &SocketId<B>,
         remote: Remote,
         length: DatagramSize,
-    ) -> Result<Admitted<'_, 'm, B, SIZE, CREDITS, T>, SendRefusal> {
+    ) -> Result<Admitted<'_, 'm, B, SIZE, CREDITS, NEIGHBORS, T>, SendRefusal> {
         if length > DatagramSize::within(self.station.mtu.octets()) {
             return Err(SendRefusal::TooLong);
         }
@@ -2074,9 +2152,10 @@ impl<
             opened,
             dscp,
             places,
+            remembered,
             ..
         } = &mut **open;
-        let Opened::Open { port, prepared, .. } = opened else {
+        let Opened::Open { port, .. } = opened else {
             return Err(SendRefusal::Stale);
         };
         if *opening != Opening::Last(socket.serial) {
@@ -2095,13 +2174,13 @@ impl<
         // resolve takes nothing. Only the data's share of the table is
         // asked again, the same as a resolve asks it, unless no DHCP client
         // keeps a reserve or this socket's own work already needs it.
-        let hop = if let Some(prepared) = prepared.as_ref()
-            && prepared.serves(remote, prepared.hop, self.version, &self.neighbors, now)
+        let hop = if let Some(prepared) = remembered.of(remote)
+            && prepared.serves(remote, self.version, &self.neighbors, now)
         {
-            let hop = prepared.hop;
+            let hop = prepared.hop.zip(prepared.through);
             let reserved = self.address.client().is_some()
-                && hop.is_some_and(|hop| {
-                    !places.needs(hop) && !may_resolve(&self.address, &self.neighbors, &needs, hop)
+                && hop.is_some_and(|(hop, at)| {
+                    !places.needs(at) && !may_resolve(&self.address, &self.neighbors, &needs, hop)
                 });
             if reserved {
                 return Err(SendRefusal::NeighborsFull);
@@ -2115,8 +2194,8 @@ impl<
                 let resolving = (&mut *self.neighbors, &mut self.serial);
                 match resolve(&self.address, resolving, &needs, (now, hop)) {
                     Look::Full => return Err(SendRefusal::NeighborsFull),
-                    Look::Known => (Some(hop), true),
-                    Look::Asking | Look::Room(_) => (Some(hop), false),
+                    Look::Known(at) => (Some((hop, at)), true),
+                    Look::Asking(at) | Look::Room(at) => (Some((hop, at)), false),
                 }
             };
             if known {
@@ -2128,7 +2207,7 @@ impl<
                     services: dscp.field(),
                 };
                 if let Some(made) = through.prepare(now, &self.neighbors) {
-                    *prepared = Some(made);
+                    remembered.keep(made);
                     #[cfg(test)]
                     {
                         self.prepares = self.prepares.wrapping_add(1);
@@ -2203,7 +2282,7 @@ impl<
         };
         let dhcp = self.address.dhcp_hop();
         self.neighbors
-            .forget_unneeded(|address| needs.keeps(address) || dhcp == Some(address));
+            .forget_unneeded(|at, address| needs.keeps(Some(at), address) || dhcp == Some(address));
     }
 
     /// The next of `ends`' socket's works to end since this last told it, oldest
@@ -2770,10 +2849,9 @@ impl<
             .and_then(|ipv4| ipv4.next_hop(address))
             .filter(|hop| {
                 self.data_may_resolve(*hop)
-                    && self
-                        .neighbors
-                        .look(now, *hop, |kept| needs.keeps(kept) || dhcp == Some(kept))
-                        != Look::Full
+                    && self.neighbors.look(now, *hop, |at, kept| {
+                        needs.keeps(Some(at), kept) || dhcp == Some(kept)
+                    }) != Look::Full
             })
             .map_or(Hop::None, Hop::Through)
     }
@@ -3047,7 +3125,9 @@ impl<
             .expired(now)
             .into_iter()
             .flatten()
-            .filter(|entry| needs.asks(entry.address) || dhcp == Some(entry.address));
+            .filter(|entry| {
+                needs.asks(Some(entry.index), entry.address) || dhcp == Some(entry.address)
+            });
         for expired in hops {
             self.neighbors.reask(now, expired, self.serial.next());
             changes = changes.wrapping_add(1);
@@ -3064,8 +3144,8 @@ impl<
         for hop in dhcp.into_iter().chain(streams) {
             if !self.neighbors.holds(hop) {
                 let serial = self.serial.next();
-                self.neighbors.ask(now, hop, serial, |address| {
-                    needs.keeps(address) || address == hop
+                self.neighbors.ask(now, hop, serial, |at, address| {
+                    needs.keeps(Some(at), address) || address == hop
                 });
             }
         }
@@ -3223,7 +3303,7 @@ impl<
         let dhcp = self.address.dhcp_hop();
         let neighbors = self
             .neighbors
-            .deadline(|address| needs.asks(address) || dhcp == Some(address));
+            .deadline(|at, address| needs.asks(Some(at), address) || dhcp == Some(address));
         let client = self.address.client().and_then(Client::deadline);
         let server = self.address.server().and_then(|server| server.deadline());
         let tcp = self.tcp.deadline();
@@ -3279,6 +3359,7 @@ impl<
                 Has::Something => DemandAt::Replies(0),
                 Has::Nothing => DemandAt::DATAGRAMS,
             },
+            whom: Whom::Anybody,
         }
     }
 
@@ -3382,7 +3463,10 @@ impl<
                         .running()
                         .filter_map(move |(number, running)| {
                             counted(count, Count::walked);
-                            self.datagram_demand(now, index, socket, number, running)
+                            {
+                                let through = socket.places.way(number.erased())?;
+                                self.datagram_demand(now, index, socket, (number, through), running)
+                            }
                         })
                 });
                 text.into_iter().chain(of_the_socket)
@@ -3421,22 +3505,22 @@ impl<
         &self,
         now: Instant,
         index: Index<SOCKETS>,
-        socket: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
-        number: Index<CREDITS>,
+        socket: &Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>,
+        (number, through): (Index<CREDITS>, By<NEIGHBORS>),
         running: &Running<'m, B, SIZE, CREDITS, T>,
     ) -> Option<Demand<B>> {
         let Running { serial, command } = running;
-        let (remote, hop) = (command.remote(), command.hop());
-        let found = match (hop, socket.opened.prepared()) {
-            (None, _) => None,
+        let remote = command.remote();
+        let found = match (through, socket.remembered.of(remote)) {
+            (By::Broadcast, _) => None,
             // What its socket prepared still holds: no look at the table.
-            (Some(_), Some(prepared))
-                if prepared.serves(remote, hop, self.version, &self.neighbors, now) =>
+            (By::Neighbor(_), Some(prepared))
+                if prepared.serves(remote, self.version, &self.neighbors, now) =>
             {
                 prepared.found
             }
-            (Some(hop), _) => {
-                let found = self.neighbors.find(now, hop)?;
+            (By::Neighbor(at), _) => {
+                let found = self.neighbors.at(now, at)?;
                 Some((found.holds(), found.hardware.get()))
             }
         };
@@ -3464,7 +3548,8 @@ impl<
         let index: Index<SOCKETS> = socket.index.within();
         let of = index.entry(&self.sockets);
         let (number, running) = of.places.of(work.place, work.serial)?;
-        self.datagram_demand(now, index, of, number, running)
+        let through = of.places.way(work.place)?;
+        self.datagram_demand(now, index, of, (number, through), running)
     }
 
     /// The writes of its neighbors until now.
@@ -3530,8 +3615,11 @@ impl<
     pub(crate) fn source_of(&self, grant: &Grant<B>) -> u8 {
         match grant.0.work {
             Work::Datagram { socket, .. } => {
-                let index: Index<SOCKETS> = socket.within();
-                let runs = index.entry(&self.sockets).places.count_running();
+                let runs = socket
+                    .within::<SOCKETS>()
+                    .entry(&self.sockets)
+                    .places
+                    .count_running();
                 u8::try_from(runs).unwrap_or(u8::MAX)
             }
             Work::Segment { which, .. } => self.tcp.segments(which),
@@ -3543,24 +3631,138 @@ impl<
         }
     }
 
-    /// Leave in `next` the first of [`Self::demands`] that `goes`, or nothing. It is written where it stays: a grant is
-    /// the longest of what goes round here. The walk has a frame of its own, which whoever writes a frame beside it does
-    /// not carry.
+    /// [`Self::source_of`] for a buffer that reaches the one station that `grant` goes to, or groups alone: of a socket's
+    /// commands those through the same neighbor's entry, or the broadcasts. And whether all that the source has goes there.
+    pub(crate) fn waits_as(&self, grant: &Grant<B>) -> (u8, Alike) {
+        let Some((socket, place)) = grant.datagram() else {
+            return (self.source_of(grant), Alike::All);
+        };
+        let places = &socket.within::<SOCKETS>().entry(&self.sockets).places;
+        let runs = places.count_running();
+        // One that ended between two of them is counted in both.
+        let waits = places.waits(place).min(runs);
+        let alike = if waits == runs {
+            Alike::All
+        } else {
+            Alike::Some
+        };
+        (u8::try_from(waits).unwrap_or(u8::MAX), alike)
+    }
+
+    /// Whether `flow`'s socket has nothing that runs, so that what comes to it next may be for anybody.
+    pub(crate) fn rests(&self, flow: Flow) -> Alike {
+        let socket = self.sockets.iter().zip(Index::<SOCKETS>::every());
+        let runs = socket
+            .filter(|(_, at)| Flow::socket(at.erased()) == flow)
+            .any(|(socket, _)| socket.places.runs());
+        if runs { Alike::Some } else { Alike::All }
+    }
+
+    /// The neighbor's entry that `grant`'s datagram goes through, if it is one.
+    pub(crate) fn way(&self, grant: &Grant<B>) -> Option<Index<NEIGHBORS>> {
+        let (socket, place) = grant.datagram()?;
+        let socket = socket.within::<SOCKETS>().entry(&self.sockets);
+        match socket.places.way(place)? {
+            By::Neighbor(at) => Some(at),
+            By::Broadcast => None,
+        }
+    }
+
+    /// Leave in `next` the first of [`Self::demands`] that `goes`, or nothing: of a socket's datagrams those alone are
+    /// walked that a buffer that `reaches` one station may take, `near` by, the neighbor's entry that the last went
+    /// through. It is written where it stays: a grant is the longest of what goes round here. The walk has a frame of its
+    /// own, which whoever writes a frame beside it does not carry.
     #[inline(never)]
     pub(crate) fn first<C: Count + ?Sized>(
         &self,
         now: Instant,
+        (reaches, near): (Reaches, Option<Index<NEIGHBORS>>),
         goes: impl Fn(&Demand<B>) -> bool,
         count: &C,
         next: &mut Option<Grant<B>>,
     ) {
+        // That says too that no connection has anything.
+        if self.control() == Has::Nothing
+            && self.first_datagram(now, (reaches, near), &goes, count, next) == Walked::Whole
+        {
+            return;
+        }
         let mut walk = self.demands(now, count);
+        if let Reaches::Station(station) = reaches {
+            walk.only_to(station, near);
+        }
         loop {
             walk.step(next);
             if next.as_ref().is_none_or(|next| goes(next.demand())) {
                 return;
             }
         }
+    }
+
+    /// [`Self::first`] where nothing but datagrams can be ready: no source is asked that has nothing. Without an entry `near`
+    /// by which a buffer's one station is known, or with nothing of its there, it is no whole walk: another entry may be
+    /// that station's.
+    fn first_datagram<C: Count + ?Sized>(
+        &self,
+        now: Instant,
+        (reaches, near): (Reaches, Option<Index<NEIGHBORS>>),
+        goes: impl Fn(&Demand<B>) -> bool,
+        count: &C,
+        next: &mut Option<Grant<B>>,
+    ) -> Walked {
+        let through = match reaches {
+            Reaches::Everyone => None,
+            // The broadcasts.
+            Reaches::Groups => Some(By::Broadcast),
+            Reaches::Station(station) => {
+                let is_its = |at: &Index<NEIGHBORS>| {
+                    let found = self.neighbors.at(now, *at);
+                    found.is_some_and(|found| found.hardware.get() == station)
+                };
+                let Some(at) = near.filter(is_its) else {
+                    return Walked::InPart;
+                };
+                Some(By::Neighbor(at))
+            }
+        };
+        // The cursor's turn among the sockets; one that stands at a connection is at the first of them.
+        let flows = SOCKETS.saturating_add(self.connections());
+        let turn = self.cursor.checked_rem(flows).unwrap_or(0);
+        let first = Index::<SOCKETS>::new(turn).unwrap_or(Index::FIRST);
+        let mut index = first;
+        loop {
+            let socket = index.entry(&self.sockets);
+            let mut at = None;
+            loop {
+                let here = match through {
+                    Some(through) => socket.places.through(through, at),
+                    None => socket.places.running_at(at),
+                };
+                let Some((place, running, behind)) = here else {
+                    break;
+                };
+                counted(count, Count::walked);
+                if let Some(demand) = self.datagram_demand(now, index, socket, place, running)
+                    && goes(&demand)
+                {
+                    *next = Some(Grant(demand));
+                    return Walked::Whole;
+                }
+                if behind.is_none() {
+                    break;
+                }
+                at = behind;
+            }
+            index = index.next().unwrap_or(Index::FIRST);
+            if index == first {
+                break;
+            }
+        }
+        if let Some(By::Neighbor(_)) = through {
+            return Walked::InPart;
+        }
+        *next = None;
+        Walked::Whole
     }
 
     /// The next ready work, and the next socket's turn. A direct interface
@@ -3857,9 +4059,9 @@ impl<
             Command::Declared(declared) => (declared.length, Data::Produced(declared.tag)),
         };
         let own;
-        let template = match open.opened.prepared() {
+        let template = match open.remembered.of(remote) {
             // Prepared for this remote, and it holds: its headers.
-            Some(prepared) if prepared.serves(remote, hop, self.version, &self.neighbors, now) => {
+            Some(prepared) if prepared.serves(remote, self.version, &self.neighbors, now) => {
                 let next_hop = prepared
                     .found
                     .map_or(Eui48::BROADCAST, |(_, hardware)| hardware);
@@ -3907,7 +4109,7 @@ impl<
     fn datagram_template(
         &self,
         now: Instant,
-        open: &Socket<'m, B, SIZE, CREDITS, RECEIVED, T>,
+        open: &Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>,
         (remote, hop): (Remote, Option<Ipv4Address>),
         source: Ipv4Address,
         (peer, found): (Eui48, Option<&Holds>),
@@ -4374,7 +4576,47 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
         offset: usize,
         at: Option<Index<CREDITS>>,
     },
+    /// The first of each neighbor's in the socket `offset`, from the entry `from` on and then the first broadcast, but
+    /// for those through `but`, of which one was told.
+    Ways {
+        offset: usize,
+        from: By<NEIGHBORS>,
+        but: By<NEIGHBORS>,
+    },
     Done,
+}
+
+/// Whose datagrams a walk visits in a socket.
+#[derive(Clone, Copy, Debug)]
+enum Whom<const NEIGHBORS: usize> {
+    /// Everybody's, the oldest first.
+    Anybody,
+    /// One station's: those through its entry of the neighbor table `at`, in every socket, and then those through the
+    /// next entry by which it is known, until that is `first` again.
+    Station {
+        station: Eui48,
+        first: Index<NEIGHBORS>,
+        at: Index<NEIGHBORS>,
+    },
+    /// Of a station that no entry knows: nobody's.
+    Nobody,
+}
+
+/// How much of the ready work a look went over.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Walked {
+    /// All that there may be, or up to what it found.
+    Whole,
+    InPart,
+}
+
+/// Whether what comes to a source next is for the same buffer as what it has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Alike {
+    /// All that it has is.
+    All,
+    /// It has something for another.
+    Some,
 }
 
 impl<const CREDITS: usize, const NEIGHBORS: usize> DemandAt<CREDITS, NEIGHBORS> {
@@ -4407,6 +4649,7 @@ pub struct Demands<
     now: Instant,
     count: &'s C,
     at: DemandAt<CREDITS, NEIGHBORS>,
+    whom: Whom<NEIGHBORS>,
 }
 
 // A walk holds references and indices: a copy of one goes on from where it
@@ -4431,6 +4674,7 @@ impl<
             now: self.now,
             count: self.count,
             at: self.at,
+            whom: self.whom,
         }
     }
 }
@@ -4449,6 +4693,61 @@ impl<
     X: Streams<'m, B, SIZE>,
 > Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X>
 {
+    /// Walk of each socket the datagrams to `station` alone, `near` first: an entry that may be its.
+    fn only_to(&mut self, station: Eui48, near: Option<Index<NEIGHBORS>>) {
+        let neighbors = &self.core.neighbors;
+        let is_its = |at: &Index<NEIGHBORS>| {
+            let found = neighbors.at(self.now, *at);
+            found.is_some_and(|found| found.hardware.get() == station)
+        };
+        let first = near
+            .filter(is_its)
+            .or_else(|| neighbors.of_station(self.now, station, Index::FIRST));
+        self.whom = first.map_or(Whom::Nobody, |first| Whom::Station {
+            station,
+            first,
+            at: first,
+        });
+    }
+
+    /// Every socket and connection was visited: on to the next entry of the station that is walked for.
+    fn around(&mut self) {
+        self.at = DemandAt::Done;
+        if let Whom::Station { station, first, at } = self.whom {
+            let neighbors = &self.core.neighbors;
+            let behind = at
+                .next()
+                .and_then(|from| neighbors.of_station(self.now, station, from))
+                .or_else(|| neighbors.of_station(self.now, station, Index::FIRST));
+            if let Some(next) = behind
+                && next != first
+            {
+                self.whom = Whom::Station {
+                    station,
+                    first,
+                    at: next,
+                };
+                self.at = DemandAt::DATAGRAMS;
+            }
+        }
+    }
+
+    /// Behind the datagram `last` go on with the first of each other neighbor's in its socket.
+    pub(crate) fn next_way(&mut self, last: Option<(RowIndex, RowIndex)>) {
+        if let DemandAt::Datagrams {
+            offset,
+            at: Some(_),
+        } = self.at
+            && let Some((socket, place)) = last
+        {
+            let places = &socket.within::<SOCKETS>().entry(&self.core.sockets).places;
+            if let Some(but) = places.way(place) {
+                let from = By::Neighbor(Index::FIRST);
+                self.at = DemandAt::Ways { offset, from, but };
+            }
+        }
+    }
+
     /// Leave out what else waits in the socket whose datagram came last.
     pub(crate) fn next_source(&mut self) {
         if let DemandAt::Datagrams {
@@ -4620,7 +4919,7 @@ impl<
                 DemandAt::Datagrams { offset, at } => {
                     let flows = SOCKETS.saturating_add(core.connections());
                     if offset >= flows {
-                        self.at = DemandAt::Done;
+                        self.around();
                         continue;
                     }
                     let index = core.cursor.wrapping_add(offset).checked_rem(flows);
@@ -4660,7 +4959,14 @@ impl<
                         continue;
                     };
                     let socket = index.entry(&core.sockets);
-                    let Some((number, running, next)) = socket.places.running_at(at) else {
+                    let here = match self.whom {
+                        Whom::Anybody => socket.places.running_at(at),
+                        Whom::Station { at: through, .. } => {
+                            socket.places.through(By::Neighbor(through), at)
+                        }
+                        Whom::Nobody => None,
+                    };
+                    let Some((number, running, next)) = here else {
                         self.at = DemandAt::Datagrams {
                             offset: offset.saturating_add(1),
                             at: None,
@@ -4680,6 +4986,42 @@ impl<
                     counted(self.count, Count::walked);
                     if let Some(demand) =
                         core.datagram_demand(self.now, index, socket, number, running)
+                    {
+                        *into = Some(Grant(demand));
+                        return;
+                    }
+                }
+                DemandAt::Ways { offset, from, but } => {
+                    let flows = SOCKETS.saturating_add(core.connections());
+                    let index = core.cursor.wrapping_add(offset).checked_rem(flows);
+                    let index = index.and_then(|index| Index::<SOCKETS>::new(index).ok());
+                    let behind = DemandAt::Datagrams {
+                        offset: offset.saturating_add(1),
+                        at: None,
+                    };
+                    let Some(index) = index else {
+                        self.at = behind;
+                        continue;
+                    };
+                    // The entries in their order, and the broadcasts last.
+                    self.at = match from {
+                        By::Neighbor(from) => DemandAt::Ways {
+                            offset,
+                            from: from.next().map_or(By::Broadcast, By::Neighbor),
+                            but,
+                        },
+                        By::Broadcast => behind,
+                    };
+                    if from == but {
+                        continue;
+                    }
+                    let socket = index.entry(&core.sockets);
+                    let Some((place, running, _)) = socket.places.through(from, None) else {
+                        continue;
+                    };
+                    counted(self.count, Count::walked);
+                    if let Some(demand) =
+                        core.datagram_demand(self.now, index, socket, place, running)
                     {
                         *into = Some(Grant(demand));
                         return;
