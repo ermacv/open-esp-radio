@@ -209,7 +209,8 @@ impl ChipModel {
         let mut names = BTreeSet::new();
         check_instances(context, &root, &types, harts, &ram_regions, &mut names)?;
         check_interrupts(context, &root, &types)?;
-        check_units(context, &root, &units)?;
+        let count = harts.map_or(1, |geometry| geometry.harts);
+        check_units(context, &root, &units, count)?;
         check_analog(context, &root, &types, &mut names)?;
         let command_ports = check_command_ports(context, &root, facts, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
@@ -515,21 +516,48 @@ fn stands_before(role: &str, clock: &str) -> bool {
 /// An instance of a unit binds exactly what the unit asks for: each clock
 /// and reset role and the source of each interrupt output once, and a mux
 /// only before a clock it asks for. The unit's words control no other
-/// block, and every hart reaches the same ones.
+/// block. An instance is hart-local where its unit is, and nowhere else: it
+/// binds each role once for each hart, by the role's name with the hart's
+/// number behind it.
 fn check_units(
     context: Context<'_>,
     root: &RootFile,
     units: &BTreeMap<String, PlacedUnit>,
+    harts: u32,
 ) -> Result<(), Error> {
     for instance in &root.instances {
         let Some(placed) = units.get(&instance.block_type) else {
             continue;
         };
         let fail = |reason: String| refused(context, &instance.name, ErrorKind::Unit(reason));
-        if instance.hart_local.is_some() {
-            return Err(fail("a unit's instance is not hart-local".to_owned()));
+        match (instance.hart_local.is_some(), placed.unit.hart_local()) {
+            (true, false) => {
+                return Err(fail(format!(
+                    "is hart-local, and the owners of {} do not say their hart",
+                    instance.block_type
+                )));
+            }
+            (false, true) => {
+                return Err(fail(format!(
+                    "is every hart's, and each hart has its own of {}",
+                    instance.block_type
+                )));
+            }
+            (true, true) | (false, false) => {}
         }
         let inputs = placed.unit.inputs();
+        // The roles as the instance names them.
+        let each = |roles: &[String]| -> Vec<String> {
+            if placed.unit.hart_local() {
+                roles
+                    .iter()
+                    .flat_map(|role| (0..harts).map(move |hart| format!("{role}{hart}")))
+                    .collect()
+            } else {
+                roles.to_vec()
+            }
+        };
+        let asked_clocks = each(&inputs.clocks);
         let roles = |links: &'_ [Control]| {
             links
                 .iter()
@@ -540,10 +568,10 @@ fn check_units(
         let mut clocks = roles(&instance.clocks);
         clocks.extend(instance.ungated.iter().map(|row| row.role.clone()));
         for (what, asked, links) in [
-            ("clock", &inputs.clocks, clocks),
-            ("reset", &inputs.resets, roles(&instance.resets)),
-            ("power", &inputs.powers, roles(&instance.powers)),
-            ("condition", &inputs.conditions, conditions.collect()),
+            ("clock", &asked_clocks, clocks),
+            ("reset", &each(&inputs.resets), roles(&instance.resets)),
+            ("power", &each(&inputs.powers), roles(&instance.powers)),
+            ("condition", &each(&inputs.conditions), conditions.collect()),
         ] {
             let mut bound = BTreeSet::new();
             for role in &links {
@@ -563,8 +591,7 @@ fn check_units(
             }
         }
         if let Some(mux) = instance.muxes.iter().find(|mux| {
-            !inputs
-                .clocks
+            !asked_clocks
                 .iter()
                 .any(|clock| stands_before(&mux.role, clock))
         }) {

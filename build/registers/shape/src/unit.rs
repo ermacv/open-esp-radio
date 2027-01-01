@@ -26,7 +26,10 @@ use crate::{
     mmio::{
         BlockType, DMA_REGION, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT,
         Register, Space, VendorNarrowing, bytes,
-        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site, ZeroBasedFieldWrite},
+        forms::{
+            self, FixedRegisterSequence, InterruptSnapshot, Proven, Site, StoredImage,
+            ZeroBasedFieldWrite,
+        },
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
         render::{Addressed, TypePlan, clean, render_type},
@@ -42,12 +45,21 @@ mod tests;
 /// `Block::divide`).
 const PARTS: usize = 4;
 
+/// The proof that the code runs on a hart, generic over the hart.
+const HART_PROOF: &str = "oer_portable_machine_riscv::OnHart";
+
 /// The unit's file, `facts/unit.toml`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct UnitFile {
     inputs: Inputs,
+    /// Each hart reaches its own copy of the block at one address: every division is one type a hart.
+    #[serde(default)]
+    hart_local: bool,
     divisions: Vec<DivisionEntry>,
+    /// The stores of the shared divisions of a block that each hart has its own of.
+    #[serde(default)]
+    images: Vec<StoredImage>,
     #[serde(default)]
     undivided: Option<Undivided>,
     #[serde(default)]
@@ -370,6 +382,11 @@ impl Unit {
         Ok(())
     }
 
+    /// Whether each hart reaches its own copy of the block, so that every owner of it says its hart.
+    pub fn hart_local(&self) -> bool {
+        self.file.hart_local
+    }
+
     /// The type's name.
     pub fn name(&self) -> &str {
         self.block.name()
@@ -479,11 +496,11 @@ impl Unit {
         if let Some(element) = block
             .elements
             .iter()
-            .find(|element| bytes(element.width) != 4)
+            .find(|element| !matches!(bytes(element.width), 1 | 4))
         {
             return Err(Error::new(
                 &format!("{name}.{}", element.name),
-                "a unit's division holds 32-bit words",
+                "a unit's division holds 32-bit words and bytes",
             ));
         }
         cite(&name, &file.inputs.sources)?;
@@ -570,6 +587,12 @@ impl Unit {
             if division.shared {
                 check_shared(&block, &entity, &words, division.copy)?;
             }
+            if division.copy && file.hart_local {
+                return Err(Error::new(
+                    &entity,
+                    "a hart's own copy of the words has one value, not copies",
+                ));
+            }
             if division.copy && !division.shared {
                 return Err(Error::new(&entity, "only a shared division is copied"));
             }
@@ -625,7 +648,19 @@ impl Unit {
                 .map_err(|reason| Error::new(&snapshot.name, reason))?
                 .to_owned();
         }
-        let holders = hold(&block, &forms, &reached, &cite)?;
+        let holders = hold(&block, &forms, &file.images, &reached, &cite)?;
+        for image in &file.images {
+            let shared = holders
+                .get(&image.name)
+                .and_then(|position| file.divisions.get(*position))
+                .is_some_and(|division| division.shared);
+            if !file.hart_local || !shared {
+                return Err(Error::new(
+                    &image.name,
+                    "a stored image is a shared division's, of a block that each hart has its own of",
+                ));
+            }
+        }
         record_words(&block, &file.record_words, &reached, &cite)?;
         // A shared division reads, strobes, stores one field whole and
         // acknowledges a sample: another form writes a word others write.
@@ -673,12 +708,13 @@ impl Unit {
             sources: &division.sources,
             held: if division.shared {
                 Held::Shared {
-                    hart_proof: false,
+                    hart_proof: self.file.hart_local,
                     copy: division.copy,
                 }
             } else {
                 Held::Owned
             },
+            hart_local: self.file.hart_local,
             words: self.reached.get(position)?,
             division: self.joined.contains(&position).then(|| self.joined_name()),
             place: None,
@@ -771,17 +807,18 @@ impl Unit {
                 continue;
             };
             owner::render_owner(&mut output, &plan, &owner)?;
+            let (hart, hart_use) = owner.hart();
             // One output names the owner's `InterruptSource`; several, only its
             // `InterruptSources`, so that it never stands where one is expected.
             let implements = match division.interrupt.as_slice() {
                 [] => None,
                 [output] => Some(format!(
-                    "InterruptSource for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                    "InterruptSource for {}<{hart_use}oer_portable_machine_mmio::At<I>> {{\n\
                      const SOURCE: oer_portable_machine_mmio::SourceNumber = I::{output};\n}}\n",
                     division.name
                 )),
                 outputs => Some(format!(
-                    "InterruptSources for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                    "InterruptSources for {}<{hart_use}oer_portable_machine_mmio::At<I>> {{\n\
                      const SOURCES: &'static [oer_portable_machine_mmio::SourceNumber] = &[{}];\n}}\n",
                     division.name,
                     outputs
@@ -794,11 +831,25 @@ impl Unit {
             if let Some(implements) = implements {
                 line(
                     &mut output,
-                    format_args!("impl<I: Outputs> oer_portable_machine_mmio::{implements}"),
+                    format_args!("impl<{hart}I: Outputs> oer_portable_machine_mmio::{implements}"),
                 );
             }
             let mut body = String::new();
             owner::render_accessors(&mut body, &plan, &owner)?;
+            if self.file.hart_local && division.shared {
+                forms::render_proven_images(
+                    &mut body,
+                    &mut output,
+                    &plan,
+                    Proven {
+                        entity: &owner.entity,
+                        of: owner.of,
+                        owned: &owner.words.owned,
+                        proof: HART_PROOF,
+                    },
+                    self.held(position, &self.file.images, |image| &image.name),
+                )?;
+            }
             let site = Site {
                 plan: &plan,
                 owner: &owner,
@@ -844,6 +895,7 @@ impl Unit {
 fn hold(
     block: &BlockType,
     forms: &Forms,
+    images: &[StoredImage],
     reached: &[Reached],
     cite: &impl Fn(&str, &[String]) -> Result<(), Error>,
 ) -> Result<BTreeMap<String, usize>, Error> {
@@ -904,6 +956,10 @@ fn hold(
     for snapshot in &forms.snapshots {
         begin(&snapshot.name, &snapshot.sources)?;
         place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
+    }
+    for image in images {
+        begin(&image.name, &image.sources)?;
+        place(&image.name, &[&image.register])?;
     }
     for write in &forms.zero_based_field_writes {
         begin(&write.name, &write.sources)?;
@@ -1099,6 +1155,9 @@ fn take(
             match left.remove(&element.offset) {
                 Some(Left::Word) => {
                     reached.owned.insert(element.offset);
+                    if bytes(element.width) == 1 {
+                        reached.bytes.insert(element.offset);
+                    }
                 }
                 Some(Left::Fields(_)) | None => {
                     return Err(Error::new(

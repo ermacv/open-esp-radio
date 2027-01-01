@@ -87,7 +87,7 @@ impl Memory {
     /// Whether line `number`'s enable byte the controller stores reads
     /// set.
     fn stored_enabled(&mut self, number: u8) -> bool {
-        clic::clic_host(&mut self.enables)
+        clic::clic_host::<0>(&mut self.enables)
             .expect("the memory holds the enable bytes")
             .0
             .read_ie(line(number))
@@ -111,7 +111,7 @@ impl Memory {
     /// Whether line `number`'s pending byte the controller stores reads
     /// set.
     fn stored_pending(&mut self, number: u8) -> bool {
-        clic::clic_host(&mut self.pending)
+        clic::clic_host::<0>(&mut self.pending)
             .expect("the memory holds the pending bytes")
             .0
             .read_ip(line(number))
@@ -137,13 +137,13 @@ impl Memory {
         InterruptCore0::host(&mut self.matrix).expect("the memory holds the bank")
     }
 
-    fn clic(&mut self) -> Clic<Host<'_>> {
+    fn clic(&mut self) -> Clic<0, Host<'_>> {
         clic::clic_host(&mut self.clic)
             .expect("the memory holds the CLIC")
             .0
     }
 
-    fn clic_observer(&mut self) -> ClicObserver<Host<'_>> {
+    fn clic_observer(&mut self) -> ClicObserver<0, Host<'_>> {
         clic::clic_host(&mut self.clic)
             .expect("the memory holds the CLIC")
             .1
@@ -536,7 +536,7 @@ fn a_line_s_handle_pends_its_own_line_s_byte_and_no_other() {
                 continue;
             }
             assert_eq!(changed, [0x01], "one byte changed, to the pended image");
-            let lines = clic::clic_host(memory).expect("the CLIC").0;
+            let lines = clic::clic_host::<0>(memory).expect("the CLIC").0;
             assert!(lines.read_ip(line(34)).ip(), "the line's own byte");
             assert!(!lines.read_ip(line(33)).ip() && !lines.read_ip(line(35)).ip());
         }

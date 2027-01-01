@@ -395,11 +395,11 @@ fn until(cycles: u32, mut done: impl FnMut() -> bool) -> bool {
 
 /// The controller of hart `H` as that hart reaches it, and the other hart's through its window.
 struct Lines<const H: u8> {
-    set: Clic,
-    seen: ClicObserver,
+    set: Clic<H>,
+    seen: ClicObserver<H>,
     enables: ClicEnables<H>,
     pends: ClicPending<H>,
-    other_seen: ClicObserver<At<instances::ClicOther>>,
+    other_seen: ClicObserver<H, At<instances::ClicOther>>,
     other_pends: ClicPending<H, At<instances::ClicOther>>,
     words: Words,
 }
@@ -526,7 +526,10 @@ impl<const H: u8> Lines<H> {
 }
 
 /// The four bytes of a line.
-fn word<P: oer_portable_machine_mmio::Placement>(seen: &ClicObserver<P>, line: Line) -> u32 {
+fn word<const H: u8, P: oer_portable_machine_mmio::Placement>(
+    seen: &ClicObserver<H, P>,
+    line: Line,
+) -> u32 {
     let attributes = seen.read_attr(line);
     u32::from(seen.read_ip(line).ip())
         | u32::from(seen.read_ie(line).ie()) << 8

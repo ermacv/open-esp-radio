@@ -120,8 +120,8 @@ pub struct InterruptBlocks {
 /// bank, hart 0's CLIC parts and every hart's pending
 /// sources. Hart 1's CLIC parts go to the launch permit.
 pub(crate) struct MatrixParts {
-    pub(crate) clic: Clic,
-    pub(crate) clic_observer: ClicObserver,
+    pub(crate) clic: Clic<0>,
+    pub(crate) clic_observer: ClicObserver<0>,
     /// Hart 0's pending bytes, in their static place.
     pub(crate) clic_pending: &'static Hart0Pending,
     /// Hart 0's enable bytes, in their static place.
@@ -301,7 +301,7 @@ impl InterruptBlocks {
 
 /// Give the CLIC [`facts::LEVEL_BITS`] level bits, keeping its other configuration
 /// fields.
-fn set_level_bits<C: Placement>(config: &mut ClicObserver<C>) {
+fn set_level_bits<const H: u8, C: Placement>(config: &mut ClicObserver<H, C>) {
     config.modify_int_config(|config| {
         config.set_mnlbits(U32::constant::<{ facts::LEVEL_BITS as u32 }>());
     });
@@ -309,7 +309,7 @@ fn set_level_bits<C: Placement>(config: &mut ClicObserver<C>) {
 
 /// The level bits the CLIC holds.
 #[cfg(test)]
-fn level_bits<C: Placement>(config: &ClicObserver<C>) -> u8 {
+fn level_bits<const H: u8, C: Placement>(config: &ClicObserver<H, C>) -> u8 {
     // MNLBITS is four bits wide.
     config.read_int_config().mnlbits().get() as u8
 }
@@ -606,11 +606,11 @@ pub struct InterruptGrant<
     P: LineStores<H> = HartLines<H>,
 > {
     bank: B,
-    lines: Clic<C>,
+    lines: Clic<H, C>,
     /// The hart's level-bits writer, when its controller sets them: hart
     /// 1's. Hart 0's are set when the root splits the partition, where its
     /// observer is published for hart 0's fatal path.
-    config: Option<ClicObserver<C>>,
+    config: Option<ClicObserver<H, C>>,
     bytes: P,
 }
 
@@ -619,8 +619,8 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> InterruptGrant<B
     /// pending bytes.
     pub(crate) const fn new(
         bank: B,
-        lines: Clic<C>,
-        config: Option<ClicObserver<C>>,
+        lines: Clic<H, C>,
+        config: Option<ClicObserver<H, C>>,
         bytes: P,
     ) -> Self {
         const {
@@ -796,9 +796,9 @@ pub struct InterruptController<
     P = Hart0Lines,
 > {
     matrix: B,
-    clic: Clic<C>,
+    clic: Clic<H, C>,
     /// Hart 1's level-bits writer, retained once it set them.
-    _config: Option<ClicObserver<C>>,
+    _config: Option<ClicObserver<H, C>>,
     /// The hart's pending and enable bytes, which the controller stores.
     bytes: P,
     /// The proof that the controller runs on hart `H`: the CLIC words

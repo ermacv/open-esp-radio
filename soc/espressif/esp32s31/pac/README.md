@@ -34,9 +34,8 @@ over it is the HAL's, each vendor step with its `SOURCE:`.
   one place the claimed words are assumed exclusive; the generated
   `disjoint_blocks` checks prove no two claimed blocks of one hart's context
   list one place: a word, a byte, or a word and a byte inside it. The CLIC
-  is hart-local: its `Clic` and `ClicObserver` members are arrays whose
-  element `h` is hart `h`'s own controller, and its `ClicPending` member is
-  each hart's pending bytes, `(ClicPending<0>, ClicPending<1>)`, a shared
+  is hart-local: each of its members is a tuple of each hart's own part, one type a hart
+  (`(Clic<0>, Clic<1>)`), so no part of one hart's stands where the other's is asked for. `ClicPending` is a shared
   part whose two stores (`pend_line`, `clear_line`) take that hart's proof
   (`oer_portable_machine_riscv::OnHart<H>`) and which reads nothing; `Clic` and
   `ClicObserver` read the pending bytes as observers.

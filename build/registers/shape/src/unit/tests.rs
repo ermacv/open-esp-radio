@@ -589,3 +589,30 @@ fn a_unit_s_words_say_who_writes_them_and_where_each_begins() {
         assert!(array.contains(row), "{row}: {array}");
     }
 }
+
+/// A byte register is a division's as a word is, listed and reached as a byte; a register of sixteen bits is none.
+#[test]
+fn a_division_holds_bytes_and_no_half_word() {
+    let of_width = |width: u32| {
+        let fs = files(&[]);
+        let control = "name = \"CONTROL\"\noffset = 0x0\n";
+        let narrow = TYPE.replacen(control, &format!("{control}width = {width}\n"), 1);
+        fs.put(
+            &Path::new(DIRECTORY).join("facts/type.toml"),
+            narrow.as_bytes(),
+        )
+        .expect("the type is kept");
+        Unit::load(&fs, Path::new(DIRECTORY))
+    };
+    let unit = of_width(8).expect("the unit loads");
+    let rendered = unit.render().expect("the unit renders");
+    assert!(
+        rendered.contains("const BYTES: &'static [usize] = &[0x0];"),
+        "{rendered}"
+    );
+    let refused = of_width(16).expect_err("the unit is refused");
+    assert!(
+        refused.to_string().contains("32-bit words and bytes"),
+        "{refused}"
+    );
+}

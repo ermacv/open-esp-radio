@@ -593,8 +593,8 @@ impl Root {
         // Each hart's CLIC parts go with its own route bank: hart 0's to the
         // interrupt blocks, hart 1's to the launch permit.
         let InterruptMatrixPeripherals {
-            clic: [clic0, clic1],
-            clic_observer: [clic_observer0, clic_observer1],
+            clic: (clic0, clic1),
+            clic_observer: (clic_observer0, clic_observer1),
             clic_pending: (pending0, pending1),
             // Hart 0's way to hart 1's bytes has no user.
             clic_pending_other: (pending1_from_hart_0, pending0_from_hart_1),

@@ -17,10 +17,11 @@ const RENDERED: &str = include_str!(concat!(env!("OUT_DIR"), "/hart_local_2.rs")
 fn partition() {
     assert_eq!(HARTS, 2);
     let _: fn(ownership::Claims) -> ownership::Partitions = ownership::partition;
-    let _ =
-        |p: ownership::Partitions| -> ([radio::Second; HARTS], [etm::EtmHigh; HARTS], radio::Task) {
-            (p.second.second, p.etm.etm_high, p.radio.task)
-        };
+    let _ = |p: ownership::Partitions| -> (
+        (radio::Second<0>, radio::Second<1>),
+        (etm::EtmHigh<0>, etm::EtmHigh<1>),
+        radio::Task,
+    ) { (p.second.second, p.etm.etm_high, p.radio.task) };
 }
 
 #[test]
@@ -28,12 +29,12 @@ fn a_hart_local_instance_is_claimed_once_per_hart() {
     let harts = 2_u32;
     let rust = RENDERED;
     // Standalone parts and the division of a hart-local instance are
-    // arrays of HARTS owners; every other part keeps its one owner.
+    // an owner a hart, each of its own type; every other part keeps its one owner.
     for member in [
-        "pub second: [super::radio::Second; super::HARTS],",
-        "pub second_events: [super::radio::SecondEvents; super::HARTS],",
-        "pub etm_low: [super::etm::EtmLow; super::HARTS],",
-        "pub etm_high: [super::etm::EtmHigh; super::HARTS],",
+        "pub second: (super::radio::Second<0>, super::radio::Second<1>,),",
+        "pub second_events: (super::radio::SecondEvents<0>, super::radio::SecondEvents<1>,),",
+        "pub etm_low: (super::etm::EtmLow<0>, super::etm::EtmLow<1>,),",
+        "pub etm_high: (super::etm::EtmHigh<0>, super::etm::EtmHigh<1>,),",
         "pub task: super::radio::Task<P::At<super::instances::Radio0>>,",
         "pub counter: super::counter::Counter<P::At<super::instances::Counter>>,",
         // A partition with a part of the hart that runs is the chip's alone.
@@ -81,6 +82,6 @@ fn a_hart_local_instance_is_claimed_once_per_hart() {
         }
     }
     // The program builds, so every per-hart check holds and the
-    // partition fills each array with the hart count's owners.
+    // partition fills each tuple with the hart count's owners.
     partition();
 }

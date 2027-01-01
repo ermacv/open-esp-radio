@@ -16,9 +16,10 @@
 
 use oer_portable_values_address_space::Offset;
 use serde::Deserialize;
+use std::collections::BTreeSet;
 
 use super::{
-    BlockType, FieldClass, ONE_BIT,
+    BlockType, FieldClass, ONE_BIT, bits,
     owner::{Held, Owner},
     render::{FieldPlan, Template, TypePlan, render_retain, without},
 };
@@ -694,4 +695,120 @@ pub fn render_snapshot(
         ),
     );
     Ok(())
+}
+
+/// A byte that a shared owner with a hart's proof stores whole, in any element of an array it holds.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StoredImage {
+    /// The name of its method.
+    pub name: String,
+    /// The array, by its template's name (`IP%s`).
+    pub register: String,
+    pub value: u32,
+    pub sources: Vec<String>,
+}
+
+/// A shared owner of a hart's own copy of its words, as its stores are rendered.
+#[derive(Clone, Copy)]
+pub struct Proven<'a> {
+    /// What an error names.
+    pub entity: &'a str,
+    /// Whose words it holds: an instance or a type.
+    pub of: &'a str,
+    /// The words it holds.
+    pub owned: &'a BTreeSet<Offset>,
+    /// The type of the proof that the code runs on a hart, generic over the hart.
+    pub proof: &'a str,
+}
+
+/// The stores of `owner`: its `images`, the only ones it has, each of a whole byte of an array it holds, through
+/// `&self`, taking the proof of the hart whose copy of the words the owner is (`proof<H>`). It has no read and no
+/// other store.
+///
+/// # Errors
+///
+/// It has no image, or one that is no whole byte of an array it holds whole.
+pub fn render_proven_images<'i>(
+    body: &mut String,
+    output: &mut String,
+    plan: &TypePlan<'_>,
+    owner: Proven<'_>,
+    images: impl Iterator<Item = &'i StoredImage>,
+) -> Result<(), Error> {
+    let proof = owner.proof;
+    let of = owner.of;
+    let mut rendered = false;
+    for image in images {
+        let name = image.name.as_str();
+        let template = plan
+            .templates
+            .iter()
+            .find(|template| template.key == image.register)
+            .ok_or_else(|| {
+                Error::new(
+                    name,
+                    format!("{} is no register of the part's type", image.register),
+                )
+            })?;
+        let (Some((offset, stride, count)), 8) = (template.array, bits(template.width)) else {
+            return Err(Error::new(
+                name,
+                "a shared part with a hart's proof stores whole bytes of an array it holds",
+            ));
+        };
+        if !template
+            .elements
+            .iter()
+            .all(|element| owner.owned.contains(&element.offset))
+        {
+            return Err(Error::new(
+                name,
+                format!(
+                    "{} holds only some elements of {}",
+                    owner.entity, image.register
+                ),
+            ));
+        }
+        if image.value > 0xff {
+            return Err(Error::new(name, "a byte's image is a byte"));
+        }
+        let constant = format!("{}_IMAGE", names::snake(name).to_ascii_uppercase());
+        doc(
+            output,
+            "The stored byte image",
+            &format!("{of}.{}", image.register),
+            &image.sources,
+        );
+        line(
+            output,
+            format_args!("pub const {constant}: u32 = 0x{:02x};\n", image.value),
+        );
+        doc(
+            body,
+            &format!(
+                "Store the whole byte `0x{:02x}`, undeclared bits included, in element `index`, on hart `H`'s copy",
+                image.value
+            ),
+            &format!("{of}.{}", image.register),
+            &image.sources,
+        );
+        line(
+            body,
+            format_args!(
+                "#[inline(always)]\npub fn {}(&self, index: oer_portable_values_bounded::Index<{count}>, _hart: &{proof}<H>) {{\n\
+                 self.0.write_byte_shared_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index, {constant});\n}}\n",
+                names::ident(name)
+            ),
+        );
+        rendered = true;
+    }
+    if rendered {
+        Ok(())
+    } else {
+        Err(Error::new(
+            owner.entity,
+            "a shared part with a hart's proof stores through its fixed images and has none",
+        ))
+    }
 }

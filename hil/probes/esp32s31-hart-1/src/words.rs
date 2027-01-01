@@ -15,7 +15,7 @@ const WORDS: usize = LINES + route::COUNT + 4;
 
 /// The probe's second claim of hart 1's controller and bank, which only reads.
 pub struct Own {
-    lines: ClicObserver,
+    lines: ClicObserver<1>,
     routes: InterruptCore1,
 }
 
