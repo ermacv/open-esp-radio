@@ -1,4 +1,4 @@
-//! What the tasks that have a radio's controller share of their dealings with an application: a question that is in work, a
+//! What the task that has a radio's controller and its roles share of their dealings with an application: a question that is in work, a
 //! permission that is spent or here, an answer, and the wait between two turns.
 
 use core::future::poll_fn;

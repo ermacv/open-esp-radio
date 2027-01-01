@@ -72,7 +72,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; Secured; Felled; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; Secured; Felled; Idle; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -959,6 +959,41 @@ fn a_stop_ends_a_connect_that_is_out_and_the_next_start_links() {
         stops(asks).await;
     });
     assert_eq!(shown.len(), 2);
+}
+
+/// A Stop that lies there with a Connect goes first: the Connect is of the next installation, for which no network is
+/// named yet.
+#[test]
+fn a_stop_goes_before_a_connect_that_came_with_it() {
+    station_of::<Idle>(By::Test, async |asks, _, _| {
+        let Asks {
+            network,
+            connect,
+            disconnect,
+            stop,
+            standing,
+        } = asks;
+        let (_, network) = network
+            .ask(profile(false, Network::Open, 0))
+            .answered()
+            .await;
+        let (out, ends) = (connect.ask(()), stop.ask(()));
+        let (ended, stop) = ends.answered().await;
+        assert_eq!(ended, Ok(()));
+        let (came, connect) = out.answered().await;
+        assert!(
+            matches!(came, Ok(Err(StationRefusal::NoNetwork))),
+            "{came:?}"
+        );
+        stops(Asks {
+            network,
+            connect,
+            disconnect,
+            stop,
+            standing,
+        })
+        .await;
+    });
 }
 
 /// The network behind the station may keep a unit after the link is gone, and lets go of it without a word. That wakes

@@ -12,35 +12,34 @@
 //! and a stop brings each ticket, block and room home ([`AtRest`]).
 
 use core::convert::Infallible;
-use core::future::{Future, pending, poll_fn};
+use core::future::Future;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
-use core::task::{Context, Poll};
+use core::task::Context;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange, LetGo};
-use oer_portable_memory_placement::{Ground, Occupied, pinned};
+use oer_portable_memory_placement::{Ground, Occupied};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    ArbiterPool, BssChannel, Channel, FrameRoom, Ieee80211Capabilities, Signal, SignalMetadata,
-    SupportedChannel,
+    BssChannel, Channel, FrameRoom, Ieee80211Capabilities, SignalMetadata, SupportedChannel,
 };
-use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy};
+use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy, StationPlaces};
+use oer_protocols_ieee80211_core_controller::Controller;
 use oer_protocols_ieee80211_core_controller::access_point::{
-    AccessPointAlone, AccessPointAsk, AccessPointFailure, AccessPointParts, AccessPointPolicy,
-    AccessPointRefusal, AccessPointRefused, AccessPointTold, Started,
+    AccessPointAlone, AccessPointAsk, AccessPointFailure, AccessPointParts, AccessPointPermissions,
+    AccessPointPolicy, AccessPointRefusal, AccessPointRefused, AccessPointTold, Started,
 };
 use oer_protocols_ieee80211_core_controller::clients::{ClientStands, Clients, Went};
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::permission::kind;
 use oer_protocols_ieee80211_core_controller::retry::RetryPolicy;
-use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired};
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, AccessPointRoom, AccessPointTypes, ApConfig, ApDrop,
@@ -48,15 +47,14 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
 use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
-use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
 
 use crate::access_point::{self, LaneTickets};
-use crate::asks::{InWork, Permit, give, woken_or};
-use crate::controller::{Above, AccessPointLanes, Beside, turn};
+use crate::asks::{InWork, Permit, give};
+use crate::controller::AccessPointLanes;
 use crate::heard::ControllerUnits;
+use crate::program::{self, Installed, Path, Whole};
 use crate::radio::{self, RadioTicket};
 use crate::secret::{self, Making};
-use crate::turns::give_way;
 
 /// Whether an access point took its network; else it comes back, for one runs.
 pub type Named<const CLIENTS: usize> = Result<(), ApProfile<CLIENTS>>;
@@ -109,10 +107,15 @@ pub struct Asks<'d, 't, const CLIENTS: usize> {
 
 /// The ends of the task that answers it.
 pub struct Answers<'d, 't, const CLIENTS: usize> {
+    access_point: OfAccessPoint<'d, 't, CLIENTS>,
+    stop: Answering<'d, (), ()>,
+}
+
+/// Those of the access point.
+struct OfAccessPoint<'d, 't, const CLIENTS: usize> {
     network: Answering<'d, ApProfile<CLIENTS>, Named<CLIENTS>>,
     serve: Answering<'d, (), ServeEnd>,
     halt: Answering<'d, (), ()>,
-    stop: Answering<'d, (), ()>,
     standing: Answering<'d, (), NetworkStands>,
     clients: Answering<'d, &'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
 }
@@ -148,12 +151,14 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
                 clients: ask_clients,
             },
             Answers {
-                network,
-                serve,
-                halt,
+                access_point: OfAccessPoint {
+                    network,
+                    serve,
+                    halt,
+                    standing,
+                    clients,
+                },
                 stop,
-                standing,
-                clients,
             },
         )
     }
@@ -164,11 +169,6 @@ impl<const CLIENTS: usize> Default for Desk<'_, CLIENTS> {
         Self::new()
     }
 }
-
-/// The pools of the controller's installation: the arbiter's alone.
-type Pools = (ArbiterPool, ());
-type Installation<'id> = Root<LocalId<'id>>;
-type Path<'id> = Child<Installation<'id>, 0>;
 
 /// What a composition is over: the types that its controller's side names.
 pub trait Composed: 'static {
@@ -287,11 +287,10 @@ enum Say {
     Owed,
 }
 
-/// What the application has of one controller.
-struct Side<'id> {
+/// What the application has of one access point.
+struct ItsPermits<'id> {
     start: Permit<'id, kind::Start>,
     halt: Permit<'id, kind::Stop>,
-    stop: Permit<'id, kind::Shutdown>,
 }
 
 /// What the task keeps for the application, over all of its controllers: where the network stands, its clients, and
@@ -335,72 +334,98 @@ impl<const CLIENTS: usize> Book<CLIENTS> {
     }
 }
 
-/// What the application asks next.
+/// What the application asks next of the access point.
 #[derive(Clone, Copy)]
 enum Next {
-    Nothing,
     Serve,
     Halt,
-    Stop,
 }
 
-/// Whether the controller goes on.
-enum Life<'id, 'p, X: Composed, const CLIENTS: usize> {
-    Serves,
-    Retired(Retired<'id, RadiosTicket<X>, Permits<'p, X, CLIENTS>, Down<'p, X>>),
-}
-
-/// The application's level around the controller, for one turn.
-struct Around<'a, 'c, 'd, 't, 'p, 'id, X: Composed, W, const CLIENTS: usize> {
-    answers: &'a mut Answers<'d, 't, CLIENTS>,
-    side: &'a mut Side<'id>,
+/// What the application asks of an access point, and is told of it.
+struct Application<'a, 'p, 't, W, const CLIENTS: usize> {
+    answers: &'a mut OfAccessPoint<'p, 't, CLIENTS>,
     book: &'a mut Book<CLIENTS>,
-    next: Next,
     curve: &'a mut InWork<'p, Question<ResponderAsker>, Completion<ResponderAsker>>,
-    under: &'a mut InWork<'p, X::Down, ()>,
-    down: X::Down,
     drops: &'a mut W,
-    life: &'a mut Life<'id, 'p, X, CLIENTS>,
-    now: Instant,
-    cx: &'a mut Context<'c>,
 }
 
 impl<'r, 'id, 'p, X, W, S, const CLIENTS: usize, const EXCHANGES: usize>
-    Above<'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, RadiosTicket<X>, S>
-    for Around<'_, '_, '_, '_, 'p, 'id, X, W, CLIENTS>
+    program::Application<'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, S>
+    for Application<'_, 'p, '_, W, CLIENTS>
 where
     X: Composed,
     W: EventSink<ApDrop>,
 {
-    type Down = Down<'p, X>;
+    type Permits = ItsPermits<'id>;
+    type Next = Next;
 
-    fn command(&mut self) -> Option<Command<'id, AccessPointAsk<'id>>> {
-        Some(match core::mem::replace(&mut self.next, Next::Nothing) {
-            Next::Nothing => return None,
-            Next::Serve => Command::Role(AccessPointAsk::Start(self.side.start.take()?)),
-            Next::Halt => Command::Role(AccessPointAsk::Stop(self.side.halt.take()?)),
-            Next::Stop => Command::ShutDown(self.side.stop.take()?),
+    fn permits(permissions: AccessPointPermissions<'id>) -> ItsPermits<'id> {
+        ItsPermits {
+            start: Permit::Here(permissions.start),
+            halt: Permit::Here(permissions.stop),
+        }
+    }
+
+    fn asked(&mut self, permits: &ItsPermits<'id>, cx: &mut Context<'_>) -> Option<Next> {
+        let mut next = None;
+        if permits.start.is_here() && self.answers.serve.poll_arrived(cx).is_ready() {
+            next = Some(Next::Serve);
+        }
+        if permits.halt.is_here() && self.answers.halt.poll_arrived(cx).is_ready() {
+            next = Some(Next::Halt);
+        }
+        next
+    }
+
+    fn names<T, D>(
+        &mut self,
+        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, T, D>,
+        cx: &mut Context<'_>,
+    ) {
+        if self.answers.network.poll_arrived(cx).is_ready()
+            && let Some(reply) = self.answers.network.try_next()
+        {
+            reply.answer(|profile| {
+                let named = controller.set_profile(&profile);
+                (named.map_err(|_| profile), ())
+            });
+        }
+    }
+
+    fn command(permits: &mut ItsPermits<'id>, next: Next) -> Option<AccessPointAsk<'id>> {
+        Some(match next {
+            Next::Serve => AccessPointAsk::Start(permits.start.take()?),
+            Next::Halt => AccessPointAsk::Stop(permits.halt.take()?),
         })
     }
 
-    fn refused(&mut self, AccessPointRefused { ask, why }: AccessPointRefused<'id>) {
+    fn refused(
+        &mut self,
+        permits: &mut ItsPermits<'id>,
+        AccessPointRefused { ask, why }: AccessPointRefused<'id>,
+    ) {
         match ask {
             AccessPointAsk::Start(permission) => {
-                self.side.start = Permit::Here(permission);
+                permits.start = Permit::Here(permission);
                 give(&mut self.answers.serve, Err(why));
             }
             // It is refused as all goes down, which ends the network too.
             AccessPointAsk::Stop(permission) => {
-                self.side.halt = Permit::Here(permission);
+                permits.halt = Permit::Here(permission);
                 give(&mut self.answers.halt, ());
             }
         }
     }
 
-    fn told(&mut self, told: AccessPointTold<'id, CLIENTS>) {
+    fn told(
+        &mut self,
+        permits: &mut ItsPermits<'id>,
+        told: AccessPointTold<'id, CLIENTS>,
+        now: Instant,
+    ) {
         match told {
             AccessPointTold::Started(permission, end) => {
-                self.side.start = Permit::Here(permission);
+                permits.start = Permit::Here(permission);
                 match end {
                     Started::Serves(on) => self.book.stands(NetworkStands::Serves(on)),
                     Started::GivenUp(why) => self.book.stands(NetworkStands::GivenUp(why)),
@@ -409,7 +434,7 @@ where
                 give(&mut self.answers.serve, Ok(end));
             }
             AccessPointTold::Stopped(permission) => {
-                self.side.halt = Permit::Here(permission);
+                permits.halt = Permit::Here(permission);
                 self.book.stands(NetworkStands::None);
                 give(&mut self.answers.halt, ());
             }
@@ -425,7 +450,7 @@ where
                 address,
                 security,
             } => {
-                let since = self.now;
+                let since = now;
                 let stands = ClientStands {
                     address,
                     security,
@@ -441,29 +466,168 @@ where
         self.drops.event(why);
     }
 
-    fn compute(&mut self, (operation, end): (Operation<'_, ResponderAsker>, Curve<'p>)) {
-        self.curve.ask(end, Question::of(operation), self.cx);
+    fn compute(
+        &mut self,
+        (operation, end): (Operation<'_, ResponderAsker>, Curve<'p>),
+        cx: &mut Context<'_>,
+    ) {
+        self.curve.ask(end, Question::of(operation), cx);
     }
 
-    fn completion(&mut self) -> Option<(Completion<ResponderAsker>, Curve<'p>)> {
-        let (came, end) = self.curve.answer(self.cx)?;
+    fn completion(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Option<(Completion<ResponderAsker>, Curve<'p>)> {
+        let (came, end) = self.curve.answer(cx)?;
         let completion = came.unwrap_or_else(|LetGo(question)| question.stopped());
         Some((completion, end))
     }
 
-    fn take_down(&mut self, end: Down<'p, X>) {
-        self.under.ask(end, self.down, self.cx);
+    fn tells(&mut self, cx: &mut Context<'_>) {
+        // The next question of either wakes this task.
+        if self.answers.standing.poll_arrived(cx).is_ready() && self.book.say_network == Say::Owed {
+            give(&mut self.answers.standing, self.book.network);
+            self.book.say_network = Say::Told;
+        }
+        if self.answers.clients.poll_arrived(cx).is_ready()
+            && self.book.say_clients == Say::Owed
+            && let Some(reply) = self.answers.clients.try_next()
+        {
+            reply.answer(|place| {
+                self.book.clients.write_to(place);
+                (place, ())
+            });
+            self.book.say_clients = Say::Told;
+        }
+    }
+}
+
+/// What the program of an access point keeps over its installations.
+struct Alones<
+    'a,
+    'p,
+    't,
+    X: Composed,
+    W,
+    F,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+    const UNITS: usize,
+    const MACHINE: usize,
+> {
+    ends: &'a mut Ends<'p, X, PEERS, CLIENTS, UNITS>,
+    answers: &'a mut OfAccessPoint<'p, 't, CLIENTS>,
+    book: &'a mut Book<CLIENTS>,
+    /// It goes on over a turn, and never over an installation: that retires with its end.
+    curve: InWork<'p, Question<ResponderAsker>, Completion<ResponderAsker>>,
+    drops: &'a mut W,
+    machine: &'a mut Ground<MACHINE>,
+    config: F,
+    policies: &'a Policies<X::Caps>,
+}
+
+impl<
+    'p,
+    't,
+    X,
+    W,
+    F,
+    S,
+    const PEERS: usize,
+    const CLIENTS: usize,
+    const EXCHANGES: usize,
+    const UNITS: usize,
+    const MACHINE: usize,
+> program::Program<'p, S> for Alones<'_, 'p, 't, X, W, F, PEERS, CLIENTS, EXCHANGES, UNITS, MACHINE>
+where
+    X: Composed,
+    W: EventSink<ApDrop>,
+    F: Fn() -> ApConfig<X::Caps>,
+{
+    type Channel = BssChannel<X::Caps>;
+    type OfRadio = X::OfRadio;
+    /// Its machine has nothing to say.
+    type Event = Infallible;
+    type Rest = Permits<'p, X, CLIENTS>;
+    type Roles<'r, 'id>
+        = Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>
+    where
+        Self: 'r,
+        'id: 'r;
+    type Lanes<'r, 'id>
+        = AccessPointLanes<
+        'r,
+        'p,
+        X::OfRadio,
+        X::OfBss,
+        X::OfClients,
+        X::OfQueries,
+        X::OfWatches,
+        X::OfUnits,
+        X::Block,
+        X::Caps,
+        X::Unit,
+        X::Meta,
+        PEERS,
+        CLIENTS,
+        UNITS,
+    >
+    where
+        Self: 'r,
+        'id: 'r;
+    type Application<'r, 'id>
+        = Application<'r, 'p, 't, W, CLIENTS>
+    where
+        Self: 'r,
+        'id: 'r;
+
+    fn installs<'r, 'id>(
+        &'r mut self,
+        // It has no stay on another channel: the places of a station's are left.
+        _places: StationPlaces<'id, Path<'id>>,
+        permits: Permits<'p, X, CLIENTS>,
+    ) -> Installed<
+        AccessPointParts<'r, 'p, Types<'p, X, CLIENTS>, X::Caps, CLIENTS, EXCHANGES>,
+        Self::Lanes<'r, 'id>,
+        Application<'r, 'p, 't, W, CLIENTS>,
+    >
+    where
+        'id: 'r,
+    {
+        let place: &mut MaybeUninit<MachineOf<'_, 'p, X, CLIENTS, EXCHANGES>> = self.machine.lay();
+        Installed {
+            parts: AccessPointParts {
+                machine: AccessPoint::build(place, (self.config)(), permits),
+                policy: AccessPointPolicy {
+                    retry: self.policies.retry,
+                    on: self.policies.on,
+                },
+            },
+            lanes: AccessPointLanes {
+                radio: &mut self.ends.radio,
+                access_point: &mut self.ends.access_point,
+                units: &mut self.ends.units,
+            },
+            application: Application {
+                answers: self.answers,
+                book: self.book,
+                curve: &mut self.curve,
+                drops: self.drops,
+            },
+        }
     }
 
-    fn is_down(&mut self) -> Option<Down<'p, X>> {
-        self.under.answer(self.cx).map(|(_, end)| end)
+    fn rests<'r, 'id>(permits: Permits<'p, X, CLIENTS>) -> Permits<'p, X, CLIENTS>
+    where
+        Self: 'r,
+        'id: 'r,
+    {
+        permits
     }
 
-    fn retired(
-        &mut self,
-        retired: Retired<'id, RadiosTicket<X>, Permits<'p, X, CLIENTS>, Down<'p, X>>,
-    ) {
-        *self.life = Life::Retired(retired);
+    fn is_over(&mut self) {
+        self.book.stands(NetworkStands::None);
     }
 }
 
@@ -507,7 +671,9 @@ pub struct Lent<'t, E, G, W> {
 /// `config` is what each access point is built of. This task is told by `told` of what goes up its lanes, and
 /// tells the data's level by `level`.
 pub fn serve<
+    'a,
     'p,
+    't,
     X,
     E,
     G,
@@ -520,10 +686,10 @@ pub fn serve<
     const MACHINE: usize,
     const CONTROLLER: usize,
 >(
-    program: Program<'_, 'p, '_, X, PEERS, CLIENTS, UNITS>,
-    grounds: Grounds<'_, ARBITER, MACHINE, CONTROLLER>,
-    (config, policies): (impl Fn() -> ApConfig<X::Caps>, &Policies<X::Caps>),
-    lent: Lent<'_, E, G, W>,
+    program: Program<'a, 'p, 't, X, PEERS, CLIENTS, UNITS>,
+    grounds: Grounds<'a, ARBITER, MACHINE, CONTROLLER>,
+    (config, policies): (impl Fn() -> ApConfig<X::Caps>, &'a Policies<X::Caps>),
+    lent: Lent<'a, E, G, W>,
     (told, level): (&impl QueueNotify, &impl QueueNotify),
     timer: &impl Timer,
     _exchanges: ExchangesAtOnce<EXCHANGES>,
@@ -536,204 +702,54 @@ where
 {
     let Program {
         ends,
-        answers,
-        mut rest,
+        answers: Answers { access_point, stop },
+        rest:
+            AtRest {
+                radio,
+                access_point: permits,
+                under_the_port,
+            },
         secrets: (secrets, token_curve),
         making,
         book,
         rounds,
         down,
     } = program;
-    // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
-    async move {
-        // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
-        let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
-        let book = book.write(Book::nobody());
-        // The secrets are made beside all of it, also where there is no installation.
-        let secrets = making.write(Making::new(secrets, token_curve, rounds));
-        loop {
-            rest = {
-                let (ends, answers, book) = (&mut *ends, &mut *answers, &mut *book);
-                let (curve, under, secrets) = (&mut curve, &mut under, &mut *secrets);
-                let (config, policies) = (&config, policies);
-                let (engines, random) = (&mut *lent.engines, &mut *lent.random);
-                let drops = &mut *lent.drops;
-                let arbiter: &mut Ground<ARBITER> = &mut *grounds.arbiter;
-                let machine: &mut Ground<MACHINE> = &mut *grounds.machine;
-                let controller: &mut Ground<CONTROLLER> = &mut *grounds.controller;
-                pinned!(
-                    installed = branded::<Pools, _>(async move |mint, _grant| {
-                        let (authority, ()) = mint.into_pools();
-                        let place: &mut MaybeUninit<ArbiterOf<'_, X>> = arbiter.lay();
-                        // It has no stay on another channel: the places of a station's are left.
-                        let (arbiter, _) = Arbiter::place(place, policies.arbiter, authority);
-                        let AtRest {
-                            radio,
-                            access_point,
-                            under_the_port,
-                        } = rest;
-                        let place: &mut MaybeUninit<MachineOf<'_, 'p, X, CLIENTS, EXCHANGES>> =
-                            machine.lay();
-                        let parts = AccessPointParts {
-                            machine: AccessPoint::build(place, config(), access_point),
-                            policy: AccessPointPolicy {
-                                retry: policies.retry,
-                                on: policies.on,
-                            },
-                        };
-                        let (mut controller, permissions) =
-                            ControllerOf::<'_, '_, '_, 'p, X, CLIENTS, EXCHANGES>::place(
-                                controller.lay(),
-                                arbiter,
-                                parts,
-                                radio,
-                                (policies.radio, under_the_port),
-                            );
-                        let Permissions { roles, shutdown } = permissions;
-                        let mut side = Side {
-                            start: Permit::Here(roles.start),
-                            halt: Permit::Here(roles.stop),
-                            stop: Permit::Here(shutdown),
-                        };
-                        loop {
-                            let mut life = Life::Serves;
-                            let turned = poll_fn(|cx| {
-                                // Before anything is looked into: what comes from here on wakes this task.
-                                told.register(cx);
-                                let next = asked(answers, &side, cx);
-                                if side.stop.is_here()
-                                    && answers.network.poll_arrived(cx).is_ready()
-                                    && let Some(reply) = answers.network.try_next()
-                                {
-                                    reply.answer(|profile| {
-                                        let named = controller.set_profile(&profile);
-                                        (named.map_err(|_| profile), ())
-                                    });
-                                }
-                                let mut lanes = AccessPointLanes {
-                                    radio: &mut ends.radio,
-                                    access_point: &mut ends.access_point,
-                                    units: &mut ends.units,
-                                };
-                                let now = timer.now();
-                                let mut above = Around {
-                                    answers,
-                                    side: &mut side,
-                                    book,
-                                    next,
-                                    curve,
-                                    under,
-                                    down,
-                                    drops,
-                                    life: &mut life,
-                                    now,
-                                    cx,
-                                };
-                                let mut beside = Beside {
-                                    engines,
-                                    random,
-                                    // Its machine has nothing else to say.
-                                    events: &mut (),
-                                    now,
-                                };
-                                Poll::Ready(turn(
-                                    &mut controller,
-                                    &mut lanes,
-                                    &mut above,
-                                    &mut beside,
-                                ))
-                            })
-                            .await;
-                            if turned.radio.is_raised() {
-                                level.notify();
-                            }
-                            if let Life::Retired(retired) = life {
-                                let rest = AtRest {
-                                    radio: retired.radio,
-                                    access_point: retired.roles,
-                                    under_the_port: retired.down,
-                                };
-                                return (((), ()), rest);
-                            }
-                            tells(answers, book).await;
-                            let made = poll_fn(|cx| Poll::Ready(secrets.turn(engines, cx))).await;
-                            match (turned.again, made) {
-                                // Others of this level have their turn first.
-                                (Signal::Raised, _) | (_, Signal::Raised) => give_way().await,
-                                (Signal::Quiet, Signal::Quiet) => {
-                                    woken_or(async {
-                                        match turned.until {
-                                            Some(at) => timer.wait_until(at).await,
-                                            None => pending().await,
-                                        }
-                                    })
-                                    .await;
-                                }
-                            }
-                        }
-                    })
-                );
-                installed.await
-            };
-            // An owner that is gone took all of it down as it went.
-            let asked = rest.under_the_port.ask(down);
-            let (_, end) = secrets.beside(&mut *lent.engines, asked.answered()).await;
-            rest.under_the_port = end;
-            book.stands(NetworkStands::None);
-            give(&mut answers.stop, ());
-        }
-    }
+    program::serve(
+        Alones::<'_, '_, '_, X, W, _, PEERS, CLIENTS, EXCHANGES, UNITS, MACHINE> {
+            ends,
+            answers: access_point,
+            book: book.write(Book::nobody()),
+            curve: InWork::Nothing,
+            drops: lent.drops,
+            machine: grounds.machine,
+            config,
+            policies,
+        },
+        program::AtRest {
+            radio,
+            roles: permits,
+            under_the_port,
+        },
+        Whole {
+            arbiter: grounds.arbiter,
+            controller: grounds.controller,
+            stop,
+            secrets: making.write(Making::new(secrets, token_curve, rounds)),
+            down,
+            policy: &policies.arbiter,
+            failing: policies.radio,
+        },
+        program::Lent {
+            engines: lent.engines,
+            random: lent.random,
+            events: (),
+        },
+        (told, level),
+        timer,
+    )
 }
 
 /// How many exchanges of SAE an access point has places for at once.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ExchangesAtOnce<const EXCHANGES: usize>;
-
-/// What the application asks next: its Stop first, and behind that nothing of this controller. Each end
-/// whose question is not in work has this task as the one that its next question wakes.
-fn asked<const CLIENTS: usize>(
-    answers: &mut Answers<'_, '_, CLIENTS>,
-    side: &Side<'_>,
-    cx: &mut Context<'_>,
-) -> Next {
-    if !side.stop.is_here() {
-        return Next::Nothing;
-    }
-    let mut next = Next::Nothing;
-    if side.start.is_here() && answers.serve.poll_arrived(cx).is_ready() {
-        next = Next::Serve;
-    }
-    if side.halt.is_here() && answers.halt.poll_arrived(cx).is_ready() {
-        next = Next::Halt;
-    }
-    if answers.stop.poll_arrived(cx).is_ready() {
-        next = Next::Stop;
-    }
-    next
-}
-
-/// Tell the application where the network stands and who its clients are, each if it asks and was not told.
-async fn tells<const CLIENTS: usize>(
-    answers: &mut Answers<'_, '_, CLIENTS>,
-    book: &mut Book<CLIENTS>,
-) {
-    poll_fn(|cx| {
-        // The next question of either wakes this task.
-        if answers.standing.poll_arrived(cx).is_ready() && book.say_network == Say::Owed {
-            give(&mut answers.standing, book.network);
-            book.say_network = Say::Told;
-        }
-        if answers.clients.poll_arrived(cx).is_ready()
-            && book.say_clients == Say::Owed
-            && let Some(reply) = answers.clients.try_next()
-        {
-            reply.answer(|place| {
-                book.clients.write_to(place);
-                (place, ())
-            });
-            book.say_clients = Say::Told;
-        }
-        Poll::Ready(())
-    })
-    .await;
-}
