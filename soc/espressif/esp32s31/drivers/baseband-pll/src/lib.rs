@@ -92,6 +92,7 @@ pub fn take_down<P: Placement, Q: Placement, R: Placement, S: Placement>(
 /// (HW_S31_BBPLL_OWN_WORDS_20270101).
 ///
 /// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION; HW_S31_BBPLL_OFF_AND_BACK_20270101;
+/// HW_S31_BBPLL_AT_EVERY_START_20270101 (a start's, the PLL running);
 /// HW_S31_BBPLL_HELD_20261225 (what a chip reads where no start holds it).
 ///
 /// # Errors
