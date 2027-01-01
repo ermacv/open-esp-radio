@@ -16,6 +16,12 @@ use oer_protocols_ieee80211_core_datapath::network::{
 use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_wire::data::MsduParts;
 
+/// A network's end that says what the network raised into a set that others fill too.
+pub trait Raises<const PEERS: usize> {
+    /// Put there what was raised since it was asked last.
+    fn raises(&mut self, raised: &mut QueueSet<PEERS>);
+}
+
 /// What the task that has the engine holds of its networks: [`Radio`](crate::Radio) of one interface, and
 /// [`Both`] of two.
 pub trait RadioEnd<B, L, const PEERS: usize, const MSDU: usize>:
@@ -191,8 +197,8 @@ where
 impl<S, A, B: FrameRoom, const PEERS: usize, const MSDU: usize, const CLIENTS: usize>
     Sends<B, PEERS, MSDU> for Both<'_, S, A, CLIENTS>
 where
-    S: Sends<B, PEERS, MSDU>,
-    A: Sends<B, PEERS, MSDU, Stands = S::Stands>,
+    S: Sends<B, PEERS, MSDU> + Raises<PEERS>,
+    A: Sends<B, PEERS, MSDU, Stands = S::Stands> + Raises<PEERS>,
 {
     /// The lesser of the two: the engine may have every buffer out for the peers of one.
     const BUFFERS: usize = if S::BUFFERS < A::BUFFERS {
@@ -212,10 +218,9 @@ where
     }
 
     fn raised(&mut self) -> QueueSet<PEERS> {
-        let mut raised = self.station.raised();
-        for queue in self.access_point.raised().each() {
-            raised.insert(queue);
-        }
+        let mut raised = QueueSet::EMPTY;
+        self.station.raises(&mut raised);
+        self.access_point.raises(&mut raised);
         raised
     }
 
@@ -254,8 +259,8 @@ impl<
     const CLIENTS: usize,
 > RadioEnd<B, L, PEERS, MSDU> for Both<'_, S, A, CLIENTS>
 where
-    S: RadioEnd<B, L, PEERS, MSDU>,
-    A: RadioEnd<B, L, PEERS, MSDU> + Sends<B, PEERS, MSDU, Stands = S::Stands>,
+    S: RadioEnd<B, L, PEERS, MSDU> + Raises<PEERS>,
+    A: RadioEnd<B, L, PEERS, MSDU> + Raises<PEERS> + Sends<B, PEERS, MSDU, Stands = S::Stands>,
 {
     fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         either(

@@ -13,7 +13,7 @@ use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned};
 use oer_lab_records::router::RouterChannelWidth;
 use oer_lab_records::station::{
     StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
-    StationTried,
+    StationTells, StationTried,
 };
 use oer_os_process::deadline::Deadline;
 use oer_os_process::owned::Child;
@@ -42,6 +42,7 @@ pub struct Client {
     security: StationSecurity,
     address: StationAddress,
     power: StationPower,
+    tells: StationTells,
 }
 
 impl core::fmt::Debug for Client {
@@ -63,6 +64,7 @@ impl Client {
             security,
             address,
             power,
+            tells,
         } = profile;
         if !(1..=32).contains(&ssid.len()) {
             return Err(format!("the SSID is {} bytes, not 1 to 32", ssid.len()));
@@ -112,6 +114,7 @@ impl Client {
             security: *security,
             address: *address,
             power: *power,
+            tells: *tells,
         })
     }
 
@@ -195,11 +198,16 @@ impl Place {
              iw phy \"$phy\" interface add {interface} type managed\n\
              echo 1 > /proc/sys/net/ipv6/conf/{interface}/disable_ipv6\n\
              ip link set {interface} up\niw dev {interface} set power_save {power}\n\
-             echo $$ > {directory}/pid\nexec wpa_supplicant -i {interface} -c {directory}/client.conf\n",
+             echo $$ > {directory}/pid\nexec wpa_supplicant{tells} -i {interface} -c {directory}/client.conf\n",
             phy = self.phy,
             directory = self.directory,
             interface = self.interface,
             file = client.configuration(),
+            // Its debug level, at which it says each key by its identifier, and `[REMOVED]` in a key's place.
+            tells = match client.tells {
+                StationTells::Events => "",
+                StationTells::Keys => " -d",
+            },
             power = match client.power {
                 StationPower::Awake => "off",
                 StationPower::Saves => "on",
@@ -353,22 +361,42 @@ struct Program {
     said: JoinHandle<Told>,
 }
 
-/// The joins of each interface among the program's lines, and its last lines.
-type Told = (BTreeMap<String, u32>, Vec<String>);
+/// What the program's lines told.
+#[derive(Default)]
+struct Told {
+    /// The joins of each interface.
+    joins: BTreeMap<String, u32>,
+    /// The Key ID of the last IGTK.
+    igtk: Option<u8>,
+    /// Its last lines.
+    said: Vec<String>,
+}
+
+/// The Key ID of the IGTK that the program says in `line` that it was given.
+///
+/// SOURCE: `wpa_supplicant` 2.12: `WPA: IGTK keyid %d pn %02x...`, at its debug level, as Message 3 or a renewal of the group's keys
+/// has one. That its driver refused it is another line, and ends the association.
+fn igtk_of(line: &str) -> Option<u8> {
+    let (_, behind) = line.split_once("WPA: IGTK keyid ")?;
+    behind.split_once(" pn ")?.0.parse().ok()
+}
 
 fn read(output: ChildStdout) -> Told {
-    let (mut joins, mut said) = (BTreeMap::new(), std::collections::VecDeque::new());
+    let mut told = Told::default();
+    let mut said = std::collections::VecDeque::new();
     for line in BufReader::new(output)
         .lines()
         .map_while(core::result::Result::ok)
     {
-        crowd::joined_by(&mut joins, &line);
+        crowd::joined_by(&mut told.joins, &line);
+        told.igtk = igtk_of(&line).or(told.igtk);
         if said.len() >= SAID {
             said.pop_front();
         }
         said.push_back(line);
     }
-    (joins, said.into())
+    told.said = said.into();
+    told
 }
 
 impl Program {
@@ -438,8 +466,8 @@ pub fn join<M: Machine>(
     let stayed = stays(machine, place, client, &mut program, member);
     let left = machine.run(&place.leave_script());
     let ended = program.end();
-    let (joins, said) = match (&stayed, left, ended) {
-        (_, Ok(_), Ok((joins, said))) => (of_all(&joins), said),
+    let told = match (&stayed, left, ended) {
+        (_, Ok(_), Ok(told)) => told,
         (stayed, left, ended) => {
             let whys = [
                 stayed.as_ref().err().cloned(),
@@ -452,11 +480,12 @@ pub fn join<M: Machine>(
     };
     match stayed {
         Ok((sent, received)) => Ok(StationLeft {
-            joins,
+            joins: of_all(&told.joins),
             sent,
             received,
+            igtk: told.igtk,
         }),
-        Err(why) => match refusals(&said) {
+        Err(why) => match refusals(&told.said) {
             told if told.is_empty() => Err(why),
             told => Err(format!("{why}; the client told of {}", told.join(", "))),
         },
@@ -487,9 +516,9 @@ pub fn tries<M: Machine>(
     };
     let left = machine.run(&place.leave_script()).map(drop);
     let ended = program.end();
-    ran.and(left).and(ended).map(|(joins, said)| StationTried {
-        joins: of_all(&joins),
-        refusals: refusals(&said),
+    ran.and(left).and(ended).map(|told| StationTried {
+        joins: of_all(&told.joins),
+        refusals: refusals(&told.said),
     })
 }
 

@@ -21,7 +21,7 @@ use oer_lab_records::{
         RouterStation, RouterToldNetwork,
     },
     second_router::{SecondServe, SecondState},
-    station::{StationAddress, StationPower, StationProfile, StationSecurity},
+    station::{StationAddress, StationPower, StationProfile, StationSecurity, StationTells},
     station_link::StationLink,
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -277,6 +277,7 @@ impl Network {
                         security: StationSecurity::Wpa2,
                         address: StationAddress::Dhcp,
                         power: StationPower::Awake,
+                        tells: StationTells::Events,
                     },
                 },
             },

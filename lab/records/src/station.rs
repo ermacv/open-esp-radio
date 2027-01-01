@@ -21,6 +21,7 @@ pub struct StationProfile {
     pub security: StationSecurity,
     pub address: StationAddress,
     pub power: StationPower,
+    pub tells: StationTells,
 }
 
 impl core::fmt::Debug for StationProfile {
@@ -46,6 +47,16 @@ pub enum StationSecurity {
     Wpa3,
     /// The same, and it reads the elements of RSN overriding, where a network may have SAE alone.
     Wpa3Overriding,
+}
+
+/// What its program says as it runs.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StationTells {
+    /// That it joined, and that it was refused.
+    Events,
+    /// Which keys of its network's group it was given too, by their Key IDs. No key is said.
+    Keys,
 }
 
 /// Whether it sleeps.
@@ -93,6 +104,10 @@ pub struct StationLeft {
     /// The packets that its radio's interface sent and received from `Ready` on.
     pub sent: u64,
     pub received: u64,
+    /// The Key ID of the last IGTK that it was given (IEEE Std 802.11-2024, 12.7.2), where it tells of keys
+    /// ([`StationTells::Keys`]) and had one: the key of the group's protected management frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub igtk: Option<u8>,
 }
 
 /// A station that tried to join for a while: a refusal is the result.

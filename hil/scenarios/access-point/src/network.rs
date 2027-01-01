@@ -14,7 +14,7 @@ use oer_lab_records::readiness::{LAPTOP, PHONE, ROUTER};
 use oer_lab_records::router::{CaptureWidth, EchoCount, HeldRate, RouterOperation};
 use oer_lab_records::station::{
     StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
-    StationTried,
+    StationTells, StationTried,
 };
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
@@ -151,6 +151,7 @@ impl Network {
             security,
             address: StationAddress::Dhcp,
             power: StationPower::Awake,
+            tells: StationTells::Events,
         }
     }
 
@@ -161,10 +162,39 @@ impl Network {
         name: &str,
         (security, power): (StationSecurity, StationPower),
     ) -> Result<Joined, Failure> {
-        let profile = StationProfile {
-            power,
-            ..self.profile(security)
-        };
+        self.laptop_joins(
+            cx,
+            name,
+            StationProfile {
+                power,
+                ..self.profile(security)
+            },
+        )
+    }
+
+    /// The same awake, and behind its leaving it says which IGTK it was given.
+    pub fn joined_by_the_laptop_that_tells_its_keys(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        security: StationSecurity,
+    ) -> Result<Joined, Failure> {
+        self.laptop_joins(
+            cx,
+            name,
+            StationProfile {
+                tells: StationTells::Keys,
+                ..self.profile(security)
+            },
+        )
+    }
+
+    fn laptop_joins(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        profile: StationProfile,
+    ) -> Result<Joined, Failure> {
         let request = LaptopOperation::Join { profile };
         let joins = cx.operate(name, Operation::Laptop { request })?;
         joins.ready(JOINS)?;
