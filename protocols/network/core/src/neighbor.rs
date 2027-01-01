@@ -17,6 +17,9 @@ pub(crate) const REQUESTS: u8 = 3;
 const RETRY: Duration = Duration::from_secs(1);
 const LIFETIME: Duration = Duration::from_secs(60);
 
+// `Free` is a zero octet: an empty table is one stretch of zeroes then, and is written where the core stays. One that is
+// not is moved into it whole, whatever its length.
+#[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Entry {
     Free,

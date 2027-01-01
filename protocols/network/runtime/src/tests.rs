@@ -232,6 +232,7 @@ impl Brings for OnAnother {
 const BUFFER: usize = 1514;
 
 impl<H> FramePort for WireOf<H> {
+    const STATIONS: usize = 0;
     /// Expedited Forwarding is voice; the rest is best effort.
     fn priority(dscp: Dscp) -> Priority {
         if dscp.value() == 46 {

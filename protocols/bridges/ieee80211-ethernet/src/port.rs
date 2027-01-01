@@ -328,6 +328,9 @@ impl<
     H: Stands,
 > FramePort for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
+    /// The peers of an access point, but for the group; a station has its one link.
+    const STATIONS: usize = PEERS.saturating_sub(1);
+
     fn priority(dscp: Dscp) -> Priority {
         qos::priority(qos::station_user_priority(dscp))
     }

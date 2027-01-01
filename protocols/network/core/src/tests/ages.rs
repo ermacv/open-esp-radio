@@ -30,6 +30,7 @@ fn priority(of: Dscp) -> Priority {
 }
 
 impl FramePort for Radio {
+    const STATIONS: usize = 0;
     fn priority(dscp: Dscp) -> Priority {
         priority(dscp)
     }

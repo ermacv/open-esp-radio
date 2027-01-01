@@ -42,6 +42,9 @@ impl Birth<1> for Shares {
     const SOCKET: Datagrams = SOCKET;
 }
 
+/// Its host, and a few behind it.
+const NEIGHBORS: usize = 4;
+
 type Network<B, P, C> = place::Places<
     B,
     P,
@@ -50,6 +53,7 @@ type Network<B, P, C> = place::Places<
     SIZE,
     CREDITS,
     RECEIVED,
+    NEIGHBORS,
     { Shares::POOL },
     { Shares::GIVEN },
     { Shares::WINDOW },
@@ -68,7 +72,8 @@ pub struct Places<B: Brand + 'static, P: FramePort + FrameSource + 'static, C: '
 }
 
 /// The network, made, which counts by clock `C`.
-pub type Made<B, P, C> = place::Made<B, P, Counts<'static, C>, NoServer, SIZE, CREDITS, RECEIVED>;
+pub type Made<B, P, C> =
+    place::Made<B, P, Counts<'static, C>, NoServer, SIZE, CREDITS, RECEIVED, NEIGHBORS>;
 
 /// What the DHCP client's transaction numbers and the first sequence numbers
 /// begin from. A constant: this wire has one host, which is no stranger.
@@ -88,7 +93,7 @@ pub fn network<
 ) -> (Made<B, P, C>, CountsReader<'static>) {
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);
     reader.switch(Counting::On);
-    let made = place::network::<Shares, B, P, _, _, SIZE, CREDITS, RECEIVED, _, _, _, _>(
+    let made = place::network::<Shares, B, P, _, _, SIZE, CREDITS, RECEIVED, _, _, _, _, _>(
         right,
         &mut places.network,
         Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed),

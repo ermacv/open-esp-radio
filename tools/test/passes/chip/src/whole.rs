@@ -217,6 +217,7 @@ impl<P, L: FnMut()> Cut<'_, P, L> {
 }
 
 impl<P: FramePort, L: FnMut()> FramePort for Cut<'_, P, L> {
+    const STATIONS: usize = P::STATIONS;
     fn priority(dscp: Dscp) -> Priority {
         P::priority(dscp)
     }

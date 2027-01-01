@@ -107,6 +107,7 @@ impl Outbox {
 }
 
 impl FramePort for Outbox {
+    const STATIONS: usize = 0;
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
     }

@@ -1446,7 +1446,8 @@ struct Reply {
     address: Ipv4Address,
 }
 
-/// Where the sockets of a [`Core`] lie: each is made in its place and stays there, so no core moves one.
+/// Where the sockets of a [`Core`] lie, its neighbors and the replies that it owes: each is made in its place and stays there,
+/// so no core moves one, however many there are.
 #[derive(bytemuck::Zeroable)]
 #[zeroable(bound = "")]
 pub struct CoreRoom<
@@ -1456,25 +1457,48 @@ pub struct CoreRoom<
     const SOCKETS: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
+    const NEIGHBORS: usize,
     T = (),
 > {
     sockets: [MaybeUninit<Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>; SOCKETS],
+    neighbors: MaybeUninit<Neighbors<NEIGHBORS>>,
+    replies: MaybeUninit<Replies<NEIGHBORS>>,
 }
 
-impl<B, const SIZE: usize, const SOCKETS: usize, const CREDITS: usize, const RECEIVED: usize, T>
-    CoreRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>
+/// The replies owed, oldest first. Bounded by the table: an asker past it
+/// asks again.
+type Replies<const NEIGHBORS: usize> = heapless::Vec<Reply, NEIGHBORS>;
+
+impl<
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T,
+> CoreRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>
 {
     /// With nobody in it.
     #[must_use]
     pub const fn uninit() -> Self {
         Self {
             sockets: [const { MaybeUninit::uninit() }; SOCKETS],
+            neighbors: MaybeUninit::uninit(),
+            replies: MaybeUninit::uninit(),
         }
     }
 }
 
-impl<B, const SIZE: usize, const SOCKETS: usize, const CREDITS: usize, const RECEIVED: usize, T>
-    Default for CoreRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>
+impl<
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T,
+> Default for CoreRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>
 {
     fn default() -> Self {
         Self::uninit()
@@ -1489,8 +1513,9 @@ pub(crate) type RoomOf<
     const SOCKETS: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
+    const NEIGHBORS: usize,
     T,
-> = &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>;
+> = &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>;
 
 /// The owner of the network state.
 #[derive(Debug)]
@@ -1507,11 +1532,9 @@ pub struct Core<
     X = NoTcp,
 > {
     station: Station,
-    neighbors: Neighbors<NEIGHBORS>,
-    /// Replies owed, oldest first. Bounded by the table: an asker past it
-    /// asks again.
-    replies: heapless::Vec<Reply, NEIGHBORS>,
-    /// Each lies in its place of the [`CoreRoom`], which goes with this.
+    /// These three lie in their places of the [`CoreRoom`], which goes with this.
+    neighbors: Occupied<'m, Neighbors<NEIGHBORS>>,
+    replies: Occupied<'m, Replies<NEIGHBORS>>,
     sockets: [Occupied<'m, Socket<'m, B, SIZE, CREDITS, RECEIVED, T>>; SOCKETS],
     /// Where the next look for a datagram starts, so sockets take turns: every
     /// end at publication, a commit or a reject, moves it past its socket.
@@ -1552,7 +1575,7 @@ impl<
 {
     /// The core of `brand` without connections: as [`Self::with_tcp`].
     pub fn new(
-        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
     ) -> Self {
@@ -1587,7 +1610,7 @@ impl<
     /// starts at the first link up.
     #[inline(always)]
     pub fn with_tcp(
-        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         tcp: X,
@@ -1598,7 +1621,7 @@ impl<
     /// [`Self::with_tcp`], with a socket that is open from here on.
     #[inline(always)]
     pub(crate) fn with_first(
-        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         tcp: X,
@@ -1614,7 +1637,7 @@ impl<
 
     #[inline(always)]
     fn made(
-        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         tcp: X,
@@ -1641,8 +1664,8 @@ impl<
         // was called once is built on the stack and moved into its place.
         Self {
             station,
-            neighbors: Neighbors::new(),
-            replies: heapless::Vec::new(),
+            neighbors: Occupied::fill(&mut room.neighbors, const { Neighbors::new() }),
+            replies: Occupied::fill(&mut room.replies, heapless::Vec::new()),
             sockets: room.sockets.each_mut().map(|place| {
                 Occupied::fill(place, first.next().map_or_else(Socket::new, Socket::born))
             }),
@@ -1858,7 +1881,7 @@ impl<
             echoes: &self.echoes,
             connections: &self.tcp,
         };
-        let resolving = (&mut self.neighbors, &mut self.serial);
+        let resolving = (&mut *self.neighbors, &mut self.serial);
         resolve(&self.address, resolving, &needs, (now, hop))
     }
 
@@ -2089,7 +2112,7 @@ impl<
                 (None, true)
             } else {
                 let hop = ipv4.next_hop(remote.address).ok_or(SendRefusal::NoRoute)?;
-                let resolving = (&mut self.neighbors, &mut self.serial);
+                let resolving = (&mut *self.neighbors, &mut self.serial);
                 match resolve(&self.address, resolving, &needs, (now, hop)) {
                     Look::Full => return Err(SendRefusal::NeighborsFull),
                     Look::Known => (Some(hop), true),
@@ -3445,7 +3468,7 @@ impl<
     }
 
     /// The writes of its neighbors until now.
-    pub(crate) const fn neighbor_writes(&self) -> NeighborWrites {
+    pub(crate) fn neighbor_writes(&self) -> NeighborWrites {
         self.neighbors.writes()
     }
 

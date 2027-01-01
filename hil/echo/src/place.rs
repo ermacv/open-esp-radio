@@ -30,7 +30,6 @@ const BEST_EFFORT: Dscp = match Dscp::new(0) {
     Some(dscp) => dscp,
     None => panic!("a code point of six bits"),
 };
-const NEIGHBORS: usize = 4;
 /// The connections: the one seat's, and that of the stranger.
 const PLACES: usize = 2;
 
@@ -68,8 +67,16 @@ const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration:
 };
 
 /// The network's service, over port `P`, whose diagnostics are `D` and whose DHCP server is `S`.
-pub type Net<B, P, D, S, const SIZE: usize, const CREDITS: usize, const DATAGRAMS: usize> =
-    Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D, (), S>;
+pub type Net<
+    B,
+    P,
+    D,
+    S,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const DATAGRAMS: usize,
+    const NEIGHBORS: usize,
+> = Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D, (), S>;
 /// The server of the echo over TCP.
 pub type Tcp<B, const SIZE: usize> = Server<'static, 'static, B, SIZE>;
 
@@ -85,6 +92,7 @@ pub struct Places<
     const SIZE: usize,
     const CREDITS: usize,
     const DATAGRAMS: usize,
+    const NEIGHBORS: usize,
     const POOL: usize,
     const GIVEN: usize,
     const WINDOW: usize,
@@ -95,7 +103,7 @@ pub struct Places<
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
     stop: MaybeUninit<StopLane>,
-    service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS>>,
+    service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS>>,
 }
 
 /// What the network's users have of it.
@@ -113,9 +121,10 @@ pub struct Made<
     const SIZE: usize,
     const CREDITS: usize,
     const DATAGRAMS: usize,
+    const NEIGHBORS: usize,
 > {
     /// For its task, once.
-    pub service: Occupied<'static, Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS>>,
+    pub service: Occupied<'static, Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS>>,
     pub ends: Ends<B, SIZE, CREDITS, DATAGRAMS>,
 }
 
@@ -132,6 +141,7 @@ pub fn network<
     const SIZE: usize,
     const CREDITS: usize,
     const DATAGRAMS: usize,
+    const NEIGHBORS: usize,
     const POOL: usize,
     const GIVEN: usize,
     const WINDOW: usize,
@@ -146,6 +156,7 @@ pub fn network<
         SIZE,
         CREDITS,
         DATAGRAMS,
+        NEIGHBORS,
         POOL,
         GIVEN,
         WINDOW,
@@ -154,7 +165,7 @@ pub fn network<
     interface: Interface<S>,
     seed: u64,
     diagnostics: D,
-) -> Made<B, P, D, S, SIZE, CREDITS, DATAGRAMS> {
+) -> Made<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS> {
     let table = &mut places.table;
     let secret = Secret::new([seed, !seed]);
     let Born {

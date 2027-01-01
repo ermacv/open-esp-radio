@@ -115,8 +115,7 @@ cost is not in it.
 ### An access point whole, on one hart
 
 The names of these begin with `access point`: the same with the engine of an access point, places for fifteen clients, a
-DHCP server in the network, and the numbers of the access point's image. One of them is not the image's: the network has
-a neighbor for each client and one more. The clients' links are open, no beacon is begun, and the controller is not in it.
+DHCP server in the network, and the numbers of the access point's image. The clients' links are open, no beacon is begun, and the controller is not in it.
 
 | Case | What one is |
 |---|---|
