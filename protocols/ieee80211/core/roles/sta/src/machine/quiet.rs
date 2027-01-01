@@ -1,11 +1,13 @@
 //! The intervals in which the station's network is silent, as its beacons say (IEEE Std 802.11-2024,
 //! 11.8.3): which is next on the station's clock, and for how long one is believed.
 
+use core::num::NonZeroU8;
+
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::phy::PhyRate;
 use oer_protocols_ieee80211_wire::station_beacon::StaBeaconFrame;
-use oer_protocols_ieee80211_wire::tsf::{Tbtt, TimeUnits, TsfDuration, TsfInstant};
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, Tbtt, TimeUnits, TsfDuration, TsfInstant};
 
 /// How many elements of a beacon are kept: a fifth says nothing.
 const ELEMENTS: usize = 4;
@@ -146,32 +148,33 @@ pub(super) fn behind_the_timestamp(rate: Option<PhyRate>, octets: usize) -> Dura
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Intervals {
     first: TsfInstant,
-    /// So long behind the beginning of one the next begins; `None`: there is no next.
-    every: Option<TsfDuration>,
-    lasts: TsfDuration,
+    /// So many beacon intervals lie between two; `None`: there is one.
+    every: Option<NonZeroU8>,
+    lasts: TimeUnits,
 }
 
 impl Intervals {
-    /// The first one that is not over at `at`: its beginning and its end.
-    fn next(&self, at: TsfInstant) -> Option<(TsfInstant, TsfInstant)> {
-        let over = self.first.checked_add(self.lasts)?;
+    /// The first one that is not over at `at`, of a network whose beacons go every `beacons`: its beginning
+    /// and its end.
+    fn next(&self, at: TsfInstant, beacons: BeaconInterval) -> Option<(TsfInstant, TsfInstant)> {
+        let over = self.first.checked_add(self.lasts.span())?;
         if at < over {
             return Some((self.first, over));
         }
-        let every = self.every?.as_micros();
+        let every = beacons.span().checked_mul(self.every?.get().into())?;
+        let every: TsfDuration = every;
         let gone = at.checked_duration_since(over)?.as_micros();
-        let begun = gone.checked_div(every)?.saturating_add(1);
-        let from = self
-            .first
-            .checked_add(TsfDuration::from_micros(every.checked_mul(begun)?))?;
-        Some((from, from.checked_add(self.lasts)?))
+        let begun = gone.checked_div(every.as_micros())?.saturating_add(1);
+        let from = self.first.checked_add(every.checked_mul(begun)?)?;
+        Some((from, from.checked_add(self.lasts.span())?))
     }
 }
 
 /// Whether anybody can have said so.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Said {
     /// By an open beacon.
+    #[default]
     Openly,
     /// The beacons are protected.
     Proven,
@@ -181,10 +184,12 @@ pub(super) enum Said {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct Schedule {
     /// The one that begins before the next beacon's time, as an earlier beacon said it.
-    stands: Option<Intervals>,
+    stands: Option<(TsfInstant, TsfInstant)>,
     intervals: heapless::Vec<Intervals, ELEMENTS>,
-    /// How long the station is silent in one go at the most; `None`: as long as it is said.
-    longest: Option<TsfDuration>,
+    /// How far between two beacon times; `None` before the first beacon, which has no interval.
+    beacons: Option<BeaconInterval>,
+    /// An open one silences for [`LONGEST_OPEN`] in one go at the most.
+    said: Said,
 }
 
 impl Schedule {
@@ -196,41 +201,37 @@ impl Schedule {
     /// beacon's other intervals, by the letter of 11.8.3, would leave no interval that is kept but one whose
     /// own beacon is lost.
     fn of(beacon: &StaBeaconFrame<'_>, said: Said, before: &Self) -> Self {
-        let longest = match said {
-            Said::Openly => Some(LONGEST_OPEN.span()),
-            Said::Proven => None,
-        };
         let (time, interval) = (beacon.observation.timestamp, beacon.observation.interval);
         let quiets = beacon.quiets().filter_map(|quiet| {
-            let lasts = quiet.lasts();
             Some(Intervals {
                 first: quiet.begins(time, interval)?,
-                every: quiet.every(interval),
-                lasts: longest.map_or(lasts, |longest| lasts.lesser(longest)),
+                every: quiet.every(),
+                lasts: match said {
+                    Said::Openly => quiet.lasts().min(LONGEST_OPEN),
+                    Said::Proven => quiet.lasts(),
+                },
             })
         });
         let next_beacon = Tbtt::last(interval, time).next().at(interval);
-        let stands = before.next(time).and_then(|(from, until)| {
-            (from < next_beacon?).then_some(Intervals {
-                first: from,
-                every: None,
-                lasts: until.checked_duration_since(from)?,
-            })
-        });
         Self {
-            stands,
+            stands: before
+                .next(time)
+                .filter(|(from, _)| next_beacon.is_some_and(|next| *from < next)),
             intervals: quiets.take(ELEMENTS).collect(),
-            longest,
+            beacons: Some(interval),
+            said,
         }
     }
 
     /// The next time in which the network is silent, or is now at `at`: of intervals that touch one.
     fn next(&self, at: TsfInstant) -> Option<(TsfInstant, TsfInstant)> {
+        let beacons = self.beacons?;
         let each = |at| {
-            self.stands
-                .iter()
-                .chain(&self.intervals)
-                .filter_map(move |intervals| intervals.next(at))
+            let stands = self.stands.filter(|(_, until)| at < *until);
+            let said = self.intervals.iter();
+            stands
+                .into_iter()
+                .chain(said.filter_map(move |intervals| intervals.next(at, beacons)))
         };
         let (from, mut until) = each(at).min()?;
         // An endless row of them is told in parts.
@@ -238,7 +239,10 @@ impl Schedule {
             let touching = each(until).filter(|(begins, _)| *begins <= until);
             until = touching.map(|(_, over)| over).fold(until, TsfInstant::max);
         }
-        let longest = self.longest.and_then(|longest| from.checked_add(longest));
+        let longest = match self.said {
+            Said::Openly => from.checked_add(LONGEST_OPEN.span()),
+            Said::Proven => None,
+        };
         Some((from, longest.map_or(until, |longest| until.min(longest))))
     }
 }
@@ -304,7 +308,8 @@ impl Quiets {
         schedule: Schedule {
             stands: None,
             intervals: heapless::Vec::new(),
-            longest: None,
+            beacons: None,
+            said: Said::Openly,
         },
         knows: Knows::Nothing,
         told: AirStands::Open,

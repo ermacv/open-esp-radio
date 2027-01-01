@@ -248,8 +248,8 @@ fn a_question_that_is_let_go_leaves_nothing() {
             }
             let ends = polled(asked.as_mut()).is_ready();
             drop(asked);
-            assert_eq!(asker.network.is_here(), ends);
-            assert!(asker.network.is_here() || !asker.let_go.is_here());
+            assert_eq!(asker.network.is_free(), ends);
+            assert!(asker.network.is_free() || !asker.let_go.is_free());
             // One turn and it is gone, whatever the curve's owner does meanwhile.
             making.turn(&mut software(), &mut cx);
             assert!(matches!(making.work, Work::Nothing));
@@ -276,7 +276,7 @@ fn an_answer_that_nobody_took_is_erased() {
     assert!(polled(asked.as_mut()).is_pending());
     makes(&mut making, &mut curve, &mut software());
     drop(asked);
-    assert!(asker.network.is_here() && asker.let_go.is_here());
+    assert!(asker.network.is_free() && asker.let_go.is_free());
 }
 
 /// An engine that stops behind any of its runs, and a curve's owner that is gone, end the work by their
