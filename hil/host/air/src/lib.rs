@@ -24,6 +24,7 @@ pub mod radiotap;
 mod sequence;
 mod sleep;
 mod tally;
+mod waiting;
 mod widening;
 
 pub use a_set::{Told, told};
@@ -38,6 +39,7 @@ pub use pcap::{Record, Records, Refusal};
 pub use radiotap::Fcs;
 pub use sleep::{Sleep, behind_the_beat};
 pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};
+pub use waiting::{Untold, Waits, Went};
 pub use widening::{Wide, Widening};
 
 #[cfg(test)]

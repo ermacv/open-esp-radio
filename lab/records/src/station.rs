@@ -40,6 +40,8 @@ impl core::fmt::Debug for StationProfile {
 pub enum StationSecurity {
     /// By a pre-shared key, with the protection of management frames where the network has it.
     Wpa2,
+    /// By the same key, and its management frames in the open: it says that it cannot protect them.
+    Wpa2Unprotected,
     /// By SAE, with that protection.
     Wpa3,
     /// The same, and it reads the elements of RSN overriding, where a network may have SAE alone.
