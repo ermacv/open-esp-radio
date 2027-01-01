@@ -10,6 +10,8 @@
 //! words = "tools/test/passes/radio.toml"     # what its cases are told by ([`crate::words`]); left out, as a whole
 //! ```
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -131,6 +133,68 @@ pub(crate) fn asked(
     Ok(vec![program])
 }
 
+/// The directories of the packages of `workspace` that `programs` are made of, the programs' own not among them.
+fn under(workspace: &Value, programs: &[Program]) -> BTreeSet<String> {
+    let empty = Vec::new();
+    let packages = workspace.get("packages").and_then(Value::as_array);
+    let root = workspace.get("workspace_root").and_then(Value::as_str);
+    let root = root.unwrap_or("");
+    let directory = |manifest: &str| {
+        let directory = manifest.strip_suffix("/Cargo.toml").unwrap_or(manifest);
+        let inside = directory.strip_prefix(root).unwrap_or(directory);
+        inside.trim_start_matches('/').to_owned()
+    };
+    let text = |of: &Value, key: &str| of.get(key).and_then(Value::as_str).map(str::to_owned);
+    let mut depends: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut left = Vec::new();
+    for package in packages.unwrap_or(&empty) {
+        let Some(of) = text(package, "manifest_path").map(|path| directory(&path)) else {
+            continue;
+        };
+        if text(package, "name").is_some_and(|name| programs.iter().any(|of| of.package == name)) {
+            left.push(of.clone());
+        }
+        let on = package.get("dependencies").and_then(Value::as_array);
+        let on = on.unwrap_or(&empty).iter();
+        // What is for the tests alone is in no program.
+        let on = on.filter(|on| text(on, "kind").as_deref() != Some("dev"));
+        let on = on.filter_map(|on| text(on, "path").map(|path| directory(&path)));
+        depends.insert(of, on.collect());
+    }
+    let own: BTreeSet<String> = left.iter().cloned().collect();
+    let mut under = BTreeSet::new();
+    while let Some(of) = left.pop() {
+        for on in depends.get(&of).into_iter().flatten() {
+            if under.insert(on.clone()) {
+                left.push(on.clone());
+            }
+        }
+    }
+    under.retain(|of| !own.contains(of));
+    under
+}
+
+/// Whether the files of `changed` are of the cases or of their count, and none of what is counted: of what the programs of
+/// `workspace` are made of, or of what builds it.
+pub(crate) fn is_the_count_alone(
+    workspace: &Value,
+    programs: &[Program],
+    changed: &[String],
+) -> bool {
+    let under = under(workspace, programs);
+    let inside = |file: &str, directory: &str| {
+        let rest = file.strip_prefix(directory);
+        rest.is_some_and(|rest| rest.starts_with('/'))
+    };
+    let of_the_count = |file: &String| inside(file, "tools/test/passes");
+    let of_the_product = |file: &String| {
+        under.iter().any(|directory| inside(file, directory))
+            || inside(file, "build")
+            || ["Cargo.lock", "Cargo.toml", "rust-toolchain.toml"].contains(&file.as_str())
+    };
+    changed.iter().any(of_the_count) && !changed.iter().any(of_the_product)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -218,5 +282,48 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(refused.contains("second, first"), "{refused}");
+    }
+
+    /// A change of the cases alone is one of no package that a program is made of, near or far.
+    #[test]
+    fn a_change_of_the_cases_alone_is_known_by_its_files() {
+        let package = |name: &str, path: &str, on: &[(&str, Option<&str>)]| {
+            let on: Vec<_> = on
+                .iter()
+                .map(|(path, kind)| json!({ "path": format!("/w/{path}"), "kind": kind }))
+                .collect();
+            json!({ "name": name, "manifest_path": format!("/w/{path}/Cargo.toml"), "dependencies": on })
+        };
+        let workspace = json!({ "workspace_root": "/w", "packages": [
+            package("has", "tools/test/passes/chip", &[("protocols/a", None), ("tools/other", Some("dev"))]),
+            package("a", "protocols/a", &[("portable/b", None)]),
+            package("b", "portable/b", &[]),
+            package("o", "tools/other", &[]),
+        ] });
+        let programs = of(&super::tests::workspace(&declared())).unwrap();
+        for (changed, alone) in [
+            (vec!["tools/test/passes/chip/src/whole.rs"], true),
+            (
+                vec![
+                    "tools/test/passes/count/src/count.rs",
+                    "docs/a.md",
+                    "tools/other/src/lib.rs",
+                ],
+                true,
+            ),
+            (vec!["docs/a.md"], false),
+            (
+                vec!["tools/test/passes/radio.toml", "portable/b/src/lib.rs"],
+                false,
+            ),
+            (vec!["tools/test/passes/radio.toml", "Cargo.lock"], false),
+        ] {
+            let files: Vec<String> = changed.iter().map(|file| (*file).to_owned()).collect();
+            assert_eq!(
+                is_the_count_alone(&workspace, &programs, &files),
+                alone,
+                "{changed:?}"
+            );
+        }
     }
 }

@@ -1,5 +1,9 @@
 # The words by which `cargo passes` tells the cases of a radio and of its network (`count/src/words.rs`).
 
+# The number of the way of counting. Who changes the cases, or how they are counted, so that a number does not compare with
+# those before, raises it: the lines of the history (`cargo passes history`) begin anew there.
+counting = 1
+
 around = ["oer_protocols_ieee80211_testing_model", "emballoc"]
 
 # The engine's steps, those that the counters of a stand run stood around. They lie in each other: `intake` holds those from

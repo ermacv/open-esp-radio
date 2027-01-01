@@ -1,0 +1,172 @@
+//! The programs of a checkout: built, read, and their cases counted.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use oer_os_process::Parent;
+
+use crate::places::Places;
+use crate::programs::Program;
+use crate::words::Words;
+use crate::{Result, build, count, image, names, never, programs, spread};
+
+/// How the words of a checkout are read.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Read {
+    /// Every one is of the form of this tool's revision, and every step a function.
+    Whole,
+    /// Of another revision's: what is said otherwise there is left out, as long as the counts are right without it.
+    AsFarAsTheyGo,
+}
+
+/// What is asked of a checkout.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Asked<'a> {
+    /// One program by its name, and the image whose numbers it has in place of its own.
+    pub(crate) program: Option<&'a str>,
+    pub(crate) image: Option<&'a str>,
+    /// An ELF in place of building it.
+    pub(crate) elf: Option<&'a Path>,
+    /// What the names of the cases hold.
+    pub(crate) case: &'a str,
+    pub(crate) words: Read,
+    /// So many checkouts are built at once.
+    pub(crate) checkouts: u64,
+}
+
+/// What a checkout's cases came to.
+#[derive(Default)]
+pub(crate) struct Counted {
+    pub(crate) cases: Vec<count::Case>,
+    /// Of each that did not come to its end, its name and why: an image may have fewer places than a case asks for.
+    pub(crate) failed: Vec<String>,
+    /// The functions of its programs.
+    pub(crate) functions: never::Functions,
+}
+
+/// A program that is built and read, and those of its cases that are counted.
+pub(crate) struct Ready {
+    name: String,
+    image: image::Image,
+    misaligned: oer_build_chip_facts::MisalignedAccess,
+    bus: programs::Bus,
+    words: Arc<Words>,
+    /// The packages that stand around what is counted.
+    around: Vec<String>,
+    /// By their places among the image's.
+    cases: Vec<usize>,
+}
+
+/// The programs of the checkout at `root` that are `asked` for; none where no package of it has one. A program none of whose
+/// cases is asked for is built all the same: it is what knows their names. With an ELF the one that is asked for is that file,
+/// by the words and the bus that its package declares.
+pub(crate) fn ready(parent: Parent, root: &Path, asked: &Asked<'_>) -> Result<Option<Vec<Ready>>> {
+    let workspace = oer_build_image_build::manifest::workspace_metadata(parent, root)?;
+    let programs = programs::of(&workspace)?;
+    if programs.is_empty() {
+        return Ok(None);
+    }
+    let wanted = programs::asked(programs, asked.program, asked.image)?;
+    let built = match (asked.elf, wanted.as_slice()) {
+        (Some(elf), [of]) => vec![build::Built {
+            elf: std::fs::read(elf).map_err(|error| format!("{}: {error}", elf.display()))?,
+            misaligned: build::misaligned(root, &of.chip)?,
+        }],
+        (Some(_), _) => return Err("one program is asked for with an ELF".into()),
+        (None, wanted) => build::programs(parent, root, &workspace, wanted, asked.checkouts)?,
+    };
+    let programs: Vec<_> = wanted.iter().zip(built).collect();
+    let ready = spread::spread(&programs, spread::cores(), |(of, built)| {
+        read(root, of, built, asked).map_err(|error| format!("{}: {error}", of.name))
+    })?;
+    Ok(Some(
+        ready.into_iter().collect::<std::result::Result<_, _>>()?,
+    ))
+}
+
+/// The program `of`, `built`, with the words of the checkout at `root`, and those of its cases that are `asked` for.
+fn read(root: &Path, of: &Program, built: &build::Built, asked: &Asked<'_>) -> Result<Ready> {
+    let words = Arc::new(match &of.words {
+        Some(named) => match asked.words {
+            Read::Whole => Words::read(root, named)?,
+            Read::AsFarAsTheyGo => Words::read_what_is_there(root, named)?,
+        },
+        None => Words::default(),
+    });
+    if asked.words == Read::Whole {
+        image::steps_are_there(&built.elf, &words)?;
+    }
+    let image = image::Image::read(&built.elf, of.bus, &words)?;
+    // A way that grows is counted at all its points or at none.
+    let called = |case: &image::Case| match &case.point {
+        Some(point) => point.way.contains(asked.case),
+        None => case.name.contains(asked.case),
+    };
+    let cases = image.cases.iter().enumerate();
+    let cases = cases
+        .filter(|(_, case)| called(case))
+        .map(|(at, _)| at)
+        .collect();
+    let own = of.name.replace('-', "_");
+    if !names::has_one_of(image.functions.iter().map(|of| of.name.as_str()), &own) {
+        return Err("the ELF has no function of this program: it is another's".into());
+    }
+    let mut around = words.around.clone();
+    around.push(own);
+    Ok(Ready {
+        name: of.name.clone(),
+        image,
+        misaligned: built.misaligned,
+        bus: of.bus,
+        words,
+        around,
+        cases,
+    })
+}
+
+/// The cases of `checkouts`, each run by itself, with all the cores for all of them.
+pub(crate) fn cases(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
+    let programs = checkouts.iter().enumerate();
+    let programs: Vec<_> = programs
+        .flat_map(|(of, checkout)| checkout.iter().map(move |program| (of, program)))
+        .map(|(of, program)| {
+            let places = Places::of(&program.image, &program.words, &program.around);
+            (of, program, places)
+        })
+        .collect();
+    let mut work = Vec::new();
+    for (of, program, places) in &programs {
+        work.extend(
+            program
+                .cases
+                .iter()
+                .map(|case| (*of, *program, places, *case)),
+        );
+    }
+    let results = spread::spread(&work, spread::cores(), |(_, program, places, at)| {
+        let case = program.image.cases.get(*at);
+        let case = case.ok_or("the program has no such case")?;
+        let told = (program.bus, &program.words, *places);
+        count::count(&program.image, case, program.misaligned, told)
+            .map(|counted| count::Case {
+                program: program.name.clone(),
+                ..counted
+            })
+            .map_err(|error| format!("{}: {error}", case.name))
+    })?;
+    let mut counted: Vec<_> = checkouts.iter().map(|_| Counted::default()).collect();
+    for ((of, ..), result) in work.iter().zip(results) {
+        if let Some(counted) = counted.get_mut(*of) {
+            match result {
+                Ok(case) => counted.cases.push(case),
+                Err(error) => counted.failed.push(error),
+            }
+        }
+    }
+    for (of, _, places) in &programs {
+        if let Some(counted) = counted.get_mut(*of) {
+            places.functions(&mut counted.functions);
+        }
+    }
+    Ok(counted)
+}

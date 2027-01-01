@@ -9,6 +9,8 @@ use std::net::Ipv4Addr;
 
 use oer_lab_capture::quote;
 use oer_lab_records::station::ACCESS_POINT_OVER_THE_ROUTER;
+use oer_lab_records::station::StationJoined;
+use oer_lab_station::client::crowd::{Crowd, MOST, mark};
 use oer_lab_station::client::{Place, Routing};
 
 use crate::ssh::Result;
@@ -62,13 +64,85 @@ pub fn forward_script(host: Ipv4Addr, client: Ipv4Addr, access_point: Ipv4Addr) 
     )
 }
 
+/// The front of the names of many clients' interfaces, the directory of their files and the table of their rules.
+const MANY: &str = "oermany";
+const DIRECTORY_OF_MANY: &str = "/tmp/oer-clients";
+const TABLE_OF_MANY: &str = "oer_clients";
+
+/// Where many clients are on the router, on the radio of the section `radio`.
+///
+/// # Errors
+/// `radio` is no word of the remote shell.
+pub fn crowd(radio: &str) -> Result<Crowd> {
+    Ok(many(format!(
+        "phy=$(iwinfo nl80211 phyname {})",
+        quote(radio)?
+    )))
+}
+
+fn many(phy: String) -> Crowd {
+    Crowd {
+        place: Place {
+            interface: MANY.to_owned(),
+            directory: DIRECTORY_OF_MANY.to_owned(),
+            ..on(phy)
+        },
+    }
+}
+
+/// Carry what `host` sends to the address `n` behind [`ACCESS_POINT_OVER_THE_ROUTER`] to the access point by client `n` of `joined`,
+/// and the answers back. Each packet is marked, for the table of routes of its client, before its address is another (-101), and behind
+/// the chains at -150: Tailscale's there gives each packet but a connection's first the mark that its connection has, which is none.
+pub fn forward_many_script(host: Ipv4Addr, joined: &[StationJoined]) -> String {
+    let crowd = many(String::new());
+    let (mut marks, mut to, mut from) = (String::new(), String::new(), String::new());
+    for (number, joined) in (0..MOST).zip(joined) {
+        let over = Ipv4Addr::from_bits(
+            ACCESS_POINT_OVER_THE_ROUTER
+                .to_bits()
+                .saturating_add(number.into()),
+        );
+        let (interface, mark) = (crowd.interface(number), mark(number));
+        let (client, access_point) = (joined.address, joined.access_point);
+        marks.push_str(&format!(
+            "ip saddr {host} ip daddr {over} meta mark set {mark}\n"
+        ));
+        to.push_str(&format!(
+            "ip saddr {host} ip daddr {over} dnat ip to {access_point}\n"
+        ));
+        from.push_str(&format!(
+            "oifname \"{interface}\" ip saddr {host} snat ip to {client}\n"
+        ));
+    }
+    format!(
+        "nft -f - <<'OER_RULES'\n\
+         table inet {TABLE_OF_MANY} {{\n\
+         chain marks {{\ntype filter hook prerouting priority -140;\n{marks}}}\n\
+         chain to_the_access_point {{\ntype nat hook prerouting priority -101;\n{to}}}\n\
+         chain as_the_client {{\ntype nat hook postrouting priority 101;\n{from}}}\n\
+         }}\n\
+         insert rule inet fw4 forward oifname \"{MANY}*\" ip saddr {host} accept comment \"{TABLE_OF_MANY}\"\n\
+         insert rule inet fw4 forward iifname \"{MANY}*\" ip daddr {host} ct state established accept comment \"{TABLE_OF_MANY}\"\n\
+         OER_RULES\n"
+    )
+}
+
+/// Take away whatever many clients left on the router.
+pub fn many_leave_script() -> String {
+    rules_go(TABLE_OF_MANY) + &many(String::new()).leave_script()
+}
+
 /// Take away whatever a client left on the router, one that was cut among them: its rules, then itself.
 pub fn leave_script() -> String {
+    rules_go(TABLE) + &on(String::new()).leave_script()
+}
+
+/// The table `table` goes, and the two rules in the firewall's own chain that have its name.
+fn rules_go(table: &str) -> String {
     format!(
-        "nft delete table inet {TABLE} 2>/dev/null || true\n\
-         for handle in $(nft -a list chain inet fw4 forward | sed -n 's/.* comment \"{TABLE}\" # handle \\([0-9]*\\)$/\\1/p'); do\n\
-         nft delete rule inet fw4 forward handle \"$handle\" || exit 1\ndone\n{}",
-        on(String::new()).leave_script()
+        "nft delete table inet {table} 2>/dev/null || true\n\
+         for handle in $(nft -a list chain inet fw4 forward | sed -n 's/.* comment \"{table}\" # handle \\([0-9]*\\)$/\\1/p'); do\n\
+         nft delete rule inet fw4 forward handle \"$handle\" || exit 1\ndone\n"
     )
 }
 
@@ -116,5 +190,40 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    /// Each address of the host's leads to one client, by its mark and its own interface, and nobody else's traffic does.
+    #[test]
+    fn the_host_reaches_the_access_point_by_each_of_many() {
+        use oer_lab_records::router::RouterChannelWidth;
+        let joined = (0..15)
+            .map(|number| StationJoined {
+                address: Ipv4Addr::new(198, 51, 100, 16 - number),
+                access_point: ACCESS_POINT,
+                width: RouterChannelWidth::Mhz20,
+                management_protected: true,
+            })
+            .collect::<Vec<_>>();
+        let script = forward_many_script(HOST, &joined);
+        for (number, one) in (0..).zip(&joined) {
+            let over = Ipv4Addr::new(10, 231, 0, 2 + number);
+            let rule = |what: &str| {
+                let found = script
+                    .lines()
+                    .filter(|line| line.contains(what))
+                    .collect::<Vec<_>>();
+                assert_eq!(found.len(), 1, "{what}");
+                assert!(found[0].contains(&HOST.to_string()), "{found:?}");
+            };
+            rule(&format!("ip daddr {over} meta mark set {}", mark(number)));
+            rule(&format!("ip daddr {over} dnat ip to 198.51.100.1"));
+            rule(&format!(
+                "\"oermany{number}\" ip saddr {HOST} snat ip to {}",
+                one.address
+            ));
+        }
+        assert!(script.contains("type filter hook prerouting priority -140;"));
+        assert!(many_leave_script().starts_with("nft delete table inet oer_clients "));
+        assert!(!many_leave_script().contains("oersta0"));
     }
 }

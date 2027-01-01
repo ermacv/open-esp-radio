@@ -17,6 +17,36 @@ pub const FILE: &str = "index.html";
 
 /// The file name of the page of the passes (`cargo passes`), beside it.
 pub const PASSES: &str = "passes.html";
+/// That of their history by the day (`cargo passes history`).
+pub const HISTORY: &str = "passes-history.html";
+
+/// A page beside the images' that is linked where it is there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Beside {
+    Passes,
+    History,
+}
+
+impl Beside {
+    pub const ALL: [Self; 2] = [Self::Passes, Self::History];
+
+    pub const fn file(self) -> &'static str {
+        match self {
+            Self::Passes => PASSES,
+            Self::History => HISTORY,
+        }
+    }
+
+    const fn says(self) -> [&'static str; 2] {
+        match self {
+            Self::Passes => [
+                "What the cases of the passes cost",
+                "in instructions a frame",
+            ],
+            Self::History => ["What they cost by the day", "and which merge moved them"],
+        }
+    }
+}
 
 /// What the page shows of an image's record.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
@@ -161,12 +191,14 @@ fn row(table: &mut Table, built: &Built) {
     }
 }
 
-/// The page of `levels`, with a link to the page of the passes where there is one.
-pub fn render(levels: &[Level], has_passes: bool) -> String {
+/// The page of `levels`, with a link to each of the pages `beside` them.
+pub fn render(levels: &[Level], beside: &[Beside]) -> String {
     let mut out = String::new();
-    if has_passes {
+    for page in beside {
+        let [name, more] = page.says();
         out.push_str(&format!(
-            "<p><a href=\"{PASSES}\">What a pass of the data engine and a turn of the network cost</a>, in instructions a frame</p>"
+            "<p><a href=\"{}\">{name}</a>, {more}</p>",
+            page.file()
         ));
     }
     for level in levels.iter().filter(|level| !level.images.is_empty()) {
@@ -249,7 +281,7 @@ mod tests {
                     ],
                 },
             ],
-            false,
+            &[],
         );
         for part in [
             "<a href=\"speed/station/report.html\">station</a></td><td class=\"n bad\" data-head=\"to mend\">",
@@ -266,7 +298,9 @@ mod tests {
         assert!(!page.contains("Built for size"));
         assert!(!page.contains(PASSES));
         assert!(!page.contains("<script"));
-        assert!(render(&[], true).contains("<a href=\"passes.html\">"));
+        let page = render(&[], &Beside::ALL);
+        assert!(page.contains("<a href=\"passes.html\">"));
+        assert!(page.contains("<a href=\"passes-history.html\">"));
     }
 
     #[test]
