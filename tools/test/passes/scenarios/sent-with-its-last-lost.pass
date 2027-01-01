@@ -1,0 +1,13 @@
+scenario sent-with-its-last-lost
+of both
+
+before
+  peer 1 connects stream 1
+
+# Nothing behind it tells that the last is lost, so we ask by sending it again: two round trips
+# later, and 200 ms more as it is alone, for its acknowledgement may wait there.
+go
+  program sends 8 segments of stream 1, the last lost
+  air ends
+  300 ms pass
+  air ends

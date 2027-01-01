@@ -3,7 +3,8 @@
 //!
 //! What it does, and no more: it acknowledges every other whole segment that comes in order, and the rest of them as nothing more
 //! comes; what comes past a gap it keeps, and tells of it at once by selective acknowledgements; and a segment of its own that
-//! they show to be lost it sends once more. It has no time and no window that closes.
+//! they show to be lost it sends once more. It ends its half as it is told, and acknowledges our end. It has no timer and no window
+//! that closes.
 //!
 //! SOURCE: RFC 9293, 3.8.6.3 (an acknowledgement of every second segment of full size); RFC 5681, 4.2 (one at once for a segment
 //! past a gap, and for the one that fills it); RFC 2018, 4 (the blocks, the last heard first).
@@ -18,7 +19,7 @@ use oer_protocols_network_wire::tcp::{
 };
 use oer_protocols_network_wire::transport::Ports;
 
-use crate::frames::{Ends, ITS_PORT};
+use crate::frames::Ends;
 
 /// The text of a whole segment whose header has no options, in octets.
 pub(crate) const TEXT: u32 = 1_460;
@@ -27,7 +28,26 @@ const FIRST: u32 = 1_000;
 /// Its window, in octets, is never closed: more than any sender here has under way.
 const WINDOW: usize = 256 << 10;
 
-/// What becomes of the next segment with a text.
+/// Which of the segments that we send together goes lost on its way, behind the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Loss {
+    Nothing,
+    First,
+    Last,
+    /// And what we send in its stead too.
+    LastTwice,
+}
+
+/// How far its own half of the stream is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Half {
+    Speaks,
+    /// It said its end, by this number.
+    Ends(u32),
+    Over,
+}
+
+/// What becomes of its own first segment of several.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Fate {
     Comes,
@@ -59,8 +79,13 @@ pub(crate) struct Stream {
     /// The segments in order that it did not acknowledge.
     owes: u8,
     under_way: VecDeque<UnderWay>,
-    /// What becomes of our next segment with a text.
-    fate: Fate,
+    /// Our segment that goes lost, by its number, and how often it does yet.
+    loses: Option<(u32, u8)>,
+    /// Its own half, and whether ours has ended.
+    half: Half,
+    ours_is_over: bool,
+    /// Its port: each connection has another.
+    port: u16,
     /// The octets in order that came to it since they were last asked for.
     heard: u64,
 }
@@ -74,7 +99,7 @@ const fn is_before(one: u32, other: u32) -> bool {
 const SCALE: WindowScale = WindowScale::of_option(3);
 
 impl Stream {
-    pub(crate) const fn new(station: u8) -> Self {
+    pub(crate) const fn new(station: u8, port: u16) -> Self {
         Self {
             station,
             next: FIRST,
@@ -82,7 +107,10 @@ impl Stream {
             held: Vec::new(),
             owes: 0,
             under_way: VecDeque::new(),
-            fate: Fate::Comes,
+            loses: None,
+            half: Half::Speaks,
+            ours_is_over: false,
+            port,
             heard: 0,
         }
     }
@@ -120,9 +148,51 @@ impl Stream {
         Some(packets)
     }
 
-    /// The next of our segments with a text is lost behind the air.
-    pub(crate) const fn loses_the_next(&mut self) {
-        self.fate = Fate::IsLost;
+    /// Of the next `count` segments of ours `loss` is lost behind the air.
+    pub(crate) fn loses(&mut self, count: u32, loss: Loss) {
+        let last = count.saturating_sub(1).wrapping_mul(TEXT);
+        let (at, times) = match loss {
+            Loss::Nothing => return,
+            Loss::First => (0, 1),
+            Loss::Last => (last, 1),
+            Loss::LastTwice => (last, 2),
+        };
+        self.loses = self.got.map(|got| (got.wrapping_add(at), times));
+    }
+
+    /// It says its end, behind all that it said.
+    pub(crate) fn ends(&mut self, ends: &Ends) -> Option<Vec<u8>> {
+        let (then, sacks) = (Then::End, SackBlocks::NONE);
+        let packet = self.packet(ends, Control::Stream { then, sacks }, self.next, 0);
+        self.half = Half::Ends(self.next);
+        self.next = self.next.wrapping_add(1);
+        packet
+    }
+
+    /// Whether both halves have ended, and each end was acknowledged.
+    pub(crate) fn is_over(&self) -> bool {
+        self.half == Half::Over && self.ours_is_over
+    }
+
+    /// Whether a side of it has ended, or both.
+    pub(crate) fn is_ending(&self) -> bool {
+        self.half != Half::Speaks || self.ours_is_over
+    }
+
+    /// Whether all that it said was acknowledged.
+    pub(crate) fn has_its_acknowledgement(&self) -> bool {
+        self.under_way.is_empty() && !matches!(self.half, Half::Ends(_))
+    }
+
+    /// Whether our segment from `sequence` on goes lost.
+    fn is_lost(&mut self, sequence: u32) -> bool {
+        match &mut self.loses {
+            Some((at, times)) if *at == sequence && *times != 0 => {
+                *times = times.saturating_sub(1);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// A packet of ours with a segment comes to it: what it answers.
@@ -138,21 +208,23 @@ impl Stream {
         let ip = Ipv4Header::parse(packet).map_err(|_| "a packet of ours is none of IPv4")?;
         let segment = Segment::parse(ip.payload()).map_err(|_| "a segment of ours is none")?;
         let sequence = segment.fields.sequence.get();
-        let sacks = match segment.fields.control {
+        let (then, sacks) = match segment.fields.control {
             Control::Reset => return Err("the connection was reset"),
             Control::Synchronize(_) => {
                 self.got = Some(sequence.wrapping_add(1));
                 return Ok(self.acknowledges(ends).into_iter().collect());
             }
-            Control::Stream {
-                then: Then::End, ..
-            } => return Err("the stream ended"),
-            Control::Stream { sacks, .. } => sacks,
+            Control::Stream { then, sacks } => (then, sacks),
         };
         let mut answers = Vec::new();
         if let Some(to) = segment.fields.acknowledgement {
             let is_left = |of: &UnderWay| is_before(to.get(), of.sequence.wrapping_add(TEXT));
             self.under_way.retain(is_left);
+            if let Half::Ends(at) = self.half
+                && is_before(at, to.get())
+            {
+                self.half = Half::Over;
+            }
             let past = sacks.as_slice().first().map(|block| block.right.get());
             if let Some(past) = past {
                 answers.extend(self.again(ends, past));
@@ -163,8 +235,17 @@ impl Stream {
         if octets != 0 && self.got.is_some_and(|got| !is_before(got, to)) {
             return Err("a segment came twice");
         }
-        if octets != 0 && core::mem::replace(&mut self.fate, Fate::Comes) == Fate::Comes {
+        if octets != 0 {
+            if self.is_lost(sequence) {
+                return Ok(answers);
+            }
             answers.extend(self.takes(ends, sequence, octets));
+        }
+        // An end that stands past a gap comes again.
+        if then == Then::End && self.got == Some(to) {
+            self.got = Some(to.wrapping_add(1));
+            self.ours_is_over = true;
+            answers.extend(self.acknowledges(ends));
         }
         Ok(answers)
     }
@@ -256,7 +337,7 @@ impl Stream {
         let window = Window::at_most(WINDOW);
         let header = Header {
             ports: Ports {
-                source: ITS_PORT,
+                source: self.port,
                 destination: ends.port,
             },
             sequence: SequenceNumber::new(sequence),
@@ -298,7 +379,7 @@ mod tests {
 
     /// A segment of ours, as the network would send it, by the writer of the other side.
     fn of_ours(control: Control, sequence: u32, got: u32, text: u32) -> Vec<u8> {
-        let mut writes = Stream::new(0);
+        let mut writes = Stream::new(0, 9);
         writes.got = Some(got);
         writes.packet(&ENDS, control, sequence, text).unwrap()
     }
@@ -330,7 +411,7 @@ mod tests {
 
     /// The connection as it stands open, its own next number being behind its SYN.
     fn open() -> Stream {
-        let mut stream = Stream::new(0);
+        let mut stream = Stream::new(0, 9);
         let syn = stream.opens(&ENDS).unwrap();
         assert!(Checksum::new().with(&syn[..20]).verifies());
         let answers = stream.hears(
@@ -372,7 +453,7 @@ mod tests {
     #[test]
     fn a_lost_segment_of_ours_is_told_by_what_came_behind_it() {
         let mut stream = open();
-        stream.loses_the_next();
+        stream.loses(4, Loss::First);
         let to = |at: u32| OURS.wrapping_add(1).wrapping_add(at * TEXT);
         assert!(stream.hears(&ENDS, &text_of_ours(0)).unwrap().is_empty());
         for at in 1..4 {
@@ -423,6 +504,41 @@ mod tests {
         assert!(stream.hears(&ENDS, &text_of_ours(0)).is_ok());
         let again = stream.hears(&ENDS, &text_of_ours(0));
         assert_eq!(again.unwrap_err(), "a segment came twice");
+    }
+
+    /// The last of four is lost as often as is said, and comes then; what is before it comes as it goes.
+    #[test]
+    fn the_last_is_lost_once_or_twice() {
+        for (loss, times) in [(Loss::Last, 1), (Loss::LastTwice, 2)] {
+            let mut stream = open();
+            stream.loses(4, loss);
+            for at in 0..3 {
+                stream.hears(&ENDS, &text_of_ours(at)).unwrap();
+            }
+            for _ in 0..times {
+                assert!(stream.hears(&ENDS, &text_of_ours(3)).unwrap().is_empty());
+            }
+            assert_eq!(stream.heard(), 3 * 1_460);
+            stream.hears(&ENDS, &text_of_ours(3)).unwrap();
+            assert_eq!(stream.heard(), 1_460);
+        }
+    }
+
+    /// A stream is over as each side has said its end and has had the other's word of it.
+    #[test]
+    fn a_stream_is_over_by_both_its_ends() {
+        let mut stream = open();
+        let packet = stream.ends(&ENDS).unwrap();
+        assert_eq!(read(&packet).0, FIRST + 1);
+        assert!(!stream.has_its_acknowledgement());
+        let (then, sacks) = (Then::End, SackBlocks::NONE);
+        let end = of_ours(Control::Stream { then, sacks }, OURS + 1, FIRST + 1, 0);
+        let answers = stream.hears(&ENDS, &end).unwrap();
+        assert_eq!(read(&answers[0]).1, OURS + 2);
+        assert!(!stream.is_over());
+        let acknowledges = of_ours(streams(SackBlocks::NONE), OURS + 2, FIRST + 2, 0);
+        stream.hears(&ENDS, &acknowledges).unwrap();
+        assert!(stream.is_over() && stream.has_its_acknowledgement());
     }
 
     #[test]

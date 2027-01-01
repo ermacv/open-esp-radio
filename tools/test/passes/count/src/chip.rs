@@ -323,17 +323,17 @@ impl Chip<'_> {
         self.played.as_ref()?.failure.as_deref()
     }
 
-    /// The air takes every chain that is published, and each is acknowledged whole: how many they were, and the frames with
-    /// data in them, each as its buffer has it, for a scenario that is played.
+    /// The air takes every chain that is published, and each is acknowledged whole: how many they were, and the frames, each
+    /// as its buffer has it, for a scenario that is played.
     fn airs(&self) -> (usize, Vec<Vec<u8>>) {
         let mac = self.log.answers();
         let started = mac.started();
         let mut frames = Vec::new();
         for chain in &started {
+            if self.played.is_some() {
+                frames.extend(self.dma.sent(chain.head));
+            }
             if let Some(start) = self.first_number(chain.head) {
-                if self.played.is_some() {
-                    frames.extend(self.dma.sent(chain.head));
-                }
                 // The numbers that went, and no other: an acknowledgement of one that never went has the engine
                 // send what follows alone.
                 let bitmap = u64::MAX

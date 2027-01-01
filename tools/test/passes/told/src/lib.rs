@@ -14,7 +14,9 @@ pub const INTERRUPTED: u32 = 2;
 pub const RESTS: u32 = 0;
 pub const LEVEL_ALONE: u32 = 1;
 /// The program gives datagrams at once: how many, of how many octets, to which station the first, and by turns among how many.
+/// [`EVERYONE`] is no station, and all of them.
 pub const GIVES: u32 = 3;
+pub const EVERYONE: u32 = 0xff;
 /// The program reads all that came, and says how many datagrams they were ([`HEARD`]) and how many octets of its stream
 /// ([`STREAMED`]).
 pub const READS: u32 = 4;
@@ -31,12 +33,17 @@ pub const REST: u32 = 8;
 pub const ACCEPTS: u32 = 9;
 /// The program writes texts to its stream at once: how many, and of how many octets.
 pub const WRITES: u32 = 10;
+/// The program says no more to its stream.
+pub const ENDS: u32 = 11;
+/// Its stream is over, and it lets it go.
+pub const LETS_GO: u32 = 12;
 
-/// What is asked before the first thing: the stations that are linked, whether the program gives anything, and whether
-/// the network of a station has its address by a lease.
+/// What is asked before the first thing: the stations that are linked, whether the program gives anything, whether the
+/// network of a station has its address by a lease, and of how many beacons of an access point one is a DTIM's: nought sends none.
 pub const LINKED: u32 = 1;
 pub const DOES_GIVE: u32 = 2;
 pub const IS_LEASED: u32 = 3;
+pub const BEACONS: u32 = 4;
 
 /// What the program says: the places for stations of the image,
 pub const PLACES: u32 = 0;

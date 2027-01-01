@@ -1,0 +1,15 @@
+scenario a-connection-that-we-end
+of station
+
+# The same, and we end it first: our pair of addresses and ports rests for a minute.
+go
+  peer 1 connects stream 1
+  peer 1 sends 1 segment of stream 1
+  program reads
+  program sends 8 segments of stream 1
+  air ends
+  program ends stream 1
+  air ends
+  peer 1 ends stream 1
+  air ends
+  60 s pass

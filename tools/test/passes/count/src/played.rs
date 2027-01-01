@@ -7,7 +7,8 @@ use std::sync::Arc;
 use oer_protocols_ieee802_wire::EtherType;
 use oer_tools_test_passes_told as told;
 
-use crate::frames::{Carries, Ends, Way, carries};
+use crate::beacon::{self, Names};
+use crate::frames::{BEACON, Carries, DATA, Ends, ITS_PORT, QOS_DATA, Way, carries};
 use crate::lease::Leases;
 use crate::radio::{Order, Play, Step, Turn, What};
 use crate::stream::{Fate, Stream, TEXT};
@@ -31,10 +32,14 @@ enum Act {
     Land(Vec<Vec<u8>>),
     /// What the other side answers lands, and the air goes on, until it has nothing more to say: so many rounds may follow.
     Answers(u32),
-    /// The next of our segments is lost.
-    LosesTheNext,
+    /// A stream that both sides ended is over, and the program lets it go.
+    LetsGo,
+    /// All that the other side said was acknowledged.
+    IsAcknowledged,
     /// The air had nothing of ours since the last look.
     AirWasEmpty,
+    /// It had one beacon, which names these.
+    Beacon(Names),
     /// All is there that should be.
     Judge,
 }
@@ -80,8 +85,11 @@ pub(crate) struct Played {
     echoes: u16,
     /// The other side of the one stream, and what it answered that has not landed yet.
     stream: Option<Stream>,
+    connections: u16,
     answers: Vec<Answer>,
     leases: Leases,
+    /// Whom each beacon named that went since the last look.
+    beacons: Vec<Option<Names>>,
     /// What went before the program said whose the addresses are.
     early: Vec<Vec<u8>>,
     /// What has to come out, and what did.
@@ -117,6 +125,7 @@ impl Played {
             (told::LINKED, play.linked.into()),
             (told::DOES_GIVE, gives),
             (told::IS_LEASED, play.lease.is_some().into()),
+            (told::BEACONS, play.beacons.unwrap_or_default().into()),
         ] {
             if let Some(place) = usize::try_from(part)
                 .ok()
@@ -134,8 +143,10 @@ impl Played {
             numbers: vec![[AS_LINKED, 0]; linked],
             echoes: 0,
             stream: None,
+            connections: 0,
             answers: Vec::new(),
             leases,
+            beacons: Vec::new(),
             early: Vec::new(),
             due: Out::default(),
             out: Out::default(),
@@ -176,8 +187,18 @@ impl Played {
         }
     }
 
-    /// `frame` of ours, one with data, went on the air and was acknowledged.
+    /// `frame` of ours went on the air, and was acknowledged if it is such a one.
     pub(crate) fn aired(&mut self, frame: &[u8]) {
+        match frame.first() {
+            Some(&BEACON) => {
+                if self.go != 0 {
+                    self.beacons.push(beacon::names(frame));
+                }
+                return;
+            }
+            Some(&(DATA | QOS_DATA)) => {}
+            _ => return,
+        }
         self.went = self.went.saturating_add(1);
         if self.go == 0 {
             self.early.push(frame.to_vec());
@@ -188,13 +209,16 @@ impl Played {
             Some(Carries::Segment(packet)) => self.hears(packet),
             Some(Carries::Lease(packet)) => self.hears_of_a_lease(frame, packet),
             Some(Carries::Resolution(packet)) => {
-                // An access point is asked by everyone, whom it does not reach one by one.
-                let answer = self.ends(0).resolves(packet);
-                self.answers.extend(answer.map(|packet| Answer {
-                    station: 0,
-                    ether_type: EtherType::ARP,
-                    packet,
-                }));
+                // An access point asks everyone, and the one answers whose the address is.
+                let answers = (0..self.play.linked).filter_map(|station| {
+                    Some(Answer {
+                        station,
+                        ether_type: EtherType::ARP,
+                        packet: self.ends(station).resolves(packet)?,
+                    })
+                });
+                let answers: Vec<_> = answers.collect();
+                self.answers.extend(answers);
             }
             Some(Carries::Other) => {}
             None => self.fails(self.last_line(), "a frame of ours is not of one packet"),
@@ -285,14 +309,23 @@ impl Played {
                 }
                 Act::Step(step) => self.before_the_rest(|played| played.step(line, step)),
                 Act::Answers(rounds) => self.before_the_rest(|played| played.answers(line, rounds)),
-                Act::LosesTheNext => {
-                    if let Some(stream) = &mut self.stream {
-                        stream.loses_the_next();
+                Act::LetsGo => self.before_the_rest(|played| played.lets_go(line)),
+                Act::IsAcknowledged => {
+                    let stream = self.stream.as_ref();
+                    if !stream.is_some_and(Stream::has_its_acknowledgement) {
+                        self.fails(line, "the other side waits for an acknowledgement");
                     }
                 }
                 Act::AirWasEmpty => {
                     if self.went != self.looked {
                         self.fails(line, "the air has something");
+                    }
+                }
+                Act::Beacon(names) => {
+                    let went = core::mem::take(&mut self.beacons);
+                    if went != [Some(names)] {
+                        let why = format!("the beacons that went name {went:?}");
+                        self.fails(line, &why);
                     }
                 }
                 Act::Judge => self.judges(line),
@@ -357,10 +390,22 @@ impl Played {
         }
     }
 
+    /// Lets a stream go that is over; one that an end is under way of fails.
+    fn lets_go(&mut self, line: usize) {
+        let Some(mut stream) = self.stream.take_if(|stream| stream.is_over()) else {
+            if self.stream.as_ref().is_some_and(Stream::is_ending) {
+                self.fails(line, "the stream does not come to its end");
+            }
+            return;
+        };
+        self.out.streamed_out = self.out.streamed_out.saturating_add(stream.heard());
+        self.tell(line, [told::LETS_GO, 0, 0, 0, 0]);
+    }
+
     /// Whether all came out that was given or landed.
     fn judges(&mut self, line: usize) {
         if let Some(stream) = &mut self.stream {
-            self.out.streamed_out = stream.heard();
+            self.out.streamed_out = self.out.streamed_out.saturating_add(stream.heard());
         }
         let (due, out) = (self.due, self.out);
         if due.read != out.read {
@@ -370,6 +415,9 @@ impl Played {
         if due.aired != out.aired {
             let why = format!("{} frames were on the air of {}", out.aired, due.aired);
             self.fails(line, &why);
+        }
+        if !self.beacons.is_empty() {
+            self.fails(line, "a beacon went that nobody looked for");
         }
         if due.leased != out.leased {
             let why = format!("{} addresses were leased of {}", out.leased, due.leased);
@@ -421,6 +469,7 @@ impl Played {
         for (line, step) in &play.go {
             self.left.push_back((*line, Act::Step(*step)));
         }
+        self.left.push_back((last, Act::LetsGo));
         mark(self, 2);
         self.left.push_back((last, Act::Judge));
     }
@@ -505,7 +554,10 @@ impl Played {
                 self.left.push_back((line, Act::Answers(ROUNDS)));
             }
             Step::Connects(station) => {
-                let mut stream = Stream::new(station);
+                // Each has a port of its own, as the last one's pair may rest yet.
+                self.connections = self.connections.wrapping_add(1);
+                let port = ITS_PORT.wrapping_add(self.connections);
+                let mut stream = Stream::new(station, port);
                 let Some(packet) = stream.opens(&self.ends(station)) else {
                     return self.fails(line, "no packet has its SYN");
                 };
@@ -517,9 +569,20 @@ impl Played {
                 self.step(line, Step::AirEnds);
                 self.tell(line, [told::ACCEPTS, 0, 0, 0, 0]);
             }
-            Step::Writes { count, first } => {
-                if first == Fate::IsLost {
-                    self.left.push_back((line, Act::LosesTheNext));
+            Step::ProgramEnds => self.tell(line, [told::ENDS, 0, 0, 0, 0]),
+            Step::Ends(station) => {
+                let ends = self.ends(station);
+                let packet = self.stream.as_mut().and_then(|stream| stream.ends(&ends));
+                let Some(packet) = packet else {
+                    return self.fails(line, "no packet has its end");
+                };
+                let frame = ends.data(self.number(station, 0), &packet);
+                self.lands(line, vec![frame], Turn::Each);
+            }
+            Step::IsAcknowledged(_) => self.left.push_back((line, Act::IsAcknowledged)),
+            Step::Writes { count, loss } => {
+                if let Some(stream) = &mut self.stream {
+                    stream.loses(count, loss);
                 }
                 self.tell(line, [told::WRITES, count, TEXT, 0, 0]);
                 self.due.streamed_out = octets_of(self.due.streamed_out, count);
@@ -558,6 +621,7 @@ impl Played {
                 self.lands(line, vec![frame], Turn::Each);
                 self.due.leased = self.due.leased.saturating_add(1);
             }
+            Step::Beacon(names) => self.left.push_back((line, Act::Beacon(names))),
             Step::TakesBack => self.leases.refuses(),
             Step::IsLeased => self.due.leased = self.due.leased.saturating_add(1),
             Step::Nothing => self.tell(line, [told::NOTHING, 0, 0, 0, 0]),
@@ -720,7 +784,7 @@ mod tests {
         let things = told_of(&mut played, |played, thing| {
             if thing == told::AIR && syn.take().is_some() {
                 let ends = played.ends(0);
-                let packet = Stream::new(0).opens(&ends).unwrap();
+                let packet = Stream::new(0, 9).opens(&ends).unwrap();
                 played.aired(&ends.data(1, &packet));
             }
         });
@@ -759,6 +823,38 @@ mod tests {
         assert_eq!(things[..2], [(told::LATER, 0), (told::INTERRUPTED, 1)]);
         let why = "a.pass:7: 0 addresses were leased of 2";
         assert_eq!(played.failure.as_deref(), Some(why));
+    }
+
+    /// A beacon is looked for by whom it names, and one that no step looked for is a failure too.
+    #[test]
+    fn a_beacon_is_looked_for_by_whom_it_names() {
+        let failure = |go: &str| {
+            let text =
+                format!("scenario a\nof access point\nthere\n  beacons with DTIM 1\ngo\n{go}");
+            let scenario = Scenario::read("a.pass", &text).unwrap();
+            let play = crate::radio::play(&scenario, "access point").unwrap();
+            let mut played = Played::new(Arc::new(play));
+            // One with a word for the first client, as the time passes.
+            let named = beacon::tests::beacon(&[0, 1, 0, 0b10]);
+            told_of(&mut played, |played, thing| {
+                if thing == told::AIR {
+                    played.aired(&named);
+                }
+            });
+            played.failure
+        };
+        assert_eq!(
+            failure("  air ends\n  expect a beacon that names client 1\n"),
+            None
+        );
+        assert_eq!(
+            failure("  air ends\n  expect a beacon\n").as_deref(),
+            Some("a.pass:7: the beacons that went name [Some(Client(0))]")
+        );
+        assert_eq!(
+            failure("  air ends\n").as_deref(),
+            Some("a.pass:6: a beacon went that nobody looked for")
+        );
     }
 
     #[test]

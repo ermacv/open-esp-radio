@@ -1,0 +1,17 @@
+scenario sent-to-everyone
+of access point
+
+there
+  clients 15
+  beacons with DTIM 1
+
+before
+  client 1 sleeps
+
+# One of them sleeps, so what is for all waits for a beacon that says so, and goes behind it. It takes four frames at the most.
+go
+  program sends 1 4 datagrams to everyone
+  expect the air is empty
+  102400 us pass
+  air ends
+  expect a beacon that names everyone
