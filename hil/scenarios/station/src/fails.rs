@@ -239,13 +239,14 @@ fn goes_on(cx: &mut Cx<'_>, cause: Cause, before: &[(&'static str, u32)]) -> Res
     std::thread::sleep(Duration::from_secs(1));
     let behind = own_chains(cx)?;
     let again = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
+    let own = own_stops(cx)?;
     cx.measure(
         "goes-on",
         json!({
             "chains": difference(before, &now),
             "chains_of_a_second": difference(&now, &behind),
             "made_again": format!("{again:x?}"),
-            "own_stops": format!("{:?}", own_stops(cx)?),
+            "own_stops": format!("{own:?}"),
         }),
     );
     Ok(())
