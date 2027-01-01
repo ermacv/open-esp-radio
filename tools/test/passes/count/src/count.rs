@@ -20,6 +20,7 @@ use oer_build_chip_facts::MisalignedAccess;
 use oer_portable_values_address_space::Offset;
 
 use crate::Result;
+use crate::calls::{Node, Nodes, Site, Tree};
 use crate::chip::Chip;
 use crate::copies::{self, Copied, Copies, Copy};
 use crate::growth::Point;
@@ -91,16 +92,16 @@ pub(crate) struct Case {
     pub(crate) written: BTreeMap<String, Of>,
     /// The copies that what is counted made.
     pub(crate) copies: Copies,
+    /// Who called whom; of a case that stands alone.
+    pub(crate) tree: Tree,
 }
 
 /// A caller that waits for its callee.
 struct Caller {
     /// Where its callee returns to.
     back: u32,
-    steps: u64,
-    /// The written function that its callee is laid to where no function of its own is, with the writer.
-    written: Option<(usize, Writer)>,
-    owner: Option<usize>,
+    /// Where it called from.
+    site: Site,
 }
 
 /// What the evaluator's bus saw at the last instruction.
@@ -201,8 +202,9 @@ struct Had {
 }
 
 impl Had {
-    /// An instruction ran `at` a line of a function of so many octets, in the go of this number, which is never nought.
-    fn ran(&mut self, at: In, octets: u64, go: u32) {
+    /// An instruction ran so many times `at` a line of a function of so many octets, in the go of this number, which is never
+    /// nought.
+    fn ran(&mut self, at: In, octets: u64, go: u32, times: u64) {
         if at.function >= self.of.len() {
             self.of.resize(at.function.saturating_add(1), Of::default());
         }
@@ -213,8 +215,9 @@ impl Had {
         else {
             return;
         };
-        of.instructions = of.instructions.saturating_add(1);
-        of.octets = octets;
+        of.instructions = of.instructions.saturating_add(times);
+        // Of several copies the largest: each has its own types.
+        of.octets = of.octets.max(octets);
         if *line != go {
             *line = go;
             of.lines = of.lines.saturating_add(1);
@@ -233,6 +236,11 @@ struct Counting<'a> {
     places: &'a Places<'a>,
     seen: &'a Seen,
     callers: Vec<Caller>,
+    nodes: Nodes,
+    /// The node that runs, and the addresses of its function.
+    node: usize,
+    begins: u32,
+    ends: u32,
     /// The instruction that ran last.
     last: u32,
     /// By the halfword of the code whether it ran, in the count or beside it.
@@ -261,7 +269,12 @@ impl Counting<'_> {
     /// The case at its end.
     fn over(self) -> Case {
         self.places.ran(&self.ran);
+        let tree = match &self.case.point {
+            None => self.nodes.tree(self.places),
+            Some(_) => Tree::default(),
+        };
         Case {
+            tree,
             placed: self.places.by_placed(self.placed.counted()),
             written: self.places.by_written(self.written.counted()),
             copies: self.copied.into_iter().collect(),
@@ -292,7 +305,7 @@ impl Counting<'_> {
         copies::copy(around, self.seen.octets.get(), self.places.around())
     }
 
-    /// The callers of the instruction at `pc`, which runs behind [`Self::last`].
+    /// The callers of the instruction at `pc`, which runs behind [`Self::last`], and the node that it lies in.
     fn follow(&mut self, pc: u32) {
         if let Some((target, back)) = self.seen.called.take()
             && target == pc
@@ -300,87 +313,105 @@ impl Counting<'_> {
             && back.wrapping_sub(self.last) <= 4
             && back != self.last
         {
-            let from = self.places.place(self.last);
-            let above = self.callers.last();
-            let caller = Caller {
-                back,
-                steps: from.steps | above.map_or(0, |caller| caller.steps),
-                owner: from.owner.or_else(|| above.and_then(|caller| caller.owner)),
-                written: from
-                    .written
-                    .map(|(at, by)| (at.function, by))
-                    .or_else(|| above.and_then(|caller| caller.written)),
+            let site = Site {
+                node: self.node,
+                pc: self.last,
             };
-            self.callers.push(caller);
+            self.callers.push(Caller { back, site });
+            self.enters(pc);
+            return;
         }
-        while self.callers.last().is_some_and(|caller| caller.back == pc) {
+        while let Some(caller) = self.callers.last()
+            && caller.back == pc
+        {
+            let node = caller.site.node;
             self.callers.pop();
+            self.stands_in(node);
+        }
+        if pc < self.begins || pc >= self.ends {
+            self.enters(pc);
+        } else if self
+            .nodes
+            .get(self.node)
+            .is_some_and(|node| node.turn != self.turn)
+        {
+            let node = self.at(pc);
+            self.stands_in(node);
         }
     }
-}
 
-impl Watch for Counting<'_> {
-    fn runs(&mut self, pc: At, _: u32) {
-        let pc = pc.get();
-        self.follow(pc);
-        let before = core::mem::replace(&mut self.last, pc);
-        let half = self.places.half(pc);
-        if let Some(ran) = self.ran.get_mut(half) {
-            *ran = true;
-        }
+    /// The node of the function at `pc` under the caller that waits last.
+    fn at(&mut self, pc: u32) -> usize {
+        let from = self.callers.last().map(|caller| caller.site);
+        self.nodes.of(self.places, from, pc, self.turn)
+    }
+
+    /// The run comes to the function at `pc` by a call or a jump.
+    fn enters(&mut self, pc: u32) {
+        let node = self.at(pc);
+        self.stands_in(node);
         if !self.counts {
             return;
         }
-        let place = self.places.place(pc);
-        let above = self.callers.last();
-        let steps = place.steps | above.map_or(0, |caller| caller.steps);
-        let owner = place
-            .owner
-            .or_else(|| above.and_then(|caller| caller.owner));
-        let line = pc / LINE;
-        let written = match place.written {
-            Some((at, Writer::Ours)) => Some(at),
-            Some(_) => None,
-            None => match above.and_then(|caller| caller.written) {
-                Some((function, Writer::Ours)) => {
-                    let line = *self
-                        .named
-                        .entry((function, line))
-                        .or_insert_with(|| self.places.line(function, line));
-                    Some(In { function, line })
-                }
-                Some(_) | None => None,
-            },
-        };
-        let Some(written) = written else {
-            self.case.around = self.case.around.saturating_add(1);
+        self.nodes.enters(node);
+        let Some(node) = self.nodes.get(node) else {
             return;
         };
-        if place.copies {
-            let at = match self.copying {
-                Some(at) => at,
-                None => {
-                    let copy = self.copy(before);
-                    let next = self.copied.len();
-                    let at = *self.known.entry(copy.clone()).or_insert(next);
-                    if at == next {
-                        self.copied.push((copy, Copied::default()));
-                    }
-                    if let Some((_, copied)) = self.copied.get_mut(at) {
-                        copied.times = copied.times.saturating_add(1);
-                    }
-                    at
-                }
-            };
+        // One copy may go on in another function of its kind.
+        let ours = matches!(node.above.written, Some((_, Writer::Ours)));
+        if node.copies && ours && self.copying.is_none() {
+            let copy = self.copy(self.last);
+            let next = self.copied.len();
+            let at = *self.known.entry(copy.clone()).or_insert(next);
+            if at == next {
+                self.copied.push((copy, Copied::default()));
+            }
             if let Some((_, copied)) = self.copied.get_mut(at) {
-                copied.instructions = copied.instructions.saturating_add(1);
+                copied.times = copied.times.saturating_add(1);
             }
             self.copying = Some(at);
-        } else {
-            self.copying = None;
         }
-        self.placed.ran(place.placed, place.octets.into(), self.go);
-        self.written.ran(written, 0, self.go);
+    }
+
+    /// The run is in the node `at`.
+    fn stands_in(&mut self, at: usize) {
+        self.node = at;
+        if let Some(node) = self.nodes.get(at) {
+            (self.begins, self.ends) = (node.begins, node.ends);
+            if !node.copies {
+                self.copying = None;
+            }
+        }
+    }
+
+    /// The go is over: what ran in it is laid to what it is of.
+    fn go_is_over(&mut self) {
+        let mut nodes = core::mem::take(&mut self.nodes);
+        nodes.over(|node, pc, times| self.lay(node, pc, times));
+        self.nodes = nodes;
+        self.go = self.go.saturating_add(1);
+    }
+
+    /// The instruction at `pc` of `node` ran so many `times` in this go.
+    fn lay(&mut self, node: &Node, pc: u32, times: u64) {
+        let place = self.places.place(pc);
+        let above = node.above;
+        let line = pc / LINE;
+        let written = match (place.written, above.written) {
+            (Some((at, Writer::Ours)), _) => at,
+            (None, Some((function, Writer::Ours))) => {
+                let named = self.named.entry((function, line));
+                let line = *named.or_insert_with(|| self.places.line(function, line));
+                In { function, line }
+            }
+            _ => {
+                self.case.around = self.case.around.saturating_add(times);
+                return;
+            }
+        };
+        self.placed
+            .ran(place.placed, place.octets.into(), self.go, times);
+        self.written.ran(written, 0, self.go, times);
         let at = usize::try_from(line.wrapping_sub(self.first)).unwrap_or(0);
         if let Some(line) = self.lines.get_mut(at)
             && *line != self.go
@@ -389,18 +420,37 @@ impl Watch for Counting<'_> {
             self.case.whole.lines = self.case.whole.lines.saturating_add(1);
         }
         let whole = &mut self.case.whole;
-        whole.instructions = whole.instructions.saturating_add(1);
-        let charged = self.case.words.charged(owner, self.turn);
+        whole.instructions = whole.instructions.saturating_add(times);
+        let owner = place.owner.or(above.owner);
+        let charged = self.case.words.charged(owner, node.turn);
         if let Some(of) = self.case.owners.get_mut(charged) {
-            *of = of.saturating_add(1);
+            *of = of.saturating_add(times);
         }
-        let mut left = steps;
+        let mut left = place.steps | above.steps;
         while left != 0 {
             let at = usize::try_from(left.trailing_zeros()).unwrap_or(usize::MAX);
             left &= left.wrapping_sub(1);
             if let Some(step) = self.case.steps.get_mut(at) {
-                *step = step.saturating_add(1);
+                *step = step.saturating_add(times);
             }
+        }
+    }
+}
+
+impl Watch for Counting<'_> {
+    fn runs(&mut self, pc: At, _: u32) {
+        let pc = pc.get();
+        self.follow(pc);
+        self.last = pc;
+        if let Some(ran) = self.ran.get_mut(self.places.half(pc)) {
+            *ran = true;
+        }
+        if !self.counts {
+            return;
+        }
+        self.nodes.ran(self.node, pc);
+        if let Some((_, copied)) = self.copying.and_then(|at| self.copied.get_mut(at)) {
+            copied.instructions = copied.instructions.saturating_add(1);
         }
     }
 
@@ -462,6 +512,10 @@ pub(crate) fn count(
         places,
         seen: &seen,
         callers: Vec::new(),
+        nodes: Nodes::default(),
+        node: 0,
+        begins: 0,
+        ends: 0,
         last: 0,
         ran: vec![false; places.halves()],
         counts: false,
@@ -560,7 +614,7 @@ pub(crate) fn count(
                 }
                 of.goes = of.goes.saturating_add(1);
                 of.frames = of.frames.saturating_add(case.together.into());
-                counting.go = counting.go.saturating_add(1);
+                counting.go_is_over();
             }
             None => {}
         }
@@ -598,7 +652,7 @@ mod tests {
             (a, 2, 2),
         ] {
             let line = names.line(function, line);
-            had.ran(In { function, line }, 64, go);
+            had.ran(In { function, line }, 64, go, 1);
         }
         let of = |instructions, lines| Of {
             instructions,
