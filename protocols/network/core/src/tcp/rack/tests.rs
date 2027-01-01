@@ -143,15 +143,15 @@ fn of_one_time_the_higher_number_is_the_later() {
     let mut places = Flight::<4>::new();
     let flight = places.view_mut();
     flight.begin(SequenceNumber::new(number(0).get()));
-    for (from, to, sent) in [(0, 10, 7), (10, 20, 7), (20, 30, 7), (30, 40, 6)] {
+    for (from, to, sent) in [(0, 10, 6), (10, 20, 7), (20, 30, 7), (30, 40, 7)] {
         flight.goes(number(from), number(to), at(sent));
     }
-    flight.acknowledge(number(0), &[block(10, 20)], |segment| {
+    flight.acknowledge(number(0), &[block(20, 30)], |segment| {
         rack.delivered(at(107), segment);
     });
     let found = rack.detect(at(107), Mood::Recovering, &rto, flight);
     assert_eq!((found.latest, found.settles), (Some(at(7)), None));
-    // The first and the one that went before; not the one behind.
+    // The one that went before and the one of its time below it; not the one behind.
     assert_eq!((flight.lost(), flight.under_way()), (2, span(10)));
 }
 

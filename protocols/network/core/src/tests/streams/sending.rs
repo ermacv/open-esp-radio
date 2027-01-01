@@ -7,8 +7,10 @@ use oer_protocols_network_contracts_ethernet::Answer;
 use oer_protocols_network_wire::tcp::{Header, Then};
 
 use super::super::at;
-use super::bench::{Bench, GIVEN, OPTIONS, PATIENCE, POOL, bench, text};
-use crate::{ClosedWindow, Coalesce, ConnectionOptions, Delivery, Ending, Progress, WriteRefusal};
+use super::bench::{Bench, GIVEN, OPTIONS, PATIENCE, POOL, bench, seen, text};
+use crate::{
+    ClosedWindow, Coalesce, ConnectionOptions, Delivery, Ending, Progress, Unsent, WriteRefusal,
+};
 
 const AT_ONCE: ConnectionOptions = ConnectionOptions {
     coalesce: Coalesce::Never,
@@ -230,6 +232,39 @@ fn an_older_segments_window_does_not_count() {
         b.all();
         b.gives(&id, b"goes");
         assert_eq!(b.one().text, b"goes");
+    });
+}
+
+/// A segment that was chosen waits for the port's buffer, and the peer speaks meanwhile. What it says of the window it is
+/// held to: a text that the window has no room for any more does not go. What changes nothing of the segment leaves it.
+#[test]
+fn a_chosen_segment_goes_as_long_as_it_would_be_chosen() {
+    bench(|b| {
+        let id = b.open_with(AT_ONCE);
+        for (window, goes) in [(0, false), (0x2000, true)] {
+            b.gives(&id, b"chosen");
+            let chosen = b.net.poll_demand(at(b.now)).expect("it may go").grant();
+            b.window = window;
+            b.next = b.next.wrapping_add(1);
+            b.says(b"x");
+            let sent = b
+                .net
+                .transmit(at(b.now), chosen, super::super::unproduced, |_| true, &());
+            if goes {
+                assert!(sent.is_ok(), "{sent:?}");
+                let frame = b.net.port_mut().sent.pop().unwrap();
+                assert_eq!(seen(&frame).unwrap().text, b"chosen");
+            } else {
+                assert!(matches!(sent, Err(Unsent::Stale)), "{sent:?}");
+                b.all();
+                b.window = 0x2000;
+                b.acknowledges(0);
+                assert_eq!(b.one().text, b"chosen");
+                b.acknowledges(6);
+            }
+            b.reads(&id);
+            b.all();
+        }
     });
 }
 

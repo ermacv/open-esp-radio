@@ -23,9 +23,17 @@ pub const CREDITS: usize = DATAGRAMS - AHEAD;
 /// is on the air. On one hart it sends 44 Mbit/s so, and 39 with one chain, 32: that one waits for the air behind each chain that
 /// has them all, and sends the rest in short ones, whose segments cost more.
 const SENT: usize = if CHAIN > 8 { CHAIN / 2 * 3 } else { 4 };
-/// What its peer has under way to it, in texts: 32, 47 KiB. On one hart it receives 34 with 16 and 40 with 32. Four beside a
-/// radio of short chains, whose image is to be small.
-const WINDOW: usize = if CHAIN > 8 { 32 } else { 4 };
+/// What its peer has under way to it, in texts. Four beside a radio of short chains, whose image is to be small.
+///
+/// A network that shares its hart with the radio has 32, 47 KiB: it receives 50 Mbit/s with them, and 49 with 64 or 96, for what
+/// came and was not read yet fills whatever window there is. One with a hart of its own reads as fast as it comes, and there the
+/// window is what an access point can gather of: with 32 its chains had nine frames and the stream went at 77 Mbit/s, and with
+/// 64, 94 KiB, they have sixteen and it goes at 96.
+const WINDOW: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
+    (true, true) => 64,
+    (true, false) => 32,
+    (false, _) => 4,
+};
 /// The texts that its reader has at once: as many as a turn of the network reads. The window that a reading frees is told
 /// each turn, and that is a frame of its own: with two for the reader two of three segments had one, and one hart received
 /// 13 Mbit/s.

@@ -309,7 +309,7 @@ impl Rack {
         let wait = both(trip, self.window(mood, flight.kept(), rto));
         flight.lose(|segment| {
             if !sent_after(at, end, segment.sent, segment.end) {
-                return Fate::Stays;
+                return Fate::WentLater;
             }
             let until = segment.sent.saturating_add(wait);
             if until > now {
