@@ -171,7 +171,14 @@ fn fails(
     let sender = std::thread::spawn(move || paced(&socket, (20_000_000, OCTETS), lasts));
     std::thread::sleep(Duration::from_secs(1));
     let begun = Instant::now();
-    let provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
+    let mut provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
+    for _ in 0..TRIES {
+        if provoked != Provoked::NoChain {
+            break;
+        }
+        // The frames come in heaps, and the probe looked between two.
+        provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
+    }
     cx.measure("provoked", json!(format!("{cause:?}: {provoked:x?}")));
     check(
         matches!(provoked, Provoked::Written { .. }),

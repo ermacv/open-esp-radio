@@ -2,7 +2,7 @@
 
 use oer_hil_host_harness::Posted;
 use oer_hil_services_wifi_port::{
-    Disturb, Disturbance, Disturbed, Looks, MemoryWatched, TakenBack, WatchMemory,
+    Disturb, Disturbance, Disturbed, Looks, MemoryWatched, SendWithoutAnEnd, TakenBack, WatchMemory,
 };
 
 use super::{
@@ -104,10 +104,9 @@ fn without_an_end(cx: &mut Cx<'_>, b: &str) -> Result<(Posted<Send>, Sent), Fail
             pace: Pace::Every { micros: 20_000 },
             ..to_the_first(0, FRAMES, Category::BestEffort)
         })?;
-        disturbs(cx, b, Disturbance::NoEnd)?;
         let sent = cx
             .device(b)?
-            .call(to_the_first(0, 20, Category::BestEffort), STEP)?;
+            .call(SendWithoutAnEnd { to: 0, frames: 20 }, STEP)?;
         keep(cx, b, "without-an-end", &sent);
         if let Sent::NeedsStop(_) = sent {
             return Ok((posted, sent));

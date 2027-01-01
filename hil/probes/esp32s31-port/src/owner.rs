@@ -131,6 +131,33 @@ impl Owner {
         )
     }
 
+    /// The MAC is disturbed once half of the frames settled.
+    async fn send_without_an_end(
+        &mut self,
+        asked: service::SendWithoutAnEnd,
+    ) -> Result<Sent, Unanswered> {
+        step!(
+            self.offers_at_once(asked.to, 0, asked.frames).await?,
+            Sent::Refused
+        );
+        let half = step!(self.settles(asked.frames / 2).await?, Sent::Refused);
+        let ended = match half {
+            Settling::Settled(_) => {
+                let disturb = Ask::Disturb(service::Disturbance::NoEnd);
+                if let Reply::Refused(refusal) = self.radio(disturb).await? {
+                    return Ok(Sent::Refused(*refusal));
+                }
+                step!(self.settles(asked.frames).await?, Sent::Refused)
+            }
+            Settling::Hung(_) | Settling::NeedsStop(_) => half,
+        };
+        Ok(match ended {
+            Settling::Settled(settled) => Sent::Sent(settled),
+            Settling::Hung(settled) => Sent::Hung(settled),
+            Settling::NeedsStop(settled) => Sent::NeedsStop(settled),
+        })
+    }
+
     /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
     async fn send_group(&mut self, asked: &service::SendGroup) -> Result<GroupSent, Unanswered> {
         let frames = (
@@ -385,6 +412,9 @@ impl Owner {
             Command::WatchChannel(asked) => Ask::WatchChannel(asked.micros),
             Command::AskLines(_) => Ask::Lines,
             Command::Send(asked) => return Ok(Answer::Sent(self.send(asked).await?)),
+            Command::SendWithoutAnEnd(asked) => {
+                return Ok(Answer::Sent(self.send_without_an_end(*asked).await?));
+            }
             Command::SendGroup(asked) => {
                 return Ok(Answer::GroupSent(self.send_group(asked).await?));
             }
@@ -467,7 +497,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Forge(_) => Answer::Forged(Forged::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
-        Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
+        Command::Send(_) | Command::SendWithoutAnEnd(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),

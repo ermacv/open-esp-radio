@@ -105,6 +105,7 @@ oer_protocols_host_link_wire::messages! {
     topic Stopped = "port/stopped";
     endpoint Disturb = "port/disturb" => Disturbed;
     topic Disturbed = "port/disturbed";
+    endpoint SendWithoutAnEnd = "port/send-without-an-end" => Sent;
     endpoint WatchMemory = "port/watch-memory" => MemoryWatched;
     topic MemoryWatched = "port/memory-watched";
     endpoint Reinstall = "port/reinstall" => Reinstalled;
@@ -1165,6 +1166,15 @@ pub enum Disturbance {
     Ends,
 }
 
+/// Send as [`Send`] does, and do [`Disturbance::NoEnd`] once half of the frames settled, when the next chain is on the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendWithoutAnEnd {
+    /// The peer's number.
+    pub to: u8,
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
 /// What became of a [`Disturb`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Disturbed {
@@ -1335,6 +1345,7 @@ oer_protocols_host_link_device::service! {
         Move(Move) => command move_radio,
         Stop(Stop) => command stop,
         Disturb(Disturb) => command disturb,
+        SendWithoutAnEnd(SendWithoutAnEnd) => command send_without_an_end,
         WatchMemory(WatchMemory) => command watch_memory,
         Reinstall(Reinstall) => command reinstall,
         AskStart(AskStart) => observe ask_start,
