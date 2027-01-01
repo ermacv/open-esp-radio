@@ -201,7 +201,11 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
             }
         }
         Some(
-            BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Switches(..) | BssEnd::Stopped(..),
+            BssEnd::Frame(..)
+            | BssEnd::Protected(..)
+            | BssEnd::Switches(..)
+            | BssEnd::GroupKeyed(..)
+            | BssEnd::Stopped(..),
         )
         | None => Err(Refusal::StepFailed),
     }
@@ -283,7 +287,9 @@ pub(crate) fn leaves(end: AccessPointEnd<(), Caps, CLIENTS>, words: &mut Crossin
             BssEnd::Stopped(_, None)
             | BssEnd::Frame(..)
             | BssEnd::Protected(..)
-            | BssEnd::Switches(..),
+            | BssEnd::Switches(..)
+            // The probe changes none.
+            | BssEnd::GroupKeyed(..),
         )
         | AccessPointEnd::Client(_)
         | AccessPointEnd::Query(_)

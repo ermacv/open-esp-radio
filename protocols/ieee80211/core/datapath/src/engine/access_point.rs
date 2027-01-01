@@ -82,14 +82,17 @@ impl BssKeys {
     fn erased(self) -> Option<EmptyBssKeyRoom> {
         match self {
             Self::Open => None,
-            Self::Ccmp128 { mut key, .. } => {
-                // Taking the value out leaves its octets: they are gone before.
-                key.erase();
-                let (_, empty) = key.vacate();
-                Some(empty)
-            }
+            Self::Ccmp128 { key, .. } => Some(erased_group(key)),
         }
     }
+}
+
+/// The place of a group's key, which is erased.
+fn erased_group(mut key: BssKeyRoom) -> EmptyBssKeyRoom {
+    // Taking the value out leaves its octets: they are gone before.
+    key.erase();
+    let (_, empty) = key.vacate();
+    empty
 }
 
 /// What a BSS is made of. The engine reads it in the place in which it came, for as long as the BSS
@@ -204,12 +207,14 @@ pub mod bss_kind {
     pub enum Protection {}
     /// Of [`BssCommand::Switch`](super::BssCommand::Switch).
     pub enum Switch {}
+    /// Of [`BssCommand::GroupKey`](super::BssCommand::GroupKey).
+    pub enum GroupKey {}
     /// Of [`BssCommand::Stop`](super::BssCommand::Stop).
     pub enum Stop {}
 }
 
 /// The tickets of the BSS's lane: so many cells it has.
-pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 4;
+pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 5;
 
 /// The ticket of a frame, which names the frame's place too.
 pub struct FrameTicket<T> {
@@ -230,6 +235,7 @@ pub struct BssTickets<T> {
     pub start: TicketOf<bss_kind::Start, T>,
     pub protection: TicketOf<bss_kind::Protection, T>,
     pub switch: TicketOf<bss_kind::Switch, T>,
+    pub group_key: TicketOf<bss_kind::GroupKey, T>,
     pub stop: TicketOf<bss_kind::Stop, T>,
 }
 
@@ -244,6 +250,7 @@ impl<T> BssTickets<T> {
             start,
             protection,
             switch,
+            group_key,
             stop,
         ]: [T; BSS_COMMANDS],
     ) -> Self {
@@ -258,6 +265,7 @@ impl<T> BssTickets<T> {
             start: TicketOf::new(start),
             protection: TicketOf::new(protection),
             switch: TicketOf::new(switch),
+            group_key: TicketOf::new(group_key),
             stop: TicketOf::new(stop),
         }
     }
@@ -273,6 +281,7 @@ impl<T> BssTickets<T> {
             self.start.0,
             self.protection.0,
             self.switch.0,
+            self.group_key.0,
             self.stop.0,
         ]
     }
@@ -289,6 +298,9 @@ pub enum BssCommand<T, B, K: 'static, const CLIENTS: usize> {
     /// It moves to another channel: its beacons and Probe Responses say so until then. The last one
     /// said takes the place of the one before.
     Switch(TicketOf<bss_kind::Switch, T>, BssSwitch),
+    /// The group's frames go under this key from the next one on, whose packet numbers begin anew. Each
+    /// client has it already, beside the one before.
+    GroupKey(TicketOf<bss_kind::GroupKey, T>, GroupKeyId, BssKeyRoom),
     /// The interface stops, whatever else goes on with the radio: the frames that were given before
     /// go or end by their time, then the receive rule goes off, every link ends with its keys, the
     /// group's too, and what the engine owed of its own is withdrawn. It is the last of a run's
@@ -302,6 +314,7 @@ pub enum BssWord<B, K: 'static, const CLIENTS: usize> {
     Start(BssRoom<K>, BssKeys),
     Protection(ApBssProtection),
     Switch(BssSwitch),
+    GroupKey(GroupKeyId, BssKeyRoom),
     Stop,
 }
 
@@ -315,6 +328,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             Self::Start(ticket, room, keys) => (ticket.0, BssWord::Start(room, keys)),
             Self::Protection(ticket, protection) => (ticket.0, BssWord::Protection(protection)),
             Self::Switch(ticket, switch) => (ticket.0, BssWord::Switch(switch)),
+            Self::GroupKey(ticket, key_id, key) => (ticket.0, BssWord::GroupKey(key_id, key)),
             Self::Stop(ticket) => (ticket.0, BssWord::Stop),
         }
     }
@@ -327,6 +341,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             BssWord::Start(room, keys) => Self::Start(TicketOf::new(ticket), room, keys),
             BssWord::Protection(protection) => Self::Protection(TicketOf::new(ticket), protection),
             BssWord::Switch(switch) => Self::Switch(TicketOf::new(ticket), switch),
+            BssWord::GroupKey(key_id, key) => Self::GroupKey(TicketOf::new(ticket), key_id, key),
             BssWord::Stop => Self::Stop(TicketOf::new(ticket)),
         }
     }
@@ -345,6 +360,9 @@ pub enum BssEnd<T, B, K: 'static> {
     ),
     Protected(TicketOf<bss_kind::Protection, T>, Done),
     Switches(TicketOf<bss_kind::Switch, T>, Switches),
+    /// No frame of the group goes under the key before any more, and here is the place of the new one's.
+    /// `Done::Stopped`: no BSS with a key runs, or it stops, and the key does not go.
+    GroupKeyed(TicketOf<bss_kind::GroupKey, T>, Done, EmptyBssKeyRoom),
     /// The interface is empty: it has no rule, no link and no key, and nothing of it lies in the
     /// port or is on the air. It is told behind the end of every other command, of each lane, and
     /// brings the place of the facts of the BSS that ran.
@@ -357,6 +375,7 @@ pub enum BssEndWord<B, K: 'static> {
     Started(Starts<K>, Option<EmptyBssKeyRoom>),
     Protected(Done),
     Switches(Switches),
+    GroupKeyed(Done, EmptyBssKeyRoom),
     Stopped(Option<EmptyBssRoom<K>>),
 }
 
@@ -370,6 +389,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             Self::Started(ticket, starts, room) => (ticket.0, BssEndWord::Started(starts, room)),
             Self::Protected(ticket, done) => (ticket.0, BssEndWord::Protected(done)),
             Self::Switches(ticket, switches) => (ticket.0, BssEndWord::Switches(switches)),
+            Self::GroupKeyed(ticket, done, room) => (ticket.0, BssEndWord::GroupKeyed(done, room)),
             Self::Stopped(ticket, room) => (ticket.0, BssEndWord::Stopped(room)),
         }
     }
@@ -383,6 +403,9 @@ impl<T, B, K> BssEnd<T, B, K> {
             BssEndWord::Started(starts, room) => Self::Started(TicketOf::new(ticket), starts, room),
             BssEndWord::Protected(done) => Self::Protected(TicketOf::new(ticket), done),
             BssEndWord::Switches(switches) => Self::Switches(TicketOf::new(ticket), switches),
+            BssEndWord::GroupKeyed(done, room) => {
+                Self::GroupKeyed(TicketOf::new(ticket), done, room)
+            }
             BssEndWord::Stopped(room) => Self::Stopped(TicketOf::new(ticket), room),
         }
     }
@@ -491,6 +514,26 @@ type Started<T, K> = (
     Option<EmptyBssKeyRoom>,
 );
 
+/// Where the group's new key stands, that its controller gave.
+enum GroupKeyPlace<T> {
+    Free,
+    /// The key before leaves, behind the last frame that goes under it.
+    Waits(TicketOf<bss_kind::GroupKey, T>, GroupKeyId, BssKeyRoom),
+    Ended(TicketOf<bss_kind::GroupKey, T>, Done, EmptyBssKeyRoom),
+}
+
+impl<T> GroupKeyPlace<T> {
+    /// The end of the key, where nothing of the group goes any more: its ticket, what became of it and its
+    /// place.
+    fn leaves(self) -> Option<(TicketOf<bss_kind::GroupKey, T>, Done, EmptyBssKeyRoom)> {
+        match self {
+            Self::Free => None,
+            Self::Waits(ticket, _, key) => Some((ticket, Done::Stopped, erased_group(key))),
+            Self::Ended(ticket, done, room) => Some((ticket, done, room)),
+        }
+    }
+}
+
 /// The BSS, while it runs: from its start until the end of its stop is told, whatever became of the
 /// radio meanwhile.
 pub(super) enum BssIs<K: 'static> {
@@ -540,6 +583,7 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     start: Place<Started<T::Bss, K>>,
     protection: Place<(TicketOf<bss_kind::Protection, T::Bss>, Done)>,
     switch: Place<(TicketOf<bss_kind::Switch, T::Bss>, Switches)>,
+    group_key: GroupKeyPlace<T::Bss>,
     /// How many switches were ordered, wrapping: it tells an announcement from the next.
     orders: u32,
     pub(super) stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
@@ -594,6 +638,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
                 start: Place::Free,
                 protection: Place::Free,
                 switch: Place::Free,
+                group_key: GroupKeyPlace::Free,
                 orders: 0,
                 stop: StopPlace::Free,
                 clients: clients.each_mut().map(|place| {
@@ -719,6 +764,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
             && matches!(self.start, Place::Free)
             && matches!(self.protection, Place::Free)
             && matches!(self.switch, Place::Free)
+            && matches!(self.group_key, GroupKeyPlace::Free)
             && self.commands.is_empty()
             && self.queries.is_empty()
             && self.watches.is_empty()
@@ -774,11 +820,12 @@ impl<T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'_, T, B
             .each_ref()
             .map(|client| core::mem::discriminant(&client.watch));
         let stop = core::mem::discriminant(&self.stop);
+        let group_key = core::mem::discriminant(&self.group_key);
         let bss = match &self.bss {
             BssIs::Nothing => std::string::String::new(),
             BssIs::Runs(bss) => bss.key(),
         };
-        std::format!("{frames:?} {clients:?} {queries:?} {watches:?} {stop:?} {bss}")
+        std::format!("{frames:?} {clients:?} {queries:?} {watches:?} {stop:?} {group_key:?} {bss}")
     }
 }
 
@@ -936,6 +983,20 @@ step! {
                 };
                 engine.parts.lane().switch = Place::Taken((ticket, switches));
                 Rest::Event
+            }
+            BssCommand::GroupKey(ticket, key_id, key) => {
+                let mut rest = Rest::Event;
+                let place = if let Some(mut data) = data!(engine)
+                    && let GroupPlaceNow::Linked(mut group) = data.group::<GROUPS>()
+                    && let GroupTxKeyPlace::Installed(before) = group.key()
+                {
+                    rest = before.remove();
+                    GroupKeyPlace::Waits(ticket, key_id, key)
+                } else {
+                    GroupKeyPlace::Ended(ticket, Done::Stopped, erased_group(key))
+                };
+                engine.parts.lane().group_key = place;
+                rest.and(steps!(follow(engine, turn)))
             }
             BssCommand::Stop(ticket) => {
                 engine.parts.lane().stop = StopPlace::Waits(ticket);
@@ -1122,8 +1183,45 @@ step! {
     }
 
     /// Do what the frames wait for, and what follows them, as far as it goes now; then what a stop
-    /// waits for.
+    /// waits for, and the group's new key.
     fn follow(engine, turn) -> Rest {
+        let rest = steps!(follow_frames(engine, turn));
+        match engine.parts.lane().group_key {
+            GroupKeyPlace::Free | GroupKeyPlace::Ended(..) => rest,
+            GroupKeyPlace::Waits(..) => rest.and(steps!(changes_key(engine, turn))),
+        }
+    }
+
+    /// Install the group's new key once the one before it is gone, whose last frame is off the air then.
+    /// Where the group's link ended, or the data stopped, it does not go.
+    fn changes_key(engine, turn) -> Rest {
+        let place = core::mem::replace(&mut engine.parts.lane().group_key, GroupKeyPlace::Free);
+        let GroupKeyPlace::Waits(ticket, key_id, key) = place else {
+            engine.parts.lane().group_key = place;
+            return Rest::Event;
+        };
+        let mut rest = Rest::Event;
+        let mut done = Done::Stopped;
+        if let Some(mut data) = data!(engine)
+            && let GroupPlaceNow::Linked(mut group) = data.group::<GROUPS>()
+        {
+            match group.key() {
+                GroupTxKeyPlace::Empty(empty) => {
+                    rest = empty.install((key_id, &key), turn);
+                    done = Done::Done;
+                }
+                GroupTxKeyPlace::Leaving | GroupTxKeyPlace::Installed(_) => {
+                    engine.parts.lane().group_key = GroupKeyPlace::Waits(ticket, key_id, key);
+                    return Rest::Event;
+                }
+            }
+        }
+        engine.parts.lane().group_key = GroupKeyPlace::Ended(ticket, done, erased_group(key));
+        rest
+    }
+
+    /// The same of the frames and of a stop.
+    fn follow_frames(engine, turn) -> Rest {
         let mut rest = Rest::Event;
         for at in Index::every() {
             // Most of the time there is none.
@@ -1396,6 +1494,12 @@ ends! {
         if let Some((ticket, switches)) = lane.switch.give() {
             return Some(BssEnd::Switches(ticket, switches));
         }
+        if let GroupKeyPlace::Ended(..) = lane.group_key
+            && let Some((ticket, done, room)) =
+                core::mem::replace(&mut lane.group_key, GroupKeyPlace::Free).leaves()
+        {
+            return Some(BssEnd::GroupKeyed(ticket, done, room));
+        }
         for at in Index::every() {
             if engine.parts.lane().is_free(at) {
                 continue;
@@ -1539,6 +1643,10 @@ pub(super) fn bss_ends<
     }
     if let Some((ticket, switches)) = lane.switch.give() {
         end(AccessPointEnd::Bss(BssEnd::Switches(ticket, switches)));
+    }
+    let key = core::mem::replace(&mut lane.group_key, GroupKeyPlace::Free);
+    if let Some((ticket, done, room)) = key.leaves() {
+        end(AccessPointEnd::Bss(BssEnd::GroupKeyed(ticket, done, room)));
     }
     let room = match core::mem::replace(&mut lane.bss, BssIs::Nothing) {
         BssIs::Runs(bss) => Some(bss.facts.vacate().1),

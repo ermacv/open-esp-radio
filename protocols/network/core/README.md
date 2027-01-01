@@ -471,8 +471,8 @@ a block itself.
 
 Not here:
 
-- a faster growth than Reno's: RFC 9438 (CUBIC). From 20 ms of round trip on it is the
-  window and not the finding of losses that makes a lossy path slow;
+- a faster growth than Reno's: RFC 9438 (CUBIC). With windows of some hundred segments it grows
+  as Reno does, and is some tenth faster on a way that loses;
 - the telling of a segment that came twice (RFC 2883). A peer's is read;
 - the undoing of a reduction that was for nothing (F-RTO, RFC 5682; Eifel, RFC 4015).
 
@@ -550,7 +550,7 @@ says of it.
 | `WindowBlocks`: `connect`, `accept`, `ListenOptions::window` | the blocks of this connection's window, up to `CELLS` |
 | `ListenOptions::waiting` | a listener's handshakes and connections nobody accepted yet: nobody says |
 | `SEGMENTS` | segments under way at once: `BLOCKS` at least, and more for peers whose segments are smaller than a block |
-| `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window. At 125 Mbit/s a round trip of 10 ms takes 156 KB of each |
+| `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window: "How fast a long way is", below |
 
 What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
 retransmission timeout, three segments for the first window, 500 ms between two
@@ -559,6 +559,25 @@ challenges.
 A connection's place takes about 580 octets, a handle for each of its blocks and 16 for
 each of its `SEGMENTS`;
 a pair at rest takes 32, and a handshake about 150.
+
+### How fast a long way is
+
+**A stream's speed over the Internet is its memory**: no more is under way in a round trip than
+the blocks it was given, `BLOCKS` of them where we send and the window where we receive. A program that downloads says
+so many for that connection as its way asks for.
+
+Mbit/s of a stream over a line of 60, by the blocks and the round trip, as two cores have it in memory:
+
+| Round trip | 16 | 32 | 48 | 64 | 128 | 256 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 ms, a home | 25 | 49 | 53 | 53 | 53 | 53 |
+| 20 ms, a server near by | 8 | 16 | 23 | 29 | 45 | 45 |
+| 50 ms | 3.5 | 7 | 10 | 13 | 22 | 32 |
+| 100 ms, another continent | 2 | 3.5 | 5 | 7 | 11 | 17 |
+| the blocks, of 1 536 octets | 24 KB | 48 KB | 72 KB | 96 KB | 192 KB | 384 KB |
+
+A board has the same: with 48 blocks it sent 19.6 Mbit/s over 25 ms and 7.9 over 64, and with a window of 32 it received 14.9 over 25.
+Past what the line carries in a round trip more blocks bring nothing.
 
 ### What a stranger may do
 
@@ -587,6 +606,8 @@ Each is signed at its site with its reason.
 - A round trip of a repeated segment says nothing while none is known (RFC 8985, 6.2,
   step 2, has no word for it).
 - Neither ECN (SHLD-8) nor timestamps (SHLD-4) are offered.
+- The time to live is 64 and no setting (MUST-49).
+- There are no source routes (MUST-51 to MUST-53).
 - One acknowledgement a turn, where SHLD-19 has one for each second segment.
 
 ### The stores

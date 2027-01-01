@@ -39,6 +39,7 @@ pub(super) enum End {
     Started(Option<NotStarted>),
     Protected(Done),
     Switches(Switches),
+    GroupKeyed(Done),
     Stopped,
     Linked(u8, Done),
     Released(u8, Done),
@@ -180,6 +181,7 @@ pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> 
             BssEndWord::Started(Starts::Refused(why, _), _) => End::Started(Some(why)),
             BssEndWord::Protected(done) => End::Protected(done),
             BssEndWord::Switches(switches) => End::Switches(switches),
+            BssEndWord::GroupKeyed(done, _) => End::GroupKeyed(done),
             BssEndWord::Stopped(_) => End::Stopped,
         });
     }
@@ -225,6 +227,15 @@ pub(super) fn keys() -> BssKeys {
         key_id: GroupKeyId::new(1).unwrap(),
         key: Occupied::fill(leaked(), Ccmp128Key::new(&[3; 16])),
     }
+}
+
+/// Another key of the group's.
+pub(super) fn group_key(id: u8) -> BssCommand<(), ModelBlock, ModelCaps, 2> {
+    BssCommand::GroupKey(
+        tickets().group_key,
+        GroupKeyId::new(id).unwrap(),
+        Occupied::fill(leaked(), Ccmp128Key::new(&[id; 16])),
+    )
 }
 
 /// The link of `client`, protected.

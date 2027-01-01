@@ -609,6 +609,7 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             start,
             protection: bss_tickets.protection,
             switch: bss_tickets.switch,
+            group_key: bss_tickets.group_key,
             stop,
         };
         (
@@ -1272,6 +1273,7 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         let tickets = BssTickets {
             start,
             switch,
+            group_key: bss_tickets.group_key,
             ..bss_tickets
         };
         (tickets, clients, queries, watches)
