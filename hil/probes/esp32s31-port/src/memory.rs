@@ -50,7 +50,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
-use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
+use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets};
 use oer_soc_espressif_esp32s31_hal::{layouts::DmaWindow, system::cycles::CycleCounter};
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
@@ -166,6 +166,7 @@ impl<'e> PortTypes for Types<'e> {
     type Notify = crate::image::DataNotify;
     type Platform = crate::radio::Sources;
     type Targets = PhyTargets;
+    type Failure = PassFailed;
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt =
         units_per_interrupt::<RING, { crate::role::WINDOW }>();
 }
@@ -418,7 +419,7 @@ pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 /// What the port is built over, taken at the program's start, so that nothing behind it can miss a place.
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
-    pub(crate) link: PortLink<crate::image::DataNotify>,
+    pub(crate) link: PortLink<crate::image::DataNotify, PassFailed>,
     /// The ring at rest, and its server.
     pub(crate) ring: RingAtRest,
     pub(crate) at: ServerAtRest,
@@ -449,7 +450,7 @@ impl Memory {
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
         seen: MacSeen,
-        link: PortLink<crate::image::DataNotify>,
+        link: PortLink<crate::image::DataNotify, PassFailed>,
         cycles: CycleCounter,
         notify: impl Fn() -> Radio,
         (network, identity): (&'static mut MaybeUninit<Network>, &Identity),

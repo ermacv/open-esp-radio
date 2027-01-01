@@ -32,10 +32,12 @@ use core::num::NonZeroU8;
 use core::ops::Deref;
 use core::task::{Context, Poll};
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
+use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 
 use crate::places::MacPlaces;
 use crate::transmit::ResponseSnr;
 use crate::{
+    RingRecord,
     client::{OpenMac, ResetMac},
     init::{MacColdStartConfig, MacDelayEntropy},
 };
@@ -75,11 +77,11 @@ use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
 
 pub mod radio;
 
-use radio::{AtRest, LastRun, Radio, RestParts, Runs};
+use radio::{AtRest, Radio, RestParts, Runs};
 
 use crate::{
     ClosedLine, MacSeen, OpenLine, PortEnds, PublishedRing, ServedRing, he,
-    life::{Down, LineIs, Needs, Rights},
+    life::{Down, LineIs, Needs, Rights, StopRecord},
     link::{PortLink, Questions, StopNeeded},
     powers::{ChannelPowers, PowerTargets},
     received::UnitMeta,
@@ -292,8 +294,11 @@ pub trait ReceiveSide {
     fn stop(&mut self, served: Self::Serving) -> Ended<Self::Resting, Self::Ring>;
     /// [`Staging::stop`].
     fn at_reset(&mut self);
-    /// [`Serving::needs_stop`].
-    fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal;
+    /// [`Serving::anomaly`].
+    fn anomaly(
+        &mut self,
+        served: &mut Self::Serving,
+    ) -> Option<Anomaly<<Self::Ring as ServedRing>::Control>>;
     /// [`Serving::came`].
     fn came(&mut self, served: &mut Self::Serving);
     /// Whether a round has work: a place is free for a unit that is down, or a loan came home that
@@ -385,8 +390,11 @@ impl<
         self.staging.stop(&self.ends);
     }
 
-    fn needs_stop(&mut self, served: &mut Self::Serving) -> Signal {
-        served.needs_stop()
+    fn anomaly(
+        &mut self,
+        served: &mut Self::Serving,
+    ) -> Option<Anomaly<<Self::Ring as ServedRing>::Control>> {
+        served.anomaly()
     }
 
     fn came(&mut self, served: &mut Self::Serving) {
@@ -527,12 +535,18 @@ pub trait PortTypes {
     type Platform: MacDelayEntropy;
     /// The powers that the PHY is calibrated for.
     type Targets: PowerTargets;
+    /// What fails in the session under a run that goes, as its record names it.
+    type Failure: Copy + 'static;
     /// The line of the MAC's handler, closed.
     type Line: ClosedLine;
     /// How many units of one PPDU the MAC receives for one interrupt: the composition's, by its ring and its
     /// receive window ([`units_per_interrupt`](crate::units_per_interrupt)).
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt;
 }
+
+/// The port's ends of its link to the session.
+type LinkOf<C> =
+    PortLink<<C as PortTypes>::Notify, <C as PortTypes>::Failure, <C as PortTypes>::Mac>;
 
 /// What each cold start of the MAC takes, held for the port's life.
 pub struct Cold<P> {
@@ -552,12 +566,13 @@ pub struct PortParts<C: PortTypes, W: ReceiveSide> {
     cold: Cold<C::Platform>,
     /// The powers of the run's channel, or of the last one's.
     powers: ChannelPowers<C::Targets>,
-    last: LastRun<W::Ring>,
+    /// What was served in the last run that ended.
+    last: RingRecord,
     rx: W,
     writes: LinkWrites,
-    needs: Needs,
+    needs: Needs<<W::Ring as ServedRing>::Control, C::Failure>,
     seen: MacSeen,
-    session: StopNeeded,
+    session: StopNeeded<C::Failure>,
     counter: C::Counter,
     clock: C::Clock,
     /// The channel of the run, or the last one's.
@@ -576,7 +591,7 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
         place: Uncached<'p, MaybeUninit<Self>>,
         (rx, rest): (W, RestParts<C, W>),
         (cold, targets, limits): (Cold<C::Platform>, C::Targets, PowerLimits),
-        (seen, session): (MacSeen, PortLink<C::Notify, C::Mac>),
+        (seen, session): (MacSeen, LinkOf<C>),
         (counter, clock): (C::Counter, C::Clock),
         channel: SupportedChannel<C::Caps>,
     ) -> Occupied<'p, Self> {
@@ -586,7 +601,7 @@ impl<C: PortTypes, W: ReceiveSide> PortParts<C, W> {
             asks,
             cold,
             powers: ChannelPowers::new(targets, limits, channel.permitted()),
-            last: LastRun::before_any(),
+            last: RingRecord::default(),
             rx,
             writes: LinkWrites::new(),
             needs: Needs::new(),
@@ -630,9 +645,14 @@ impl<'r, 'id, C: PortTypes, T, W: ReceiveSide> Port<'r, 'id, C, T, W> {
         Self { rights, tx, parts }
     }
 
-    /// What was served in the last run that ended, and how.
-    pub const fn last_run(&self) -> &LastRun<W::Ring> {
+    /// What was served in the last run that ended.
+    pub const fn last_run(&self) -> &RingRecord {
         &self.parts.last
+    }
+
+    /// The stops that it asked for itself, and what was seen at the last: a record, by which nothing is decided.
+    pub const fn own_stops(&self) -> &StopRecord<<W::Ring as ServedRing>::Control, C::Failure> {
+        self.parts.needs.record()
     }
 
     /// The units that it joined of several buffers since its parts were made.
@@ -981,6 +1001,7 @@ type Lent<
     'a,
     'm,
     C,
+    W,
     Q,
     R,
     B,
@@ -988,16 +1009,16 @@ type Lent<
     const N: usize,
     const BYTES: usize,
     const QUEUES: usize,
-> = BookPort<'a, Q, R, Device<'a, 'm, C, Q, B, PLACE, N, BYTES>, N, TX_QUEUES, QUEUES>;
+> = BookPort<'a, Q, R, Device<'a, 'm, C, W, Q, B, PLACE, N, BYTES>, N, TX_QUEUES, QUEUES>;
 
 /// The device of the port over `C`.
-type Device<'a, 'm, C, Q, B, const PLACE: usize, const N: usize, const BYTES: usize> = TxDevice<
+type Device<'a, 'm, C, W, Q, B, const PLACE: usize, const N: usize, const BYTES: usize> = TxDevice<
     'a,
     'm,
     <C as PortTypes>::Mac,
     <C as PortTypes>::Caps,
     TxTime<'a, <C as PortTypes>::Counter, <C as PortTypes>::Clock>,
-    Needs,
+    Needs<<<W as ReceiveSide>::Ring as ServedRing>::Control, <C as PortTypes>::Failure>,
     Chain<Q, N>,
     B,
     PLACE,
@@ -1028,7 +1049,7 @@ impl<
     /// while it is stopped.
     fn transmit<A>(
         &mut self,
-        call: impl FnOnce(&mut Lent<'_, '_, C, Q, R, B, PLACE, N, BYTES, QUEUES>) -> A,
+        call: impl FnOnce(&mut Lent<'_, '_, C, W, Q, R, B, PLACE, N, BYTES, QUEUES>) -> A,
     ) -> A {
         let Self {
             tx:
@@ -1255,13 +1276,15 @@ where
                 }
                 (
                     self.parts.rx.has_work(Some(served), cx),
-                    self.parts.rx.needs_stop(served),
+                    self.parts.rx.anomaly(served),
                 )
             }
             // A start owes a walk, whatever was said before it.
-            None => (self.parts.rx.has_work(None, cx), Signal::Quiet),
+            None => (self.parts.rx.has_work(None, cx), None),
         };
-        let (needs_stop, is) = self.parts.needs.look(ring, seen, &mut self.parts.session);
+        let parts = &mut *self.parts;
+        let handler = (seen, &mut parts.seen);
+        let (needs_stop, is) = parts.needs.look(ring, handler, &mut parts.session);
         if let (Some(runs), LineIs::ToOpen) = (self.parts.radio.run(), is) {
             runs.line.again();
         }

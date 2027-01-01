@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use oer_hil_host_harness::{Cause, Cx, Failure, check};
 use oer_hil_services_link::{
     Chains, Counts, DatagramsMoved, Mac, MacLosses, MoveDatagrams, MoveStream, Moved, Others,
-    ReadChains, ReadMac, Spent, StreamMoved, StreamWay, Way,
+    OwnStops, OwnStopsTold, ReadChains, ReadMac, ReadOwnStops, Spent, StreamMoved, StreamWay, Way,
 };
 use serde_json::json;
 
@@ -498,6 +498,14 @@ fn mac_counts(cx: &mut Cx<'_>) -> Result<MacLosses, Failure> {
         other => Err(Failure::Fail(format!(
             "the device's MAC counts nothing: {other:?}"
         ))),
+    }
+}
+
+/// The stops that the device's radio asked for itself since it was made, with what it saw at the last.
+pub fn own_stops(cx: &mut Cx<'_>) -> Result<OwnStops, Failure> {
+    match cx.device(DUT)?.call(ReadOwnStops, ANSWER)? {
+        OwnStopsTold::Told(own) => Ok(own),
+        OwnStopsTold::Unserved => Err(Failure::Fail("the radio's level is gone".to_owned())),
     }
 }
 

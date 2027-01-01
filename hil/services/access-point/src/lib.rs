@@ -91,8 +91,8 @@ pub enum Served {
 pub enum Why {
     /// The radio did not start, or failed.
     Radio,
-    /// The radio's run ended by itself.
-    RunOver,
+    /// The radio's run ended by itself: its port asked for the stop, or the radio did not come to a channel.
+    PortFailed,
     /// It was not started above the radio.
     NotStarted,
 }

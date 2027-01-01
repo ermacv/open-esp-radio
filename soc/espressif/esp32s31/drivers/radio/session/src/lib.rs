@@ -49,6 +49,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
     Answers, Home, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{Tracking, tracking_due};
+use oer_soc_espressif_esp32s31_drivers_radio_phy::record::ExhaustedWait;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::tracking::PhyParamTrackingOutcome;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{WaitTally, short_settle};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
@@ -158,6 +159,14 @@ pub struct Run {
     phase: Result<Phase, PhyFault>,
 }
 
+/// What failed in a tracking pass under a MAC that runs, for which the port is asked for its stop
+/// ([`NeedStop`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::NeedStop)).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PassFailed {
+    /// The last wait of the pass that ran out. `None`: none did, for RF was not open.
+    pub wait: Option<ExhaustedWait>,
+}
+
 /// How far a run came.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -208,7 +217,7 @@ impl Run {
     pub async fn turn<T, P, N, O>(
         &mut self,
         on: &mut WifiOn<'_, OnPhy<'_, '_, '_, T, P>>,
-        link: &mut RunLink<N, P>,
+        link: &mut RunLink<N, PassFailed, P>,
         with: &mut With<'_, '_, T, P, O>,
     ) -> Turned<P>
     where
@@ -294,11 +303,15 @@ impl Run {
             Next::Pass => {
                 // Let go in the middle, a pass is due still.
                 drop(settled);
+                let waits = on.over().0.state().record().count();
                 match track(on.over_and_bus(), with).await {
                     Ok(outcome) => Turned::Tracked(Ok(outcome)),
                     Err(PhyFault) => {
                         self.phase = Err(PhyFault);
-                        link.stop.raise();
+                        let record = on.over().0.state().record();
+                        // Its count rose in this pass, or what it names is an earlier one's.
+                        let wait = record.last().filter(|_| record.count() != waits);
+                        link.stop.raise(PassFailed { wait });
                         Turned::Tracked(Err(PhyFault))
                     }
                 }
@@ -313,7 +326,7 @@ pub async fn serve<T, P, N, O>(
     on: &mut WifiOn<'_, OnPhy<'_, '_, '_, T, P>>,
     mac: UnresetMac<P>,
     asked: Asked<'_, N, P>,
-    link: &mut RunLink<N, P>,
+    link: &mut RunLink<N, PassFailed, P>,
     with: &mut With<'_, '_, T, P, O>,
 ) -> (MacAtRest<P>, After)
 where
@@ -486,7 +499,7 @@ where
 pub async fn session<T, P, N, R, O>(
     radio: Radio<'_, '_, T, P>,
     wifi: WifiOff<P>,
-    link: &mut SessionLink<N, P>,
+    link: &mut SessionLink<N, PassFailed, P>,
     release: &mut Answers<Release, (), R>,
     policy: &RfPolicy,
     observer: O,

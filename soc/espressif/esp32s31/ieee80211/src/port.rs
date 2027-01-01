@@ -19,6 +19,7 @@ use crate::memory::{
     Table, UNITS,
 };
 use crate::numbers::{LONG, RING, WINDOW};
+use crate::own_stops::OwnStops;
 use crate::parts::{self, Identity, Sources};
 use crate::session::{CurveAnswer, Found, RfPolicy, Session};
 use core::marker::PhantomData;
@@ -75,10 +76,10 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::{
     Port, PortTypes, ReceiveSide, RxSide, TxSide,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    MacSeen, OwnRing, ReceiveQueues, RingRest,
+    MacSeen, OwnRing, ReceiveQueues, RingRest, ServedRing,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_session::{PhyTargets, Release};
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets, Release};
+use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Block, Book, BookPlace, Chain, Room};
 
@@ -133,6 +134,7 @@ impl<'h, T: Table, L: Layout> PortTypes for PortOf<'h, T, L> {
     type Notify = T::Notify;
     type Platform = Sources;
     type Targets = PhyTargets;
+    type Failure = PassFailed;
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
 }
 
@@ -269,7 +271,7 @@ impl<
     }
 }
 
-type CountedOf<T> = Counted<<T as Table>::Heard>;
+type CountedOf<T> = Counted<<T as Table>::Heard, OwnStops>;
 type CountedDesk<T> = Exchange<(), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
 pub(crate) type CountedAnswers<T> =
     Answering<'static, (), CountedOf<T>, <T as Table>::Notify, AtomicWaker>;
@@ -468,7 +470,7 @@ pub(crate) struct RadioPlaces<
     const BUFFERS: usize,
     const QUEUES: usize,
 > {
-    link: MaybeUninit<Link<T::Notify>>,
+    link: MaybeUninit<Link<T::Notify, PassFailed>>,
     ring: MaybeUninit<RingParts<H, PLACE>>,
     long: [[u8; LONG_PLACE]; LONG],
     book: TxBookPlace<H, PEERS, PLACE, BUFFERS, QUEUES>,
@@ -795,7 +797,11 @@ pub(crate) struct Counts<T: Table>(CountedAnswers<T>);
 impl<T: Table> Counts<T> {
     /// Answer the question that lies there, and else have `cx` woken by one: with what `port` and `heard` counted, and what
     /// the engine did, `flowing` as its data flows.
-    pub(crate) fn answer<C: PortTypes, X, W: ReceiveSide>(
+    pub(crate) fn answer<
+        C: PortTypes<Failure = PassFailed>,
+        X,
+        W: ReceiveSide<Ring: ServedRing<Control = WifiRxDmaDescriptorControl>>,
+    >(
         &mut self,
         port: &Port<'_, '_, C, X, W>,
         flowing: impl FnOnce() -> Option<(RxRefusals, UnitsInParts)>,
@@ -812,6 +818,7 @@ impl<T: Table> Counts<T> {
                 joined: port.joined_units(),
                 mac: port.mac_counts(),
                 heard: heard.word(),
+                own_stops: *port.own_stops(),
             });
         }
     }
@@ -833,7 +840,7 @@ pub struct Start<
     const PORT: usize,
 > {
     pub(crate) seen: MacSeen,
-    pub(crate) link: PortLink<T::Notify>,
+    pub(crate) link: PortLink<T::Notify, PassFailed>,
     pub(crate) ring: RingAtRest<H, PLACE>,
     pub(crate) at: ServerAtRest<H, PLACE>,
     pub(crate) rx: RxParts<H, PLACE>,

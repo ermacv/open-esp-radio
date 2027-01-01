@@ -120,7 +120,7 @@ fn network_of(stands: access_point::NetworkStands) -> NetworkStands {
 pub const fn why(failure: AccessPointFailure) -> Why {
     match failure {
         AccessPointFailure::Radio(_) | AccessPointFailure::RadioOff(_) => Why::Radio,
-        AccessPointFailure::RunOver => Why::RunOver,
+        AccessPointFailure::RunOver => Why::PortFailed,
         AccessPointFailure::Engine(_) | AccessPointFailure::NotTaken(_) => Why::NotStarted,
     }
 }

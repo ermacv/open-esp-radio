@@ -13,6 +13,7 @@ pub mod access_point;
 mod draws;
 mod memory;
 mod numbers;
+pub mod own_stops;
 mod parts;
 mod port;
 mod session;

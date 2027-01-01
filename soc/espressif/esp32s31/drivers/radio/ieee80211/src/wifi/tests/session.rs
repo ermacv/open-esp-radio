@@ -69,8 +69,11 @@ pub(super) enum Went {
     NotReady,
 }
 
+/// What failed in the session's pass.
+pub(super) const PASS: &str = "a pass";
+
 pub(super) struct Session {
-    link: RefCell<SessionLink<Asks, Mac>>,
+    link: RefCell<SessionLink<Asks, &'static str, Mac>>,
     /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
     log: &'static Cell<&'static Log>,
     radio: RefCell<Option<ClocksAndPhy<Mac>>>,
@@ -118,7 +121,7 @@ impl Wake for Asked {
 
 impl Session {
     /// The session and the port's ends of its link.
-    pub(super) fn new(memory: Rc<dyn Reached>) -> (Rc<Self>, PortLink<Asks, Mac>) {
+    pub(super) fn new(memory: Rc<dyn Reached>) -> (Rc<Self>, PortLink<Asks, &'static str, Mac>) {
         let link = Box::leak(Box::new(Link::new(|| Asks)));
         let (port, session) = link.split();
         let log = registers(Rc::clone(&memory));
@@ -189,7 +192,7 @@ impl Session {
 
     /// The PHY failed under the run: the port is told that a stop is needed.
     pub(super) fn needs_stop(&self) {
-        self.link.borrow().run.stop.raise();
+        self.link.borrow_mut().run.stop.raise(PASS);
     }
 
     /// Whether the MAC's ready edge comes from now on.

@@ -42,7 +42,7 @@ use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, Nanoseconds, PpduBandwidth,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-    TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
+    TX_QUEUES, TxAir, TxAnomalyRecord, TxDevice, TxIndication, TxMac, TxParts,
 };
 use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
@@ -297,7 +297,7 @@ static ROOMS: LazyLock<Mutex<Rooms>> = LazyLock::new(|| {
 struct Unraised;
 
 impl TxIndication for Unraised {
-    fn raise(&mut self) {}
+    fn raise(&mut self, _: TxAnomalyRecord) {}
 }
 
 /// Ours: the frame and one after it laid through the device and linked as

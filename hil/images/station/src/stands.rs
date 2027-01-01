@@ -3,8 +3,8 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::station::{
-    self, BeaconRefusals, BeaconsStand, Failures, Link, LinkSecurity, StaDisconnectReason,
-    StaSaeFailure, StationFailure, StationWatch,
+    self, BeaconRefusals, BeaconsStand, Failures, LeaveReason, Link, LinkSecurity,
+    StaDisconnectReason, StaSaeFailure, StationFailure, StationWatch,
 };
 use oer::time::{Clock, Instant};
 use oer_hil_echo::users::Address;
@@ -179,6 +179,7 @@ pub fn why(failure: StationFailure) -> Why {
                 Why::FormatNotGranted
             }
             StaDisconnectReason::TransmitRefused(_) => Why::TransmitRefused,
+            StaDisconnectReason::Arbiter(LeaveReason::PortFailed) => Why::PortFailed,
             StaDisconnectReason::Refused(_) | StaDisconnectReason::Arbiter(_) => Why::Arbiter,
         },
     }

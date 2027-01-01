@@ -36,7 +36,6 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_radio_contracts_installation::branded;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    RingOutcome,
     life::Rights,
     wifi::{Cold, TxSide, radio::RestParts},
 };
@@ -315,6 +314,7 @@ async fn live<'id, 'w>(
             };
         };
         let began = timer.now();
+        let earlier = radio.port.own_stops().stops;
         let running = match radio.comes_up(stopped, channel, &mut right, timer).await {
             Ok(run) => run,
             Err((again, level)) => {
@@ -420,8 +420,10 @@ async fn live<'id, 'w>(
         stopped = radio.goes_down(run, &mut right, timer).await;
         radio.rests(&stopped, timer.now());
         let last = radio.port.last_run();
-        let services = last.record.entries;
-        let anomaly = !matches!(last.outcome, RingOutcome::Stopped);
+        let services = last.entries;
+        // The record outlives the runs: one of this run came behind its start.
+        let own = radio.port.own_stops();
+        let anomaly = own.stops != earlier && own.last.ring.is_some();
         let home = radio.is_home(timer).await;
         let by = match asks {
             Asks::Host(_) => StoppedBy::Host,

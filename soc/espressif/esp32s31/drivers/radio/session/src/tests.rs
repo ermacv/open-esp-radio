@@ -4,12 +4,14 @@
 //! another order. The port is a script over the link's own ends, and each case
 //! runs with either side looked at first.
 
+use crate::PassFailed;
 use core::cell::Cell;
 use core::future::{Future, poll_fn};
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 use oer_ip_espressif_fe_model::readiness::Readiness;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::running;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::record::WaitSite;
 use std::boxed::Box;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +45,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::{
     MacParts, wifi_off, with_mac_parts,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
-    Home, Lent, Link, NeedsMac, NoRadio, Reset, SessionAsks, StopNeeded, TuneFailed, Tuned,
+    Home, Lent, Link, NeedsMac, NoRadio, Reset, StopNeeded, TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_phy_module;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::{
@@ -387,7 +389,7 @@ struct Port {
     channel: PortAsk<Ghz2_4Channel, Tuned>,
     reset: PortAsk<HaltedMac<Placed>, Reset<Placed>>,
     home: PortAsk<Home<Placed>, ()>,
-    stop: StopNeeded,
+    stop: StopNeeded<PassFailed>,
     release: PortAsk<Release, ()>,
 }
 
@@ -451,7 +453,7 @@ fn makes(
     for first in [First::Session, First::Port] {
         let rig = Rig::new();
         rig.over(|place, sensor| {
-            let link: &'static mut Link<AtomicWaker, Placed> =
+            let link: &'static mut Link<AtomicWaker, PassFailed, Placed> =
                 Box::leak(Box::new(Link::new(AtomicWaker::new)));
             let released: &'static mut Exchange<Release, ()> = Box::leak(Box::new(Exchange::new()));
             let (ends, mut link) = link.split();
@@ -771,7 +773,7 @@ fn the_sensor_is_off_while_rf_is_closed() {
 fn a_turn_let_go_while_it_waits_for_the_sensor_has_taken_nothing() {
     let rig = Rig::new();
     rig.over(|place, mut sensor| {
-        let link: &'static mut Link<AtomicWaker, Placed> =
+        let link: &'static mut Link<AtomicWaker, PassFailed, Placed> =
             Box::leak(Box::new(Link::new(AtomicWaker::new)));
         let (ends, mut link) = link.split();
         let (mut mac, mut channel) = (PortAsk(Some(ends.mac)), PortAsk(Some(ends.channel)));
@@ -846,7 +848,7 @@ fn a_session_let_go_in_a_registration_tells_the_port_and_is_run_anew() {
     with_phy_module(rig.log, |module, (mut sensor, mut supply)| {
         let mut slot = core::mem::MaybeUninit::uninit();
         let place = PhyPlace::over(&mut slot, module, &rig.time);
-        let link: &'static mut Link<AtomicWaker, Placed> =
+        let link: &'static mut Link<AtomicWaker, PassFailed, Placed> =
             Box::leak(Box::new(Link::new(AtomicWaker::new)));
         let released: &'static mut Exchange<Release, ()> = Box::leak(Box::new(Exchange::new()));
         let (ends, mut link) = link.split();
@@ -1190,7 +1192,10 @@ fn a_failed_pass_in_a_run_asks_the_port_for_a_stop() {
             port.rig.bus(Bus::Stuck);
             assert_eq!(port.stop.take(), None);
             port.pass_time(LONG).await;
-            assert_eq!(port.stop.take(), Some(SessionAsks::Stop));
+            // By the wait that ran out in it: the pass's first, the temperature's.
+            let wait = port.stop.take().and_then(|failed| failed.wait);
+            let site = wait.map(|wait| wait.site);
+            assert_eq!(site, Some(WaitSite::TrackingTemperature));
             port.pass_time(LONG).await;
             assert_eq!(port.stop.take(), None);
             assert_eq!(port.tune(AWAY).await, Err(TuneFailed));

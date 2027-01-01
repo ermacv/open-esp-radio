@@ -184,6 +184,9 @@ pub enum Why {
     TransmitRefused,
     /// The arbiter gave no channel, or sent the station away.
     Arbiter,
+    /// The radio's run ended by itself under the link: its port asked for the stop, or the radio did not come to a
+    /// channel.
+    PortFailed,
 }
 
 /// End the link and the Connect.

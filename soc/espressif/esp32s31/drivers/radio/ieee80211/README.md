@@ -21,7 +21,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   ended before the ring's end. The reason stands until a walk is made. The
   service of a round walks always: the end of a removed key's doubt stands on it.
 - **An anomaly of the walk** is kept by the server, which serves nothing after it and asks for the
-  port's stop. The stop's outcome tells it (`RingOutcome`).
+  port's stop. It hands the anomaly over once, to the port's record.
 - **The ring's path runs without the cache**, code and state, so that a walk waits for nothing that
   the engine or the network did to it. Its functions are `#[uncached]`: the link places them and all
   that they reach in SRAM, or is refused with the path. Its state is taken by its type alone
@@ -60,6 +60,9 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   association's color is always its response's; the vendor's own rule is read and was not run.
 - **The port's life** (`life`) has two things. `Needs` joins those that ask for a
   stop (the ring's server, the transmit device, the session, the MAC's handler) into the contract's one signal, which stands until its answer.
+  Beside it lies the port's one record of them (`StopRecord`, `Port::own_stops`): how many stops it asked for itself since
+  its parts were made, and what each of the four saw at the last, apart from the others, so that two at once are both told.
+  It outlives the runs behind it. Nothing is decided by it; an application reads it with what the radio counts.
   `Rights` makes the contract's rights: the radio is said to be stopped for a MAC at
   its reset, which is lent to the call, or for one that never came.
 - **The MAC bank's handler** (`wifi_interrupt`) samples STATUS,
