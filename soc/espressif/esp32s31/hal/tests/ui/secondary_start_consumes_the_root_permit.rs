@@ -12,8 +12,8 @@ pub fn start(cores: &mut Cores, permit: LaunchPermit, entry: SecondaryEntry) {
 #[cfg(ui_reject)]
 pub fn forge(
     peripherals: oer_soc_espressif_esp32s31_pac::ownership::SecondaryLaunchPeripherals,
-    clic: oer_soc_espressif_esp32s31_pac::clic::Clic,
-    observer: oer_soc_espressif_esp32s31_pac::clic::ClicObserver,
+    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<1>,
+    observer: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<1>,
     pending: &'static oer_soc_espressif_esp32s31_pac::clic::ClicPending<1>,
     enables: &'static oer_soc_espressif_esp32s31_pac::clic::ClicEnables<1>,
     monitor: oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::BusMonitor,

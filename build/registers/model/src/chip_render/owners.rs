@@ -90,6 +90,7 @@ impl Owner<'_> {
                 Mode::Owned if self.part.lent => Held::Lent,
                 Mode::Owned => Held::Owned,
             },
+            hart_local: self.hart_local,
             words: &self.words,
             division: self
                 .division
@@ -633,18 +634,19 @@ fn render_owner(
     owner::render_owner(output, plan, &shape)?;
     // One source names the part's `InterruptSource`; several, only its
     // `InterruptSources`, so the part never stands where one is expected.
+    let (hart, hart_use) = shape.hart();
     match owner.sources.as_slice() {
         [] => {}
         [source] => {
             let _ = writeln!(
                 output,
-                "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for {name}<P> {{\nconst SOURCE: oer_portable_machine_mmio::SourceNumber = oer_portable_machine_mmio::SourceNumber::new({source});\n}}\n"
+                "impl<{hart}P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSource for {name}<{hart_use}P> {{\nconst SOURCE: oer_portable_machine_mmio::SourceNumber = oer_portable_machine_mmio::SourceNumber::new({source});\n}}\n"
             );
         }
         sources => {
             let _ = writeln!(
                 output,
-                "impl<P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSources for {name}<P> {{\nconst SOURCES: &'static [oer_portable_machine_mmio::SourceNumber] = &[{}];\n}}\n",
+                "impl<{hart}P: oer_portable_machine_mmio::Placement> oer_portable_machine_mmio::InterruptSources for {name}<{hart_use}P> {{\nconst SOURCES: &'static [oer_portable_machine_mmio::SourceNumber] = &[{}];\n}}\n",
                 sources
                     .iter()
                     .map(|source| format!("oer_portable_machine_mmio::SourceNumber::new({source})"))
@@ -701,7 +703,7 @@ fn nest(items: &[String]) -> String {
 /// The partitions, the one claim of every owned word and the partition of
 /// that claim, with the compile-time check that no two claimed blocks list
 /// one word. A part or division on a hart-local instance is claimed once
-/// per hart: its member is an array indexed by hart.
+/// per hart: its member is a tuple of each hart's own type.
 pub(super) fn render_root(
     output: &mut String,
     ownership: &Ownership<'_>,
@@ -800,24 +802,24 @@ pub(super) fn render_root(
             } else {
                 writeln!(hooked, "{field}: {made},")
             };
-            if owner.part.hart_proof.is_some() {
+            if owner.hart_local {
                 let copies = (0..ownership.harts)
-                    .map(|hart| format!("{path}<{hart}>"))
+                    .map(|hart| match &owner.unit {
+                        Some(_) => format!("{named}<{hart}, {}>", place(&owner.part.instance)),
+                        None => format!("{named}<{hart}>"),
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
+                let held = if owner.part.hart_proof.is_some() {
+                    "whose stores take hart `h`'s proof"
+                } else {
+                    "accessed only on hart `h`"
+                };
                 let _ = writeln!(
                     output,
                     "/// The `{}` part of each hart: element `h` is hart `h`'s own copy\n\
-                     /// of its words, whose stores take hart `h`'s proof.\n\
+                     /// of its words, {held}.\n\
                      pub {field}: ({copies},),",
-                    owner.name(),
-                );
-            } else if owner.hart_local {
-                let _ = writeln!(
-                    output,
-                    "/// The `{}` part of each hart: element `h` is hart `h`'s own copy\n\
-                     /// of its words, accessed only on hart `h`.\n\
-                     pub {field}: [{path}; super::HARTS],",
                     owner.name(),
                 );
             } else if let Some(roles) = stands_on(owner, &module) {
@@ -995,33 +997,47 @@ pub(super) fn render_root(
             if owners.iter().all(Option::is_none) {
                 continue;
             }
-            let binding = format!("unit_{claimed}");
-            claimed += 1;
             let words = format!("{module}::{}", claim.words);
-            claims.push(format!(
-                "oer_portable_machine_mmio::Block<{}, {words}>",
-                place(&instance.name)
-            ));
-            let given = owners
-                .iter()
-                .map(|owner| {
-                    owner.map_or_else(|| "_".to_owned(), |position| format!("owner_{position}"))
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = match &claim.divide {
-                Some(divide) => writeln!(
-                    statements,
-                    "let ({given},) = {module}::{divide}({binding});"
-                ),
-                None => writeln!(
-                    statements,
-                    "let {given} = {module}::{}::new({binding});",
-                    claim.divisions.join("")
-                ),
+            for suffix in copies(placed.unit.hart_local()) {
+                let binding = format!("unit_{claimed}{suffix}");
+                claims.push(format!(
+                    "oer_portable_machine_mmio::Block<{}, {words}>",
+                    place(&instance.name)
+                ));
+                let given = owners
+                    .iter()
+                    .map(|owner| {
+                        owner.map_or_else(
+                            || "_".to_owned(),
+                            |position| format!("owner_{position}{suffix}"),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // A part that nobody takes leaves the hart of its division unsaid.
+                let hart = suffix
+                    .strip_prefix('_')
+                    .map_or_else(String::new, |hart| format!("::<{hart}, _>"));
+                let _ = match &claim.divide {
+                    Some(divide) => writeln!(
+                        statements,
+                        "let ({given},) = {module}::{divide}{hart}({binding});"
+                    ),
+                    None => writeln!(
+                        statements,
+                        "let {given} = {module}::{}{hart}::new({binding});",
+                        claim.divisions.join("")
+                    ),
+                };
+                bindings.push(binding);
+            }
+            claimed += 1;
+            let blocks = if placed.unit.hart_local() {
+                &mut local
+            } else {
+                &mut common
             };
-            bindings.push(binding);
-            common.push(format!(
+            blocks.push(format!(
                 "({}, <{words} as oer_portable_machine_mmio::Registers>::WORDS, <{words} as oer_portable_machine_mmio::Registers>::BYTES)",
                 base(&instance.name)
             ));
@@ -1059,11 +1075,7 @@ pub(super) fn render_root(
                     .map(|suffix| format!("owner_{position}{suffix}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                if owner.part.hart_proof.is_some() {
-                    let _ = writeln!(built, "{field}: ({elements},),");
-                } else {
-                    let _ = writeln!(built, "{field}: [{elements}],");
-                }
+                let _ = writeln!(built, "{field}: ({elements},),");
             } else if !owner.shut.is_empty() {
                 let _ = writeln!(
                     built,

@@ -19,10 +19,33 @@ pub fn hand_over(grant: Hart1Grant) {
 #[cfg(ui_reject)]
 pub fn forge(
     bank: Hart1Routes,
-    clic: oer_soc_espressif_esp32s31_pac::clic::Clic,
+    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<1>,
     pending: HartLines<1>,
 ) -> Hart1Grant {
     InterruptGrant::new(bank, clic, None, pending) // ui-error: E0624
+}
+
+fn of_hart_1(_: oer_soc_espressif_esp32s31_pac::clic::Clic<1>) {}
+fn levels_of_hart_1(_: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<1>) {}
+
+/// What waits for hart 1's part of the CLIC takes no part of hart 0's, though both lie at one address: a part that one
+/// owner holds alone says its hart as the shared ones do.
+#[cfg(ui_reject)]
+pub fn of_the_other_hart(
+    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<0>,
+    levels: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<0>,
+) {
+    of_hart_1(clic); // ui-error: E0308
+    levels_of_hart_1(levels); // ui-error: E0308
+}
+
+/// Its own it takes.
+pub fn of_its_hart(
+    clic: oer_soc_espressif_esp32s31_pac::clic::Clic<1>,
+    levels: oer_soc_espressif_esp32s31_pac::clic::ClicObserver<1>,
+) {
+    of_hart_1(clic);
+    levels_of_hart_1(levels);
 }
 
 /// Only hart 1's proof makes hart 1's controller.

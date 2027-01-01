@@ -51,8 +51,8 @@ impl LaunchPermit {
     /// 1's CLIC parts and pending bytes.
     pub(crate) fn new(
         peripherals: SecondaryLaunchPeripherals,
-        clic: Clic,
-        clic_observer: ClicObserver,
+        clic: Clic<1>,
+        clic_observer: ClicObserver<1>,
         clic_pending: &'static ClicPending<1>,
         clic_enables: &'static ClicEnables<1>,
         monitor: BusMonitor,

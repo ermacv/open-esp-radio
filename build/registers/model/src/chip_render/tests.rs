@@ -606,7 +606,7 @@ fn a_geometry_without_harts_or_with_its_boot_hart_outside_is_refused() {
 #[test]
 fn an_instance_without_hart_local_keeps_one_claim_and_one_check() {
     let rust = rendered();
-    assert!(!rust.contains("super::HARTS]"), "{rust}");
+    assert!(!rust.contains("<const H: u8, "), "{rust}");
     assert_eq!(
         rust.matches("oer_portable_machine_mmio::check::disjoint_blocks(")
             .count(),

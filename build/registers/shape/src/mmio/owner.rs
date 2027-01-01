@@ -75,7 +75,7 @@ pub enum Held {
     /// Reads alone: the owner gave up their writes. A `copy` one is `Copy`.
     Read { copy: bool },
     /// By every execution context at once, through `&self`. With a hart's
-    /// proof the owner is one type a hart, and its stores are the caller's.
+    /// proof its stores are the caller's, each for that proof.
     /// A `copy` one is `Copy`: each of its holders has a value of its own.
     Shared { hart_proof: bool, copy: bool },
 }
@@ -92,6 +92,9 @@ pub struct Owner<'a> {
     pub description: Option<&'a str>,
     pub sources: &'a [String],
     pub held: Held,
+    /// Each hart reaches its own copy of the words: the owner is one type a hart, whose number is its first
+    /// argument, so that what waits for one hart's takes no other's.
+    pub hart_local: bool,
     pub words: &'a Reached,
     /// The type of the division it is a member of, if several owners divide
     /// one block.
@@ -147,8 +150,8 @@ impl Owner<'_> {
 
     /// The generics of its type's methods and their use, a hart's before
     /// the place.
-    fn hart(&self) -> (&'static str, &'static str) {
-        if self.hart_proof() {
+    pub fn hart(&self) -> (&'static str, &'static str) {
+        if self.hart_local {
             ("const H: u8, ", "H, ")
         } else {
             ("", "")
@@ -298,8 +301,6 @@ pub fn render_owner(
     } else {
         "#[must_use = \"dropping a register owner permanently loses its register authority\"]\n"
     };
-    // A shared part with a hart's proof is one type a hart: its stores take
-    // that hart's proof.
     let (hart, hart_use) = owner.hart();
     line(
         output,
@@ -332,8 +333,8 @@ pub fn render_owner(
         line(
             output,
             format_args!(
-                "impl<P: oer_portable_machine_mmio::Placement> Clone for {name}<P> {{\nfn clone(&self) -> Self {{\n*self\n}}\n}}\n\n\
-             impl<P: oer_portable_machine_mmio::Placement> Copy for {name}<P> {{}}\n"
+                "impl<{hart}P: oer_portable_machine_mmio::Placement> Clone for {name}<{hart_use}P> {{\nfn clone(&self) -> Self {{\n*self\n}}\n}}\n\n\
+             impl<{hart}P: oer_portable_machine_mmio::Placement> Copy for {name}<{hart_use}P> {{}}\n"
             ),
         );
     }
@@ -588,9 +589,11 @@ pub fn render_division(output: &mut String, division: &Division<'_>) {
              pub type {name}Claim = oer_portable_machine_mmio::Block<{place}, {name}>;\n\n"
         )
     });
+    // One block is one hart's: each of its members says the same hart.
+    let (hart, hart_use) = members.first().map_or(("", ""), Owner::hart);
     let parts = members
         .iter()
-        .map(|owner| format!("{}<P>", owner.name))
+        .map(|owner| format!("{}<{hart_use}P>", owner.name))
         .collect::<Vec<_>>()
         .join(", ");
     let words = members
@@ -619,16 +622,16 @@ pub fn render_division(output: &mut String, division: &Division<'_>) {
          impl oer_portable_machine_mmio::Divided for {name} {{\ntype Division = ({words},);\n}}\n\n\
          {claim}\
          /// Divide the block into its parts.\n\
-         #[inline]\npub fn {snake}_divide<P: oer_portable_machine_mmio::Placement>(block: oer_portable_machine_mmio::Block<P, {name}>) -> ({parts},) {{\n\
+         #[inline]\npub fn {snake}_divide<{hart}P: oer_portable_machine_mmio::Placement>(block: oer_portable_machine_mmio::Block<P, {name}>) -> ({parts},) {{\n\
          let ({bindings},) = block.divide();\n\
          ({wrapped},)\n}}\n\n\
          /// Join the block again from every part of it: the reverse of [`{snake}_divide`].\n\
-         #[inline]\npub fn {snake}_join<P: oer_portable_machine_mmio::Placement>(({wrapped},): ({parts},)) -> oer_portable_machine_mmio::Block<P, {name}> {{\n\
+         #[inline]\npub fn {snake}_join<{hart}P: oer_portable_machine_mmio::Placement>(({wrapped},): ({parts},)) -> oer_portable_machine_mmio::Block<P, {name}> {{\n\
          oer_portable_machine_mmio::Block::join(({bindings},))\n}}\n\n\
          /// The parts over host memory: one owner per part.\n\
-         pub type {name}HostParts<'w> = ({},);\n\n\
+         pub type {name}HostParts<'w, {hart}> = ({},);\n\n\
          /// The parts over host memory, for tests of their accessors.\n\
-         pub fn {snake}_host(words: &mut [u32]) -> Result<{name}HostParts<'_>, oer_portable_machine_mmio::HostTooSmall> {{\n\
+         pub fn {snake}_host<{hart}>(words: &mut [u32]) -> Result<{name}HostParts<'_, {hart_use}>, oer_portable_machine_mmio::HostTooSmall> {{\n\
          oer_portable_machine_mmio::Block::host(words).map({snake}_divide)\n}}\n",
             division.of,
             members
@@ -644,7 +647,10 @@ pub fn render_division(output: &mut String, division: &Division<'_>) {
             ),
             members
                 .iter()
-                .map(|owner| format!("{}<oer_portable_machine_mmio::Host<'w>>", owner.name))
+                .map(|owner| format!(
+                    "{}<{hart_use}oer_portable_machine_mmio::Host<'w>>",
+                    owner.name
+                ))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),

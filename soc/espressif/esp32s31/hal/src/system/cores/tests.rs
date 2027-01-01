@@ -600,8 +600,8 @@ pub(in crate::system) mod launch {
             .expect("a held hart starts")
             .into_controller(oer_portable_machine_riscv::OnHart::host());
         drop(controller);
-        let (_, config) =
-            oer_soc_espressif_esp32s31_pac::clic::clic_host(&mut permit.clic).expect("host CLIC");
+        let (_, config) = oer_soc_espressif_esp32s31_pac::clic::clic_host::<1>(&mut permit.clic)
+            .expect("host CLIC");
         assert_eq!(
             u32::from(crate::system::platform::interrupt_controller::facts::LEVEL_BITS),
             config.read_int_config().mnlbits().get()

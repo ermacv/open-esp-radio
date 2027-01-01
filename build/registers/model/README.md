@@ -596,7 +596,13 @@ loading refuses one that
 - has a mux before no clock of the unit: a mux has the name of the clock it stands before, or
   `<clock>-<source>` where several select that clock's source (`wifi-osc-slow`, `wifi-32k`);
 - has a field that gates, resets or selects another block's input;
-- is hart-local.
+- is hart-local where the unit is not, or is not where the unit is.
+
+A unit of which each hart has its own block says `hart-local = true`. Its instance then is hart-local
+too, and binds each role once for each hart, by the role's name with the hart's number behind it (the
+unit asks for `core`, the instance binds `core0` and `core1`). A `shared` division of it takes its
+hart's proof with each store, and its only stores are the unit's `[[images]]`: whole bytes of an array
+that it holds, one method an image.
 
 ### Fixed clocks, resets and selectors
 
@@ -1315,18 +1321,18 @@ What a write does with the lanes it does not set:
   another lists. Two blocks share one word only as disjoint bytes of it.
   An observed shared byte is no claim: its shared part's block lists it.
 - **Hart-local claims.** A part or division on a `hart-local` instance is
-  claimed once per hart: its partition member is
-  `[Owner; super::HARTS]`, element `h` hart `h`'s own copy, accessed only
-  on hart `h`. `Claims` lists its claim once per hart, hart 0 first. The
+  claimed once per hart, and each owner of it is one type a hart,
+  `Owner<H>`: its partition member is a tuple, `(Owner<0>, Owner<1>,)`,
+  element `h` hart `h`'s own copy, accessed only on hart `h`. So what waits
+  for one hart's part takes no other's, whether one owner holds it or every
+  context. `Claims` lists its claim once per hart, hart 0 first. The
   ownership module then has one `disjoint_blocks` check per hart context,
   over every other block and that hart's hart-local blocks, so two harts'
   copies at one address are never compared. A `shared` part on a
   hart-local instance names the proof of a hart its stores take
   (`hart-proof`, a type path generic over the hart, such as
   `oer_portable_machine_riscv::OnHart`), and is refused without one; a proof on any
-  other part is refused. Its owner is one type a hart (`Owner<H>`), its
-  partition member a tuple of each hart's copy, `(Owner<0>, Owner<1>,)`.
-  It reads nothing and has no generic store: its only stores are its
+  other part is refused. It reads nothing and has no generic store: its only stores are its
   `whole-word` fixed images of a byte array it holds whole, one method an
   image, `name(&self, index, &Proof<H>)`, each storing the whole byte
   through `&self` (the CLIC's pending bytes, `pend_line` and

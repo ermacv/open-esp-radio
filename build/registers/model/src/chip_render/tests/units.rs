@@ -850,3 +850,109 @@ fn a_unit_lies_in_its_vendor_s_directory_and_its_type_is_one() {
         "{unread}"
     );
 }
+
+/// The unit as a block that each of two harts has its own of, its counter's word a byte array that every context
+/// stores, and one instance of it. `beside` is applied to the chip's own files.
+fn of_each_hart(edits: &[(&str, &str)]) -> Result<String, String> {
+    let mut of_each = vec![
+        ("[inputs]", "hart-local = true\n\n[inputs]"),
+        (
+            "name = \"CONTROL\"\noffset = 0x0\n",
+            "name = \"PENDING%s\"\noffset = 0x0\nwidth = 8\ndim = { count = 2, stride = 1 }\n",
+        ),
+        (
+            "registers = [\"CONTROL\"]",
+            "registers = [\"PENDING%s\"]\nshared = true",
+        ),
+        (
+            "[[divisions]]\nname = \"FirstInterrupt\"",
+            "[[images]]\nname = \"pend\"\nregister = \"PENDING%s\"\nvalue = 1\nsources = [\"PULSE_MANUAL\"]\n\n[[divisions]]\nname = \"FirstInterrupt\"",
+        ),
+        (
+            "extent = { size = 0x100 }\nsources = [\"SRC_HEADER\"]\nclocks = [{ role = \"count\", field = \"RADIO0.RAD_ENABLE.RX\", sources = [\"SRC_HEADER\"] }]",
+            "extent = { size = 0x100 }\nsources = [\"SRC_HEADER\"]\nhart-local = { sources = [\"SRC_HEADER\"] }\nclocks = [{ role = \"count0\", field = \"RADIO0.RAD_ENABLE.RX\", sources = [\"SRC_HEADER\"] }, { role = \"count1\", field = \"RADIO1.RAD_CONFIG.RAD_ENABLE\", sources = [\"SRC_HEADER\"] }]",
+        ),
+    ];
+    of_each.extend_from_slice(edits);
+    let mut texts = texts(&of_each);
+    // One instance: the second's rows go.
+    let from = texts[2].find("[[instances]]\nname = \"PULSE1\"").unwrap();
+    let to = texts[2].find("[[interrupts]]").unwrap();
+    texts[2].replace_range(from..to, "");
+    let from = texts[2]
+        .find("[[interrupts]]\nname = \"PULSE1_FIRST\"")
+        .unwrap();
+    let to = texts[2].find("[[unbound-interrupts]]").unwrap();
+    texts[2].replace_range(from..to, "");
+    let from = texts[3]
+        .find("[[partitions.parts]]\nname = \"First1\"")
+        .unwrap();
+    let to = texts[3].rfind("[[partitions]]").unwrap();
+    texts[3].replace_range(from..to, "");
+    let platform = crate::synthetic::platform(2);
+    rendered_beside(
+        &texts,
+        &[
+            ("chip.toml", "count = 7", "count = 5"),
+            ("platform.toml", "", &platform),
+        ],
+    )
+}
+
+#[test]
+fn a_unit_s_block_of_each_hart_is_claimed_once_a_hart_and_each_part_says_its_hart() {
+    let rust = of_each_hart(&[]).unwrap();
+    let module = "oer_ip_vendor_pulse_block::registers";
+    for (member, division) in [
+        ("counter0", "Counter"),
+        ("first0", "FirstInterrupt"),
+        ("second0", "SecondInterrupt"),
+    ] {
+        let place = "oer_portable_machine_mmio::At<super::instances::Pulse0>";
+        let tuple = format!(
+            "pub {member}: ({module}::{division}<0, {place}>, {module}::{division}<1, {place}>,),"
+        );
+        assert!(rust.contains(&tuple), "{tuple}\n{rust}");
+    }
+    let claims = rust
+        .lines()
+        .find(|line| line.starts_with("pub type Claims"))
+        .unwrap();
+    assert_eq!(claims.matches("CounterWords>").count(), 2, "{claims}");
+    // A check a hart, each with that hart's copy once.
+    let checks = rust
+        .split("check::disjoint_blocks(")
+        .skip(1)
+        .map(|check| {
+            check
+                .matches("registers::CounterWords as oer_portable_machine_mmio::Registers>::WORDS")
+                .count()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(checks, [1, 1]);
+}
+
+#[test]
+fn an_instance_is_each_hart_s_own_where_its_unit_is_and_binds_a_role_once_a_hart() {
+    let said = of_each_hart(&[("hart-local = { sources = [\"SRC_HEADER\"] }\n", "")]).unwrap_err();
+    assert!(
+        said.contains("is every hart's, and each hart has its own of PULSE"),
+        "{said}"
+    );
+    let said = of_each_hart(&[("hart-local = true\n", "")]).unwrap_err();
+    assert!(
+        said.contains("a block that each hart has its own of"),
+        "{said}"
+    );
+    let said = of_each_hart(&[("role = \"count1\"", "role = \"count\"")]).unwrap_err();
+    assert!(
+        said.contains("binds the clock count, which PULSE does not ask for"),
+        "{said}"
+    );
+    let second = ", { role = \"count1\", field = \"RADIO1.RAD_CONFIG.RAD_ENABLE\", sources = [\"SRC_HEADER\"] }";
+    let said = of_each_hart(&[(second, "")]).unwrap_err();
+    assert!(
+        said.contains("leaves the clock count1 of PULSE unbound"),
+        "{said}"
+    );
+}

@@ -27,7 +27,7 @@ const LOOKS: u32 = 10_000;
 
 /// A second claim of hart `H`'s lines.
 struct Lines<const H: u8> {
-    seen: ClicObserver,
+    seen: ClicObserver<H>,
     enables: ClicEnables<H>,
 }
 

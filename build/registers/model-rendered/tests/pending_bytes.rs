@@ -26,7 +26,7 @@ fn pend() {
     // The whole byte, and no other byte of its word.
     assert_eq!(memory[0x70 / 4], 0xffff_0100);
     {
-        let (task, _irq) = radio::radio0_host(&mut memory).unwrap();
+        let (task, _irq) = radio::radio0_host::<1>(&mut memory).unwrap();
         assert_eq!(task.read_half(Index::constant::<1>()).v(), 1);
         assert_eq!(task.read_half(Index::constant::<0>()).v(), 0);
     }
