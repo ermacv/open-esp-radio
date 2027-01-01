@@ -862,8 +862,8 @@ fn a_response_behind_a_switch_names_the_new_channel() {
             permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
-        ap.set_profile(&profile()).unwrap();
-        ap.start(channel(1), BEACONS, &mut random).unwrap();
+        ap.start(&profile(), channel(1), BEACONS, &mut random)
+            .unwrap();
         macro_rules! run {
             () => {
                 serve!(engine, radio, access_point, port, ap, &mut random)
@@ -927,8 +927,8 @@ fn a_machine_serves_a_client_over_its_lanes() {
             permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
-        ap.set_profile(&profile()).unwrap();
-        ap.start(channel(1), BEACONS, &mut random).unwrap();
+        ap.start(&profile(), channel(1), BEACONS, &mut random)
+            .unwrap();
         macro_rules! run {
             () => {
                 serve!(engine, radio, access_point, port, ap, &mut random)
@@ -1038,12 +1038,12 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
             permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
-        ap.set_profile(&profile()).unwrap();
         let on = channel(1).supported();
         let mut cx = Context::from_waker(Waker::noop());
         for _ in 0..3 {
             let before = port.published().len();
-            ap.start(channel(1), BEACONS, &mut random).unwrap();
+            ap.start(&profile(), channel(1), BEACONS, &mut random)
+                .unwrap();
             started!(
                 serve!(engine, radio, access_point, port, ap, &mut random),
                 port

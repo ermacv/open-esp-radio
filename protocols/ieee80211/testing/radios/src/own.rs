@@ -42,6 +42,7 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
 };
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_roles_ap::security_policy::RsnOverriding;
+use oer_protocols_ieee80211_core_roles_sta::machine::StaProfile;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
@@ -117,6 +118,8 @@ struct Application<'id, T, P> {
     log: Log,
     curve: Curve<ResponderAsker>,
     retired: Option<Retired<'id, T, P, ToTakeDown>>,
+    /// The network of the next Start.
+    serves: ApProfile<CLIENTS>,
 }
 
 impl<'r, 'p, 'id, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Alone<'r, 'p, 'id, 'b, 'c, 'q, 'w>, T>
@@ -127,11 +130,7 @@ impl<'r, 'p, 'id, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Alone<'r, 'p, 'id, 'b, 'c,
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
-    fn names(
-        _: &mut Controller<'_, 'id, Alone<'r, 'p, 'id, 'b, 'c, 'q, 'w>, T, ToTakeDown>,
-        _: bool,
-        _: Network,
-    ) {
+    fn names(&mut self, _: StaProfile<ModelCaps>) {
         panic!("no station is there");
     }
     fn asks(order: &<Alone<'r, 'p, 'id, 'b, 'c, 'q, 'w> as Roles<'id>>::Order) -> Asks {
@@ -147,15 +146,20 @@ impl<'r, 'p, 'id, 'b, 'c, 'q, 'w, T> Above<'id, Alone<'r, 'p, 'id, 'b, 'c, 'q, '
 {
     type Down = ToTakeDown;
 
-    fn command(&mut self) -> Option<Command<'id, AccessPointAsk<'id>>> {
+    fn command(
+        &mut self,
+        takes: impl FnOnce(
+            Command<'id, AccessPointAsk<'_, 'id, CLIENTS>>,
+        ) -> Result<(), AccessPointRefused<'id>>,
+    ) -> Option<Result<(), AccessPointRefused<'id>>> {
         let command = match self.log.asks.front()? {
-            Do::Start => Command::Role(AccessPointAsk::Start(self.start.take()?)),
+            Do::Start => Command::Role(AccessPointAsk::Start(self.start.take()?, &self.serves)),
             Do::Stop => Command::Role(AccessPointAsk::Stop(self.stop.take()?)),
             Do::ShutDown => Command::ShutDown(self.shutdown.take()?),
             other => panic!("{other:?} is no command"),
         };
         self.log.asks.pop_front();
-        Some(command)
+        Some(takes(command))
     }
     fn refused(&mut self, refused: AccessPointRefused<'id>) {
         let told = own_refused(refused, &mut self.start, &mut self.stop);
@@ -442,10 +446,7 @@ let access_point = AccessPoint::<
                                             shutdown: Some(shutdown),
                                             log: Log::new(),
                                             curve: engine,
-                                            retired: None,
-                                        };
-                                        controller
-                                            .set_profile(&ApProfile {
+                                            serves: ApProfile {
                                                 ssid: Ssid::new(name).unwrap(),
                                                 security: match plan.network {
                                                     Network::Open => ApSecurity::Open,
@@ -480,8 +481,9 @@ let access_point = AccessPoint::<
                                                 },
                                                 dtim_period: DtimPeriod::new(1).unwrap(),
                                                 limit: ApClientLimit::ALL,
-                                            })
-                                            .unwrap();
+},
+                                            retired: None,
+                                        };
                                         let mut lanes = AccessPointLanes {
                                             radio: &mut radio_up,
                                             access_point: &mut access_point_up,

@@ -89,6 +89,8 @@ fails it, and so does a stale entry.
 | | That a block's enable is one constant at its start and zero at its end, that its line is closed first at an end, and that no guard outlives its block | review |
 | | `layers/`: the HAL's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
+| An application has handles | The ends that a role's desk gives are private to its handles and watches (`protocols/ieee80211/runtime/src/handles.rs`), so an application of a radio cannot hold one | build |
+| | The rest: an application's own exchanges, its logic in its start, a default of what it decides | review |
 | Runtime panics | Lints: `unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`, `string_slice`, `arithmetic_side_effects`, `todo`, `unimplemented` | build |
 | | Lints: `disallowed_macros`, `disallowed_methods` and `disallowed_types`, over the catalogue of `clippy.toml` (the assertions, the library's `pin!`, the methods that panic, the types an image does not name) | build |
 | | A shift by the width or more, and an index of a map: no lint sees them | review |

@@ -70,16 +70,12 @@ fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
         installed(|mint| {
             let world = World::with_builder::<2>(mint, 3, |mut config, resources| {
                 config.tx_block_ack = policy;
-                let (mut station, credits) = Station::build(
+                Station::build(
                     std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit())),
                     config,
                     resources,
                     CAPACITY,
-                );
-                station
-                    .set_profile(test_profile(StaSecurity::Open))
-                    .unwrap();
-                (station, credits)
+                )
             });
             let world = connect_open_world(world);
             let link = world.link.as_ref().expect("the holder keeps the link");

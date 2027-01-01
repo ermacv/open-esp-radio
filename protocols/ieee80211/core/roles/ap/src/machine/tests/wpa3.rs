@@ -294,7 +294,7 @@ fn a_protected_leave_keeps_its_link_until_the_last_frame_is_out() {
 fn a_handshake_carries_the_network_s_elements_and_both_group_keys_of_its_run() {
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
-    bench.ap.set_profile(&profile(wpa3(), CLIENTS)).unwrap();
+    bench.network = profile(wpa3(), CLIENTS);
     let mut keys = Vec::new();
     for _ in 0..2 {
         bench.start();
@@ -364,16 +364,21 @@ fn a_run_draws_every_key_or_does_not_start() {
     }
     let mut slot = MaybeUninit::uninit();
     let mut bench = Bench::idle(&mut slot);
-    bench.ap.set_profile(&profile(wpa3(), CLIENTS)).unwrap();
+    bench.network = profile(wpa3(), CLIENTS);
     // The GTK, the IGTK and the key of the tokens.
     for draws in 0..3 {
         assert_eq!(
-            bench.ap.start(channel(6), INTERVAL, &mut Ends(draws)),
+            bench
+                .ap
+                .start(&bench.network, channel(6), INTERVAL, &mut Ends(draws)),
             Err(ApStartRefused::NoRandom)
         );
         assert_eq!(bench.steps(), "");
     }
-    bench.ap.start(channel(6), INTERVAL, &mut Ends(3)).unwrap();
+    bench
+        .ap
+        .start(&bench.network, channel(6), INTERVAL, &mut Ends(3))
+        .unwrap();
     assert_eq!(bench.steps(), "bss starts");
 }
 
@@ -919,7 +924,7 @@ fn a_finished_run_leaves_its_operation_to_the_engine() {
         bench.ap.finish();
         assert_eq!(bench.steps(), "bss stops");
         assert_eq!(bench.stopped(), "stopped");
-        bench.ap.set_profile(&profile(security(), CLIENTS)).unwrap();
+        bench.network = profile(security(), CLIENTS);
         bench.start();
         // One operation of an asker at a time: the next one waits for it.
         let (_, frame) = Client::wpa3(2).commit();

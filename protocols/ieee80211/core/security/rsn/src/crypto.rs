@@ -8,6 +8,7 @@ use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::{
     eapol::KeyDataElements, element::ElementId, security::overriding::RsnVariant,
 };
+use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::Akm;
@@ -163,6 +164,11 @@ impl Pmk {
     /// association which derived it.
     pub fn duplicate(&self) -> Self {
         Self(self.0)
+    }
+
+    /// Whether `other` is the same key, compared in constant time.
+    pub fn is(&self, other: &Self) -> bool {
+        self.0.ct_eq(&other.0).into()
     }
 
     /// Copy borrowed material straight into its zeroizing owner.

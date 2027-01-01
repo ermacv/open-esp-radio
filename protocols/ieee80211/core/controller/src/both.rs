@@ -15,18 +15,15 @@ use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, M
 use oer_protocols_ieee80211_core_datapath::engine::Readers;
 use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPointTypes, ApDrop};
-use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
-use oer_protocols_ieee80211_core_roles_sta::machine::{
-    StaProfile, StaProfileRefused, StaRxError, StaTypes,
-};
+use oer_protocols_ieee80211_core_roles_sta::machine::{StaRxError, StaTypes};
 
+use crate::access_point::AccessPointAsk;
 use crate::access_point::{AccessPointAlone, AccessPointFailure, AccessPointUnit};
 use crate::failing::RadioFailure;
+use crate::station::StationAsk;
 use crate::station::{StationAlone, StationUnit};
-use crate::{
-    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
-};
+use crate::{AllHome, Arbitrated, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants};
 
 /// Of the station, or of the access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,10 +116,7 @@ impl<
     >;
     type Channel = BssChannel<K>;
     type ArbiterPath = S::ArbiterPath;
-    type Ask = Of<
-        <Sta<'r, 'id, S, K> as Roles<'id>>::Ask,
-        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ask,
-    >;
+    type Ask<'a> = Of<StationAsk<'a, 'id, K>, AccessPointAsk<'a, 'id, CLIENTS>>;
     type Refused = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Refused,
         <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Refused,
@@ -177,7 +171,7 @@ impl<
         }
     }
 
-    fn command(&mut self, ask: Self::Ask, life: Stays) -> Result<(), Self::Refused> {
+    fn command(&mut self, ask: Self::Ask<'_>, life: Stays) -> Result<(), Self::Refused> {
         match ask {
             Of::Station(ask) => self.station.command(ask, life).map_err(Of::Station),
             Of::AccessPoint(ask) => self
@@ -374,45 +368,5 @@ impl<
             station: self.station.gives()?,
             access_point: self.access_point.gives()?,
         })
-    }
-}
-
-impl<
-    'id,
-    S: StaTypes,
-    T: AccessPointTypes,
-    K: Ieee80211Capabilities,
-    L,
-    D,
-    const CLIENTS: usize,
-    const EXCHANGES: usize,
-> Controller<'_, 'id, Both<'_, '_, 'id, S, T, K, CLIENTS, EXCHANGES>, L, D>
-{
-    /// Name the network that the station joins next.
-    ///
-    /// # Errors
-    ///
-    /// As of a station alone: the profile comes back.
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    pub fn set_station_profile(
-        &mut self,
-        profile: StaProfile<K>,
-    ) -> Result<(), StaProfileRefused<K>> {
-        self.roles.station.names(profile)
-    }
-
-    /// Name the network that the access point serves next.
-    ///
-    /// # Errors
-    ///
-    /// As of an access point alone.
-    pub fn set_access_point_profile(
-        &mut self,
-        profile: &ApProfile<CLIENTS>,
-    ) -> Result<(), ApServes> {
-        self.roles.access_point.names(profile)
     }
 }

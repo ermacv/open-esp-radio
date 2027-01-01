@@ -115,7 +115,7 @@ use crate::client::{
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ClientAgreements};
-use crate::profile::{ApClientLimit, ApProfile, ApSecurity, ApServes};
+use crate::profile::{ApClientLimit, ApProfile};
 use crate::security_policy::{ApSecurityPolicy, LONGEST_ELEMENTS};
 
 mod admission;
@@ -127,7 +127,7 @@ mod run;
 use admission::{Admission, SaeAdmission, admit, admit_proven, place_for_newcomer};
 pub use courier::{AccessPointPermits, AccessPointTypes, BssPermits, ClientRooms, ClientTickets};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
-use run::{Air, Cleared, Goes, MayStart, NetworkKeys, Phase, Run, RunStep, Security};
+use run::{Air, Cleared, Goes, MayStart, NetworkKeys, Phase, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -467,8 +467,6 @@ pub enum ApDrop {
 /// Why the network does not start.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ApStartRefused {
-    /// No network was given ([`AccessPoint::set_profile`]).
-    NoNetwork,
     /// The present run has not told that it stopped.
     Serving,
     /// The random source gave no group keys.
@@ -877,60 +875,8 @@ impl<
         }
     }
 
-    /// Whether a network was named ([`Self::set_profile`]).
-    pub const fn has_profile(&self) -> bool {
-        matches!(self.life, Life::Given(..))
-    }
-
-    /// Name the network the next run serves, in place of the last one, whose
-    /// secrets erase. The access point keeps a copy of `profile`, since it
-    /// serves the network at every start; the application's own is untouched.
-    ///
-    /// # Errors
-    ///
-    /// The access point serves.
-    pub fn set_profile(&mut self, profile: &ApProfile<CLIENTS>) -> Result<(), ApServes> {
-        if self.phase() != Phase::Idle {
-            return Err(ApServes);
-        }
-        self.life = Life::Given(
-            Network {
-                ssid: profile.ssid,
-                dtim_period: profile.dtim_period,
-                limit: profile.limit,
-            },
-            match &profile.security {
-                ApSecurity::Open => Security::Open(Run::Idle),
-                ApSecurity::Wpa2 { pmk } => Security::Wpa2 {
-                    pmk: pmk.duplicate(),
-                    run: Run::Idle,
-                },
-                ApSecurity::Wpa2AndWpa3 {
-                    pmk,
-                    credential,
-                    transition,
-                    overriding,
-                } => Security::Wpa2AndWpa3 {
-                    transition: *transition,
-                    overriding: *overriding,
-                    pmk: pmk.duplicate(),
-                    credential: credential.duplicate(),
-                    run: Run::Idle,
-                },
-                ApSecurity::Wpa3 {
-                    credential,
-                    transition,
-                } => Security::Wpa3 {
-                    transition: *transition,
-                    credential: credential.duplicate(),
-                    run: Run::Idle,
-                },
-            },
-        );
-        Ok(())
-    }
-
-    /// Start the network on `channel`, where the radio is, with a beacon each `interval`. A protected one
+    /// Start `network` on `channel`, where the radio is, with a beacon each `interval`. The access point keeps a copy of it
+    /// for the run, and the last one's secrets erase. A protected one
     /// draws its group keys here, so that no run continues another's packet numbers.
     ///
     /// The channel is one that the composition made with this access point's advertisement. No other
@@ -942,11 +888,12 @@ impl<
     /// # use oer_portable_crypto_contracts_engine::random::RandomSource;
     /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
     /// # use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
+    /// # use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
     /// fn starts<T: AccessPointTypes, K: Ieee80211Capabilities, R: RandomSource>(
     ///     access_point: &mut AccessPoint<'_, '_, T, K, 4, 1>,
-    ///     (channel, interval, random): (SupportedChannel<K>, BeaconInterval, &mut R),
+    ///     (network, channel, interval, random): (&ApProfile<4>, SupportedChannel<K>, BeaconInterval, &mut R),
     /// ) {
-    ///     let _started = access_point.start(channel, interval, random);
+    ///     let _started = access_point.start(network, channel, interval, random);
     /// }
     /// ```
     /// ```
@@ -955,28 +902,30 @@ impl<
     /// # use oer_portable_crypto_contracts_engine::random::RandomSource;
     /// # use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
     /// # use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
+    /// # use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
     /// fn starts<T: AccessPointTypes, K: Ieee80211Capabilities, R: RandomSource>(
     ///     access_point: &mut AccessPoint<'_, '_, T, K, 4, 1>,
-    ///     (channel, interval, random): (BssChannel<K>, BeaconInterval, &mut R),
+    ///     (network, channel, interval, random): (&ApProfile<4>, BssChannel<K>, BeaconInterval, &mut R),
     /// ) {
-    ///     let _started = access_point.start(channel, interval, random);
+    ///     let _started = access_point.start(network, channel, interval, random);
     /// }
     /// ```
     ///
     /// # Errors
     ///
-    /// Nothing changed.
+    /// No network runs by this.
     pub fn start<R: RandomSource>(
         &mut self,
+        network: &ApProfile<CLIENTS>,
         channel: BssChannel<K>,
         interval: BeaconInterval,
         random: &mut R,
     ) -> Result<(), ApStartRefused> {
-        let Life::Given(_, security) = &mut self.life else {
-            return Err(ApStartRefused::NoNetwork);
-        };
         if matches!(self.courier, Courier::Empty) {
             return Err(ApStartRefused::NoPermits);
+        }
+        if self.phase() != Phase::Idle {
+            return Err(ApStartRefused::Serving);
         }
         // DEPARTURE: at 40 MHz in 2.4 GHz IEEE Std 802.11-2024, 11.15.3.2 has an access point scan for overlapping
         // networks before it starts, and 11.15.12 has it go to 20 MHz while it serves, when a client or a neighbour
@@ -989,7 +938,19 @@ impl<
             interval,
             goes: Goes::Stays,
         };
-        security.start(air, random)?;
+        // The secrets of the last one go first, so that the next ones are made where they stay.
+        self.life = Life::Bare;
+        self.life = Life::Given(
+            Network {
+                ssid: network.ssid,
+                dtim_period: network.dtim_period,
+                limit: network.limit,
+            },
+            Security::of(&network.security),
+        );
+        if let Life::Given(_, security) = &mut self.life {
+            security.start(air, random)?;
+        }
         self.protection = ApBssProtection::default();
         Ok(())
     }
@@ -1058,8 +1019,7 @@ impl<
     }
 
     /// End this run after the port's stop, in place. The port's stop is the end of the run's keys
-    /// and links: no client is told, and every secret of the run is erased; the network stays for
-    /// the next [`Self::start`]. The engine still has the facts of its BSS: once the frames and the
+    /// and links: no client is told, and every secret of the run is erased. The engine still has the facts of its BSS: once the frames and the
     /// words that are on their way ended it is told to stop it, and that end brings their place back
     /// and [`ApNotice::Stopped`]. An operation on its way is waited for as in [`Self::stop`]: by the
     /// permits alone.

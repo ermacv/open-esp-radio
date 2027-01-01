@@ -75,10 +75,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // also catches another raw field added to a previously reviewed file.
     let expected = [
         ("hil/echo/src/link.rs", 1),
-        ("hil/images/access-point/src/commands.rs", 1),
         ("hil/images/network/src/channel.rs", 2),
-        // The console and the controller ask each other, both on the application's level.
-        ("hil/images/station/src/commands.rs", 1),
         ("hil/probes/esp32s31-hart-1/src/harts.rs", 3),
         // Hart 0's task asks hart 1: neither interrupts the other.
         ("soc/espressif/esp32s31/composition/src/secondary.rs", 2),

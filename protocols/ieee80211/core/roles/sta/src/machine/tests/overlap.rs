@@ -70,7 +70,7 @@ fn linked_to<'id>(mint: Mint<'id, TestPools>, width: Width, network: &[u8]) -> W
     world.station.config.association = &ELEMENTS;
     let on = active(Channel::ghz2_4(HOME, ChannelWidth::Mhz40Above).unwrap());
     world.station.config.wide_channels = std::vec![on].leak();
-    world.station.profile.as_mut().expect("the profile").phy = request(PHY_NON_HT_AND_HT, width);
+    world.joins.phy = request(PHY_NON_HT_AND_HT, width);
     join(&mut world, 0, 1, network);
     let response = with_element(&open_association_response(), &capability(true));
     world.receive(at(31), &response);

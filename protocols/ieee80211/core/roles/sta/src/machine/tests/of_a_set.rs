@@ -74,7 +74,7 @@ fn joined<'id>(
     let mut world = World::new(mint, 3);
     world.station.config.association = &ELEMENTS;
     world.station.config.policy = waits(WATCH);
-    world.station.profile.as_mut().unwrap().phy = phy;
+    world.joins.phy = phy;
     let whole = match format {
         PhyFormat::NonHt => beacon().to_vec(),
         _ => access_point_beacon(format),

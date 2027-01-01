@@ -5,11 +5,12 @@
 
 use core::convert::Infallible;
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::pin::Pin;
 
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::host_link::{Image, Mount, SaysWell, boot_identity, serve};
-use oer::esp32s31::station::{self, Addresses, Asks, NetPort, NetworkBrand, Random};
+use oer::esp32s31::station::{self, Addresses, Caps, Handles, NetPort, NetworkBrand, Random};
 use oer::esp32s31::{
     Chip, Entropy, InterruptTable, Interrupts, Root, Runner, StartFault, Time, Waits, Well,
     console, name,
@@ -45,6 +46,9 @@ type OfLink = Next<OfAddress>;
 static LINK: Place<OfLink, LanePlace<LINES>> =
     Place::new(LanePlace::new(Logs::FromTheStart(Level::Info)));
 type OfLease = Next<OfLink>;
+type OfKept = Next<OfLease>;
+/// The program's network with its secret, which each Connect is lent.
+static KEPT: Place<OfKept, MaybeUninit<StaProfile<Caps>>> = Place::new(MaybeUninit::uninit());
 /// That of the task that says the address.
 static LEASE: Place<OfLease, LanePlace<LINES>> =
     Place::new(LanePlace::new(Logs::FromTheStart(Level::Info)));
@@ -118,19 +122,20 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
     let (of_link, rights) = rights.next();
-    let (of_lease, _rights) = rights.next();
+    let (of_lease, rights) = rights.next();
+    let (of_kept, _rights) = rights.next();
     let station::Parts {
         session,
         controller,
         mut controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         network: right,
         net,
         counted: _,
         // It never stops its radio.
-        stop: _,
+        radio: _,
     } = made;
     let service = network::network(
         right,
@@ -173,7 +178,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             network: service,
             port: net,
             address: ADDRESS.take(address),
-            asks,
+            handles,
+            kept: KEPT.take(of_kept),
             secrets,
             lanes: (link, lease),
         },
@@ -191,7 +197,8 @@ struct Beside<'a, C> {
     network: Occupied<'static, Net<NetworkBrand, NetPort>>,
     port: &'static mut NetPort,
     address: &'static mut ConfigurationWatch,
-    asks: Asks,
+    handles: Handles,
+    kept: &'static mut MaybeUninit<StaProfile<Caps>>,
     secrets: Asker<'static>,
     lanes: (Lane<'static, C, LINES>, Lane<'static, C, LINES>),
 }
@@ -232,7 +239,8 @@ fn users<C: Clock>(
         network: mut service,
         port,
         address,
-        asks,
+        mut handles,
+        kept,
         mut secrets,
         lanes: (mut link_lane, mut lease_lane),
     } = beside;
@@ -276,16 +284,13 @@ fn users<C: Clock>(
                 log!(link_lane, Error, "the network's secret was not made");
                 return;
             };
-            let profile = StaProfile {
+            let network = kept.write(StaProfile {
                 ssid,
                 security: secret.into(),
                 phy: PHY,
-            };
-            let (Ok(Ok(())), _) = asks.network.ask(profile).answered().await else {
-                log!(link_lane, Error, "the station does not take the network");
-                return;
-            };
-            link::stays(asks.connect, asks.standing, timer, |stands| match stands {
+            });
+            let Handles { station, watch } = &mut handles;
+            link::stays(station, watch, network, timer, |stands| match stands {
                 LinkStands::None => {
                     log!(link_lane, Info, "no link");
                 }

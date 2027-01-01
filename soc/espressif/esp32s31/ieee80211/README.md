@@ -13,7 +13,7 @@ line of an interrupt.
 | --- | --- | --- |
 | `data_level` | the data's own, below the handlers | one installation of the port behind the other: the MAC's end, the lanes to the network, the frames of the role |
 | `Session::run` | the application's | the PHY, the temperature sensor's use, Wi-Fi's power and clocks: all of it off until the port asks for its MAC |
-| `Controller::run` | the application's | the role's machine: a station's joins, or an access point's clients; its policy, the answers to what the application asks of the role (`Asks`) and of the radio, its stop (`RadioStop`), and the secret of a network made of its password (`Asker`), by 16 rounds of a pre-shared key a turn |
+| `Controller::run` | the application's | the role's machine: a station's joins, or an access point's clients; its policy, the answers to the application's handles of the role (`Handles`) and of the radio (`Radio`), and the secret of a network made of its password (`Asker`), by 16 rounds of a pre-shared key a turn |
 | `curve` | the application's | the engine of P-256 that SAE asks, a handshake before a password's token |
 
 `place` makes all of them of the image's places, once, and touches no register. Each of the image's sources

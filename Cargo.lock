@@ -1872,6 +1872,11 @@ dependencies = [
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
  "oer-portable-time-model",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-core-controller",
+ "oer-protocols-ieee80211-core-upper-mac",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-wire",
 ]
 
 [[package]]
@@ -2082,6 +2087,7 @@ dependencies = [
  "oer-portable-time-values",
  "oer-protocols-hil-agent",
  "oer-protocols-host-link-wire",
+ "oer-protocols-ieee80211-runtime",
 ]
 
 [[package]]
@@ -4193,6 +4199,7 @@ dependencies = [
 name = "oer-protocols-ieee80211-runtime"
 version = "0.1.0"
 dependencies = [
+ "embassy-futures",
  "oer-portable-crypto-contracts-engine",
  "oer-portable-crypto-software-aes",
  "oer-portable-crypto-software-curve",

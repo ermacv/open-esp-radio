@@ -47,6 +47,7 @@ oer-hil-agent = { path = "../../agent" }
 oer-hil-services-profile = { path = "../../services/profile" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-runtime = { path = "../../../protocols/ieee80211/runtime" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 
 [lints]

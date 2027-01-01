@@ -30,6 +30,12 @@ impl<Path: PoolPath, Kind> fmt::Debug for StaCommandCredit<'_, Path, Kind> {
 }
 
 impl<'id, Path: PoolPath, Kind> StaCommandCredit<'id, Path, Kind> {
+    /// A second one, for a test that asks beside a request of its station's.
+    #[cfg(test)]
+    pub(super) const fn of_a_test() -> Self {
+        Self::new()
+    }
+
     const fn new() -> Self {
         Self {
             installation: PhantomData,
@@ -67,6 +73,23 @@ impl<Path: PoolPath> StaCommandPermission<'_, Path> {
             Self::Connect(_) => StaCommand::Connect,
             Self::BackgroundScan(_) => StaCommand::BackgroundScan,
             Self::Disconnect(_) => StaCommand::Disconnect,
+        }
+    }
+}
+
+/// What is asked of a link, by its credit: [`Station::command`](super::Station::command) takes it. A Connect goes with its
+/// network ([`Station::connect`](super::Station::connect)).
+#[must_use = "it holds its credit"]
+pub enum OfALink<'id, Path: PoolPath> {
+    BackgroundScan(StaCommandCredit<'id, Path, ScanCommand>),
+    Disconnect(StaCommandCredit<'id, Path, DisconnectCommand>),
+}
+
+impl<'id, Path: PoolPath> From<OfALink<'id, Path>> for StaCommandPermission<'id, Path> {
+    fn from(asked: OfALink<'id, Path>) -> Self {
+        match asked {
+            OfALink::BackgroundScan(credit) => Self::BackgroundScan(credit),
+            OfALink::Disconnect(credit) => Self::Disconnect(credit),
         }
     }
 }
@@ -141,8 +164,6 @@ pub enum CommandRefusal {
     /// A connection or teardown is still in progress. Wait for the Connect
     /// terminal or the lifecycle `StaNotice::Disconnected` before retrying.
     Transitioning,
-    /// Connect before any profile named the network to join.
-    NoProfile,
 }
 
 /// Why a background scan ended before covering its channel list.

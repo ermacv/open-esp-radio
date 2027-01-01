@@ -26,13 +26,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterPolicy};
 use oer_protocols_ieee80211_core_controller::access_point::{
-    AccessPointAsk, AccessPointEnded, AccessPointOrder, AccessPointParts, AccessPointPolicy,
-    AccessPointRefused, AccessPointTold, Started,
+    AccessPointAsk, AccessPointAsked, AccessPointEnded, AccessPointOrder, AccessPointParts,
+    AccessPointPolicy, AccessPointRefused, AccessPointTold, Started,
 };
 use oer_protocols_ieee80211_core_controller::both::{Both, BothDropped, Each, Of};
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::station::{
-    Connected, StationAsk, StationParts, StationPolicy, StationRefused, StationTold,
+    Connected, StationAsk, StationAsked, StationParts, StationPolicy, StationRefused, StationTold,
 };
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -54,6 +54,7 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
 use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 
+use oer_protocols_ieee80211_core_roles_sta::machine::StaProfile;
 use oer_protocols_ieee80211_core_roles_sta::machine::{GroupCapacity, Station};
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -89,7 +90,7 @@ use oer_protocols_radio_contracts_installation::branded;
 
 use crate::curve::{Curve, Owner, Right};
 use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
-use crate::network::{Air, NETWORK_ON, Network, OWN};
+use crate::network::{Air, NETWORK_ON, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     AGREEMENTS, Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted,
@@ -263,6 +264,9 @@ struct Application<'id, T, P> {
     log: Log,
     /// The engine of the station's role, and that of the access point's.
     curve: (Curve<StationAsker>, Curve<ResponderAsker>),
+    /// The networks of the next Connect and of the next Start.
+    joins: StaProfile<ModelCaps>,
+    serves: ApProfile<CLIENTS>,
     retired: Option<Retired<'id, T, P, ToTakeDown>>,
 }
 
@@ -274,13 +278,8 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'p, 'id, 's, '
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
-    fn names(
-        controller: &mut Controller<'_, 'id, Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w>, T, ToTakeDown>,
-        ours: bool,
-        network: Network,
-    ) {
-        let taken = controller.set_station_profile(profile(ours, network, 0));
-        assert!(taken.is_ok(), "the station rests between two attempts");
+    fn names(&mut self, network: StaProfile<ModelCaps>) {
+        self.joins = network;
     }
     fn asks(order: &<Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Order) -> Asks {
         match order {
@@ -358,8 +357,8 @@ pub fn own_refused<'id>(
     stop: &mut Option<Permission<'id, kind::Stop>>,
 ) -> Own {
     match ask {
-        AccessPointAsk::Start(permission) => home(start, permission),
-        AccessPointAsk::Stop(permission) => home(stop, permission),
+        AccessPointAsked::Start(permission) => home(start, permission),
+        AccessPointAsked::Stop(permission) => home(stop, permission),
     }
     Own::Refused(why)
 }
@@ -370,30 +369,35 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
 {
     type Down = ToTakeDown;
 
-    fn command(&mut self) -> Option<Command<'id, Of<StationAsk<'id>, AccessPointAsk<'id>>>> {
+    fn command(
+        &mut self,
+        takes: impl FnOnce(
+            Command<'id, <Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Ask<'_>>,
+        ) -> Result<(), Of<StationRefused<'id>, AccessPointRefused<'id>>>,
+    ) -> Option<Result<(), Of<StationRefused<'id>, AccessPointRefused<'id>>>> {
         let command = match self.log.asks.front()? {
-            Do::Connect => Of::Station(StationAsk::Connect(self.connect.take()?)),
+            Do::Connect => Of::Station(StationAsk::Connect(self.connect.take()?, &self.joins)),
             Do::Disconnect => Of::Station(StationAsk::Disconnect(self.disconnect.take()?)),
             Do::Scan => Of::Station(StationAsk::Scan(self.scan.take()?)),
-            Do::Start => Of::AccessPoint(AccessPointAsk::Start(self.start.take()?)),
+            Do::Start => Of::AccessPoint(AccessPointAsk::Start(self.start.take()?, &self.serves)),
             Do::Stop => Of::AccessPoint(AccessPointAsk::Stop(self.stop.take()?)),
             Do::ShutDown => {
                 let permission = self.shutdown.take()?;
                 self.log.asks.pop_front();
-                return Some(Command::ShutDown(permission));
+                return Some(takes(Command::ShutDown(permission)));
             }
             other => panic!("{other:?} is no command"),
         };
         self.log.asks.pop_front();
-        Some(Command::Role(command))
+        Some(takes(Command::Role(command)))
     }
     fn refused(&mut self, refused: Of<StationRefused<'id>, AccessPointRefused<'id>>) {
         match refused {
             Of::Station(StationRefused { ask, why }) => {
                 match ask {
-                    StationAsk::Connect(permission) => home(&mut self.connect, permission),
-                    StationAsk::Disconnect(permission) => home(&mut self.disconnect, permission),
-                    StationAsk::Scan(permission) => home(&mut self.scan, permission),
+                    StationAsked::Connect(permission) => home(&mut self.connect, permission),
+                    StationAsked::Disconnect(permission) => home(&mut self.disconnect, permission),
+                    StationAsked::Scan(permission) => home(&mut self.scan, permission),
                 }
                 self.log.tells(Told::Refused(why));
             }
@@ -430,6 +434,7 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
             }
             Of::Station(StationTold::Linked(_)) => Told::LinkedAgain,
             Of::Station(StationTold::TransitionOver) => Told::TransitionOver,
+            Of::Station(StationTold::TransitionUnsaid) => Told::TransitionUnsaid,
             Of::Station(StationTold::Beacons(beacons)) => Told::Beacons(beacons),
             Of::Station(StationTold::Air(air)) => Told::Air(air),
             Of::Station(StationTold::Interrupted { again, .. }) => Told::Interrupted {
@@ -799,22 +804,15 @@ let access_point = AccessPoint::<
                                                 shutdown: Some(shutdown),
                                                 log: Log::new(),
                                                 curve: engines,
-                                                retired: None,
-                                            };
-                                            controller
-                                                .set_access_point_profile(&ApProfile {
+                                                joins: profile(true, plan.network, plan.talks),
+                                                serves: ApProfile {
                                                     ssid: Ssid::new(OWN_SSID).unwrap(),
                                                     security: ApSecurity::Open,
                                                     dtim_period: DtimPeriod::new(1).unwrap(),
                                                     limit: ApClientLimit::ALL,
-                                                })
-                                                .unwrap();
-                                            let named = controller.set_station_profile(profile(
-                                                true,
-                                                plan.network,
-                                                plan.talks,
-                                            ));
-                                            assert!(named.is_ok());
+                                                },
+                                                retired: None,
+                                            };
                                             let mut lanes = BothLanes {
                                                 radio: &mut radio_up,
                                                 station: &mut station_up,

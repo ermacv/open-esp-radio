@@ -148,6 +148,11 @@ impl SaePassword {
             bytes: self.bytes.clone(),
         }
     }
+
+    /// Whether `other` is the same password. Of two of one length every octet is compared, in constant time.
+    pub fn is(&self, other: &Self) -> bool {
+        self.as_bytes().ct_eq(other.as_bytes()).into()
+    }
 }
 
 impl core::fmt::Debug for SaePassword {

@@ -120,16 +120,13 @@ fn a_station_without_a_network_takes_no_step() {
         }
         assert!(poll!(world, at(1)).is_none());
         assert_eq!(world.station.poll_deadline(), None);
-        let refused = world.command(at(1), 7, StaCommand::Connect).unwrap_err();
-        assert_eq!(refused.reason, CommandRefusal::NoProfile);
+        let refused = world.command(at(1), 7, StaCommand::Disconnect).unwrap_err();
+        assert_eq!(refused.reason, CommandRefusal::NotConnected);
         world.arbiter.ends(ArbiterEnd::Stopped);
         let mut world = restarted(world);
         world.run(at(60));
         assert!(world.frames.is_empty());
-        world
-            .station
-            .set_profile(test_profile(StaSecurity::Open))
-            .unwrap();
+        world.joins = test_profile(StaSecurity::Open);
         world.command(at(61), 8, StaCommand::Connect).unwrap();
     });
 }
