@@ -48,6 +48,40 @@ clocks = [{ role = "bus", field = "TIMG0.T0.CONFIG.EN", feed = "CPU", sources = 
 resets = { none = ["SRC_HEADER"] }
 power-domains = [{ name = "MAIN", sources = ["SRC_USE"] }]
 
+[[dma-requests]]
+controller = "BLE"
+number = 2
+direction = "out"
+instance = "PULSE"
+part = "a"
+sources = ["SRC_HEADER"]
+
+[[dma-requests]]
+controller = "BLE"
+number = 2
+direction = "in"
+instance = "TIMG0"
+sources = ["SRC_HEADER"]
+
+[[dma-requests]]
+controller = "BLE"
+number = 2
+direction = "out"
+instance = "PULSE"
+part = "b"
+sources = ["SRC_HEADER"]
+
+[[sleep-maps]]
+name = "BUS"
+fields = ["TIMG0.T0.CONFIG.EN", "TIMG0.REGCLK_0.DIV"]
+gates = [
+  { bit = 0, name = "FIRST", of = ["TIMG0", "TIMG1"] },
+  { bit = 1, name = "SECOND", of = ["BLE"], doubt = "two have it" },
+  { bit = 1, name = "THIRD", of = { unknown = "the header" }, doubt = "two have it" },
+  { bit = 2, name = "FOURTH", of = { none = ["SRC_HEADER"] } },
+]
+sources = ["SRC_HEADER"]
+
 [[interrupts]]
 name = "PULSE_A"
 source = 0
@@ -179,9 +213,34 @@ fn a_tree_has_no_gap() -> TestResult {
         ),
         ("1 = \"PLL\"", "1 = \"CPU\"", "comes of itself"),
         ("1 = \"PLL\"", "1 = \"NONE\"", "unknown selector input"),
+        ("part = \"b\"", "part = \"a\"", "stands for PULSE too"),
+        ("direction = \"in\"\n", "", "stands for PULSE too"),
         (
-            "instance = \"PULSE\"",
-            "instance = \"PULSE\"\noutput = \"A\"",
+            "controller = \"BLE\"",
+            "controller = \"NONE\"",
+            "names instance \"NONE\"",
+        ),
+        ("{ bit = 0", "{ bit = 3", "has no row of bit 0"),
+        ("{ bit = 2", "{ bit = 9", "outside its fields"),
+        (
+            "of = [\"BLE\"], doubt = \"two have it\"",
+            "of = [\"BLE\"]",
+            "two rows of bit 1",
+        ),
+        (
+            "of = [\"BLE\"]",
+            "of = [\"NONE\"]",
+            "names instance \"NONE\"",
+        ),
+        ("of = [\"BLE\"]", "of = []", "of nobody, and no reason"),
+        (
+            "doubt = \"two have it\"",
+            "doubt = \" \"",
+            "a doubt says why",
+        ),
+        (
+            "name = \"PULSE_A\"\nsource = 0\ninstance = \"PULSE\"",
+            "name = \"PULSE_A\"\nsource = 0\ninstance = \"PULSE\"\noutput = \"A\"",
             "is unread",
         ),
     ] {

@@ -676,11 +676,13 @@ class = "plain"
 
 [[registers.fields]]
 name = "RST_COEX_BTMAC_APB"
+values = { dictionary = "RESET" }
 bits = "19"
 class = "plain"
 
 [[registers.fields]]
 name = "RST_COEX_BTMAC"
+values = { dictionary = "RESET" }
 bits = "20"
 class = "plain"
 

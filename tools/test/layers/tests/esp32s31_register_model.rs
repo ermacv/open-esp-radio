@@ -561,6 +561,40 @@ fn root_controls_keep_policy_dependencies_and_unestablished_relations_absent() {
     }
 }
 
+/// A field that the vendor names as a gate or a reset says so by its dictionary, in each block that
+/// keeps the clocks and the resets of others: then the model refuses the one that nobody is bound
+/// to. A bit that forces a clock on, or that keeps a block out of a reset, is neither.
+#[test]
+fn every_switch_of_a_keeper_says_what_it_is() {
+    let model = model();
+    let silent = model
+        .registers()
+        .iter()
+        .filter(|register| {
+            [
+                "HP_SYS_CLKRST",
+                "LP_PERICLKRST",
+                "LP_AON_CLKRST",
+                "CNNT_SYS",
+                "HP_ALIVE_SYS",
+                "MODEM_SYSCON",
+                "MODEM_LPCON",
+            ]
+            .contains(&register.instance.as_str())
+        })
+        .flat_map(|register| &register.fields)
+        .filter(|field| {
+            let name = field.identity.rsplit('.').next().unwrap_or_default();
+            // `CLK_EN` by itself is the gate of the block's own registers.
+            let own = ["CLK_EN", "REG_CLK_EN", "LP_AONCLKRST_CLK_EN"].contains(&name);
+            let named = name.ends_with("_CLK_EN") || name.ends_with("RST_EN");
+            named && !own && field.values.is_empty()
+        })
+        .map(|field| field.identity.as_str())
+        .collect::<Vec<_>>();
+    assert!(silent.is_empty(), "{silent:?}");
+}
+
 #[test]
 fn lp_watchdog_slow_clock_link_cites_its_consumer_and_all_established_inputs() {
     let model = model();

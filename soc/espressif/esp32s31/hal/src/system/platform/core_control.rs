@@ -7,6 +7,7 @@
 use super::{Hart, SecondaryHart};
 use oer_portable_machine_mmio::{At, Fence, Placement};
 use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0, uart0_ctrl0::RegUart0ClkSrcSel},
     hp_system::HpSysCoreStallStatus,
     instances,
@@ -144,7 +145,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     /// asserted, as ESP-IDF's single-core start leaves it.
     pub fn held(&self, core: Hart) -> bool {
         let control = self.clocks.read_hpcore_ctrl0(core.index());
-        control.reg_core_global_rst_en() && !control.reg_core_cpu_clk_en()
+        control.reg_core_global_rst_en() == Reset::Asserted
+            && control.reg_core_cpu_clk_en() == ClockGate::Disabled
     }
 
     /// Hold the selected secondary HP core: gate its CPU and CLIC clocks and
@@ -157,11 +159,9 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
                 control
-                    .clear_reg_core_cpu_clk_en()
-                    .set_reg_core_clic_clk_en(
-                        oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Disabled,
-                    )
-                    .set_reg_core_global_rst_en();
+                    .set_reg_core_cpu_clk_en(ClockGate::Disabled)
+                    .set_reg_core_clic_clk_en(ClockGate::Disabled)
+                    .set_reg_core_global_rst_en(Reset::Asserted);
             });
     }
 
@@ -173,7 +173,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn enable_cpu_clock(&mut self, core: SecondaryHart) {
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
-                control.set_reg_core_cpu_clk_en();
+                control.set_reg_core_cpu_clk_en(ClockGate::Enabled);
             });
     }
 
@@ -184,9 +184,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn enable_clic_clock(&mut self, core: SecondaryHart) {
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
-                control.set_reg_core_clic_clk_en(
-                    oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled,
-                );
+                control.set_reg_core_clic_clk_en(ClockGate::Enabled);
             });
     }
 
@@ -197,7 +195,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     pub(crate) fn release_reset(&mut self, core: SecondaryHart) {
         self.clocks
             .modify_hpcore_ctrl0(core.hart().index(), |control| {
-                control.clear_reg_core_global_rst_en();
+                control.set_reg_core_global_rst_en(Reset::Released);
             });
     }
 
@@ -257,9 +255,7 @@ impl<P: Placement> Uart0ClockRegisters<P> {
                 .set_reg_uart0_sclk_div_num(UART0_UNDIVIDED)
                 .set_reg_uart0_sclk_div_numerator(UART0_UNDIVIDED)
                 .set_reg_uart0_sclk_div_denominator(UART0_UNDIVIDED)
-                .set_reg_uart0_clk_en(
-                    oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate::Enabled,
-                );
+                .set_reg_uart0_clk_en(ClockGate::Enabled);
         });
     }
 }

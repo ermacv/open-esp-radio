@@ -24,8 +24,10 @@ The second writes the PAC and the other build outputs into `<dir>`: print
 both revisions to see what a change of the model does.
 
 `cargo registers tree --chip esp32s31` prints who hangs from what: the buses, `--by clock`, `--by power`, `--by reset`,
-`--of <instance>`. That the gates named `*_APB_CLK_EN`, `*_SYS_CLK_EN`, `*_CPU_CLK_EN` and `*_MEM_CLK_EN` let through the
+`--by sleep`, `--of <instance>`. That the gates named `*_APB_CLK_EN`, `*_SYS_CLK_EN`, `*_CPU_CLK_EN` and `*_MEM_CLK_EN` let through the
 clock they name is read from the name alone: the header describes no such field.
+Every base of the vendor's list has its row, most of them `unread`: `cargo vendor-check check peripherals --chip esp32s31`
+holds them against the list.
 
 ## Intrinsic hardware facts
 

@@ -84,13 +84,6 @@ fn steps(
 
 /// What changed between two values of the crypto clocks' word.
 fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
-    let gate = |open: bool| {
-        if open {
-            ClockGate::Enabled
-        } else {
-            ClockGate::Disabled
-        }
-    };
     let mut steps = Vec::new();
     let mut step = |changed: bool, step: Step| {
         if changed {
@@ -99,11 +92,11 @@ fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
     };
     step(
         was.reg_crypto_sys_clk_en() != is.reg_crypto_sys_clk_en(),
-        Step::System(gate(is.reg_crypto_sys_clk_en())),
+        Step::System(is.reg_crypto_sys_clk_en()),
     );
     step(
         was.reg_crypto_sec_clk_en() != is.reg_crypto_sec_clk_en(),
-        Step::Bus(gate(is.reg_crypto_sec_clk_en())),
+        Step::Bus(is.reg_crypto_sec_clk_en()),
     );
     step(
         was.reg_crypto_clk_src_sel() != is.reg_crypto_clk_src_sel(),
@@ -155,7 +148,10 @@ fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
             Step::EcdsaReleased,
         ),
     ] {
-        assert!(!is || was, "no other block's reset is asserted");
+        assert!(
+            (was, is) != (Reset::Released, Reset::Asserted),
+            "no other block's reset is asserted"
+        );
         step(was != is, released);
     }
     steps

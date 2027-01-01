@@ -7,6 +7,16 @@ name = "RTC_TIMER"
 description = "The LP main timer: a 48-bit counter on the slow clock, its two targets, the PMU's sleep wake and the LP CPU's interrupt."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_TIMER_REG_H"]
 
+[[interrupt-outputs]]
+name = "REG_0"
+description = "The line of REG_0 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L156"]
+
+[[interrupt-outputs]]
+name = "REG_1"
+description = "The line of REG_1 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L157"]
+
 [review]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_TIMER_REG_H"]
 provenance = "imported"

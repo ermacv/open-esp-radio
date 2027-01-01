@@ -645,8 +645,30 @@ power-domains = { unknown = "what was searched" }   # no source says it
 - **The bus is not said but follows**: an instance lies whole in one range of one bus. Ranges do not overlap,
   and the order of the power domains has no ring.
 
+Two lists of the root go with it:
+
+```toml
+[[dma-requests]]
+controller = "DMA2D"
+number = 2
+direction = "in"                # only where the number means another thing in the other way
+instance = "PPA"
+part = "blend"                  # only where more than one of the instance asks
+sources = [..]
+
+[[sleep-maps]]
+name = "BUS"
+fields = ["PMU.HP_SLEEP_ICG_HP_APB.HP_SLEEP_DIG_ICG_APB_EN"]   # its lowest bits first
+sources = [..]
+gates = [{ bit = 0, name = "PWM0", of = ["MCPWM0"] }]          # every bit from 0 on
+```
+
+A number of a controller stands for one thing in one way. A map has a row for each bit from 0 to its last, whose `of`
+is instances, `none` or `unknown`. A number that may be another says so in `doubt`; two rows of one bit stand only where
+both do.
+
 A root without buses has no row of this kind. `cargo registers tree --chip <chip>` prints the tree, `--by clock`,
-`power` or `reset` too, and `--of <instance>` all of one with its sources; its last line counts what is not told.
+`power`, `reset` or `sleep` too, and `--of <instance>` all of one with its sources; its last line counts what is not told.
 
 ### Fixed clocks, resets and selectors
 

@@ -81,6 +81,7 @@ enum By {
     Clock,
     Power,
     Reset,
+    Sleep,
 }
 
 #[derive(Subcommand)]
@@ -125,6 +126,7 @@ fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<(
                 By::Clock => tree::By::Clock,
                 By::Power => tree::By::Power,
                 By::Reset => tree::By::Reset,
+                By::Sleep => tree::By::Sleep,
             };
             let text = oer_build_registers_generate::tree(
                 &oer_os_files::Host,

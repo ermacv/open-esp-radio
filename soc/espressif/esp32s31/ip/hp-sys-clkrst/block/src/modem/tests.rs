@@ -2,7 +2,7 @@
 
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Direction, JournalLog, Probe};
-use oer_soc_espressif_esp32s31_pac::instances;
+use oer_soc_espressif_esp32s31_pac::{dictionaries::Reset, instances};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use std::vec::Vec;
 
@@ -24,9 +24,9 @@ fn clocks<H: oer_portable_machine_mmio::hook::Hook>(
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 struct Source {
     on_pll: bool,
-    pll: bool,
-    crystal: bool,
-    kept: [bool; 3],
+    pll: ClockGate,
+    crystal: ClockGate,
+    kept: (ClockGate, Reset, ClockGate),
 }
 
 fn source(probe: &Probe) -> Source {
@@ -35,11 +35,11 @@ fn source(probe: &Probe) -> Source {
         on_pll: word.modem_clk_source_sel(),
         pll: word.modem_pll_clk_en(),
         crystal: word.modem_xtal_clk_en(),
-        kept: [
+        kept: (
             word.modem_apb_clk_en(),
             word.modem_rst_en(),
             word.modem_clk_en(),
-        ],
+        ),
     }
 }
 
@@ -64,11 +64,18 @@ const CRYSTAL: [bool; 3] = [false, false, true];
 const PLL: [bool; 3] = [true, true, false];
 
 /// The word with the source's three fields `[on_pll, pll, crystal]`.
-fn at([on_pll, pll, crystal]: [bool; 3], kept: [bool; 3]) -> Source {
+fn at([on_pll, pll, crystal]: [bool; 3], kept: (ClockGate, Reset, ClockGate)) -> Source {
+    let gate = |open: bool| {
+        if open {
+            ClockGate::Enabled
+        } else {
+            ClockGate::Disabled
+        }
+    };
     Source {
         on_pll,
-        pll,
-        crystal,
+        pll: gate(pll),
+        crystal: gate(crystal),
         kept,
     }
 }
@@ -81,7 +88,7 @@ fn at([on_pll, pll, crystal]: [bool; 3], kept: [bool; 3]) -> Source {
 fn the_modem_s_clock_has_no_source_before_its_selector_moves() {
     let log = Log::new(FromFacts);
     // The chip's reset: the APB's clock and the source clock on, the modem's reset released.
-    let kept = [true, false, true];
+    let kept = (ClockGate::Enabled, Reset::Released, ClockGate::Enabled);
     let shut = |on_pll| at([on_pll, false, false], kept);
     let mut clocks = clocks(&log);
     let mut runs = |change: fn(&mut ModemClocks<Hooked<'_, Log, instances::HpSysClkrst>>)| {
@@ -121,7 +128,8 @@ fn a_change_of_the_source_keeps_the_word_s_other_bits() {
                     log.fill(found);
                     let part = &mut clocks(log).part;
                     part.modify_modem_conf(|w| {
-                        w.clear_modem_pll_clk_en().clear_modem_xtal_clk_en();
+                        w.set_modem_pll_clk_en(ClockGate::Disabled)
+                            .set_modem_xtal_clk_en(ClockGate::Disabled);
                     });
                     part.modify_modem_conf(sources);
                 },
@@ -131,13 +139,15 @@ fn a_change_of_the_source_keeps_the_word_s_other_bits() {
         same(
             |clocks| clocks.run_from_pll(),
             |w| {
-                w.set_modem_clk_source_sel().set_modem_pll_clk_en();
+                w.set_modem_clk_source_sel()
+                    .set_modem_pll_clk_en(ClockGate::Enabled);
             },
         );
         same(
             |clocks| clocks.run_from_crystal(),
             |w| {
-                w.clear_modem_clk_source_sel().set_modem_xtal_clk_en();
+                w.clear_modem_clk_source_sel()
+                    .set_modem_xtal_clk_en(ClockGate::Enabled);
             },
         );
     }
