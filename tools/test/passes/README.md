@@ -107,6 +107,12 @@ station's access point says where its address is when it is asked.
 
 Two scenarios whose names differ behind `as`, `sent-as-datagrams` and `sent-as-a-stream`, stand side by side in the report.
 
+**The language stays this small**:
+
+1. It has words and a list of numbers, and no condition, loop, variable or calculation. A new word comes with the case that needs it.
+2. What that is not enough for is a scenario written in Rust of the same steps (`radio::Step`), and no new construct of the language.
+3. It is the passes' alone: the scenarios of a stand are their host programs, and do not use it.
+
 The frames are made on the computer, and the application in the interpreter does one thing after the other as it is told
 ([`told`](told/src/lib.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both
 forms, and cost the same but for the compiler's laying out.
