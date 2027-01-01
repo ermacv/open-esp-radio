@@ -64,6 +64,9 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   keeps of the question what it wants, so an owner that goes with a question is never lost.
   **Whoever takes a question or an answer out erases its place**, so either may carry a secret. Every other form
   leaves a value's octets in the cell until the next one lies there.
+  `exchange::Line` is the asking end in its owner's place, for who asks again and again by `&mut self`: a wait that is let go
+  loses neither the end nor the next answer, for what came of its question is taken first by the next. It is the one such
+  wrapper: a handle of an application's, a command of the host's and a secret's asker are made over it.
 
 - `LossyQueue`: the queue of a sender that may not wait and has nowhere to keep a value. What
   finds no room is not made, but lost and counted by the sender, and each value carries the count, so the

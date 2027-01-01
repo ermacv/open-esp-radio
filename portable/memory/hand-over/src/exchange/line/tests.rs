@@ -2,8 +2,7 @@ use core::future::Future;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, Waker};
 
-use oer_portable_memory_hand_over::exchange::{Exchange, LetGo};
-
+use super::super::{Exchange, LetGo};
 use super::Line;
 
 fn poll<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
@@ -77,4 +76,20 @@ fn a_question_let_go_ends_its_call() {
     assert!(poll(call.as_mut()).is_pending());
     taken!(answering).give(20);
     assert_eq!(poll(call.as_mut()), Poll::Ready(Ok(20)));
+}
+
+/// A question that finds another in work comes back, and that one's answer is there to be taken, each once.
+#[test]
+fn a_question_beside_another_comes_back() {
+    let mut exchange = Exchange::<u8, u8>::new();
+    let (asking, mut answering) = exchange.split();
+    let mut line = Line::new(asking);
+    assert!(line.is_free() && line.try_came().is_none());
+    assert_eq!((line.ask(1), line.ask(2)), (Ok(()), Err(2)));
+    assert!(poll(pin!(line.rests())).is_pending());
+    taken!(answering).give(10);
+    assert!(!line.is_free(), "its answer is not taken");
+    assert_eq!(line.try_came(), Some(Ok(10)));
+    assert!(line.is_free());
+    assert_eq!(poll(pin!(line.rests())), Poll::Ready(()));
 }

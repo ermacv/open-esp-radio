@@ -508,7 +508,8 @@ behind the silence. The watch over the link sends no probe and counts on, so an 
 the same time as else.
 
 **The station is silent in the network's quiet intervals** (IEEE Std 802.11-2024, 11.8.3; `machine/quiet.rs`), where the
-network manages the spectrum. Each beacon says all that are to come behind the next one, by up to four Quiet elements, and discards what an
+network manages the spectrum. They bind it from its association on: while the first handshake runs a beacon is read for
+its time and its silences alone, as an open one, and a message that the station owes goes behind the interval. Each beacon says all that are to come behind the next one, by up to four Quiet elements, and discards what an
 earlier one said of those. One that begins before the next beacon stands, for it was heard of before and a beacon has no
 word for it: it counts from one. So does the one that runs, to its end. The element is read of the frame: in a set of BSSIDs it is every network's (9.4.2.44). A Probe Response has it too and is not
 read for it: the next beacon says the same. The station reckons the next interval on its own clock, with a time unit in hand at

@@ -88,6 +88,9 @@ pub(crate) fn steps_are_there(bytes: &[u8], words: &Words) -> Result<()> {
 impl Image {
     pub(crate) fn read(bytes: &[u8], bus: Bus, words: &Words) -> Result<Self> {
         let elf = Executable::read(bytes)?;
+        let sections = DebugSections::load(elf.contents())?;
+        let named = dwarf::functions(&sections.dwarf()?)?;
+        words.has_its_steps(named.iter().map(String::as_str))?;
         let mut functions = Vec::new();
         for symbol in elf.symbols() {
             if symbol.kind == SymbolKind::Text && symbol.size != 0 {
