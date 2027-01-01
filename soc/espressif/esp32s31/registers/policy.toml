@@ -6,7 +6,7 @@ chip = "esp32s31"
 [[partitions]]
 name = "SocPeripherals"
 member = "soc"
-description = "The bootstrap SoC initializer: access-path filters, the LP TRNG clock, reset, sampling, conditioning and health tests, and the system timer's bus and function clocks the boot's monotonic clock needs. Core containment is owned by CoreControlPeripherals."
+description = "The bootstrap SoC initializer: access-path filters and the system timer's bus and function clocks the boot's monotonic clock needs. Core containment is owned by CoreControlPeripherals."
 
 [[partitions.parts]]
 name = "LpApmFilter"
@@ -25,18 +25,6 @@ name = "HpMemApmFilter"
 instance = "HP_MEM_APM"
 registers = ["FUNC_CTRL"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_MEM_APM_REG_H_L1214"]
-
-[[partitions.parts]]
-name = "TrngInit"
-instance = "TRNG"
-registers = ["CONF", "DEBUG_CONF", "DATE"]
-sources = ["ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163"]
-
-[[partitions.parts]]
-name = "LpPericlkrstRngInit"
-instance = "LP_PERICLKRST"
-registers = ["RNG_CTRL"]
-sources = ["ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163"]
 
 [[partitions.parts]]
 name = "HpSysClkrstSystimer"
@@ -170,7 +158,19 @@ description = "The version of the calibration block, the bias reference's code, 
 [[partitions]]
 name = "EntropyPeripherals"
 member = "entropy"
-description = "The conditioned TRNG output and error word, with read-only views of the configuration held by the bootstrap SoC initializer."
+description = "The random number generator: its clock, reset, sampling, conditioning and health tests, its conditioned output and its error word."
+
+[[partitions.parts]]
+name = "TrngInit"
+instance = "TRNG"
+registers = ["CONF", "DEBUG_CONF", "DATE"]
+sources = ["ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163"]
+
+[[partitions.parts]]
+name = "LpPericlkrstRngInit"
+instance = "LP_PERICLKRST"
+registers = ["RNG_CTRL"]
+sources = ["ESP_IDF_4D59230D_HAL_ESP32S31_INCLUDE_HAL_RNG_LL_H_L163"]
 
 [[partitions.parts]]
 name = "Trng"

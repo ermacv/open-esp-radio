@@ -1,0 +1,21 @@
+# HIL scenario: an access point of ours and a phone on it
+
+The stand's [phone](../../../lab/phone/README.md), a person's, on the network of
+[`hil-access-point`](../../images/access-point/README.md). Its library is that of [`access-point`](../access-point/README.md).
+It is run by hand, and only where the phone is there with its screen unlocked. The phone does what its operations do and nothing
+else: it joins by its settings, pings and forgets the network. So what came to it is told by the router, which listens, and by
+what the phone acknowledged.
+
+| Case | What is checked |
+| --- | --- |
+| `joins` | By WPA2, WPA3, both in one RSN element, and both with SAE in the elements that override it, the phone joins and is answered. The access point and the phone name the same way, which is told where there are two. Each message of the handshake that was heard was QoS Data |
+| `sleeps` | Nobody touches the phone for two minutes, and the device sends it a datagram each half second. The phone stays on the network and is answered behind that. How long each datagram waited is told by when it went over the air |
+| `a-stream-to-a-sleeper` | Three times as many datagrams for ten seconds as the device can send, each time to a phone that was left alone before, its own pings beside the last. The phone stays. What of it was acknowledged, and how the phone slept, is told |
+| `a-halt-while-it-sleeps` | The network ends while the phone sleeps and comes again, up to three times: the phone comes back by itself and is answered, once at the least. Where it then goes to another network that it knows, that is told and is the case's end |
+| `beside-two-others` | The router, the laptop, asleep between its frames, and the phone at once: a full stream to the phone beside the others' streams. Nobody falls off |
+
+A phone that was not heard to go to sleep judges nothing of its sleep.
+
+```console
+cargo hil run access-point-phone --board <board>
+```

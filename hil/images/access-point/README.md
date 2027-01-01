@@ -12,8 +12,10 @@ both. It depends on [`oer`](../../../oer/README.md) with the features `console` 
 
 The data's level runs beside them, below the interrupt handlers.
 
-`start.rs` alone names the chip. It has three functions: `start` makes everything and places it; `runs` and `users` hold the
-futures in their frames for good, the radio's and its users'.
+`start.rs` alone names the chip. It has four functions: `start` makes everything and places it; `runs`, `users` and `consoles`
+hold the futures in their frames for good, the radio's, the network's and the console's.
+
+With the feature `speed` a measurement of the link says what hart 0 did meanwhile, by the account of the `cpu-load` class.
 
 Its network is on channel 13, 20 MHz wide, a beacon each 100 time units and a DTIM each second one. It has places for fifteen
 clients (`clients` of its manifest) and asks each that can for an agreement of 32 frames. Its radio's memory is that of
