@@ -19,7 +19,7 @@ oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "stat
 oer-hil-images-station = { path = "../station", default-features = false }
 oer-hil-services-station = { path = "../../services/station" }
 oer-hil-services-link = { path = "../../services/link" }
-oer-hil-echo = { path = "../../echo" }
+oer-hil-echo = { path = "../../echo", features = ["long-window"] }
 oer-hil-agent = { path = "../../agent", features = ["radio"] }
 oer-hil-services-profile = { path = "../../services/profile" }
 oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
