@@ -3383,7 +3383,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
                     // The rest of what the MAC holds of the BSS stands, and the report with it.
                     self.values.he = self.values.he.map(|held| match held {
                         StationHe::Bss { set, .. } => StationHe::Bss { color, set },
-                        StationHe::He(association) => StationHe::He(association.in_color(color)),
+                        StationHe::He { association, set } => StationHe::He {
+                            association: association.in_color(color),
+                            set,
+                        },
                         StationHe::Off | StationHe::Color(_) => held,
                     });
                 } else {

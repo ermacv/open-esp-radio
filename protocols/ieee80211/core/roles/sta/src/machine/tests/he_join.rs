@@ -674,7 +674,7 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
             )
         });
         let edca = position(&seen, |seen| matches!(seen, Seen::Edca(_)));
-        let association = position(&seen, |seen| matches!(seen, Seen::He(StationHe::He(_))));
+        let association = position(&seen, |seen| matches!(seen, Seen::He(StationHe::He { .. })));
         let connected = position(&seen, |seen| {
             matches!(seen, Seen::Notify(StaNotice::Connected { .. }))
         });
@@ -688,7 +688,11 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
         );
         let settings = he_settings(&seen);
         assert_eq!(settings.len(), 2, "{seen:?}");
-        let StationHe::He(association) = settings[1] else {
+        let StationHe::He {
+            association,
+            set: None,
+        } = settings[1]
+        else {
             panic!("the association: {seen:?}");
         };
         // The response's AID (0xc02a less its two top bits), the access
@@ -749,7 +753,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
         assert!(
             matches!(
                 first[..],
-                [StationHe::Bss { .. }, StationHe::He(_), StationHe::Off]
+                [StationHe::Bss { .. }, StationHe::He { .. }, StationHe::Off]
             ),
             "{first:?}"
         );
@@ -789,7 +793,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
         );
         let again = he_settings(&world.take());
         assert!(
-            matches!(again[..], [StationHe::Bss { .. }, StationHe::He(_)]),
+            matches!(again[..], [StationHe::Bss { .. }, StationHe::He { .. }]),
             "{again:?}"
         );
     });
@@ -886,7 +890,7 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
                 color: scanned,
                 set: None,
             },
-            StationHe::He(association),
+            StationHe::He { association, .. },
         ] = settings[..]
         else {
             panic!("the BSS and the association: {settings:?}");

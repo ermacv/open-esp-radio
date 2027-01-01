@@ -131,8 +131,8 @@ fn a_station_joins_a_network_that_another_tells_of() {
             let settings = he_settings(&seen);
             let by_he = request_elements(&request).contains(&(255, Some(35)));
             match settings[1..] {
-                [StationHe::He(association)] if by_he => {
-                    assert_eq!(association.set(), Some(set));
+                [StationHe::He { set: told, .. }] if by_he => {
+                    assert_eq!(told, Some(set));
                 }
                 [] if !by_he => {}
                 _ => panic!("{settings:?}"),
