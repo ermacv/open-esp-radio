@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{Bus, Called, Loaded, Reg, Registers, Repeat, Stored};
@@ -24,8 +25,12 @@ use oer_portable_values_bounded::bits::{U16, U32};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
+use oer_tools_test_passes_told as told;
+
 use crate::count::Seen;
 use crate::image::{At, Image};
+use crate::played::Played;
+use crate::radio::Play;
 
 /// The memory that the MAC reaches.
 pub(crate) struct Dma {
@@ -171,6 +176,10 @@ pub(crate) struct Chip<'a> {
     /// The function that asks what the air ended.
     aired: Option<u32>,
     pauses: Vec<u32>,
+    /// The functions by which the application of a scenario asks, and says something.
+    told: Option<u32>,
+    fact: Option<u32>,
+    played: Option<Played>,
     cycles: u32,
 }
 
@@ -179,6 +188,7 @@ impl<'a> Chip<'a> {
         image: &Image,
         chosen: (u32, u32),
         aired: Option<u32>,
+        play: Option<Arc<Play>>,
         seen: &'a Seen,
     ) -> Self {
         let dma = Rc::new(image.dma());
@@ -245,6 +255,9 @@ impl<'a> Chip<'a> {
             chosen,
             aired,
             pauses: image.pauses(),
+            told: image.enters.and_then(|enters| enters.told),
+            fact: image.enters.and_then(|enters| enters.fact),
+            played: play.map(Played::new),
             cycles: 0,
         }
     }
@@ -287,12 +300,20 @@ impl Chip<'_> {
         Ok(())
     }
 
-    /// The air takes every chain that is published, and each is acknowledged whole: how many they were.
-    fn airs(&self) -> usize {
+    /// Why the scenario that is played does not hold.
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.played.as_ref()?.failure.as_deref()
+    }
+
+    /// The air takes every chain that is published, and each is acknowledged whole: how many they were, and the frames with
+    /// data in them.
+    fn airs(&self) -> (usize, u64) {
         let mac = self.log.answers();
         let started = mac.started();
+        let mut frames = 0_u64;
         for chain in &started {
             if let Some(start) = self.first_number(chain.head) {
+                frames = frames.saturating_add(self.dma.frames(chain.head).into());
                 // The numbers that went, and no other: an acknowledgement of one that never went has the engine
                 // send what follows alone.
                 let bitmap = u64::MAX
@@ -306,7 +327,7 @@ impl Chip<'_> {
         if !started.is_empty() {
             mac.interrupts().raise(status::TX_COMPLETE_MASK);
         }
-        started.len()
+        (started.len(), frames)
     }
 
     /// The sequence number of the frame whose descriptor's address has the low bits `head`; none where it is no data
@@ -393,8 +414,30 @@ impl Bus for Chip<'_> {
             return Called::Taken;
         }
         if Some(target.get()) == self.aired {
-            let ended = u32::try_from(self.airs()).unwrap_or(u32::MAX);
+            let (chains, frames) = self.airs();
+            if let Some(played) = &mut self.played {
+                played.aired(frames);
+            }
+            let ended = u32::try_from(chains).unwrap_or(u32::MAX);
             registers.set(Reg::A0, ended);
+            return Called::Taken;
+        }
+        let argument = |register| registers.get(register).unwrap_or(0);
+        let (first, second) = (argument(Reg::A0), argument(Reg::A1));
+        if Some(target.get()) == self.told {
+            // It lands frames meanwhile, which is the chip's to do.
+            let mut played = self.played.take();
+            let answer = played.as_mut().map_or(told::OVER, |played| {
+                played.told(first, |frame| self.lands(frame))
+            });
+            self.played = played;
+            registers.set(Reg::A0, answer);
+            return Called::Taken;
+        }
+        if Some(target.get()) == self.fact {
+            if let Some(played) = &mut self.played {
+                played.says(first, second);
+            }
             return Called::Taken;
         }
         if self.pauses.contains(&target.get()) {

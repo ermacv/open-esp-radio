@@ -32,7 +32,12 @@ pub(crate) fn name(point: &Point) -> String {
 
 /// One of what `axis` counts.
 fn one(axis: &str) -> &str {
-    axis.strip_suffix('s').unwrap_or(axis)
+    let one = axis.strip_suffix('s').unwrap_or(axis);
+    // As `echoes`.
+    match one.strip_suffix("oe") {
+        Some(of) => axis.get(..of.len().saturating_add(1)).unwrap_or(one),
+        None => one,
+    }
 }
 
 /// `number` of what `axis` counts.
