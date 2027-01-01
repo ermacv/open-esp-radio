@@ -140,7 +140,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let service = network::network(
         right,
         MEMORY.take(memory),
-        (addresses.station.get(), u64::from(seed)),
+        (addresses.station().get(), u64::from(seed)),
     );
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
     let mut clocks = clocks.on(CryptoSource::Reference240);

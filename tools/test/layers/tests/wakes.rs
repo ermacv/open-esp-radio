@@ -91,6 +91,10 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         // The controller and the network wait on the application's level; the radio's, above it, tells.
         ("soc/espressif/esp32s31/ieee80211/src/access_point.rs", 2),
         ("soc/espressif/esp32s31/ieee80211/src/port.rs", 15),
+        (
+            "soc/espressif/esp32s31/ieee80211/src/station_and_access_point.rs",
+            2,
+        ),
         ("soc/espressif/esp32s31/ieee80211/src/station.rs", 2),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",

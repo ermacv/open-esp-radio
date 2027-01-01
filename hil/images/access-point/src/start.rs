@@ -149,7 +149,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let made = radio::network(
         network,
         NETWORK.take(memory),
-        serving(addresses.access_point.get(), LEASES.take(leases)),
+        serving(addresses.access_point().get(), LEASES.take(leases)),
         seed,
     );
 
@@ -198,7 +198,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                     wake,
                     irq: lines.irq0,
                 },
-                own: addresses.access_point.get(),
+                own: addresses.access_point().get(),
                 clock: time.clock,
                 console,
                 boot,

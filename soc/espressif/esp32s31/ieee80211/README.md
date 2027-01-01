@@ -25,10 +25,11 @@ the data's level is told, and the closed line of the MAC's handler.
 | Module | Holds |
 | --- | --- |
 | `memory`, `numbers` | what follows from the image's choice of its radio's memory, whoever uses it, and `Table` |
-| `parts`, `session` | what the start has of the chip, the radio's session, and who asks the curve's engine |
+| `parts`, `session` | what the start has of the chip, the radio's session, and who asks the curve's engine. `Settings`: the numbers of the radio, said once, and those of its role or of each (`Numbers`) |
 | `port` | the radio of a role over its numbers, which are constant parameters: the types of the port, the way to the network, the laying of all of it, and what the data's level begins with. `radio_of_a_role!` has what no parameter says: a role's statics, the names of those types over its numbers, and the data's level |
 | `station` | what is a station's alone: its numbers in one call of that macro, its engine and its machine's places, the application's settings, the task of its controller |
 | `access_point` (`access-point`) | the same of an access point: its clients, and what it announces, one constant made of what the port does |
+| `station_and_access_point` (`station-and-access-point`) | both on one radio: one engine and one task of both controllers, and a bridge, a network and a port of each. Our network is on the channel of the station's link, so the station's scan visits channels that an access point may serve on alone (`scanned`). The two addresses are made of the factory's one and differ by that (`TwoAddresses`) |
 
 The data's level is the macro's because the type of its engine has the brand of an installation, which begins and ends in it.
 

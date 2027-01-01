@@ -4,7 +4,7 @@
 use crate::memory::{Caps, HEARD, LENT, MPDU, MSDU, STAGING};
 use crate::numbers::WINDOW;
 use crate::port::{CountedAsks, Laid, Laying, Meta, laid};
-use crate::session::{Found, RfPolicy, Session};
+use crate::session::{self, Found, Session};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
@@ -17,9 +17,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssChannel, Channel, ChannelRefused, SupportedEdca,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
 use oer_protocols_ieee80211_core_controller::clients::Clients as TableOfClients;
-use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::retry::RetryPolicy;
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointLayout, BSS_COMMANDS, BssEndWord, BssFacts, BssTickets, BssWord, ClientEndWord,
@@ -67,7 +65,7 @@ pub const CLIENTS: usize = match numbers::CLIENTS {
     ),
 };
 /// The exchanges of SAE that are under way at once.
-const EXCHANGES: usize = 4;
+pub(crate) const EXCHANGES: usize = 4;
 /// The key of its group: an access point receives nothing by one.
 pub const GROUPS: usize = 1;
 /// The receive agreements of all its clients.
@@ -102,7 +100,11 @@ pub type OfPlaces = Next<Next<Next<Next<Next<Next<OfImage>>>>>>;
 
 type LaneEnd = RadioEnd<'static, OfBss, OfClients, OfQueries, OfWatches, OwnFrame, Caps, CLIENTS>;
 
+/// What the network behind the radio and the data's level write between them.
+pub type Bridge<T> = OneBridge<T>;
+
 radio_of_a_role! {
+    table: Table,
     layout: AccessPointLayout<CLIENTS, GROUPS, AGREEMENTS>,
     // The clients and the group.
     peers: CLIENTS + 1,
@@ -111,12 +113,14 @@ radio_of_a_role! {
     given: 4,
     engine: Engine,
     lanes: LaneEnd,
-    address: access_point,
-    agreements: AGREED,
+    bridge: Bridge,
+    network: NetRadio,
+    interfaces: |identity| (identity.addresses.access_point(), of_an_interface(AGREED)),
+    counted: |engine| engine.interface(),
 }
 
 /// The rates of the links, by the family's policy.
-type Rates = EspressifRateControl<Caps>;
+pub(crate) type Rates = EspressifRateControl<Caps>;
 pub(crate) type Engine<'r, 'h, 'p, 'id, T> = EngineOfAccessPoint<
     'r,
     'id,
@@ -179,6 +183,7 @@ pub type Profile = ApProfile<CLIENTS>;
 /// [`engine_octets`].
 pub struct Places<T: Table, const ENGINE: usize> {
     radio: RadioPlaces<T>,
+    net: NetPlaces<T>,
     engine: Ground<ENGINE>,
     /// The facts of the BSS and the key of its group, as they cross.
     facts: MaybeUninit<BssFacts<Caps>>,
@@ -207,6 +212,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
     pub const fn new() -> Self {
         Self {
             radio: RadioPlaces::new(),
+            net: NetPlaces::new(),
             engine: zeroed(),
             facts: MaybeUninit::uninit(),
             group: MaybeUninit::uninit(),
@@ -238,7 +244,7 @@ impl<T: Table, const ENGINE: usize> Default for Places<T, ENGINE> {
 /// Where the network is, of the channels that a domain and the chip have, and the most that is sent at.
 #[derive(Clone, Copy)]
 pub struct Serving {
-    on: On,
+    pub(crate) on: On,
     country: BssCountry,
     cap: Option<Mbm>,
 }
@@ -265,23 +271,21 @@ pub const fn serving(
 }
 
 /// The application's numbers of the radio and of the access point.
-pub struct Settings {
+pub struct Numbers {
     pub serving: Serving,
-    /// When the PHY is tracked and what a pass does, and how long RF stays open for nobody.
-    pub rf: RfPolicy,
-    pub failing: &'static RadioPolicy,
     /// How often a network that failed is started again.
     pub retry: &'static RetryPolicy,
-    /// Checked for beacons of the network's interval.
-    pub arbiter: CheckedArbiterPolicy<On>,
     /// What its own frames contend by, and how long an MSDU of each access category lives.
     pub edca: SupportedEdca<Caps>,
     pub policy: ApPolicy,
 }
 
-impl Settings {
+/// Those of a radio with an access point alone.
+pub type Settings = session::Settings<On, Numbers>;
+
+impl Numbers {
     /// What each access point is built of.
-    fn config(&'static self, address: IndividualAddress) -> ApConfig<Caps> {
+    pub(crate) fn config(&'static self, address: IndividualAddress) -> ApConfig<Caps> {
         ApConfig {
             address,
             advertisement: ADVERTISEMENT,
@@ -326,6 +330,9 @@ pub type Handles = application::Handles<'static, 'static, CLIENTS>;
 /// The ends of the curve engine's owner.
 pub type CurveAnswers = shared::CurveAnswers<ResponderAsker>;
 
+/// The port of the one network behind it.
+pub type Nets<T> = &'static mut NetPort<T>;
+
 /// The radio, put together: each part for its task.
 pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     /// For [`data_level`].
@@ -344,7 +351,7 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     /// The application's handle of the radio, whatever its role does.
     pub radio: Radio<'static>,
     /// The port of the network behind the access point.
-    pub net: &'static mut NetPort<T>,
+    pub net: Nets<T>,
 }
 
 /// What the controller hears by and answers. It stays where its task has it: the controller's future borrows it.
@@ -413,6 +420,8 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     notify: impl Fn() -> T::Notify,
 ) -> Made<T, ENGINE, PORT> {
     let identity = found.identity;
+    let (between, uncached) = uncached.parts();
+    let (networks, net) = places.net.bridged(between, Interface::AccessPoint, &notify);
     let lane = places.radio_lane.split(Grant::of(of_radio));
     let (bss, bss_up, bss_tickets) = ends(&mut places.bss_lane, of_bss);
     let (clients, clients_up, words) = ends(&mut places.client_lane, of_clients);
@@ -433,7 +442,6 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         counted,
         stop,
         stops,
-        net,
     } = laid(
         &mut places.radio,
         Laying {
@@ -452,10 +460,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 queries,
                 watches,
             },
-            network: Interface::AccessPoint,
+            net: Net::<T>::new(networks),
             rf: settings.rf,
-            cap: settings.serving.cap,
-            first: settings.serving.on.supported(),
+            cap: settings.role.serving.cap,
+            first: settings.role.serving.on.supported(),
         },
         &notify,
     );
@@ -517,7 +525,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             told,
             level: notify(),
             settings,
-            address: identity.addresses.access_point,
+            address: identity.addresses.access_point(),
         },
         curve: (curve, (token, ())),
         handles,
@@ -557,8 +565,8 @@ impl<T: Table> Controller<T> {
             let drops = &mut ();
             let policies = Policies {
                 arbiter: settings.arbiter,
-                retry: settings.retry,
-                on: settings.serving.on,
+                retry: settings.role.retry,
+                on: settings.role.serving.on,
                 radio: settings.failing,
             };
             pinned!(
@@ -575,7 +583,7 @@ impl<T: Table> Controller<T> {
                         down: Release,
                     },
                     grounds,
-                    (|| settings.config(address), &policies),
+                    (|| settings.role.config(address), &policies),
                     ControllerLent {
                         engines,
                         random,

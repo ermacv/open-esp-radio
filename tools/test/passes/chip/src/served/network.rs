@@ -4,10 +4,8 @@
 //! begun; what the controller does neither.
 
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
-use core::future::Future;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -18,23 +16,18 @@ use oer_hil_plan::radio::DATAGRAMS;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_power::Dbm;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface as Between, Lanes, Marks};
-use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRights, LinkMetric, PhyRate,
+    AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRights, PhyRate,
     ReceiveRule as Rule, SupportedFilter, TransmitGate,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
-use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, Client, ClientWord, EngineOfAccessPoint, FragmentContext, InterfacePolicy, NamePlace,
     Part, PeerPlace, ReceiveRule, Turn, WatchWord,
 };
 use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
-use oer_protocols_ieee80211_core_datapath::plane::{
-    BssData, ClientLink, HtLimits, LinkRates, PeerLink,
-};
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
@@ -45,34 +38,22 @@ use oer_protocols_ieee80211_runtime::heard::RadioUnits;
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Up};
 use oer_protocols_ieee80211_runtime::radio;
-use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
-use oer_protocols_ieee80211_wire::block_ack::frame::{
-    AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
-};
-use oer_protocols_ieee80211_wire::data::{DataLinkEnds, PeerQos};
-use oer_protocols_ieee80211_wire::frame::FrameProtection;
-use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::management::DialogToken;
-use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
-use oer_protocols_ieee80211_wire::qos::{Priorities, Tid, WmmUserPriority};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_network_core::{
-    Age, Brand, Interface, Ipv4, LeaseTable, LeaseTime, Link, NetworkClaim, PrefixLength, Probe,
-    Servers, Serving, ServingMtu, Terms, with_local_network,
-};
-use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckTimeout, BlockAckWindow};
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
+use oer_protocols_network_core::{Brand, NetworkClaim, with_local_network};
 use oer_soc_espressif_esp32s31_ieee80211::{
     CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
     STAGING, WINDOW,
 };
 
+use crate::clients;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, CLIENTS, GROUPS, PEERS};
 use crate::says::{Axis, asked, cases, frames, grows, of_clients, over};
 use crate::whole::{
-    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OUR_IP, OfNetwork, OfRadio, Power,
-    Rounds, Way, Whose, address, plays,
+    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
+    address, plays,
 };
 
 type Engine<'r, 'p, 'id, S, C, Q, W> = EngineOfAccessPoint<
@@ -94,74 +75,6 @@ type Engine<'r, 'p, 'id, S, C, Q, W> = EngineOfAccessPoint<
 >;
 type OfAccessPoint<'r, 'p, 'id> =
     Part<'r, 'id, ChipPort<'p, 'id>, AccessPoint, OneRate, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>;
-
-/// A header of the client's to the access point, whose third address is `to`.
-fn header(from: u8, control: [u8; 2], to: [u8; 6], number: u16) -> Vec<u8> {
-    let mut frame = vec![control[0], control[1], 0, 0];
-    for address in [ACCESS_POINT, client_address(from), to] {
-        frame.extend(address);
-    }
-    frame.extend((number << 4).to_le_bytes());
-    frame
-}
-
-const fn client_address(client: u8) -> [u8; 6] {
-    [2, 0, 0, 0, 1, client]
-}
-
-/// The highest HT rate of 20 MHz.
-const HT: HtRate = {
-    let Some(mcs) = HtMcs::new(7) else {
-        panic!("MCS 7");
-    };
-    match HtRate::new(mcs, PpduBandwidth::Mhz20, HtGuardInterval::Short) {
-        Some(rate) => rate,
-        None => panic!("HT has 20 MHz"),
-    }
-};
-
-/// The access point's radio, with its clients.
-struct OfAnAccessPoint;
-impl Whose for OfAnAccessPoint {
-    const OWN: [u8; 6] = ACCESS_POINT;
-    fn station(of: u8) -> ([u8; 6], [u8; 4]) {
-        (client_address(of), [192, 0, 2, 2 + of])
-    }
-    fn frame(from: u8, to: [u8; 6], sequence: u16, ether_type: EtherType, msdu: &[u8]) -> Vec<u8> {
-        // QoS Data to the distribution system.
-        let mut frame = header(from, [0x88, 0x01], to, sequence);
-        frame.extend([0, 0]);
-        frame.extend([0xaa, 0xaa, 3, 0, 0, 0]);
-        frame.extend(ether_type.octets());
-        frame.extend(msdu);
-        frame
-    }
-    fn addba(from: u8) -> Vec<u8> {
-        let mut frame = header(from, [0xd0, 0x00], ACCESS_POINT, 0);
-        let Some(first) = SequenceNumber::new(1) else {
-            panic!("a sequence number");
-        };
-        frame.extend(encode_addba_request(
-            DialogToken::new(5),
-            Tid::constant::<0>(),
-            BlockAckWindow::constant::<{ WINDOW as u16 }>(),
-            BlockAckTimeout::NEVER,
-            AmsduSupport::NotSupported,
-            first,
-        ));
-        frame
-    }
-    fn power(from: u8, power: Power, of: u16) -> Vec<u8> {
-        // QoS Null to the distribution system, each of its own number.
-        let (sleeps, last) = match power {
-            Power::Sleeps => (0x10, 0),
-            Power::Wakes => (0, 1),
-        };
-        let mut frame = header(from, [0xc8, 0x01 | sleeps], ACCESS_POINT, 2 * of + last);
-        frame.extend([0, 0]);
-        frame
-    }
-}
 
 type OfTheLife<'id> = (
     Stopped<'id>,
@@ -249,7 +162,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
                 bss: BssData::unknown(),
                 rts: RtsThreshold::Off,
                 agreements: AGREED,
-                rates: PhyRate::Ht(HT),
+                rates: PhyRate::Ht(clients::HT),
             },
         ),
         rights,
@@ -362,7 +275,12 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         () => {
             Turn::<
                 ChipPort<'_, 'id>,
-                (Joined<'_, '_, B>, (), Up<'_, U, _, _, PEERS, HEARD>, NoDraw),
+                (
+                    Joined<'_, NetRadio<'_, B>>,
+                    (),
+                    Up<'_, U, _, _, PEERS, HEARD>,
+                    NoDraw,
+                ),
             > {
                 port: &mut *port,
                 network: &mut net_radio,
@@ -396,30 +314,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         let PeerPlace::Free(place) = data.client(at) else {
             panic!("no client is there");
         };
-        let Some(peer) = OneRate::peer() else {
-            panic!("a rate");
-        };
-        let link = ClientLink {
-            link: PeerLink {
-                ends: DataLinkEnds::to_client(
-                    address(client_address(client)),
-                    address(ACCESS_POINT),
-                    PeerQos::Qos,
-                ),
-                retry: Some(AggregateRetry { attempts: 2 }),
-                ht: Some(HtLimits {
-                    spacing: MinimumMpduStartSpacing::NoRestriction,
-                    max_length: PsduOctets::new(65_535),
-                }),
-                windows: [None; 8],
-                management: FrameProtection::Unprotected,
-                sleeps: Duration::ZERO,
-            },
-            rates: LinkRates {
-                peer,
-                metric: LinkMetric::new(Dbm::new(-40), Dbm::new(-95)),
-            },
-        };
+        let link = clients::to_client(client);
         let _ = place.link(link, Carrying::Carrying, &mut turn!());
         let PeerPlace::Linked(mut linked) = data.client(at) else {
             panic!("the client is linked");
@@ -479,40 +374,8 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         level: &level,
         meanwhile: &meanwhile,
     };
-    let terms = Ipv4::new(
-        Ipv4Address::new(OUR_IP),
-        PrefixLength::constant::<24>(),
-        None,
-    )
-    .ok()
-    .zip(LeaseTime::from_secs(3_600))
-    .and_then(|(own, lease)| {
-        // The image's table, whose first address lies behind those of the cases.
-        Terms::<16>::new(Serving {
-            address: own,
-            first: Ipv4Address::new([192, 0, 2, 100]),
-            router: Some(Ipv4Address::new(OUR_IP)),
-            servers: Servers::of([Ipv4Address::new(OUR_IP)]),
-            lease,
-            offer: Duration::from_secs(30),
-            kept: Duration::from_secs(60),
-            declined: Duration::from_secs(600),
-            probe: Probe::Never,
-            link: Link::WeAloneServe,
-        })
-        .ok()
-    });
-    let (Some(terms), Some(age)) = (terms, Age::new(Duration::from_secs(5))) else {
-        panic!("the network's numbers fit");
-    };
-    let table = Box::leak(Box::new(LeaseTable::new(terms)));
-    let interface = Interface::serving(
-        Eui48::new(ACCESS_POINT),
-        ServingMtu::ETHERNET,
-        age,
-        table.server(),
-    );
-    plays::<OfAnAccessPoint, _, _, _>(
+    let interface = clients::serves();
+    plays::<clients::OfAnAccessPoint, _, _, _>(
         (right, interface),
         &mut cut,
         (&level, &meanwhile),

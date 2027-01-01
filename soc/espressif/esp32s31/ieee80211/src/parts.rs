@@ -89,8 +89,8 @@ pub(crate) const fn cold(identity: &Identity) -> (Sources, MacColdStartConfig) {
         },
         MacColdStartConfig {
             addresses: MacAddresses {
-                station: MacAddress::new(identity.addresses.station.get().octets()),
-                access_point: MacAddress::new(identity.addresses.access_point.get().octets()),
+                station: MacAddress::new(identity.addresses.station().get().octets()),
+                access_point: MacAddress::new(identity.addresses.access_point().get().octets()),
             },
             slow_clock: identity.slow_clock,
         },

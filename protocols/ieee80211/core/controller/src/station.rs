@@ -13,7 +13,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_ieee80211_core_arbiter::{
-    Arbiter, ArbiterAction, ArbiterEnd, LeaveReason, MoveOrder,
+    Arbiter, ArbiterAction, ArbiterEnd, LeaveReason, MoveDone, MoveOrder,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{StationCommand, StationEnd};
 use oer_protocols_ieee80211_core_installation::Unreached;
@@ -770,6 +770,9 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             .flatten()
             .min()
     }
+
+    /// Its link names its own channel.
+    fn moved(&mut self, _: MoveDone) {}
 
     fn not_started(&mut self, now: Instant, on: On, why: Unreached) {
         self.side

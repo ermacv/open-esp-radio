@@ -12,6 +12,8 @@ description = "A radio with a Wi-Fi station on the ESP32-S31: its memory, the po
 default = []
 ## A radio with an access point: the image says how many clients it has places for.
 access-point = []
+## A radio with both, each with a network of its own: the staging places are for the units of two.
+station-and-access-point = ["access-point"]
 
 # The radio is the chip target's only.
 [target.'cfg(target_arch = "riscv32")'.dependencies]

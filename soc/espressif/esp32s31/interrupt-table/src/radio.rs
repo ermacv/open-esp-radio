@@ -1,5 +1,5 @@
 //! A radio on the table's rows: the data's level and its alarm, the MAC's handler, the curve's engine, and the statics of
-//! all of it. An image's radio has one role, a station or an access point, and what is the role's is its module's of
+//! all of it. An image's radio is a station, an access point, or both, and what is the role's is its module's of
 //! [`shared`]: which one, the image's feature says.
 
 use core::convert::Infallible;
@@ -30,10 +30,12 @@ use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
 use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
 use oer_soc_espressif_esp32s31_ieee80211 as shared;
-#[cfg(feature = "access-point")]
+#[cfg(all(feature = "access-point", not(feature = "station-and-access-point")))]
 use oer_soc_espressif_esp32s31_ieee80211::access_point as role;
 #[cfg(all(feature = "station", not(feature = "access-point")))]
 use oer_soc_espressif_esp32s31_ieee80211::station as role;
+#[cfg(feature = "station-and-access-point")]
+use oer_soc_espressif_esp32s31_ieee80211::station_and_access_point as role;
 use oer_soc_espressif_family_interrupt_table::{Closed, Here, Leaves, Line, Pend, WithPend};
 use oer_soc_espressif_family_platform_executor::account::in_handler;
 use oer_soc_espressif_family_platform_executor::level::{self, LevelTimer, OwnLevel};
@@ -41,8 +43,14 @@ use oer_soc_espressif_family_platform_executor::{HandlerNotify, LevelNotify};
 
 use crate::{DataAlarmToken, DataTask, EccToken, InterruptTable, WakeToken, WifiToken};
 
-#[cfg(all(feature = "station", feature = "access-point"))]
-compile_error!("the radio of an image has one role: `station` or `access-point`");
+#[cfg(all(
+    feature = "station",
+    feature = "access-point",
+    not(feature = "station-and-access-point")
+))]
+compile_error!(
+    "the radio of an image is one of `station`, `access-point` and `station-and-access-point`"
+);
 
 /// The data level's line.
 const DATA_LINE: u8 = 17;
@@ -94,7 +102,14 @@ impl shared::Table for Table {
     type Heard = Heard;
 }
 
+#[cfg(feature = "station-and-access-point")]
+impl role::TableOfBoth for Table {
+    type CopiedForOurs = Away<'static, OursNetworkBrand, BLOCK>;
+}
+
 const _: () = shared::checks_the_network_s_place::<Table, role::NetPort<Table>>();
+#[cfg(feature = "station-and-access-point")]
+const _: () = shared::checks_the_network_s_place::<role::Ours<Table>, role::OursNetPort<Table>>();
 const ENGINE: usize = role::engine_octets::<Table>();
 const PORT: usize = size_of::<role::Parts<'static, Table>>();
 type Places = role::Places<Table, ENGINE>;
@@ -111,7 +126,16 @@ type OfStart = Next<OfFatal>;
 type OfCurve = Next<OfStart>;
 type OfNetwork = Next<OfCurve>;
 /// The program's rights behind the radio's.
+#[cfg(not(feature = "station-and-access-point"))]
 pub type OfProgram = Next<OfNetwork>;
+#[cfg(feature = "station-and-access-point")]
+type OfOursNetwork = Next<OfNetwork>;
+/// The program's rights behind the radio's.
+#[cfg(feature = "station-and-access-point")]
+pub type OfProgram = Next<OfOursNetwork>;
+/// The network behind our access point, where the radio is a station's too.
+#[cfg(feature = "station-and-access-point")]
+pub type OursNetworkBrand = ImageNetwork<OfOursNetwork>;
 
 /// The network behind the radio: the data's level has places of its blocks to copy into.
 pub type NetworkBrand = ImageNetwork<OfNetwork>;
@@ -208,10 +232,13 @@ pub struct Parts {
     pub counted: shared::CountedAsks<Table>,
     /// The application's handle of the radio, whatever its role does.
     pub radio: shared::Radio<'static>,
-    /// The right to make the network behind the radio.
+    /// The right to make the network behind the radio, of both roles the station's.
     pub network: NetworkClaim<NetworkBrand>,
-    /// The port that it has.
-    pub net: &'static mut role::NetPort<Table>,
+    /// The same of that behind our access point.
+    #[cfg(feature = "station-and-access-point")]
+    pub ours: NetworkClaim<OursNetworkBrand>,
+    /// The port that it has, or of both roles each its own.
+    pub net: role::Nets<Table>,
 }
 
 /// The curve's engine, off, with those that ask it.
@@ -282,6 +309,8 @@ pub fn start(
     let (level_start, rights) = rights.next();
     let (curve_right, rights) = rights.next();
     let (of_network, rights) = rights.next();
+    #[cfg(feature = "station-and-access-point")]
+    let (of_ours, rights) = rights.next();
 
     let (raise, seen) = mac_hand_over(
         SEEN.take(seen).into_mut(),
@@ -381,6 +410,8 @@ pub fn start(
         counted,
         radio,
         network: NetworkClaim::of(of_network),
+        #[cfg(feature = "station-and-access-point")]
+        ours: NetworkClaim::of(of_ours),
         net,
     };
     (parts, rights)

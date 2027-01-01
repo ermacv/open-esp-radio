@@ -1756,6 +1756,8 @@ impl RateDecode {
 impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K> {
     type Config = ();
 
+    /// Inlined, so that it is written where the link keeps it: a radio of two roles calls this from two places.
+    #[inline(always)]
     fn new((): (), peer: &RatePeer, port: &RateSupport, link_metric: LinkMetric) -> Self {
         let () = Port::<K>::CHECKED;
         let he = peer.format.he();
