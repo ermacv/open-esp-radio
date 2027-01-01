@@ -11,7 +11,7 @@ use crate::copies::{self, Around};
 use crate::image::{At, Image};
 use crate::names::{Writer, writer};
 use crate::never::{Function, Functions};
-use crate::words::{Words, plain};
+use crate::words::{Whose, Words, plain};
 
 /// The functions of one list of the report by their numbers, and by a number of its own each line that one runs through.
 #[derive(Default)]
@@ -65,6 +65,15 @@ pub(crate) struct Place {
     pub(crate) steps: u64,
     /// Whether the function that holds it copies memory.
     pub(crate) copies: bool,
+    /// The number of its chain ([`Places::chain`]).
+    chain: usize,
+}
+
+/// Chains of functions by their numbers, each kept once.
+#[derive(Default)]
+struct Chains {
+    known: BTreeMap<Arc<[usize]>, usize>,
+    chains: Vec<Arc<[usize]>>,
 }
 
 /// The addresses of a program.
@@ -78,6 +87,9 @@ pub(crate) struct Places<'a> {
     places: Vec<OnceLock<Place>>,
     placed: Mutex<Names>,
     written: Mutex<Names>,
+    /// The written functions by their whole paths, and the chains of them that the addresses have.
+    paths: Mutex<Names>,
+    chains: Mutex<Chains>,
     /// By the halfword of the code whether a case ran it.
     ran: Mutex<Vec<bool>>,
     /// The functions around an address that asks for a copy.
@@ -101,6 +113,8 @@ impl<'a> Places<'a> {
             places: (0..halves).map(|_| OnceLock::new()).collect(),
             placed: Mutex::default(),
             written: Mutex::default(),
+            paths: Mutex::default(),
+            chains: Mutex::default(),
             ran: Mutex::new(vec![false; halves]),
             asking: Mutex::default(),
         }
@@ -165,6 +179,38 @@ impl<'a> Places<'a> {
         }
     }
 
+    /// The functions around `pc` that are counted, each by the number of its path, from the one that the image has a place of
+    /// down to the one that is inlined the deepest. A library's is none of them, unless it is the image's own there.
+    pub(crate) fn chain(&self, pc: u32) -> Arc<[usize]> {
+        let at = self.place(pc).chain;
+        held(&self.chains)
+            .chains
+            .get(at)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The path of this number.
+    pub(crate) fn path(&self, number: usize) -> String {
+        held(&self.paths)
+            .name(number)
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// Who is charged for the function of `path` in `turn`; none where whoever called it is.
+    pub(crate) fn owner(&self, path: &str, turn: Whose) -> Option<usize> {
+        let owner = self.words.owner(path)?;
+        Some(self.words.charged(Some(owner), turn))
+    }
+
+    /// The addresses of the function that holds `pc`.
+    pub(crate) fn around_of(&self, pc: u32) -> Option<(u32, u32)> {
+        let function = self.image.function_at(pc)?;
+        let ends = function.begins.saturating_add(function.octets);
+        Some((function.begins, ends))
+    }
+
     /// The number of `line` in the written function of number `of`, for one that its callers name.
     pub(crate) fn line(&self, of: usize, line: u32) -> usize {
         held(&self.written).line(of, line)
@@ -224,7 +270,28 @@ impl<'a> Places<'a> {
             let line = names.line(function, line);
             In { function, line }
         };
+        let whole = (writer(&name, self.around) == Writer::Language).then_some(&name);
+        let inlined = around.iter().rev();
+        let inlined = inlined.filter(|path| writer(path, self.around) == Writer::Ours);
+        let chain: Arc<[usize]> = {
+            let mut paths = held(&self.paths);
+            whole
+                .into_iter()
+                .chain(inlined)
+                .map(|path| paths.of(plain(written_in(path))))
+                .collect()
+        };
+        let chain = {
+            let mut chains = held(&self.chains);
+            let next = chains.chains.len();
+            let at = *chains.known.entry(chain.clone()).or_insert(next);
+            if at == next {
+                chains.chains.push(chain);
+            }
+            at
+        };
         let mut place = Place {
+            chain,
             placed: number(&self.placed, &name),
             octets: function.map_or(0, |function| function.octets),
             written: None,
@@ -251,8 +318,34 @@ impl<'a> Places<'a> {
     }
 }
 
+/// The function that `path` was written in: of a closure, and of what the compiler makes to call it, the one around it.
+fn written_in(path: &str) -> &str {
+    path.split("::{closure").next().unwrap_or(path)
+}
+
 /// `had` by the names of its numbers.
 fn by<T>(names: &Names, had: impl Iterator<Item = (usize, T)>) -> BTreeMap<String, T> {
     had.filter_map(|(at, had)| Some((names.name(at)?.to_owned(), had)))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A closure is its function's, and so is the call of it that the compiler makes.
+    #[test]
+    fn a_closure_is_of_the_function_that_it_was_written_in() {
+        for (path, function) in [
+            ("oer_a::E::turn", "oer_a::E::turn"),
+            ("oer_a::E::turn::{closure#0}", "oer_a::E::turn"),
+            (
+                "oer_a::E::turn::{closure#0}::{closure#1}::call_mut",
+                "oer_a::E::turn",
+            ),
+            ("oer_a::{impl#3}::turn", "oer_a::{impl#3}::turn"),
+        ] {
+            assert_eq!(written_in(path), function);
+        }
+    }
 }

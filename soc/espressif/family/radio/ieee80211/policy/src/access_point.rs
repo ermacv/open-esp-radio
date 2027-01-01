@@ -9,30 +9,13 @@
 //! vendor's WMM access-category parameters; ESS, Short Preamble and Short
 //! Slot Time capability information.
 
-use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 use oer_protocols_ieee80211_wire::{
     ap::profile::{Advertisement, LegacyRates},
-    extensions::wmm::{TxopLimit, WmmAcParameters, WmmParameterSet},
+    extensions::wmm::WmmParameterSet,
 };
 
 use crate::station::ht_capabilities;
-
-/// One access category's parameters.
-const fn ac(
-    aifsn: U8<4>,
-    ecw_min: U8<4>,
-    ecw_max: U8<4>,
-    txop_limit: TxopLimit,
-) -> WmmAcParameters {
-    WmmAcParameters {
-        admission_control_mandatory: false,
-        aifsn,
-        ecw_min,
-        ecw_max,
-        txop_limit,
-    }
-}
 
 /// What an access point over a port of `K` announces, whose receive side has `BUFFERS` of a frame each and receives a
 /// frame of `LONGEST` octets at the most: its HT capabilities are made of what the port does, as a
@@ -40,40 +23,11 @@ const fn ac(
 pub const fn advertisement<K: Ieee80211Capabilities, const BUFFERS: usize, const LONGEST: usize>()
 -> Advertisement {
     const {
-        let wmm = WmmParameterSet::new(
-            U8::constant::<4>(),
-            oer_protocols_ieee80211_wire::extensions::wmm::Uapsd::NotSupported,
-            [
-                ac(
-                    U8::constant::<3>(),
-                    U8::constant::<4>(),
-                    U8::constant::<10>(),
-                    TxopLimit::new(0),
-                ),
-                ac(
-                    U8::constant::<7>(),
-                    U8::constant::<4>(),
-                    U8::constant::<10>(),
-                    TxopLimit::new(0),
-                ),
-                ac(
-                    U8::constant::<2>(),
-                    U8::constant::<3>(),
-                    U8::constant::<4>(),
-                    TxopLimit::new(94),
-                ),
-                ac(
-                    U8::constant::<2>(),
-                    U8::constant::<2>(),
-                    U8::constant::<3>(),
-                    TxopLimit::new(47),
-                ),
-            ],
-        );
         let Some(advertisement) = Advertisement::new(
             LegacyRates::DSSS_BASIC,
             ht_capabilities::<K, BUFFERS, LONGEST>(),
-            wmm,
+            // What the clients contend by.
+            WmmParameterSet::WMM_DEFAULT,
             // ESS, Short Preamble and Short Slot Time. Privacy follows the
             // access point's security.
             oer_protocols_ieee80211_wire::management::CapabilityInformation::from_bytes([
@@ -122,5 +76,13 @@ mod tests {
         assert_eq!(whole.ht, says([0x6c, 0x10], 3));
         let less = advertisement::<Long, 6, 4_928>();
         assert_eq!(less.ht, says([0x0c, 0x10], 0));
+    }
+
+    /// The clients contend by what the WMM specification gives a station, and the count of the set's changes begins at
+    /// nought.
+    #[test]
+    fn the_clients_contend_by_the_default_of_wmm() {
+        let wmm = advertisement::<ModelCaps, 56, 4_928>().wmm;
+        assert_eq!(wmm, WmmParameterSet::WMM_DEFAULT);
     }
 }

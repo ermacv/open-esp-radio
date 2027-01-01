@@ -6264,6 +6264,18 @@ code = "b8a2bc2641b9235ee8f25ce2c5e634fa3563f4c9180b6adaa54c969f6e0b506a"
 [[function]]
 artifact = "libpp"
 member = "pp.o"
+symbol = "ppDequeueRxq_Locked"
+code = "148876a63704e2b867cd227a71a19d5f88da3473461988d92a3925da9d0a1005"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
+symbol = "ppEnqueueRxq"
+code = "43274e7eed16ea8a20ec6160b84c2c75bd5a84317c505303b430476f0aa4c9f4"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
 symbol = "ppFillAMPDUBar"
 code = "5b7ebc731e172d074255eee1e7730900d97eab214c0a276f1fd0274dddfdd3a3"
 

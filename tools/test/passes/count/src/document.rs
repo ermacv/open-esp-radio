@@ -24,6 +24,8 @@ pub(crate) enum Block {
     /// A paragraph; code stands between backquotes, in a cell too.
     Says(String),
     Table(Table),
+    /// Branches of a tree, beside the value of a bar that goes from end to end.
+    Tree(Vec<page::Branch>, u64),
     /// Blocks behind their title.
     Folds(String, Vec<Self>),
 }
@@ -61,12 +63,42 @@ pub(crate) fn markdown(blocks: &[Block]) -> String {
             }
             text
         }
+        Block::Tree(branches, _) => {
+            let mut text = String::new();
+            listed(&mut text, branches, 0);
+            text
+        }
         Block::Folds(title, blocks) => format!(
             "<details><summary>{title}</summary>\n\n{}\n</details>\n",
             markdown(blocks)
         ),
     });
     written.collect::<Vec<_>>().join("\n")
+}
+
+/// `branches` as a list in `text`, so deep in it.
+fn listed(text: &mut String, branches: &[page::Branch], deep: usize) {
+    for branch in branches {
+        let own = match branch.own {
+            own if own == branch.whole => String::new(),
+            own => format!(", {own} of its own"),
+        };
+        let before = match branch.before {
+            Some(before) if before != branch.whole => format!(" (before {before})"),
+            _ => String::new(),
+        };
+        let says = match branch.says.as_str() {
+            "" => String::new(),
+            says => format!(", {says}"),
+        };
+        text.push_str(&format!(
+            "{}- {} `{}`{own}{says}{before}\n",
+            "  ".repeat(deep),
+            branch.whole,
+            branch.full
+        ));
+        listed(text, &branch.under, deep.saturating_add(1));
+    }
 }
 
 /// `text` as HTML, what stands between backquotes as code.
@@ -96,6 +128,9 @@ pub(crate) fn html(blocks: &[Block]) -> String {
     for block in blocks {
         match block {
             Block::Says(text) => out.push_str(&format!("<p>{}</p>", inline(text))),
+            Block::Tree(branches, most) => {
+                out.push_str(&page::tree(branches, *most, "instructions a frame"));
+            }
             Block::Folds(title, blocks) => out.push_str(&format!(
                 "<details id=\"{}\"><summary>{}</summary>{}</details>",
                 anchor(title),
