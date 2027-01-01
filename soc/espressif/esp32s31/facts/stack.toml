@@ -9,7 +9,7 @@ max_move_bytes = 4096
 # larger is a state moved, and is built where it stays; the largest datum that an
 # image copies, a frame whose length is known as it runs, has no constant size. On
 # an interrupt stack its temporary lies in SRAM for good.
-max_copy_bytes = 512
+max_copy_bytes = 256
 # The most octets a future holds of its own across a wait: its members, what it
 # captured among them, less the futures nested in them. A whole future grows with
 # every scope that nests, as the rule "A level is a guard" asks; its own octets
