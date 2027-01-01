@@ -49,7 +49,7 @@ use oer_lab_capture::{
 };
 use oer_lab_records::router::{
     ManagementProtection, PersonalTransition, RouterChannelWidth, RouterCoexistence, RouterFormat,
-    RouterSecurity, RsnOverriding,
+    RouterSecurity, RouterToldNetwork, RsnOverriding,
 };
 use oer_protocols_ieee80211_wire::channel::Frequency;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
@@ -58,6 +58,10 @@ use zeroize::Zeroizing;
 
 pub use crate::ssh::{Remote, Result};
 use crate::{channel::StationChannel, mac::Mac, ssh::token};
+
+mod told;
+
+pub use told::end as end_told;
 
 /// The radio's `beacon_int`.
 pub const BEACON_INTERVAL: BeaconInterval = match BeaconInterval::new(TimeUnits::new(100)) {
@@ -234,6 +238,24 @@ fn named(identifier: &str, passphrase: &str, security: RouterSecurity) -> Result
     Ok(())
 }
 
+fn ssid_fits(ssid: &str) -> Result<()> {
+    if ssid.is_empty() || ssid.len() > 32 {
+        return Err(format!("the SSID is {} bytes, not 1 to 32", ssid.len()));
+    }
+    if ssid.chars().any(char::is_control) {
+        return Err("the SSID holds a control character".to_owned());
+    }
+    Ok(())
+}
+
+fn passphrase_fits(passphrase: &str) -> Result<()> {
+    let printable = passphrase.bytes().all(|byte| (0x20..=0x7e).contains(&byte));
+    if !(8..=63).contains(&passphrase.len()) || !printable {
+        return Err("the passphrase must be 8 to 63 printable ASCII bytes".to_owned());
+    }
+    Ok(())
+}
+
 /// A run's wireless profile; a station profile uses the isolated station network.
 pub struct Profile {
     radio: String,
@@ -245,6 +267,8 @@ pub struct Profile {
     group_rekey: Duration,
     /// The host whose UDP and TCP the station network forwards both ways.
     forward_host: Option<std::net::Ipv4Addr>,
+    /// The network of the radio of which this one's beacons tell.
+    told: Option<told::Told>,
 }
 
 impl fmt::Debug for Profile {
@@ -286,12 +310,7 @@ impl Profile {
                     .to_owned(),
             );
         }
-        if ssid.is_empty() || ssid.len() > 32 {
-            return Err(format!("the SSID is {} bytes, not 1 to 32", ssid.len()));
-        }
-        if ssid.chars().any(char::is_control) {
-            return Err("the SSID holds a control character".to_owned());
-        }
+        ssid_fits(ssid)?;
         Ok(Self {
             radio: radio.to_owned(),
             ap_section: ap_section.to_owned(),
@@ -301,6 +320,7 @@ impl Profile {
             security: Security::Unchanged,
             group_rekey: crate::station_wpa2::GROUP_REKEY,
             forward_host: None,
+            told: None,
         })
     }
 
@@ -330,11 +350,7 @@ impl Profile {
                 SCAN_SECONDS.end()
             ));
         }
-        if !(8..=63).contains(&passphrase.len())
-            || !passphrase.bytes().all(|byte| (0x20..=0x7e).contains(&byte))
-        {
-            return Err("the passphrase must be 8 to 63 printable ASCII bytes".to_owned());
-        }
+        passphrase_fits(passphrase)?;
         if let Some(identifier) = password_identifier {
             named(identifier, passphrase, security)?;
         }
@@ -353,6 +369,21 @@ impl Profile {
     pub fn forwarding_host(mut self, host: std::net::Ipv4Addr) -> Self {
         self.forward_host = Some(host);
         self
+    }
+
+    /// This profile, a station's of HE, whose beacons tell of `network` too.
+    ///
+    /// # Errors
+    /// The profile is without HE, where OpenWrt makes no set, or the network's words are none.
+    pub fn telling(mut self, network: &RouterToldNetwork) -> Result<Self> {
+        if self.channel.ieee80211ax() != "1" || !self.station_network() {
+            return Err("a network of the router tells of another one with HE alone".to_owned());
+        }
+        if network.ssid == *self.ssid {
+            return Err("the told network has the name of the one that tells of it".to_owned());
+        }
+        self.told = Some(told::Told::new(network)?);
+        Ok(self)
     }
 
     fn htmode(&self) -> &'static str {
@@ -483,6 +514,14 @@ impl Profile {
                 crate::station::network::NAME,
             )?);
             steps.push(set(&self.ap_section, "isolate", "1")?);
+            if let Some(told) = &self.told {
+                for setting in told
+                    .settings(&self.radio, self.group_rekey.as_secs())
+                    .iter()
+                {
+                    steps.push(format!("uci set {}", quote(setting)?));
+                }
+            }
         }
         steps.push("uci commit wireless".to_owned());
         if self.station_network() {
@@ -512,20 +551,26 @@ impl Profile {
                 ),
                 None => String::new(),
             });
+            let told = match &self.told {
+                Some(told) => told.batch()?,
+                None => Zeroizing::new(String::new()),
+            };
             // A heredoc feeds libuci's batch parser directly. Even on the
             // router, no process gets the key in argv. Printable ASCII
             // validation excludes newlines and delimiter injection.
             // UCI's cli.c::uci_batch returns 0 even on a command error;
             // require empty diagnostics as well, without reading back the key.
             Ok(Zeroizing::new(format!(
-                "set +x\n{{\nuci -q delete {}\ndiagnostic=$(uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n\
-                 set wireless.{}.key={}\n{}OER_STATION_WPA2_KEY\n)\nbatch_status=$?\n\
+                "set +x\n{{\n{}\nuci -q delete {}\ndiagnostic=$(uci batch 2>&1 <<'OER_STATION_WPA2_KEY'\n\
+                 set wireless.{}.key={}\n{}{}OER_STATION_WPA2_KEY\n)\nbatch_status=$?\n\
                  if test \"$batch_status\" -ne 0 || test -n \"$diagnostic\"; then printf '%s\\n' \"$diagnostic\" >&2; exit 1; fi\n\
                  {}\n}} >/dev/null",
+                told::away(&self.radio)?,
                 quote(&lines)?,
                 self.ap_section,
                 key.as_str(),
                 named.as_str(),
+                told.as_str(),
                 settings.as_str()
             )))
         } else {
@@ -536,6 +581,8 @@ impl Profile {
 
 /// `hostapd`'s word for the seconds between two scans, for which OpenWrt has no setting.
 const SCAN_INTERVAL: &str = "obss_interval";
+/// Its word for a radio whose first network sends one beacon for all.
+const SET: &str = "mbssid";
 /// Its word for the HE-MCSs that a network demands, for which OpenWrt has none either.
 const HE_BASIC_SET: &str = "he_basic_mcs_nss_set";
 
@@ -677,16 +724,17 @@ pub fn admit(
     }
 }
 
-/// The end state's settings: the AP section `ap_section` off, and no line of ours ([`OwnLines`]) left on it or on
-/// `radio`, where a run that was cut leaves one. Another's lines stay.
+/// The end state's settings: the AP section `ap_section` off, no told network, and no line of ours ([`OwnLines`]) left on it
+/// or on `radio`, where a run that was cut leaves one. Another's lines stay.
 ///
 /// # Errors
 /// A name is no word of the remote shell.
 pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
     Ok(format!(
-        "set -e\n{}if test \"$whose\" = us; then uci delete {}; fi\n\
+        "set -e\n{}\n{}if test \"$whose\" = us; then uci delete {}; fi\n\
          {}if test \"$whose\" = us; then uci delete {}; fi\n\
          uci set {}\nuci commit wireless\nwifi reload\n",
+        told::away(radio)?,
         RADIO.whose(radio)?,
         quote(&RADIO.option(radio))?,
         NETWORK.whose(ap_section)?,
@@ -697,7 +745,7 @@ pub fn park_script(radio: &str, ap_section: &str) -> Result<String> {
 
 /// The lines of the running program's file that say what the network is; each is ours to see, and the
 /// others, credentials among them, stay on the router.
-const RADIO_LINES: [&str; 7] = [
+const RADIO_LINES: [&str; 8] = [
     "ieee80211n",
     "ieee80211ax",
     "ht_capab",
@@ -705,6 +753,7 @@ const RADIO_LINES: [&str; 7] = [
     "noscan",
     SCAN_INTERVAL,
     HE_BASIC_SET,
+    SET,
 ];
 const NETWORK_LINES: [&str; 7] = [
     "wpa",
@@ -783,6 +832,7 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
         ("ht_coex", heeds),
         ("noscan", forced),
         (SCAN_INTERVAL, interval.as_str()),
+        (SET, if profile.told.is_some() { "1" } else { "0" }),
         ("wpa", "2"),
         ("wpa_pairwise", "CCMP"),
         ("ieee80211w", words.protection),
@@ -835,6 +885,18 @@ pub fn runs(remote: &mut dyn Remote, profile: &Profile) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Hold what the router runs of the told network against `profile`, whose own network was `applied`; nothing where it
+/// tells of none.
+///
+/// # Errors
+/// What differs.
+pub fn tells(remote: &mut dyn Remote, profile: &Profile, applied: &Applied) -> Result<()> {
+    match &profile.told {
+        Some(told) => told.runs(remote, &profile.radio, applied.bssid),
+        None => Ok(()),
+    }
 }
 
 /// Take the radio `radio` down, its settings unchanged, and wait until `interface` is gone. `hostapd` tells the
@@ -955,6 +1017,7 @@ pub fn plan() -> Result<Vec<String>> {
         security: Security::Unchanged,
         group_rekey: crate::station_wpa2::GROUP_REKEY,
         forward_host: None,
+        told: None,
     };
     Ok(vec![
         CHANGES.to_owned(),
@@ -1060,7 +1123,13 @@ fn apply_inner(remote: &mut dyn Remote, profile: &Profile) -> Result<Applied> {
     })?;
     let applied = settle(remote, profile, country)?;
     if let Some(before) = previous_network {
-        crate::station::network::verify(remote, &profile.interface, &before, profile.forward_host)?;
+        let beside = profile.told.as_ref().map(|_| told::INTERFACE);
+        crate::station::network::verify(
+            remote,
+            (&profile.interface, beside),
+            &before,
+            profile.forward_host,
+        )?;
     }
     Ok(applied)
 }

@@ -716,6 +716,19 @@ fn a_beacon_of_a_set_that_changed_is_none_of_the_network_s() {
     // Of another size, of the transmitting network's own station too.
     assert_eq!(refused(&frame, of_set(3, 1)), other);
     assert_eq!(refused(&frame, of_set(3, 0)), other);
+    // Network 2 is not in the frame. It is gone where the frame says that it tells of all, and may be left out where it does not
+    // say so; of network 1, which is there, nothing is asked.
+    for (octets, all) in [(10, false), (11, false), (11, true), (12, true)] {
+        let mut body = std::vec![0xff; octets];
+        if octets > 10 && !all {
+            body[10] = 0xfe;
+        }
+        let mut says = frame.clone();
+        says.extend([&[127, octets as u8], &body[..]].concat());
+        assert_eq!(refused(&says, of_set(2, 1)), Ok(()));
+        let gone = if all { other } else { Ok(()) };
+        assert_eq!(refused(&says, of_set(2, 2)), gone, "{octets} {all}");
+    }
     // Without a set at all it is the transmitting network's alone.
     let alone = beacon(&[3, 1, 13]);
     assert_eq!(refused(&alone, of_set(2, 1)), other);
