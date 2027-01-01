@@ -159,10 +159,8 @@ impl Stream {
             }
         }
         let octets = u32::try_from(segment.text.len()).map_err(|_| "a segment has its end")?;
-        if octets != 0 {
-            if core::mem::replace(&mut self.fate, Fate::Comes) == Fate::Comes {
-                answers.extend(self.takes(ends, sequence, octets));
-            }
+        if octets != 0 && core::mem::replace(&mut self.fate, Fate::Comes) == Fate::Comes {
+            answers.extend(self.takes(ends, sequence, octets));
         }
         Ok(answers)
     }

@@ -39,7 +39,7 @@ pub(crate) enum Turn {
 /// Which goes first of frames that land.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Order {
-    InOrder,
+    AsSent,
     /// The air lost the first, and it comes behind the others.
     FirstLast,
     /// The first is lost on its way to the air, and its sender has to find that out.
@@ -245,7 +245,7 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
         ["sends", what @ ..] => {
             if let Some((count, rest)) = segments(what)? {
                 let order = match rest {
-                    [] => Order::InOrder,
+                    [] => Order::AsSent,
                     [",", "the", "first", "lost"] => Order::FirstLost,
                     _ => return Err(UNKNOWN),
                 };
@@ -265,7 +265,7 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
             };
             let (count, octets, rest) =
                 how_many(does.get(1..).unwrap_or_default(), whole).ok_or(UNKNOWN)?;
-            let (mut turn, mut order) = (Turn::Each, Order::InOrder);
+            let (mut turn, mut order) = (Turn::Each, Order::AsSent);
             for said in rest
                 .split(|word| *word == ",")
                 .filter(|said| !said.is_empty())
@@ -402,7 +402,7 @@ mod tests {
                     count: 1,
                     octets: 1_400,
                     turn: Turn::Each,
-                    order: Order::InOrder,
+                    order: Order::AsSent,
                 },
             ),
             (

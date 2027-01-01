@@ -460,7 +460,7 @@ impl Played {
         if what == What::Segment {
             let first = match order {
                 Order::FirstLost => Fate::IsLost,
-                Order::InOrder | Order::FirstLast => Fate::Comes,
+                Order::AsSent | Order::FirstLast => Fate::Comes,
             };
             let packets = self.stream.as_mut()?.says(&ends, count, first)?;
             let frames = packets
