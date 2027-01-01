@@ -72,6 +72,93 @@ type OfNamed = Next<OfErrand>;
 /// The network that the host named last.
 static NAMED: Place<OfNamed, NamedNetwork<Caps>> = Place::new(None);
 
+/// MEASURE (764/10): what hart 1 does in a window, but for its buses.
+struct Hart1<'a> {
+    hart: &'a oer_portable_machine_riscv::OnHart<1>,
+    from: core::cell::Cell<[u64; 2]>,
+}
+
+fn own_counts() -> [u64; 2] {
+    [
+        oer_portable_machine_riscv::cycle64().count(),
+        oer_portable_machine_riscv::instret64(),
+    ]
+}
+
+const NO_BUS: told::Bus = told::Bus {
+    lines_filled: 0,
+    cycles_waited: 0,
+    overflowed: false,
+};
+
+impl Idles for Hart1<'_> {
+    fn idle(&self) -> Option<oer::time::Duration> {
+        idle_of(self.hart).map(|account| account.idle)
+    }
+    fn begins_here(&self) {
+        self.from.set(own_counts());
+    }
+    fn spent_here(&self) -> Option<told::Spent> {
+        let ([cycles, instructions], [c0, i0]) = (own_counts(), self.from.get());
+        let none = told::Work {
+            cycles: 0,
+            instructions: 0,
+            entries: 0,
+        };
+        Some(told::Spent {
+            us: 0,
+            idle_us: 0,
+            all: told::Work {
+                cycles: cycles.wrapping_sub(c0),
+                instructions: instructions.wrapping_sub(i0),
+                entries: 0,
+            },
+            level: none,
+            handlers: none,
+            code: NO_BUS,
+            data: NO_BUS,
+        })
+    }
+}
+
+/// MEASURE (764/10): the whole of hart 0, and hart 1's buses.
+struct Hart0<'a, C> {
+    hart: &'a oer_portable_machine_riscv::OnHart<0>,
+    window: HartWindow,
+    clock: C,
+    begun: oer::time::Instant,
+}
+
+impl<C: Clock> Idles for Hart0<'_, C> {
+    fn idle(&self) -> Option<oer::time::Duration> {
+        idle_of(self.hart).map(|account| account.idle)
+    }
+    fn begins(&mut self) {
+        self.begun = self.clock.now();
+        self.window.begins();
+    }
+    fn spent(&mut self) -> Option<told::Spent> {
+        let us = self.clock.now().saturating_duration_since(self.begun);
+        let us = u32::try_from(us.as_micros()).unwrap_or(u32::MAX);
+        Some(oer_hil_echo::spent_of!(self.window.spent(), us))
+    }
+    fn buses_of_hart_1(&self) -> Option<[told::Bus; 2]> {
+        let (code, data) = self.window.of_hart_1();
+        Some([
+            told::Bus {
+                lines_filled: code.lines_filled,
+                cycles_waited: code.waited.count(),
+                overflowed: code.overflowed,
+            },
+            told::Bus {
+                lines_filled: data.lines_filled,
+                cycles_waited: data.waited.count(),
+                overflowed: data.overflowed,
+            },
+        ])
+    }
+}
+
 /// What hart 1 is lent.
 enum Errand {
     /// Make the network and run it.
@@ -122,6 +209,9 @@ type Requests = Own;
 struct NoCommand;
 #[cfg(oer_profile)]
 impl profile::Commander for NoCommand {}
+
+use oer::esp32s31::account::HartWindow;
+use oer_hil_services_link as told;
 
 oer::esp32s31::entry!(main);
 secondary::second!(Second: &'static mut Errand => second, table InterruptTable);
@@ -239,6 +329,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         hash: station::sha_engine(&mut hashes, clocks.sha, chip.cycles),
     };
     let on_hart = hart.on_hart();
+    let on_hart_too = hart.on_hart();
     #[cfg(oer_profile)]
     let sampler = rest.on(&mut ticks, &on_hart);
     #[cfg(not(oer_profile))]
@@ -285,7 +376,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             moves: Moves::over(
                 counted,
                 (ask_speed, ask_streams),
-                (time.clock, || idle_of(&on_hart).map(|account| account.idle)),
+                (
+                    time.clock,
+                    Hart0 {
+                        hart: &on_hart,
+                        window: HartWindow::over(on_hart_too, chip.cache_counters),
+                        clock: time.clock,
+                        begun: time.clock.now(),
+                    },
+                ),
             ),
         },
     ) {}
@@ -426,7 +525,10 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
     let own = alarm.waits(&waits);
     let timer = own.timer();
     let on_hart = hart.on_hart();
-    let idles = || idle_of(&on_hart).map(|account| account.idle);
+    let idles = Hart1 {
+        hart: &on_hart,
+        from: core::cell::Cell::new([0; 2]),
+    };
     {
         pinned!(
             net = async {

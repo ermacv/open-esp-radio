@@ -259,6 +259,8 @@ pub struct Moved {
     pub refused: Option<Counts>,
     /// What the one hart of the station did meanwhile; `None` in an image that keeps no account.
     pub spent: Option<Spent>,
+    /// MEASURE (764/10): the same of hart 1.
+    pub of_hart_1: Option<Spent>,
 }
 
 /// What a hart did from the host's question to its answer.
@@ -340,6 +342,8 @@ pub struct Streamed {
     pub beside: Option<Beside>,
     pub refused: Option<Counts>,
     pub spent: Option<Spent>,
+    /// MEASURE (764/10): the same of hart 1.
+    pub of_hart_1: Option<Spent>,
 }
 
 /// Ask how the chains ended that the station sent, since the installation began.

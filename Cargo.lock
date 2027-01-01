@@ -2140,6 +2140,7 @@ dependencies = [
  "oer-hil-services-profile",
  "oer-hil-services-station",
  "oer-portable-crypto-contracts-engine",
+ "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
 ]

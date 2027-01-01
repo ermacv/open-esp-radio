@@ -37,6 +37,15 @@ pub trait Idles {
     fn idle(&self) -> Option<Duration>;
     /// A window of its account begins.
     fn begins(&mut self) {}
+    /// MEASURE (764/10): the same of the network's own hart, and what it did, but for its buses.
+    fn begins_here(&self) {}
+    fn spent_here(&self) -> Option<Spent> {
+        None
+    }
+    /// MEASURE (764/10): hart 1's buses, which the console's hart reads: of its code and of its data.
+    fn buses_of_hart_1(&self) -> Option<[Bus; 2]> {
+        None
+    }
     /// What the hart did since the window began, of an image that counts it.
     fn spent(&mut self) -> Option<Spent> {
         None
@@ -215,6 +224,7 @@ struct Window<'a, I> {
 
 impl<'a, I: Idles> Window<'a, I> {
     fn from(begun: Instant, idles: &'a I) -> Self {
+        idles.begins_here();
         Self {
             begun,
             idle: idles.idle(),
@@ -231,7 +241,17 @@ impl<'a, I: Idles> Window<'a, I> {
             beside: None,
             refused: None,
             spent: None,
+            of_hart_1: self.of_hart_1(now),
         }
+    }
+
+    /// MEASURE (764/10).
+    fn of_hart_1(&self, now: Instant) -> Option<Spent> {
+        self.idles.spent_here().map(|spent| Spent {
+            us: whole(now.saturating_duration_since(self.begun)),
+            idle_us: self.waited().unwrap_or(0),
+            ..spent
+        })
     }
 
     /// How long the hart waited since the window began.
@@ -254,6 +274,7 @@ impl<'a, I: Idles> Window<'a, I> {
             others: Others::None,
             refused: None,
             spent: None,
+            of_hart_1: self.of_hart_1(now),
         })
     }
 }

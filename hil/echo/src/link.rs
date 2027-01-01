@@ -3,9 +3,9 @@
 use oer::radio::{Counted, Hears, JoinedUnits, RxRefusals, UnitsInParts};
 use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_link::{
-    Beside, ChainCounts, Chains, Commander, Counts, DatagramsMoved, LostFrames, Mac, MacLosses,
-    MoveDatagrams, MoveStream, Moved, Observer, OwnStopsTold, ReadChains, ReadMac, ReadOwnStops,
-    ReadRefused, Refused, Spent, StreamMoved, Streamed, TellsOwnStops,
+    Beside, Bus, ChainCounts, Chains, Commander, Counts, DatagramsMoved, LostFrames, Mac,
+    MacLosses, MoveDatagrams, MoveStream, Moved, Observer, OwnStopsTold, ReadChains, ReadMac,
+    ReadOwnStops, ReadRefused, Refused, Spent, StreamMoved, Streamed, TellsOwnStops,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Asking, Line};
@@ -126,6 +126,7 @@ impl<H: Hears, T: TellsOwnStops, N: QueueNotify, C: Clock, I: Idles> Commander
                 beside,
                 refused,
                 spent,
+                of_hart_1: of_hart_1(moved.of_hart_1, self.beside.buses_of_hart_1()),
                 ..moved
             }),
             Some(other) => other,
@@ -142,6 +143,7 @@ impl<H: Hears, T: TellsOwnStops, N: QueueNotify, C: Clock, I: Idles> Commander
                 beside,
                 refused,
                 spent,
+                of_hart_1: of_hart_1(moved.of_hart_1, self.beside.buses_of_hart_1()),
                 ..moved
             }),
             Some(other) => other,
@@ -224,4 +226,14 @@ const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnit
         in_parts_lost: in_parts.lost,
         gave_way: in_parts.gave_way,
     }
+}
+
+/// MEASURE (764/10).
+fn of_hart_1(spent: Option<Spent>, buses: Option<[Bus; 2]>) -> Option<Spent> {
+    let (spent, [code, data]) = spent.zip(buses)?;
+    Some(Spent {
+        code,
+        data,
+        ..spent
+    })
 }

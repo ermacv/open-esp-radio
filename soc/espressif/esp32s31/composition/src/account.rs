@@ -44,8 +44,20 @@ impl HartWindow {
 
     /// A window begins.
     pub fn begins(&mut self) {
-        self.cache.start(Bus::Ibus0.set().union(Bus::Dbus0.set()));
+        self.cache.start(
+            Bus::Ibus0
+                .set()
+                .union(Bus::Dbus0.set())
+                .union(Bus::Ibus1.set())
+                .union(Bus::Dbus1.set()),
+        );
         self.begun = read(&self.hart);
+    }
+
+    /// MEASURE (764/10): hart 1's buses in the same window.
+    pub fn of_hart_1(&self) -> (InstructionBus, DataBus) {
+        let cache = self.cache.snapshot();
+        (cache.ibus1, cache.dbus1)
     }
 
     /// What the hart did since the window began. The cache's counters hold some 13 s of a hart that waits for nothing
