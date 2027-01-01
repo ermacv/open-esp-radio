@@ -7,7 +7,8 @@
 //! path makes it.
 
 use super::Hart;
-use super::interrupt_controller::{SOURCE_WORDS, pending};
+use super::interrupt_controller::pending;
+use oer_soc_espressif_esp32s31_ip_interrupt_core_block::SOURCE_WORDS;
 
 /// [`Words::flags`]: [`Observed::stop_confirmed`].
 const STOP_CONFIRMED: u32 = 1 << 0;

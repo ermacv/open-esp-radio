@@ -4859,6 +4859,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
+ "oer-soc-espressif-esp32s31-ip-interrupt-core-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
@@ -5012,6 +5013,16 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-interrupt-core-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
 ]
 
 [[package]]

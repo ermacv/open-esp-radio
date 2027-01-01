@@ -20,6 +20,8 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         ///
         /// SOURCE: IEEE Std 802.11-2024, 9.6.10 and Table 9-81 (Category values).
         PROTECTED_DUAL_OF_PUBLIC_ACTION = 9,
+        /// Wireless Network Management.
+        WNM = 10,
         /// S1G, which carries TWT.
         ///
         /// SOURCE: Linux v6.1 `include/linux/ieee80211.h`.
@@ -104,6 +106,18 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         REQUEST = 0,
         /// SA Query Response.
         RESPONSE = 1,
+    }
+}
+
+octet_code! { "oer_protocols_ieee80211_wire::action";
+    /// An action of the WNM category.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.13.1 (WNM Action field values).
+    WnmAction {
+        /// BSS Transition Management Request.
+        BSS_TRANSITION_MANAGEMENT_REQUEST = 7,
+        /// BSS Transition Management Response.
+        BSS_TRANSITION_MANAGEMENT_RESPONSE = 8,
     }
 }
 

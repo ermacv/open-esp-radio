@@ -38,7 +38,7 @@ fn an_owed_neighbor_request_alone_keeps_the_core_from_idle() {
             now,
             Ipv4Address::new([192, 0, 2, 2]),
             crate::serial::Serials::new().next(),
-            |_| true,
+            |_, _| true,
         );
         assert_eq!(core.neighbors.owed_requests().count(), 1);
         assert!(!core.idle(), "a request is owed");

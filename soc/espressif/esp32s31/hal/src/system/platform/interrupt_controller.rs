@@ -29,39 +29,23 @@ use oer_ip_riscv_clic_block::{
     registers::{Config, Enables, Lines, Pending},
 };
 use oer_portable_machine_riscv::{HartId, OnHart};
+use oer_soc_espressif_esp32s31_ip_interrupt_core_block::{
+    self as matrix, Hart0Routes, Hart1Routes, Pending as PendingBanks, RouteBank, SOURCE_WORDS,
+    Source,
+};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
-    interrupt_core::{self, InterruptCore0, InterruptCore1},
+    interrupt_core::{InterruptCore0, InterruptCore0Status, InterruptCore1Status},
 };
 use oer_soc_espressif_family_interrupt_table::{Controller, LineBytes};
-
-/// A source of the interrupt matrix: its route word's index.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Source(Index<{ interrupt_core::route::COUNT }>);
 
 /// A line of the hart's CLIC: the index of its four byte registers, and its
 /// number as a route's `MAP` value.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Line {
     ctrl: Index<{ clic::LINES }>,
-    map: U32<6>,
+    map: matrix::Line,
 }
-
-/// Every source, source `n` at `n`.
-const SOURCES: [Source; interrupt_core::route::COUNT] = {
-    let mut sources = [Source(Index::constant::<0>()); interrupt_core::route::COUNT];
-    let mut rest: &mut [Source] = &mut sources;
-    let mut number = 0;
-    while let [source, tail @ ..] = rest {
-        *source = match Index::new(number) {
-            Ok(index) => Source(index),
-            Err(_) => panic!("the source lies inside the matrix"),
-        };
-        rest = tail;
-        number += 1;
-    }
-    sources
-};
 
 /// Every line, line `n` at `n`; a route's `MAP` holds each line's number.
 const LINES: [Line; clic::LINES] = {
@@ -94,10 +78,6 @@ use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
 
-/// The 32-bit words that hold a bit per interrupt matrix source, from the
-/// register model's `interrupt-sources`.
-pub use oer_soc_espressif_esp32s31_pac::INTERRUPT_SOURCE_WORDS as SOURCE_WORDS;
-
 /// Controller geometry generated from the chip facts, shared with runtime
 /// vector generation. Lines below `LINES.first` are reserved core-local inputs.
 pub mod facts {
@@ -125,10 +105,8 @@ pub(crate) struct MatrixParts {
     /// Hart 0's enable bytes, in their static place.
     pub(crate) clic_enables: &'static Enables<0, At<instances::Clic>>,
     pub(crate) interrupt_core0: InterruptCore0,
-    pub(crate) interrupt_core0_status:
-        oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore0Status,
-    pub(crate) interrupt_core1_status:
-        oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1Status,
+    pub(crate) interrupt_core0_status: InterruptCore0Status,
+    pub(crate) interrupt_core1_status: InterruptCore1Status,
     pub(crate) pending_right: Right<PendingSources>,
     pub(crate) unserved_right: Right<UnservedLines>,
     /// Hart 1's enable bytes, for the entry of its lines without a row alone.
@@ -146,7 +124,7 @@ static PENDING: OnceValue<PendingBanks, Right<PendingSources>> = OnceValue::new(
 pub fn pending(hart: crate::system::platform::Hart) -> [u32; SOURCE_WORDS] {
     PENDING
         .get()
-        .map_or([0; SOURCE_WORDS], |banks| banks.pending(hart))
+        .map_or([0; SOURCE_WORDS], |banks| banks.of(hart))
 }
 
 /// Each hart's enable bytes, for the entry of its lines without a row.
@@ -235,32 +213,6 @@ pub fn unserved(
     hart.at(&STRAYS).lines()
 }
 
-trait PendingStatus {
-    /// The bank's status words, as many as hold the matrix's sources.
-    fn words(&self) -> [u32; SOURCE_WORDS];
-}
-
-macro_rules! pending_status {
-    ($status:ident) => {
-        impl<P: Placement> PendingStatus
-            for oer_soc_espressif_esp32s31_pac::interrupt_core::$status<P>
-        {
-            fn words(&self) -> [u32; SOURCE_WORDS] {
-                [
-                    self.read_int_status_reg_0().int_status_0(),
-                    self.read_int_status_reg_1().int_status_1(),
-                    self.read_int_status_reg_2().int_status_2(),
-                    self.read_int_status_reg_3().int_status_3(),
-                    self.read_int_status_reg_4().int_status_4(),
-                    self.read_int_status_reg_5().int_status_5().get(),
-                ]
-            }
-        }
-    };
-}
-
-include!(concat!(env!("OUT_DIR"), "/pending.rs"));
-
 #[cfg(test)]
 mod tests;
 
@@ -271,19 +223,22 @@ impl InterruptBlocks {
     /// hart's pending sources. Every route and line stays as it is until the
     /// router installs the controller.
     pub(crate) fn new(peripherals: MatrixParts) -> Self {
-        let pending = take_pending!(peripherals);
         let MatrixParts {
             clic,
             mut clic_config,
             clic_pending,
             clic_enables,
             interrupt_core0,
+            interrupt_core0_status,
+            interrupt_core1_status,
             pending_right,
             unserved_right,
             clic_enables1,
-            ..
         } = peripherals;
-        PENDING.fill(pending_right, pending);
+        PENDING.fill(
+            pending_right,
+            PendingBanks::new(interrupt_core0_status, interrupt_core1_status),
+        );
         ENABLES.fill(unserved_right, EnablesOfBoth(clic_enables, clic_enables1));
         clic::set_level_bits(&mut clic_config, LEVEL_BITS);
         Self {
@@ -304,81 +259,6 @@ const LEVEL_BITS: LevelBits = LevelBits::constant::<{ facts::LEVEL_BITS }>();
 
 /// The control byte of a line without a row.
 const UNSERVED: Control = Control::level::<{ facts::UNSERVED_LEVEL }, { facts::LEVEL_BITS }>();
-
-/// Hart 0's route bank in the interrupt matrix, `INTERRUPT_CORE0`: the
-/// HAL's holder of the PAC's owner.
-pub struct Hart0Routes<M: Placement = At<instances::InterruptCore0>>(InterruptCore0<M>);
-
-/// Hart 1's route bank in the interrupt matrix, `INTERRUPT_CORE1`: the
-/// HAL's holder of the PAC's owner.
-pub struct Hart1Routes<M: Placement = At<instances::InterruptCore1>>(InterruptCore1<M>);
-
-impl<M: Placement> Hart0Routes<M> {
-    /// Hold the root's hart 0 bank.
-    pub(crate) const fn new(bank: InterruptCore0<M>) -> Self {
-        Self(bank)
-    }
-}
-
-impl<M: Placement> Hart1Routes<M> {
-    /// Hold the root's hart 1 bank.
-    pub(crate) const fn new(bank: InterruptCore1<M>) -> Self {
-        Self(bank)
-    }
-
-    /// Order the accesses before this call against those after it.
-    pub(crate) fn order(&self, fence: oer_portable_machine_mmio::Fence) {
-        self.0.order(fence);
-    }
-}
-
-/// A hart's route bank in the interrupt matrix: [`Hart0Routes`] for hart
-/// 0, [`Hart1Routes`] for hart 1. Sealed: only those banks are.
-pub trait RouteBank: sealed::Sealed {
-    /// The hart whose routes the bank holds.
-    const HART: HartId;
-    #[doc(hidden)]
-    fn read_route(
-        &self,
-        index: Index<{ interrupt_core::route::COUNT }>,
-    ) -> interrupt_core::route::R;
-    #[doc(hidden)]
-    fn modify_route(
-        &mut self,
-        index: Index<{ interrupt_core::route::COUNT }>,
-        change: impl FnOnce(&mut interrupt_core::route::W),
-    );
-}
-
-mod sealed {
-    pub trait Sealed {}
-    impl<M: oer_portable_machine_mmio::Placement> Sealed for super::Hart0Routes<M> {}
-    impl<M: oer_portable_machine_mmio::Placement> Sealed for super::Hart1Routes<M> {}
-}
-
-macro_rules! route_bank {
-    ($routes:ident, $bank:ident, $hart:literal) => {
-        impl<M: Placement> RouteBank for $routes<M> {
-            const HART: HartId = HartId::new($hart);
-            fn read_route(
-                &self,
-                index: Index<{ interrupt_core::route::COUNT }>,
-            ) -> interrupt_core::route::R {
-                $bank::read_route(&self.0, index)
-            }
-            fn modify_route(
-                &mut self,
-                index: Index<{ interrupt_core::route::COUNT }>,
-                change: impl FnOnce(&mut interrupt_core::route::W),
-            ) {
-                $bank::modify_route(&mut self.0, index, change);
-            }
-        }
-    };
-}
-
-route_bank!(Hart0Routes, InterruptCore0, 0);
-route_bank!(Hart1Routes, InterruptCore1, 1);
 
 /// Hart `H`'s CLIC pending and enable bytes in their static places.
 #[derive(Clone, Copy)]
@@ -741,22 +621,18 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H>> Controller
 {
     type Source = Source;
     type Line = Line;
-    const SOURCES: &'static [Source] = &SOURCES;
+    const SOURCES: &'static [Source] = &matrix::SOURCES;
     const LINES: &'static [Line] = &LINES;
     const LEVEL_BITS: LevelBits = LEVEL_BITS;
 
     const HART: HartId = OnHart::<H>::HART;
 
     fn route(&mut self, source: Source, line: Line) {
-        RouteBank::modify_route(&mut self.matrix, source.0, |route| {
-            route.set_map(line.map);
-        });
+        self.matrix.route(source, line.map);
     }
 
     fn silence(&mut self, source: Source) {
-        RouteBank::modify_route(&mut self.matrix, source.0, |route| {
-            route.set_map(interrupt_core::route::Map::Disconnected.into());
-        });
+        self.matrix.silence(source);
     }
 
     type Byte = P::Byte;

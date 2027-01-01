@@ -5341,6 +5341,7 @@ mod sae;
 mod scan_order;
 mod spectrum;
 mod switch;
+mod transition;
 mod turns;
 
 /// A Block Ack agreement needs a QoS association of an HT or HE format:

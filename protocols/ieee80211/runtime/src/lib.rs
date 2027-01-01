@@ -29,6 +29,7 @@ pub mod heard;
 pub mod installation;
 pub mod level;
 mod mover;
+mod program;
 pub mod radio;
 pub mod secret;
 pub mod station;

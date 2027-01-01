@@ -9,6 +9,7 @@ use std::vec::Vec;
 use oer_portable_machine_mmio::{Host, InterruptSource, SourceNumber};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_ip_interrupt_core_block::{self as matrix, Hart0Routes};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     interrupt_core::{self, InterruptCore0},
@@ -18,7 +19,7 @@ use oer_soc_espressif_family_interrupt_table::{Controller, Leaves, LineByte, Rou
 use oer_portable_machine_riscv::OnHart;
 
 use super::{
-    Hart0Routes, InterruptController, InterruptGrant,
+    InterruptController, InterruptGrant,
     facts::{LEVEL_BITS, LINES},
 };
 
@@ -178,7 +179,7 @@ fn set_line(
 }
 
 /// The controller's own source `number`.
-fn bank_source(number: u16) -> super::Source {
+fn bank_source(number: u16) -> matrix::Source {
     Ours::SOURCES[usize::from(number)]
 }
 
@@ -370,38 +371,6 @@ fn the_router_silences_boot_leftovers_then_writes_its_rows_with_every_line_close
         clic.read_ctl(line(20)).ctl(),
         Control::level::<3, 3>().byte()
     );
-}
-
-#[test]
-fn a_source_is_pending_at_its_bit_of_its_status_word() {
-    use super::PendingStatus as _;
-    // Status word n holds the sources 32n to 32n + 31.
-    let mut words = vec![0; instances::interrupt_core0::SIZE / 4];
-    words[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << (68 % 32); // FROM_CPU_INTR3
-    words[interrupt_core::int_status_reg_5::OFFSET / 4] = 1 << (168 % 32); // the last
-    let status =
-        oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore0Status::host(&mut words)
-            .expect("the memory holds the bank");
-    assert_eq!(status.words(), [0, 0, 1 << 4, 0, 0, 1 << 8]);
-}
-
-#[test]
-fn pending_reads_select_only_the_named_harts_bank() {
-    use crate::system::platform::{HARTS, Hart};
-    for active in Hart::ALL {
-        let mut words: [Vec<u32>; HARTS] =
-            core::array::from_fn(|_| vec![0; instances::interrupt_core0::SIZE / 4]);
-        active.at_mut(&mut words)[interrupt_core::int_status_reg_2::OFFSET / 4] = 1 << (68 % 32);
-        let banks = host_pending!(&mut words);
-        for observed in Hart::ALL {
-            let expected = if observed == active {
-                [0, 0, 1 << 4, 0, 0, 0]
-            } else {
-                [0; 6]
-            };
-            assert_eq!(banks.pending(observed), expected);
-        }
-    }
 }
 
 #[test]

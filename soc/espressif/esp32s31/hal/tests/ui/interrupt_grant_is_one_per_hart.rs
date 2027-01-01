@@ -1,8 +1,9 @@
 use oer_soc_espressif_esp32s31_hal::{
     system::platform::{
-        Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptController, InterruptGrant,
+        Hart1Controller, Hart1Grant, HartLines, InterruptController, InterruptGrant,
     },
 };
+use oer_soc_espressif_esp32s31_ip_interrupt_core_block::Hart1Routes;
 use oer_soc_espressif_family_interrupt_table::{NoBindings, Router};
 
 use oer_ip_riscv_clic_block::registers::{Config, Lines};

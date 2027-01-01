@@ -72,6 +72,11 @@ by the reads that a turn begins with.
 `level::serve` is the data's level of a program for one installation, whatever its roles are: a `pass` over their lanes, the
 port and the engine, and the wait for the next one, until the installation is released.
 
+`program::serve` is the task that has the controller, whatever the roles are: one installation behind the other, and in each the
+one order of a turn (what the application asks, the network that it names, the turn, what it is told, the secret, the wait).
+What is a role's is its `Program`: what it keeps over the installations and what it makes of that for each. What the
+application asks of the role is the `Application` of that.
+
 `station_alone` is what a program with a station alone has beside it. `application::serve` is the task that has the controller, for good: it answers the
 application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
 station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
@@ -84,7 +89,7 @@ a stop and a second start.
 `access_point_alone` is the same for a program with an access point alone: name the network, serve, halt, stop, where the network
 stands, and its clients. **The table of the clients is written where the asker has it** (`Clients`): the question lends its place
 and the answer gives it back, once somebody came or went since the last answer, with the counts of both, by which a reader sees
-that somebody did both in between. How many clients there are places for is the composition's constant. What the two tasks share is in `asks`.
+that somebody did both in between. How many clients there are places for is the composition's constant. What a role's questions share is in `asks`.
 
 `chains` is what a program hears of the engine's decisions (`Hears`): a type that its composition names. `Chains` counts
 how many chains the station sent, how long each was and how it ended, and each frame of the network's that did not go,

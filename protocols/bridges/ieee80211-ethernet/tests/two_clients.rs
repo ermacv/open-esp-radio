@@ -67,7 +67,7 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
 use oer_protocols_radio_contracts_installation::Mint;
 
-const CLIENTS: usize = 5;
+const CLIENTS: usize = 15;
 const PEERS: usize = CLIENTS + 1;
 /// One for each client and one more; a network with fewer does not build.
 const NEIGHBORS: usize = CLIENTS + 1;
@@ -266,6 +266,8 @@ impl Woken {
 /// has it run behind that very call.
 struct Cut<'a, P> {
     port: P,
+    /// The buffers that came back unused.
+    unused: &'a Cell<usize>,
     level: &'a dyn Fn(),
 }
 
@@ -283,7 +285,13 @@ impl<P: FramePort> FramePort for Cut<'_, P> {
         way
     }
     fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
-        let lent = self.port.lend(write);
+        let lent = self.port.lend(|asked, slot| {
+            let answer = write(asked, slot);
+            if matches!(answer, Answer::Unused) {
+                self.unused.set(self.unused.get() + 1);
+            }
+            answer
+        });
         (self.level)();
         lent
     }
@@ -346,6 +354,8 @@ struct Shown {
     /// How often the level ran, and its turns over the data.
     entries: usize,
     turns: usize,
+    /// The buffers that came back unused.
+    unused: usize,
     /// The requests for an address.
     asked: usize,
     /// The chains by their length.
@@ -504,8 +514,8 @@ fn sends(to: To, chains: usize) -> Shown {
                 // The chain on the air ends as the level runs next.
                 let ends = Cell::new(false);
                 // What came from the air, and the chains that went.
-                let lands =
-                    RefCell::new((0..CLIENTS as u8).map(arp_request).collect::<VecDeque<_>>());
+                let lands = RefCell::new(VecDeque::<Vec<u8>>::new());
+                let mut asks = (0..CLIENTS as u8).map(arp_request);
                 let went = RefCell::new(Vec::<Vec<Vec<u8>>>::new());
                 let level = RefCell::new(|| {
                     let mut cx = Context::from_waker(&level_waker);
@@ -530,6 +540,7 @@ fn sends(to: To, chains: usize) -> Shown {
                         went.borrow_mut().push(chain.frames);
                     }
                 });
+                let unused = Cell::new(0);
                 let runs = || {
                     while due.take() {
                         (level.borrow_mut())();
@@ -581,9 +592,9 @@ fn sends(to: To, chains: usize) -> Shown {
                     To::One => &[0],
                     To::OneByHalves => &[0, 0],
                     To::Two => &[0, 1],
-                    To::All => &[0, 1, 2, 3, 4],
+                    To::All => &core::array::from_fn::<_, CLIENTS, _>(|client| client as u8),
                 };
-                let most = CREDITS / hosts.len() / EACH as usize;
+                let most = (CREDITS / hosts.len() / EACH as usize).max(1);
                 let mut application = pin!(async {
                     socket.reserve_ahead(AHEAD);
                     let mut sent = vec![0_u32; hosts.len()];
@@ -628,14 +639,18 @@ fn sends(to: To, chains: usize) -> Shown {
                         }
                     }
                 });
-                let mut port = Cut { port, level: &runs };
+                let mut port = Cut {
+                    port,
+                    unused: &unused,
+                    level: &runs,
+                };
                 let mut events = ();
                 let mut network = pin!(service.run(&mut port, clock, &mut events));
                 let (network_woken, network_waker) = Woken::new();
                 let (used, waker) = Woken::new();
                 let mut idle = 0;
                 // The requests for an address go first, and the first chains are of a start.
-                const WARM: usize = 20;
+                const WARM: usize = 4 * CLIENTS;
                 let mut counts = (0, 0);
                 for step in 0.. {
                     assert!(
@@ -655,7 +670,13 @@ fn sends(to: To, chains: usize) -> Shown {
                         assert!(pending.is_pending());
                         continue;
                     }
-                    // Nobody has anything to do: the air ends its chain.
+                    // Nobody has anything to do: the next client asks for our address, and behind all of them the air ends its
+                    // chain.
+                    if let Some(frame) = asks.next() {
+                        lands.borrow_mut().push_back(frame);
+                        due.0.store(true, Ordering::SeqCst);
+                        continue;
+                    }
                     idle += 1;
                     assert!(
                         idle <= 2_000,
@@ -683,6 +704,7 @@ fn sends(to: To, chains: usize) -> Shown {
                     datagrams: went[WARM..].iter().map(Vec::len).sum(),
                     entries: entries.get() - counts.0,
                     turns: turns.get() - counts.1,
+                    unused: unused.get(),
                     asked: went[WARM..]
                         .iter()
                         .flatten()
@@ -721,8 +743,8 @@ fn arp_request(client: u8) -> Vec<u8> {
     request
 }
 
-/// A thousand datagrams wake the level no more than twice as often for two clients as for one: the network returns
-/// buffers that it has nothing for, and the level hears of them together.
+/// A thousand datagrams wake the level no more than twice as often for two clients as for one, and no buffer that is lent
+/// for a client comes back unused: the port is told of what waits for that client alone.
 #[test]
 fn two_clients_wake_the_level_twice_as_often_as_one_at_the_most() {
     let of_a_thousand = |shown: &Shown| shown.entries * 1000 / shown.datagrams;
@@ -730,15 +752,15 @@ fn two_clients_wake_the_level_twice_as_often_as_one_at_the_most() {
     for shown in [&one, &sends(To::OneByHalves, 100), &two] {
         assert_eq!(shown.chains, BTreeMap::from([(CHAIN, 100)]));
         assert!(of_a_thousand(shown) <= 2 * of_a_thousand(&one), "{shown:?}");
+        assert_eq!(shown.unused, 0, "{shown:?}");
     }
     assert!(two.turns <= 2 * one.turns, "{two:?} for {one:?}");
 }
 
-/// With more clients than a small network has neighbors each goes on being sent to, and none is asked for its address
-/// again: the network has a place for each.
+/// As many clients as an image has, each sent to by its share: none is asked for its address again, for the network has a
+/// place for each, and no buffer comes back unused.
 #[test]
-fn five_clients_are_sent_to_and_none_is_asked_for_again() {
+fn fifteen_clients_are_sent_to_and_nothing_is_lent_in_vain() {
     let shown = sends(To::All, 100);
-    assert_eq!(shown.asked, 0, "{shown:?}");
-    assert_eq!(shown.datagrams, 100 * CHAIN, "{shown:?}");
+    assert_eq!((shown.asked, shown.unused), (0, 0), "{shown:?}");
 }

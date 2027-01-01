@@ -17,18 +17,18 @@ use oer_ip_riscv_clic_block::{
     Parts,
     registers::{Enables, Pending},
 };
-use oer_portable_machine_mmio::{At, Fence, Placement};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_memory_placement::ClaimCell;
-use oer_portable_values_bounded::Index;
+use oer_soc_espressif_esp32s31_ip_interrupt_core_block::{Hart1Routes, RouteBank as _};
 use oer_soc_espressif_esp32s31_pac::{
-    instances, interrupt_core, lp_system_reg::LpWakeStub, ownership::SecondaryLaunchPeripherals,
+    instances, lp_system_reg::LpWakeStub, ownership::SecondaryLaunchPeripherals,
 };
 use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 use super::{CoresError, Hart, STALL_POLLS, SecondaryHart, Unconfirmed, operate};
 use crate::peripherals::bus_monitor::BusMonitor;
 use crate::system::platform::{
-    Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptGrant, LineStores, RouteBank,
+    Hart1Controller, Hart1Grant, HartLines, InterruptGrant, LineStores,
     core_control::CoreControlRegisters,
 };
 
@@ -126,15 +126,7 @@ pub(super) fn start_with<
         word.set_lp_scratch8(0);
     });
     // (2) No source reaches the hart before its own start routes it.
-    let routes = interrupts.bank();
-    for source in 0..interrupt_core::route::COUNT {
-        if let Ok(index) = Index::new(source) {
-            routes.modify_route(index, |route| {
-                route.set_map(interrupt_core::route::Map::Disconnected.into());
-            });
-        }
-    }
-    routes.order(Fence::All);
+    interrupts.bank().silence_all();
     // (3) Release, the boot word last. Between the hart's reset and its first instruction of
     // ours its recorder goes on, which that reset took down and nothing takes down again.
     operate(cell, |words| {
@@ -188,7 +180,9 @@ impl<'a>
         );
         Ok(Self {
             interrupts: InterruptGrant::new(
-                Hart1Routes::new(interrupt_core::InterruptCore1::host(routes)?),
+                Hart1Routes::new(
+                    oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1::host(routes)?,
+                ),
                 Parts::new(lines, Some(config)),
                 crate::system::platform::interrupt_controller::HostLines::host(pending, enables)?,
             ),
