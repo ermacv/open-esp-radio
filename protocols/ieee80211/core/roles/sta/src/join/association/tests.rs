@@ -98,6 +98,20 @@ fn a_request_that_nobody_heard_goes_again_at_once() {
     );
 }
 
+/// A time that came is asked for once: the next request may have to wait for the last one's end, and no time wakes the
+/// station again and again meanwhile.
+#[test]
+fn the_end_of_a_comebacks_wait_is_no_deadline_any_more() {
+    let mut runtime = begun();
+    continuing(runtime.observe_management_frame(&refused_temporarily(1), at(1), &POLICY));
+    let back = runtime.next_deadline().unwrap();
+    assert_eq!(runtime.on_deadline(at(2)), Ok(()));
+    assert_eq!(runtime.next_deadline(), Some(back), "it is not there yet");
+    assert_eq!(runtime.on_deadline(back), Ok(()));
+    assert_eq!(runtime.next_deadline(), None);
+    goes(&mut runtime, back);
+}
+
 /// The end of a request that the access point answered already is told in the wait that the answer began.
 #[test]
 fn the_end_of_a_request_that_is_not_out_changes_nothing() {

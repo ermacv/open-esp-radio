@@ -171,7 +171,8 @@ impl StaAssociationRuntime {
         }
     }
 
-    /// The access point did not answer in time, when it is `now`.
+    /// The access point did not answer in time, or the time came to which it put the station off, when it is `now`. The
+    /// request is owed then, and its time asks for nothing more: the last one may still be out.
     ///
     /// # Errors
     ///
@@ -179,6 +180,10 @@ impl StaAssociationRuntime {
     pub fn on_deadline(&mut self, now: Instant) -> Result<(), StaAssociationFailure> {
         match self.at {
             At::Heard(until) if until <= now => self.again(),
+            At::PutOff(until) if until <= now => {
+                self.at = At::Owed;
+                Ok(())
+            }
             At::Heard(_) | At::Owed | At::PutOff(_) | At::Out => Ok(()),
         }
     }
