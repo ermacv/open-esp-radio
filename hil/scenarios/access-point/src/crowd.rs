@@ -46,6 +46,73 @@ const fn cases(at_held_rates: fn(&mut Cx<'_>) -> Result<(), Failure>) -> [Case; 
     ]
 }
 
+/// MEASURE: one client, two, four, eight and fifteen of the one radio, and the same back: what goes to them.
+const GROWS: [Case; 1] = [Case {
+    name: "grows",
+    within: Duration::from_secs(900),
+    run: grows,
+}];
+
+fn grows(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for (number, size) in [1_u8, 2, 4, 8, 15, 8, 4, 2, 1].into_iter().enumerate() {
+        let (network, _) = Network::named(cx, Security::Wpa2)?;
+        network.serves(cx)?;
+        let runs = cx.operate(
+            &format!("crowd-{number}"),
+            network.joined_by_many(size, None)?,
+        )?;
+        runs.ready(COME)?;
+        awaits(cx, |now| now.iter().count() == usize::from(size))?;
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(stand)?;
+        socket
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .map_err(stand)?;
+        let begun = oer_hil_host_echo::link::own_chains(cx)?;
+        let mut came = vec![0_u32; usize::from(size)];
+        for time in 0..20_u32 {
+            for to in 0..usize::from(size) {
+                let _lost = socket.send_to(&time.to_be_bytes(), (over(to), ECHO));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let mut text = [0; 2_048];
+        while let Ok((_, SocketAddr::V4(from))) = socket.recv_from(&mut text) {
+            for (to, count) in came.iter_mut().enumerate() {
+                if *from.ip() == over(to) {
+                    *count = count.saturating_add(1);
+                }
+            }
+        }
+        let echoed = oer_hil_host_echo::link::own_chains(cx)?;
+        let SocketAddr::V4(own) = socket.local_addr().map_err(stand)? else {
+            return Err(stand("no IPv4"));
+        };
+        let first = Host {
+            address: CLIENT.octets(),
+            port: own.port(),
+        };
+        let listens = the_laptop_listens(cx, &format!("to-{number}-of-{size}.pcap"))?;
+        let moved = moved(cx.device(DUT)?.call(
+            moves(Way::ToAll { first, hosts: size }),
+            LASTS.saturating_add(LASTS),
+        )?)?;
+        drop(heard(listens)?);
+        let sent = oer_hil_host_echo::link::own_chains(cx)?;
+        cx.measure(
+            format!("grows-{number}-{size}"),
+            json!({
+                "echoes_of_20": came,
+                "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
+                "chains_echoes": oer_hil_host_echo::link::difference(&begun, &echoed),
+                "chains_sent": oer_hil_host_echo::link::difference(&echoed, &sent),
+            }),
+        );
+        runs.end(LEAVE)?;
+        halts(cx)?;
+    }
+    ends(cx)
+}
+
 const CASES: [Case; 3] = cases(|cx| at_held_rates(cx, HeldRate::Ht { mcs: 7 }));
 const CASES_OF_HE: [Case; 3] = cases(|cx| {
     let guard = HeGuard::Ns800;
@@ -61,7 +128,10 @@ pub fn main(
     runs(
         name,
         image,
-        &[Group::built(build, &CASES).leasing(&NEEDS_OF_BOTH)],
+        &[
+            Group::built(build, &CASES).leasing(&NEEDS_OF_BOTH),
+            Group::built(build, &GROWS).leasing(&NEEDS_OF_BOTH),
+        ],
     )
 }
 
