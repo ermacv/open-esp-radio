@@ -62,6 +62,8 @@ static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new()
 use oer::esp32s31::account::HartWindow;
 #[cfg(oer_profile)]
 use oer::esp32s31::sampler::{self, Harts, Memory, Opened, SAMPLES, SampleToken};
+#[cfg(oer_cpu_load)]
+use oer_hil_echo::speed::{Edge, WholeHart};
 #[cfg(oer_profile)]
 use oer_hil_services_profile::sampler as profile;
 
@@ -193,10 +195,16 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         hash: station::sha_engine(&mut hashes, clocks.sha, chip.cycles),
     };
     #[cfg(oer_cpu_load)]
-    let whole = account::WholeHart::over(
-        HartWindow::over(hart.on_hart(), chip.cache_counters),
-        time.clock,
-    );
+    let whole = {
+        let mut window = HartWindow::over(hart.on_hart(), chip.cache_counters);
+        WholeHart::over(time.clock, move |edge| match edge {
+            Edge::Begins => {
+                window.begins();
+                None
+            }
+            Edge::Ends(us) => Some(oer_hil_echo::spent_of!(window.spent(), us)),
+        })
+    };
     #[cfg(not(oer_cpu_load))]
     let whole = oer_hil_echo::speed::NothingBeside;
     let console = console::device(&hart, chip.console, console_usb, shares.console);
@@ -404,76 +412,4 @@ fn consoles<C: Clock, I: Idles>(
             (Root::new(follows), Root::new(host)),
         ),
     ))
-}
-
-/// What the one hart did in a window, as the host is told it.
-#[cfg(oer_cpu_load)]
-mod account {
-    use oer::esp32s31::account::{HartWindow, Spent, Work};
-    use oer::time::{Clock, Duration, Instant};
-    use oer_hil_services_link as told;
-
-    use oer_hil_echo::speed::{Idles, whole};
-
-    /// The one hart, which is the console's and the network's.
-    pub struct WholeHart<C> {
-        window: HartWindow,
-        clock: C,
-        begun: Instant,
-    }
-
-    impl<C: Clock> WholeHart<C> {
-        pub fn over(window: HartWindow, clock: C) -> Self {
-            Self {
-                window,
-                begun: clock.now(),
-                clock,
-            }
-        }
-    }
-
-    impl<C: Clock> Idles for WholeHart<C> {
-        /// The hart is the network's too, whose account the answer has.
-        fn idle(&self) -> Option<Duration> {
-            None
-        }
-
-        fn begins(&mut self) {
-            self.begun = self.clock.now();
-            self.window.begins();
-        }
-
-        fn spent(&mut self) -> Option<told::Spent> {
-            let spent = self.window.spent();
-            Some(told::Spent {
-                us: whole(self.clock.now().saturating_duration_since(self.begun)),
-                idle_us: whole(spent.idle),
-                all: work(spent.all, 0),
-                level: entered(spent.level),
-                handlers: entered(spent.handlers),
-                code: told::Bus {
-                    lines_filled: spent.code.lines_filled,
-                    cycles_waited: spent.code.waited.count(),
-                    overflowed: spent.code.overflowed,
-                },
-                data: told::Bus {
-                    lines_filled: spent.data.lines_filled,
-                    cycles_waited: spent.data.waited.count(),
-                    overflowed: spent.data.overflowed,
-                },
-            })
-        }
-    }
-
-    const fn entered(spent: Spent) -> told::Work {
-        work(spent.work, spent.entries)
-    }
-
-    const fn work(work: Work, entries: u32) -> told::Work {
-        told::Work {
-            cycles: work.cycles.count(),
-            instructions: work.instructions.count(),
-            entries,
-        }
-    }
 }

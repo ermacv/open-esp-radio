@@ -11,6 +11,7 @@
 //! It knows two formats, the capture's ([`pcap`], [`radiotap`]) and the frames of the standard
 //! (`oer-protocols-ieee80211-wire`), and no equipment, address or scenario: the run gives them.
 
+mod beacons;
 mod block_ack;
 mod joining;
 mod levels;
@@ -22,6 +23,7 @@ mod sleep;
 mod tally;
 mod widening;
 
+pub use beacons::beacons_late;
 pub use block_ack::block_acks;
 pub use joining::{Joining, Request, Response, Ways, joining};
 pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};
