@@ -171,8 +171,8 @@ the air, shared at least.
   some of the others (`Operation::Observe`).
 - **The phone.** It is a resource when the stand file names a `[phone]`
   ([`oer-lab-phone`](../phone/README.md)): a person's, which may be away. The
-  grant of a lease that names it wakes it and refuses one that is away or
-  locked. Its end state: nothing of ours on it, which is known without asking
+  grant of a lease that names it switches its Wi-Fi on and refuses one that is
+  away. Its end state: nothing of ours on it, which is known without asking
   where nothing was put there. One that is left unavailable closes the air to
   nobody. Joining and pinging need a lease that holds the air.
 - **The router.** It is a resource when the stand file names a `[router]`.

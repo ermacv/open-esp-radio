@@ -13,7 +13,9 @@ use oer_lab_records::{
         spectrum::{Emits, Need, Spectrum},
     },
     laptop::{LaptopNetwork, LaptopOperation, SERVED_ADDRESS},
-    phone::{PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneOperation, PhoneWifi},
+    phone::{
+        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneKey, PhoneOperation, PhoneWifi,
+    },
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
         EchoCount, HeBasicSet, ManagementProtection, PersonalTransition, RouterChannelWidth,
@@ -37,7 +39,7 @@ pub(crate) struct PhoneCli {
 #[derive(clap::Subcommand)]
 enum PhoneCommand {
     /// Print where the phone's Wi-Fi is as JSON; a network that is not ours
-    /// has no name there. The phone lies on USB, unlocked.
+    /// has no name there. The phone lies on USB.
     State,
     /// Print the country whose rules the phone's Wi-Fi goes by, as JSON: with one that has no channel 13 its list shows no
     /// network there.
@@ -53,7 +55,7 @@ enum PhoneCommand {
     },
     /// The phone joins the router's network, twenty echoes go each way
     /// and it forgets the network: a line for each. The phone lies on USB,
-    /// unlocked, and nobody works it meanwhile.
+    /// and nobody works it meanwhile.
     Check(CheckArgs),
 }
 
@@ -71,7 +73,7 @@ struct CheckArgs {
     /// The laptop is the access point and not the router.
     #[arg(long, conflicts_with = "restart")]
     laptop: bool,
-    /// The network stops and starts once: the phone leaves it, and joins it again by a tap.
+    /// The network stops and starts once: the phone leaves it, and comes back by itself.
     #[arg(long)]
     restart: bool,
 }
@@ -105,6 +107,21 @@ impl SecurityArg {
             Self::MixedOverriding => mixed(RsnOverriding::With, PersonalTransition::Open),
             Self::MixedOverridingAlone => mixed(RsnOverriding::Alone, PersonalTransition::Open),
             Self::MixedTransitionOver => mixed(RsnOverriding::Without, PersonalTransition::Over),
+        }
+    }
+}
+
+impl SecurityArg {
+    /// By what the phone joins a network of it. It knows nothing of elements that override, and takes SAE where the RSN element
+    /// has it.
+    fn of_the_phone(self, passphrase: String) -> PhoneKey {
+        match self {
+            Self::Wpa2 | Self::Wpa2Offered | Self::Wpa2Required | Self::MixedOverridingAlone => {
+                PhoneKey::Wpa2(passphrase)
+            }
+            Self::Wpa3 | Self::Mixed | Self::MixedOverriding | Self::MixedTransitionOver => {
+                PhoneKey::Wpa3(passphrase)
+            }
         }
     }
 }
@@ -298,7 +315,7 @@ fn router(client: &mut Client, request: RouterOperation) -> Result<serde_json::V
 fn until(
     client: &mut Client,
     longest: std::time::Duration,
-    holds: impl Fn(&PhoneWifi) -> bool,
+    mut holds: impl FnMut(&PhoneWifi) -> bool,
 ) -> Result<std::time::Duration> {
     let began = std::time::Instant::now();
     while !holds(&asks(client, PhoneOperation::State)?) {
@@ -343,13 +360,15 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
         println!("network: {:?}, {profile}", args.security);
         None
     };
-    let join = || PhoneOperation::Join {
-        ssid: ssid.clone(),
-        passphrase: Some(passphrase.clone()),
-    };
-    let joined: PhoneJoined = asks(client, join())?;
+    let joined: PhoneJoined = asks(
+        client,
+        PhoneOperation::Join {
+            ssid: ssid.clone(),
+            by: args.security.of_the_phone(passphrase.clone()),
+        },
+    )?;
     println!(
-        "joined: {:?} at {} MHz, {} ms from the tap to the address",
+        "joined: {:?} at {} MHz, {} ms from the offer to the address",
         joined.link.security, joined.link.frequency_mhz, joined.took_ms
     );
     let mut address = joined
@@ -361,17 +380,21 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
         // The phone notices some time later. What comes back has first to be gone.
         let left = until(client, NOTICES, |wifi| !matches!(wifi, PhoneWifi::Ours(_)))?;
         router(client, RouterOperation::StartAccessPoint)?;
-        // It may be on its owner's network by now, which it prefers: ours is tapped again, and asks for nothing.
-        let again: PhoneJoined = asks(client, join())?;
+        // The offer stands, and nobody asks it to come back.
+        let mut again = None;
+        let took = until(client, NOTICES, |wifi| match wifi {
+            PhoneWifi::Ours(link) => {
+                again = link.address;
+                again.is_some()
+            }
+            PhoneWifi::Off | PhoneWifi::Nowhere | PhoneWifi::Another => false,
+        })?;
         println!(
-            "stopped and started: the phone left {} s behind the stop, and was back {} ms behind a tap",
+            "stopped and started: the phone left {} s behind the stop, and came back by itself {} s behind the start",
             left.as_secs(),
-            again.took_ms
+            took.as_secs()
         );
-        address = again
-            .link
-            .address
-            .ok_or("the phone joined again without an address")?;
+        address = again.ok_or("the phone joined again without an address")?;
     }
     let mut from_the_phone = Vec::new();
     for _ in 0..SERIES {

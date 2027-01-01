@@ -82,7 +82,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
-use oer_protocols_ieee80211_core_upper_mac::peers::{PeerSet, PeerTable};
+use oer_protocols_ieee80211_core_upper_mac::peers::{Found, PeerSet, PeerTable};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
 };
@@ -1599,11 +1599,16 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.peers.looks()
     }
 
-    /// Those whose link is plain are not looked at any more: of a place without a link, and of a linked peer as `is_plain` says.
-    pub(crate) fn plain(&mut self, is_plain: impl Fn(&Linked<X>) -> bool) {
-        self.peers.plain(|place| match place {
-            Linkage::Linked(linked) => is_plain(linked),
-            Linkage::Unlinked => true,
+    /// Who has nothing but a time.
+    pub(crate) fn timed(&self) -> PeerSet<COUNT> {
+        self.peers.timed()
+    }
+
+    /// Look at whoever changed: a place without a link is plain, and a linked peer is as `found` says.
+    pub(crate) fn find(&mut self, found: impl Fn(&Linked<X>) -> Found) {
+        self.peers.find(|place| match place {
+            Linkage::Linked(linked) => found(linked),
+            Linkage::Unlinked => Found::Plain,
         });
     }
 
