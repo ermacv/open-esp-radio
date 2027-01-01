@@ -1,10 +1,12 @@
 //! One board that is a station of the stand's router and an access point of the laptop at once. See the README.
 #![forbid(unsafe_code)]
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, UdpSocket};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_echo::link::{Echoed, echoed, echoes, socket_from, socket_to};
+use oer_hil_host_echo::link::{
+    Echoed, OCTETS, echoed, echoes, opens, paced, socket_from, socket_to,
+};
 use oer_hil_host_echo::traffic;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_scenarios_access_point::network::{
@@ -35,7 +37,7 @@ const A_STREAM: u64 = 4_000_000;
 /// The router's network is one of WPA3, so each join of ours has the curve's work.
 const ROUTERS: RouterSecurity = RouterSecurity::Wpa3;
 
-const CASES: [Case; 6] = [
+const CASES: [Case; 7] = [
     Case {
         name: "both-up",
         within: Duration::from_secs(420),
@@ -50,6 +52,11 @@ const CASES: [Case; 6] = [
         name: "each-carries",
         within: Duration::from_secs(480),
         run: each_carries,
+    },
+    Case {
+        name: "one-stops-under-load",
+        within: Duration::from_secs(480),
+        run: one_stops_under_load,
     },
     Case {
         name: "the-router-leaves",
@@ -303,7 +310,7 @@ fn each_carries(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// Both echoes at once.
-fn two(one: &std::net::UdpSocket, other: &std::net::UdpSocket) -> Result<[Echoed; 2], Failure> {
+fn two(one: &UdpSocket, other: &UdpSocket) -> Result<[Echoed; 2], Failure> {
     std::thread::scope(|scope| {
         let other = scope.spawn(|| echoed(other, OF_EACH));
         let one = echoed(one, OF_EACH)?;
@@ -312,6 +319,159 @@ fn two(one: &std::net::UdpSocket, other: &std::net::UdpSocket) -> Result<[Echoed
             .map_err(|_| Failure::Defect("a host's thread panicked".to_owned()))??;
         Ok([one, other])
     })
+}
+
+/// How long both have their load before one of them is stopped, and for how long the other has its own in all.
+const UNDER_LOAD: Duration = Duration::from_secs(3);
+const RUNS_ON: Duration = Duration::from_secs(30);
+
+/// Which role stops.
+#[derive(Clone, Copy, Debug)]
+enum Stops {
+    Station,
+    OurNetwork,
+}
+
+/// Each role is stopped while both echo, and started again, while the other echoes on. Behind it both carry what they
+/// did before.
+fn one_stops_under_load(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let both = Both::named(cx)?;
+    let mut station = both.joined(cx)?;
+    let laptop = both.served(cx, "on", StationPower::Awake)?;
+    for stops in [Stops::OurNetwork, Stops::Station] {
+        let by_the_station = socket_to(station)?;
+        let by_ours = socket_from(the_laptop_s()?, ACCESS_POINT)?;
+        let before = two(&by_the_station, &by_ours)?;
+        let (one, other) = match stops {
+            Stops::Station => (&by_the_station, &by_ours),
+            Stops::OurNetwork => (&by_ours, &by_the_station),
+        };
+        opens(one)?;
+        opens(other)?;
+        let (on, back) = std::thread::scope(|scope| {
+            let on = scope.spawn(|| on_and_on(other, RUNS_ON));
+            let under = scope.spawn(|| on_and_on(one, UNDER_LOAD.saturating_mul(2)));
+            std::thread::sleep(UNDER_LOAD);
+            let begun = Instant::now();
+            let back = stopped_and_started(cx, &both, stops);
+            let took = begun.elapsed();
+            let (on, under) = (ended(on)?, ended(under)?);
+            back.map(|(stopped, address)| (on, (under, stopped, took, address)))
+        })?;
+        let (under, stopped, took, address) = back;
+        station = address.unwrap_or(station);
+        both_answer(cx, &format!("behind-{stops:?}"), station)?;
+        let by_the_station = socket_to(station)?;
+        let behind = two(&by_the_station, &by_ours)?;
+        cx.measure(
+            format!("{stops:?}-stops"),
+            json!({
+                "before": before.map(|echoed| echoed.told()),
+                "stopped_ms": stopped.as_millis(),
+                "back_ms": took.as_millis(),
+                "of_its_own_load": under.told(),
+                "of_the_others_load": on.told(),
+                "behind": behind.map(|echoed| echoed.told()),
+            }),
+        );
+        check(
+            under.came != 0 && under.came < under.sent,
+            format!("{stops:?} was to be stopped under its load: {under:?}"),
+        )?;
+        check(
+            on.came >= on.sent.saturating_mul(9) / 10,
+            format!("beside the stop of {stops:?} the other lost more than a tenth: {on:?}"),
+        )?;
+        for echoed in before.iter().chain(&behind) {
+            check(
+                echoed.came >= echoed.sent.saturating_mul(9) / 10,
+                format!("{stops:?}: of 10 Mbit/s there and back came {echoed:?}"),
+            )?;
+        }
+    }
+    let (_, left) = laptop.leaves()?;
+    cx.measure("the-laptop", json!(left));
+    ours::halts(cx)?;
+    leaves(cx)?;
+    ours::ends(cx)?;
+    check(
+        left.joins == 2,
+        format!(
+            "the laptop joined {} times, once for each start of ours",
+            left.joins
+        ),
+    )
+}
+
+/// The role is stopped and started at once: how long its stop took, and the address that the station has then.
+fn stopped_and_started(
+    cx: &mut Cx<'_>,
+    both: &Both,
+    stops: Stops,
+) -> Result<(Duration, Option<Ipv4Addr>), Failure> {
+    let begun = Instant::now();
+    match stops {
+        Stops::Station => {
+            leaves(cx)?;
+            let stopped = begun.elapsed();
+            both.joined(cx).map(|address| (stopped, Some(address)))
+        }
+        Stops::OurNetwork => {
+            ours::halts(cx)?;
+            let stopped = begun.elapsed();
+            both.ours.serves(cx)?;
+            awaits_within(cx, GIVES_UP, |now| now.iter().count() == 1)?;
+            Ok((stopped, None))
+        }
+    }
+}
+
+/// What came back of a load, however long nothing did.
+#[derive(Clone, Copy, Debug)]
+struct Load {
+    sent: u32,
+    came: u32,
+    /// The longest time between two that came.
+    silence: Duration,
+}
+
+impl Load {
+    fn told(&self) -> serde_json::Value {
+        json!({ "sent": self.sent, "came": self.came, "longest_silence_ms": self.silence.as_millis() })
+    }
+}
+
+/// [`OF_EACH`] goes to the echo by `socket` for `whole`.
+fn on_and_on(socket: &UdpSocket, whole: Duration) -> Load {
+    std::thread::scope(|scope| {
+        let sends = scope.spawn(|| paced(socket, (OF_EACH, OCTETS), whole).0);
+        let mut text = [0; 2_048];
+        let (mut came, mut silence) = (0_u32, Duration::ZERO);
+        let mut last = Instant::now();
+        loop {
+            // It waits for no longer than the socket does.
+            if socket.recv(&mut text).is_ok() {
+                came = came.saturating_add(1);
+                silence = silence.max(last.elapsed());
+                last = Instant::now();
+                continue;
+            }
+            if sends.is_finished() {
+                break;
+            }
+        }
+        Load {
+            sent: sends.join().unwrap_or(0),
+            came,
+            silence,
+        }
+    })
+}
+
+fn ended<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> Result<T, Failure> {
+    thread
+        .join()
+        .map_err(|_| Failure::Defect("a host's thread panicked".to_owned()))
 }
 
 /// The router goes while the laptop is on ours: the station is given up, and ours stands with its client. The router comes
