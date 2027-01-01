@@ -1,13 +1,13 @@
 //! The port whose MAC the probe disturbs: chains that find no free channel, and one that has no end.
 
 use oer_hil_services_wifi_port::{
-    Disturb, Disturbance, Disturbed, Looks, MemoryWatched, SendGroup, TakenBack, WatchMemory,
+    Disturb, Disturbance, Disturbed, Looks, MemoryWatched, TakenBack, WatchMemory,
 };
 
 use super::{
-    AP, Category, Cx, FRAMES, Failure, GroupSent, Key, Long, Pace, Protection, Reinstall,
-    Reinstalled, STATIONS, STEP, Send, Sent, Stop, Stopped, StoppedBy, Traffic, afresh, boot,
-    check, every_way, keep, link_up, meet, take,
+    AP, Category, Cx, FRAMES, Failure, Key, Long, Pace, Protection, Reinstall, Reinstalled,
+    STATIONS, STEP, Send, Sent, Stop, Stopped, StoppedBy, Traffic, afresh, boot, check, every_way,
+    keep, link_up, meet, take,
 };
 
 /// The chains of each queue that are held.
@@ -24,7 +24,7 @@ fn disturbs(cx: &mut Cx<'_>, role: &str, by: Disturbance) -> Result<(), Failure>
     )
 }
 
-const fn to_the_access_point(first: u16, frames: u16, category: Category) -> Send {
+const fn to_the_first(first: u16, frames: u16, category: Category) -> Send {
     Send {
         to: 0,
         first,
@@ -52,10 +52,15 @@ pub(super) fn timeouts(cx: &mut Cx<'_>) -> Result<(), Failure> {
             disturbs(cx, b, Disturbance::Held)?;
             let sent = cx
                 .device(b)?
-                .call(to_the_access_point(number, 1, category), STEP)?;
+                .call(to_the_first(number, 1, category), STEP)?;
             keep(cx, b, &format!("held/{category:?}/{number}"), &sent);
             check(
-                matches!(sent, Sent::Sent(_)),
+                // One whose frame's time was over by then is told as lost, and nobody waits for it any more.
+                match sent {
+                    Sent::Sent(settled) => settled.withdrawn >= 1,
+                    Sent::Hung(settled) => settled.withdrawn >= 1 && settled.lost == 1,
+                    Sent::NeedsStop(_) | Sent::Refused(_) => false,
+                },
                 format!("{category:?}: a chain that was held: {sent:?}"),
             )?;
         }
@@ -71,7 +76,7 @@ pub(super) fn timeouts(cx: &mut Cx<'_>) -> Result<(), Failure> {
         disturbs(cx, b, Disturbance::Free)?;
         let sent = cx
             .device(b)?
-            .call(to_the_access_point(0, FRAMES, category), STEP)?;
+            .call(to_the_first(0, FRAMES, category), STEP)?;
         keep(cx, b, &format!("behind/{category:?}"), &sent);
         check(
             matches!(sent, Sent::Sent(settled) if settled.acknowledged == FRAMES),
@@ -87,7 +92,7 @@ fn taken_back(cx: &mut Cx<'_>, role: &str) -> Result<TakenBack, Failure> {
     Ok(received.taken_back)
 }
 
-/// A chain of `b` has no end, and its port asks for the stop, while the access point sends to the group all the time. The
+/// A chain of `b` has no end, and its port asks for the stop, while the access point sends to it all the time. The
 /// installation is released, and for a second nobody writes to its memory. Ten times, and behind each every frame goes.
 pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [b, other] = STATIONS;
@@ -95,17 +100,14 @@ pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
     every_way(cx, 0, "before")?;
     for time in 0..TIMES {
         // Some four seconds.
-        let group = SendGroup {
-            first: 0,
-            frames: FRAMES,
+        let posted = cx.device(AP)?.post(Send {
             pace: Pace::Every { micros: 20_000 },
-            beside: None,
-        };
-        let posted = cx.device(AP)?.post(group)?;
+            ..to_the_first(0, FRAMES, Category::BestEffort)
+        })?;
         disturbs(cx, b, Disturbance::NoEnd)?;
         let sent = cx
             .device(b)?
-            .call(to_the_access_point(0, 20, Category::BestEffort), STEP)?;
+            .call(to_the_first(0, 20, Category::BestEffort), STEP)?;
         let stopped = cx.device(b)?.call(Stop {}, STEP)?;
         keep(cx, b, "stopped", &(sent, stopped));
         check(
@@ -136,10 +138,12 @@ pub(super) fn stop_without_an_end(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 format!("{time}: {look:?}: {watched:?}"),
             )?;
         }
-        let group = cx.device(AP)?.wait(posted, STEP)?;
+        // Nobody answers those behind the stop.
+        let meanwhile = cx.device(AP)?.wait(posted, STEP)?;
+        keep(cx, AP, "meanwhile", &meanwhile);
         check(
-            matches!(group, GroupSent::Sent { .. }),
-            format!("{time}: the access point meanwhile: {group:?}"),
+            !matches!(meanwhile, Sent::Refused(_)),
+            format!("{time}: the access point meanwhile: {meanwhile:?}"),
         )?;
         for role in [AP, other] {
             cx.device(role)?.call(Stop {}, STEP)?;

@@ -25,8 +25,10 @@ pub enum Cause {
     Nothing,
     /// The walker of the receive ring is led out of it, into memory of the probe's.
     Walker,
-    /// No chain has an end any more.
+    /// No chain has an end any more: one that is on the air. One that is not yet finds no free channel.
     NoEnd,
+    /// Chains go and end again as before [`Cause::NoEnd`].
+    Ends,
     /// A chain's end is given a status that has no name, before the port reads it.
     Completion,
 }

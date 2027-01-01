@@ -126,6 +126,7 @@ pub(crate) fn provoke(cause: Cause) -> Provoked {
             Word::CcaControl,
             Word::CcaControl.read() & !(3 << 14) | 2 << 14,
         ),
+        Cause::Ends => (Word::CcaControl, Word::CcaControl.read() & !(3 << 14)),
         Cause::Completion => return interrupt_free(ends_without_a_name),
         Cause::Walker => return leads_away(),
     };

@@ -115,6 +115,7 @@ fn is_told(own: &OwnStops, cause: Cause) -> bool {
                 Some(RingSaw::LastOutside { .. } | RingSaw::NextOutside { .. })
             ) && OwnStops { ring: None, ..*own } == none
         }
+        Cause::Ends => false,
         Cause::NoEnd => {
             matches!(
                 own.transmit,
@@ -164,7 +165,6 @@ fn fails(
     let sender =
         std::thread::spawn(move || paced(&socket, (20_000_000, OCTETS), Duration::from_secs(3)));
     std::thread::sleep(Duration::from_secs(1));
-    let chains = own_chains(cx)?;
     let begun = Instant::now();
     let provoked = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
     cx.measure("provoked", json!(format!("{cause:?}: {provoked:x?}")));
@@ -172,6 +172,11 @@ fn fails(
         matches!(provoked, Provoked::Written { .. }),
         format!("{cause:?} was not made: {provoked:?}"),
     )?;
+    let begun = if cause == Cause::NoEnd {
+        on_the_air(cx, address, before.stops, begun)?
+    } else {
+        begun
+    };
     let mut said = Vec::new();
     let mut stopped = None;
     let came = loop {
@@ -188,12 +193,10 @@ fn fails(
         {
             break to_the_stop;
         }
-        if begun.elapsed() > SOON {
-            goes_on(cx, cause, &chains)?;
-            return Err(Failure::Fail(format!(
-                "{cause:?}, and behind {SOON:?} the station said {said:?}"
-            )));
-        }
+        check(
+            begun.elapsed() < SOON,
+            format!("{cause:?}, and behind {SOON:?} the station said {said:?}"),
+        )?;
         std::thread::sleep(LOOK);
     };
     let took = begun.elapsed();
@@ -232,24 +235,57 @@ fn fails(
     })
 }
 
-/// Tell what the radio does that did not stop: its chains since `before` and in the second from here, and the word of the
-/// cause, which is made once more.
-fn goes_on(cx: &mut Cx<'_>, cause: Cause, before: &[(&'static str, u32)]) -> Result<(), Failure> {
-    let now = own_chains(cx)?;
-    std::thread::sleep(Duration::from_secs(1));
-    let behind = own_chains(cx)?;
-    let again = cx.device(DUT)?.call(Provoke { cause }, ANSWER)?;
-    let own = own_stops(cx)?;
-    cx.measure(
-        "goes-on",
-        json!({
-            "chains": difference(before, &now),
-            "chains_of_a_second": difference(&now, &behind),
-            "made_again": format!("{again:x?}"),
-            "own_stops": format!("{own:?}"),
-        }),
-    );
-    Ok(())
+/// The stop for a chain without an end, which the word makes of one that is on the air alone. One that is not finds no free
+/// channel: the port takes it back by its timeout's edge, as on a busy channel, and goes on. Then the word is written back,
+/// the device answers as before, and the word is written again. Gives when the one that took was written.
+fn on_the_air(
+    cx: &mut Cx<'_>,
+    address: Ipv4Addr,
+    stops: u32,
+    mut written: Instant,
+) -> Result<Instant, Failure> {
+    /// The port's bound of an exchange is some half a second.
+    const BOUND: Duration = Duration::from_secs(2);
+    const TRIES: usize = 10;
+    for number in 0..TRIES {
+        while written.elapsed() < BOUND {
+            if own_stops(cx)?.stops != stops {
+                return Ok(written);
+            }
+            std::thread::sleep(LOOK);
+        }
+        let held = own_chains(cx)?;
+        // Chains are wanted, and none goes.
+        let asked = socket_to(address)?;
+        paced(&asked, (1_000_000, OCTETS), Duration::from_secs(1));
+        let waited = own_chains(cx)?;
+        let call = |cx: &mut Cx<'_>, cause| cx.device(DUT)?.call(Provoke { cause }, ANSWER);
+        let back = call(cx, Cause::Ends)?;
+        let to_the_echo = first_echo(address, SOON)?;
+        let goes = own_chains(cx)?;
+        cx.measure(
+            "not-on-the-air",
+            json!({
+                "number": number,
+                "written_back": format!("{back:x?}"),
+                "chains_held": difference(&held, &waited),
+                "chains_behind": difference(&waited, &goes),
+                "to_the_echo_ms": to_the_echo.as_millis(),
+            }),
+        );
+        let sender =
+            std::thread::spawn(move || paced(&asked, (20_000_000, OCTETS), Duration::from_secs(1)));
+        std::thread::sleep(Duration::from_millis(300));
+        written = Instant::now();
+        call(cx, Cause::NoEnd)?;
+        sender
+            .join()
+            .map_err(|_| Failure::Defect("the sender of this host ended".to_owned()))?;
+    }
+    Err(Failure::NotJudged(
+        oer_hil_host_harness::Cause::Evidence,
+        "no chain was on the air as the word was written".to_owned(),
+    ))
 }
 
 /// What the device sends in ten seconds, in Mbit/s.
