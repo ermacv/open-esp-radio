@@ -182,6 +182,42 @@ pub enum Way {
     Computes {
         times: u8,
     },
+    /// To two hosts at once, to each as fast as it takes it: none waits for the other's.
+    ToTwo {
+        hosts: [Host; 2],
+    },
+    /// What two hosts send at once, of which `second` is one.
+    FromTwo {
+        second: [u8; 4],
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Host {
+    pub address: [u8; 4],
+    pub port: u16,
+}
+
+/// The datagrams beside those that were asked for first.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Others {
+    None,
+    /// The host's that came while the device sent, as it was asked for both ways.
+    Meanwhile(u32),
+    /// Those of the second of two hosts, and the number behind the highest.
+    Second {
+        datagrams: u32,
+        next: u32,
+    },
+}
+
+impl Others {
+    pub const fn datagrams(self) -> u32 {
+        match self {
+            Self::None => 0,
+            Self::Meanwhile(datagrams) | Self::Second { datagrams, .. } => datagrams,
+        }
+    }
 }
 
 /// The answer to [`MoveDatagrams`], behind its time.
@@ -198,6 +234,7 @@ pub enum DatagramsMoved {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Moved {
+    /// Of two hosts, those of the first.
     pub datagrams: u32,
     /// The octets of all their texts.
     pub octets: u32,
@@ -208,8 +245,8 @@ pub struct Moved {
     pub idle_us: Option<u32>,
     /// The same of the console's hart, where the network has one of its own.
     pub beside: Option<Beside>,
-    /// The host's datagrams that came while the device sent, where it was asked for both ways.
-    pub meanwhile: Option<u32>,
+    /// The other datagrams.
+    pub others: Others,
     /// What the radio refused from the host's question to its answer; `None` where no data flowed.
     pub refused: Option<Counts>,
     /// What the one hart of the station did meanwhile; `None` in an image that keeps no account.

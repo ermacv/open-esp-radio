@@ -8,7 +8,6 @@ use super::{
     ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
 use crate::peripherals::cache::CacheCounters;
-use crate::peripherals::entropy::Generator;
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
 pub use crate::peripherals::system_timer::Gate;
 use crate::peripherals::system_timer::{SystimerClock, system_timer};
@@ -16,7 +15,6 @@ use crate::peripherals::timer_group::{ShutAlarm, ShutAlarm0, ShutAlarm1};
 use crate::system::boot::{Clocks, EarlyConsole};
 use crate::system::cores::{self, Cores};
 use oer_ip_espressif_rtc_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
-use oer_portable_machine_mmio::Shut;
 use oer_portable_memory_placement::Right;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     TimerGroup0Clock, TimerGroup1Clock, TimerGroup1Found,
@@ -89,7 +87,6 @@ pub(super) struct ShutSystemTimer {
 #[derive(Clone, Copy, Debug)]
 pub struct HandedOver {
     pub system_timer: Gate,
-    pub random: Gate,
 }
 
 /// Remaining unstarted resources.
@@ -114,13 +111,7 @@ pub(super) struct RuntimeResources {
     pub(super) interrupt_matrix: crate::system::platform::interrupt_controller::MatrixParts,
     pub(super) pend_lines: crate::system::platform::PendLines<'static>,
     pub(super) efuse: AddressFuseRegisters,
-    pub(super) entropy: (
-        Shut<
-            oer_soc_espressif_esp32s31_pac::trng::Trng,
-            oer_soc_espressif_esp32s31_pac::trng::clocks::Peripheral,
-        >,
-        Generator,
-    ),
+    pub(super) entropy: EntropyRegisters,
     pub(super) sleep: crate::power::sleep::SleepRegisters,
     pub(super) core_voltage: super::CoreVoltageParts,
     pub(super) reset_cause: ResetCauseRegisters,
@@ -325,8 +316,6 @@ impl Unadopted {
             timer: self::system_timer(system_timer.timer, &clock),
             clock: system_timer.counter,
         };
-        let (trng, generator) = entropy;
-        let (entropy, random) = EntropyRegisters::taken(trng, generator);
         Ok(PlatformParts {
             table,
             kept,
@@ -349,7 +338,6 @@ impl Unadopted {
                 system_timer,
                 found: HandedOver {
                     system_timer: timer_gate,
-                    random,
                 },
                 timg0_alarm: timg0_alarm.beside(group0),
                 timg1_alarm: timg1_alarm.beside(group1),

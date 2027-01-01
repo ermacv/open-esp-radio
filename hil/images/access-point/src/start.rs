@@ -1,8 +1,8 @@
 //! The start on the ESP32-S31, and the one module that names the chip.
 //!
-//! [`start`] makes everything and places it. What stays for good then lies in the frames of the two functions
-//! behind it, neither of which returns: the futures of the radio in [`runs`], those of its users in
-//! [`users`], which has the executor run all of them.
+//! [`start`] makes everything and places it. What stays for good then lies in the frames of the three functions
+//! behind it, none of which returns: the futures of the radio in [`runs`], those of the network in [`users`], and those of
+//! the console in [`consoles`], which has the executor run all of them.
 
 use core::convert::Infallible;
 use core::future::Future;
@@ -13,6 +13,8 @@ use oer::access_point::{Engines, Pair};
 use oer::esp32s31::access_point::{
     self, Addresses, Heard, NetPort, NetworkBrand, Random, TellsLevel as Level,
 };
+#[cfg(oer_cpu_load)]
+use oer::esp32s31::account::HartWindow;
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::{
     Chip, Entropy, InterruptTable, Interrupts, Last, Root, Runner, StartFault, Time, Waits,
@@ -25,7 +27,9 @@ use oer_hil_agent::{Mount, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::Ends;
 use oer_hil_echo::radio::{self, Made, Places};
-use oer_hil_echo::speed::NothingBeside;
+use oer_hil_echo::speed::Idles;
+#[cfg(oer_cpu_load)]
+use oer_hil_echo::speed::{Edge, WholeHart};
 use oer_hil_echo::users as echo;
 use oer_hil_services_access_point::Request;
 use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
@@ -154,6 +158,19 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         aes: aes_engine(&mut blocks, clocks.aes, chip.cycles),
         hash: access_point::sha_engine(&mut hashes, clocks.sha, chip.cycles),
     };
+    #[cfg(oer_cpu_load)]
+    let whole = {
+        let mut window = HartWindow::over(hart.on_hart(), chip.cache_counters);
+        WholeHart::over(time.clock, move |edge| match edge {
+            Edge::Begins => {
+                window.begins();
+                None
+            }
+            Edge::Ends(us) => Some(oer_hil_echo::spent_of!(window.spent(), us)),
+        })
+    };
+    #[cfg(not(oer_cpu_load))]
+    let whole = oer_hil_echo::speed::NothingBeside;
     let console = console::device(&hart, chip.console, console_usb, shares.console);
     let (timer, curve_timer) = (own.timer(), own.timer());
     let lines = chip.software_interrupts;
@@ -165,37 +182,46 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
-            runner: Runner {
-                hart,
-                own,
-                watchdog: chip.watchdogs.rtc,
-                line: lines.line0,
-                wake,
-                irq: lines.irq0,
-            },
-            own: addresses.access_point.get(),
-            clock: time.clock,
-            console,
-            boot,
-            last: &last,
-            writer: WRITER.take(writer),
             network: made,
-            clients: CLIENTS.take(clients),
             port: net,
             speed,
             streams,
-            access_point: Commands::over(asks, secrets, time.clock),
-            moves: Moves::over(
-                counted,
-                (ask_speed, ask_streams),
-                (time.clock, NothingBeside),
-            ),
+            host: Host {
+                runner: Runner {
+                    hart,
+                    own,
+                    watchdog: chip.watchdogs.rtc,
+                    line: lines.line0,
+                    wake,
+                    irq: lines.irq0,
+                },
+                own: addresses.access_point.get(),
+                clock: time.clock,
+                console,
+                boot,
+                last: &last,
+                writer: WRITER.take(writer),
+                clients: CLIENTS.take(clients),
+                access_point: Commands::over(asks, secrets, time.clock),
+                moves: Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole)),
+            },
         },
     ) {}
 }
 
 /// What the users of the radio have.
-struct Beside<'a, C> {
+struct Beside<'a, C, I> {
+    network: Made<NetworkBrand, NetPort, Server<'static>>,
+    port: &'static mut NetPort,
+    /// The host's questions for datagrams.
+    speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
+    /// And those for a stream.
+    streams: Answering<'static, MoveStream, StreamMoved>,
+    host: Host<'a, C, I>,
+}
+
+/// What the console has, and the runner of all.
+struct Host<'a, C, I> {
     runner: Runner<'a>,
     /// The access point's address.
     own: Eui48,
@@ -204,22 +230,16 @@ struct Beside<'a, C> {
     boot: u64,
     last: &'a Last,
     writer: &'static mut Writer,
-    network: Made<NetworkBrand, NetPort, Server<'static>>,
     /// The place of the table of its clients.
     clients: &'static mut Table,
-    port: &'static mut NetPort,
-    /// The host's questions for datagrams.
-    speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
-    /// And those for a stream.
-    streams: Answering<'static, MoveStream, StreamMoved>,
     /// The host's commands, where the network stands and who is on it.
     access_point: (Commands<C>, AsksStanding, AsksClients),
     /// Their questions of the link.
-    moves: Moves<'static, Heard, Level, C, NothingBeside>,
+    moves: Moves<'static, Heard, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.
-fn runs<C: Clock>(
+fn runs<C: Clock, I: Idles>(
     (session, (controller, ends), curves): (
         access_point::Session,
         (access_point::Controller, &mut access_point::ControllerEnds),
@@ -227,49 +247,33 @@ fn runs<C: Clock>(
     ),
     (engines, random): (&mut impl Engines, &mut Random),
     timer: &impl Timer,
-    beside: Beside<'_, C>,
+    beside: Beside<'_, C, I>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
     pinned!(control = controller.run(ends, engines, random, timer));
     users((radio, control, curves), timer, beside)
 }
 
-/// Those of its users lie here, and the executor runs all of them for good.
-fn users<C: Clock>(
+/// Those of the network lie here.
+fn users<C: Clock, I: Idles>(
     (radio, control, curves): (
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
         Pin<&mut impl Future<Output = ()>>,
     ),
     timer: &impl Timer,
-    beside: Beside<'_, C>,
+    beside: Beside<'_, C, I>,
 ) -> Infallible {
     let Beside {
-        runner,
-        own,
-        clock,
-        mut console,
-        boot,
-        last,
-        writer,
         network: Made { mut service, ends },
-        clients,
         port,
         mut speed,
         streams: mut asked_streams,
-        access_point: (commands, standing, asks_clients),
-        moves,
+        host,
     } = beside;
     let Ends { mut udp, mut tcp } = ends;
-    let on_hart = runner.hart.on_hart();
+    let on_hart = host.runner.hart.on_hart();
     let idles = || idle_of(&on_hart).map(|account| account.idle);
-    let said = Said::new();
-    let reads = Reads {
-        said: &said,
-        own,
-        clock: &clock,
-    };
-    let (mut reads, mut commands) = ((NothingRead, reads), (moves, commands));
     pinned!(
         net = async {
             // Nobody stops it: whatever ends a run, the next goes on.
@@ -285,6 +289,44 @@ fn users<C: Clock>(
             select(datagrams, streams).await;
         }
     );
+    consoles((radio, control, curves), (net, echoes), timer, host)
+}
+
+/// Those of the console lie here, apart from the others, so that no frame of a call has them all; and the executor runs
+/// each for good.
+fn consoles<C: Clock, I: Idles>(
+    (radio, control, curves): (
+        Pin<&mut impl Future<Output = ()>>,
+        Pin<&mut impl Future<Output = ()>>,
+        Pin<&mut impl Future<Output = ()>>,
+    ),
+    (net, echoes): (
+        Pin<&mut impl Future<Output = ()>>,
+        Pin<&mut impl Future<Output = ()>>,
+    ),
+    timer: &impl Timer,
+    host: Host<'_, C, I>,
+) -> Infallible {
+    let Host {
+        runner,
+        own,
+        clock,
+        mut console,
+        boot,
+        last,
+        writer,
+        clients,
+        access_point: (commands, standing, asks_clients),
+        moves,
+    } = host;
+    let on_hart = runner.hart.on_hart();
+    let said = Said::new();
+    let reads = Reads {
+        said: &said,
+        own,
+        clock: &clock,
+    };
+    let (mut reads, mut commands) = ((NothingRead, reads), (moves, commands));
     pinned!(follows = follow(standing, asks_clients, clients, &said));
     pinned!(
         host = async {

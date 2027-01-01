@@ -638,8 +638,8 @@ fn both_ways(
         .join()
         .map_err(|_| Failure::Defect("the sender of this host ended".to_owned()))?;
     let went = sent.saturating_sub(unsent);
-    let missing = went.saturating_sub(moved.meanwhile.unwrap_or(0));
-    let came = u64::from(moved.meanwhile.unwrap_or(0)).saturating_mul(OCTETS.into());
+    let missing = went.saturating_sub(moved.others.datagrams());
+    let came = u64::from(moved.others.datagrams()).saturating_mul(OCTETS.into());
     let to_it = mbit(came, NINE.as_micros()).unwrap_or(0.0);
     let from_it = speed(&told);
     let missing_from_it = told

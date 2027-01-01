@@ -2396,11 +2396,36 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-access-point",
  "oer-hil-services-link",
+ "oer-hil-services-wifi-port",
  "oer-lab-records",
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
  "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-access-point-loads"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-access-point",
+]
+
+[[package]]
+name = "oer-hil-scenarios-access-point-phone"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-access-point",
+]
+
+[[package]]
+name = "oer-hil-scenarios-access-point-probed"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-access-point",
 ]
 
 [[package]]

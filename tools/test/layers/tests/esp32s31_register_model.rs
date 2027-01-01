@@ -119,14 +119,13 @@ fn the_bootstrap_soc_owner_holds_filters_and_trng_configuration() {
         assert_eq!(owner(&format!("{instance}.FUNC_CTRL")), "soc");
     }
     for word in [
+        "TRNG.INT_RAW",
+        "TRNG.CRC_SYNC_DATA",
         "TRNG.CONF",
         "TRNG.DEBUG_CONF",
         "TRNG.DATE",
         "LP_PERICLKRST.RNG_CTRL",
     ] {
-        assert_eq!(owner(word), "soc", "{word}");
-    }
-    for word in ["TRNG.INT_RAW", "TRNG.CRC_SYNC_DATA"] {
         assert_eq!(owner(word), "entropy", "{word}");
     }
     let entropy = policy

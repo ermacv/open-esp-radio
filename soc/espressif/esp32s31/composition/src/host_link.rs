@@ -57,8 +57,10 @@ impl link::Program for SaysWell {
 /// `boot-identity`: the generator's health test failed. The program ends by it: boots
 /// that cannot be told apart give a host wrong answers, and the next boot asks anew.
 pub fn boot_identity(entropy: &mut Entropy) -> Result<u64, Name<32>> {
-    let mut word = || entropy.random().map_err(|_| name!("boot-identity"; 32));
-    Ok((u64::from(word()?) << 32 | u64::from(word()?)).max(1))
+    let mut identity = [0; 8];
+    let drawn = entropy.fill(&mut identity);
+    drawn.map_err(|_| name!("boot-identity"; 32))?;
+    Ok(u64::from_le_bytes(identity).max(1))
 }
 
 /// The chip's console as the link's stream.

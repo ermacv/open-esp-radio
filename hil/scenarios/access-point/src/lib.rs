@@ -1,8 +1,15 @@
 //! An access point of ours, whose clients are the stand's router and its laptop. See the README.
 #![forbid(unsafe_code)]
 
+mod loads;
 mod network;
 mod others;
+mod phone;
+mod probed;
+
+pub use loads::main as under_load;
+pub use phone::main as with_the_phone;
+pub use probed::main as asked_for;
 
 use std::time::{Duration, Instant};
 
@@ -57,6 +64,17 @@ const CASES: [Case; 4] = [
 
 /// The program of scenario `name`, which puts `image` through the cases.
 pub fn main(name: &'static str, image: &'static str) -> Main {
+    runs(
+        name,
+        image,
+        &[
+            Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
+        ],
+    )
+}
+
+fn runs(name: &'static str, image: &'static str, groups: &[Group]) -> Main {
     let scenario = Scenario::new(
         name,
         image,
@@ -66,13 +84,7 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
         ],
     )
     .using_air_exclusively();
-    oer_hil_host_harness::main(
-        &scenario,
-        &[
-            Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
-            Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
-        ],
-    )
+    oer_hil_host_harness::main(&scenario, groups)
 }
 
 /// The router joins by `security`, leases an address, and everything of this host's comes back over its radio. It leaves,

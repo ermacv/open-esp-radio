@@ -8,7 +8,7 @@
 use oer_portable_values_power::Dbm;
 
 use crate::channel::{Band, Channel};
-use crate::element::{ElementId, Elements};
+use crate::element::{Element, ElementId};
 use crate::management::CapabilityInformation;
 
 /// The most that a station of a network may radiate.
@@ -48,8 +48,8 @@ oer_portable_values_wire::octet_code! { "oer_protocols_ieee80211_wire::network_p
 }
 
 impl NetworkPower {
-    /// What a beacon or a Probe Response with this `capability` and these `elements` says of `band`, where its network is on
-    /// the channel `primary`; `None`: the frame does not name it, and the least of all channels holds.
+    /// What a network of this `capability` and these `elements`, by a beacon or a Probe Response, says of
+    /// `band`, where it is on the channel `primary`; `None`: the frame does not name it, and the least of all channels holds.
     ///
     /// A network whose Spectrum Management bit is clear asks nothing of a station that does not manage the spectrum by
     /// itself (11.7.1), whatever its elements say. The least of these holds:
@@ -58,9 +58,9 @@ impl NetworkPower {
     /// - that less the Power Constraint, the network's own, unless an envelope has it for 20 and for 40 MHz;
     /// - an envelope's local maximum and its regulator's for a client, each as a radiated power and the lesser of 20 and
     ///   40 MHz: the radio has one table of powers for both widths.
-    pub fn said(
+    pub fn said<'a>(
         capability: CapabilityInformation,
-        elements: &[u8],
+        elements: impl Iterator<Item = Element<'a>>,
         (band, primary): (Band, Option<Channel>),
     ) -> Self {
         if !capability.spectrum_management() {
@@ -71,7 +71,7 @@ impl NetworkPower {
         let mut envelope = Envelope::Absent;
         let mut enveloped = Self::Unlimited;
         let mut unknown = false;
-        for element in Elements::new(elements) {
+        for element in elements {
             match (element.id, element.body) {
                 (ElementId::COUNTRY, [_, _, _, triplets @ ..]) => {
                     country = country.or_less(on_channel(triplets, band, primary));

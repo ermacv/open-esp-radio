@@ -320,25 +320,13 @@ impl Chip {
             .leave_lock_ups_to_the_watchdog()
             .map_err(|_| StartFault::Named(name!("cores-not-free"; 32)))?;
         // What the bootstrap opened for this start and it found shut: opened by now, and the bootstrap's fault.
-        let HandedOver {
-            system_timer,
-            random,
-        } = hardware.found;
+        let HandedOver { system_timer } = hardware.found;
         if system_timer == Gate::Shut {
             exception::tell(
                 &mut early::Booting::of(&mut hardware),
                 &early_line!(
                     Error,
                     "the bootstrap left the system timer's clock shut: its count begins anew"
-                ),
-            );
-        }
-        if random == Gate::Shut {
-            exception::tell(
-                &mut early::Booting::of(&mut hardware),
-                &early_line!(
-                    Error,
-                    "the bootstrap left the random generator's clock shut: the first draw starts it"
                 ),
             );
         }

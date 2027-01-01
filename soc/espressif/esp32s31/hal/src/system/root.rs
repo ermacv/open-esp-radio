@@ -265,8 +265,6 @@ impl Root {
             lp_apm_filter,
             hp_apm_filter,
             hp_mem_apm_filter,
-            trng_init,
-            lp_periclkrst_rng_init,
             hp_sys_clkrst_systimer,
         } = soc;
         let timer = BootstrapTimer::new(SystimerClock::new(hp_sys_clkrst_systimer), system_timer);
@@ -426,7 +424,6 @@ impl Root {
                 lp_apm_filter,
                 hp_apm_filter,
                 hp_mem_apm_filter,
-                Generator::new(trng_init, lp_periclkrst_rng_init),
                 CoreControlRegisters::new(core_control),
             ),
             radio_power: RadioPower {
@@ -583,8 +580,6 @@ impl Root {
             lp_apm_filter,
             hp_apm_filter,
             hp_mem_apm_filter,
-            trng_init,
-            lp_periclkrst_rng_init,
             hp_sys_clkrst_systimer,
         } = soc;
         let WatchdogPeripherals {
@@ -727,9 +722,9 @@ impl Root {
                 interrupt_matrix,
                 pend_lines: crate::system::platform::PendLines::new(pending0),
                 efuse: AddressFuseRegisters::new(efuse.efuse),
-                entropy: (
+                entropy: EntropyRegisters::new(
                     entropy.trng,
-                    Generator::new(trng_init, lp_periclkrst_rng_init),
+                    Generator::new(entropy.trng_init, entropy.lp_periclkrst_rng_init),
                 ),
                 sleep: crate::power::sleep::SleepRegisters::new(sleep),
                 core_voltage: CoreVoltageParts::new(core_voltage),

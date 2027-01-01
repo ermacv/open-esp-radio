@@ -66,8 +66,6 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CPLL, CPLL_320, CpllDivi
 use oer_soc_espressif_family_boot::wait::BootBudget;
 
 #[cfg(test)]
-mod register_tests;
-#[cfg(test)]
 mod tests;
 
 /// One CPU clock profile: what the bootstrap gives the CPU clock driver,

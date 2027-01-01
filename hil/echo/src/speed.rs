@@ -1,18 +1,24 @@
 //! Datagrams one way for a while, as fast as they go: what the host's measurement of the link asks.
 
+use core::future::poll_fn;
+use core::task::Poll;
+
 use embassy_futures::select::{Either, select};
 use heapless::Deque;
 use oer::network::core::{Arrival, Brand, Remote};
 use oer::network::runtime::Observer;
 use oer::network::runtime::{Connection, Said};
 use oer::network::wire::address::Ipv4Address;
-use oer::time::{Duration, Instant, Timer};
+use oer::time::{Clock, Duration, Instant, Timer};
+/// What a hart's account is told by.
+pub use oer_hil_services_link::{Bus, Spent, Work};
 use oer_hil_services_link::{
-    DatagramsMoved, MoveDatagrams, MoveStream, Moved, Spent, StreamMoved, StreamWay, Streamed, Way,
+    DatagramsMoved, Host, MoveDatagrams, MoveStream, Moved, Others, StreamMoved, StreamWay,
+    Streamed, Way,
 };
 use oer_portable_memory_placement::pinned;
 
-use crate::echo::soon;
+use crate::echo::{Gone, soon};
 use crate::radio::{AHEAD, CREDITS, SIZE, Udp};
 
 /// The headers of a datagram in a block: IPv4's without options and UDP's.
@@ -40,6 +46,83 @@ impl<F: Fn() -> Option<Duration>> Idles for F {
     fn idle(&self) -> Option<Duration> {
         self()
     }
+}
+
+/// An edge of a window of a hart's account; the end with the microseconds of the window.
+pub enum Edge {
+    Begins,
+    Ends(u32),
+}
+
+/// The one hart, which is the console's and the network's, by its account, which the function asks at each edge: at an end it
+/// says what the hart did since the window began ([`spent_of!`](crate::spent_of)).
+pub struct WholeHart<C, F> {
+    account: F,
+    clock: C,
+    begun: Instant,
+}
+
+impl<C: Clock, F: FnMut(Edge) -> Option<Spent>> WholeHart<C, F> {
+    pub fn over(clock: C, account: F) -> Self {
+        Self {
+            account,
+            begun: clock.now(),
+            clock,
+        }
+    }
+}
+
+impl<C: Clock, F: FnMut(Edge) -> Option<Spent>> Idles for WholeHart<C, F> {
+    /// The hart is the network's too, whose account the answer has.
+    fn idle(&self) -> Option<Duration> {
+        None
+    }
+
+    fn begins(&mut self) {
+        self.begun = self.clock.now();
+        (self.account)(Edge::Begins);
+    }
+
+    fn spent(&mut self) -> Option<Spent> {
+        let us = whole(self.clock.now().saturating_duration_since(self.begun));
+        (self.account)(Edge::Ends(us))
+    }
+}
+
+/// What a hart's window of so many microseconds says, in the words of the link's service. A macro, for the window's type is the
+/// chip's, which an image's start alone names.
+#[macro_export]
+macro_rules! spent_of {
+    ($spent:expr, $us:expr) => {{
+        let spent = $spent;
+        macro_rules! work {
+            ($work:expr, $entries:expr) => {
+                $crate::speed::Work {
+                    cycles: $work.cycles.count(),
+                    instructions: $work.instructions.count(),
+                    entries: $entries,
+                }
+            };
+        }
+        macro_rules! bus {
+            ($bus:expr) => {
+                $crate::speed::Bus {
+                    lines_filled: $bus.lines_filled,
+                    cycles_waited: $bus.waited.count(),
+                    overflowed: $bus.overflowed,
+                }
+            };
+        }
+        $crate::speed::Spent {
+            us: $us,
+            idle_us: $crate::speed::whole(spent.idle),
+            all: work!(spent.all, 0),
+            level: work!(spent.level.work, spent.level.entries),
+            handlers: work!(spent.handlers.work, spent.handlers.entries),
+            code: bus!(spent.code),
+            data: bus!(spent.data),
+        }
+    }};
 }
 
 /// The console's hart is the network's too, whose account the answer has.
@@ -89,8 +172,22 @@ pub async fn moves<B: Brand>(
             )
             .await
         }
-        Way::FromTheHost => takes(udp, lasts, timer, idles).await,
+        Way::FromTheHost => takes(udp, lasts, timer, idles, &mut Came::default()).await,
         Way::Computes { times } => computes(udp, (lasts, times), timer, idles).await,
+        Way::ToTwo { hosts } => {
+            let hosts = hosts.map(|Host { address, port }| Remote {
+                address: Ipv4Address::new(address),
+                port,
+            });
+            sends_to_two(udp, (hosts, octets), lasts, timer, idles).await
+        }
+        Way::FromTwo { second } => {
+            let mut two = OfTwo {
+                second: Ipv4Address::new(second),
+                came: [Came::default(); 2],
+            };
+            takes(udp, lasts, timer, idles, &mut two).await
+        }
     }
 }
 
@@ -144,7 +241,7 @@ impl<'a, I: Idles> Window<'a, I> {
             us: whole(now.saturating_duration_since(self.begun)),
             idle_us: self.waited(),
             beside: None,
-            meanwhile: None,
+            others: Others::None,
             refused: None,
             spent: None,
         })
@@ -229,25 +326,7 @@ async fn sends<B: Brand>(
                 }
             }
         }
-        if udp.credit().await.is_err() {
-            return DatagramsMoved::Unserved;
-        }
-        let Ok(mut block) = udp.reserve().await else {
-            return DatagramsMoved::Unserved;
-        };
-        let number = sent.to_be_bytes();
-        if let Some(text) = block.space().get_mut(..octets) {
-            // Each octet is written, as an application writes its own.
-            let [.., last] = number;
-            text.fill(last);
-            if let Some(front) = text.first_chunk_mut::<NUMBER>() {
-                *front = number;
-            }
-        }
-        if block.set_length(octets).is_err() {
-            return DatagramsMoved::Unserved;
-        }
-        let Ok(ends) = udp.send(remote, block) else {
+        let Ok(ends) = numbered(udp, remote, (sent, octets)).await else {
             return DatagramsMoved::Unserved;
         };
         if meanwhile.is_some() && sent.is_multiple_of(EACH) && under_way.push_back(ends).is_err() {
@@ -267,11 +346,32 @@ async fn sends<B: Brand>(
         .saturating_mul(sent);
     match window.ends(timer.now(), (sent, all, sent)) {
         DatagramsMoved::Moved(moved) => DatagramsMoved::Moved(Moved {
-            meanwhile: meanwhile.map(|came| came.datagrams),
+            others: meanwhile.map_or(Others::None, |came| Others::Meanwhile(came.datagrams)),
             ..moved
         }),
         other => other,
     }
+}
+
+/// Send `remote` the datagram of this number, of so many octets, as soon as there is a credit for it.
+async fn numbered<B: Brand>(
+    udp: &mut Udp<B>,
+    remote: Remote,
+    (number, octets): (u32, usize),
+) -> Result<Observer<'static>, Gone> {
+    udp.credit().await.map_err(|_| Gone)?;
+    let mut block = udp.reserve().await.map_err(|_| Gone)?;
+    let number = number.to_be_bytes();
+    if let Some(text) = block.space().get_mut(..octets) {
+        // Each octet is written, as an application writes its own.
+        let [.., last] = number;
+        text.fill(last);
+        if let Some(front) = text.first_chunk_mut::<NUMBER>() {
+            *front = number;
+        }
+    }
+    block.set_length(octets).map_err(|_| Gone)?;
+    udp.send(remote, block).map_err(|_| Gone)
 }
 
 /// The text of a segment that fills an Ethernet's packet.
@@ -323,14 +423,58 @@ pub async fn streams<B>(
     StreamMoved::Moved(streamed)
 }
 
+/// Who counts what comes.
+trait Counts {
+    /// Whether `arrival` is one of the hosts' datagrams.
+    fn counts<B>(&mut self, arrival: &Arrival<'_, B, SIZE>) -> bool;
+    /// What came: the first host's, and the second's where there are two.
+    fn told(&self) -> (Came, Option<Came>);
+}
+
+impl Counts for Came {
+    fn counts<B>(&mut self, arrival: &Arrival<'_, B, SIZE>) -> bool {
+        self.counts(arrival)
+    }
+
+    fn told(&self) -> (Self, Option<Self>) {
+        (*self, None)
+    }
+}
+
+/// Those of two hosts apart.
+struct OfTwo {
+    second: Ipv4Address,
+    came: [Came; 2],
+}
+
+impl Counts for OfTwo {
+    fn counts<B>(&mut self, arrival: &Arrival<'_, B, SIZE>) -> bool {
+        let Arrival::Datagram(datagram) = arrival else {
+            return false;
+        };
+        let [first, second] = &mut self.came;
+        let came = if datagram.remote.address == self.second {
+            second
+        } else {
+            first
+        };
+        came.counts(arrival)
+    }
+
+    fn told(&self) -> (Came, Option<Came>) {
+        let [first, second] = self.came;
+        (first, Some(second))
+    }
+}
+
 /// Count what comes for `lasts` from the first datagram on.
 async fn takes<B: Brand>(
     udp: &mut Udp<B>,
     lasts: Duration,
     timer: &impl Timer,
     idles: &impl Idles,
+    came: &mut impl Counts,
 ) -> DatagramsMoved {
-    let mut came = Came::default();
     loop {
         let until = timer.now().saturating_add(FIRST);
         match select(udp.receive(), timer.wait_until(until)).await {
@@ -354,7 +498,89 @@ async fn takes<B: Brand>(
             Either::Second(Err(_)) => return DatagramsMoved::Unserved,
         }
     }
-    window.ends(timer.now(), (came.datagrams, came.octets, came.next))
+    let (first, second) = came.told();
+    of_two(
+        window.ends(timer.now(), (first.datagrams, first.octets, first.next)),
+        second,
+    )
+}
+
+/// The same answer with what was the `second` host's.
+fn of_two(moved: DatagramsMoved, second: Option<Came>) -> DatagramsMoved {
+    match moved {
+        DatagramsMoved::Moved(moved) => DatagramsMoved::Moved(Moved {
+            others: second.map_or(Others::None, |came| Others::Second {
+                datagrams: came.datagrams,
+                next: came.next,
+            }),
+            ..moved
+        }),
+        other => other,
+    }
+}
+
+/// The ends of one of two hosts' commands that are waited for: with their [`EACH`] they are half of the credits, so that
+/// neither host's air holds the other's datagrams.
+const OF_ONE: usize = CREDITS / 2 / EACH as usize;
+
+/// Ready whenever it is asked: beside another future it asks whether that one is.
+fn at_once() -> impl Future<Output = ()> {
+    poll_fn(|_| Poll::Ready(()))
+}
+
+/// Send to two hosts for `lasts`, to each a datagram as soon as one of its own is done with.
+async fn sends_to_two<B: Brand>(
+    udp: &mut Udp<B>,
+    (hosts, octets): ([Remote; 2], usize),
+    lasts: Duration,
+    timer: &impl Timer,
+    idles: &impl Idles,
+) -> DatagramsMoved {
+    udp.reserve_ahead(AHEAD);
+    let window = Window::from(timer.now(), idles);
+    let mut sent = [0_u32; 2];
+    let mut under_way = [const { Deque::<Observer<'static>, OF_ONE>::new() }; 2];
+    while timer.now().saturating_duration_since(window.begun) < lasts {
+        for ((remote, sent), under_way) in hosts.iter().zip(&mut sent).zip(&mut under_way) {
+            if under_way.is_full()
+                && let Some(mut oldest) = under_way.pop_front()
+                && let Either::Second(()) = select(oldest.finished(), at_once()).await
+            {
+                // Its air is full: the other's turn. It has the place that it left.
+                if under_way.push_front(oldest).is_err() {
+                    return DatagramsMoved::Unserved;
+                }
+                continue;
+            }
+            let Ok(ends) = numbered(udp, *remote, (*sent, octets)).await else {
+                return DatagramsMoved::Unserved;
+            };
+            if sent.is_multiple_of(EACH) && under_way.push_back(ends).is_err() {
+                return DatagramsMoved::Unserved;
+            }
+            *sent = sent.saturating_add(1);
+        }
+        while udp.try_receive().is_some() {}
+        let [first, second] = &mut under_way;
+        if first.is_full()
+            && second.is_full()
+            && let (Some(one), Some(other)) = (first.front_mut(), second.front_mut())
+        {
+            select(one.finished(), other.finished()).await;
+        }
+    }
+    udp.reserve_ahead(1);
+    let [first, second] = sent.map(|sent| Came {
+        datagrams: sent,
+        octets: u32::try_from(octets)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(sent),
+        next: sent,
+    });
+    of_two(
+        window.ends(timer.now(), (first.datagrams, first.octets, first.next)),
+        Some(second),
+    )
 }
 
 /// So many `times` compute for `each`, and then count what comes for as long.

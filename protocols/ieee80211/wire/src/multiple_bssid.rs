@@ -78,6 +78,15 @@ impl BssidSet {
         })
     }
 
+    /// The place of `network` in the set of `size` whose beacon `transmitting` sends; `None` where the two differ in more
+    /// than the set does.
+    pub fn of(size: BssidSetSize, transmitting: Bssid, network: Bssid) -> Option<Self> {
+        let [.., theirs] = transmitting.get().octets();
+        let [.., own] = network.get().octets();
+        let index = own.wrapping_sub(theirs) & size.differ();
+        Self::new(size, index, transmitting).filter(|set| set.network == network)
+    }
+
     pub const fn size(self) -> BssidSetSize {
         self.size
     }
