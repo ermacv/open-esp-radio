@@ -5596,6 +5596,7 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
  "oer-soc-espressif-family-radio-ieee80211-transmit-book",
+ "oer-tools-test-passes-told",
 ]
 
 [[package]]
@@ -5627,6 +5628,7 @@ dependencies = [
  "oer-protocols-ieee802-wire",
  "oer-protocols-network-wire",
  "oer-soc-espressif-esp32s31-testing-models",
+ "oer-tools-test-passes-told",
  "serde",
  "serde_json",
  "toml",
@@ -5657,6 +5659,10 @@ dependencies = [
  "oer-protocols-radio-contracts-installation",
  "oer-protocols-radio-regulatory",
 ]
+
+[[package]]
+name = "oer-tools-test-passes-told"
+version = "0.1.0"
 
 [[package]]
 name = "oer-tools-test-ui-cases"
