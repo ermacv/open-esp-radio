@@ -328,6 +328,22 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         self
     }
 
+    /// Of the queues of `category` those of `stay` alone are left, where they were there.
+    pub(crate) fn leave_of<const STAY: usize>(
+        &mut self,
+        category: WmmAccessCategory,
+        stay: [Option<QueueId<PEERS>>; STAY],
+    ) {
+        let stay = stay.map(|queue| queue.filter(|queue| self.has(*queue)));
+        let named = Priorities::of(category);
+        for tids in &mut self.0 {
+            *tids = tids.less(named);
+        }
+        for queue in stay.into_iter().flatten() {
+            self.insert(queue);
+        }
+    }
+
     /// Every queue of `peer` leaves.
     pub(crate) fn remove_all(&mut self, peer: Peer<PEERS>) {
         *peer.index().slot(&mut self.0) = Priorities::EMPTY;

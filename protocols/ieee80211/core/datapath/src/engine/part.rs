@@ -37,8 +37,8 @@ use crate::own::{
     Names, Owed, OwnEnded, OwnId, OwnKind, PeerAt,
 };
 use crate::plane::{
-    Form, Given, Linked, NotTaken, Order, PeerLink, PlaneRoom, Publishing, RateLesson, Rival,
-    Seals, Starting,
+    Form, Given, Linked, NotTaken, Order, PeerLink, PlaneRoom, Publishing, RateLesson, Seals,
+    Starting,
 };
 use crate::queues::{AirTime, OwnList, QueueSet, TxList, TxQueues};
 use crate::record::{
@@ -505,7 +505,7 @@ pub trait Parts<
 
     /// How long the front of `queue`'s next frame is, when a buffer may be lent for it
     /// ([`DataPlane::may_lend`]).
-    fn may_lend(&self, port: &P, rival: Rival, queue: QueueId<PEERS>) -> Option<FrontLength>;
+    fn may_lend(&self, port: &P, queue: QueueId<PEERS>) -> Option<FrontLength>;
 
     /// Lay the frame the network wrote for `peer` in `room` ([`DataPlane::lay`]).
     ///
@@ -916,7 +916,7 @@ macro_rules! of_one_part {
             takes
         }
 
-        fn may_lend(&self, port: &P, rival: Rival, queue: QueueId<$peers>) -> Option<FrontLength> {
+        fn may_lend(&self, port: &P, queue: QueueId<$peers>) -> Option<FrontLength> {
             // A client that sleeps is sent one frame, so it is lent one buffer; one frame of the
             // group lies ahead.
             if self.goes(queue.peer()) != Goes::All && here(port, queue) != 0 {
@@ -927,9 +927,9 @@ macro_rules! of_one_part {
                 queue.peer(),
                 |part, own| part
                     .plane
-                    .may_lend(port, rival, own.queue(queue.tid()), part.rule.is())
+                    .may_lend(port, own.queue(queue.tid()), part.rule.is())
                     .ok(),
-                |ap, group| group.may_lend(port, rival, queue, ap.rule.is())
+                |ap, group| group.may_lend(port, queue, ap.rule.is())
             )
         }
 

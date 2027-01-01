@@ -52,7 +52,7 @@ use super::{
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
     AggregateRates, Air, DataPlan, Form, IntakeRefusal, Linked, NewLink, NotTaken, Order, PeerLink,
-    PlanRates, PpduPlan, Rival, Starting,
+    PlanRates, PpduPlan, Starting,
 };
 use crate::queues::QueueId;
 use crate::record::{Attempt, Frame, GivenUp, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
@@ -385,14 +385,13 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
     pub(super) fn may_lend<P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        rival: Rival,
         queue: QueueId<PEERS>,
         rule: RuleIs,
     ) -> Option<FrontLength>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        self.linked()?.may_lend(port, rival, queue, rule).ok()
+        self.linked()?.may_lend(port, queue, rule).ok()
     }
 
     /// Lay the frame the network wrote in `room`. It has room for a packet number, which it is

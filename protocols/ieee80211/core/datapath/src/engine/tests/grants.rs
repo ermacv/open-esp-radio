@@ -13,6 +13,8 @@ const UP3: WmmUserPriority = WmmUserPriority::UP3;
 std::thread_local! {
     /// The walks of this test's engine over all of the port's buffers.
     pub(in crate::engine) static BOOK_WALKS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+    /// The queues that a grant did not ask, each of which the reference refused.
+    pub(in crate::engine) static PASSED_OVER: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
 }
 
 type Engine<'r, 'id> = StationEngine<'r, 'id, 4>;
