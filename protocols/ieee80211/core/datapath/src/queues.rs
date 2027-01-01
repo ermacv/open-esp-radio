@@ -11,7 +11,7 @@
 //! its queue and its peer. A transmission of one queue is the quantum.
 
 use oer_portable_time_values::Duration;
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, bits::U8};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     TxContender, TxEstimate, TxQueue, TxQueuePlace, TxQueueSet, VifRole,
 };
@@ -294,15 +294,73 @@ impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEER
 }
 
 /// A set of queues: the TIDs of each peer, an octet a peer that the radio may have. So a station's, which has
-/// one, is an octet, and a walk goes over the octets of the peers.
+/// one, is an octet.
+///
+/// **A walk goes four peers at a word**, and in a word by the bits that are set: of a radio with sixteen peers it looks
+/// four times, whoever has something. The order is the peers', and a peer's TIDs'. The last word has the peers that are
+/// left, the one of a station among them.
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[repr(align(4))]
 pub struct QueueSet<const PEERS: usize>([Priorities; PEERS]);
+
+/// Each of four peers' TIDs, the first one's in the lowest octet.
+type Four = u32;
+
+/// The same TIDs of each of four.
+const fn of_four(tids: Priorities) -> Four {
+    0x0101_0101_u32.wrapping_mul(tids.bits() as Four)
+}
+
+/// The word of four peers: one load, for the set lies at a word's bounds.
+const fn word([one, two, three, four]: [Priorities; 4]) -> Four {
+    one.bits() as Four
+        | (two.bits() as Four) << 8
+        | (three.bits() as Four) << 16
+        | (four.bits() as Four) << 24
+}
+
+/// Which of the four of `word` have any, a bit each, the first one's the lowest.
+const fn any_of_four(word: Four) -> u32 {
+    /// Each octet but for its highest bit.
+    const LOWER: Four = 0x7f7f_7f7f;
+    /// Brings the lowest bits of the four octets together in the highest octet, each to its place there: no other sum of
+    /// them comes into that half of an octet.
+    const TOGETHER: Four = 1 << 24 | 1 << 17 | 1 << 10 | 1 << 3;
+    // The sum carries into the highest bit of an octet that has any below it, and never out of it.
+    let any = ((word & LOWER).wrapping_add(LOWER) | word) & !LOWER;
+    (any >> 7).wrapping_mul(TOGETHER) >> 24 & 0xf
+}
 
 impl<const PEERS: usize> QueueSet<PEERS> {
     pub const EMPTY: Self = Self([Priorities::EMPTY; PEERS]);
 
     /// Every queue of every peer.
     pub const ALL: Self = Self([Priorities::ALL; PEERS]);
+
+    /// How many words it has: one for each four peers, and one for those that are left.
+    const WORDS: usize = PEERS.wrapping_add(3) / 4;
+
+    /// The word of the four peers from `4 * at` on, or of the three or fewer that are left.
+    fn word(&self, at: usize) -> Four {
+        let rest = self.0.get(at.wrapping_mul(4)..).unwrap_or(&[]);
+        match rest.first_chunk::<4>() {
+            Some(four) => word(*four),
+            None => {
+                let last_first = rest.iter().rev();
+                last_first.fold(0, |word, tids| word << 8 | Four::from(tids.bits()))
+            }
+        }
+    }
+
+    /// Its words.
+    fn words(&self) -> impl Iterator<Item = Four> {
+        (0..Self::WORDS).map(|at| self.word(at))
+    }
+
+    /// Those that both have.
+    fn words_of_both(&self, other: &Self) -> impl Iterator<Item = Four> {
+        (0..Self::WORDS).map(|at| self.word(at) & other.word(at))
+    }
 
     pub fn insert(&mut self, queue: QueueId<PEERS>) {
         let tids = queue.peer.index().slot(&mut self.0);
@@ -361,7 +419,7 @@ impl<const PEERS: usize> QueueSet<PEERS> {
 
     /// Whether it has none.
     pub fn is_empty(&self) -> bool {
-        self.of_any().is_empty()
+        self.words().all(|word| word == 0)
     }
 
     /// The TIDs whose queue of `peer` is of the set.
@@ -371,22 +429,25 @@ impl<const PEERS: usize> QueueSet<PEERS> {
 
     /// The TIDs of which any peer has a queue in the set.
     fn of_any(&self) -> Priorities {
-        let tids = self.0.iter().copied();
-        tids.fold(Priorities::EMPTY, Priorities::either)
+        let any = self.words().fold(0, core::ops::BitOr::bitor);
+        let any = any | any >> 16;
+        Priorities::from_bits(U8::<8>::field_u32::<0>(any | any >> 8).get())
     }
 
     /// Of each category the peers with any queue of it in the set.
     fn by_category(&self) -> [PeerSet<PEERS>; 4] {
         let mut peers = [PeerSet::EMPTY; 4];
-        for (peer, tids) in Index::every().zip(&self.0) {
-            if tids.is_empty() {
-                continue;
-            }
-            for category in WmmAccessCategory::ALL {
-                if !tids.both(Priorities::of(category)).is_empty() {
-                    category.select_mut(&mut peers).insert(peer);
+        // The first peer of the word.
+        let mut at = 0_u32;
+        for word in self.words() {
+            if word != 0 {
+                for category in WmmAccessCategory::ALL {
+                    let of_it = any_of_four(word & of_four(Priorities::of(category)));
+                    let peers = category.select_mut(&mut peers);
+                    *peers = peers.or(PeerSet::from_bits(of_it.wrapping_shl(at)));
                 }
             }
+            at = at.wrapping_add(4);
         }
         peers
     }
@@ -406,8 +467,8 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         &self,
         category: WmmAccessCategory,
     ) -> impl Iterator<Item = QueueId<PEERS>> {
-        let named = Priorities::of(category);
-        by_peer(self.0.iter().map(move |tids| tids.both(named)))
+        let named = of_four(Priorities::of(category));
+        by_peer(self.words().map(move |word| word & named))
     }
 
     /// The queues of `category` that both have, by peer and TID. None of the other categories is worked
@@ -417,20 +478,18 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         other: &Self,
         category: WmmAccessCategory,
     ) -> impl Iterator<Item = QueueId<PEERS>> {
-        let named = Priorities::of(category);
-        let both = self.0.iter().zip(&other.0);
-        by_peer(both.map(move |(tids, others)| tids.both(*others).both(named)))
+        let named = of_four(Priorities::of(category));
+        by_peer(self.words_of_both(other).map(move |word| word & named))
     }
 
     /// Its queues, by peer and TID.
     pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
-        by_peer(self.0.iter().copied())
+        by_peer(self.words())
     }
 
     /// The queues that both have, by peer and TID.
     pub(crate) fn each_both(&self, other: &Self) -> impl Iterator<Item = QueueId<PEERS>> {
-        let both = self.0.iter().zip(&other.0);
-        by_peer(both.map(|(tids, others)| tids.both(*others)))
+        by_peer(self.words_of_both(other))
     }
 
     /// The first of them by peer and TID.
@@ -439,13 +498,26 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 }
 
-/// The queues of `tids`, which are each peer's in the peers' order.
+/// The queues of `words`, which are each four peers' in their order: a step a queue, and one a word.
 fn by_peer<const PEERS: usize>(
-    tids: impl Iterator<Item = Priorities>,
+    mut words: impl Iterator<Item = Four>,
 ) -> impl Iterator<Item = QueueId<PEERS>> {
-    Index::every().zip(tids).flat_map(|(peer, tids)| {
-        let peer = Peer::of_index(peer);
-        tids.each().map(move |tid| QueueId::new(peer, tid))
+    // What is left of a word, its first peer and that of the word behind it.
+    let (mut left, mut first, mut behind) = (0_u32, 0_usize, 0_usize);
+    core::iter::from_fn(move || {
+        while left == 0 {
+            left = words.next()?;
+            first = behind;
+            behind = behind.wrapping_add(4);
+        }
+        // Below 32: three bits are the TID, and two above them which of the four.
+        let at = left.trailing_zeros();
+        left &= left.wrapping_sub(1);
+        let tid = WmmUserPriority::new(U8::<3>::field_u32::<0>(at).get())?;
+        let of_four = U8::<2>::field_u32::<3>(at).get();
+        // A bit is of a peer that the set has an octet of.
+        let peer = Index::residue(first.wrapping_add(usize::from(of_four)));
+        Some(QueueId::new(Peer::of_index(peer), tid))
     })
 }
 
