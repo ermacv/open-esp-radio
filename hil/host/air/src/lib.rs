@@ -14,6 +14,7 @@
 mod a_set;
 mod beacons;
 mod block_ack;
+mod comeback;
 mod ends;
 mod farewells;
 mod joining;
@@ -30,6 +31,7 @@ mod widening;
 pub use a_set::{Told, told};
 pub use beacons::beacons_late;
 pub use block_ack::block_acks;
+pub use comeback::{Heard, Step, between};
 pub use ends::{Ended, open_ends};
 pub use farewells::{Farewell, farewells};
 pub use joining::{Joining, Request, Response, Ways, joining};
