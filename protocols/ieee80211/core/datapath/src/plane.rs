@@ -60,7 +60,7 @@ use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{AirTime, QueueId, QueueSet};
 use crate::record::{
     Attempt, Believes, Ended, EngineTx, Frame, GivenUp, Holds, LinkSerial, Miss, NextWindow,
-    OwnReads, PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, engaged, expired,
+    OwnReads, PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, expired,
     publish_chosen, settle_one, withdraw_sent, withdraw_waiting,
 };
 use core::marker::PhantomData;
@@ -613,7 +613,6 @@ impl<X> Linked<X> {
     pub(crate) fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        rival: Rival,
         queue: QueueId<PEERS>,
         rule: RuleIs,
     ) -> Result<FrontLength, Waits>
@@ -624,9 +623,8 @@ impl<X> Linked<X> {
         // A TID is laid while the frames that wait in its list, those not in
         // the chain out, are fewer than its next publication takes: what a
         // settlement kept counts, and the hardware queue may be sending, so
-        // that the next chain is ready at the end of this one. Another queue
-        // of its category with frames that wait, or that are being written, has the
-        // next chain.
+        // that the next chain is ready at the end of this one. Whether another queue
+        // of its category has the next chain is the engine's to say.
         //
         // The TID's window is not asked. It bounds what is submitted for transmission (IEEE Std
         // 802.11-2024, 10.25.6.7), and a frame that lies is not: so a whole publication is gathered
@@ -634,9 +632,7 @@ impl<X> Linked<X> {
         // lies one publication past its end at the most, far from half of the number space.
         let now = port.queue(queue.list());
         let lent = now.lent.get();
-        if rival == Rival::Engaged
-            || now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid)
-        {
+        if now.waiting().get().saturating_add(lent) >= self.publication_size::<P::Caps>(tid) {
             return Err(Waits::Queue);
         }
         Ok(self.link.ends.under(rule.protection()).prefix_len())
@@ -1293,40 +1289,12 @@ pub enum IntakeRefusal {
     PacketNumberExhausted,
 }
 
-/// Whether another queue of a category holds back what is lent for one of it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Rival {
-    /// None does.
-    Quiet,
-    /// One does: a frame of it waits, or is being written.
-    Engaged,
-}
-
-impl Rival {
-    /// Of `queue` among `others`, which are of its category; it is none of its own.
-    pub fn among<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
-        port: &P,
-        mut others: impl Iterator<Item = QueueId<PEERS>>,
-        queue: QueueId<PEERS>,
-    ) -> Self
-    where
-        P: EngineTx<'id, PEERS, BYTES, FRAMES>,
-    {
-        if others.any(|other| other != queue && engaged(port, other)) {
-            Self::Engaged
-        } else {
-            Self::Quiet
-        }
-    }
-}
-
 /// Why no buffer is lent for a queue's next frame now, and so what frees it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Waits {
     /// The plane holds no link of its peer.
     Link,
-    /// Another queue of its access category has the next publication, or what is laid
-    /// and lent for it fills its next publication: the category's next settlement
+    /// What is laid and lent for it fills its next publication: the category's next settlement
     /// frees it.
     Queue,
 }
@@ -1852,7 +1820,6 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        rival: Rival,
         queue: QueueOf<I, COUNT>,
         rule: RuleIs,
     ) -> Result<FrontLength, Waits>
@@ -1860,7 +1827,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let linked = self.linked(queue.peer()).ok_or(Waits::Link)?;
-        linked.may_lend(port, rival, queue.id(), rule)
+        linked.may_lend(port, queue.id(), rule)
     }
 
     /// Lay the frame the network wrote in `room`, of `payload` octets behind its

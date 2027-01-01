@@ -174,6 +174,63 @@ fn a_client_whose_frames_miss_holds_nobody() {
     });
 }
 
+/// Two clients have a buffer each and had the same air, so each bars the other and everybody behind: nobody is lent one
+/// more, and of five that ask two are asked.
+#[test]
+fn two_that_hold_something_at_equal_air_bar_each_other_and_all_behind() {
+    const CLIENTS: usize = 5;
+    const PEERS: usize = CLIENTS + 1;
+    const LENT: usize = 8;
+    let client = |index: u8| [2, 0, 0, 0, 0, 0x40 + index];
+    let passed_over = || super::grants::PASSED_OVER.with(core::cell::Cell::get);
+    running::<AccessPointModel<CLIENTS>, _>(|run| {
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, CLIENTS, PEERS, LENT>>>::new();
+        let (engine, mut around) = access_point(run, &mut slot, 64);
+        for index in 0..CLIENTS as u8 {
+            let mut data = ap_flowing(&mut *engine);
+            let mut place = data.client(Client::new(index).unwrap());
+            if let PeerPlace::Linked(linked) = place {
+                let _ = linked.unlink(&mut around.turn());
+                place = data.client(Client::new(index).unwrap());
+            }
+            let PeerPlace::Free(free) = place else {
+                panic!("the peer is free");
+            };
+            let link = client_link(client(index));
+            let _ = free.link(link, Carrying::Carrying, &mut around.turn());
+        }
+        around.net.pace = Pace::Later;
+        // The second is lent its buffer while the first one's link is held, and so bars nobody.
+        offer(engine, &mut around, client(0), UP0, 1..2);
+        let _ = linked!(engine, 0).hold(&mut around.turn());
+        offer(engine, &mut around, client(1), UP0, 11..12);
+        let _ = linked!(engine, 0).release(&mut around.turn());
+        let out = |around: &Around<'_, AccessPointModel<CLIENTS>>| around.port.rooms_out().get();
+        assert_eq!(out(&around), 2, "one each");
+        let air = |peer| {
+            engine
+                .queues
+                .air(QueueId::new(Peer::new(peer).unwrap(), UP0))
+        };
+        assert_eq!(air(0), air(1));
+
+        let before = passed_over();
+        for index in 0..CLIENTS as u8 {
+            around.net.offer(50 + u32::from(index), UP0, client(index));
+        }
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(out(&around), 2, "nobody is lent another");
+        assert_eq!(passed_over() - before, 3, "those behind the two");
+
+        // The first one's frame goes, and nothing of it is left in the port. The second's buffer fills its next
+        // publication, and bars the others alone.
+        around.net.answer_oldest();
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(went(&around), [1]);
+        assert_eq!(out(&around), 1, "the second's");
+    });
+}
+
 /// Several clients' aggregates of best effort miss, and their frames stay in the port. What
 /// is lent past them leaves as many buffers as are lent at once: voice asks, and has a whole
 /// loan of them, which goes at once.
