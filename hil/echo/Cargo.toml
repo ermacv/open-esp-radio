@@ -12,6 +12,8 @@ description = "What the HIL images with a network have in common: its storage an
 default = ["radio"]
 ## The network behind a radio, by its plan, and the link service.
 radio = ["oer/radio", "dep:heapless", "dep:oer-hil-services-link", "dep:oer-portable-memory-hand-over", "oer-hil-plan/radio"]
+## The network lies on another hart than the radio, and has the plan of one that does.
+hart-of-its-own = ["radio", "oer-hil-plan/hart-of-its-own"]
 
 [dependencies]
 oer = { path = "../../oer", features = ["network"] }
