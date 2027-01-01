@@ -34,8 +34,6 @@ fn fields(color: u8) -> HeOperationFields {
 
 fn associated_as(color: u8, identifier: u16) -> StationHe {
     let peer = HePeerState {
-        capability_prefix: [0; 24],
-        packet_padding: Default::default(),
         operation: fields(color),
         max_co_hosted_bssid_indicator: None,
     };

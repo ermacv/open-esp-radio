@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_echo::traffic::came;
-use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
+use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation, check};
 use oer_hil_services_access_point::{Halt, NameNetwork, Named, Security, Serve, Served};
 use oer_lab_records::claims::spectrum::{self, Emits};
 use oer_lab_records::laptop::LaptopOperation;
@@ -109,6 +109,22 @@ impl Network {
                 "the network was not taken: {other:?}"
             ))),
         }
+    }
+
+    /// The station of ours on the board of `role` is told it.
+    pub fn names_to(&self, cx: &mut Cx<'_>, role: &str) -> Result<(), Failure> {
+        use oer_hil_services_station as station;
+        let long = |_| Failure::Defect("a name or a password is too long".to_owned());
+        let asked = station::NameNetwork {
+            name: heapless::Vec::from_slice(self.name.as_bytes()).map_err(long)?,
+            password: heapless::Vec::from_slice(self.password.as_bytes()).map_err(long)?,
+            security: station::Security::Wpa2AndWpa3,
+        };
+        let named = cx.device(role)?.call(asked, ANSWER)?;
+        check(
+            matches!(named, station::Named::Taken { .. }),
+            format!("{role} did not take the network: {named:?}"),
+        )
     }
 
     /// The device serves it.

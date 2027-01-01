@@ -123,7 +123,6 @@ mod associated_peer {
             he.association,
             oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
                 &oer_protocols_ieee80211_wire::he::parse_he_peer_state(
-                    access_point.he_capability_ie_bytes(),
                     access_point.he_operation_ie_bytes(),
                 )
                 .unwrap(),

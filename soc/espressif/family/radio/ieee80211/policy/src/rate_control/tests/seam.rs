@@ -845,7 +845,7 @@ fn he_peer_by(map: [u8; 2], operation: &[u8]) -> HePeer {
         255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x30, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
         0x00, 0x02, 0x82, 0x01, map[0], map[1], map[0], map[1],
     ];
-    let state = parse_he_peer_state(&capability, operation).unwrap();
+    let state = parse_he_peer_state(operation).unwrap();
     HePeer {
         capabilities: parse_he_capabilities(&capability).unwrap(),
         extended_range_single_user_permitted: state.extended_range_single_user_permitted(),

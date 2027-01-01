@@ -18,7 +18,7 @@ use serde_json::json;
 use crate::loads::Over;
 use crate::network::{KEPT_OF_A_STREAM, Network, heard, the_router_listens};
 use crate::others::unread;
-use crate::{awaits, ends, halts, none_lost, stands};
+use crate::{awaits, ends, halts, none_lost, stands, the_one};
 
 pub const CASES: [Case; 1] = [Case {
     name: "by-he",
@@ -36,13 +36,13 @@ fn by_he(cx: &mut Cx<'_>) -> Result<(), Failure> {
     network.serves(cx)?;
     let by = (StationSecurity::Wpa3, StationPower::Awake);
     let laptop = network.joined_by_the_laptop(cx, "laptop", by)?;
-    awaits(cx, |now| now.iter().count() == 1)?;
+    let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
     let over = Over::the_laptop()?;
     let own = Eui48::new(stands(cx)?.own);
     let listens = the_router_listens(cx, "by-he.pcap", KEPT_OF_A_STREAM)?;
     let (sent, _) = from_the_device_at(cx, &over.socket, over.there, Goes::One, &mut ())?;
     let taken = to_the_device(cx, &over.socket, MORE, &mut ())?;
-    let air = Air::of(&heard(listens)?, own)?;
+    let air = Air::of(&heard(listens)?, own, Eui48::new(client.address))?;
     cx.measure(
         "by-he",
         json!({
@@ -60,7 +60,7 @@ fn by_he(cx: &mut Cx<'_>) -> Result<(), Failure> {
     check(air.is_he(), format!("{air:?}"))
 }
 
-/// The data frames of the access point's network that an ear took whole, one way.
+/// The data frames between the access point and one client that an ear took whole, one way.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Way {
     /// In HE SU by BCC.
@@ -70,6 +70,11 @@ struct Way {
 }
 
 impl Way {
+    /// None went by HE, and enough was heard otherwise.
+    const fn has_no_he(self) -> bool {
+        self.he == 0 && self.otherwise >= 1_000
+    }
+
     /// Enough was heard, and one frame of a hundred at the most went otherwise: a retry may, by the rate's ladder.
     const fn is_he(self) -> bool {
         self.he >= 1_000 && self.otherwise <= self.he / 100
@@ -77,7 +82,7 @@ impl Way {
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
-struct Air {
+pub struct Air {
     from_it: Way,
     to_it: Way,
     /// The colors of the HE frames, each once.
@@ -85,7 +90,8 @@ struct Air {
 }
 
 impl Air {
-    fn of(file: &[u8], own: Eui48) -> Result<Self, Failure> {
+    /// What went between the access point at `own` and the client at `client`.
+    pub fn of(file: &[u8], own: Eui48, client: Eui48) -> Result<Self, Failure> {
         let mut air = Self::default();
         for record in Records::new(file).map_err(unread)? {
             let record = record.map_err(unread)?;
@@ -98,9 +104,10 @@ impl Air {
             else {
                 continue;
             };
-            let way = if header.transmitter() == own {
+            let ends = (header.transmitter(), header.receiver());
+            let way = if ends == (own, client) {
                 &mut air.from_it
-            } else if header.receiver() == own {
+            } else if ends == (client, own) {
                 &mut air.to_it
             } else {
                 continue;
@@ -118,10 +125,14 @@ impl Air {
     }
 
     /// Both ways by HE, in one color of a network's (IEEE Std 802.11-2024, 26.17.3.2).
-    fn is_he(&self) -> bool {
+    pub fn is_he(&self) -> bool {
         let mut colors = self.colors.iter();
         let one = matches!((colors.next(), colors.next()), (Some(Some(1..=63)), None));
         self.from_it.is_he() && self.to_it.is_he() && one
+    }
+
+    pub const fn has_no_he(&self) -> bool {
+        self.from_it.has_no_he() && self.to_it.has_no_he()
     }
 }
 
@@ -153,5 +164,28 @@ mod tests {
         for colors in [&[][..], &[None], &[Some(0)], &[Some(5), Some(6)]] {
             assert!(!air(way, way, colors), "{colors:?}");
         }
+    }
+
+    #[test]
+    fn a_client_of_ht_alone_has_no_frame_of_he_either_way() {
+        let none = |from_it, to_it| {
+            Air {
+                from_it,
+                to_it,
+                ..Air::default()
+            }
+            .has_no_he()
+        };
+        let way = Way {
+            he: 0,
+            otherwise: 1_000,
+        };
+        assert!(none(way, way));
+        let one = Way { he: 1, ..way };
+        let few = Way {
+            otherwise: 999,
+            ..way
+        };
+        assert!(!none(one, way) && !none(way, one) && !none(few, way) && !none(way, few));
     }
 }

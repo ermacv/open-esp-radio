@@ -1,0 +1,20 @@
+[package]
+name = "oer-hil-scenarios-access-point-own-stations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL scenario of a Wi-Fi access point of ours with stations of ours: one of HE, and one of HT alone beside it"
+
+[dependencies]
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-scenarios-access-point = { path = "../access-point" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true
