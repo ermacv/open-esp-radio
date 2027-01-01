@@ -29,7 +29,7 @@ const SENT: usize = if CHAIN > 8 { CHAIN / 2 * 3 } else { 4 };
 /// came and was not read yet fills whatever window there is. One with a hart of its own reads as fast as it comes, and there the
 /// window is what an access point can gather of: with 32 its chains had nine frames and the stream went at 77 Mbit/s, and with
 /// 64, 94 KiB, they have sixteen and it goes at 96.
-const WINDOW: usize = match (CHAIN > 8, cfg!(feature = "hart-of-its-own")) {
+const WINDOW: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
     (true, true) => 64,
     (true, false) => 32,
     (false, _) => 4,

@@ -12,8 +12,8 @@ description = "The plan of the network of a HIL image: its socket, its server, a
 default = ["radio"]
 ## The numbers of a network behind a radio, which the build reads of the image's.
 radio = ["dep:oer-build-image-radio"]
-## The network has a hart of its own, which the radio does not take from it: it reads as fast as it comes.
-hart-of-its-own = ["radio"]
+## A stream has the long window: for a network that reads as fast as it comes, as one on a hart of its own does.
+long-window = ["radio"]
 
 [dependencies]
 oer-portable-time-values = { path = "../../portable/time/values" }
