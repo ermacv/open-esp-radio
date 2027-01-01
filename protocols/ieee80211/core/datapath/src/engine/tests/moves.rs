@@ -306,7 +306,7 @@ fn tuned(around: &mut Beside<'_>, number: u8) {
 }
 
 /// The port runs on `to` now.
-pub(super) fn tuned_to(around: &mut Beside<'_>, to: Channel) {
+pub(super) fn tuned_to<L: Queues>(around: &mut Around<'_, L>, to: Channel) {
     let live = around.live.take().expect("the radio runs");
     let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
         .permit(RegulatedChannel::from(to))

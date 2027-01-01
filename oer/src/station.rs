@@ -28,8 +28,8 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
     },
     link_monitor::StaLinkPolicy,
     machine::{
-        BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds, StaDisconnectReason,
-        StaProfile, StaSecurity,
+        AirStands, BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds,
+        StaDisconnectReason, StaProfile, StaSecurity,
     },
     policy::{StaPolicy, UnmetHe},
     request::StationListenInterval,

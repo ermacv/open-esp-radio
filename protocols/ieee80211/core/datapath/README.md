@@ -255,6 +255,19 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
   `Rest` ends with its release, with the move, whose silence takes its place, or with the link. The silence behind a
   move ends with any frame of the access point's that came on the new channel, or with the link. What waits in either
   ends by its own time.
+- **A station is silent in its network's quiet intervals** (`QuietInterval`; IEEE Std 802.11-2024, 11.8.3). Its controller names
+  the next one before it begins, and a later word takes the place of the one before. It is no state of the link: up to its
+  beginning all goes that ends by it, with what goes ahead of it and with its answer. One question is asked where a chain
+  begins, of data, of a chain that was ready behind another and of an own frame, and its answer is a time: how long the chain
+  may wait for the air, which is rounded down and becomes its lifetime in the port (`Ends::waits`). An aggregate is as long as
+  that time lets it be. What the port takes back at the beginning made no attempt, and goes again behind the end with the
+  window as it was; an MSDU grows old meanwhile, and an own frame ends by its time. The engine asks for a look at the end of each
+  interval, whether something waits or not. **The beginning that it is told lies before the network's own** by more than a pass
+  lasts, for a chain is reckoned from the beginning of its pass: the station's role keeps one TU in hand there
+  (`IN_HAND`), which covers that and how late a beacon was read. The interval is of the network's channel: a probe on another goes, and our access point beside the station is
+  another network. What comes is taken, and **the MAC goes on answering it**, by Ack, BlockAck and CTS: a NAV, which is what the
+  clause asks for, holds none of these back. A chain that lay in the port before the interval was told waits by the lifetime
+  that it has.
 - **A station that leaves for a while takes what still comes** (`HeldFor::Leaves`). From its controller's `StationIs::Away` on
   its own data rests; its word that it sleeps goes behind what is on the air, and the access point sends until it has heard
   that. The MAC acknowledges those frames, so one that was refused would be sent by nobody again and would be a hole of its
@@ -980,6 +993,7 @@ from then on it has one end, which brings the ticket back.
 | `Watch` | watches the TIDs that it names | as there is something to say (`Watched`): data was laid for some that have no agreement, and a request may go; agreements had no BlockAck for as long as each may be idle; or the link is over |
 | `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
 | `Rest` | nothing of the station's goes on its channel: the link's data, the controller's frames, what the engine writes | at once |
+| `Quiet` | the network is silent in the interval that it names next, or in none that is known, and in nothing that was said before | at once |
 | `Release` | the link's data goes: now, or as the access point shows that it has our Message 4; or a `Rest` is over, and nothing else (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
 | `Unlink` | ends the link | once none of its keys is installed or being written |
 | `Receive` | sets the interface's receive rule, and how its data is protected, both ways | at once |

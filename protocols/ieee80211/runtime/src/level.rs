@@ -51,6 +51,33 @@ pub trait RolesLanes<E, P, X: Surrounding> {
     fn give_ends(&mut self, engine: &mut E, owed: Rest, turn: &mut Turn<'_, P, X>) -> EndsGiven;
 }
 
+/// The radio's ends of the lanes of a station and an access point.
+pub struct BothEnds<S, A> {
+    pub station: S,
+    pub access_point: A,
+}
+
+impl<E, P, X: Surrounding, S: RolesLanes<E, P, X>, A: RolesLanes<E, P, X>> RolesLanes<E, P, X>
+    for BothEnds<S, A>
+{
+    fn take_commands(&mut self, engine: &mut E, owed: Rest, turn: &mut Turn<'_, P, X>) -> Rest {
+        let owed = self.station.take_commands(engine, owed, turn);
+        self.access_point.take_commands(engine, owed, turn)
+    }
+
+    fn give_ends(&mut self, engine: &mut E, owed: Rest, turn: &mut Turn<'_, P, X>) -> EndsGiven {
+        let station = self.station.give_ends(engine, owed, turn);
+        let access_point = self.access_point.give_ends(engine, station.data, turn);
+        EndsGiven {
+            data: access_point.data,
+            controller: match station.controller {
+                Signal::Raised => Signal::Raised,
+                Signal::Quiet => access_point.controller,
+            },
+        }
+    }
+}
+
 /// The controller's end of the engine: what it hears goes up through the lane.
 pub struct Up<'place, Lane, L, M, const PEERS: usize, const UNITS: usize> {
     units: RadioUnits<'place, Lane, L, M, PEERS, UNITS>,

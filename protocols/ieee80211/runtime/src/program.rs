@@ -3,6 +3,8 @@
 //!
 //! What is a role's is its [`Program`]: what it keeps over the installations, and what it makes of that for each. What the
 //! application asks of the role is the [`Application`] of that. The order of a turn is here alone.
+//!
+//! The stop of the radio is no role's: it is asked of this task ([`RadioStop`]).
 
 use core::convert::Infallible;
 use core::future::{Future, pending, poll_fn};
@@ -12,7 +14,7 @@ use core::task::{Context, Poll};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_hand_over::exchange::{Answering, Asking};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_placement::{Ground, pinned};
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
@@ -30,6 +32,19 @@ use crate::controller::{Above, Beside, Lanes, turn};
 use crate::radio::RadioTicket;
 use crate::secret::Making;
 use crate::turns::give_way;
+
+/// The application's end of the one question that is the radio's and no role's: to stop it, whatever its roles do.
+///
+/// It ends the installation: every role that runs ends (a link with a word to its network, a network with one to each
+/// client), and then all that is under the port is taken down. The networks that the roles were named are forgotten with
+/// it: the next installation is there at once, its radio off, and is named them anew. While the radio goes down no role
+/// begins anything: what is asked of one meanwhile waits for the next installation. What a role ends by itself, a link or
+/// a network, stops no radio for good: that is this one's alone.
+pub type RadioStop<'d> = Asking<'d, (), ()>;
+/// The end of the task that answers it.
+pub type RadioStopAnswers<'d> = Answering<'d, (), ()>;
+/// Their place.
+pub type RadioStopDesk = Exchange<(), ()>;
 
 /// The pools of the controller's installation: the arbiter's, and the station's configuration.
 type Pools = (ArbiterPool, ());
@@ -217,7 +232,7 @@ pub(crate) struct Whole<
     pub(crate) arbiter: &'t mut Ground<ARBITER>,
     pub(crate) controller: &'t mut Ground<CONTROLLER>,
     /// By which the application ends an installation.
-    pub(crate) stop: &'t mut Answering<'p, (), ()>,
+    pub(crate) stop: &'t mut RadioStopAnswers<'p>,
     /// The secrets are made beside all of it, also where there is no installation.
     pub(crate) secrets: &'t mut Making<'p>,
     /// What the owner of all under the port is asked, to take it down.

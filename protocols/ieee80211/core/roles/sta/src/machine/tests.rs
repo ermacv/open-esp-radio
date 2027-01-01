@@ -419,6 +419,8 @@ enum Seen {
     He(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
     /// The port is told what the network lets the station send at.
     Power(oer_protocols_ieee80211_wire::network_power::NetworkPower),
+    /// The engine is told of the network's next silence, from when until when.
+    Quiet(Option<(u64, u64)>),
 }
 
 /// A group key the port holds, received above `received`.
@@ -1154,6 +1156,12 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             StationCommand::Power(ticket, limit) => {
                 self.seen.push(Seen::Power(limit));
                 StationEnd::Power(ticket, Done::Done)
+            }
+            StationCommand::Quiet(ticket, next) => {
+                let micros =
+                    |next: QuietInterval| (next.from().as_micros(), next.until().as_micros());
+                self.seen.push(Seen::Quiet(next.map(micros)));
+                StationEnd::Quiet(ticket, Done::Done)
             }
             StationCommand::Receive(_, rule, protection) => {
                 return self.configures(rule, protection);
@@ -5333,6 +5341,7 @@ mod management;
 mod of_a_set;
 mod overlap;
 mod profile;
+mod quiet;
 mod renewal;
 mod repeated_message3;
 mod restart;

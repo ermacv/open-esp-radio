@@ -105,6 +105,7 @@ pub(super) fn ends<'id>(
             StationEnd::Receives(_, done) => End::Receives(done),
             StationEnd::He(_, done) => End::He(done),
             StationEnd::Power(_, done) => End::Power(done),
+            StationEnd::Quiet(_, done) => End::Quiet(done),
             StationEnd::Is(_, end) => End::Is(end),
             StationEnd::Stopped(_) => End::Stopped,
         });
@@ -125,6 +126,7 @@ pub(super) enum End {
     Receives(Done),
     He(Done),
     Power(Done),
+    Quiet(Done),
     Is(FrameEnd),
     Stopped,
 }

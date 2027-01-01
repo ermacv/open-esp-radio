@@ -48,8 +48,8 @@ use oer_protocols_ieee80211_core_roles_sta::join::association::StaAssociationPol
 use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaePolicy;
 use oer_protocols_ieee80211_core_roles_sta::link_monitor::StaLinkPolicy;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    BeaconsStand, GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile,
-    StaRxError, StaSecurity, StaTypes, Station, StationPermits, StationResources,
+    AirStands, BeaconsStand, GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig,
+    StaProfile, StaRxError, StaSecurity, StaTypes, Station, StationPermits, StationResources,
 };
 use oer_protocols_ieee80211_core_roles_sta::policy::{StaPolicy, UnmetHe};
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
@@ -263,6 +263,8 @@ pub enum Told {
     TransitionOver,
     /// How the station reads the beacons of its link from now on.
     Beacons(BeaconsStand),
+    /// How the link's network has its channel from now on.
+    Air(AirStands),
     Interrupted {
         after: Duration,
     },
@@ -523,6 +525,8 @@ pub(crate) struct Log {
     pub now: Instant,
     /// The curve engine has an answer, which nobody will tell of again.
     pub computed: bool,
+    /// The curve engines' answers were asked for last with one there: another may lie behind it, which wakes nobody.
+    pub unread: bool,
     /// The script says that the engine's owner goes on.
     pub answers: bool,
     /// What is under the port is down, which nobody will tell of again.
@@ -539,6 +543,7 @@ impl Log {
             links: Vec::new(),
             now: BEGINS,
             computed: false,
+            unread: false,
             answers: false,
             down: None,
         }
@@ -692,6 +697,7 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
             }
             StationTold::TransitionOver => Told::TransitionOver,
             StationTold::Beacons(beacons) => Told::Beacons(beacons),
+            StationTold::Air(air) => Told::Air(air),
             StationTold::Linked(_) => Told::LinkedAgain,
             StationTold::Interrupted { again, .. } => Told::Interrupted {
                 after: again.saturating_duration_since(self.log.now),
@@ -883,6 +889,10 @@ where
                 assert!(
                     application.log().asks.len() == asks || turned.again.is_raised(),
                     "another command may lie behind the one that was taken"
+                );
+                assert!(
+                    !application.log().unread,
+                    "a turn asks until no answer is left"
                 );
                 until = turned.until;
                 let acted = level.serves(plan.pace);

@@ -125,6 +125,7 @@ fn network(stands: access_point::NetworkStands) -> NetworkStands {
         access_point::NetworkStands::Serves(on) => NetworkStands::Serves {
             channel: on.number(),
         },
+        access_point::NetworkStands::GivesWay => NetworkStands::GivesWay,
         access_point::NetworkStands::Interrupted { why: reason, .. } => {
             NetworkStands::Interrupted(why(reason))
         }

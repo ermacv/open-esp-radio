@@ -539,16 +539,12 @@ pub(crate) fn count(
             Some(of @ (3..=5 | 8..)) => {
                 let at = of.saturating_sub(if of < 6 { 3 } else { 5 });
                 let events = &mut counting.case.events;
-                if let Some(event) = events.get_mut(usize::try_from(at)?) {
-                    if counting.counts {
-                        *event = event.saturating_add(1);
-                    }
-                } else if !events.is_empty() {
-                    return Err(format!(
-                        "{}: the words have no event for the mark {of}",
-                        case.name
-                    )
-                    .into());
+                // Without words nothing of it is told.
+                if !events.is_empty() {
+                    let event = events.get_mut(usize::try_from(at)?).ok_or_else(|| {
+                        format!("{}: the words have no event for the mark {of}", case.name)
+                    })?;
+                    *event = event.saturating_add(counting.counts.into());
                 }
             }
             Some(_) => {
