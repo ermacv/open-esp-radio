@@ -122,6 +122,8 @@ pub(crate) enum Role {
     HilChipAgent,
     /// `hil/echo`: what the HIL images with a network have in common, over `oer`. It names no chip.
     HilLibrary,
+    /// `hil/plan`: the numbers of the network of those images. It knows the network and no entry, no chip and no image.
+    HilPlan,
     /// A HIL test image.
     HilImage,
     Protocol(ProtocolRole),
@@ -240,6 +242,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["hil", "agent"] => Role::HilChipAgent,
         ["hil", "services", _] => Role::HilBinding,
         ["hil", "echo"] => Role::HilLibrary,
+        ["hil", "plan"] => Role::HilPlan,
         ["hil", "images", _] => Role::HilImage,
         ["hil", "probes", _] | ["examples", ..] => Role::Image,
         ["hil", "scenarios" | "host", _]
@@ -521,7 +524,15 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::Portable
         ),
         // Of what they have in common the entry and what the host asks of it.
-        Role::HilLibrary => matches!(to, Role::Application | Role::HilBinding | Role::Portable),
+        Role::HilLibrary => matches!(
+            to,
+            Role::Application | Role::HilBinding | Role::HilPlan | Role::Portable
+        ),
+        // The network's core, its runtime and its formats, of all that the protocols share.
+        Role::HilPlan => {
+            to == Role::Portable
+                || (to == Role::SharedVocabulary && to_path.starts_with("protocols/network/"))
+        }
         Role::Protocol(_)
         | Role::SharedVocabulary
         | Role::HostLink
@@ -696,6 +707,7 @@ fn a_role_follows_from_the_path_alone() {
         ("portable/new/wire", None),
         ("new/hal", None),
         ("hil/echo", Some(Role::HilLibrary)),
+        ("hil/plan", Some(Role::HilPlan)),
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-hart-1", Some(Role::Image)),
@@ -1199,9 +1211,27 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
         ],
     );
     assert_role_cases(
+        Role::HilPlan,
+        &[
+            (Role::SharedVocabulary, "protocols/network/core", true),
+            (Role::SharedVocabulary, "protocols/network/runtime", true),
+            (Role::SharedVocabulary, "protocols/radio/regulatory", false),
+            (Role::Portable, "portable/time/values", true),
+            (Role::Application, "oer", false),
+            (Role::HilLibrary, "hil/echo", false),
+            (
+                Role::Composition,
+                "soc/espressif/esp32s31/composition",
+                false,
+            ),
+        ],
+    );
+    assert_role_cases(Role::HilLibrary, &[(Role::HilPlan, "hil/plan", true)]);
+    assert_role_cases(
         Role::HilImage,
         &[
             (Role::Application, "oer", true),
+            (Role::HilPlan, "hil/plan", false),
             (Role::HilBinding, "protocols/ieee80211/hil", true),
             (Role::HilChipAgent, "hil/agent", true),
             (

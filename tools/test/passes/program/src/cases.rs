@@ -54,6 +54,9 @@ const PLACES: usize = 40;
 const WINDOW: usize = PLACES - 1;
 /// An aggregate's frames and the engine's own.
 const BUFFERS: usize = 48;
+/// The places of the access point, which is no image's.
+const CLIENTS: usize = 15;
+const PEERS: usize = CLIENTS + 1;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// An HT rate that aggregates go at.
 const HT: HtRate = {

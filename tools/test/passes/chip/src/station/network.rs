@@ -15,7 +15,7 @@ use core::task::{Context, Waker};
 use crate::port::Nobody;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_power::Dbm;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface as Between, Lanes, Marks};
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
@@ -26,14 +26,13 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, EngineOfStation, FragmentContext, InterfacePolicy, Lending, NamePlace, NewLink,
-    OneShare, Part, PeerPlace, ReceivePolicy, ReceiveRule, StationLink, Turn,
+    Carrying, EngineOfStation, FragmentContext, InterfacePolicy, NamePlace, NewLink, Part,
+    PeerPlace, ReceiveRule, StationLink, Turn,
 };
-use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
+use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, LinkRates, PeerLink};
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
-use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::heard::RadioUnits;
@@ -56,13 +55,14 @@ use oer_protocols_network_core::{
     Age, Brand, Interface, Ipv4, Mtu, NetworkClaim, PrefixLength, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
-
-use crate::cases::{MSDU, PEERS};
-use crate::numbers::{
-    ACCESS_POINT, AGREEMENTS, BUFFERS, CHAIN, GROUPS, LENT, STAGING, STATION, WINDOW,
+use oer_soc_espressif_esp32s31_ieee80211::{
+    CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
+    STAGING, WINDOW,
 };
-use crate::port::{Caps, ChipPort, MPDU};
+
+use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
+use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, STATION};
 use crate::says::{asked, cases, over};
 use crate::whole::{
     Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OUR_IP, OfNetwork, OfRadio, Power,
@@ -220,25 +220,14 @@ fn station<'id, B: Brand, R, S, U>(
     let mut fragments = [const { FragmentContext::new() }; 3];
     let mut engine: Occupied<'_, Engine<'_, '_, '_, S>> = Engine::place(
         &mut room,
-        (
-            OneShare,
-            Lending {
-                section: 16,
-                left_free: 4,
-            },
-        ),
-        ReceivePolicy {
-            late: Duration::from_millis(20),
-            first: Duration::from_millis(60),
-            gap: NonZeroDuration::constant::<100_000>(),
-            reassembly: Duration::from_millis(500),
-        },
+        (Gathers::SHARES, LENDING),
+        RECEIVE,
         (
             address(STATION),
             InterfacePolicy {
                 bss: BssData::unknown(),
                 rts: RtsThreshold::Off,
-                agreements: BankShare::new(AGREEMENTS as u8),
+                agreements: AGREED,
                 rates: PhyRate::Ht(HT),
             },
         ),
@@ -263,7 +252,7 @@ fn station<'id, B: Brand, R, S, U>(
         ends: station_ends.raise,
     };
     let mut told = Up::new(RadioUnits {
-        desk: UnitDesk::new::<0, 2>(unit_ends.tickets, Shares::constant::<1, 1, 1>()),
+        desk: UnitDesk::new::<WINDOW, STAGING>(unit_ends.tickets, HEARD_SHARES),
         units: unit_ends.send,
         read: unit_ends.take,
     });
@@ -324,7 +313,10 @@ fn station<'id, B: Brand, R, S, U>(
     }
     macro_rules! turn {
         () => {
-            Turn::<ChipPort<'_, 'id>, (Joined<'_, '_, B>, (), Up<'_, U, _, _, PEERS, 1>, NoDraw)> {
+            Turn::<
+                ChipPort<'_, 'id>,
+                (Joined<'_, '_, B>, (), Up<'_, U, _, _, PEERS, HEARD>, NoDraw),
+            > {
                 port: &mut *port,
                 network: &mut net_radio,
                 events: &mut (),

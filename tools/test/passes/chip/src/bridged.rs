@@ -22,16 +22,15 @@ use oer_protocols_network_contracts_ethernet::{
     Answer as Written, CopyPlace, FramePort as _, FrameSource as _, Keep, Lent, More,
     PortWakes as _, Priority, Taken, Way as Raises,
 };
+use oer_soc_espressif_esp32s31_ieee80211::{COPIES, LENT, MSDU, UNITS};
 
-use crate::cases::around::{BEHIND, PEERS, TYPE, client_address};
-use crate::cases::{LENT, MSDU, OfTheLife, Played, Way, play};
+use crate::cases::around::{BEHIND, TYPE, client_address};
+use crate::cases::{OfTheLife, Played, Way, play};
 use crate::port::{Caps, ChipPort, PortLent, PortRoom};
 use crate::radio::Session;
+use crate::role::PEERS;
 use crate::says::{asked, cases, mark};
 
-/// The units that the network has at once, and its places to copy into: the station image's.
-const UNITS: usize = 4;
-const COPIES: usize = 4;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 /// The octets of an Ethernet header.
 const HEADER: usize = 14;
