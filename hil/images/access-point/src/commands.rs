@@ -9,11 +9,11 @@ use oer::access_point::{
 
 use oer::radio::RadioStop;
 use oer::time::{Clock, Duration, Timer};
-use oer_hil_echo::link::End;
 use oer_hil_services_access_point::{
     CLIENTS, Commander, EndRadio, Halt, Halted, NameNetwork, Named, RadioEnded, Restart, Restarts,
     Security, Serve, Served,
 };
+use oer_portable_memory_hand_over::exchange::Line;
 use oer_portable_memory_hand_over::one_context::Bell;
 
 use crate::settings::DTIM;
@@ -23,10 +23,10 @@ type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
 /// The access point's ends that the host's commands need.
 pub struct Commands<'a, C> {
-    network: End<'static, ApProfile<CLIENTS>, Taken<CLIENTS>, Wakes, Wakes>,
-    serve: End<'static, (), ServeEnd, Wakes, Wakes>,
-    halt: End<'static, (), (), Wakes, Wakes>,
-    stop: End<'static, (), (), Wakes, Wakes>,
+    network: Line<'static, ApProfile<CLIENTS>, Taken<CLIENTS>, Wakes, Wakes>,
+    serve: Line<'static, (), ServeEnd, Wakes, Wakes>,
+    halt: Line<'static, (), (), Wakes, Wakes>,
+    stop: Line<'static, (), (), Wakes, Wakes>,
     secrets: Asker<'static>,
     clock: C,
     restarts: &'a Bell,
@@ -45,10 +45,10 @@ impl<'a, C> Commands<'a, C> {
         restarts: &'a Bell,
     ) -> (Self, AsksStanding, AsksClients) {
         let commands = Self {
-            network: End::Here(asks.network),
-            serve: End::Here(asks.serve),
-            halt: End::Here(asks.halt),
-            stop: End::Here(stop),
+            network: Line::new(asks.network),
+            serve: Line::new(asks.serve),
+            halt: Line::new(asks.halt),
+            stop: Line::new(stop),
             secrets,
             clock,
             restarts,
@@ -112,7 +112,7 @@ impl<C: Clock> Commander for Commands<'_, C> {
             dtim_period: DTIM,
             limit: ApClientLimit::ALL,
         };
-        match self.network.ask(profile).await {
+        match self.network.call(profile).await.ok() {
             Some(Ok(())) => Named::Taken {
                 secret_us: u32::try_from(took.as_micros()).unwrap_or(u32::MAX),
             },
@@ -121,7 +121,7 @@ impl<C: Clock> Commander for Commands<'_, C> {
     }
 
     async fn serve(&mut self, Serve: Serve) -> Served {
-        match self.serve.ask(()).await {
+        match self.serve.call(()).await.ok() {
             Some(Ok(Started::Serves(on))) => Served::Serves {
                 channel: on.number(),
             },
@@ -133,7 +133,7 @@ impl<C: Clock> Commander for Commands<'_, C> {
     }
 
     async fn halt(&mut self, Halt: Halt) -> Halted {
-        match self.halt.ask(()).await {
+        match self.halt.call(()).await.ok() {
             Some(()) => Halted::Done,
             None => Halted::Unserved,
         }
@@ -145,7 +145,7 @@ impl<C: Clock> Commander for Commands<'_, C> {
     }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {
-        match self.stop.ask(()).await {
+        match self.stop.call(()).await.ok() {
             Some(()) => RadioEnded::Done,
             None => RadioEnded::Unserved,
         }
