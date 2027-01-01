@@ -28,8 +28,8 @@ pub enum StaBeaconError {
     Truncated,
     NotBeacon,
     ForeignBssid,
-    /// It comes from the BSSID that sends the network's beacons, for a set in which the network has no place that we
-    /// know: of another size, or for none.
+    /// It comes from the BSSID that sends the network's beacons, and for a set that has not the network in the place that we
+    /// know: one of another size, or one that says all its networks and not ours, or for no set.
     OtherSet,
     ZeroInterval,
     MalformedInformationElement,
@@ -292,21 +292,24 @@ fn told(elements: &[u8], network: NamedBss) -> Result<(Tells<'_>, Among), StaBea
     let NamedBss::OfSet(place) = network else {
         return Ok((Tells::Itself, among));
     };
-    let index = place.index();
-    match set {
-        Some(set) if set.size() == place.size() => {}
+    if place.index() == 0 {
         // One without a set is the transmitting network's own all the same.
-        None if index == 0 => return Ok((Tells::Itself, among)),
-        Some(_) | None => return Err(StaBeaconError::OtherSet),
+        return match set {
+            Some(set) if set.size() != place.size() => Err(StaBeaconError::OtherSet),
+            Some(_) | None => Ok((Tells::Itself, among)),
+        };
     }
-    let tells = match index {
-        0 => Tells::Itself,
-        _ => set
-            .and_then(|set| {
-                set.profiles(place.transmitting())
-                    .find(|profile| profile.set() == place)
-            })
-            .map_or(Tells::Nothing, Tells::Of),
+    let Some(set) = set.filter(|set| set.size() == place.size()) else {
+        return Err(StaBeaconError::OtherSet);
+    };
+    let ours = set
+        .profiles(place.transmitting())
+        .find(|profile| profile.set() == place);
+    let tells = match ours {
+        Some(profile) => Tells::Of(profile),
+        // The set has no such network any more.
+        None if set.tells_of_all() => return Err(StaBeaconError::OtherSet),
+        None => Tells::Nothing,
     };
     Ok((tells, among))
 }

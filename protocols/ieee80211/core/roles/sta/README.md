@@ -337,8 +337,9 @@ Module map:
   **The beacons of a network may come from another** (a set of BSSIDs; 11.1.3.8): the scan has each network that a frame
   tells of, and a link knows both addresses (`NamedBss`). What is always the set's (the channel, the color, the time, a
   switch) is read of the beacon, and the name, the capability, the EDCA set, the power and the group's time of the
-  network's profile in it. A beacon without that profile changes none of these, and holds the link all the same. One that
-  says another size of the set, or has another name in the network's place, is none of the network's: the station does not
+  network's profile in it. A beacon without that profile changes none of these, and holds the link all the same, but
+  for one that says it tells of all the set's networks. That one, and one of a set of another size or with another name in
+  the network's place, is none of the network's: the station does not
   follow a set that changes, the link falls as of an access point that is gone, and the scan finds the network where it is.
   An HE request says that the station is able of this (bit 22 of the Extended Capabilities).
   Every word of the link comes from `Station::poll_action`, before any other command;
