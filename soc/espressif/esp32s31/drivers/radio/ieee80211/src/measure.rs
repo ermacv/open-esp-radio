@@ -19,6 +19,9 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     pub static TRANSMITTING: AtomicU8 = AtomicU8::new(0), in critical_data "measure_transmitting";
 }
 oer_soc_espressif_family_platform_runtime::placed_static! {
+    pub static SIZE: AtomicU8 = AtomicU8::new(0), in critical_data "measure_size";
+}
+oer_soc_espressif_family_platform_runtime::placed_static! {
     pub static INDEX: AtomicU8 = AtomicU8::new(0), in critical_data "measure_index";
 }
 // Whose frames are counted, by the last four octets.
@@ -27,7 +30,7 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
 }
 // Beacons of it, its frames to the group, those to us, its others, and everybody else's.
 oer_soc_espressif_family_platform_runtime::placed_static! {
-    pub static PASSED: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5], in critical_data "measure_passed";
+    pub static PASSED: [AtomicU32; 8] = [const { AtomicU32::new(0) }; 8], in critical_data "measure_passed";
 }
 
 pub(crate) fn tell<M: MacPlaces>(mac: &mut OpenMac<M>) {
@@ -42,7 +45,7 @@ pub(crate) fn tell<M: MacPlaces>(mac: &mut OpenMac<M>) {
     }
     if tell & 1 != 0
         && let Some(set) = MacBssidSet::new(
-            Index::constant::<0>(),
+            Index::residue(usize::from(SIZE.load(SeqCst))),
             INDEX.load(SeqCst),
             TRANSMITTING.load(SeqCst),
         )
@@ -67,5 +70,17 @@ pub(crate) fn passed(head: &RxHead, own: Eui48) {
     } else {
         3
     };
+    if at == 4 {
+        let [h, l, ..] = header.transmitter.octets();
+        PASSED[5].store(u32::from_be_bytes([a, b, c, d]), SeqCst);
+        PASSED[6].store(u32::from_be_bytes([0, 0, h, l]), SeqCst);
+        let [.., e, f] = header.address3.octets();
+        let beacon = header.control.is_management_frame()
+            && header.control.management_subtype() == ManagementSubtype::Beacon;
+        PASSED[7].store(
+            u32::from_be_bytes([u8::from(beacon), u8::from(header.receiver == own), e, f]),
+            SeqCst,
+        );
+    }
     PASSED[at].fetch_add(1, SeqCst);
 }

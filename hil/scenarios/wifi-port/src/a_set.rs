@@ -19,7 +19,7 @@ fn link(at: u8, peer: [u8; 6]) -> Join {
     }
 }
 
-fn told(cx: &mut Cx<'_>, set: Option<ToldSet>) -> Result<[u32; 5], Failure> {
+fn told(cx: &mut Cx<'_>, set: Option<ToldSet>) -> Result<[u32; 8], Failure> {
     let [station, _] = STATIONS;
     match cx.device(station)?.call(AskLines { set }, STEP)? {
         LinesTaken::Taken(lines) => Ok(lines.passed),
@@ -33,6 +33,7 @@ fn part(
     name: &str,
     ap: [u8; 6],
     network: [u8; 6],
+    (transmitting, index, size): (u8, u8, u8),
     tells: &[u8],
 ) -> Result<(), Failure> {
     let [station, _] = STATIONS;
@@ -46,8 +47,9 @@ fn part(
     for &tell in tells {
         let set = ToldSet {
             tell,
-            transmitting: network[5] ^ 1,
-            index: 1,
+            transmitting,
+            index,
+            size,
             watched: [ap[2], ap[3], ap[4], ap[5]],
         };
         told(cx, Some(set))?;
@@ -83,7 +85,7 @@ fn part(
         let by_one = told(cx, None)?;
         let network = take(cx, station)?;
         let row = format!(
-            "told {tell}: in 5 s [beacons, group, own, other, strangers] {quiet:?}; with 200 to the group {by_group:?} ({group:?}); with 200 to us {by_one:?} ({one:?}); to the network: group {:?}, peer {:?}",
+            "told {tell}: in 5 s [beacons, group, own, other, strangers] {quiet:x?}; with 200 to the group {by_group:?} ({group:?}); with 200 to us {by_one:?} ({one:?}); to the network: group {:?}, peer {:?}",
             network.group.whole, network.from[0].whole
         );
         println!("ROW {name} {row}");
@@ -100,10 +102,12 @@ pub(crate) fn a_set_of_two(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let ap = start(cx, AP)?.access_point;
     cx.device(AP)?.call(Stop {}, STEP)?;
     let _ = station;
-    let mut turned = ap;
-    turned[5] ^= 1;
-    part(cx, "control", ap, ap, &[0])?;
-    part(cx, "I", ap, turned, &[0, 1, 2, 3])?;
-    part(cx, "II", ap, ap, &[0, 1, 2, 3])?;
-    part(cx, "control-again", ap, ap, &[0])
+    let with = |last: u8| [ap[0], ap[1], ap[2], ap[3], ap[4], last];
+    let a = ap[5];
+    let eight = (a & !7) | (a.wrapping_add(5) & 7);
+    part(cx, "control", ap, ap, (a ^ 1, 1, 0), &[0, 0])?;
+    part(cx, "I", ap, with(a ^ 1), (a, 1, 0), &[1, 3, 0])?;
+    part(cx, "III", ap, with(a ^ 2), (a ^ 3, 1, 0), &[3])?;
+    part(cx, "IV", ap, with(eight), (a, 5, 2), &[3])?;
+    part(cx, "control-again", ap, ap, (a ^ 1, 1, 0), &[0])
 }

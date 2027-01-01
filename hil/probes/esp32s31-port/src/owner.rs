@@ -389,7 +389,7 @@ impl Owner {
             Command::AskLines(asked) => {
                 use core::sync::atomic::Ordering::SeqCst;
                 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::measure as m;
-                let mut passed = [0; 5];
+                let mut passed = [0; 8];
                 for (to, from) in passed.iter_mut().zip(&m::PASSED) {
                     *to = from.swap(0, SeqCst);
                 }
@@ -397,6 +397,7 @@ impl Owner {
                     m::TELL.store(set.tell, SeqCst);
                     m::TRANSMITTING.store(set.transmitting, SeqCst);
                     m::INDEX.store(set.index, SeqCst);
+                    m::SIZE.store(set.size, SeqCst);
                     m::WATCHED.store(u32::from_le_bytes(set.watched), SeqCst);
                 }
                 match self.whole(command, Ask::Lines).await? {

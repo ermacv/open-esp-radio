@@ -770,6 +770,7 @@ pub struct ToldSet {
     pub tell: u8,
     pub transmitting: u8,
     pub index: u8,
+    pub size: u8,
     pub watched: [u8; 4],
 }
 
@@ -798,7 +799,7 @@ pub struct Lines {
     pub not_asked: Cost,
     /// A read of the clock that each line but the last kind makes, alone.
     pub clock: Cost,
-    pub passed: [u32; 5],
+    pub passed: [u32; 8],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
