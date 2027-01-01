@@ -179,6 +179,15 @@ impl Owners {
         switches(harts.clocks, harts.gates, &harts.active)
     }
 
+    /// The PLL's words into a new record, and nothing changed.
+    pub fn read_baseband(&mut self, timer: &Timer<'_>) {
+        let analog = crate::analog::read(&mut self.parts, timer);
+        let words = Words::of(self.baseband(), analog);
+        if let Some(mut kept) = Kept::new(words) {
+            kept.reached(Reached::Kept);
+        }
+    }
+
     /// One turn, once `console` came: the console's share, its device off USB. The share comes back with
     /// the PLL. Where the PLL or the flash does not come as it should, the hart is kept, so that nothing feeds
     /// the watchdog: the next start tells how far it came.

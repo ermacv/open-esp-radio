@@ -10,7 +10,8 @@ use std::time::Duration;
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_last_boot::{
     ANALOG, ANALOG_FLAGS, AskBaseband, AskGates, BasebandRecord, CALIBRATED, CALIBRATION_STOPPED,
-    GATE_480M, LOCKED, POWER, POWER_I2C, REFERENCE_160M, Reached, Stands, TurnBaseband,
+    GATE_480M, LOCKED, POWER, POWER_I2C, REFERENCE_160M, Reached, ReadBaseband, Stands,
+    TurnBaseband,
 };
 
 /// The bound of an answer, and of the console's leave behind one.
@@ -59,6 +60,45 @@ pub fn goes_off_and_comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     Ok(())
 }
+
+/// The PLL's words as the program before left them, and behind a cut of the power, which takes what any
+/// program wrote into the analog block: the chip's own. Nothing is switched.
+pub fn has_words_of_the_chip_s_own(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let read = |cx: &mut Cx<'_>, when: &str| {
+        cx.call(ReadBaseband, ANSWER)?;
+        let record = cx.call(AskBaseband, ANSWER)?;
+        cx.measure(
+            when,
+            serde_json::to_value(record.before).unwrap_or_default(),
+        );
+        record
+            .before
+            .analog
+            .ok_or_else(|| Failure::Fail(format!("{when}: the analog block was not read")))
+    };
+    let _found = read(cx, "as-found")?;
+    cx.power_cycle()?;
+    let own = read(cx, "behind-a-cut")?;
+    match byte(own, CHARGE_PUMP) {
+        Some(CHARGE_PUMP_S_OWN) => Ok(()),
+        other => Err(Failure::Fail(format!(
+            "behind a cut the register {CHARGE_PUMP:#x} reads {other:x?}, not {CHARGE_PUMP_S_OWN:#04x}"
+        ))),
+    }
+}
+
+/// What `values` have of the analog register `register`.
+fn byte(values: [u8; ANALOG.len()], register: u8) -> Option<u8> {
+    let mut registers = ANALOG.into_iter().zip(values);
+    registers.find_map(|(at, value)| (at == register).then_some(value))
+}
+
+/// The analog register of the charge pump's discharge and the reference's divider, which a radio's PHY writes
+/// 0x70, and what the chip has there by itself.
+///
+/// SOURCE: HW_S31_BBPLL_OFF_AND_BACK_20270101.
+const CHARGE_PUMP: u8 = 2;
+const CHARGE_PUMP_S_OWN: u8 = 0x50;
 
 /// The console did not come back in `turn`: the record by the start that the watchdog makes, or none
 /// behind a cut of the board's power.

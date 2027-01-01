@@ -9,8 +9,8 @@ use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
     self as service, AskBaseband, AskBrownout, AskConsole, AskGates, AskHarts, AskStart,
     BasebandRecord, CAUSES, End, Ending, FAULT, Failure, Gate, Gates, HartsClock, LOAD_ANSWERED,
-    LeaveUsb, Leaving, REFUSED, Request, SayWell, Shut, Shutting, Started, TurnBaseband, Turning,
-    Way,
+    LeaveUsb, Leaving, REFUSED, ReadBaseband, Request, SayWell, Shut, Shutting, Started,
+    TurnBaseband, Turning, Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -100,6 +100,8 @@ enum Turn {
     Shut(Gate),
     /// The 480 MHz PLL off and back.
     Baseband,
+    /// Its words read alone.
+    ReadBaseband,
 }
 
 /// How long the console is off USB.
@@ -205,6 +207,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                         settled(&gates_timer).await;
                         owners = owners.shut(gate, told, &gates_timer).await;
                     }
+                    Turn::ReadBaseband => owners.read_baseband(&gates_timer),
                     Turn::Baseband => {
                         let console;
                         (owners, console) = owners
@@ -476,6 +479,11 @@ impl service::Commander for Asking {
     async fn turn_baseband(&mut self, _: TurnBaseband) -> Turning {
         self.shut.ready().await.send(Turn::Baseband);
         self.leave.ready().await.send(Leave::WithThePll);
+        Turning
+    }
+
+    async fn read_baseband(&mut self, _: ReadBaseband) -> Turning {
+        self.shut.ready().await.send(Turn::ReadBaseband);
         Turning
     }
 

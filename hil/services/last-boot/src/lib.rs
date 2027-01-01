@@ -18,6 +18,7 @@ oer_protocols_host_link_wire::messages! {
     endpoint AskGates = "last-boot/gates" => Gates;
     endpoint AskHarts = "last-boot/harts" => HartsClock;
     endpoint TurnBaseband = "last-boot/baseband" => Turning;
+    endpoint ReadBaseband = "last-boot/baseband-read" => Turning;
     endpoint AskBaseband = "last-boot/baseband-record" => BasebandRecord;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
@@ -294,7 +295,11 @@ pub enum Trouble {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct TurnBaseband;
 
-/// The console leaves once this answer had its time to.
+/// Read the PLL's words into a new record, as [`BasebandRecord::before`], and change nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadBaseband;
+
+/// It is begun; for a turn, the console leaves once this answer had its time to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Turning;
 
@@ -378,6 +383,7 @@ oer_protocols_host_link_device::service! {
         AskGates(AskGates) => command ask_gates,
         AskHarts(AskHarts) => command ask_harts,
         TurnBaseband(TurnBaseband) => command turn_baseband,
+        ReadBaseband(ReadBaseband) => command read_baseband,
         AskBaseband(AskBaseband) => command ask_baseband,
     }
 }
