@@ -5,7 +5,7 @@ use crate::Result;
 use crate::beacon::Names;
 use crate::frames::Way;
 use crate::scenario::{Line, Scenario};
-use crate::stream::{Fate, TEXT};
+use crate::stream::{Loss, TEXT};
 
 /// Whom a scenario is of, as it says it.
 pub(crate) const BOTH: &str = "both";
@@ -69,11 +69,16 @@ pub(crate) enum Step {
     },
     /// It opens the one stream, and the program takes it.
     Connects(u8),
-    /// The program writes so many whole segments to its stream, of which the first `is` lost behind the air or comes.
+    /// The program writes so many whole segments to its stream, of which `loss` goes lost behind the air.
     Writes {
         count: u32,
-        first: Fate,
+        loss: Loss,
     },
+    /// The program says its end to the stream, and the other side.
+    ProgramEnds,
+    Ends(u8),
+    /// All that the other side said is acknowledged.
+    IsAcknowledged(u8),
     Reads,
     AirEnds,
     /// The air had nothing to take.
@@ -208,10 +213,17 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
     };
     match words.as_slice() {
         ["program", "reads"] => return Ok(Step::Reads),
+        ["program", "ends", "stream", "1"] => return Ok(Step::ProgramEnds),
         ["air", "ends"] => return Ok(Step::AirEnds),
         ["expect", "the", "air", "is", "empty"] => return Ok(Step::AirIsEmpty),
         ["expect", "the", "address", "is", "leased"] if plays == STATION => {
             return Ok(Step::IsLeased);
+        }
+        ["expect", whom @ .., "has", "its", "acknowledgement"] => {
+            return match who(whom, plays)? {
+                Some((at, [])) => of_them(at).map(Step::IsAcknowledged),
+                _ => Err(UNKNOWN),
+            };
         }
         ["expect", "a", "beacon", rest @ ..] if plays == ACCESS_POINT => {
             let names = match rest {
@@ -244,12 +256,14 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
         }
         ["program", "sends", what @ ..] => {
             if let Some((count, rest)) = segments(what)? {
-                let first = match rest {
-                    [] => Fate::Comes,
-                    [",", "the", "first", "lost"] => Fate::IsLost,
+                let loss = match rest {
+                    [] => Loss::Nothing,
+                    [",", "the", "first", "lost"] => Loss::First,
+                    [",", "the", "last", "lost"] => Loss::Last,
+                    [",", "the", "last", "lost", "twice"] => Loss::LastTwice,
                     _ => return Err(UNKNOWN),
                 };
-                return Ok(Step::Writes { count, first });
+                return Ok(Step::Writes { count, loss });
             }
             let is = what.get(1).copied();
             if !matches!(is, Some("datagram" | "datagrams")) {
@@ -289,6 +303,7 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
         }),
         ["renews", "its", "address"] if plays == ACCESS_POINT => Ok(Step::Renews(from)),
         ["takes", "the", "address", "back"] if plays == STATION => Ok(Step::TakesBack),
+        ["ends", "stream", "1"] => Ok(Step::Ends(from)),
         ["connects", "stream", "1"] => Ok(Step::Connects(from)),
         ["connects", "stream", _] => Err("the image has one stream"),
         ["sends", what @ ..] => {
@@ -338,32 +353,67 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
     }
 }
 
-/// Whose the stream is behind `step`, where it was `whose` before it.
+/// The one stream, as it stands between two steps: whose it is, and which sides have said their end.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Streams {
+    of: u8,
+    other: Side,
+    program: Side,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Side {
+    Speaks,
+    Ended,
+}
+
+/// The stream behind `step`, where it was `stream` before it: none once both sides have ended it.
 fn of_the_stream(
-    scenario: &Scenario,
-    (at, step): (usize, &Step),
-    whose: Option<u8>,
-) -> Result<Option<u8>> {
-    let from = match step {
-        Step::Connects(_) if whose.is_some() => {
-            return scenario.refuse(at, "the image has one stream");
-        }
-        Step::Connects(from) => return Ok(Some(*from)),
+    step: &Step,
+    stream: Option<Streams>,
+) -> std::result::Result<Option<Streams>, &'static str> {
+    const NOBODY: &str = "nobody connected the stream";
+    let of_its_own = |from: u8| match stream {
+        None => Err(NOBODY),
+        Some(stream) if stream.of != from => Err("the stream is another's"),
+        Some(stream) => Ok(stream),
+    };
+    let speaks = |side: Side| match side {
+        Side::Speaks => Ok(()),
+        Side::Ended => Err("who ended the stream says no more"),
+    };
+    let mut is = match step {
+        Step::Connects(_) if stream.is_some() => return Err("the image has one stream"),
+        Step::Connects(of) => Streams {
+            of: *of,
+            other: Side::Speaks,
+            program: Side::Speaks,
+        },
         Step::Lands {
             what: What::Segment,
             from,
             ..
-        } => Some(*from),
-        Step::Writes { .. } => None,
-        _ => return Ok(whose),
+        }
+        | Step::Ends(from) => {
+            let stream = of_its_own(*from)?;
+            speaks(stream.other)?;
+            stream
+        }
+        Step::IsAcknowledged(from) => of_its_own(*from)?,
+        Step::Writes { .. } | Step::ProgramEnds => {
+            let stream = stream.ok_or(NOBODY)?;
+            speaks(stream.program)?;
+            stream
+        }
+        _ => return Ok(stream),
     };
-    if whose.is_none() {
-        return scenario.refuse(at, "nobody connected the stream");
+    match step {
+        Step::Ends(_) => is.other = Side::Ended,
+        Step::ProgramEnds => is.program = Side::Ended,
+        _ => {}
     }
-    if from.is_some() && from != whose {
-        return scenario.refuse(at, "the stream is another's");
-    }
-    Ok(whose)
+    let is_over = (is.other, is.program) == (Side::Ended, Side::Ended);
+    Ok((!is_over).then_some(is))
 }
 
 /// `scenario`, with one number for each, for a program that plays `plays`.
@@ -432,16 +482,15 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
             return scenario.refuse(*at, "no beacons go");
         }
     }
-    // Whose the stream is, once it is open.
-    let mut whose = None;
-    for (at, step) in &play.before {
-        whose = of_the_stream(scenario, (*at, step), whose)?;
-    }
-    for (at, step) in &play.go {
-        if matches!(step, Step::Connects(_)) {
-            return scenario.refuse(*at, "a stream is opened once, before the goes");
-        }
-        whose = of_the_stream(scenario, (*at, step), whose)?;
+    let behind = |steps: &[(usize, Step)], stream| {
+        steps.iter().try_fold(stream, |stream, (at, step)| {
+            of_the_stream(step, stream).or_else(|why| scenario.refuse(*at, why))
+        })
+    };
+    let before = behind(&play.before, None)?;
+    if behind(&play.go, before)? != before {
+        let last = play.go.last().map_or(1, |(at, _)| *at);
+        return scenario.refuse(last, "a go leaves the stream as it found it");
     }
     Ok(play)
 }
@@ -560,7 +609,7 @@ mod tests {
                 STATION,
                 "# none",
                 "peer 1 connects stream 1",
-                "a.pass:6: a stream is opened once, before the goes",
+                "a.pass:6: a go leaves the stream as it found it",
             ),
             (STATION, "# none", "9000 s pass", "a.pass:6: it is no time"),
             (
@@ -632,8 +681,49 @@ mod tests {
         assert_eq!(of_a_station.way, Way::FromTheSystem);
     }
 
+    /// A go may open a stream if it ends it, by both sides; and a side that ended says no more.
+    #[test]
+    fn who_ended_a_stream_says_no_more() {
+        let why = |go: &str| {
+            let text = format!("scenario a\nof station\ngo\n  peer 1 connects stream 1\n{go}");
+            let scenario = Scenario::read("a.pass", &text).unwrap();
+            play(&scenario, STATION).err().map(|why| why.to_string())
+        };
+        let ends = ["  peer 1 ends stream 1\n", "  program ends stream 1\n"];
+        assert_eq!(why(&ends.concat()), None);
+        let left = "a.pass:5: a go leaves the stream as it found it";
+        assert_eq!(why(ends[0]).as_deref(), Some(left));
+        let no_more = "a.pass:6: who ended the stream says no more";
+        for (end, says) in [
+            (ends[0], "  peer 1 sends 1 segment of stream 1\n"),
+            (ends[1], "  program sends 1 segment of stream 1\n"),
+        ] {
+            assert_eq!(why(&[end, says].concat()).as_deref(), Some(no_more));
+        }
+    }
+
     /// The scenarios of the tree, which are the subject here.
-    const TREE: [(&str, &str); 19] = [
+    const TREE: [(&str, &str); 24] = [
+        (
+            "an-acknowledgement-waits.pass",
+            include_str!("../../scenarios/an-acknowledgement-waits.pass"),
+        ),
+        (
+            "sent-with-its-last-lost.pass",
+            include_str!("../../scenarios/sent-with-its-last-lost.pass"),
+        ),
+        (
+            "sent-again-by-time.pass",
+            include_str!("../../scenarios/sent-again-by-time.pass"),
+        ),
+        (
+            "a-connection.pass",
+            include_str!("../../scenarios/a-connection.pass"),
+        ),
+        (
+            "a-connection-that-we-end.pass",
+            include_str!("../../scenarios/a-connection-that-we-end.pass"),
+        ),
         (
             "a-beacon.pass",
             include_str!("../../scenarios/a-beacon.pass"),
@@ -780,7 +870,7 @@ mod tests {
             matches!(
                 step,
                 Step::Writes {
-                    first: Fate::Comes,
+                    loss: Loss::Nothing,
                     ..
                 }
             )
@@ -789,11 +879,32 @@ mod tests {
             matches!(
                 step,
                 Step::Writes {
-                    first: Fate::IsLost,
+                    loss: Loss::First,
                     ..
                 }
             )
         });
+        used(|step| {
+            matches!(
+                step,
+                Step::Writes {
+                    loss: Loss::Last,
+                    ..
+                }
+            )
+        });
+        used(|step| {
+            matches!(
+                step,
+                Step::Writes {
+                    loss: Loss::LastTwice,
+                    ..
+                }
+            )
+        });
+        used(|step| matches!(step, Step::ProgramEnds));
+        used(|step| matches!(step, Step::Ends(_)));
+        used(|step| matches!(step, Step::IsAcknowledged(_)));
         used(|step| matches!(step, Step::Reads));
         used(|step| matches!(step, Step::AirEnds));
         used(|step| matches!(step, Step::AirIsEmpty));

@@ -1,0 +1,13 @@
+scenario an-acknowledgement-waits
+of both
+
+before
+  peer 1 connects stream 1
+
+# One segment alone: its acknowledgement waits for another to go with, and goes by the time alone.
+go
+  peer 1 sends 1 segment of stream 1
+  program reads
+  40 ms pass
+  air ends
+  expect peer 1 has its acknowledgement

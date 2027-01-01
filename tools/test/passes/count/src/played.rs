@@ -8,7 +8,7 @@ use oer_protocols_ieee802_wire::EtherType;
 use oer_tools_test_passes_told as told;
 
 use crate::beacon::{self, Names};
-use crate::frames::{BEACON, Carries, DATA, Ends, QOS_DATA, Way, carries};
+use crate::frames::{BEACON, Carries, DATA, Ends, ITS_PORT, QOS_DATA, Way, carries};
 use crate::lease::Leases;
 use crate::radio::{Order, Play, Step, Turn, What};
 use crate::stream::{Fate, Stream, TEXT};
@@ -32,8 +32,10 @@ enum Act {
     Land(Vec<Vec<u8>>),
     /// What the other side answers lands, and the air goes on, until it has nothing more to say: so many rounds may follow.
     Answers(u32),
-    /// The next of our segments is lost.
-    LosesTheNext,
+    /// A stream that both sides ended is over, and the program lets it go.
+    LetsGo,
+    /// All that the other side said was acknowledged.
+    IsAcknowledged,
     /// The air had nothing of ours since the last look.
     AirWasEmpty,
     /// It had one beacon, which names these.
@@ -83,6 +85,7 @@ pub(crate) struct Played {
     echoes: u16,
     /// The other side of the one stream, and what it answered that has not landed yet.
     stream: Option<Stream>,
+    connections: u16,
     answers: Vec<Answer>,
     leases: Leases,
     /// Whom each beacon named that went since the last look.
@@ -140,6 +143,7 @@ impl Played {
             numbers: vec![[AS_LINKED, 0]; linked],
             echoes: 0,
             stream: None,
+            connections: 0,
             answers: Vec::new(),
             leases,
             beacons: Vec::new(),
@@ -305,9 +309,11 @@ impl Played {
                 }
                 Act::Step(step) => self.before_the_rest(|played| played.step(line, step)),
                 Act::Answers(rounds) => self.before_the_rest(|played| played.answers(line, rounds)),
-                Act::LosesTheNext => {
-                    if let Some(stream) = &mut self.stream {
-                        stream.loses_the_next();
+                Act::LetsGo => self.before_the_rest(|played| played.lets_go(line)),
+                Act::IsAcknowledged => {
+                    let stream = self.stream.as_ref();
+                    if !stream.is_some_and(Stream::has_its_acknowledgement) {
+                        self.fails(line, "the other side waits for an acknowledgement");
                     }
                 }
                 Act::AirWasEmpty => {
@@ -384,10 +390,22 @@ impl Played {
         }
     }
 
+    /// Lets a stream go that is over; one that an end is under way of fails.
+    fn lets_go(&mut self, line: usize) {
+        let Some(mut stream) = self.stream.take_if(|stream| stream.is_over()) else {
+            if self.stream.as_ref().is_some_and(Stream::is_ending) {
+                self.fails(line, "the stream does not come to its end");
+            }
+            return;
+        };
+        self.out.streamed_out = self.out.streamed_out.saturating_add(stream.heard());
+        self.tell(line, [told::LETS_GO, 0, 0, 0, 0]);
+    }
+
     /// Whether all came out that was given or landed.
     fn judges(&mut self, line: usize) {
         if let Some(stream) = &mut self.stream {
-            self.out.streamed_out = stream.heard();
+            self.out.streamed_out = self.out.streamed_out.saturating_add(stream.heard());
         }
         let (due, out) = (self.due, self.out);
         if due.read != out.read {
@@ -451,6 +469,7 @@ impl Played {
         for (line, step) in &play.go {
             self.left.push_back((*line, Act::Step(*step)));
         }
+        self.left.push_back((last, Act::LetsGo));
         mark(self, 2);
         self.left.push_back((last, Act::Judge));
     }
@@ -535,7 +554,10 @@ impl Played {
                 self.left.push_back((line, Act::Answers(ROUNDS)));
             }
             Step::Connects(station) => {
-                let mut stream = Stream::new(station);
+                // Each has a port of its own, as the last one's pair may rest yet.
+                self.connections = self.connections.wrapping_add(1);
+                let port = ITS_PORT.wrapping_add(self.connections);
+                let mut stream = Stream::new(station, port);
                 let Some(packet) = stream.opens(&self.ends(station)) else {
                     return self.fails(line, "no packet has its SYN");
                 };
@@ -547,9 +569,20 @@ impl Played {
                 self.step(line, Step::AirEnds);
                 self.tell(line, [told::ACCEPTS, 0, 0, 0, 0]);
             }
-            Step::Writes { count, first } => {
-                if first == Fate::IsLost {
-                    self.left.push_back((line, Act::LosesTheNext));
+            Step::ProgramEnds => self.tell(line, [told::ENDS, 0, 0, 0, 0]),
+            Step::Ends(station) => {
+                let ends = self.ends(station);
+                let packet = self.stream.as_mut().and_then(|stream| stream.ends(&ends));
+                let Some(packet) = packet else {
+                    return self.fails(line, "no packet has its end");
+                };
+                let frame = ends.data(self.number(station, 0), &packet);
+                self.lands(line, vec![frame], Turn::Each);
+            }
+            Step::IsAcknowledged(_) => self.left.push_back((line, Act::IsAcknowledged)),
+            Step::Writes { count, loss } => {
+                if let Some(stream) = &mut self.stream {
+                    stream.loses(count, loss);
                 }
                 self.tell(line, [told::WRITES, count, TEXT, 0, 0]);
                 self.due.streamed_out = octets_of(self.due.streamed_out, count);
@@ -751,7 +784,7 @@ mod tests {
         let things = told_of(&mut played, |played, thing| {
             if thing == told::AIR && syn.take().is_some() {
                 let ends = played.ends(0);
-                let packet = Stream::new(0).opens(&ends).unwrap();
+                let packet = Stream::new(0, 9).opens(&ends).unwrap();
                 played.aired(&ends.data(1, &packet));
             }
         });
