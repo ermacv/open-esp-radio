@@ -714,128 +714,154 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
             udp.reserve_ahead(AHEAD);
             rests!();
         }
-        // The one connection, once it is taken.
-        let mut accepts = pin!(server.accept());
-        let mut stream: Option<Connection<'_, 't, 't, B, SIZE>> = None;
-        loop {
-            match says::told(0) {
-                told::OVER => return,
-                told::MARKS => mark(says::told(1)),
-                told::LATER => {
-                    let more = Duration::from_micros(says::told(1).into());
-                    let is_due = now.passes(more);
-                    it_is(now.get());
-                    if is_due {
+        // A stream after the other, for the image has a seat for one.
+        'streams: loop {
+            rests!();
+            let mut accepts = pin!(server.accept());
+            // The connection, once it is taken.
+            let mut stream: Option<Connection<'_, 't, 't, B, SIZE>> = None;
+            loop {
+                match says::told(0) {
+                    told::OVER => return,
+                    told::MARKS => mark(says::told(1)),
+                    told::LATER => {
+                        let more = Duration::from_micros(says::told(1).into());
+                        let is_due = now.passes(more);
+                        it_is(now.get());
+                        if is_due {
+                            DUE.store(true, Ordering::SeqCst);
+                        }
+                        if time.passes(more) {
+                            flag.0.store(true, Ordering::SeqCst);
+                        }
+                        rests!();
+                    }
+                    told::INTERRUPTED => {
+                        interrupts();
                         DUE.store(true, Ordering::SeqCst);
-                    }
-                    if time.passes(more) {
-                        flag.0.store(true, Ordering::SeqCst);
-                    }
-                    rests!();
-                }
-                told::INTERRUPTED => {
-                    interrupts();
-                    DUE.store(true, Ordering::SeqCst);
-                    match says::told(1) {
-                        told::RESTS => rests!(),
-                        told::LEVEL_ALONE => runs(level),
-                        _ => panic!("the hart rests, or the level alone runs"),
-                    }
-                }
-                told::GIVES => {
-                    let [count, octets, first, among] = [1, 2, 3, 4].map(says::told);
-                    let mut left = count;
-                    while left != 0 {
-                        let to = first + left % among;
-                        if sends(&mut udp, to as u8, octets as usize) {
-                            left -= 1;
-                        } else {
-                            rests!();
+                        match says::told(1) {
+                            told::RESTS => rests!(),
+                            told::LEVEL_ALONE => runs(level),
+                            _ => panic!("the hart rests, or the level alone runs"),
                         }
                     }
-                    rests!();
-                }
-                told::READS => {
-                    rests!();
-                    let mut heard = 0;
-                    while let Some(arrival) = udp.try_receive() {
-                        let Arrival::Datagram(datagram) = arrival else {
-                            panic!("each of ours arrived");
-                        };
-                        heard += 1;
-                        drop(datagram);
-                        rests!();
-                    }
-                    fact(told::HEARD, heard);
-                    if let Some(stream) = &mut stream {
-                        let (_, mut reader) = stream.halves();
-                        let mut octets = 0;
-                        // A task that waits for the next has all that is there before the network's has its turn.
-                        loop {
-                            let before = octets;
-                            while let Some(said) = by_now(&mut cx, reader.received()) {
-                                let Said::Text(text) = said else {
-                                    panic!("the stream goes on");
-                                };
-                                octets += text.octets().len() as u32;
-                            }
-                            rests!();
-                            if octets == before {
-                                break;
+                    told::GIVES => {
+                        let [count, octets, first, among] = [1, 2, 3, 4].map(says::told);
+                        let mut left = count;
+                        while left != 0 {
+                            let to = first + left % among;
+                            if sends(&mut udp, to as u8, octets as usize) {
+                                left -= 1;
+                            } else {
+                                rests!();
                             }
                         }
-                        fact(told::STREAMED, octets);
-                    }
-                }
-                told::ACCEPTS => {
-                    let taken = loop {
-                        if let Poll::Ready(taken) = accepts.as_mut().poll(&mut cx) {
-                            break taken;
-                        }
-                        if !flag.0.load(Ordering::SeqCst) {
-                            panic!("somebody opened it");
-                        }
                         rests!();
-                    };
-                    let Ok(taken) = taken else {
-                        panic!("the service is there");
-                    };
-                    stream = Some(taken);
-                    rests!();
-                }
-                told::WRITES => {
-                    let [count, octets] = [1, 2].map(says::told);
-                    let Some(stream) = &mut stream else {
-                        panic!("it is open");
-                    };
-                    let (mut writer, _) = stream.halves();
-                    let mut left = count;
-                    while left != 0 {
-                        // The service grants blocks a turn.
-                        let Some(room) = by_now(&mut cx, writer.reserve()) else {
+                    }
+                    told::READS => {
+                        rests!();
+                        let mut heard = 0;
+                        while let Some(arrival) = udp.try_receive() {
+                            let Arrival::Datagram(datagram) = arrival else {
+                                panic!("each of ours arrived");
+                            };
+                            heard += 1;
+                            drop(datagram);
+                            rests!();
+                        }
+                        fact(told::HEARD, heard);
+                        if let Some(stream) = &mut stream {
+                            let (_, mut reader) = stream.halves();
+                            let mut octets = 0;
+                            // A task that waits for the next has all that is there before the network's has its turn.
+                            loop {
+                                let before = octets;
+                                while let Some(said) = by_now(&mut cx, reader.received()) {
+                                    match said {
+                                        Said::Text(text) => octets += text.octets().len() as u32,
+                                        Said::Finished => {}
+                                        Said::Ended(_) => break,
+                                        Said::Gone => panic!("the service is there"),
+                                    }
+                                }
+                                rests!();
+                                if octets == before {
+                                    break;
+                                }
+                            }
+                            fact(told::STREAMED, octets);
+                        }
+                    }
+                    told::ACCEPTS => {
+                        let taken = loop {
+                            if let Poll::Ready(taken) = accepts.as_mut().poll(&mut cx) {
+                                break taken;
+                            }
                             if !flag.0.load(Ordering::SeqCst) {
-                                panic!("a stream has its room for so many");
+                                panic!("somebody opened it");
                             }
                             rests!();
-                            continue;
                         };
-                        let Ok(mut room) = room else {
-                            panic!("the stream goes on");
+                        let Ok(taken) = taken else {
+                            panic!("the service is there");
                         };
-                        if room.set_length(octets as usize).is_err() || room.send().is_err() {
-                            panic!("a block holds a segment");
-                        }
-                        left -= 1;
+                        stream = Some(taken);
+                        rests!();
                     }
-                    rests!();
+                    told::WRITES => {
+                        let [count, octets] = [1, 2].map(says::told);
+                        let Some(stream) = &mut stream else {
+                            panic!("it is open");
+                        };
+                        let (mut writer, _) = stream.halves();
+                        let mut left = count;
+                        while left != 0 {
+                            // The service grants blocks a turn.
+                            let Some(room) = by_now(&mut cx, writer.reserve()) else {
+                                if !flag.0.load(Ordering::SeqCst) {
+                                    panic!("a stream has its room for so many");
+                                }
+                                rests!();
+                                continue;
+                            };
+                            let Ok(mut room) = room else {
+                                panic!("the stream goes on");
+                            };
+                            if room.set_length(octets as usize).is_err() || room.send().is_err() {
+                                panic!("a block holds a segment");
+                            }
+                            left -= 1;
+                        }
+                        rests!();
+                    }
+                    told::ENDS => {
+                        let Some(stream) = &mut stream else {
+                            panic!("it is open");
+                        };
+                        stream.halves().0.finish();
+                        rests!();
+                    }
+                    told::LETS_GO => {
+                        let Some(stream) = &mut stream else {
+                            panic!("it is open");
+                        };
+                        let (_, mut reader) = stream.halves();
+                        loop {
+                            match by_now(&mut cx, reader.received()) {
+                                Some(Said::Ended(_)) => continue 'streams,
+                                Some(Said::Finished) => {}
+                                _ => panic!("it has its end, and nothing is unread"),
+                            }
+                        }
+                    }
+                    told::REST => rests!(),
+                    told::AIR => airs!(),
+                    told::NOTHING => {
+                        DUE.store(true, Ordering::SeqCst);
+                        rests!();
+                    }
+                    _ => panic!("the evaluator tells of a thing that there is"),
                 }
-                told::REST => rests!(),
-                told::AIR => airs!(),
-                told::NOTHING => {
-                    DUE.store(true, Ordering::SeqCst);
-                    rests!();
-                }
-                _ => panic!("the evaluator tells of a thing that there is"),
             }
         }
     }

@@ -1,0 +1,14 @@
+scenario sent-again-by-time
+of both
+
+before
+  peer 1 connects stream 1
+
+# What we asked by is lost too. A second and more goes by until the last is sent for a third time.
+go
+  program sends 8 segments of stream 1, the last lost twice
+  air ends
+  300 ms pass
+  air ends
+  2 s pass
+  air ends

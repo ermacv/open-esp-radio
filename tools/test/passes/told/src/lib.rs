@@ -33,6 +33,10 @@ pub const REST: u32 = 8;
 pub const ACCEPTS: u32 = 9;
 /// The program writes texts to its stream at once: how many, and of how many octets.
 pub const WRITES: u32 = 10;
+/// The program says no more to its stream.
+pub const ENDS: u32 = 11;
+/// Its stream is over, and it lets it go.
+pub const LETS_GO: u32 = 12;
 
 /// What is asked before the first thing: the stations that are linked, whether the program gives anything, whether the
 /// network of a station has its address by a lease, and of how many beacons of an access point one is a DTIM's: nought sends none.

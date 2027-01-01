@@ -78,8 +78,10 @@ both`:
 | `clients <n>` (there) | so many are linked; one where nothing is said |
 | `peer 1 sends`, `client <k> sends` `<n> datagrams`, `<n> echoes`, `of <n> octets` | frames land, as many at an interrupt as the image has told of at once. Behind a comma: `the first last`; `before the network has its turn` |
 | `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns`, `to everyone` | the program gives them at once, as far as it has the credit |
-| `peer 1 connects stream 1` (before) | it opens the one connection that the image has a seat for, and the program takes it |
-| `program sends <n> segments of stream 1`, `peer 1 sends …` | whole segments, of 1460 octets. Behind a comma: `the first lost`, which its sender has to find out |
+| `peer 1 connects stream 1` | it opens the one connection that the image has a seat for, and the program takes it. Before the goes, or in each one that ends it |
+| `peer 1 ends stream 1`, `program ends stream 1` | that side says no more. Once both have, the stream has to be over by the end of the go, and the program lets it go |
+| `expect peer 1 has its acknowledgement` | of all that it said to the stream |
+| `program sends <n> segments of stream 1`, `peer 1 sends …` | whole segments, of 1460 octets. Behind a comma: `the first lost`, which its sender has to find out; of the program's, `the last lost` and `the last lost twice` too, which a timer alone finds |
 | `beacons with DTIM <n>` (there) | an access point has begun its BSS, and a beacon goes each 102400 us, every `n`th a DTIM's. Without it none goes |
 | `expect a beacon`, `… that names client <k>`, `… that names everyone` | one went since the last look, and its TIM has these and nobody else. One that nobody looked for is a failure |
 | `address leased for <n> s` (there) | a station has its address of the other side's server, and has it before the first step |
