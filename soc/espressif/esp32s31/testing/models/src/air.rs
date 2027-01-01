@@ -5,6 +5,7 @@ use core::cell::Cell;
 
 use oer_ip_espressif_modem_pwr_block::registers::counter;
 use oer_ip_espressif_wifi_bb_block::registers::noise_floor_measurement as noise;
+use oer_ip_espressif_wifi_mac_block::registers::rx_error_dump;
 use oer_portable_machine_model::{
     Answers, BlockFacts, BlockWords, Read, Region, RunInstant, Write, offset,
 };
@@ -69,6 +70,16 @@ impl Answers for Air {
                 .place::<{ noise::BITS_12_18_OPAQUE_START }>(floor);
             let heard = noise::SIGNED_SIXTEENTH_DB_CODE_MASK | noise::BITS_12_18_OPAQUE_MASK;
             block.put(read.offset, heard, word);
+        } else if read.region == regions::wifi_mac::REGION
+            && read.offset == offset!(rx_error_dump::OFFSET + 4)
+        {
+            // What the baseband counts beside the access point's half of the dump of errors, which nothing of ours reads.
+            //
+            // SOURCE: HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224: the word read 0x07860000 behind the start.
+            let heard = rx_error_dump::BB_ERROR_CODE_MASK
+                | rx_error_dump::BITS_8_15_OPAQUE_MASK
+                | rx_error_dump::BITS_27_31_OPAQUE_MASK;
+            block.put(read.offset, heard, 0);
         } else {
             // No word of the air's.
         }

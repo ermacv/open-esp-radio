@@ -866,7 +866,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             Some(Hears::Goes) => section.after = After::Intake,
             Some(Hears::Stranger(address)) => {
                 let units = section.told.units_mut();
-                if let Some(ticket) = units.take(Class::Stranger, address.get(), I::ROLE) {
+                if let Some(ticket) = units.take(Class::Lost, address.get(), I::ROLE) {
                     section.told.stranger(Stranger::new(address, ticket));
                 }
             }
@@ -878,7 +878,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         };
         // Looked up once: a frame that goes straight up takes its sender along.
         let asked = match view.head {
-            RxHead::Frame(_) => None,
+            RxHead::Frame(_) | RxHead::Keyless(_) => None,
             RxHead::Control(_) => window(&view, &mut senders),
         };
         let named = (senders.bss, senders.at.own());
@@ -891,6 +891,8 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             RxHead::Control(_) => asked.map_or(Route::Back, |(lane, sequence)| {
                 Route::Window(lane, sequence)
             }),
+            // Heard above; there is nothing of it to read.
+            RxHead::Keyless(_) => Route::Back,
         };
         // One place for every link: a protected one's repeats are refused before the agreement.
         if let Some(lane) = route.lane() {
@@ -1327,7 +1329,7 @@ pub(super) fn both<const STAGING: usize>(
 /// Where a staged unit goes.
 enum Route<'a, 's, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     /// Back to the ring at the round's close: a control frame nobody reads, a
-    /// frame of no link of ours, a Null.
+    /// frame of no link of ours, a Null, one whose key the port lacks.
     Back,
     /// Lent to the controller, when it has a ticket for one of the class.
     Controller(Option<PeerOf<I, COUNT>>, Class),

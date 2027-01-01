@@ -769,8 +769,8 @@ fn data_without_a_link_is_answered_once() {
     assert_eq!(shown.told[1..], [Told::Retired]);
 }
 
-/// Data of many addresses takes the strangers' tickets alone: a client that says in the same moment that it
-/// leaves is heard, and what found no ticket is counted.
+/// Data of many addresses takes one of the strangers' tickets and no other: a client that says in the same moment
+/// that it leaves is heard, and what found no ticket is counted.
 #[test]
 fn strangers_data_takes_no_ticket_of_a_client() {
     const STRANGERS: &[u8] = &[1, 2, 3, 4, 5, 6];
@@ -783,9 +783,9 @@ fn strangers_data_takes_no_ticket_of_a_client() {
     let shown = own_shows(&script);
     let [joined, left] = [Own::Joined(7), Own::Left(7)].map(Told::Own);
     assert_eq!(shown.told[1..], [joined, left]);
-    assert_eq!(shown.unheard, 4);
+    assert_eq!(shown.unheard, 5);
     let told = shown.sent.iter().filter(|(control, _)| *control == 0xc0);
-    assert!(told.count() <= 2, "{:?}", shown.sent);
+    assert!(told.count() <= 1, "{:?}", shown.sent);
 }
 
 /// What the searches of both begin from.

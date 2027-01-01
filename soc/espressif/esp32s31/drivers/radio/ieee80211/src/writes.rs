@@ -26,8 +26,8 @@ use crate::places::MacPlaces;
 use oer_ip_espressif_modem_pwr_block::{MAC_TIME_RATE, MacTime};
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::{
-    MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher,
-    MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
+    Keyless, MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid,
+    MacInterfaceCipher, MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
     registers::{
         dictionaries::{SppAmsdu, TriggerBasedTid},
         entry_peer_control,
@@ -441,15 +441,22 @@ impl LinkWrites {
                 (Some(network), filter)
             }
             Receives::AccessPoint(access_point) => {
+                let filter = access_point.filter.get();
+                let keyless = if filter.contains(ReceiveRule::Keyless) {
+                    Keyless::Told
+                } else {
+                    Keyless::Dropped
+                };
                 // This policy passes the Probe Requests to everybody too.
                 //
                 // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
                 mac.mac_mut()
                     .set_receive_policy(ReceivePolicy::AccessPoint {
                         address: MacAddress::new(address.octets()),
+                        keyless,
                     });
                 let own = IndividualAddress::new(address).and_then(NamedBss::alone);
-                (own, access_point.filter.get())
+                (own, filter)
             }
         };
         self.interface(role).rule = Rule::Set {

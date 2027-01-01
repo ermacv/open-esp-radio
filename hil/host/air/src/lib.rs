@@ -13,6 +13,7 @@
 
 mod beacons;
 mod block_ack;
+mod ends;
 mod farewells;
 mod joining;
 mod levels;
@@ -26,6 +27,7 @@ mod widening;
 
 pub use beacons::beacons_late;
 pub use block_ack::block_acks;
+pub use ends::{Ended, open_ends};
 pub use farewells::{Farewell, farewells};
 pub use joining::{Joining, Request, Response, Ways, joining};
 pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};

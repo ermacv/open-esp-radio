@@ -1296,7 +1296,8 @@ pub(super) mod rules {
     }
 
     pub fn access_point() -> AccessPointReceive<ModelCaps> {
-        let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER);
+        let rules = ReceiveRule::BSS_MEMBER.union(ReceiveRule::Keyless.set());
+        let filter = SupportedFilter::new(rules);
         AccessPointReceive {
             filter: filter.expect("the model receives its members"),
         }
