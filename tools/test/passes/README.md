@@ -77,9 +77,11 @@ both`:
 |---|---|
 | `clients <n>` (there) | so many are linked; one where nothing is said |
 | `peer 1 sends`, `client <k> sends` `<n> datagrams`, `<n> echoes`, `of <n> octets` | frames land, as many at an interrupt as the image has told of at once. Behind a comma: `the first last`; `before the network has its turn` |
-| `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns` | the program gives them at once, as far as it has the credit |
+| `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns`, `to everyone` | the program gives them at once, as far as it has the credit |
 | `peer 1 connects stream 1` (before) | it opens the one connection that the image has a seat for, and the program takes it |
 | `program sends <n> segments of stream 1`, `peer 1 sends …` | whole segments, of 1460 octets. Behind a comma: `the first lost`, which its sender has to find out |
+| `beacons with DTIM <n>` (there) | an access point has begun its BSS, and a beacon goes each 102400 us, every `n`th a DTIM's. Without it none goes |
+| `expect a beacon`, `… that names client <k>`, `… that names everyone` | one went since the last look, and its TIM has these and nobody else. One that nobody looked for is a failure |
 | `address leased for <n> s` (there) | a station has its address of the other side's server, and has it before the first step |
 | `client <k> asks for an address`, `each client …`; `renews its address` | of an access point's server: until the client has it |
 | `peer 1 takes the address back` | the server refuses what it is asked next |
@@ -106,6 +108,13 @@ comes twice that was not lost.
 station's access point says where its address is when it is asked.
 
 Two scenarios whose names differ behind `as`, `sent-as-datagrams` and `sent-as-a-stream`, stand side by side in the report.
+
+**The language stays this small**:
+
+1. It has words and a list of numbers, and no condition, loop, variable or calculation. A new word comes with the case that needs it.
+2. What that is not enough for is a scenario written in Rust of the same steps (`radio::Step`), and no new construct of the language.
+3. It is the passes' alone: the scenarios of a stand are their host programs, and do not use it. It says what the application of
+   the passes' own programs is told, and where an image itself is run there is nothing for it to say.
 
 The frames are made on the computer, and the application in the interpreter does one thing after the other as it is told
 ([`told`](told/src/lib.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both

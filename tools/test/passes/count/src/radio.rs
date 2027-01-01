@@ -2,6 +2,7 @@
 //! the application in the interpreter, the other side and the air.
 
 use crate::Result;
+use crate::beacon::Names;
 use crate::frames::Way;
 use crate::scenario::{Line, Scenario};
 use crate::stream::{Fate, TEXT};
@@ -11,6 +12,8 @@ pub(crate) const BOTH: &str = "both";
 const ACCESS_POINT: &str = "access point";
 const STATION: &str = "station";
 
+/// In the place of a station, all of them.
+const EVERYONE: u8 = 0xff;
 /// The octets of a datagram that fills an Ethernet's packet.
 const WHOLE: u32 = 1_472;
 /// Those of the data of an echo, where nothing is said of them: what the command of most systems sends.
@@ -91,6 +94,8 @@ pub(crate) enum Step {
     TakesBack,
     /// An address was given in this go.
     IsLeased,
+    /// One beacon went since the last look, and names these.
+    Beacon(Names),
 }
 
 /// A scenario in the subject's terms, with the line of each step.
@@ -103,6 +108,8 @@ pub(crate) struct Play {
     pub(crate) way: Way,
     /// The seconds of a station's lease, if its address is leased.
     pub(crate) lease: Option<u32>,
+    /// Of how many beacons of an access point one is a DTIM's, if they go.
+    pub(crate) beacons: Option<u8>,
     pub(crate) before: Vec<(usize, Step)>,
     pub(crate) go: Vec<(usize, Step)>,
 }
@@ -206,6 +213,18 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
         ["expect", "the", "address", "is", "leased"] if plays == STATION => {
             return Ok(Step::IsLeased);
         }
+        ["expect", "a", "beacon", rest @ ..] if plays == ACCESS_POINT => {
+            let names = match rest {
+                [] => Names::Nobody,
+                ["that", "names", "everyone"] => Names::Everyone,
+                ["that", "names", whom @ ..] => match who(whom, plays)? {
+                    Some((at, [])) => Names::Client(of_them(at)?),
+                    _ => return Err(UNKNOWN),
+                },
+                _ => return Err(UNKNOWN),
+            };
+            return Ok(Step::Beacon(names));
+        }
         ["each", "client", "asks", "for", "an", "address"] if plays == ACCESS_POINT => {
             return Ok(Step::Asks {
                 first: 0,
@@ -242,6 +261,7 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
             };
             let (first, among) = match whom {
                 ["each", "client", "by", "turns"] if plays == ACCESS_POINT => (0, linked),
+                ["everyone"] if plays == ACCESS_POINT => (EVERYONE, 1),
                 whom => match who(whom, plays)? {
                     Some((at, [])) => (of_them(at)?, 1),
                     _ => return Err(UNKNOWN),
@@ -355,6 +375,7 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
     debug_assert!([ACCESS_POINT, STATION].contains(&plays));
     let mut linked = 1;
     let mut lease = None;
+    let mut beacons = None;
     for line in &scenario.there {
         match line.words().as_slice() {
             ["clients", _] if plays != ACCESS_POINT => {
@@ -363,6 +384,13 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
             ["clients", many] => match number(many) {
                 Some(many) if many != 0 => linked = many,
                 _ => return scenario.refuse(line.at, "there is a client at the least"),
+            },
+            ["beacons", "with", "DTIM", _] if plays != ACCESS_POINT => {
+                return scenario.refuse(line.at, "a station has no beacons");
+            }
+            ["beacons", "with", "DTIM", every] => match number(every) {
+                Some(every) if every != 0 => beacons = Some(every),
+                _ => return scenario.refuse(line.at, "every so many beacons is a DTIM's"),
             },
             ["address", "leased", "for", _, "s"] if plays != STATION => {
                 return scenario.refuse(line.at, "an access point has its own address");
@@ -390,12 +418,18 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
             Way::FromTheSystem
         },
         lease,
+        beacons,
         before: steps(&scenario.before)?,
         go: steps(&scenario.go)?,
     };
     for (at, step) in play.before.iter().chain(&play.go) {
         if lease.is_none() && matches!(step, Step::TakesBack | Step::IsLeased) {
             return scenario.refuse(*at, "the station has its own address");
+        }
+    }
+    for (at, step) in play.before.iter().chain(&play.go) {
+        if beacons.is_none() && matches!(step, Step::Beacon(_)) {
+            return scenario.refuse(*at, "no beacons go");
         }
     }
     // Whose the stream is, once it is open.
@@ -486,6 +520,18 @@ mod tests {
     #[test]
     fn a_word_that_is_none_of_the_role_s_is_refused() {
         for (role, there, go, says) in [
+            (
+                ACCESS_POINT,
+                "clients 2",
+                "expect a beacon that names client 1",
+                "a.pass:6: no beacons go",
+            ),
+            (
+                ACCESS_POINT,
+                "beacons with DTIM 0",
+                "air ends",
+                "a.pass:4: every so many beacons is a DTIM's",
+            ),
             (
                 STATION,
                 "# none",
@@ -587,7 +633,19 @@ mod tests {
     }
 
     /// The scenarios of the tree, which are the subject here.
-    const TREE: [(&str, &str); 16] = [
+    const TREE: [(&str, &str); 19] = [
+        (
+            "a-beacon.pass",
+            include_str!("../../scenarios/a-beacon.pass"),
+        ),
+        (
+            "a-beacon-for-a-sleeper.pass",
+            include_str!("../../scenarios/a-beacon-for-a-sleeper.pass"),
+        ),
+        (
+            "sent-to-everyone.pass",
+            include_str!("../../scenarios/sent-to-everyone.pass"),
+        ),
         ("an-echo.pass", include_str!("../../scenarios/an-echo.pass")),
         ("echoes.pass", include_str!("../../scenarios/echoes.pass")),
         (
@@ -748,5 +806,17 @@ mod tests {
         used(|step| matches!(step, Step::Renews(_)));
         used(|step| matches!(step, Step::TakesBack));
         used(|step| matches!(step, Step::IsLeased));
+        used(|step| matches!(step, Step::Beacon(Names::Nobody)));
+        used(|step| matches!(step, Step::Beacon(Names::Client(_))));
+        used(|step| matches!(step, Step::Beacon(Names::Everyone)));
+        used(|step| {
+            matches!(
+                step,
+                Step::Gives {
+                    first: EVERYONE,
+                    ..
+                }
+            )
+        });
     }
 }

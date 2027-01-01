@@ -1,11 +1,11 @@
 //! The cases of an access point on one hart: a program with a socket, the network's service with its DHCP server, the
 //! bridge, the engine of an access point with places for fifteen clients, and the chip's port, whole. The data's level is
-//! the product's own (`level::serve`), as in a station's cases beside this. What a beacon takes is not in it, for none is
-//! begun; what the controller does neither.
+//! the product's own (`level::serve`), as in a station's cases beside this. A beacon goes where a scenario
+//! has them: the BSS is begun then, and in the other cases it is not. What the controller does is not in it.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::cell::{Cell, RefCell};
+use core::cell::RefCell;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -23,8 +23,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, Client, ClientWord, EngineOfAccessPoint, FragmentContext, InterfacePolicy, NamePlace,
-    Part, PeerPlace, ReceiveRule, Turn, WatchWord,
+    BssCommand, BssEndWord, BssKeys, BssTickets, Carrying, Client, ClientWord, EngineOfAccessPoint,
+    FragmentContext, InterfacePolicy, NamePlace, Part, PeerPlace, ReceiveRule, Starts, Turn,
+    WatchWord,
 };
 use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -45,14 +46,16 @@ use oer_soc_espressif_esp32s31_ieee80211::{
     CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
     STAGING, WINDOW,
 };
+use oer_tools_test_passes_told::BEACONS;
 
+use crate::bss;
 use crate::clients;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, CLIENTS, GROUPS, PEERS};
 use crate::says::{Axis, asked_or_told, cases, frames, grows, of_clients, over};
 use crate::whole::{
-    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
+    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
     address, plays, told_way,
 };
 
@@ -149,7 +152,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         ),
         Between::AccessPoint,
     );
-    let now = Cell::new(Instant::from_micros(1));
+    let now = CaseTime::from(Instant::from_micros(1));
     let mut room = Box::new(MaybeUninit::uninit());
     let mut fragments = [const { FragmentContext::new() }; 3];
     let mut engine: Occupied<'_, Engine<'_, '_, '_, S, C, Q, W>> = Engine::place(
@@ -186,6 +189,8 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         commands: radio_ends.send,
         ends: radio_ends.take,
     };
+    let bss = role.0.split(of_the_role.0);
+    let mut begins = bss.send;
     macro_rules! ends {
         ($lane:expr, $of:expr) => {{
             let ends = $lane.split($of);
@@ -200,7 +205,10 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
     let watches = role.3.split(of_the_role.3);
     let mut watching = watches.send;
     let mut role_lane = access_point::RadioEnd {
-        bss: ends!(role.0, of_the_role.0),
+        bss: access_point::Receives {
+            commands: bss.receive,
+            ends: bss.raise,
+        },
         clients: access_point::Receives {
             commands: clients.receive,
             ends: clients.raise,
@@ -229,7 +237,6 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         lane: &mut radio_lane,
     };
     let mut net_radio = Joined(radio);
-    let timer = Moves(&now);
     let (mut events, mut draws, mut reads) = ((), NoDraw, Rounds);
     macro_rules! serve {
         () => {
@@ -246,7 +253,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
                 },
                 &mut told,
                 (&Nobody, &Nobody),
-                &timer,
+                &now,
             )
         };
     }
@@ -263,13 +270,30 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         let mut cx = Context::from_waker(Waker::noop());
         let mut starts = pin!(serve!());
         loop {
-            now.set(now.get().saturating_add(Duration::from_micros(10)));
+            let _ = now.passes(Duration::from_micros(10));
             let _ = starts.as_mut().poll(&mut cx);
             session.answers(&mut cx);
             if controller.take().is_some() {
                 break;
             }
         }
+    }
+    let dtim = if way == Way::Told {
+        crate::says::told(BEACONS)
+    } else {
+        0
+    };
+    if dtim != 0 {
+        let facts = bss::says(dtim);
+        let start = BssCommand::Start(BssTickets::of(bss.tickets).start, facts, BssKeys::Open);
+        let (ticket, word) = start.part();
+        begins.send(ticket, word);
+        let mut cx = Context::from_waker(Waker::noop());
+        let _ = pin!(serve!()).poll(&mut cx);
+        let mut ends = bss.take;
+        let Some((_, BssEndWord::Started(Starts::Started(_), _))) = ends.take() else {
+            panic!("the BSS is begun");
+        };
     }
     macro_rules! turn {
         () => {
@@ -297,14 +321,14 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
     let Some(mut data) = engine.interface::<OfAccessPoint<'_, '_, '_>>() else {
         panic!("the data flows");
     };
-    let ReceiveRule::Off(off) = data.rule() else {
-        panic!("no rule is set");
-    };
-    off.set(
-        &AccessPointReceive { filter },
-        InterfaceProtection::Open,
-        &mut *port,
-    );
+    // Where it is set, the BSS has set it.
+    if let ReceiveRule::Off(off) = data.rule() {
+        off.set(
+            &AccessPointReceive { filter },
+            InterfaceProtection::Open,
+            &mut *port,
+        );
+    }
     for client in 0..linked {
         let (Some(mut data), Ok(at)) = (engine.access_point(), Index::new(usize::from(client)))
         else {

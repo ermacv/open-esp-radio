@@ -13,9 +13,9 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
-use core::future::{Future, pending, poll_fn};
+use core::future::Future;
 use core::num::NonZeroU16;
-use core::pin::pin;
+use core::pin::{Pin, pin};
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
 use oer_hil_plan::radio::{self as plan, AHEAD, CREDITS, DATAGRAMS, PLACES, SIZE, Shares};
@@ -55,7 +55,7 @@ use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate}
 use oer_soc_espressif_esp32s31_ieee80211::{COPIES, LENT, MSDU, UNITS};
 use oer_tools_test_passes_told as told;
 
-use crate::port::{PortLent, PortRoom};
+use crate::port::{PortLent, PortRoom, it_is};
 use crate::role::PEERS;
 use crate::says::{self, Air, airs, fact, interrupts, lands, mark};
 
@@ -262,16 +262,64 @@ impl BackoffSource for NoDraw {
     }
 }
 
-/// The time of a case, as the level reads it.
-pub(crate) struct Moves<'a>(pub(crate) &'a Cell<Instant>);
-impl Clock for Moves<'_> {
-    fn now(&self) -> Instant {
-        self.0.get()
+/// The time of a level, or of the network. It stands but where a case lets it pass.
+pub(crate) struct CaseTime {
+    now: Cell<Instant>,
+    /// What it waits for, until that is come.
+    waits: Cell<Option<Instant>>,
+}
+impl CaseTime {
+    pub(crate) const fn from(now: Instant) -> Self {
+        Self {
+            now: Cell::new(now),
+            waits: Cell::new(None),
+        }
+    }
+    pub(crate) const fn get(&self) -> Instant {
+        self.now.get()
+    }
+    /// `more` passes: whether what was waited for is come.
+    pub(crate) fn passes(&self, more: Duration) -> bool {
+        self.now.set(self.now.get().saturating_add(more));
+        let is_come = self.waits.get().is_some_and(|at| at <= self.now.get());
+        if is_come {
+            self.waits.set(None);
+        }
+        is_come
     }
 }
-impl Timer for Moves<'_> {
-    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
-        pending()
+impl Clock for CaseTime {
+    fn now(&self) -> Instant {
+        self.now.get()
+    }
+}
+impl Timer for CaseTime {
+    fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
+        Wait { time: self, at }
+    }
+}
+
+/// A wait until `at`, which ends with its future: of one that is let go nothing is due any more.
+struct Wait<'t> {
+    time: &'t CaseTime,
+    at: Instant,
+}
+impl Future for Wait<'_> {
+    type Output = ();
+    fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+        if self.time.now.get() >= self.at {
+            return Poll::Ready(());
+        }
+        let first = self.time.waits.get().map_or(self.at, |at| at.min(self.at));
+        self.time.waits.set(Some(first));
+        Poll::Pending
+    }
+}
+impl Drop for Wait<'_> {
+    fn drop(&mut self) {
+        if self.time.waits.get() == Some(self.at) {
+            self.time.waits.set(None);
+        }
     }
 }
 
@@ -345,40 +393,6 @@ impl<R: Sends<PortRoom, PEERS, MSDU>> Sends<PortRoom, PEERS, MSDU> for Joined<'_
     }
     fn answer(&mut self) -> Option<GrantAnswer<PortRoom, PEERS, MSDU>> {
         self.0.answer()
-    }
-}
-
-/// The time of the network. It stands but where a scenario lets it pass.
-struct NetworkTime {
-    now: Cell<Instant>,
-    /// What it waits for, until that is come.
-    waits: Cell<Option<Instant>>,
-}
-impl NetworkTime {
-    /// `more` passes: whether what was waited for is come.
-    fn passes(&self, more: Duration) -> bool {
-        self.now.set(self.now.get().saturating_add(more));
-        let is_come = self.waits.get().is_some_and(|at| at <= self.now.get());
-        if is_come {
-            self.waits.set(None);
-        }
-        is_come
-    }
-}
-impl Clock for NetworkTime {
-    fn now(&self) -> Instant {
-        self.now.get()
-    }
-}
-impl Timer for NetworkTime {
-    fn wait_until(&self, at: Instant) -> impl Future<Output = ()> {
-        poll_fn(move |_| {
-            if self.now.get() >= at {
-                return Poll::Ready(());
-            }
-            self.waits.set(Some(at));
-            Poll::Pending
-        })
     }
 }
 
@@ -550,7 +564,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     (right, interface): (NetworkClaim<B>, Interface<S>),
     port: &mut Cut<'p, &'t mut NetPort<'t, B>, L>,
     (level, meanwhile): (&RefCell<L>, &RefCell<Vec<Vec<u8>>>),
-    now: &Cell<Instant>,
+    now: &CaseTime,
     (way, linked): (Way, u8),
 ) {
     let table = Box::leak(Box::new(Storage::<'t, B>::uninit()));
@@ -593,10 +607,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
     let waker = Waker::from(flag.clone());
     let mut cx = Context::from_waker(&waker);
     let mut events = ();
-    let time = NetworkTime {
-        now: Cell::new(Instant::from_micros(1_000_000)),
-        waits: Cell::new(None),
-    };
+    let time = CaseTime::from(Instant::from_micros(1_000_000));
     let mut serves = pin!(service.run(port, &time, &mut events));
     // What is due goes first, and then what was woken, until nothing is left: a hart's order.
     macro_rules! rests {
@@ -653,10 +664,12 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         let Ok(Some(mut block)) = udp.try_reserve() else {
             return false;
         };
-        let to = Remote {
-            address: Ipv4Address::new(W::station(to).1),
-            port: 9,
+        let address = if u32::from(to) == told::EVERYONE {
+            Ipv4Address::BROADCAST
+        } else {
+            Ipv4Address::new(W::station(to).1)
         };
+        let to = Remote { address, port: 9 };
         if block.set_length(octets).is_err() || udp.send(to, block).is_err() {
             panic!("it has a credit");
         }
@@ -710,7 +723,11 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 told::MARKS => mark(says::told(1)),
                 told::LATER => {
                     let more = Duration::from_micros(says::told(1).into());
-                    now.set(now.get().saturating_add(more));
+                    let is_due = now.passes(more);
+                    it_is(now.get());
+                    if is_due {
+                        DUE.store(true, Ordering::SeqCst);
+                    }
                     if time.passes(more) {
                         flag.0.store(true, Ordering::SeqCst);
                     }
@@ -823,7 +840,9 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         }
     }
     for go in 1..=WARM + COUNTED {
-        now.set(now.get().saturating_add(Duration::from_millis(1)));
+        // None of these cases is about what waits for a time.
+        let _ = now.passes(Duration::from_millis(1));
+        it_is(now.get());
         match way {
             Way::Received(at_once, _)
             | Way::Meanwhile(at_once)

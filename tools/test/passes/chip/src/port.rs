@@ -6,6 +6,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::Context;
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
@@ -106,12 +107,25 @@ impl PortTypes for Types {
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
 }
 
-/// A case moves its own time.
+/// The time of the case, in microseconds: its low and its high half. One hart writes and reads it, and no handler does.
+static NOW: [AtomicU32; 2] = [AtomicU32::new(1), AtomicU32::new(0)];
+
+/// The port's clock. It is the case's, which moves it.
 #[derive(Clone, Copy)]
 pub(crate) struct Stands;
 impl Clock for Stands {
     fn now(&self) -> Instant {
-        Instant::from_micros(1)
+        let [low, high] = NOW.each_ref().map(|half| half.load(Ordering::SeqCst));
+        Instant::from_micros(u64::from(high) << 32 | u64::from(low))
+    }
+}
+
+/// It is `now` for the port.
+#[allow(dead_code, reason = "three of the programs have a time that goes")]
+pub(crate) fn it_is(now: Instant) {
+    let now = now.as_micros();
+    for (half, is) in NOW.iter().zip([now as u32, (now >> 32) as u32]) {
+        half.store(is, Ordering::SeqCst);
     }
 }
 
