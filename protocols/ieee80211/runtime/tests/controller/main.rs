@@ -1030,10 +1030,12 @@ fn our_station_and_our_access_point_send_aggregates_to_each_other() {
 /// end, both ways; nobody waits for the other for good.
 #[test]
 fn a_frame_in_trouble_keeps_no_station_from_its_aggregates() {
-    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 40);
+    // The network's data lasts longer than the station waits for the answer to its Association Request, which is the first
+    // frame of these: one that is lost is asked for again only then.
+    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 60);
     let (undisturbed, _, frames) = shows(None);
     let mut fewer = 0;
-    // Behind the join: the first data, the request and its answer.
+    // The last of the join; the first data, the request and its answer.
     for which in 6..frames.min(26) {
         for trouble in [Trouble::Lost, Trouble::Twice, Trouble::Late(ms(130))] {
             let (station, own, _) = shows(Some((which, trouble)));

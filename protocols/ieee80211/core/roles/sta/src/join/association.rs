@@ -10,51 +10,31 @@ use oer_protocols_ieee80211_wire::{
     },
 };
 
+use core::num::NonZeroU8;
+
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 
-/// The times of an association, the application's.
+/// The numbers of an association, the application's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAssociationPolicy {
-    /// How long the answer is awaited, from the first request on.
+    /// How long the answer is awaited, from the acknowledgement of the request on. One that was heard is not repeated before:
+    /// an access point that still has an association of the station takes that down first, and a second request would cross
+    /// its answer. SOURCE: run station-fails-1798837485317217293, 2027-01-01: 147 to 203 ms; of three answers that a repeat
+    /// at 200 ms crossed two had no Message 1 behind them.
     pub answer: NonZeroDuration,
-    /// The time from one request to the next, while the answer is awaited.
-    pub retry: NonZeroDuration,
+    /// How many requests there are in all, and as many behind a comeback: one that nobody heard, or nobody answered in time,
+    /// is followed by the next.
+    pub requests: NonZeroU8,
     /// The longest comeback time of a temporary refusal that is waited for.
     pub comeback: ComebackTime,
     /// How long after the named comeback time the station comes back.
     pub comeback_margin: ComebackTime,
 }
 
-impl StaAssociationPolicy {
-    /// When the `ordinal`th request (from one) of an epoch is due, measured
-    /// from the epoch's start, while it falls before the epoch's deadline.
-    pub const fn offset(&self, ordinal: u16) -> Option<Duration> {
-        if ordinal == 0 {
-            return None;
-        }
-        let offset = self
-            .retry
-            .get()
-            .saturating_mul((ordinal as u64).saturating_sub(1));
-        if offset.is_shorter_than(self.answer.get()) {
-            Some(offset)
-        } else {
-            None
-        }
-    }
-}
-
-/// One uniquely numbered Association transmission inside a state epoch.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StaAssociationAttempt {
-    pub ordinal: u16,
-    /// When the request was due, from the start of its epoch.
-    pub offset: Duration,
-}
-
 /// Protocol-level reason why an Association epoch ended unsuccessfully.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaAssociationFailure {
+    /// No request was heard or answered in time.
     Timeout,
     PeerDisconnect(StaDisconnect),
     Rejected {
@@ -86,119 +66,139 @@ pub enum StaAssociationEvent {
     },
 }
 
-/// What the association asks for at one instant.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[must_use]
-pub enum StaAssociationPoll {
-    Idle,
-    /// Send this Association Request now.
-    Transmit(StaAssociationAttempt),
-}
-
-/// The association of a join: its requests, their deadline and what ends it. It changes where it
-/// lies: it is asked at each instant for the request that is due, takes each management frame of the
+/// The association of a join: its requests, their answer's time and what ends it. It changes where it
+/// lies: it says whether it owes a request, takes each management frame of the
 /// access point, and names the instant at which it is to be asked next
 /// ([`Self::next_deadline`]). Behind its success or its failure nothing more is asked of it.
+///
+/// The end of a request is of the one that is out: the station has one block for its frames, so the
+/// next request goes behind the last one's end.
 #[derive(Debug)]
 pub struct StaAssociationRuntime {
     local: OwnAddress,
     bssid: Bssid,
     security: LinkProtection,
-    stage: AssociationStage,
+    /// The requests that are left behind the last one.
+    left: u8,
+    at: At,
+    refusal: Refusal,
 }
 
-#[derive(Debug)]
-enum AssociationStage {
-    Initial(RequestEpoch),
-    /// The one behind a temporary refusal, which starts at its comeback time.
-    Returned(RequestEpoch),
+/// Where the last request stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum At {
+    /// The next one is to go.
+    Owed,
+    /// The access point put the station off, and the next one is to go then.
+    PutOff(Instant),
+    /// It is on its way.
+    Out,
+    /// It was heard, and its answer is awaited until then.
+    Heard(Instant),
 }
 
-#[derive(Clone, Copy, Debug)]
-struct RequestEpoch {
-    start: Instant,
-    deadline: Instant,
-    sent: u16,
-}
-
-impl RequestEpoch {
-    const fn new(start: Instant, policy: &StaAssociationPolicy) -> Self {
-        Self {
-            start,
-            deadline: start.saturating_add(policy.answer.get()),
-            sent: 0,
-        }
-    }
-
-    fn next_deadline(&self, policy: &StaAssociationPolicy) -> Instant {
-        policy
-            .offset(self.sent.saturating_add(1))
-            .map_or(self.deadline, |offset| self.start.saturating_add(offset))
-    }
+/// Whether the access point refused the station for a while already.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Refusal {
+    None,
+    Once,
 }
 
 impl StaAssociationRuntime {
+    /// Its first request is owed.
     pub const fn new(
         local: OwnAddress,
         bssid: Bssid,
         security: LinkProtection,
-        now: Instant,
         policy: &StaAssociationPolicy,
     ) -> Self {
         Self {
             local,
             bssid,
             security,
-            stage: AssociationStage::Initial(RequestEpoch::new(now, policy)),
+            left: policy.requests.get(),
+            at: At::Owed,
+            refusal: Refusal::None,
         }
     }
 
-    /// Advance to `now`: whether a new request is due.
+    /// Whether a request is to go at `now`.
+    pub fn owes_request(&self, now: Instant) -> bool {
+        match self.at {
+            At::Owed => true,
+            At::PutOff(until) => until <= now,
+            At::Out | At::Heard(_) => false,
+        }
+    }
+
+    /// A request that was owed goes at `now`.
+    pub fn request_goes(&mut self, now: Instant) {
+        if self.owes_request(now) {
+            self.left = self.left.saturating_sub(1);
+            self.at = At::Out;
+        }
+    }
+
+    /// The access point acknowledged the request that is out, at `now`: its answer is awaited for `within`.
+    pub fn request_heard(&mut self, now: Instant, within: Duration) {
+        if self.at == At::Out {
+            self.at = At::Heard(now.saturating_add(within));
+        }
+    }
+
+    /// Nobody acknowledged the request that is out.
     ///
     /// # Errors
     ///
-    /// The association is over: the access point did not answer in its time.
-    pub fn poll(
-        &mut self,
-        now: Instant,
-        policy: &StaAssociationPolicy,
-    ) -> Result<StaAssociationPoll, StaAssociationFailure> {
-        let epoch = match &mut self.stage {
-            AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => epoch,
-        };
-        if now >= epoch.deadline {
+    /// The association is over: no request is left.
+    pub const fn request_unheard(&mut self) -> Result<(), StaAssociationFailure> {
+        match self.at {
+            At::Out => self.again(),
+            At::Owed | At::PutOff(_) | At::Heard(_) => Ok(()),
+        }
+    }
+
+    /// Whether a request is out.
+    pub const fn request_out(&self) -> bool {
+        matches!(self.at, At::Out)
+    }
+
+    /// When the association is to be asked next: at the end of a comeback's wait, or of an answer's.
+    pub const fn next_deadline(&self) -> Option<Instant> {
+        match self.at {
+            At::PutOff(until) | At::Heard(until) => Some(until),
+            At::Owed | At::Out => None,
+        }
+    }
+
+    /// The access point did not answer in time, or the time came to which it put the station off, when it is `now`. The
+    /// request is owed then, and its time asks for nothing more: the last one may still be out.
+    ///
+    /// # Errors
+    ///
+    /// The association is over: no request is left.
+    pub fn on_deadline(&mut self, now: Instant) -> Result<(), StaAssociationFailure> {
+        match self.at {
+            At::Heard(until) if until <= now => self.again(),
+            At::PutOff(until) if until <= now => {
+                self.at = At::Owed;
+                Ok(())
+            }
+            At::Heard(_) | At::Owed | At::PutOff(_) | At::Out => Ok(()),
+        }
+    }
+
+    /// The next request is owed, if one is left.
+    const fn again(&mut self) -> Result<(), StaAssociationFailure> {
+        if self.left == 0 {
             return Err(StaAssociationFailure::Timeout);
         }
-        let ordinal = epoch.sent.saturating_add(1);
-        Ok(match policy.offset(ordinal) {
-            Some(offset) if now >= epoch.next_deadline(policy) => {
-                epoch.sent = ordinal;
-                StaAssociationPoll::Transmit(StaAssociationAttempt { ordinal, offset })
-            }
-            _ => StaAssociationPoll::Idle,
-        })
-    }
-
-    /// When the association next needs a poll: the end of a comeback wait,
-    /// the next scheduled request or the epoch's deadline.
-    pub fn next_deadline(&self, policy: &StaAssociationPolicy) -> Instant {
-        match &self.stage {
-            AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => {
-                epoch.next_deadline(policy)
-            }
-        }
-    }
-
-    /// The state deadline remains active while a request waits for a TX
-    /// credit. A retry's earlier due time is not a wake source in that wait.
-    pub(crate) fn response_deadline(&self) -> Instant {
-        match &self.stage {
-            AssociationStage::Initial(epoch) | AssociationStage::Returned(epoch) => epoch.deadline,
-        }
+        self.at = At::Owed;
+        Ok(())
     }
 
     /// Classify one extracted management frame for the selected peer,
-    /// received at `now`.
+    /// received at `now`. An answer may come before its request's end is told.
     pub fn observe_management_frame(
         &mut self,
         frame: &[u8],
@@ -229,7 +229,7 @@ impl StaAssociationRuntime {
     }
 
     /// Wait out one temporary refusal, then send a fresh Association Request
-    /// under a fresh deadline, as the vendor's `sta_recv_assoc` does: it
+    /// with as many requests as at first, as the vendor's `sta_recv_assoc` does: it
     /// disarms the association timer and arms `sta_assoc_comeback` for the
     /// comeback time and a margin. A second refusal, or one longer than the
     /// policy waits for, ends the association.
@@ -242,15 +242,16 @@ impl StaAssociationRuntime {
         now: Instant,
         policy: &StaAssociationPolicy,
     ) -> StaAssociationEvent {
-        if !matches!(self.stage, AssociationStage::Initial(_)) || comeback > policy.comeback {
+        if self.refusal == Refusal::Once || comeback > policy.comeback {
             return Self::fail(StaAssociationFailure::ComebackRefused { comeback });
         }
         // The station waits on its own clock, the image's monotonic time.
         let wait = comeback
             .span::<oer_portable_time_values::Monotonic>()
             .saturating_add(policy.comeback_margin.span());
-        self.stage =
-            AssociationStage::Returned(RequestEpoch::new(now.saturating_add(wait), policy));
+        self.refusal = Refusal::Once;
+        self.left = policy.requests.get();
+        self.at = At::PutOff(now.saturating_add(wait));
         StaAssociationEvent::Going
     }
 
