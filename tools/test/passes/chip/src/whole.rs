@@ -18,12 +18,12 @@ use core::num::NonZeroU16;
 use core::pin::pin;
 use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, Waker};
-use oer_hil_plan::radio::{AHEAD, CREDITS, DATAGRAMS, NEIGHBORS, PLACES, SIZE, Shares};
+use oer_hil_plan::radio::{self as plan, AHEAD, CREDITS, DATAGRAMS, PLACES, SIZE, Shares};
 use oer_hil_plan::{CONNECTIONS, ECHO, TERMS};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
 use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_bridges_ieee80211_ethernet::{Lanes, Port, Radio, RadioEnd as _};
+use oer_protocols_bridges_ieee80211_ethernet::{Lanes, Port, Radio, RadioEnd};
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{BackoffDraw, BackoffSource, Signal};
@@ -79,6 +79,12 @@ type Storage<'t, B> = ConnectionStorage<
     2,
     1,
 >;
+/// The image's, and of a radio of both roles one more, as its image has: a network's port counts the other's link too.
+const NEIGHBORS: usize = if plan::NEIGHBORS > PEERS {
+    plan::NEIGHBORS
+} else {
+    PEERS
+};
 type Net<'t, B, P, S> =
     Service<'t, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, (), (), S>;
 type Udp<'t, B> = Socket<'t, 't, B, SIZE, DATAGRAMS, CREDITS>;
@@ -277,8 +283,8 @@ impl<P, E, V> Reads<P, E, V> for Rounds {
 }
 
 /// The bridge's end with its wakes, as the composition joins them.
-pub(crate) struct Joined<'a, 't, B>(pub(crate) &'a mut NetRadio<'t, B>);
-impl<'t, B: Brand + 't> NetworkWake for Joined<'_, 't, B> {
+pub(crate) struct Joined<'a, R>(pub(crate) &'a mut R);
+impl<R: RadioEnd<PortRoom, PortLent, PEERS, MSDU>> NetworkWake for Joined<'_, R> {
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
         let signal = |polled: Poll<()>| match polled {
             Poll::Ready(()) => Signal::Raised,
@@ -290,16 +296,16 @@ impl<'t, B: Brand + 't> NetworkWake for Joined<'_, 't, B> {
         }
     }
 }
-impl<'t, B: Brand + 't> Receives<PortLent, PEERS> for Joined<'_, 't, B> {
+impl<R: Receives<PortLent, PEERS>> Receives<PortLent, PEERS> for Joined<'_, R> {
     fn round_begins(&mut self) {
         self.0.round_begins();
     }
     type Cell<'n>
-        = <NetRadio<'t, B> as Receives<PortLent, PEERS>>::Cell<'n>
+        = <R as Receives<PortLent, PEERS>>::Cell<'n>
     where
         Self: 'n;
     type Places<'n>
-        = <NetRadio<'t, B> as Receives<PortLent, PEERS>>::Places<'n>
+        = <R as Receives<PortLent, PEERS>>::Places<'n>
     where
         Self: 'n;
     fn room(&self, peer: Peer<PEERS>) -> Room {
@@ -317,9 +323,9 @@ impl<'t, B: Brand + 't> Receives<PortLent, PEERS> for Joined<'_, 't, B> {
         Receives::<PortLent, PEERS>::places(&mut *self.0, peer, most)
     }
 }
-impl<'t, B: Brand + 't> Sends<PortRoom, PEERS, MSDU> for Joined<'_, 't, B> {
-    const BUFFERS: usize = LENT;
-    type Stands = BelowTheLevel;
+impl<R: Sends<PortRoom, PEERS, MSDU>> Sends<PortRoom, PEERS, MSDU> for Joined<'_, R> {
+    const BUFFERS: usize = R::BUFFERS;
+    type Stands = R::Stands;
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.0.linked(peer, station, sleeps);
     }
@@ -330,7 +336,7 @@ impl<'t, B: Brand + 't> Sends<PortRoom, PEERS, MSDU> for Joined<'_, 't, B> {
         self.0.raised()
     }
     type Way<'n>
-        = <NetRadio<'t, B> as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
+        = <R as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
     where
         Self: 'n;
     fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {

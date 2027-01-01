@@ -40,10 +40,16 @@ pub trait Table: 'static {
     type Heard: Hears;
 }
 
-/// The staging places: a whole window behind a frame that is missing, the units that the network holds and those
+/// The staging places: a whole window behind a frame that is missing, the units that each network holds and those
 /// of the controller, and one that is free, through which the ring is read. So none that was acknowledged is
 /// refused for a missing one of its own TID.
-pub const STAGING: usize = WINDOW + UNITS + HEARD + 1;
+pub const STAGING: usize = WINDOW + NETWORKS * UNITS + HEARD + 1;
+/// The networks behind the radio, one a role. Each has units of its own, so one that is slow holds none of the other's.
+const NETWORKS: usize = if cfg!(feature = "station-and-access-point") {
+    2
+} else {
+    1
+};
 /// The receive side's buffers, one MPDU a buffer: the ring's, one for each staging place, and three spares.
 pub(crate) const RECEIVED: usize = RING + STAGING + 3;
 /// The buffers of the transmit side for the network's frames: a chain on the air, and one that is gathered meanwhile

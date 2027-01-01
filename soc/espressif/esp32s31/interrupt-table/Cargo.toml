@@ -20,8 +20,14 @@ network-on-hart-1 = ["second-hart"]
 network = ["dep:oer-protocols-network-runtime"]
 ## A Wi-Fi station: the radio in that role.
 station = ["radio"]
-## An access point: the radio in that one. An image has one of the two.
+## An access point: the radio in that one.
 access-point = ["radio", "oer-soc-espressif-esp32s31-ieee80211?/access-point"]
+## Both on one radio, each with a network of its own.
+station-and-access-point = [
+    "station",
+    "access-point",
+    "oer-soc-espressif-esp32s31-ieee80211?/station-and-access-point",
+]
 ## What the two are over: the data's level, its alarm, the MAC's handler and the curve's engine, with the radio's places
 ## and its start. A role's feature asks for it, and nobody else.
 radio = [

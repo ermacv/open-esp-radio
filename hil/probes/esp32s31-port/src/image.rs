@@ -365,8 +365,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .map_err(|_| oer_soc_espressif_family_platform_runtime::name!("factory-address"; 32))?;
     let identity = Identity {
         seed,
-        station: addresses.station,
-        ap: addresses.access_point,
+        station: addresses.station(),
+        ap: addresses.access_point(),
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
 

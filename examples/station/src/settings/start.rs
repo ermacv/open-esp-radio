@@ -1,6 +1,6 @@
 //! These settings as the radio of the ESP32-S31 takes them.
 
-use oer::esp32s31::station::{self, Caps, RfPolicy, Scan, Settings};
+use oer::esp32s31::station::{self, Caps, Numbers, RfPolicy, Scan, Settings};
 use oer::station::{
     ArbiterPolicy, Decibels, ScanEnds, StaPhyRequest, StationListenInterval, Width,
 };
@@ -14,26 +14,28 @@ static SCAN: Scan<{ super::CHANNELS.len() }> =
     };
 
 pub static SETTINGS: Settings = Settings {
-    scan: match SCAN.lent() {
-        Some(scan) => scan,
-        None => panic!("there is one"),
-    },
-    wide_channels: &[],
-    first: SCAN.first(),
     rf: RfPolicy::vendor(Duration::from_secs(1)),
     failing: &super::FAILING,
-    station: super::STATION,
     arbiter: match ArbiterPolicy::DEFAULT.alone::<Caps>() {
         Ok(policy) => policy,
         Err(_) => panic!("the times fit together"),
     },
-    dwell: Duration::from_millis(120),
-    scan_ends: ScanEnds::BehindTheLast,
-    skipped_absences: 3,
-    access_point_margin: Decibels::new(10),
-    listen_interval: StationListenInterval::DEFAULT,
-    block_ack: &super::BLOCK_ACK,
-    joins: super::JOINS,
+    role: Numbers {
+        scan: match SCAN.lent() {
+            Some(scan) => scan,
+            None => panic!("there is one"),
+        },
+        wide_channels: &[],
+        first: SCAN.first(),
+        station: super::STATION,
+        dwell: Duration::from_millis(120),
+        scan_ends: ScanEnds::BehindTheLast,
+        skipped_absences: 3,
+        access_point_margin: Decibels::new(10),
+        listen_interval: StationListenInterval::DEFAULT,
+        block_ack: &super::BLOCK_ACK,
+        joins: super::JOINS,
+    },
 };
 
 /// Every format that the radio has, 20 MHz wide.

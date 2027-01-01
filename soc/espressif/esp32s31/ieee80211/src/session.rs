@@ -9,6 +9,9 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Engine as CurveEng
 use oer_portable_memory_hand_over::exchange::Answering;
 use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::Timer;
+use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
+use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
+use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::token::TokenAsker;
 use oer_protocols_ieee80211_runtime::curve;
@@ -100,6 +103,16 @@ impl<T: Table> Session<T> {
 }
 
 /// Serve the questions for the curve's engine for good.
-pub async fn curve<A>(engine: &mut impl CurveEngine, mut answers: CurveAnswers<A>) {
+pub async fn curve(engine: &mut impl CurveEngine, mut answers: impl curve::Askers) {
     curve::serve(engine, &mut answers).await
+}
+
+/// The application's numbers: the radio's own, said once whatever its roles are, and those of its role, or of each of them.
+pub struct Settings<C: InstanceChannel, R> {
+    /// When the PHY is tracked and what a pass does, and how long RF stays open for nobody.
+    pub rf: RfPolicy,
+    pub failing: &'static RadioPolicy,
+    /// How visits of other channels lie beside the link, and between two beacons of ours.
+    pub arbiter: CheckedArbiterPolicy<C>,
+    pub role: R,
 }

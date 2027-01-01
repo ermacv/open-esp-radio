@@ -20,7 +20,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssChannel, Ieee80211Capabilities, SignalMetadata,
 };
 use oer_protocols_ieee80211_core_arbiter::{
-    AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterEnd, MoveOrder,
+    AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterEnd, MoveDone, MoveOrder,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointTickets, Announced, BssCommand, BssEnd, ClientCommand, ClientEnd,
@@ -229,6 +229,8 @@ enum Switch<C> {
     Asked(C),
     /// They were.
     Told(C, Announced),
+    /// The radio goes there with the network.
+    Goes(C),
 }
 
 /// The machine from one run of the radio to the next.
@@ -579,7 +581,7 @@ impl<
 
     /// Where the radio is to go with the network: as its clients were told.
     pub(crate) fn moves(
-        &self,
+        &mut self,
         to: BssChannel<K>,
         at: Instant,
     ) -> Arbitrated<PortChannel<BssChannel<K>>> {
@@ -590,11 +592,14 @@ impl<
                 let go = BssMove::new(announced, not_after, |_| {
                     Ok::<_, Infallible>(to.supported())
                 });
+                self.side.switch = Switch::Goes(to);
                 match go {
                     Ok(go) => Arbitrated::Moves(Move::Bss(go)),
                 }
             }
-            Switch::Told(..) | Switch::Asked(_) | Switch::Nothing => Arbitrated::StaysHere,
+            Switch::Told(..) | Switch::Asked(_) | Switch::Goes(_) | Switch::Nothing => {
+                Arbitrated::StaysHere
+            }
         }
     }
 }
@@ -873,6 +878,17 @@ impl<
             .into_iter()
             .flatten()
             .min()
+    }
+
+    fn moved(&mut self, done: MoveDone) {
+        let Switch::Goes(to) = self.side.switch else {
+            return;
+        };
+        self.side.switch = Switch::Nothing;
+        // A network that is to stop says that instead.
+        if let (MoveDone::Moved, Stands::Serves) = (done, &self.side.stands) {
+            self.side.owes = Owes::Tells(News::Serves(to.channel()));
+        }
     }
 
     fn not_started(&mut self, now: Instant, on: On, why: Unreached) {

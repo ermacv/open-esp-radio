@@ -40,9 +40,9 @@ use oer_portable_memory_placement::{
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 use oer_protocols_bridges_ieee80211_ethernet as bridge;
-use oer_protocols_bridges_ieee80211_ethernet::{Marks, RadioEnd as _};
+use oer_protocols_bridges_ieee80211_ethernet::Marks;
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_lower_mac::{Layout, Signal};
+use oer_protocols_ieee80211_contracts_lower_mac::{FrameRoom, Layout, Signal};
 use oer_protocols_ieee80211_core_datapath::engine::{
     FragmentContext, Peer, RxRefusals, UnitsInParts,
 };
@@ -315,15 +315,18 @@ impl<
     }
 }
 
-/// The radio's end of the bridge, for the program's life.
-pub struct Net<
+/// The ends that one network's [`Bridge`] is made into.
+pub(crate) struct NetPlaces<
     T: Table,
     H: Lends,
     const PEERS: usize,
     const PLACE: usize,
     const BUFFERS: usize,
     const LANE: usize,
->(&'static mut NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE>);
+> {
+    radio: MaybeUninit<NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+    port: MaybeUninit<NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+}
 
 impl<
     T: Table,
@@ -332,7 +335,55 @@ impl<
     const PLACE: usize,
     const BUFFERS: usize,
     const LANE: usize,
-> NetworkWake for Net<T, H, PEERS, PLACE, BUFFERS, LANE>
+> NetPlaces<T, H, PEERS, PLACE, BUFFERS, LANE>
+{
+    /// The places, empty.
+    pub(crate) const fn new() -> Self {
+        Self {
+            radio: MaybeUninit::uninit(),
+            port: MaybeUninit::uninit(),
+        }
+    }
+
+    /// The radio's end and the network's of the bridge `between`, for the network of `interface`. `notify` pends the
+    /// data's level.
+    pub(crate) fn bridged(
+        &'static mut self,
+        between: &'static mut Bridge<T, H, PEERS, PLACE, BUFFERS, LANE>,
+        interface: bridge::Interface,
+        notify: impl Fn() -> T::Notify,
+    ) -> (
+        &'static mut NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE>,
+        &'static mut NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>,
+    ) {
+        let lanes = between.lanes.write(bridge::Lanes::new(
+            AtomicWaker::new(),
+            AtomicWaker::new(),
+            notify(),
+            notify(),
+            notify(),
+            notify(),
+        ));
+        lanes.split(
+            &mut between.marks,
+            (&mut self.radio, &mut self.port),
+            interface,
+        )
+    }
+}
+
+/// The radio's end `R` of its networks, one or two, for the program's life: it lends rooms `B` and gives units `L`.
+pub struct Net<R: 'static, B, L, const PEERS: usize>(&'static mut R, PhantomData<fn() -> (B, L)>);
+
+impl<R, B, L, const PEERS: usize> Net<R, B, L, PEERS> {
+    pub(crate) const fn new(networks: &'static mut R) -> Self {
+        Self(networks, PhantomData)
+    }
+}
+
+impl<R, B, L, const PEERS: usize> NetworkWake for Net<R, B, L, PEERS>
+where
+    R: bridge::RadioEnd<B, L, PEERS, MSDU>,
 {
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
         let signal = |ready: Poll<()>| match ready {
@@ -346,30 +397,24 @@ impl<
     }
 }
 
-impl<
-    T: Table,
-    H: Lends,
-    const PEERS: usize,
-    const PLACE: usize,
-    const BUFFERS: usize,
-    const LANE: usize,
-> Receives<Unit<H, PLACE>, PEERS> for Net<T, H, PEERS, PLACE, BUFFERS, LANE>
+impl<R, B, L, const PEERS: usize> Receives<L, PEERS> for Net<R, B, L, PEERS>
+where
+    R: Receives<L, PEERS>,
 {
     fn round_begins(&mut self) {
         self.0.round_begins();
     }
     type Cell<'n>
-        = <NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE> as Receives<Unit<H, PLACE>, PEERS>>::Cell<'n>
+        = R::Cell<'n>
     where
         Self: 'n;
     type Places<'n>
-        =
-        <NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE> as Receives<Unit<H, PLACE>, PEERS>>::Places<'n>
+        = R::Places<'n>
     where
         Self: 'n;
 
     fn room(&self, peer: Peer<PEERS>) -> HasRoom {
-        Receives::<Unit<H, PLACE>, PEERS>::room(&*self.0, peer)
+        self.0.room(peer)
     }
     fn give(
         &mut self,
@@ -377,24 +422,20 @@ impl<
         first: First,
         most: NonZeroU16,
     ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
-        Receives::<Unit<H, PLACE>, PEERS>::give(&mut *self.0, peer, first, most)
+        self.0.give(peer, first, most)
     }
     fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
-        Receives::<Unit<H, PLACE>, PEERS>::places(&mut *self.0, peer, most)
+        self.0.places(peer, most)
     }
 }
 
-impl<
-    T: Table,
-    H: Lends,
-    const PEERS: usize,
-    const PLACE: usize,
-    const BUFFERS: usize,
-    const LANE: usize,
-> Sends<Lendable<H, PLACE, BUFFERS>, PEERS, MSDU> for Net<T, H, PEERS, PLACE, BUFFERS, LANE>
+impl<R, B, L, const PEERS: usize> Sends<B, PEERS, MSDU> for Net<R, B, L, PEERS>
+where
+    B: FrameRoom,
+    R: Sends<B, PEERS, MSDU>,
 {
-    const BUFFERS: usize = LENT;
-    type Stands = <T as Table>::Network;
+    const BUFFERS: usize = R::BUFFERS;
+    type Stands = R::Stands;
 
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
         self.0.linked(peer, station, sleeps);
@@ -406,23 +447,19 @@ impl<
         self.0.raised()
     }
     type Way<'n>
-        = <NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE> as Sends<
-        Lendable<H, PLACE, BUFFERS>,
-        PEERS,
-        MSDU,
-    >>::Way<'n>
+        = R::Way<'n>
     where
         Self: 'n;
 
     fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
-        Sends::<Lendable<H, PLACE, BUFFERS>, PEERS, MSDU>::way(&mut *self.0, peer)
+        self.0.way(peer)
     }
-    fn answer(&mut self) -> Option<Answer<Lendable<H, PLACE, BUFFERS>, PEERS, MSDU>> {
+    fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
         self.0.answer()
     }
 }
 
-/// Where the port and the network behind it lie: what of a role's places is the radio's.
+/// Where the port lies: what of a role's places is the radio's, whatever networks are behind it.
 pub(crate) struct RadioPlaces<
     T: Table,
     H: Lends,
@@ -430,7 +467,6 @@ pub(crate) struct RadioPlaces<
     const PLACE: usize,
     const BUFFERS: usize,
     const QUEUES: usize,
-    const LANE: usize,
 > {
     link: MaybeUninit<Link<T::Notify>>,
     ring: MaybeUninit<RingParts<H, PLACE>>,
@@ -439,8 +475,6 @@ pub(crate) struct RadioPlaces<
     air: MaybeUninit<Air<PEERS, BUFFERS>>,
     fragments: Fragments,
     counted: MaybeUninit<CountedDesk<T>>,
-    net_radio: MaybeUninit<NetRadio<T, H, PEERS, PLACE, BUFFERS, LANE>>,
-    net_port: MaybeUninit<NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>>,
     unit_lane: HeardLane<H, PEERS, PLACE>,
     secret: secret::Desk,
     making: MaybeUninit<secret::Making<'static>>,
@@ -458,8 +492,7 @@ impl<
     const PLACE: usize,
     const BUFFERS: usize,
     const QUEUES: usize,
-    const LANE: usize,
-> RadioPlaces<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE>
+> RadioPlaces<T, H, PEERS, PLACE, BUFFERS, QUEUES>
 {
     /// The places, empty.
     pub(crate) const fn new() -> Self {
@@ -471,8 +504,6 @@ impl<
             air: MaybeUninit::uninit(),
             fragments: [const { FragmentContext::new() }; LEAST_CONTEXTS],
             counted: MaybeUninit::uninit(),
-            net_radio: MaybeUninit::uninit(),
-            net_port: MaybeUninit::uninit(),
             unit_lane: Circulation::new(),
             secret: secret::Desk::new(),
             making: MaybeUninit::uninit(),
@@ -484,21 +515,44 @@ impl<
     }
 }
 
-/// The state that the receive path and the bridge to the network read and write without the cache, each in a static of the image's.
-pub struct Uncached<
-    T: Table,
-    H: Lends,
-    const PEERS: usize,
-    const PLACE: usize,
-    const BUFFERS: usize,
-    const LANE: usize,
-    const PORT: usize,
-> {
+/// The state that the receive path and the bridge `B` to the networks read and write without the cache, each in a static of the
+/// image's.
+pub struct Uncached<H: Lends, B: 'static, const PLACE: usize, const PORT: usize> {
     pub ring: Lies<'static, MaybeUninit<Ring<H, PLACE>>>,
     pub stages: Lies<'static, Stages<H>>,
     pub between: Lies<'static, Between<H>>,
     pub port: Lies<'static, Ground<PORT>>,
-    pub bridge: Lies<'static, Bridge<T, H, PEERS, PLACE, BUFFERS, LANE>>,
+    pub bridge: Lies<'static, B>,
+}
+
+/// It without the bridge.
+pub(crate) struct OfThePort<H: Lends, const PLACE: usize, const PORT: usize> {
+    ring: Lies<'static, MaybeUninit<Ring<H, PLACE>>>,
+    stages: Lies<'static, Stages<H>>,
+    between: Lies<'static, Between<H>>,
+    port: Lies<'static, Ground<PORT>>,
+}
+
+impl<H: Lends, B, const PLACE: usize, const PORT: usize> Uncached<H, B, PLACE, PORT> {
+    /// The bridge, for the networks' ends, and what is the port's.
+    pub(crate) fn parts(self) -> (&'static mut B, OfThePort<H, PLACE, PORT>) {
+        let Self {
+            ring,
+            stages,
+            between,
+            port,
+            bridge,
+        } = self;
+        (
+            bridge.into_mut(),
+            OfThePort {
+                ring,
+                stages,
+                between,
+                port,
+            },
+        )
+    }
 }
 
 /// The radio's ends of the lanes of the data's level: those of its own, `R`, and of the role, `E`.
@@ -519,15 +573,15 @@ pub(crate) struct Laid<
     const PLACE: usize,
     const BUFFERS: usize,
     const QUEUES: usize,
-    const LANE: usize,
     R,
     E,
     O,
+    N,
     const ENGINE: usize,
     const PORT: usize,
     const GIVEN: usize,
 > {
-    pub(crate) level: Start<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE, R, E, O, ENGINE, PORT>,
+    pub(crate) level: Start<T, H, PEERS, PLACE, BUFFERS, QUEUES, R, E, O, N, ENGINE, PORT>,
     pub(crate) session: Session<T>,
     /// The controller's end of the received frames.
     pub(crate) units: ControllerUnits<'static, O, Unit<H, PLACE>, Meta, PEERS, HEARD>,
@@ -546,24 +600,21 @@ pub(crate) struct Laid<
     /// The radio's stop: the application's end, and the controller's.
     pub(crate) stop: RadioStop<'static>,
     pub(crate) stops: RadioStopAnswers<'static>,
-    pub(crate) net: &'static mut NetPort<T, H, PEERS, PLACE, BUFFERS, LANE>,
 }
 
 /// What the radio is laid by, beside its places.
 pub(crate) struct Laying<
-    T: Table,
     H: Lends,
-    const PEERS: usize,
     const PLACE: usize,
     const BUFFERS: usize,
-    const LANE: usize,
     R,
     E,
     O,
+    N,
     const ENGINE: usize,
     const PORT: usize,
 > {
-    pub(crate) uncached: Uncached<T, H, PEERS, PLACE, BUFFERS, LANE, PORT>,
+    pub(crate) uncached: OfThePort<H, PLACE, PORT>,
     pub(crate) engine: &'static mut Ground<ENGINE>,
     pub(crate) dma: Dma<H::Brand, PLACE, BUFFERS>,
     pub(crate) found: Found,
@@ -571,15 +622,15 @@ pub(crate) struct Laying<
     /// The radio's ends of the lanes, but for the received frames'.
     pub(crate) radio: R,
     pub(crate) role: E,
-    /// Whose network it is.
-    pub(crate) network: bridge::Interface,
+    /// The radio's end of its networks.
+    pub(crate) net: N,
     /// What the application says of the radio.
     pub(crate) rf: RfPolicy,
     pub(crate) cap: Option<Mbm>,
     pub(crate) first: PortOn,
 }
 
-/// Lay the radio in `places`: its buffers, the receive side, the bridge to the network, and the lanes that hang on no role.
+/// Lay the radio in `places`: its buffers, the receive side, and the lanes that hang on no role.
 /// Nothing of it runs. `notify` pends the data's level.
 ///
 /// In its one caller's frame: the program starts by it, on the stack that is the application's behind that.
@@ -591,18 +642,18 @@ pub(crate) fn laid<
     const PLACE: usize,
     const BUFFERS: usize,
     const QUEUES: usize,
-    const LANE: usize,
     R,
     E,
     O: Single + 'static,
+    N,
     const ENGINE: usize,
     const PORT: usize,
     const GIVEN: usize,
 >(
-    places: &'static mut RadioPlaces<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE>,
-    laying: Laying<T, H, PEERS, PLACE, BUFFERS, LANE, R, E, O, ENGINE, PORT>,
+    places: &'static mut RadioPlaces<T, H, PEERS, PLACE, BUFFERS, QUEUES>,
+    laying: Laying<H, PLACE, BUFFERS, R, E, O, N, ENGINE, PORT>,
     notify: impl Fn() -> T::Notify,
-) -> Laid<T, H, PEERS, PLACE, BUFFERS, QUEUES, LANE, R, E, O, ENGINE, PORT, GIVEN> {
+) -> Laid<T, H, PEERS, PLACE, BUFFERS, QUEUES, R, E, O, N, ENGINE, PORT, GIVEN> {
     let Laying {
         uncached,
         engine,
@@ -619,7 +670,7 @@ pub(crate) fn laid<
         of_units,
         radio: radio_end,
         role,
-        network,
+        net,
         rf,
         cap,
         first,
@@ -668,22 +719,6 @@ pub(crate) fn laid<
     );
     let rx = RxSide::new::<BUFFERS>(arena, uncached.stages, down);
 
-    // The bridge to the network.
-    let between = uncached.bridge.into_mut();
-    let lanes = between.lanes.write(bridge::Lanes::new(
-        AtomicWaker::new(),
-        AtomicWaker::new(),
-        notify(),
-        notify(),
-        notify(),
-        notify(),
-    ));
-    let (net_radio, net) = lanes.split(
-        &mut between.marks,
-        (&mut places.net_radio, &mut places.net_port),
-        network,
-    );
-
     let whole = places.unit_lane.split(Grant::of(of_units));
     let up = Up::new(RadioUnits {
         desk: UnitDesk::new::<WINDOW, STAGING>(whole.tickets, HEARD_SHARES),
@@ -717,7 +752,7 @@ pub(crate) fn laid<
             port: uncached.port,
             air: &mut places.air,
             fragments: &mut places.fragments,
-            net: Net(net_radio),
+            net,
             lanes: LevelLanes {
                 radio: radio_end,
                 role,
@@ -751,7 +786,6 @@ pub(crate) fn laid<
         counted,
         stop,
         stops,
-        net,
     }
 }
 
@@ -791,10 +825,10 @@ pub struct Start<
     const PLACE: usize,
     const BUFFERS: usize,
     const QUEUES: usize,
-    const LANE: usize,
     R,
     E,
     O,
+    N,
     const ENGINE: usize,
     const PORT: usize,
 > {
@@ -810,7 +844,7 @@ pub struct Start<
     pub(crate) port: Lies<'static, Ground<PORT>>,
     pub(crate) air: &'static mut MaybeUninit<Air<PEERS, BUFFERS>>,
     pub(crate) fragments: &'static mut Fragments,
-    pub(crate) net: Net<T, H, PEERS, PLACE, BUFFERS, LANE>,
+    pub(crate) net: N,
     pub(crate) lanes: LevelLanes<R, E, Up<'static, O, Unit<H, PLACE>, Meta, PEERS, HEARD>>,
     pub(crate) counts: Counts<T>,
     /// This task is pended by it: of the controller's commands, and of a frame that it read.
@@ -822,22 +856,26 @@ pub struct Start<
     pub(crate) clock: SystemClock,
 }
 
-/// The statics of a role's radio and the types of this module over its numbers: of what its port keeps
+/// The statics of a role's radio and the types of this module over its numbers: of what it asks of its table, what its port keeps
 /// ([`Layout`]), its peers, the buffers of the engine's own frames, the blocks that its controller has for good, its engine,
-/// the radio's ends of its lanes, which of the chip's addresses it is, and the receive agreements that a peer may have.
+/// the radio's ends of its lanes, the bridge to its networks with the radio's end of them, its addresses with what the data of
+/// each interface goes by, and an interface of the engine, which counts for all of it.
 ///
 /// A static takes its type's numbers as constants, so they are here. The module that calls it has the brands `OfRadio` and
 /// `OfUnits` of the lanes, and the engine's type over them.
 macro_rules! radio_of_a_role {
     (
+        table: $Table:ident,
         layout: $Layout:ty,
         peers: $peers:expr,
         engine_s_own: $own:expr,
         given: $given:expr,
         engine: $Engine:ident,
         lanes: $RoleEnd:ty,
-        address: $address:ident,
-        agreements: $agreements:expr,
+        bridge: $Bridges:ident,
+        network: $Network:ident,
+        interfaces: |$identity:ident| $interfaces:expr,
+        counted: |$engine:ident| $counted:expr,
     ) => {
         use core::convert::Infallible;
         use core::mem::MaybeUninit;
@@ -870,6 +908,16 @@ macro_rules! radio_of_a_role {
         use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::radio::RestParts;
         use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
         use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+
+        /// What the data of an interface goes by as no network runs, its peer with `agreements`.
+        fn of_an_interface(agreements: BankShare) -> InterfacePolicy<Caps, ()> {
+            InterfacePolicy {
+                bss: BssData::unknown(),
+                rts: RtsThreshold::Off,
+                agreements,
+                rates: (),
+            }
+        }
 
         /// The peers of the engine.
         pub const PEERS: usize = $peers;
@@ -920,12 +968,15 @@ macro_rules! radio_of_a_role {
         pub type Ring = port::Ring<Lent, PLACE>;
         pub type Stages = port::Stages<Lent>;
         pub type Between = port::Between<Lent>;
-        pub type Bridge<T> = port::Bridge<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
-        pub type Uncached<T, const PORT: usize> =
-            port::Uncached<T, Lent, PEERS, PLACE, BUFFERS, LANE, PORT>;
-        /// The port that the network behind the radio has.
+        /// What one network and the data's level write between them.
+        type OneBridge<T> = port::Bridge<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
+        pub type Uncached<T, const PORT: usize> = port::Uncached<Lent, $Bridges<T>, PLACE, PORT>;
+        type NetPlaces<T> = port::NetPlaces<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
+        type NetRadio<T> = port::NetRadio<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
+        /// The port that a network behind the radio has.
         pub type NetPort<T> = port::NetPort<T, Lent, PEERS, PLACE, BUFFERS, LANE>;
-        type RadioPlaces<T> = port::RadioPlaces<T, Lent, PEERS, PLACE, BUFFERS, QUEUES, LANE>;
+        type Net<T> = port::Net<$Network<T>, port::Lendable<Lent, PLACE, BUFFERS>, Unit, PEERS>;
+        type RadioPlaces<T> = port::RadioPlaces<T, Lent, PEERS, PLACE, BUFFERS, QUEUES>;
         type RxParts = port::RxParts<Lent, PLACE>;
         type PortOf<'h, T> = port::PortOf<'h, T, $Layout>;
         /// The port's parts, which every installation's port borrows. Their type names the lines that the program lends.
@@ -947,10 +998,10 @@ macro_rules! radio_of_a_role {
             PLACE,
             BUFFERS,
             QUEUES,
-            LANE,
             radio::RadioEnd<'static, OfRadio, PortOn>,
             $RoleEnd,
             OfUnits,
+            Net<T>,
             ENGINE,
             PORT,
         >;
@@ -958,7 +1009,7 @@ macro_rules! radio_of_a_role {
         // The two operations below are the macro's: the type of an engine has the brand of its installation, which is
         // made in the second and none before, and the parts of the role over it. No parameter of a function says that of
         // the engine that `level::serve` takes, whatever its role is.
-        impl<T: Table> Reads<RolePort<'_, '_, '_, T>, $Engine<'_, '_, '_, '_, T>, T::Heard>
+        impl<T: $Table> Reads<RolePort<'_, '_, '_, T>, $Engine<'_, '_, '_, '_, T>, T::Heard>
             for port::Counts<T>
         {
             fn read(
@@ -969,9 +1020,8 @@ macro_rules! radio_of_a_role {
                 cx: &mut Context<'_>,
             ) {
                 let flowing = || {
-                    engine
-                        .interface()
-                        .map(|flowing| (flowing.refusals(), flowing.units_in_parts()))
+                    let $engine = engine;
+                    $counted.map(|flowing| (flowing.refusals(), flowing.units_in_parts()))
                 };
                 self.answer(port, flowing, heard, cx);
             }
@@ -984,7 +1034,7 @@ macro_rules! radio_of_a_role {
         /// the session, and the port of the next one is over the parts of a radio that rests: it reaches a register
         /// behind the MAC alone, which its first start asks the session for. So it may be made while the session takes
         /// the PHY down.
-        pub fn data_level<T: Table, const ENGINE: usize, const PORT: usize>(
+        pub fn data_level<T: $Table, const ENGINE: usize, const PORT: usize>(
             start: Start<T, ENGINE, PORT>,
             line: T::Line<'_>,
             timer: &impl Timer,
@@ -1066,15 +1116,10 @@ macro_rules! radio_of_a_role {
                                 engine.lay(),
                                 (Gathers::SHARES, LENDING),
                                 RECEIVE,
-                                (
-                                    identity.addresses.$address,
-                                    InterfacePolicy {
-                                        bss: BssData::unknown(),
-                                        rts: RtsThreshold::Off,
-                                        agreements: $agreements,
-                                        rates: (),
-                                    },
-                                ),
+                                {
+                                    let $identity = identity;
+                                    $interfaces
+                                },
                                 data,
                                 gate,
                                 fragments,

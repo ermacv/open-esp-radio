@@ -11,6 +11,8 @@ description = "Passes of the data engine over the ESP32-S31's own port, built fo
 [features]
 ## The programs of an access point: the composition's has places for clients, which a station's image names none of.
 access-point = ["oer-soc-espressif-esp32s31-ieee80211/access-point"]
+## The program of both roles.
+station-and-access-point = ["access-point", "oer-soc-espressif-esp32s31-ieee80211/station-and-access-point"]
 
 [[bin]]
 name = "oer-tools-test-passes-chip"
@@ -36,6 +38,13 @@ bench = false
 name = "oer-tools-test-passes-access-point"
 path = "src/served.rs"
 required-features = ["access-point"]
+test = false
+bench = false
+
+[[bin]]
+name = "oer-tools-test-passes-both"
+path = "src/both.rs"
+required-features = ["station-and-access-point"]
 test = false
 bench = false
 
@@ -106,6 +115,13 @@ image = "oer-hil-images-station"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-access-point"
+chip = "esp32s31"
+bus = "devices"
+words = "tools/test/passes/radio.toml"
+image = "oer-hil-images-access-point"
+
+[[package.metadata.passes]]
+program = "oer-tools-test-passes-both"
 chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"

@@ -68,6 +68,7 @@ The application's Start ends once: `Serves`, with the channel, `GivenUp` or `Rep
 
 - **The arbiter alone says when the network starts and stops, and where.** The controller tells it that the network is
   wanted, on its own channel (`AccessPointPolicy::on`) where no station's link names another, or is wanted no more.
+- A network that went to another channel with the station is told as `Serves` there, once the radio stands on it.
 - A network that is over is told as `Interrupted`, with the instant of the next attempt, and as `Serves` when it runs again; one that is
   given up with no Start waiting is `Down`. One that stops for the station beside it `GivesWay`, which is no failure.
 - The network goes with the Start, which lends it: the controller has its copy for as long as it is wanted.
