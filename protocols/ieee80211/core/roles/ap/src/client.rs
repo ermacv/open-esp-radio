@@ -28,7 +28,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 };
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
-    Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApEapol, RsnApError, RsnApHandshake, RsnApMessage,
+    Message1, Message3, RSN_AP_REPLAY_WINDOW, RsnApConnected, RsnApEapol, RsnApError,
+    RsnApHandshake, RsnApMessage,
 };
 use oer_protocols_ieee80211_core_security_rsn::{EapolKeyFrame, Pmk};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
@@ -235,6 +236,8 @@ pub enum ApLeaveCause {
     AssociationTimeout,
     /// It did not answer a handshake message or any of its repeats.
     HandshakeTimeout,
+    /// It did not answer a message that brought it the group's new key, or any of its repeats.
+    GroupKeyTimeout,
     /// Its Message 2 named other security elements than its association.
     SecurityMismatch,
     /// It was not heard for the policy's inactivity.
@@ -351,14 +354,117 @@ pub(crate) enum Exchanging {
     Await(Attempt, Instant),
 }
 
+/// Which of the group's keys a client was told of, against the newest that there are.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Names {
+    Newest,
+    Older,
+    /// One of its messages named these and one those, and which the client took is not asked.
+    Either,
+}
+
+impl Names {
+    const fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Newest, Self::Newest) => Self::Newest,
+            (Self::Older, Self::Older) => Self::Older,
+            (Self::Newest | Self::Older | Self::Either, _) => Self::Either,
+        }
+    }
+
+    /// Whether who was told so may know the newest.
+    const fn ends(self) -> Ended {
+        match self {
+            Self::Newest | Self::Either => Ended::Knowing,
+            Self::Older => Ended::Nobody,
+        }
+    }
+}
+
+/// Whether an association ended that had been told of the group's newest key.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Ended {
+    Nobody,
+    Knowing,
+}
+
+impl Ended {
+    pub const fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Nobody, Self::Nobody) => Self::Nobody,
+            (Self::Knowing, _) | (_, Self::Knowing) => Self::Knowing,
+        }
+    }
+}
+
+/// Whether the clients that are open know the group's newest key, and none is being told of the one in use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Knows {
+    All,
+    NotYet,
+}
+
+/// Where the last packet number under the group's newest key is from, which a client is told with it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Numbers {
+    /// No frame went under it.
+    None,
+    /// The engine changes to it at this moment, and nobody is told until it has.
+    Unsettled,
+    /// The engine says it.
+    Engines,
+}
+
 /// Who has a client's pairwise key.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Pairwise {
     /// The handshake alone: it goes before the next Message 3.
     Ours,
     /// The engine too: it went with a Message 3, before the message, so that a protected
-    /// Message 4 is readable.
-    Given,
+    /// Message 4 is readable. Those that went named this key of the group's.
+    Given(Names),
+}
+
+impl Pairwise {
+    /// A Message 3 went that named this key of the group's.
+    pub const fn given(self, names: Names) -> Self {
+        Self::Given(match self {
+            Self::Ours => names,
+            Self::Given(before) => before.and(names),
+        })
+    }
+}
+
+/// What an open client of a protected network knows of the group's keys.
+pub(crate) struct OfGroup {
+    /// By which it is told.
+    connected: RsnApConnected,
+    told: ToldOfGroup,
+}
+
+/// Whether an open client knows the newest key of its group.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ToldOfGroup {
+    Knows,
+    /// It is told, as far as this.
+    Hears(Exchanging),
+}
+
+impl ToldOfGroup {
+    /// Nothing went yet.
+    const BEGINS: Self = Self::Hears(Exchanging::Send(Attempt::constant::<0>()));
+
+    /// Whether the client may know the key.
+    const fn ends(self) -> Ended {
+        match self {
+            Self::Hears(
+                Exchanging::Send(attempt)
+                | Exchanging::Asked(attempt)
+                | Exchanging::Numbered(attempt, _),
+            ) if attempt.get() == 0 => Ended::Nobody,
+            Self::Knows | Self::Hears(_) => Ended::Knowing,
+        }
+    }
 }
 
 /// State 3: associated, the four-way handshake running, the controlled port
@@ -383,8 +489,8 @@ impl Handshaking {
     /// How the client is told of its end: under its key once the engine has it.
     const fn farewells(&self) -> FrameProtection {
         match self.key {
-            Pairwise::Given if self.shielded() => FrameProtection::Protected,
-            Pairwise::Given | Pairwise::Ours => FrameProtection::Unprotected,
+            Pairwise::Given(_) if self.shielded() => FrameProtection::Protected,
+            Pairwise::Given(_) | Pairwise::Ours => FrameProtection::Unprotected,
         }
     }
 }
@@ -423,6 +529,8 @@ pub(crate) struct Authorized {
     pub reading: Reading,
     /// By which its keys were made; an open network's client has none.
     akm: Option<Akm>,
+    /// Of a protected network.
+    group: Option<OfGroup>,
     pub management: Management,
     pub agreements: Agreements,
 }
@@ -497,6 +605,11 @@ impl Farewell {
             }
             (ApLeaveCause::HandshakeTimeout, _) => {
                 Self::Deauthentication(ReasonCode::FOUR_WAY_HANDSHAKE_TIMEOUT)
+            }
+            // SOURCE: IEEE Std 802.11-2024, 12.7.7.4; hostapd 2.12, `src/ap/wpa_auth.c`,
+            // `SM_STATE(WPA_PTK_GROUP, KEYERROR)`.
+            (ApLeaveCause::GroupKeyTimeout, _) => {
+                Self::Deauthentication(ReasonCode::GROUP_KEY_HANDSHAKE_TIMEOUT)
             }
             (
                 ApLeaveCause::AssociationTimeout
@@ -656,6 +769,8 @@ pub(crate) enum Owes<'p> {
     Message1(Message1<'p>, Sending<'p>),
     /// With the group's last packet number.
     Message3(Message3<'p>, Sending<'p>, CcmpPacketNumber),
+    /// The group's newest key, for a client whose port is open, with its last packet number.
+    GroupMessage1(TellsKey<'p>, CcmpPacketNumber),
     /// Ask the engine what it knows of the client and of the group.
     Read(Read<'p>),
     /// Let the link's data go.
@@ -747,12 +862,38 @@ impl Sending<'_> {
     }
 }
 
+/// A Group Message 1 that goes, and what it takes.
+pub(crate) struct TellsKey<'p> {
+    pub connected: &'p mut RsnApConnected,
+    attempt: Attempt,
+    told: &'p mut ToldOfGroup,
+    pub qos: PeerQos,
+    /// How long the client may sleep: the message waits for it as long.
+    pub sleeps: Duration,
+    /// Whether it has the IGTK too: where the client protects its management frames.
+    pub management: FrameProtection,
+}
+
+impl TellsKey<'_> {
+    pub const fn went(self) {
+        *self.told = ToldOfGroup::Hears(Exchanging::Out(self.attempt));
+    }
+
+    /// As [`Sending::unsent`].
+    pub fn unsent(self, now: Instant, policy: &ApPolicyValues) {
+        let until = now.saturating_add(window(self.attempt, Reached::No, policy));
+        *self.told = ToldOfGroup::Hears(Exchanging::Await(self.attempt, until));
+    }
+}
+
 /// The engine is asked, in two states.
 pub(crate) enum Read<'p> {
     /// For the number that a Message 3 names.
     Handshaking(&'p mut Exchanging, Attempt),
     /// When the client was last heard.
     Authorized(&'p mut Reading),
+    /// For the number that a Group Message 1 names.
+    Group(&'p mut Reading, &'p mut ToldOfGroup, Attempt),
 }
 
 impl Read<'_> {
@@ -760,6 +901,10 @@ impl Read<'_> {
         match self {
             Self::Handshaking(step, attempt) => *step = Exchanging::Asked(attempt),
             Self::Authorized(reading) => *reading = Reading::Asked,
+            Self::Group(reading, told, attempt) => {
+                *reading = Reading::Asked;
+                *told = ToldOfGroup::Hears(Exchanging::Asked(attempt));
+            }
         }
     }
 }
@@ -886,6 +1031,13 @@ const fn window(attempt: Attempt, reached: Reached, policy: &ApPolicyValues) -> 
     }
 }
 
+/// The repeat behind the transmission `attempt`, as many as the policy has.
+fn next_attempt(attempt: Attempt, policy: &ApPolicyValues) -> Option<Attempt> {
+    attempt
+        .next()
+        .filter(|next| next.get() <= policy.handshake_repeats.get())
+}
+
 /// Why a client's EAPOL changed nothing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EapolRefused {
@@ -898,13 +1050,92 @@ pub(crate) enum EapolRefused {
 /// One client's place.
 pub(crate) struct Place {
     pub client: Client,
+    /// What became here since the run asked last ([`Self::take_ended`]).
+    ended: Ended,
 }
 
 impl Place {
     pub const fn new() -> Self {
         Self {
             client: Client::Free,
+            ended: Ended::Nobody,
         }
+    }
+
+    /// Whether an association ended here since this was asked last, that had been told of the group's newest key.
+    pub const fn take_ended(&mut self) -> Ended {
+        core::mem::replace(&mut self.ended, Ended::Nobody)
+    }
+
+    /// Whether the engine may change the group's key, as far as this client goes.
+    pub const fn knows(&self) -> Knows {
+        match &self.client {
+            Client::Authorized(Authorized {
+                group:
+                    Some(OfGroup {
+                        told: ToldOfGroup::Hears(_),
+                        ..
+                    }),
+                ..
+            }) => Knows::NotYet,
+            // The number that it is to be told with the key in use: under the next one it would be of another.
+            Client::Handshaking(Handshaking {
+                step: Exchanging::Asked(_) | Exchanging::Numbered(..),
+                ..
+            }) => Knows::NotYet,
+            Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Handshaking(_)
+            | Client::Authorized(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => Knows::All,
+        }
+    }
+
+    /// There is a newer key of the group's than the client was told of: it is told from here on. One whose handshake runs is
+    /// told once its port is open.
+    pub const fn renews(&mut self) {
+        match &mut self.client {
+            Client::Authorized(Authorized {
+                group: Some(group), ..
+            }) => {
+                group.connected.begins();
+                group.told = ToldOfGroup::BEGINS;
+            }
+            Client::Handshaking(Handshaking {
+                key: Pairwise::Given(names),
+                ..
+            }) => *names = Names::Older,
+            Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Handshaking(_)
+            | Client::Authorized(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => {}
+        }
+    }
+
+    /// The association that is here ends.
+    const fn ends(&mut self) {
+        let ended = match &self.client {
+            Client::Authorized(Authorized {
+                group: Some(group), ..
+            }) => group.told.ends(),
+            Client::Handshaking(Handshaking {
+                key: Pairwise::Given(names),
+                ..
+            }) => names.ends(),
+            Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Handshaking(_)
+            | Client::Authorized(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => Ended::Nobody,
+        };
+        self.ended = self.ended.and(ended);
     }
 
     /// Whether the place may be given to a client.
@@ -949,6 +1180,7 @@ impl Place {
             (Farewell::Silent, Under::Nobody) => Leave::Clear,
             (farewell, _) => Leave::Say(farewell, under),
         };
+        self.ends();
         self.client = Client::Leaving(Leaving {
             peer,
             stage,
@@ -991,6 +1223,7 @@ impl Place {
                 },
             ),
         };
+        self.ends();
         self.client = Client::Associating(Associating {
             peer,
             asked,
@@ -1021,10 +1254,7 @@ impl Place {
                 if let Exchanging::Await(attempt, until) = client.step
                     && until <= now
                 {
-                    match attempt
-                        .next()
-                        .filter(|next| next.get() <= policy.handshake_repeats.get())
-                    {
+                    match next_attempt(attempt, policy) {
                         Some(next) => client.step = Exchanging::Send(next),
                         None => self.leave(ApLeaveCause::HandshakeTimeout),
                     }
@@ -1043,6 +1273,23 @@ impl Place {
                 ..
             }) => self.leave(ApLeaveCause::Inactivity),
             Client::Authorized(client) => {
+                if let Some(OfGroup { told, .. }) = &mut client.group {
+                    match *told {
+                        ToldOfGroup::Hears(Exchanging::Await(attempt, until)) if until <= now => {
+                            match next_attempt(attempt, policy) {
+                                Some(next) => {
+                                    *told = ToldOfGroup::Hears(Exchanging::Send(next));
+                                }
+                                None => return self.leave(ApLeaveCause::GroupKeyTimeout),
+                            }
+                        }
+                        // As of a Message 3 below.
+                        ToldOfGroup::Hears(Exchanging::Numbered(attempt, _)) if !ready.block() => {
+                            *told = ToldOfGroup::Hears(Exchanging::Send(attempt));
+                        }
+                        ToldOfGroup::Hears(_) | ToldOfGroup::Knows => {}
+                    }
+                }
                 if let Management::Ccmp(protection) = &mut client.management {
                     protection.settle(now, policy);
                 }
@@ -1065,9 +1312,14 @@ impl Place {
     }
 
     /// What the settled client owes at `now` and to whom, as far as it is `ready`; `None` while it
-    /// waits.
-    pub fn owes(&mut self, now: Instant, ready: Ready) -> Option<(IndividualAddress, Owes<'_>)> {
-        let Self { client } = self;
+    /// waits. `numbers` says where the packet number of the group's newest key is from.
+    pub fn owes(
+        &mut self,
+        now: Instant,
+        ready: Ready,
+        numbers: Numbers,
+    ) -> Option<(IndividualAddress, Owes<'_>)> {
+        let Self { client, .. } = self;
         let address = client.peer()?.address;
         let owes = match *client {
             Client::Free => None,
@@ -1092,7 +1344,9 @@ impl Place {
                     let sending = Sending { attempt, step, key, qos, management };
                     Some(Owes::Message1(message, sending))
                 }
-                (Exchanging::Send(attempt), RsnApMessage::Message3(_)) if ready.on_link() => {
+                (Exchanging::Send(attempt), RsnApMessage::Message3(_))
+                    if ready.on_link() && numbers != Numbers::Unsettled =>
+                {
                     Some(Owes::Read(Read::Handshaking(step, attempt)))
                 }
                 (Exchanging::Numbered(attempt, number), RsnApMessage::Message3(message))
@@ -1112,7 +1366,7 @@ impl Place {
                     _,
                 ) => None,
             },
-            Client::Authorized(ref mut client) => client.owes(now, ready),
+            Client::Authorized(ref mut client) => client.owes(now, ready, numbers),
             Client::Leaving(Leaving { ref mut step, .. }) => match *step {
                 Leave::Unlink => ready.word().then_some(Owes::Unlink(EndLink::Leaving(step))),
                 Leave::Say(farewell, under) => {
@@ -1166,7 +1420,7 @@ impl Place {
                             peer,
                             facts,
                             Announced::Engine,
-                            (None, Management::Open),
+                            (None, Management::Open, None),
                             now,
                             policy,
                         )),
@@ -1202,6 +1456,25 @@ impl Place {
                         now.saturating_add(window(attempt, reached, policy)),
                     );
                 }
+            }
+            // There is one frame at a time, so it is this exchange's where that waits for one.
+            Client::Authorized(Authorized {
+                group:
+                    Some(OfGroup {
+                        told: told @ ToldOfGroup::Hears(Exchanging::Out(_)),
+                        ..
+                    }),
+                ..
+            }) => {
+                let ToldOfGroup::Hears(Exchanging::Out(attempt)) = *told else {
+                    return;
+                };
+                let reached = match end {
+                    FrameEnd::Delivered => Reached::Yes,
+                    FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => Reached::No,
+                };
+                let until = now.saturating_add(window(attempt, reached, policy));
+                *told = ToldOfGroup::Hears(Exchanging::Await(attempt, until));
             }
             Client::Authorized(Authorized {
                 management: Management::Ccmp(protection),
@@ -1296,6 +1569,14 @@ impl Place {
                 if client.reading == Reading::Asked =>
             {
                 client.reading = Reading::Idle;
+                if let Some(OfGroup { told, .. }) = &mut client.group
+                    && let ToldOfGroup::Hears(Exchanging::Asked(attempt)) = *told
+                {
+                    *told = ToldOfGroup::Hears(match reading {
+                        Some(reading) => Exchanging::Numbered(attempt, reading.group),
+                        None => Exchanging::Send(attempt),
+                    });
+                }
                 match reading {
                     Some(reading) => client.last_heard(reading.heard, now, policy),
                     // The engine has no link of it.
@@ -1315,7 +1596,7 @@ impl Place {
         }
     }
 
-    /// Take `frame`, the EAPOL of the client. The step is lent the PMK that the client shares with the
+    /// Take `frame`, the EAPOL of the client, which came `sealed` so. The step is lent the PMK that the client shares with the
     /// access point, which `pmk` finds by the handshake's AKM.
     ///
     /// # Errors
@@ -1324,15 +1605,32 @@ impl Place {
     pub fn on_eapol<'k, E: Engines>(
         &mut self,
         pmk: impl FnOnce(Akm) -> Option<&'k Pmk>,
-        frame: EapolKeyFrame<'_>,
+        (frame, sealed): (EapolKeyFrame<'_>, FrameProtection),
         engines: &mut E,
         now: Instant,
         policy: &ApPolicyValues,
     ) -> Result<(), EapolRefused> {
-        let Client::Handshaking(client) = &mut self.client else {
-            // An authorized client's EAPOL asks nothing that is served: a
-            // repeated Message 4 changes nothing, and no key is renewed.
-            return Err(EapolRefused::State);
+        let client = match &mut self.client {
+            Client::Handshaking(client) => client,
+            // Its answer to the group's new key, which is believed under its own key alone. What else an open client
+            // sends asks nothing that is served: a repeated Message 4 changes nothing, and a request for a key may
+            // be passed over (IEEE Std 802.11-2024, 12.7.7.1, NOTE 2).
+            Client::Authorized(Authorized {
+                group: Some(OfGroup { connected, told }),
+                ..
+            }) if sealed == FrameProtection::Protected => {
+                connected
+                    .on_group_message2(frame, engines)
+                    .map_err(|_| EapolRefused::Handshake)?;
+                *told = ToldOfGroup::Knows;
+                return Ok(());
+            }
+            Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Authorized(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => return Err(EapolRefused::State),
         };
         let pmk = pmk(client.handshake.akm()).ok_or(EapolRefused::State)?;
         match client.handshake.on_eapol(pmk, frame, engines) {
@@ -1352,6 +1650,15 @@ impl Place {
                         } else {
                             Management::Open
                         },
+                        client.handshake.connected().map(|connected| OfGroup {
+                            connected,
+                            told: match client.key {
+                                Pairwise::Given(Names::Newest) => ToldOfGroup::Knows,
+                                Pairwise::Given(Names::Older | Names::Either) | Pairwise::Ours => {
+                                    ToldOfGroup::BEGINS
+                                }
+                            },
+                        }),
                     ),
                     now,
                     policy,
@@ -1451,7 +1758,19 @@ impl Place {
                     .filter(|_| client.may_negotiate(ready))
                     .and_then(Negotiator::asks_at);
                 let agreements = answer.into_iter().chain(asks);
-                watch.into_iter().chain(query).chain(agreements).min()
+                let group = match &client.group {
+                    Some(OfGroup {
+                        told: ToldOfGroup::Hears(Exchanging::Await(_, until)),
+                        ..
+                    }) => Some(*until),
+                    Some(_) | None => None,
+                };
+                watch
+                    .into_iter()
+                    .chain(query)
+                    .chain(agreements)
+                    .chain(group)
+                    .min()
             }
             Client::Free | Client::Handshaking(_) | Client::Leaving(_) | Client::Left(..) => None,
         }
@@ -1514,12 +1833,39 @@ impl Associating {
     }
 }
 
+/// What is next of the exchange that tells a client of the group's key.
+#[derive(Clone, Copy)]
+enum GroupGoes {
+    /// Its message, with this number.
+    Message(CcmpPacketNumber),
+    /// The engine is asked for the number.
+    Question,
+}
+
+impl OfGroup {
+    /// What goes now of the exchange, if anything does.
+    const fn goes(&self, numbers: Numbers) -> Option<(Attempt, GroupGoes)> {
+        match (self.told, numbers) {
+            (ToldOfGroup::Hears(Exchanging::Send(attempt)), Numbers::None) => {
+                Some((attempt, GroupGoes::Message(CcmpPacketNumber::ZERO)))
+            }
+            (ToldOfGroup::Hears(Exchanging::Send(attempt)), Numbers::Engines) => {
+                Some((attempt, GroupGoes::Question))
+            }
+            (ToldOfGroup::Hears(Exchanging::Numbered(attempt, number)), Numbers::Engines) => {
+                Some((attempt, GroupGoes::Message(number)))
+            }
+            (ToldOfGroup::Knows | ToldOfGroup::Hears(_), _) => None,
+        }
+    }
+}
+
 impl Authorized {
     fn new(
         peer: Peer,
         facts: ClientFacts,
         announced: Announced,
-        (akm, management): (Option<Akm>, Management),
+        (akm, management, group): (Option<Akm>, Management, Option<OfGroup>),
         now: Instant,
         policy: &ApPolicyValues,
     ) -> Self {
@@ -1536,6 +1882,7 @@ impl Authorized {
             watch: Watch::Until(now.saturating_add(policy.inactivity.get())),
             reading: Reading::Idle,
             akm,
+            group,
             management,
             agreements: match policy.agreements {
                 ClientAgreements::Nothing => Agreements::Nothing,
@@ -1563,7 +1910,7 @@ impl Authorized {
     }
 
     /// See [`Place::owes`].
-    fn owes(&mut self, now: Instant, ready: Ready) -> Option<Owes<'_>> {
+    fn owes(&mut self, now: Instant, ready: Ready, numbers: Numbers) -> Option<Owes<'_>> {
         match self.announced {
             Announced::Nobody => {
                 return ready
@@ -1581,8 +1928,33 @@ impl Authorized {
         if self.asks_last_heard(now) && self.reading == Reading::Idle && ready.word() {
             return Some(Owes::Read(Read::Authorized(&mut self.reading)));
         }
-        // Whether it stays is asked first.
         let negotiates = self.may_negotiate(ready);
+        let asked = self.reading == Reading::Asked;
+        let goes = self.group.as_ref().and_then(|group| group.goes(numbers));
+        if let Some((attempt, goes)) = goes
+            && ready.on_link()
+            && !(asked && matches!(goes, GroupGoes::Question))
+            && let Some(OfGroup { connected, told }) = &mut self.group
+        {
+            return Some(match goes {
+                GroupGoes::Message(number) => {
+                    let tells = TellsKey {
+                        connected,
+                        attempt,
+                        told,
+                        qos: self.facts.qos,
+                        sleeps: self.facts.sleeps,
+                        management: match self.management {
+                            Management::Open => FrameProtection::Unprotected,
+                            Management::Ccmp(_) => FrameProtection::Protected,
+                        },
+                    };
+                    Owes::GroupMessage1(tells, number)
+                }
+                GroupGoes::Question => Owes::Read(Read::Group(&mut self.reading, told, attempt)),
+            });
+        }
+        // Whether it stays is asked first.
         if let Management::Ccmp(protection) = &mut self.management
             && let Some(owes) = protection.owes(ready)
         {

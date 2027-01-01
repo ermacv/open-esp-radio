@@ -51,7 +51,9 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, AccessPointTypes, ApConfig, BssPermits, ClientRooms,
     ClientTickets,
 };
-use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
+use oer_protocols_ieee80211_core_roles_ap::policy::{
+    ApPolicy, ApPolicyValues, ClientAgreements, GroupRenewal,
+};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 
 use oer_protocols_ieee80211_core_roles_sta::machine::StaProfile;
@@ -218,6 +220,12 @@ pub const fn channels() -> [On; 3] {
 
 static COUNTRY: BssCountry = BssChannel::country(&channels());
 
+/// When its group's keys change, in a run that says nothing of it.
+pub const GROUP_RENEWAL: GroupRenewal = GroupRenewal {
+    behind_a_leave: NonZeroDuration::constant::<500_000>(),
+    every: NonZeroDuration::constant::<86_400_000_000>(),
+};
+
 pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<ModelCaps> {
     ApConfig {
         address: IndividualAddress::new(Eui48::new(address)).unwrap(),
@@ -244,6 +252,7 @@ pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<Model
                 timeout: NonZeroDuration::constant::<1_024_000>(),
             },
             stranger: NonZeroDuration::constant::<1_000_000>(),
+            group_renewal: GROUP_RENEWAL,
             agreements: match talks {
                 0 => ClientAgreements::Nothing,
                 _ => ClientAgreements::By(&AGREEMENTS),

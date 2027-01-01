@@ -41,7 +41,7 @@ use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -51,7 +51,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
     BssCommand, BssEnd, BssFacts, BssSays, BssSwitch, Client as DataClient, ClientCommand,
-    ClientEnd, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, NewKey, NotStarted,
+    ClientEnd, Done, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, NewKey, NotStarted,
     QueryCommand, QueryEnd, QueryWord, Question, SaysHow, Switches, Then, Unsent, WatchCommand,
     WatchEnd,
 };
@@ -110,8 +110,8 @@ use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendSaQuery};
 use crate::client::{
-    Answer, Authenticated, Authorized, Client, EapolRefused, Owes, Pairwise, Peer, Place, Proof,
-    Sending, Settles, Under,
+    Answer, Authenticated, Authorized, Client, EapolRefused, Ended, Knows, Numbers, Owes, Pairwise,
+    Peer, Place, Proof, Sending, Settles, Under,
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ClientAgreements};
@@ -122,12 +122,14 @@ mod admission;
 mod courier;
 #[cfg(feature = "test-support")]
 pub use courier::Apart;
+mod renewal;
 mod run;
 
 use admission::{Admission, SaeAdmission, admit, admit_proven, place_for_newcomer};
 pub use courier::{AccessPointPermits, AccessPointTypes, BssPermits, ClientRooms, ClientTickets};
 use courier::{BssTicket, ClientTicket, Courier, Made, NotMade, QueryTicket, TxTag, WatchTicket};
-use run::{Air, Cleared, Goes, MayStart, NetworkKeys, Phase, RunStep, Security};
+use renewal::{Group, GroupKeys, Renews};
+use run::{Air, Cleared, Goes, MayStart, Phase, RunStep, Security};
 
 /// The longest EAPOL frame the access point sends: Message 3 with the
 /// longest key data and its wrap.
@@ -628,6 +630,33 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
     ) -> Result<Made<T, CLIENTS>, NotMade> {
         let class = FrameClass::Eapol(EAPOL_PRIORITY, qos);
         let order = self.order(class, FrameProtection::Unprotected);
+        self.eapol_of(client, (to, qos), order, write)
+    }
+
+    /// The same under the client's key, for a client that may sleep as long as `sleeps`: it waits for it.
+    fn sealed_eapol(
+        &mut self,
+        client: Index<CLIENTS>,
+        (to, qos): (IndividualAddress, PeerQos),
+        sleeps: Duration,
+        write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
+    ) -> Result<Made<T, CLIENTS>, NotMade> {
+        let class = FrameClass::Eapol(EAPOL_PRIORITY, qos);
+        let order = self.order(class, FrameProtection::Protected);
+        let order = FrameOrder {
+            until: order.until.saturating_add(sleeps),
+            ..order
+        };
+        self.eapol_of(client, (to, qos), order, write)
+    }
+
+    fn eapol_of(
+        &mut self,
+        client: Index<CLIENTS>,
+        (to, qos): (IndividualAddress, PeerQos),
+        order: FrameOrder,
+        write: impl FnOnce(&mut [u8]) -> Option<&mut [u8]>,
+    ) -> Result<Made<T, CLIENTS>, NotMade> {
         // The frame around the message, which is written behind it.
         let around = ApDataFrame {
             access_point: self.access_point(),
@@ -635,6 +664,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
             sequence_number: UNNUMBERED,
             priority: EAPOL_PRIORITY,
             qos,
+            protection: order.sealed,
             ether_type: EtherType::EAPOL,
             payload: (&[], Length::ZERO),
         };
@@ -1111,9 +1141,15 @@ impl<
                     self.switched = Switched::Told(switches);
                 }
             }
-            // The machine asks for none: a run has one key.
-            BssEnd::GroupKeyed(ticket, _, room) => {
-                let _: Option<()> = self.courier.group_keyed(ticket, room);
+            // One that did not go is of a network that stops.
+            BssEnd::GroupKeyed(ticket, done, room) => {
+                if let Some(()) = self.courier.group_keyed(ticket, room)
+                    && done == Done::Done
+                    && let Life::Given(_, security) = &mut self.life
+                    && let Some(keys) = security.group_keys()
+                {
+                    keys.changed(now, &self.config.policy.values().group_renewal);
+                }
             }
             // A machine that has its permits asks for no block's return.
             BssEnd::Stopped(ticket, room) => {
@@ -1402,22 +1438,32 @@ impl<
         Index::every()
             .filter_map(|client| client.entry(&self.places).deadline(self.ready(client)))
             .chain(self.exchanges.deadline())
+            .chain(match &self.life {
+                Life::Given(_, security) => security.renewal_deadline(),
+                Life::Bare => None,
+            })
             .min()
     }
 
     /// The next step at `now`, or `None` until an input or
-    /// [`Self::poll_deadline`]. A Message 3 is wrapped and signed on `engines`.
+    /// [`Self::poll_deadline`]. A Message 3 is wrapped and signed on the engines lent, and the group's next
+    /// keys are drawn from the random source.
     ///
     /// The machine never owes for ever: each step it hands out moves what
     /// owed it to a state that waits, and so does a frame that was not made.
     #[must_use = "carry out the step before waiting"]
-    pub fn poll_action<E: Engines>(
+    pub fn poll_action<E: Engines, R: RandomSource>(
         &mut self,
         now: Instant,
-        engines: &mut E,
+        lent: ApLent<'_, E, R>,
     ) -> Option<ApAction<'_, T, K, CLIENTS>> {
+        let ApLent { engines, random } = lent;
         loop {
-            match self.owed(now, engines) {
+            let lent = ApLent {
+                engines: &mut *engines,
+                random: &mut *random,
+            };
+            match self.owed(now, lent) {
                 Owed::Act(action) => return Some(action.into()),
                 // It ended as one that did not go.
                 Owed::NotMade => {}
@@ -1451,7 +1497,12 @@ impl<
     }
 
     /// What the machine owes at `now` before a computation or the run's end.
-    fn owed<E: Engines>(&mut self, now: Instant, engines: &mut E) -> Owed<T, K, CLIENTS> {
+    fn owed<E: Engines, R: RandomSource>(
+        &mut self,
+        now: Instant,
+        lent: ApLent<'_, E, R>,
+    ) -> Owed<T, K, CLIENTS> {
+        let ApLent { engines, random } = lent;
         let Self {
             config,
             life,
@@ -1501,6 +1552,20 @@ impl<
             Some(RunStep::Notify(notice)) => return Owed::Act(Act::Notify(notice)),
             None => {}
         }
+        if let Some(keys) = security.group_keys() {
+            let renewal = &policy.group_renewal;
+            let mut renews = keys.step(now, of_clients(places), renewal, random);
+            if let Renews::Begins = renews {
+                for place in places.iter_mut() {
+                    place.renews();
+                }
+                // Without a client there is nobody to tell.
+                renews = keys.step(now, of_clients(places), renewal, random);
+            }
+            if let Renews::Changes(key) = renews {
+                return Owed::command(courier.group_key(key));
+            }
+        }
         let serves = security.serves();
         if serves.is_some() && *protection != asked && courier.may_protect() {
             *protection = asked;
@@ -1526,6 +1591,9 @@ impl<
             elements: offered.advertisement(),
             protection: asked,
         };
+        let group = serves.and_then(|serves| serves.group);
+        // Of a network without the keys nothing is settled.
+        let numbers = group.map_or(Numbers::Engines, |group| group.numbers);
         let mut desk = Desk {
             config,
             rate: air.channel.rate(),
@@ -1535,12 +1603,12 @@ impl<
         for client in Index::every() {
             let ready = desk.courier.ready(client);
             let place = client.slot(places);
-            if let Some((address, owes)) = place.owes(now, ready) {
+            if let Some((address, owes)) = place.owes(now, ready, numbers) {
                 let step = ClientStep {
                     client,
                     address,
                     facts,
-                    group: serves.and_then(|serves| serves.group),
+                    group,
                     transition: serves
                         .and_then(|serves| serves.sae)
                         .map_or(PersonalTransition::Unsaid, |(_, transition)| transition),
@@ -1584,6 +1652,18 @@ impl<
         }
         Owed::Nothing
     }
+}
+
+/// What became of the clients at `places` since this was asked last, and whether the engine may change the group's key as far as they go.
+fn of_clients<const CLIENTS: usize>(places: &mut [Occupied<'_, Place>; CLIENTS]) -> (Ended, Knows) {
+    let (mut ended, mut knows) = (Ended::Nobody, Knows::All);
+    for place in places {
+        ended = ended.and(place.take_ended());
+        if place.knows() == Knows::NotYet {
+            knows = Knows::NotYet;
+        }
+    }
+    (ended, knows)
 }
 
 /// The end of a frame that was not made, to its client's state: one whose time was over.
@@ -1693,7 +1773,7 @@ struct ClientStep<'a, const CLIENTS: usize> {
     address: IndividualAddress,
     facts: ResponseFacts<'a>,
     /// The run's group keys; a network without them builds no Message 3.
-    group: Option<&'a NetworkKeys>,
+    group: Option<Group<'a>>,
     /// What a client that came by SAE is told of the whole network.
     transition: PersonalTransition,
     owes: Owes<'a>,
@@ -1778,9 +1858,10 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
             Owes::Message3(message, sending, last) => {
                 let key = match sending.key {
                     Pairwise::Ours => Some(message.pairwise_key()),
-                    Pairwise::Given => None,
+                    Pairwise::Given(_) => None,
                 };
-                let made = group.ok_or(NotMade).and_then(|keys| {
+                let made = group.ok_or(NotMade).and_then(|group| {
+                    let keys = group.in_use;
                     let told = Told {
                         gtk: &keys.gtk,
                         igtk: match sending.management {
@@ -1794,19 +1875,50 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                             Akm::Psk | Akm::PskSha256 => PersonalTransition::Unsaid,
                         },
                     };
-                    desk.eapol(client, (address, sending.qos), |place| {
+                    let made = desk.eapol(client, (address, sending.qos), |place| {
                         write_message3(message, facts.elements, told, last, place, engines)
-                    })
+                    })?;
+                    *sending.key = sending.key.given(group.names);
+                    Ok(made)
                 });
                 let made = made.map(|made| match key {
                     Some(key) => {
-                        *sending.key = Pairwise::Given;
                         let key = NewKey { peer: address, key };
                         made.behind(desk.courier.key(client, key))
                     }
                     None => made,
                 });
                 sent(desk, made, sending)
+            }
+            Owes::GroupMessage1(tells, last) => {
+                let made = group.ok_or(NotMade).and_then(|group| {
+                    let GroupKeys { gtk, igtk } = group.newest;
+                    let igtk = match tells.management {
+                        FrameProtection::Protected => Some(igtk),
+                        FrameProtection::Unprotected => None,
+                    };
+                    let connected = &mut *tells.connected;
+                    let whose = (address, tells.qos);
+                    desk.sealed_eapol(client, whose, tells.sleeps, |place| {
+                        let key_data =
+                            RsnPlainKeyData::<RSN_PLAIN_KEY_DATA_CAPACITY>::group(gtk, igtk);
+                        let material = Message3Material {
+                            key_data: &key_data.ok()?,
+                            group_packet_number: last,
+                        };
+                        connected.group_message1(&material, place, engines).ok()
+                    })
+                });
+                match made {
+                    Ok(made) => {
+                        tells.went();
+                        Owed::frame(Ok(made))
+                    }
+                    Err(NotMade) => {
+                        tells.unsent(desk.now, desk.config.policy.values());
+                        Owed::Nothing
+                    }
+                }
             }
             Owes::Read(read) => {
                 read.went();
@@ -2179,7 +2291,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         }
     }
 
-    /// A data frame: the EAPOL of a client whose handshake runs.
+    /// A data frame: the EAPOL of a client whose handshake runs, or that answers the group's new key.
     fn receive_eapol<E: Engines>(
         &mut self,
         now: Instant,
@@ -2212,9 +2324,14 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         let Ok(frame) = EapolKeyFrame::parse(body) else {
             return ApReceived::Dropped(ApDrop::Handshake);
         };
+        let sealed = if control.protected() {
+            FrameProtection::Protected
+        } else {
+            FrameProtection::Unprotected
+        };
         match client.slot(self.places).on_eapol(
             pmk,
-            frame,
+            (frame, sealed),
             engines,
             now,
             self.config.policy.values(),

@@ -8,9 +8,9 @@ use core::num::{NonZeroU8, NonZeroU16};
 
 use oer::access_point::{
     ApPolicy, ApPolicyValues, Attempts, BeaconInterval, BlockAckWindow, Channel, ChannelWidth,
-    ClientAgreements, Country, DtimPeriod, GroupWindow, Idleness, RadioPolicy, RadioPolicyValues,
-    RegulatoryDomain, RetryPolicy, RetryPolicyValues, SaQueryNumbers, SaePolicy, SaeTokenPeriod,
-    TimeUnits, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
+    ClientAgreements, Country, DtimPeriod, GroupRenewal, GroupWindow, Idleness, RadioPolicy,
+    RadioPolicyValues, RegulatoryDomain, RetryPolicy, RetryPolicyValues, SaQueryNumbers, SaePolicy,
+    SaeTokenPeriod, TimeUnits, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
 use oer::time::{Duration, NonZeroDuration};
 use oer_portable_values_bounded::Index;
@@ -78,6 +78,13 @@ pub static BLOCK_ACK: TxBlockAckPolicy = match TxBlockAckPolicy::new(TxBlockAckP
     Err(_) => panic!("the window is what one BlockAck answers for"),
 };
 
+/// How long the group's keys go at the most: a day, as `hostapd` by default, and ten seconds for the cases of the group's next key.
+const GROUP_KEY_LASTS: NonZeroDuration = if cfg!(feature = "short-group-keys") {
+    NonZeroDuration::constant::<10_000_000>()
+} else {
+    NonZeroDuration::constant::<86_400_000_000>()
+};
+
 /// The vendor's numbers where it has one (`protocols/ieee80211/core/roles/ap/README.md`).
 pub const CLIENTS: ApPolicy = match ApPolicy::new(ApPolicyValues {
     association: NonZeroDuration::constant::<15_000_000>(),
@@ -99,6 +106,10 @@ pub const CLIENTS: ApPolicy = match ApPolicy::new(ApPolicyValues {
         timeout: NonZeroDuration::constant::<1_024_000>(),
     },
     stranger: NonZeroDuration::constant::<1_000_000>(),
+    group_renewal: GroupRenewal {
+        behind_a_leave: NonZeroDuration::constant::<500_000>(),
+        every: GROUP_KEY_LASTS,
+    },
     agreements: ClientAgreements::By(&BLOCK_ACK),
 }) {
     Ok(policy) => policy,

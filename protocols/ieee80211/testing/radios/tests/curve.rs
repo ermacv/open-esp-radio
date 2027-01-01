@@ -56,7 +56,14 @@ fn playing(
     let (station, own, _) = ether::meet(
         None,
         async |end| both::lives_with(&plan(joins, policy, end), Talks::of(0), station).await,
-        async |end| own::lives_with(&plan(serves, policy, end), Talks::of(0), access_point).await,
+        async |end| {
+            own::lives_with(
+                &plan(serves, policy, end),
+                Talks::of(0),
+                (access_point, both::GROUP_RENEWAL),
+            )
+            .await
+        },
     );
     (station, own)
 }

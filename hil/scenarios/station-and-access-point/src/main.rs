@@ -12,7 +12,7 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_scenarios_access_point::network::{
     ACCESS_POINT, Joined, Network as Ours, pings_of_the_laptop, the_laptop_s,
 };
-use oer_hil_scenarios_access_point::{self as ours, awaits_within};
+use oer_hil_scenarios_access_point::{self as ours, awaits_within, group_key};
 use oer_hil_scenarios_station::leaves;
 use oer_hil_scenarios_station::network::{CHANNEL, MOVING_NEEDS, Network as Routers, SECONDARY};
 use oer_hil_scenarios_station::station::{DUT, joins, leases, names, stands};
@@ -36,6 +36,13 @@ const OF_EACH: u64 = OF_ONE / 2;
 const A_STREAM: u64 = 4_000_000;
 /// The router's network is one of WPA3, so each join of ours has the curve's work.
 const ROUTERS: RouterSecurity = RouterSecurity::Wpa3;
+
+/// Of an image whose network's group has its keys for ten seconds.
+const OF_SHORT_KEYS: [Case; 1] = [Case {
+    name: "the-group-s-next-key",
+    within: Duration::from_secs(420),
+    run: the_group_s_next_key,
+}];
 
 const CASES: [Case; 7] = [
     Case {
@@ -88,7 +95,10 @@ fn main() -> Main {
     .using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &[])], &CASES).leasing(&MOVING_NEEDS)],
+        &[
+            Group::built(&[("dut", &[])], &CASES).leasing(&MOVING_NEEDS),
+            Group::built(&[("dut", &["short-group-keys"])], &OF_SHORT_KEYS).leasing(&MOVING_NEEDS),
+        ],
     )
 }
 
@@ -216,6 +226,62 @@ fn both_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("the client fell off as the station joined: {now:?}"),
     )?;
     all_ends(cx, laptop)
+}
+
+/// The keys of our network's group change each ten seconds beside the station's link: the laptop hears what goes to everybody and
+/// stays, the station's router is answered all the while, and the laptop has the key behind the fifth change, which has the
+/// second of the two identifiers. Who leaves then has been told of it.
+fn the_group_s_next_key(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// Half a key's time behind the fifth change.
+    const LEAVES_AT: Duration = Duration::from_secs(55);
+    /// The laptop's join lies before, and a while behind.
+    const WHOLE: Duration = Duration::from_secs(30);
+    /// The second Key ID of an IGTK (IEEE Std 802.11-2024, 12.7.2).
+    const SECOND: u8 = 5;
+    let both = Both::named(cx)?;
+    let station = both.joined(cx)?;
+    both.ours.serves(cx)?;
+    let begun = Instant::now();
+    let laptop =
+        both.ours
+            .joined_by_the_laptop_that_tells_its_keys(cx, "laptop", StationSecurity::Wpa3)?;
+    awaits_within(cx, LINK, |now| now.iter().count() == 1)?;
+    let (hears, port) = group_key::hears()?;
+    let (of_the_station, sent) = group_key::to_everybody(cx, port, WHOLE, |_| {
+        traffic::each_from(
+            Ipv4Addr::UNSPECIFIED,
+            station,
+            50,
+            Duration::from_millis(500),
+        )
+    })?;
+    let came = ours::others::numbered(&hears);
+    let told = group_key::few_missing(&came);
+    std::thread::sleep(LEAVES_AT.saturating_sub(begun.elapsed()));
+    let left_at = begun.elapsed();
+    let (_, left) = laptop.leaves()?;
+    cx.measure(
+        "the-group-s-next-key",
+        json!({
+            "sent": sent,
+            "came": came.len(),
+            "missing_of_50_of_the_station": of_the_station.len(),
+            "left_at_ms": left_at.as_millis(),
+            "left": left,
+        }),
+    );
+    ours::halts(cx)?;
+    leaves(cx)?;
+    ours::ends(cx)?;
+    told?;
+    check(
+        of_the_station.len() <= 1,
+        format!("{} of 50 of the station are missing", of_the_station.len()),
+    )?;
+    check(
+        left.joins == 1 && left.igtk == Some(SECOND),
+        format!("the laptop behind the fifth change: {left:?}"),
+    )
 }
 
 /// In one boot each role runs alone, ends and gives way to the other, twice, and then each ends beside the other, which

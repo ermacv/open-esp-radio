@@ -1,7 +1,8 @@
 //! A message in an array of its own, as the tests make their peers'.
 
 use super::transmit::{
-    RsnSigned, RsnUnwritten, SecureBit, message1, message2, message3, message4, sign,
+    RsnSigned, RsnUnwritten, SecureBit, group_message1, group_message2, message1, message2,
+    message3, message4, sign,
 };
 use super::{OwnedAssociationSecurityIes, RSN_TX_EAPOL_CAPACITY};
 use crate::{Akm, EapolKeyFrame, Ptk};
@@ -93,19 +94,17 @@ impl<const N: usize> RsnTxFrame<N> {
         key_rsc: [u8; 8],
         encrypted_key_data: &[u8],
     ) -> Result<Self, EapolEncodeError> {
-        let mut fields = message3(
-            akm,
-            replay_counter,
-            Nonce::ZERO,
-            key_rsc,
-            encrypted_key_data,
-        );
-        fields.fixed.key_information = fields
-            .fixed
-            .key_information
-            .with_pairwise(false)
-            .with_install(false);
+        let fields = group_message1(akm, replay_counter, key_rsc, encrypted_key_data);
         Self::of(peer, &fields)
+    }
+
+    /// A Group Message 2.
+    pub fn group_message2(
+        akm: Akm,
+        peer: Eui48,
+        replay_counter: ReplayCounter,
+    ) -> Result<Self, EapolEncodeError> {
+        Self::of(peer, &group_message2(akm, replay_counter))
     }
 
     /// The octets that `message` writes, and whom they are for.

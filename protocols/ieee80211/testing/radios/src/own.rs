@@ -38,8 +38,9 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_roles_ap::machine::{
-    AccessPoint, AccessPointPermits, ApDrop, BssPermits, ClientRooms, ClientTickets,
+    AccessPoint, AccessPointPermits, ApConfig, ApDrop, BssPermits, ClientRooms, ClientTickets,
 };
+use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, GroupRenewal};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_roles_ap::security_policy::RsnOverriding;
 use oer_protocols_ieee80211_core_roles_sta::machine::StaProfile;
@@ -67,8 +68,8 @@ use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Child, branded};
 
 use crate::both::{
-    ACCESS_POINT, CLIENTS, Lanes, MCS7, OWN_SSID, On, Tickets, access_point_configuration,
-    channels, home, own_asks, own_ends, own_refused, own_told,
+    ACCESS_POINT, CLIENTS, GROUP_RENEWAL, Lanes, MCS7, OWN_SSID, On, Tickets,
+    access_point_configuration, channels, home, own_asks, own_ends, own_refused, own_told,
 };
 use crate::curve::{Curve, Owner, Right};
 use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
@@ -221,11 +222,28 @@ pub fn shows(plan: &Plan<'_>) -> Shown {
 
 /// The same of a radio that may be on one air with another.
 pub async fn lives(plan: &Plan<'_>, behind: impl Behind<PEERS>) -> Shown {
-    lives_with(plan, behind, Owner::Lives).await
+    lives_with(plan, behind, (Owner::Lives, GROUP_RENEWAL)).await
 }
 
-/// The same, and what becomes of its curve engine's owner.
-pub async fn lives_with(plan: &Plan<'_>, behind: impl Behind<PEERS>, owner: Owner) -> Shown {
+/// What the access point is made with, its group's keys changing by `group_renewal`.
+fn renewing(talks: u8, group_renewal: GroupRenewal) -> ApConfig<ModelCaps> {
+    let configuration = access_point_configuration(ACCESS_POINT, talks);
+    let values = ApPolicyValues {
+        group_renewal,
+        ..*configuration.policy.values()
+    };
+    ApConfig {
+        policy: ApPolicy::new(values).unwrap(),
+        ..configuration
+    }
+}
+
+/// The same, and what becomes of its curve engine's owner, and when its group's keys change.
+pub async fn lives_with(
+    plan: &Plan<'_>,
+    behind: impl Behind<PEERS>,
+    (owner, renewal): (Owner, GroupRenewal),
+) -> Shown {
     let mut bss_lane = Circulation::<
         BssWord<ModelBlock, ModelCaps, CLIENTS>,
         BssEndWord<ModelBlock, ModelCaps>,
@@ -403,7 +421,7 @@ let access_point = AccessPoint::<
                                             1,
                                         >::build(
                                             &mut ap_room,
-                                            access_point_configuration(ACCESS_POINT, plan.talks),
+                                            renewing(plan.talks, renewal),
                                             permits,
                                         );
                                         let roles = AccessPointParts {
