@@ -314,6 +314,10 @@ impl<P: Placement> Mac<P> {
     ///
     /// SOURCE(esp32s31): HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101.
     ///
+    /// **A station that joined by HT may be told both**: its answers and its own frames are as without them, none in HE.
+    ///
+    /// SOURCE(esp32s31): HW_WIFIMAC_ANSWERS_OF_HT_BESIDE_THE_WORDS_OF_HE_20270101.
+    ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_ctl.o]::hal_he_set_multi_bssid`, as
     /// `libnet80211[ieee80211_mbssid.o]::sta_update_mbssid` calls it; the pair `bssid-set`.
     pub fn join_bssid_set(&mut self, set: MacBssidSet) {
