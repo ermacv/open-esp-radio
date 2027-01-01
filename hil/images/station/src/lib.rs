@@ -10,6 +10,7 @@ pub mod one_hart {
     //! What the images on one hart begin with.
     pub mod start;
 }
+pub mod random;
 pub mod services;
 pub mod settings;
 pub mod stands;

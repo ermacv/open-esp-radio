@@ -434,6 +434,7 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
                 after: after(again),
             },
             Of::Station(StationTold::Down { .. }) => Told::Down,
+            Of::Station(StationTold::Failed { why, .. }) => return self.log.failed.push(why),
             Of::AccessPoint(told) => {
                 Told::Own(own_told(told, now, &mut self.start, &mut self.stop))
             }
@@ -862,6 +863,7 @@ let access_point = AccessPoint::<
                                             let stands = level.stands();
                                             let shown = Shown {
                                                 told: application.log.told,
+                                                failed: application.log.failed,
                                                 at: application.log.at,
                                                 links: application.log.links,
                                                 runs,

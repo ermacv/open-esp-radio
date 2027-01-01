@@ -53,7 +53,7 @@ pub use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 pub use oer_protocols_ieee80211_runtime::secret::{Asker, Network, NoSecret, Password, Secret};
 /// Where the station stands, and its answers.
 pub use oer_protocols_ieee80211_runtime::station_alone::application::{
-    Asks, ConnectEnd, LinkStands, Named, Standing, Transition,
+    Asks, ConnectEnd, Failures, LinkStands, Named, Standing, Transition,
 };
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,

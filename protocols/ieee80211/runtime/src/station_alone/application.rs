@@ -12,6 +12,7 @@ use core::convert::Infallible;
 use core::future::{pending, poll_fn};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
+use core::num::NonZeroU32;
 use core::task::{Context, Poll};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Question};
@@ -71,6 +72,30 @@ pub struct Standing {
     pub transition: Transition,
     /// How the station reads the beacons of its link: open without one.
     pub beacons: BeaconsStand,
+    pub failures: Failures,
+}
+
+/// The attempts that failed and the links that were over, but for what the application asked for, since the
+/// controller began. They are told while a Connect still tries, too.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failures {
+    None,
+    /// So many, and why the last.
+    Some {
+        count: NonZeroU32,
+        last: StationFailure,
+    },
+}
+
+impl Failures {
+    /// These and one more, for `why`.
+    const fn and(self, why: StationFailure) -> Self {
+        let count = match self {
+            Self::None => NonZeroU32::MIN,
+            Self::Some { count, .. } => count.saturating_add(1),
+        };
+        Self::Some { count, last: why }
+    }
 }
 
 /// Whether the network goes on having access points without WPA3.
@@ -296,6 +321,7 @@ impl Book {
                 link: LinkStands::None,
                 transition: Transition::Unsaid,
                 beacons: BeaconsStand::Open,
+                failures: Failures::None,
             },
             say: Say::Owed,
         }
@@ -305,6 +331,14 @@ impl Book {
         self.stands(Standing {
             link,
             beacons: BeaconsStand::Open,
+            ..self.standing
+        });
+    }
+
+    /// An attempt or a link ended for `why`.
+    fn failed(&mut self, why: StationFailure) {
+        self.stands(Standing {
+            failures: self.standing.failures.and(why),
             ..self.standing
         });
     }
@@ -402,7 +436,10 @@ where
                 self.side.connect = Permit::Here(permission);
                 match end {
                     Connected::Linked(link) => self.book.link(LinkStands::Linked(link)),
-                    Connected::GivenUp(why) => self.book.link(LinkStands::GivenUp(why)),
+                    Connected::GivenUp(why) => {
+                        self.book.failed(why);
+                        self.book.link(LinkStands::GivenUp(why));
+                    }
                     Connected::Replaced => {}
                 }
                 give(&mut self.answers.connect, Ok(end));
@@ -413,10 +450,15 @@ where
                 give(&mut self.answers.disconnect, ());
             }
             StationTold::Linked(link) => self.book.link(LinkStands::Linked(link)),
+            StationTold::Failed { why, .. } => self.book.failed(why),
             StationTold::Interrupted { why, again } => {
+                self.book.failed(why);
                 self.book.link(LinkStands::Interrupted { why, again });
             }
-            StationTold::Down { why } => self.book.link(LinkStands::GivenUp(why)),
+            StationTold::Down { why } => {
+                self.book.failed(why);
+                self.book.link(LinkStands::GivenUp(why));
+            }
             StationTold::TransitionOver => self.book.transition(Transition::Over),
             StationTold::Beacons(beacons) => self.book.beacons(beacons),
             // Nobody asks for one.
@@ -746,5 +788,22 @@ mod tests {
         )));
         assert_eq!(book.standing.beacons, BeaconsStand::Open);
         assert!(book.say == Say::Owed);
+    }
+
+    /// Each failure is counted with why it was the last, whatever the link does behind it.
+    #[test]
+    fn the_last_failure_is_kept_behind_the_link_that_follows() {
+        let mut book = Book::new();
+        let no_random = StationFailure::Station(StaDisconnectReason::NoRandom);
+        for why in [StaDisconnectReason::Lost, StaDisconnectReason::NoRandom] {
+            book.say = Say::Told;
+            book.failed(StationFailure::Station(why));
+            assert!(book.say == Say::Owed);
+        }
+        book.link(LinkStands::None);
+        let Failures::Some { count, last } = book.standing.failures else {
+            panic!("two failures")
+        };
+        assert_eq!((count.get(), last), (2, no_random));
     }
 }

@@ -172,7 +172,20 @@ pub enum Why {
     Radio,
     /// The application asked for it.
     Requested,
-    Other,
+    /// The machine did not take the attempt.
+    NotTaken,
+    /// The random source gave nothing for a nonce, a Commit of SAE or the number of an SA Query.
+    NoRandom,
+    /// The access point did not confirm the association in time.
+    SaQueryTimeout,
+    /// The network admits no format, no member, or no EDCA set of ours.
+    NotAdmitted,
+    /// The association came without the format that was asked for.
+    FormatNotGranted,
+    /// A frame that had to go was refused.
+    TransmitRefused,
+    /// The arbiter gave no channel, or sent the station away.
+    Arbiter,
 }
 
 /// End the link and the Connect.
@@ -212,6 +225,11 @@ pub struct Stands {
     pub link: LinkStands,
     /// How often a link that stood was over.
     pub interrupted: u32,
+    /// The attempts that failed and the links that were over since the image's start, and why the last.
+    pub failures: u32,
+    pub last_failure: Option<Why>,
+    /// How often the random source was refused by its own health tests.
+    pub random_failures: u32,
     /// The IPv4 address in use.
     pub address: Option<[u8; 4]>,
     /// When the link and the address came last, on the device's clock.

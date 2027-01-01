@@ -91,6 +91,7 @@ fn a_health_error_refuses_the_word_and_clears_the_bytes() {
     let mut bytes = [0xff; 6];
     assert_eq!(entropy.fill(&mut bytes), Err(EntropyError::HealthTest));
     assert_eq!(bytes, [0; 6], "no byte of a failing generator is left");
+    assert_eq!(entropy.failures(), 2, "each refused draw is counted");
 }
 
 #[test]

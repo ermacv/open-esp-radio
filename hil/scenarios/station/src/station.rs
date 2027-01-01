@@ -59,7 +59,15 @@ pub fn joins(cx: &mut Cx<'_>, limit: Duration) -> Result<Linked, Failure> {
 /// The same of the station on the board of `role`.
 pub fn joins_at(cx: &mut Cx<'_>, role: &str, limit: Duration) -> Result<Linked, Failure> {
     match cx.device(role)?.call(Connect, limit)? {
-        Connected::Linked(linked) => Ok(linked),
+        Connected::Linked(linked) => {
+            let now = stands_at(cx, role)?;
+            if let Some(why) = now.last_failure {
+                // Since its start: an attempt that failed is followed by another, and the link alone does not tell of it.
+                let told = json!({ "failures": now.failures, "last": format!("{why:?}"), "random": now.random_failures });
+                cx.measure(format!("{role}-failures-before-this-link"), told);
+            }
+            Ok(linked)
+        }
         other => Err(Failure::Fail(format!(
             "the station did not join: {other:?}"
         ))),
