@@ -420,14 +420,8 @@ fn link(
         seed.parse::<u32>().ok()
     });
     if let Some(ten) = seed.map(|seed| seed / 10).filter(|ten| *ten != 0) {
-        let fw = spec.root.join("target/fw");
-        let image = directory
-            .strip_prefix(&fw)
-            .ok()
-            .and_then(|image| image.iter().next());
-        let image = image
-            .ok_or("the image lies below target/fw")?
-            .to_string_lossy();
+        let image = directory.file_name().ok_or("the image has a directory")?;
+        let image = image.to_string_lossy();
         let list = |what: &str| spec.root.join(format!("target/place/{image}-{ten}.{what}"));
         let mut names = 0;
         if let Ok(sram) = std::fs::read_to_string(list("sram")) {
