@@ -14,6 +14,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
 use crate::KEYS;
+use crate::a_set;
 use crate::measured::{Joined, Went, one_after_the_other};
 use crate::network::{Listens, NEEDS, Network};
 use crate::pings;
@@ -52,7 +53,10 @@ pub fn main() -> Main {
     let scenario = Scenario::new("station-he", "hil-station-he", &KEYS).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],
+        &[
+            Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS),
+            Group::built(&[("dut", &["speed"])], &a_set::CASES).leasing(&NEEDS),
+        ],
     )
 }
 

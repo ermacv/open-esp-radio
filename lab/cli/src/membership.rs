@@ -177,6 +177,7 @@ pub(crate) fn check(
                         security: args.security.is(),
                         coexistence: RouterCoexistence::Ignored,
                         forward_host: None,
+                        told: None,
                     },
                 },
             )?;
