@@ -58,6 +58,7 @@ use crate::names::{PeerOf, PeerSet, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{AirTime, QueueId, QueueSet};
+use crate::quiet::{Ends, NetworkQuiet, QuietInterval};
 use crate::record::{
     Attempt, Believes, Ended, EngineTx, Frame, GivenUp, Holds, LinkSerial, Miss, NextWindow,
     OwnReads, PacketNumberOf, Settled, Settling, Tries, Under, WasOnAir, What, expired,
@@ -79,7 +80,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Protection, Publish, Published, RemainingLifetime, RetryPlan, Seal, SingleAt, SinglePpdu,
     Start, Station, SupportedEdca, TxContender, TxResponse, VifRole,
 };
-use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs, TxEstimate};
+use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
@@ -91,6 +92,7 @@ use oer_protocols_ieee80211_core_upper_mac::{
 };
 use oer_protocols_ieee80211_wire::ampdu::{AmpduLength, PsduOctets, SubframeDistance};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+use oer_protocols_ieee80211_wire::channel::Channel;
 use oer_protocols_ieee80211_wire::frame::{set_more_data, set_sequence_number};
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
@@ -827,6 +829,8 @@ impl<X> Linked<X> {
             key,
             going,
             now,
+            ends: air.ends,
+            waits: RemainingLifetime::ANY,
             head: Head::Asked,
             contention: Contending {
                 edca: &air.bss.edca,
@@ -1226,6 +1230,8 @@ pub(crate) struct Air<'a, K> {
     bss: &'a BssData<K>,
     policy: ProtectionPolicy,
     window: ContentionWindow<K>,
+    /// By when what goes to the interface's peers has to end.
+    ends: Ends,
 }
 
 /// What the frames of a link to one device are sealed with, once its interface's rule says how: nothing, or the
@@ -1485,6 +1491,8 @@ pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     /// The places of the table that have a link: a walk goes over them alone, so that a pass costs
     /// the peers that are linked. [`Self::link`] and [`Self::stop`] alone write it, with the place.
     links: PeerSet<COUNT>,
+    /// When the network is silent next, or is now: a station's alone, and of none that is over.
+    quiet: NetworkQuiet,
     role: PhantomData<fn() -> I>,
 }
 
@@ -1514,6 +1522,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             own: SequenceCounter::new(SequenceNumber::ZERO),
             peers: Occupied::fill(room, const { [const { Linkage::Unlinked }; COUNT] }),
             links: PeerSet::EMPTY,
+            quiet: NetworkQuiet::No,
             role: PhantomData,
         }
     }
@@ -1523,12 +1532,47 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     pub fn join(&mut self, bss: BssData<K>) {
         self.windows = ByCategory::from_fn(|category| bss.edca.least(category));
         self.bss = bss;
+        self.quiet = NetworkQuiet::No;
     }
 
     /// The radio stopped, every link ended: each access category's window is as before the
     /// first run, at its ECWmin (IEEE Std 802.11-2024, 10.23.2.2).
     pub(crate) fn rest(&mut self) {
         self.windows = ByCategory::from_fn(|category| self.bss.edca.least(category));
+        self.quiet = NetworkQuiet::No;
+    }
+
+    /// The network is silent in `quiet` next, and in nothing that was said before.
+    pub(crate) const fn quiet_is(&mut self, quiet: Option<QuietInterval>) {
+        self.quiet = NetworkQuiet::of(quiet);
+    }
+
+    /// It is `now`: an interval that is over binds nothing any more.
+    pub(crate) fn quiet_passes(&mut self, now: Instant) {
+        self.quiet.passes(now);
+    }
+
+    /// Whether the network is silent, as of the last [`Self::quiet_passes`].
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.its_quiet().runs()
+    }
+
+    /// The network's intervals: an access point's own has none that it is told of, and is not asked.
+    fn its_quiet(&self) -> NetworkQuiet {
+        match I::ROLE {
+            VifRole::Station => self.quiet,
+            VifRole::AccessPoint => NetworkQuiet::No,
+        }
+    }
+
+    /// When the interval is over that binds what waits, or will.
+    pub(crate) fn quiet_until(&self) -> Option<Instant> {
+        self.its_quiet().until()
+    }
+
+    /// By when an exchange with anybody on the channel `on` has to end.
+    pub(crate) fn ends_on(&self, on: Channel) -> Ends {
+        self.its_quiet().ends_on(on)
     }
 
     /// The peers that are linked, in their order.
@@ -1913,6 +1957,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         E: EventSink<DataEvent>,
         D: BackoffSource,
     {
+        let ends = self.its_quiet().ends();
         let Linkage::Linked(linked) = queue.peer().index().slot(&mut self.peers) else {
             return Attempt::Waits;
         };
@@ -1920,6 +1965,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             bss: &self.bss,
             policy: ProtectionPolicy::new(self.bss.protection, self.rts),
             window: *self.windows.at(queue.category()),
+            ends,
         };
         if order.form == Form::Whole && !linked.lies_whole(port, queue.id()) {
             return Attempt::Waits;
@@ -1957,6 +2003,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         R: PlanRates<'c, K, X, PEERS>,
         D: BackoffSource,
     {
+        let ends = self.its_quiet().ends();
         let Linkage::Linked(linked) = queue.peer().index().slot(&mut self.peers) else {
             return Prepared::Nothing;
         };
@@ -1964,6 +2011,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             bss: &self.bss,
             policy: ProtectionPolicy::new(self.bss.protection, self.rts),
             window: *self.windows.at(queue.category()),
+            ends,
         };
         linked.prepare(port, air, queue.id(), order, starting)
     }
@@ -1971,7 +2019,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// How the chain `ready` of `queue` starts at `now`, behind one of its category that was
     /// acknowledged whole: with the least window where that one was of `role`, this interface, whose
     /// window its settlement sets so, and with the interface's own behind another's. `None`: a frame
-    /// of it outlived its time.
+    /// of it outlived its time, or it would not end before its network's next interval of silence.
     ///
     /// Its frames lie in the order of their times, so the last has the most left.
     pub(crate) fn starts<Q>(
@@ -1988,6 +2036,14 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         if expired(ready.head, linked.let_go, now, edca.msdu_lifetime(category)) {
             return None;
         }
+        // It was made ready with more time before an interval than is left now.
+        let waits = self
+            .its_quiet()
+            .ends()
+            .waits(now, || match ready.count.get() {
+                1 => cost::longest_alone(ready.head.psdu),
+                _ => linked.costs(category).map(AirTime::span),
+            })?;
         let contending = Contending {
             edca,
             category,
@@ -1999,7 +2055,9 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         };
         Some(Start {
             contention: contending.start(draws),
-            lifetime: contending.lifetime(now, linked.let_go, ready.last, core::iter::empty()),
+            lifetime: contending
+                .lifetime(now, linked.let_go, ready.last, core::iter::empty())
+                .min(waits),
         })
     }
 
@@ -2009,6 +2067,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             bss: &self.bss,
             policy: self.policy(),
             window: *self.windows.at(category),
+            ends: self.its_quiet().ends(),
         }
     }
 
@@ -2302,6 +2361,10 @@ struct Publication<'p, 'r, 'c, K, X, R, D, const PEERS: usize> {
     /// How the frame that the controller has in this queue goes.
     going: Option<&'p Going<'c, K>>,
     now: Instant,
+    /// By when the chain has to end.
+    ends: Ends,
+    /// How long a head that goes alone may wait for the air for that.
+    waits: RemainingLifetime,
     head: Head,
     /// What a chain of the category contends by.
     contention: Contending<'p, K>,
@@ -2378,6 +2441,15 @@ pub(crate) fn alone<K>(
     (ahead, protection)
 }
 
+/// How long the exchange of a frame of `psdu` lasts that goes alone at `stage` behind `protection`.
+pub(crate) fn alone_air<K>(
+    stage: SingleAt<'_, K>,
+    protection: Protection,
+    psdu: PsduOctets,
+) -> Option<Duration> {
+    cost::exchange((stage.plain().rate(), protection), psdu, stage.response())
+}
+
 /// What `ask` answers of a PPDU as wide as `widest`, or of one of 20 MHz where nothing wider may
 /// go behind what goes ahead of it. The second is asked anew: at 20 MHz the network may ask for
 /// less.
@@ -2440,11 +2512,13 @@ impl Joining {
 
     /// What one attempt of it costs the air; none where that cannot be told.
     fn cost(&self) -> Option<AirTime> {
+        self.exchange().and_then(AirTime::of)
+    }
+
+    /// How long its exchange lasts.
+    fn exchange(&self) -> Option<Duration> {
         let phy = (self.rate, self.protection());
-        match cost::transmission(phy, self.length.octets(), TxResponse::BlockAck) {
-            TxEstimate::Estimated(airtime) => AirTime::of(airtime),
-            TxEstimate::Unknown => None,
-        }
+        cost::exchange(phy, self.length.octets(), TxResponse::BlockAck)
     }
 
     /// What goes ahead of the aggregate as long as it is now.
@@ -2468,6 +2542,20 @@ impl Joining {
     }
 }
 
+impl<K, X, R, D, const PEERS: usize> Publication<'_, '_, '_, K, X, R, D, PEERS> {
+    /// How long a frame of `psdu` that goes alone at `stage` behind `protection` may wait, when it may
+    /// begin now.
+    fn ends_in_time(
+        &self,
+        stage: SingleAt<'_, K>,
+        protection: Protection,
+        psdu: PsduOctets,
+    ) -> Option<RemainingLifetime> {
+        self.ends
+            .waits(self.now, || alone_air(stage, protection, psdu))
+    }
+}
+
 impl<'c, K, X, R, D, const PEERS: usize> Publish<'c, Frame, K>
     for Publication<'_, '_, 'c, K, X, R, D, PEERS>
 where
@@ -2484,13 +2572,21 @@ where
         head: &'f Frame,
         rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
-        match (self.going, head.what) {
+        let left = match (self.going, head.what) {
             (Some(going), What::Own(..)) => going.lifetime(self.contention, self.now),
             (_, What::Own(..) | What::Msdu(_)) => {
                 let let_go = self.linked.let_go;
                 self.contention.lifetime(self.now, let_go, head, rest)
             }
-        }
+        };
+        let waits = match &self.head {
+            // One that is shorter than its bound waits longer than the longest would.
+            Head::Joining(joining) => (self.ends)
+                .waits(self.now, || joining.exchange())
+                .map_or(self.waits, |waits| waits.max(self.waits)),
+            _ => self.waits,
+        };
+        left.min(waits)
     }
 
     fn first(
@@ -2524,14 +2620,14 @@ where
                 .going
                 .filter(|going| going.id == id)
                 .and_then(|going| going.stage(tries.singles(), self.now));
-            self.head = match &stage {
-                Some(stage) => {
-                    let (_, protection) = alone(self.policy, *stage, head.psdu);
-                    Head::Given(id, head.sequence, protection)
-                }
-                None => Head::Expired(head.sequence),
+            let Some(stage) = stage else {
+                self.head = Head::Expired(head.sequence);
+                return None;
             };
-            return stage.map(|stage| Ppdu::Single(stage.in_bss(bss.color)));
+            let (_, protection) = alone(self.policy, stage, head.psdu);
+            self.waits = self.ends_in_time(stage, protection, head.psdu)?;
+            self.head = Head::Given(id, head.sequence, protection);
+            return Some(Ppdu::Single(stage.in_bss(bss.color)));
         }
         if expired(
             head,
@@ -2542,6 +2638,8 @@ where
             self.head = Head::Expired(head.sequence);
             return None;
         }
+        // How long the longest chain may wait that its bound lets begin: none may where that is no time.
+        self.waits = self.ends.waits(self.now, || self.ends.longest(self.now))?;
         // No chain of the category is out, so the head is the oldest number of the TID that is not
         // settled: the window begins at it, whatever the last chain left of it. So a head that goes
         // alone is never past the end, and the others are asked as they join.
@@ -2594,7 +2692,7 @@ where
                     K::CAPS.ampdu.max_subframes,
                     rate.longest().min(ht.max_length),
                     phy,
-                    aggregate_air(phy, ahead.longest(), txop),
+                    aggregate_air(phy, ahead.longest(), txop, self.ends.longest(self.now)),
                 ),
                 minimum: minimum.distance(),
                 count: 1,
@@ -2623,6 +2721,7 @@ where
             self.head = Head::RetryLimit(head.sequence);
             return None;
         };
+        self.waits = self.ends_in_time(stage, protection, head.psdu)?;
         self.head = Head::Alone(head.sequence, protection);
         Some(Ppdu::Single(stage.in_bss(bss.color)))
     }

@@ -659,6 +659,9 @@ pub trait Parts<
     /// once what it wrote before left the port.
     fn write_own(&mut self, port: &mut P, now: Instant);
 
+    /// It is `now`: the silence of a station's network begins or ends. Asked before who goes.
+    fn quiet_passes(&mut self, _now: Instant) {}
+
     /// Whether a frame but the network's lies in the port ([`Part::own_frames`]).
     fn own_frames(&self, port: &P) -> OwnFrames;
 
@@ -1580,6 +1583,10 @@ where
         self.0.write_own(port, now);
     }
 
+    fn quiet_passes(&mut self, now: Instant) {
+        self.0.plane.quiet_passes(now);
+    }
+
     fn own_frames(&self, port: &P) -> OwnFrames {
         self.0.own_frames(port)
     }
@@ -2021,6 +2028,10 @@ where
     fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
         self.1.write_own(port, now);
+    }
+
+    fn quiet_passes(&mut self, now: Instant) {
+        self.0.plane.quiet_passes(now);
     }
 
     fn own_frames(&self, port: &P) -> OwnFrames {
@@ -2580,12 +2591,18 @@ impl<
             };
             query.into_iter().chain(idle)
         });
-        [self.agreements.deadline(), self.written.until(), says]
-            .into_iter()
-            .flatten()
-            .chain(given)
-            .chain(peers)
-            .min()
+        let quiet = self.plane.quiet_until();
+        [
+            self.agreements.deadline(),
+            self.written.until(),
+            says,
+            quiet,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(given)
+        .chain(peers)
+        .min()
     }
 
     /// The oldest hole of its agreements gives way.
@@ -2622,6 +2639,8 @@ impl<
             receive.forget_fragments(self.own.get(), link.ends.receiver());
         }
         self.plane.stop(peer, port, events);
+        // It was this network's, of a station the only one.
+        self.plane.quiet_is(None);
         for tid in WmmUserPriority::ALL {
             self.withdrawn(peer.queue(tid));
         }
@@ -2792,8 +2811,11 @@ impl<
     }
 
     /// What of `peer`'s data goes: nothing without a link, of one that is held, or while a
-    /// write of its key waits for the air; nothing while the radio is elsewhere.
+    /// write of its key waits for the air; nothing while the radio is elsewhere or its network silent.
     fn goes(&self, peer: PeerOf<I, COUNT>) -> Goes {
+        if self.plane.is_quiet() {
+            return Goes::Nothing;
+        }
         let key = peer.index().entry(&self.keys).is();
         let linked = self.plane.linked(peer);
         match linked.and_then(|linked| linked.kept.passes(self.radio.air, key)) {
@@ -3353,7 +3375,7 @@ impl<
     /// peer is being written.
     fn gives<const PEERS: usize>(&self) -> QueueSet<PEERS> {
         let mut gives = QueueSet::EMPTY;
-        if self.radio.air != Air::Here || self.is_silent() {
+        if self.radio.air != Air::Here || self.is_silent() || self.plane.is_quiet() {
             return gives;
         }
         for lane in self.given.lines().iter().filter_map(Line::waits) {
@@ -3572,6 +3594,7 @@ impl<
             self.say_more(port, list, more);
         }
         let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
+        let ends = self.plane.ends_on(on);
         let came = port.on_channel(|port, on| {
             // Asked of the one frame that the port has at the head.
             let going = |record: &Frame| {
@@ -3583,7 +3606,7 @@ impl<
                 Some(Going::new(on, lying.id, lying.manner))
             };
             self.plane
-                .attempt_own(port, gate, list, (going, installed), starting)
+                .attempt_own(port, gate, (list, ends), (going, installed), starting)
         });
         self.own_came(came);
         match came {

@@ -297,6 +297,7 @@ Module map:
   | `Link`, with what the engine knows of the link | it associated, before any key; the link is held, and protected as its network is |
   | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it. Behind one that nobody acknowledged, `LetGo::AsShown`: its end says that the access point has the message all the same, and the station is connected |
   | `Rest`, and `Release` from rest | its network leaves its channel and asked for silence until then; and that time came |
+  | `Quiet` | the network's next quiet interval is another than the engine knows, or there is none any more |
   | `Is` | it goes to another channel, and is back: the engine writes the Nulls, and the link's data rests between them |
   | `Link`, with the network's rules of the air alone (`LinkFacts::Follows`) | the access point's beacons announce others |
   | `Unlink` | it left. A protected Deauthentication ends the link itself, however it ends |
@@ -332,6 +333,9 @@ Module map:
   Such a network may ask the station at what power it sends and how well it hears, and is told (TPC Request and Report;
   11.7.7). It may ask for measurements of the channel too: the station makes none, and answers each of a frame's, of which
   there are at most 255, that the channel was not measured, that the time of it has passed, or that it cannot (11.8.7).
+  The network's time, by which such a measurement may be late, is kept beside ours (`NetworkClock`): a beacon is read
+  some while behind its moment on the air and never before it, so of the beacons of the last five to ten seconds the one that
+  was read soonest is believed. How late the access point sent one says nothing, for a beacon names its own time.
   What is owed lies in one place of the station's room (`MeasurementReports`); a later request takes the place of what
   was not answered yet.
   An access point may ask the station to go to another network (BSS Transition Management; 11.21.7). It goes nowhere, and
@@ -502,6 +506,22 @@ and so is the station (`Moves::Arrived`). A frame that came before the move is n
 station gives its engine no frame, since one would only end by its time; what it owes, a scan's word or an answer, goes
 behind the silence. The watch over the link sends no probe and counts on, so an access point that is not heard is lost at
 the same time as else.
+
+**The station is silent in the network's quiet intervals** (IEEE Std 802.11-2024, 11.8.3; `machine/quiet.rs`), where the
+network manages the spectrum. Each beacon says all that are to come behind the next one, by up to four Quiet elements, and discards what an
+earlier one said of those. One that begins before the next beacon stands, for it was heard of before and a beacon has no
+word for it: it counts from one. So does the one that runs, to its end. The element is read of the frame: in a set of BSSIDs it is every network's (9.4.2.44). A Probe Response has it too and is not
+read for it: the next beacon says the same. The station reckons the next interval on its own clock, with a time unit in hand at
+each side, joins what touches, and tells the engine (`StationCommand::Quiet`), which holds back the chains.
+
+- **An open beacon silences for 100 TU in one go at the most** (`LONGEST_OPEN`, a departure from the clause), and a protected
+  one for as long as it says.
+- Within an interval the station gives its engine nothing for the network's channel, an SA Query that runs rests, and the
+  watch over the link stands still: the access point is silent too. So no interval ends a link.
+- A visit to another channel goes on. The word that the station is back, and what a scan does at home, wait for the end.
+- **The application is told of a silence that is longer than an open beacon can ask for** (`StaNotice::Air`, `AirStands`): the link
+  stands, and what it gives waits until then. It is told of the end too. A shorter one is as a busy channel.
+- A move to another channel ends what was said of the last.
 
 **An SA Query begins as its first Request can go**, and its time with it: the standard counts from the beginning, and
 leaves that to the station (11.13). What asks for one while the station is silent, away or has a frame out is remembered,

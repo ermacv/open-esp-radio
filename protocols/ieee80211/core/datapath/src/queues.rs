@@ -726,6 +726,11 @@ impl AirTime {
         u32::try_from(airtime.as_micros()).ok().map(Self)
     }
 
+    /// The same as a time.
+    pub(crate) const fn span(self) -> Duration {
+        Duration::from_micros(self.0 as u64)
+    }
+
     const fn add(&mut self, took: Self) {
         self.0 = self.0.saturating_add(took.0);
     }

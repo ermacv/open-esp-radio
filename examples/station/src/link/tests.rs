@@ -6,7 +6,7 @@ use core::pin::pin;
 use core::task::{Context, Poll, Waker};
 
 use oer::station::Failures;
-use oer::station::{BeaconsStand, StaDisconnectReason, StationFailure, Transition};
+use oer::station::{AirStands, BeaconsStand, StaDisconnectReason, StationFailure, Transition};
 use oer::time::Clock as _;
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_time_model::VirtualClock;
@@ -20,6 +20,7 @@ fn at(link: LinkStands) -> Standing {
         link,
         transition: Transition::Unsaid,
         beacons: BeaconsStand::Open,
+        air: AirStands::Open,
         failures: Failures::None,
     }
 }
