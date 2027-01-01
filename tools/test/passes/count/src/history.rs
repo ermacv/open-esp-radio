@@ -471,6 +471,30 @@ pub(crate) mod tests {
         assert_eq!(crept(&history).len(), 1);
     }
 
+    /// A point that was counted under a case's old name lies on the line of the new one.
+    #[test]
+    fn a_case_with_another_name_keeps_its_line() {
+        let mut history = History::default();
+        history.add(point(
+            1,
+            1,
+            &[("station nothing", 1_000), ("port nothing", 50)],
+        ));
+        history.add(point(
+            2,
+            1,
+            &[("station, nothing", 1_200), ("port nothing", 50)],
+        ));
+        let (before, behind) = (history.get(1).unwrap(), history.get(2).unwrap());
+        let moved = moved(before, behind);
+        assert_eq!(moved.len(), 1);
+        let one = &moved[0];
+        assert_eq!(
+            (one.case, one.from, one.to),
+            ("station, nothing", 1_000, 1_200)
+        );
+    }
+
     #[test]
     fn the_points_are_written_as_they_are_read() {
         let mut history = History::default();
