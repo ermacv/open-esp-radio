@@ -160,6 +160,42 @@ pub struct Idle<'a, P: Placement> {
 }
 
 impl<'a, P: Placement> Idle<'a, P> {
+    /// Hold `select` low with nothing sent, until [`Self::let_chip_select_go`].
+    ///
+    /// SOURCE(esp32s31): ESP-IDF v6.1
+    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:947-966`
+    /// (`psram_ctrlr_ll_half_sleep_wakeup`).
+    pub fn hold_chip_select(&mut self, select: ChipSelectLine) {
+        self.port.words.modify_misc(|w| {
+            w.set_cs_keep_active();
+        });
+        self.select(select);
+    }
+
+    /// No chip select held low with nothing sent, and none active: the next transaction names its own.
+    ///
+    /// SOURCE(esp32s31): as [`Self::hold_chip_select`]; he leaves the other line active, which nothing
+    /// is sent to.
+    pub fn let_chip_select_go(&mut self) {
+        self.port.words.modify_misc(|w| {
+            w.set_cs1_dis(ChipSelect::Disabled)
+                .set_cs0_dis(ChipSelect::Disabled);
+        });
+        self.port.words.modify_misc(|w| {
+            w.clear_cs_keep_active();
+        });
+    }
+
+    fn select(&mut self, select: ChipSelectLine) {
+        let (cs0, cs1) = match select {
+            ChipSelectLine::Zero => (ChipSelect::Active, ChipSelect::Disabled),
+            ChipSelectLine::One => (ChipSelect::Disabled, ChipSelect::Active),
+        };
+        self.port.words.modify_misc(|w| {
+            w.set_cs1_dis(cs1).set_cs0_dis(cs0);
+        });
+    }
+
     /// Set `transaction` up to its start: its mode, its phases and
     /// address (the effects of the ROM's `esp_rom_spi_set_op_mode(3, …)`
     /// and `esp_rom_spi_cmd_config(3, …)`), its output word, and `select`,
@@ -243,13 +279,7 @@ impl<'a, P: Placement> Idle<'a, P> {
                 words.write_w(index, word);
             }
         }
-        let (cs0, cs1) = match select {
-            ChipSelectLine::Zero => (ChipSelect::Active, ChipSelect::Disabled),
-            ChipSelectLine::One => (ChipSelect::Disabled, ChipSelect::Active),
-        };
-        words.modify_misc(|w| {
-            w.set_cs1_dis(cs1).set_cs0_dis(cs0);
-        });
+        self.select(select);
     }
 
     /// Put the port in octal DDR mode: the effects of the ROM's

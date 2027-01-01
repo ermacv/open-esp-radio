@@ -1,7 +1,9 @@
 #![no_std]
 
-//! The board's octal PSRAM, brought up cold once by the bootstrap, mapped
-//! into its MMU window from its first page and lent as one byte slice.
+//! The board's octal PSRAM, brought up cold by the bootstrap, mapped
+//! into its MMU window from its first page and lent as one byte slice. Before the loan it can go
+//! to half sleep with its clocks off and come back (`half_sleep`, `wake`), and be taken down whole,
+//! its supply the last (`take_down`, `AtRest::cut_supply`).
 //!
 //! [`bring_up`] runs, in this order, over the devices the bootstrap lends
 //! ([`PsramDevices`]) and the PSRAM MMU it gives away ([`PsramMmu`]):
@@ -82,9 +84,14 @@ use oer_soc_espressif_family_boot::{
 
 pub mod read_point;
 #[cfg(any(test, target_arch = "riscv32"))]
+mod rest;
+#[cfg(any(test, target_arch = "riscv32"))]
 mod sequence;
 #[cfg(target_arch = "riscv32")]
-pub use sequence::bring_up;
+pub use {
+    rest::{AtRest, HalfAsleep, Mapped, NotAsleep, StillAsleep, half_sleep, take_down, wake},
+    sequence::bring_up,
+};
 
 #[cfg(test)]
 mod tests;
@@ -281,6 +288,10 @@ pub struct PsramWaits {
     /// Each poll of the data cache's invalidation of the window: the sync
     /// engine idle, its start and its end.
     pub cache_sync: BootWait,
+    /// The chip select low, which wakes the die from its half sleep, a hold.
+    pub half_sleep_pulse: BootWait,
+    /// From there to the die's first access, a hold.
+    pub half_sleep_exit: BootWait,
 }
 
 /// The devices the bring-up writes, lent by the bootstrap.

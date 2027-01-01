@@ -278,6 +278,18 @@ impl<P: Placement> ActivePower<Plls, P> {
             ..self.pll_power()
         });
     }
+
+    /// Leave the memory PLL and its analog-I²C interface without power in the active state: a wake
+    /// does not bring them back.
+    ///
+    /// SOURCE: as [`BootPower::untie_memory_pll`](crate::BootPower::untie_memory_pll).
+    pub fn release_memory_pll(&mut self) {
+        self.set_pll_power(PllPower {
+            mpll: Power::Off,
+            mpll_i2c: Power::Off,
+            ..self.pll_power()
+        });
+    }
 }
 
 impl<P: Placement> ActivePower<Radio, P> {

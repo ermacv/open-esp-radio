@@ -9,7 +9,7 @@ space = "byte-registers"
 sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
 
 [review]
-sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS"]
+sources = ["ESP_IDF_4D59230D_AP_OCT_PSRAM_MODE_REGISTERS", "ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP", "HW_S31_PSRAM_MODE_REGISTERS_20261026"]
 provenance = "reviewed"
 accuracy = "exact"
 completeness = "unknown"
@@ -65,10 +65,35 @@ offset = 0x4
 width = 8
 
 [[registers.fields]]
+name = "PARTIAL_REFRESH"
+bits = "2:0"
+class = "plain"
+description = "How much of the array is refreshed. A start found 0 on our board (HW_S31_PSRAM_MODE_REGISTERS_20261026); the vendor's code names no code of it."
+
+[[registers.fields]]
+name = "REFRESH_RATE"
+bits = "4:3"
+class = "plain"
+values = [{ name = "TIMES_4", value = 0, sources = ["ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP"] }, { name = "TIMES_1", value = 1, sources = ["ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP"] }, { name = "HALF", value = 3, sources = ["ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP"] }]
+description = "How often the die refreshes itself. The vendor sets HALF before the half sleep; to which temperature that holds the content, his code does not say. A start found TIMES_4 on our board (HW_S31_PSRAM_MODE_REGISTERS_20261026)."
+
+[[registers.fields]]
 name = "WRITE_LATENCY"
 bits = "7:5"
 class = "plain"
 description = "The write latency code."
+
+[[registers]]
+name = "MR6"
+offset = 0x6
+width = 8
+
+[[registers.fields]]
+name = "HALF_SLEEP"
+bits = "7:4"
+class = "plain"
+values = [{ name = "ENTER", value = 0xf, sources = ["ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP"] }]
+description = "ENTER puts the die to half sleep: it keeps its content and answers nothing. Its chip select held low wakes it, and the first access waits behind that (tXHS of its datasheet, which the vendor's default takes as 150 us)."
 
 [[registers]]
 name = "MR8"

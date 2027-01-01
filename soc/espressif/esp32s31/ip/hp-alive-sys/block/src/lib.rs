@@ -88,6 +88,17 @@ impl<P: Placement> PllGates<P> {
             w.set_hp_mpll_500m_clk_en();
         });
     }
+
+    /// Close it.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:213-219`
+    /// (`clk_ll_mpll_disable`).
+    pub fn close_mpll_500m(&mut self) {
+        self.part.modify_hp_clk_ctrl(|w| {
+            w.clear_hp_mpll_500m_clk_en();
+        });
+    }
 }
 
 #[cfg(test)]

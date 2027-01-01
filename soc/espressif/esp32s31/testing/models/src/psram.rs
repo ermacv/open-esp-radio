@@ -17,13 +17,17 @@ use oer_portable_bus_contracts_command_port::Dummy;
 
 use oer_ip_ap_memory_octal_psram_model::{Command, Die, REGISTERS};
 use oer_portable_machine_model::host_idle::HostIdle;
-use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write};
+use oer_portable_machine_model::{Answers, BlockFacts, BlockWords, Read, Region, Write, offset};
+use oer_portable_values_address_space::Offset;
 
 use oer_ip_espressif_spi1_mem_c_block::registers as flash;
 use oer_ip_espressif_spi1_mem_c_model::{CommandPort, Foreign};
 use oer_ip_espressif_spi1_mem_s_block::registers as psram;
 
 use crate::regions::memspi3::REGION as MEMSPI3;
+
+/// The word of the port's chip selects.
+const SELECT: Offset = offset!(psram::misc::OFFSET);
 
 /// The model of a command port reads the words of the flash's by its unit's view. Those of the PSRAM's lie alike, so it
 /// stands for both.
@@ -95,6 +99,11 @@ impl Psram {
         self.die.registers()
     }
 
+    /// Whether the die is in half sleep.
+    pub fn is_asleep(&self) -> bool {
+        self.die.is_asleep()
+    }
+
     /// The transactions started, in order.
     pub fn transactions(&self) -> Vec<Transaction> {
         let transactions = self.transactions.take();
@@ -105,6 +114,13 @@ impl Psram {
     /// Told of `write`, which stands in `block`: a transaction that it
     /// starts runs on the die.
     pub fn written(&self, block: &BlockWords<'_>, write: &Write) {
+        if write.region == MEMSPI3
+            && write.offset == SELECT
+            && write.value & (psram::misc::CS_KEEP_ACTIVE_MASK | psram::misc::CS1_DIS_MASK)
+                == psram::misc::CS_KEEP_ACTIVE_MASK
+        {
+            self.die.chip_select_held_low();
+        }
         let Some(started) = self.port.written(block, write) else {
             return;
         };

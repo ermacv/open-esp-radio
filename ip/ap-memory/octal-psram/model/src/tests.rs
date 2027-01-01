@@ -65,3 +65,21 @@ fn the_memory_keeps_the_words_sent_and_answers_them() {
     assert_eq!((later[0], later[14], later[15]), (0x101, 0x10f, 0));
     assert_eq!(die.registers(), [0; REGISTERS]);
 }
+
+#[test]
+fn a_die_in_half_sleep_takes_no_command_until_its_select_is_held_low() {
+    let die = Die::new([0; REGISTERS]);
+    die.transact(0x8080, 0x40, &[7; 16]);
+    die.transact(WRITE, 6, &first(0xf0));
+    assert!(die.is_asleep());
+    die.transact(WRITE, 4, &first(0x60));
+    assert_eq!(die.transact(0x0000, 0x40, &[0; 16]), None);
+    die.chip_select_held_low();
+    assert!(!die.is_asleep());
+    assert_eq!(die.registers()[4], 0);
+    assert_eq!(
+        die.transact(0x0000, 0x40, &[0; 16]),
+        Some([7; 16]),
+        "its content"
+    );
+}
