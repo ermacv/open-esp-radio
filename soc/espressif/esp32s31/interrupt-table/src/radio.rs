@@ -200,14 +200,14 @@ pub struct Parts {
     /// What its future borrows.
     pub controller_ends: role::ControllerEnds,
     pub curve: Curve,
-    /// The application's ends.
-    pub asks: role::Asks,
+    /// What the application has of its role.
+    pub handles: role::Handles,
     /// The application's end for the secret of a network.
     pub secrets: shared::Asker<'static>,
     /// The application's end for what the data's level counted.
     pub counted: shared::CountedAsks<Table>,
-    /// The application's end to stop the radio, whatever its role does.
-    pub stop: shared::RadioStop<'static>,
+    /// The application's handle of the radio, whatever its role does.
+    pub radio: shared::Radio<'static>,
     /// The right to make the network behind the radio.
     pub network: NetworkClaim<NetworkBrand>,
     /// The port that it has.
@@ -331,10 +331,10 @@ pub fn start(
         controller,
         controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio,
         net,
     } = made;
 
@@ -376,10 +376,10 @@ pub fn start(
             answers: curve,
             cycles,
         },
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio,
         network: NetworkClaim::of(of_network),
         net,
     };

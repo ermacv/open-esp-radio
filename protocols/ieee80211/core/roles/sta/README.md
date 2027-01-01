@@ -92,9 +92,9 @@ to another network of the same password: hash to element and the pre-shared key 
 the loop of SAE has not.
 
 **A network may say that its transition to WPA3 is over** (the same document, 9): the KDE comes in a Message 3, and it is
-heard of a link by SAE alone. As that link stands the station's profile of both modes becomes `StaSecurity::Wpa3`, the
-pre-shared key erased, and `StaNotice::TransitionOver` says so, once. The station stores nothing: the next
-`Station::set_profile` is the application's word again.
+heard of a link by SAE alone. As that link stands the station's copy of the network becomes `StaSecurity::Wpa3`, the
+pre-shared key erased, and `StaNotice::TransitionOver` says so, once. So it stays for a Connect to the same network, with
+the key or without it, and not for one to another. The station stores nothing beyond its own life.
 
 SPP A-MSDUs are agreed where the access point shows them in its RSNXE (IEEE Std 802.11-2024, 9.4.2.240,
 10.11) or in its RSN Capabilities, as the edition of 2020 has it. The station shows them in the old place to
@@ -554,15 +554,13 @@ and returns the station, which holds them, and the three command credits. Its
 once; a `const` item evaluates it, and a zero capacity fails the build, since
 any later profile may protect its link.
 
-The station has no network until `Station::set_profile` gives it a
-`StaProfile`: the SSID and `StaSecurity`. Connect without one returns
-`CommandRefusal::NoProfile`. Only an idle station takes a profile; otherwise
-`StaProfileRefused` returns the same profile with the refusal a Connect would
-get (`AlreadyConnected` or `Transitioning`). The profile stays for every later
-Connect until the next replaces it; the previous profile's PMK and SAE
-password erase on drop, and the PMKSA cache forgets that SSID's
-associations. Every connection phase is lent the profile its Connect was
-admitted with: a station without one has no step to take.
+`Station::connect` takes the network: a `StaProfile`, lent, of the SSID, `StaSecurity` and the request of the PHY. Only an
+idle station takes one; otherwise the credit comes back with why (`AlreadyConnected` or `Transitioning`), and the station keeps
+the network that it has. **The station compares it with that** (`StaProfile::is`: the name, the request, and the security with its
+secrets, those in constant time). The same network finds all that was learnt of it: its PMKSAs, the channel of the last
+link, and that its transition is over. Of another (`GivenNetwork::Another`), one of the same name with another password
+among them, the old one's PMK and SAE password erase on drop, and its associations are forgotten. Every
+connection phase is lent the network that its Connect brought, so none has a step without one.
 
 The station encodes every frame in one block, a buffer that the port lent it, and gives it to its
 engine with a ticket (`StaAction::Command`). The frame's end brings both back (`StaInput::Ended`),

@@ -44,10 +44,12 @@ use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_regulatory::TEST_DOMAIN;
 
+use super::run::Run;
 use super::*;
 use crate::client::Exchanging;
 use crate::policy::ApPolicyValues;
 use crate::profile::ApClientLimit;
+use crate::profile::ApSecurity;
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::{
@@ -222,6 +224,8 @@ impl RandomSource for Random {
 /// The access point, its engine, which is the bench, and what it did, in words.
 struct Bench<'p> {
     ap: Occupied<'p, Ap<'p>>,
+    /// The network of the next start.
+    network: ApProfile<CLIENTS>,
     random: Random,
     now: u64,
     /// The last packet number of the group key.
@@ -406,6 +410,7 @@ impl<'p> Bench<'p> {
         permits: Permits,
     ) -> Self {
         Self {
+            network: profile(ApSecurity::Open, CLIENTS),
             ap: AccessPoint::build(place, config, permits),
             random: Random::Next(0),
             now: 0,
@@ -435,7 +440,7 @@ impl<'p> Bench<'p> {
     /// An access point that serves `security` to at most `limit` clients.
     fn serving(place: &'p mut MaybeUninit<ApRoom<'p>>, security: ApSecurity, limit: usize) -> Self {
         let mut bench = Self::idle(place);
-        bench.ap.set_profile(&profile(security, limit)).unwrap();
+        bench.network = profile(security, limit);
         bench.start();
         bench
     }
@@ -443,7 +448,7 @@ impl<'p> Bench<'p> {
     /// Start the network that was given.
     fn start(&mut self) {
         self.ap
-            .start(channel(6), INTERVAL, &mut self.random)
+            .start(&self.network, channel(6), INTERVAL, &mut self.random)
             .unwrap();
         assert_eq!(self.steps(), "bss starts");
         assert_eq!(self.started(Ok(())), "started");

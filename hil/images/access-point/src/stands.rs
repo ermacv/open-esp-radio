@@ -1,14 +1,15 @@
 //! Where the network stands and who is on it: the task that is told, and the console's answer of it.
 
 use embassy_futures::select::{Either, select};
-use oer::access_point::{self, AccessPointFailure, FrameProtection, LinkSecurity};
+use oer::access_point::{
+    self, AccessPointFailure, ClientsWatch, FrameProtection, LinkSecurity, NetworkWatch,
+};
 use oer::network::Eui48;
 use oer::time::Clock;
 use oer_hil_services_access_point::{
     Akm, CLIENTS, Client, Clients, Management, NetworkStands, Observer, Place, Protection, Read,
     ReadClients, Stands, Why,
 };
-use oer_portable_memory_hand_over::exchange::Asking;
 use oer_portable_memory_hand_over::one_context::Latest;
 
 /// Nothing came yet.
@@ -20,11 +21,7 @@ pub const NOTHING: Stands = Stands {
 };
 
 /// The access point's table, of as many places as the service tells.
-pub type Table = access_point::Clients<CLIENTS>;
-/// The end that asks where the network stands, and the one that lends a place for the table.
-pub type AsksStanding = Asking<'static, (), access_point::NetworkStands>;
-pub type AsksClients = Asking<'static, &'static mut Table, &'static mut Table>;
-
+type Table = access_point::Clients<CLIENTS>;
 /// What the console reads.
 pub struct Said {
     pub network: Latest<Stands>,
@@ -47,39 +44,25 @@ impl Default for Said {
     }
 }
 
-/// Say in `said` what the access point says, for good, or until the controller is gone. `table` is the place of its clients.
+/// Say in `said` what the access point says, for good, or until the controller is gone.
 pub async fn follow(
-    asks: AsksStanding,
-    clients: AsksClients,
-    table: &'static mut Table,
+    mut network: NetworkWatch<'_>,
+    mut clients: ClientsWatch<'_, '_, CLIENTS>,
     said: &Said,
 ) {
     let mut now = NOTHING;
-    let (mut standing, mut on_it) = (asks.ask(()), clients.ask(table));
     loop {
-        match select(standing.arrived(), on_it.arrived()).await {
-            Either::First(()) => match standing.try_answered() {
-                Ok((Ok(stands), end)) => {
-                    let network = network(stands);
-                    if matches!(network, NetworkStands::Interrupted(_)) {
-                        now.interrupted = now.interrupted.saturating_add(1);
-                    }
-                    now.network = network;
-                    said.network.say(now);
-                    standing = end.ask(());
+        match select(network.changed(), clients.changed()).await {
+            Either::First(Some(stands)) => {
+                now.network = network_of(stands);
+                if matches!(now.network, NetworkStands::Interrupted(_)) {
+                    now.interrupted = now.interrupted.saturating_add(1);
                 }
-                // The controller is gone, and nothing more is said.
-                Ok((Err(_), _)) => return,
-                Err(waits) => standing = waits,
-            },
-            Either::Second(()) => match on_it.try_answered() {
-                Ok((Ok(table), end)) => {
-                    said.clients.say(clients_of(table));
-                    on_it = end.ask(table);
-                }
-                Ok((Err(_), _)) => return,
-                Err(waits) => on_it = waits,
-            },
+                said.network.say(now);
+            }
+            Either::Second(Some(table)) => said.clients.say(clients_of(table)),
+            // The controller is gone, and nothing more is said.
+            Either::First(None) | Either::Second(None) => return,
         }
     }
 }
@@ -119,7 +102,7 @@ fn protection(security: LinkSecurity) -> Protection {
     }
 }
 
-fn network(stands: access_point::NetworkStands) -> NetworkStands {
+fn network_of(stands: access_point::NetworkStands) -> NetworkStands {
     match stands {
         access_point::NetworkStands::None => NetworkStands::None,
         access_point::NetworkStands::Serves(on) => NetworkStands::Serves {
@@ -165,31 +148,16 @@ impl<C: Clock> Observer for Reads<'_, C> {
 
 #[cfg(test)]
 mod tests {
-    use core::future::Future as _;
-    use core::pin::pin;
-    use core::task::{Context, Waker};
-    use std::boxed::Box;
-
     use oer::access_point::ClientStands;
     use oer::time::Instant;
-    use oer_portable_memory_hand_over::exchange::Exchange;
     use oer_portable_values_bounded::Index;
     use oer_protocols_ieee802_wire::IndividualAddress;
 
     use super::*;
 
-    /// What the access point wrote into the lent table is what the console reads, and the place is lent for the next one at
-    /// once: who left is gone from it.
+    /// What the access point wrote into its table is what the host is told, and who left is gone from it.
     #[test]
-    fn the_clients_are_told_and_their_place_is_lent_again() {
-        let standing = Box::leak(Box::new(Exchange::new()));
-        let on_it = Box::leak(Box::new(Exchange::new()));
-        let (asks, _controller) = standing.split();
-        let (clients, mut answers) = on_it.split();
-        let said = Said::new();
-        let table = Box::leak(Box::new(Table::nobody()));
-        let mut follows = pin!(follow(asks, clients, table, &said));
-        let mut cx = Context::from_waker(Waker::noop());
+    fn the_clients_are_told() {
         let address = Eui48::new([2, 0, 0, 0, 0, 7]);
         let client = ClientStands {
             address: IndividualAddress::new(address).unwrap(),
@@ -199,21 +167,14 @@ mod tests {
             },
             since: Instant::from_micros(5_000),
         };
-        let mut access_point = Table::nobody();
+        let mut table = Table::nobody();
         for here in [true, false] {
-            assert!(follows.as_mut().poll(&mut cx).is_pending());
             if here {
-                access_point.joins(Index::constant::<3>(), client);
+                table.joins(Index::constant::<3>(), client);
             } else {
-                access_point.leaves(Index::constant::<3>());
+                table.leaves(Index::constant::<3>());
             }
-            let reply = answers.try_next().expect("its place is lent");
-            reply.answer(|place: &'static mut Table| {
-                access_point.write_to(place);
-                (place, ())
-            });
-            assert!(follows.as_mut().poll(&mut cx).is_pending());
-            let told = said.clients.read();
+            let told = clients_of(&table);
             let expected = Client {
                 address: address.octets(),
                 protection: Protection::Rsn {

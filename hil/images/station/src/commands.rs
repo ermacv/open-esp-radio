@@ -1,55 +1,50 @@
 //! The host's commands, carried out by the application's ends of the station.
 
+use oer::radio::Radio;
 use oer::station::{
-    self, Asker, ConnectEnd, Named as Taken, Network, NetworkName, Passphrase, Password,
-    SaePassword, SaePasswordIdentifier, StaPhyRequest, StaProfile, StationRefusal,
+    self, Asker, ConnectRefused, Handles, Network, NetworkName, Passphrase, Password, SaePassword,
+    SaePasswordIdentifier, StaPhyRequest, StaProfile, Station, StationWatch, Unserved,
 };
 use oer::time::Clock;
 use oer_hil_services_station::{
     Commander, Connect, Connected, Disconnect, Disconnected, EndRadio, NameNetwork, Named,
     RadioEnded, Security,
 };
-use oer_portable_memory_hand_over::exchange::{Asking, Line};
-
-use oer::radio::RadioStop;
 
 use crate::stands::{linked, why};
 
-type Wakes = oer_portable_memory_hand_over::AtomicWaker;
+/// The network that the host named last, from which its next Connect is; none before the first.
+pub type NamedNetwork<K> = Option<StaProfile<K>>;
 
-/// The station's ends that the host's commands need.
+/// What the host's commands need of the station and its radio.
 pub struct Commands<'d, K, C> {
-    network: Line<'d, StaProfile<K>, Taken<K>, Wakes, Wakes>,
-    connect: Line<'d, (), ConnectEnd, Wakes, Wakes>,
-    disconnect: Line<'d, (), (), Wakes, Wakes>,
-    stop: Line<'d, (), (), Wakes, Wakes>,
+    station: Station<'d, K>,
+    radio: Radio<'d>,
+    /// In its own place: it is the largest thing here.
+    named: &'d mut NamedNetwork<K>,
     secrets: Asker<'d>,
     phy: StaPhyRequest<K>,
     clock: C,
 }
 
-/// The end that asks where the station stands.
-pub type AsksStanding<'d> = Asking<'d, (), station::Standing>;
-
 impl<'d, K, C> Commands<'d, K, C> {
-    /// They, over the ends of a station and of its radio's stop, whose links are asked for as `phy` says, and the end for its
-    /// standing.
+    /// They, over the handles of a station, whose links are asked for as `phy` says, and of its radio, the end for secrets,
+    /// and the place of the network that the host names; and the station's watch.
     pub fn over(
-        (asks, stop): (station::Asks<'d, K>, RadioStop<'d>),
-        secrets: Asker<'d>,
+        (Handles { station, watch }, radio): (Handles<'d, K>, Radio<'d>),
+        (secrets, named): (Asker<'d>, &'d mut NamedNetwork<K>),
         phy: StaPhyRequest<K>,
         clock: C,
-    ) -> (Self, AsksStanding<'d>) {
+    ) -> (Self, StationWatch<'d>) {
         let commands = Self {
-            network: Line::new(asks.network),
-            connect: Line::new(asks.connect),
-            disconnect: Line::new(asks.disconnect),
-            stop: Line::new(stop),
+            station,
+            radio,
+            named,
             secrets,
             phy,
             clock,
         };
-        (commands, asks.standing)
+        (commands, watch)
     }
 }
 
@@ -79,42 +74,43 @@ impl<K, C: Clock> Commander for Commands<'_, K, C> {
             return Named::NoSecret;
         };
         let took = self.clock.now().checked_duration_since(begun);
-        let profile = StaProfile {
+        *self.named = Some(StaProfile {
             ssid: asked.name.clone(),
             security: secret.into(),
             phy: self.phy,
-        };
-        match self.network.call(profile).await.ok() {
-            Some(Ok(())) => Named::Taken {
-                secret_us: took.map_or(0, |took| {
-                    u32::try_from(took.as_micros()).unwrap_or(u32::MAX)
-                }),
-            },
-            Some(Err(_)) | None => Named::Refused,
+        });
+        Named::Taken {
+            secret_us: took.map_or(0, |took| {
+                u32::try_from(took.as_micros()).unwrap_or(u32::MAX)
+            }),
         }
     }
 
     async fn connect(&mut self, Connect: Connect) -> Connected {
-        match self.connect.call(()).await.ok() {
-            Some(Ok(station::Connected::Linked(link))) => Connected::Linked(linked(&link)),
-            Some(Ok(station::Connected::GivenUp(reason))) => Connected::GivenUp(why(reason)),
-            Some(Ok(station::Connected::Replaced)) => Connected::Replaced,
-            Some(Err(StationRefusal::NoNetwork)) => Connected::NoNetwork,
-            Some(Err(_)) | None => Connected::Refused,
+        let Some(network) = &*self.named else {
+            return Connected::NoNetwork;
+        };
+        match self.station.connect(network).await {
+            Ok(station::Connected::Linked(link)) => Connected::Linked(linked(&link)),
+            Ok(station::Connected::GivenUp(reason)) => Connected::GivenUp(why(reason)),
+            Ok(station::Connected::Replaced) => Connected::Replaced,
+            Err(ConnectRefused::Linked | ConnectRefused::GoesOn | ConnectRefused::Unserved) => {
+                Connected::Refused
+            }
         }
     }
 
     async fn disconnect(&mut self, Disconnect: Disconnect) -> Disconnected {
-        match self.disconnect.call(()).await.ok() {
-            Some(()) => Disconnected::Done,
-            None => Disconnected::Unserved,
+        match self.station.disconnect().await {
+            Ok(()) => Disconnected::Done,
+            Err(Unserved) => Disconnected::Unserved,
         }
     }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {
-        match self.stop.call(()).await.ok() {
-            Some(()) => RadioEnded::Done,
-            None => RadioEnded::Unserved,
+        match self.radio.stop().await {
+            Ok(()) => RadioEnded::Done,
+            Err(Unserved) => RadioEnded::Unserved,
         }
     }
 }

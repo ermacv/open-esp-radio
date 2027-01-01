@@ -306,6 +306,18 @@ impl Priorities {
     /// Every one.
     pub const ALL: Self = Self(u8::MAX);
 
+    /// Those whose bit of `bits` is set, each at its number.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        Self(bits)
+    }
+
+    /// A bit for each of them, at its number.
+    #[must_use]
+    pub const fn bits(self) -> u8 {
+        self.0
+    }
+
     /// Those of `category`.
     #[must_use]
     pub const fn of(category: WmmAccessCategory) -> Self {

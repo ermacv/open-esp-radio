@@ -17,6 +17,8 @@ use oer_protocols_ieee80211_core_security_rsn::{
     sae::responder::SaeResponder,
 };
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
+
+use crate::profile::ApSecurity;
 use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::SaePwe;
@@ -382,6 +384,38 @@ macro_rules! of_run {
 }
 
 impl Security {
+    /// A network's that has no run yet.
+    #[inline(always)]
+    pub(super) fn of(security: &ApSecurity) -> Self {
+        match security {
+            ApSecurity::Open => Self::Open(Run::Idle),
+            ApSecurity::Wpa2 { pmk } => Self::Wpa2 {
+                pmk: pmk.duplicate(),
+                run: Run::Idle,
+            },
+            ApSecurity::Wpa2AndWpa3 {
+                pmk,
+                credential,
+                transition,
+                overriding,
+            } => Self::Wpa2AndWpa3 {
+                transition: *transition,
+                overriding: *overriding,
+                pmk: pmk.duplicate(),
+                credential: credential.duplicate(),
+                run: Run::Idle,
+            },
+            ApSecurity::Wpa3 {
+                credential,
+                transition,
+            } => Self::Wpa3 {
+                transition: *transition,
+                credential: credential.duplicate(),
+                run: Run::Idle,
+            },
+        }
+    }
+
     pub(super) const fn phase(&self) -> Phase {
         of_run!(self, run => run.phase())
     }

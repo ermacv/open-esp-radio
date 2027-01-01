@@ -54,7 +54,7 @@ use crate::aggregate::PpduLimit;
 use crate::cost::{self, aggregate_air};
 use crate::engine::Peer;
 use crate::events::{DataEvent, DataLoss, Overstated};
-use crate::names::{PeerOf, PeerSet, QueueOf};
+use crate::names::{PeerOf, QueueOf};
 use crate::numbers::{Drawn, KeyNumbers, KeySerial, LinkNumbers};
 use crate::own::{self, Came, Fate, Going, OwnId};
 use crate::queues::{AirTime, QueueId, QueueSet};
@@ -70,7 +70,7 @@ use core::num::NonZeroU16;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::Length;
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
@@ -82,6 +82,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, RuleIs};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{EarlyBits, Idleness, Told};
+use oer_protocols_ieee80211_core_upper_mac::peers::{PeerSet, PeerTable};
 use oer_protocols_ieee80211_core_upper_mac::protection::{
     Ahead, BssProtection, ProtectedPpdu, ProtectionPolicy, RtsThreshold, TxPsdu, TxReceiver, Widest,
 };
@@ -1189,6 +1190,15 @@ impl<X> Linked<X> {
             .fold(Priorities::EMPTY, Priorities::with)
     }
 
+    /// The first TID of which a BlockAckReq is owed, and its window's start.
+    pub(crate) fn bar_owed(&self) -> Option<(WmmUserPriority, SequenceNumber)> {
+        let windows = WmmUserPriority::ALL.into_iter().zip(&self.link.windows);
+        windows
+            .filter_map(|(tid, window)| Some((tid, window.as_ref()?)))
+            .find(|(_, window)| window.request == BlockAckReq::Owed)
+            .map(|(tid, window)| (tid, window.head))
+    }
+
     /// The peer answered: a BlockAckReq that it had not is owed again.
     pub(crate) fn answers(&mut self) {
         let _: AsksAgain = is_here(&mut self.link.windows);
@@ -1487,7 +1497,8 @@ pub struct DataPlane<'r, K, X, I, const COUNT: usize> {
     /// The interface's own sequence space: its management frames, its data to a peer without
     /// QoS and to the group. It goes on from link to link and from run to run.
     pub(crate) own: SequenceCounter,
-    peers: Occupied<'r, [Linkage<X>; COUNT]>,
+    /// The peers' links, at each of whom that changed a pass looks ([`PeerTable`]).
+    peers: PeerTable<Occupied<'r, [Linkage<X>; COUNT]>, COUNT>,
     /// The places of the table that have a link: a walk goes over them alone, so that a pass costs
     /// the peers that are linked. [`Self::link`] and [`Self::stop`] alone write it, with the place.
     links: PeerSet<COUNT>,
@@ -1520,7 +1531,10 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             bss,
             generation: LinkSerial::BEFORE_ANY,
             own: SequenceCounter::new(SequenceNumber::ZERO),
-            peers: Occupied::fill(room, const { [const { Linkage::Unlinked }; COUNT] }),
+            peers: PeerTable::new(Occupied::fill(
+                room,
+                const { [const { Linkage::Unlinked }; COUNT] },
+            )),
             links: PeerSet::EMPTY,
             quiet: NetworkQuiet::No,
             role: PhantomData,
@@ -1580,27 +1594,28 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.links.each().map(PeerOf::of_index)
     }
 
+    /// At whom a pass looks ([`PeerTable`]).
+    pub(crate) fn looks(&self) -> PeerSet<COUNT> {
+        self.peers.looks()
+    }
+
+    /// Those whose link is plain are not looked at any more: of a place without a link, and of a linked peer as `is_plain` says.
+    pub(crate) fn plain(&mut self, is_plain: impl Fn(&Linked<X>) -> bool) {
+        self.peers.plain(|place| match place {
+            Linkage::Linked(linked) => is_plain(linked),
+            Linkage::Unlinked => true,
+        });
+    }
+
     /// Each linked peer, in their order.
     pub(crate) fn each(&self) -> impl Iterator<Item = (PeerOf<I, COUNT>, &Linked<X>)> {
         self.links()
             .filter_map(|peer| Some((peer, self.linked(peer)?)))
     }
 
-    /// The same, lent.
-    pub(crate) fn each_mut(&mut self) -> impl Iterator<Item = (PeerOf<I, COUNT>, &mut Linked<X>)> {
-        let links = self.links;
-        let places = Index::every().zip(self.peers.iter_mut());
-        places
-            .filter(move |(at, _)| links.has(*at))
-            .filter_map(|(at, place)| match place {
-                Linkage::Linked(linked) => Some((PeerOf::of_index(at), linked)),
-                Linkage::Unlinked => None,
-            })
-    }
-
     /// `peer`, when it is linked.
     pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<X>> {
-        match peer.index().entry(&self.peers) {
+        match self.peers.place(peer.index()) {
             Linkage::Linked(linked) => Some(linked),
             Linkage::Unlinked => None,
         }
@@ -1608,7 +1623,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// The same, lent.
     pub(crate) fn linked_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Linked<X>> {
-        match peer.index().slot(&mut self.peers) {
+        match self.peers.change(peer.index()) {
             Linkage::Linked(linked) => Some(linked),
             Linkage::Unlinked => None,
         }
@@ -1619,7 +1634,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &mut self,
         peer: PeerOf<I, COUNT>,
     ) -> Option<(&mut Linked<X>, &mut SequenceCounter)> {
-        match peer.index().slot(&mut self.peers) {
+        match self.peers.change(peer.index()) {
             Linkage::Linked(linked) => Some((linked, &mut self.own)),
             Linkage::Unlinked => None,
         }
@@ -1630,6 +1645,21 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.linked(peer).map(|linked| &linked.link)
     }
 
+    /// The first linked peer of which `is` says so, lent.
+    fn first_mut(
+        &mut self,
+        is: impl Fn(&Linked<X>) -> bool,
+    ) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
+        let first = self.peers.change_first(self.links, |place| match place {
+            Linkage::Linked(linked) => is(linked),
+            Linkage::Unlinked => false,
+        });
+        match first? {
+            (at, Linkage::Linked(linked)) => Some((PeerOf::of_index(at), linked)),
+            (_, Linkage::Unlinked) => None,
+        }
+    }
+
     /// The linked peer at `address`.
     pub(crate) fn at(&self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &Linked<X>)> {
         self.each()
@@ -1638,8 +1668,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// The same peer, lent.
     pub(crate) fn at_mut(&mut self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
-        self.each_mut()
-            .find(|(_, linked)| linked.link.ends.receiver() == address)
+        self.first_mut(|linked| linked.link.ends.receiver() == address)
     }
 
     /// Take the next number of the interface's own space.
@@ -1658,7 +1687,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             self.generation,
             self.own.peek()
         );
-        for peer in self.peers.iter() {
+        for peer in PeerOf::<I, COUNT>::every().map(|peer| self.peers.place(peer.index())) {
             key.push_str(&match peer {
                 Linkage::Unlinked => "|free".into(),
                 Linkage::Linked(linked) => std::format!(
@@ -1698,12 +1727,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// The first TID of `peer` whose recipient is owed a BlockAckReq, and the head of its window,
     /// which the request goes to.
     pub fn bar_owed(&self, peer: PeerOf<I, COUNT>) -> Option<(WmmUserPriority, SequenceNumber)> {
-        let windows = &self.link_of(peer)?.windows;
-        let windows = WmmUserPriority::ALL.into_iter().zip(windows);
-        windows
-            .filter_map(|(tid, window)| Some((tid, window.as_ref()?)))
-            .find(|(_, window)| window.request == BlockAckReq::Owed)
-            .map(|(tid, window)| (tid, window.head))
+        self.linked(peer)?.bar_owed()
     }
 
     /// The peer whose link is of the generation `serial`, while it holds.
@@ -1716,8 +1740,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &mut self,
         serial: LinkSerial,
     ) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
-        self.each_mut()
-            .find(|(_, linked)| linked.generation == serial)
+        self.first_mut(|linked| linked.generation == serial)
     }
 
     /// The BSS the interface's chains contend by.
@@ -1752,7 +1775,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             }
         }
         self.generation = next;
-        *peer.index().slot(&mut self.peers) =
+        *self.peers.change(peer.index()) =
             Linkage::Linked(Linked::new(link, self.generation, kept, now));
         self.links.insert(peer.index());
     }
@@ -1819,7 +1842,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
         E: EventSink<DataEvent>,
     {
-        *peer.index().slot(&mut self.peers) = Linkage::Unlinked;
+        *self.peers.change(peer.index()) = Linkage::Unlinked;
         self.links.remove(peer.index());
         for tid in WmmUserPriority::ALL {
             withdraw_waiting(port, peer.queue(tid).id(), events, |_| {});
@@ -1905,7 +1928,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
         let Self { peers, own, .. } = self;
-        let (Linkage::Linked(linked), Some(seals)) = (peer.index().slot(peers), seals) else {
+        let (Linkage::Linked(linked), Some(seals)) = (peers.change(peer.index()), seals) else {
             port.unused(room);
             return Err(NotTaken::LeftBehind);
         };
@@ -1958,7 +1981,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         D: BackoffSource,
     {
         let ends = self.its_quiet().ends();
-        let Linkage::Linked(linked) = queue.peer().index().slot(&mut self.peers) else {
+        let Linkage::Linked(linked) = self.peers.change(queue.peer().index()) else {
             return Attempt::Waits;
         };
         let air = Air {
@@ -2004,7 +2027,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         D: BackoffSource,
     {
         let ends = self.its_quiet().ends();
-        let Linkage::Linked(linked) = queue.peer().index().slot(&mut self.peers) else {
+        let Linkage::Linked(linked) = self.peers.change(queue.peer().index()) else {
             return Prepared::Nothing;
         };
         let air = Air {
@@ -2116,7 +2139,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         self.contended(queue.category(), ended.window);
         let tid = queue.tid();
         let Self { peers, own, .. } = self;
-        let Linkage::Linked(linked) = queue.peer().index().slot(peers) else {
+        let Linkage::Linked(linked) = peers.change(queue.peer().index()) else {
             return;
         };
         if ended.was == WasOnAir::Maybe

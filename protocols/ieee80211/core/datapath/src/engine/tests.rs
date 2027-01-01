@@ -1531,7 +1531,7 @@ fn remove_key<'id, const LENT: usize>(
 /// no write waits.
 fn transmit_key<const LENT: usize>(engine: &StationEngine<'_, '_, LENT>) -> bool {
     match &engine.data {
-        Data::Flowing => engine.parts.0.keys[0].is() == KeyIs::Installed,
+        Data::Flowing => engine.parts.0.keys.place(Index::residue(0)).is() == KeyIs::Installed,
         Data::Stopped | Data::Rested => false,
     }
 }
@@ -2972,7 +2972,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         halt(&mut *engine, &mut around, &mut right);
         assert_eq!(
-            engine.parts.0.keys[0].is(),
+            engine.parts.0.keys.place(Index::residue(0)).is(),
             KeyIs::Empty,
             "the place rests empty"
         );

@@ -13,6 +13,7 @@ use core::task::{Context, Poll, Waker};
 use std::sync::Arc;
 use std::task::Wake;
 
+use embassy_futures::join::join;
 use oer_portable_crypto_contracts_engine::curve::{Completion, Engine, Operation};
 use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant};
@@ -23,11 +24,11 @@ use oer_portable_time_values::{Duration, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{Install, PhyRate, PortPools, RxMeta};
 use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
-use oer_protocols_ieee80211_core_controller::access_point::{AccessPointRefusal, Started};
+use oer_protocols_ieee80211_core_controller::access_point::Started;
 use oer_protocols_ieee80211_core_controller::both::Each;
 use oer_protocols_ieee80211_core_controller::clients::Clients;
 use oer_protocols_ieee80211_core_controller::retry::Attempts;
-use oer_protocols_ieee80211_core_controller::station::{Connected, StationPolicy, StationRefusal};
+use oer_protocols_ieee80211_core_controller::station::{Connected, StationPolicy};
 use oer_protocols_ieee80211_core_datapath::engine::{
     BSS_COMMANDS, BothAddresses, BssEndWord, BssTickets, BssWord, ClientEndWord, ClientWord,
     EndWord, EngineOfBoth, FragmentContext, FrameEnd, InterfacePolicy, QueryWord, ReceivePolicy,
@@ -49,13 +50,16 @@ use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::access_point::{self, LaneTickets, OfClient};
-use oer_protocols_ieee80211_runtime::access_point_alone::{self, ExchangesAtOnce, NetworkStands};
+use oer_protocols_ieee80211_runtime::access_point_alone::{
+    self, ExchangesAtOnce, Handles, NetworkStands,
+};
 use oer_protocols_ieee80211_runtime::curve;
 use oer_protocols_ieee80211_runtime::data::{self, Came};
+use oer_protocols_ieee80211_runtime::handles::{self, Station, StationWatch};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Between, BothEnds, Up};
-use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopDesk};
+use oer_protocols_ieee80211_runtime::program::RadioStopDesk;
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_runtime::station_alone::application::{self, LinkStands};
 use oer_protocols_ieee80211_runtime::station_and_access_point::{
@@ -402,8 +406,6 @@ fn tuned(port: &Port<'_>) -> Option<u8> {
 }
 
 const BEACON: u8 = 0x80;
-const PROBE_REQUEST: u8 = 0x40;
-const AUTHENTICATION: u8 = 0xb0;
 
 /// Answer each question for what is under the port, and count them.
 async fn under_the_port(mut asked: Answering<'_, Down, ()>, downs: &Cell<usize>) {
@@ -458,11 +460,61 @@ impl Beside<'_> {
     }
 }
 
-/// The application's ends: each role's, and the radio's.
-struct Asks<'d, 't> {
-    station: application::Asks<'d, ModelCaps>,
-    access_point: access_point_alone::Asks<'d, 't, CLIENTS>,
-    stop: RadioStop<'d>,
+/// What the application has: each role's handle with its watches, and the radio's.
+struct Has<'d, 't> {
+    station: Station<'d, ModelCaps>,
+    watch: StationWatch<'d>,
+    own: Handles<'d, 't, CLIENTS>,
+    radio: handles::Radio<'d>,
+}
+
+impl Has<'_, '_> {
+    /// Ask for both at once, and for the radio's stop behind them where `stops` says so: what each came to.
+    async fn both(&mut self, stops: bool) -> (Connected, Started) {
+        let (network, ours) = (profile(true, Network::Open, 0), own_network());
+        let roles = join(
+            self.station.connect(&network),
+            self.own.access_point.serve(&ours),
+        );
+        let stop = async {
+            if stops {
+                assert_eq!(self.radio.stop().await, Ok(()));
+            }
+        };
+        let ((linked, serves), ()) = join(roles, stop).await;
+        (linked.expect("it is taken"), serves.expect("it is taken"))
+    }
+
+    async fn links(&mut self) {
+        let network = profile(true, Network::Open, 0);
+        let came = self.station.connect(&network).await;
+        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+    }
+
+    async fn serves(&mut self) {
+        let came = self.own.access_point.serve(&own_network()).await;
+        assert!(matches!(came, Ok(Started::Serves(_))), "{came:?}");
+    }
+
+    async fn stops(&mut self) {
+        assert_eq!(self.radio.stop().await, Ok(()));
+    }
+
+    async fn link(&mut self) -> LinkStands {
+        self.watch.changed().await.expect("the task lives").link
+    }
+
+    async fn network(&mut self) -> NetworkStands {
+        let word = self.own.network.changed().await;
+        word.expect("the task lives")
+    }
+
+    /// How many clients there are, and how many came and went.
+    async fn clients(&mut self) -> (usize, (u32, u32)) {
+        let table = self.own.clients.changed().await;
+        let table = table.expect("the task lives");
+        (table.iter().count(), table.passed())
+    }
 }
 
 /// Run `script` as the application of a radio whose level is `by`, its station's network on the air as `network` says: how
@@ -470,7 +522,7 @@ struct Asks<'d, 't> {
 fn both_of<T: Once>(
     by: By,
     network: Network,
-    script: impl for<'d, 't> AsyncFnOnce(Asks<'d, 't>, Beside<'_>, &'t mut Clients<CLIENTS>),
+    script: impl AsyncFnOnce(Has<'_, '_>, Beside<'_>),
 ) -> (usize, usize) {
     let radio_lane = &mut radio::RadioLane::<OfRadio<T>, PortOn>::new();
     let station_lane = &mut Circulation::<
@@ -550,13 +602,14 @@ fn both_of<T: Once>(
         read: units.take,
     });
     let secrets = &mut secret::Desk::new();
-    let (station, its_answers) = station_desk.split();
-    let (access_point, own_answers) = table.split();
+    let (application::Handles { station, watch }, its_answers) = station_desk.split();
+    let (own, own_answers) = table.split(&mut place);
     let (stop, mut stops) = stop.split();
-    let asks = Asks {
+    let has = Has {
         station,
-        access_point,
-        stop,
+        watch,
+        own,
+        radio: handles::Radio::new(stop),
     };
     let (its_curve, asked_its) = curves.0.split();
     let (own_curve, asked_own) = curves.1.split();
@@ -726,7 +779,7 @@ fn both_of<T: Once>(
             level: &level_told,
             clock: &clock,
         };
-        let script = pin!(script(asks, beside, &mut place));
+        let script = pin!(script(has, beside));
         runs(&clock, &mut [script, level, controller, under, curve]);
     }
     (world.over.get(), downs.get())
@@ -741,73 +794,29 @@ fn own_network() -> ApProfile<CLIENTS> {
     }
 }
 
-/// Ask by an end of `asks` and put it back.
-macro_rules! asked {
-    ($asks:ident . $($end:ident).+, $question:expr) => {{
-        let (came, end) = $asks.$($end).+.ask($question).answered().await;
-        $asks.$($end).+ = end;
-        came.expect("the task lives")
-    }};
-}
-
-/// Name both networks.
-macro_rules! named {
-    ($asks:ident) => {
-        assert!(asked!($asks.station.network, profile(true, Network::Open, 0)).is_ok());
-        assert!(asked!($asks.access_point.network, own_network()).is_ok());
-    };
-}
-
-/// The two of `came`, which nobody has to wait for in an order.
-macro_rules! both_came {
-    ($asks:ident, $connect:ident, $serve:ident) => {{
-        let (linked, end) = $connect.answered().await;
-        $asks.station.connect = end;
-        let (serves, end) = $serve.answered().await;
-        $asks.access_point.serve = end;
-        (
-            linked.expect("the task lives"),
-            serves.expect("the task lives"),
-        )
-    }};
-}
-
-/// Twice from two named networks to all under the port taken down by the radio's one stop: both are asked for at once, and
+/// Twice from two networks to all under the port taken down by the radio's one stop: both are asked for at once, and
 /// neither question is lost beside the other. Ours serves on the channel of the station's network, and a client comes.
 #[test]
 fn two_questions_that_come_together_are_both_answered_and_a_second_start_is_as_the_first() {
-    let over = both_of::<Lives>(
-        By::Test,
-        Network::Open,
-        async |mut asks, beside, mut place| {
-            for run in 1..=2 {
-                named!(asks);
-                let (connect, serve) = (
-                    asks.station.connect.ask(()),
-                    asks.access_point.serve.ask(()),
-                );
-                let (linked, serves) = both_came!(asks, connect, serve);
-                let Ok(Connected::Linked(link)) = linked else {
-                    panic!("{linked:?}");
-                };
-                assert_eq!(link.channel, channel(NETWORK_ON));
-                assert!(matches!(serves, Ok(Started::Serves(_))), "{serves:?}");
-                assert_eq!(
-                    asked!(asks.access_point.standing, ()),
-                    NetworkStands::Serves(channel(NETWORK_ON))
-                );
-                beside.joins(3).await;
-                place = asked!(asks.access_point.clients, place);
-                assert_eq!(place.passed(), (run, run - 1));
+    let over = both_of::<Lives>(By::Test, Network::Open, async |mut has, beside| {
+        for run in 1..=2 {
+            let (linked, serves) = has.both(false).await;
+            let Connected::Linked(link) = linked else {
+                panic!("{linked:?}");
+            };
+            assert_eq!(link.channel, channel(NETWORK_ON));
+            assert!(matches!(serves, Started::Serves(_)), "{serves:?}");
+            let on = channel(NETWORK_ON);
+            assert_eq!(has.network().await, NetworkStands::Serves(on));
+            beside.joins(3).await;
+            assert_eq!(has.clients().await, (1, (run, run - 1)));
 
-                asked!(asks.stop, ());
-                assert_eq!(asked!(asks.station.standing, ()).link, LinkStands::None);
-                assert_eq!(asked!(asks.access_point.standing, ()), NetworkStands::None);
-                place = asked!(asks.access_point.clients, place);
-                assert_eq!(place.passed(), (run, run));
-            }
-        },
-    );
+            has.stops().await;
+            assert_eq!(has.link().await, LinkStands::None);
+            assert_eq!(has.network().await, NetworkStands::None);
+            assert_eq!(has.clients().await, (0, (run, run)));
+        }
+    });
     assert_eq!(over, (2, 2));
 }
 
@@ -815,107 +824,52 @@ fn two_questions_that_come_together_are_both_answered_and_a_second_start_is_as_t
 /// the radio, which both roles ended leave to be asked again.
 #[test]
 fn the_end_of_a_role_stops_no_radio_and_no_other_role() {
-    let over = both_of::<Together>(
-        By::Test,
-        Network::Open,
-        async |mut asks, beside, mut place| {
-            named!(asks);
-            assert!(matches!(
-                asked!(asks.station.connect, ()),
-                Ok(Connected::Linked(_))
-            ));
-            assert!(matches!(
-                asked!(asks.access_point.serve, ()),
-                Ok(Started::Serves(_))
-            ));
-            asked!(asks.access_point.halt, ());
-            beside.rests(ms(300)).await;
-            assert!(matches!(
-                asked!(asks.station.standing, ()).link,
-                LinkStands::Linked(_)
-            ));
+    let over = both_of::<Together>(By::Test, Network::Open, async |mut has, beside| {
+        has.links().await;
+        has.serves().await;
+        assert_eq!(has.own.access_point.halt().await, Ok(()));
+        beside.rests(ms(300)).await;
+        assert!(matches!(has.link().await, LinkStands::Linked(_)));
 
-            assert!(matches!(
-                asked!(asks.access_point.serve, ()),
-                Ok(Started::Serves(_))
-            ));
-            beside.joins(3).await;
-            asked!(asks.station.disconnect, ());
-            beside.rests(ms(300)).await;
-            assert!(matches!(
-                asked!(asks.access_point.standing, ()),
-                NetworkStands::Serves(_)
-            ));
-            place = asked!(asks.access_point.clients, place);
-            assert_eq!(place.iter().count(), 1, "it stayed");
+        has.serves().await;
+        beside.joins(3).await;
+        assert_eq!(has.station.disconnect().await, Ok(()));
+        beside.rests(ms(300)).await;
+        assert!(matches!(has.network().await, NetworkStands::Serves(_)));
+        assert_eq!(has.clients().await.0, 1, "it stayed");
 
-            asked!(asks.access_point.halt, ());
-            // The names stand until the radio's stop.
-            let (came, _) = asks.station.connect.ask(()).answered().await;
-            assert!(matches!(came, Ok(Ok(Connected::Linked(_)))), "{came:?}");
-            assert_eq!(beside.world.over.get(), 0, "one installation was all of it");
-        },
-    );
+        assert_eq!(has.own.access_point.halt().await, Ok(()));
+        has.links().await;
+        assert_eq!(beside.world.over.get(), 0, "one installation was all of it");
+    });
     assert_eq!(over, (0, 0));
 }
 
-/// While the radio stops no role begins anything: what is asked of either with the stop, or while it is out, is of the next
-/// installation, for which no network is named. So it is of roles that run and of a radio that never started.
+/// While the radio stops no role begins anything: what is asked of either with the stop is of the next installation, and
+/// makes its whole start. So it is of a radio that never started and of roles that run, which refuse nothing of it.
 #[test]
 fn a_stop_goes_before_what_is_asked_of_both_with_it() {
-    let over = both_of::<Stopped>(By::Test, Network::Open, async |mut asks, beside, _| {
-        for run in 0..2 {
-            named!(asks);
-            if run == 1 {
-                assert!(matches!(
-                    asked!(asks.station.connect, ()),
-                    Ok(Connected::Linked(_))
-                ));
-                assert!(matches!(
-                    asked!(asks.access_point.serve, ()),
-                    Ok(Started::Serves(_))
-                ));
-                beside.world.went.borrow_mut().clear();
-            }
-            let (connect, serve) = (
-                asks.station.connect.ask(()),
-                asks.access_point.serve.ask(()),
-            );
-            asked!(asks.stop, ());
-            let (linked, serves) = both_came!(asks, connect, serve);
-            assert!(
-                matches!(linked, Err(StationRefusal::NoNetwork)),
-                "{linked:?}"
-            );
-            assert!(
-                matches!(serves, Err(AccessPointRefusal::NoNetwork)),
-                "{serves:?}"
-            );
-            let went = beside.world.went.borrow().clone();
-            let begun = went
-                .iter()
-                .any(|(what, _)| [PROBE_REQUEST, AUTHENTICATION].contains(what));
-            assert!(!begun, "nothing of a new link goes: {went:?}");
+    let over = both_of::<Stopped>(By::Test, Network::Open, async |mut has, beside| {
+        for run in 1..=3 {
+            let (linked, serves) = has.both(true).await;
+            assert!(matches!(linked, Connected::Linked(_)), "{linked:?}");
+            assert!(matches!(serves, Started::Serves(_)), "{serves:?}");
+            assert_eq!(beside.world.over.get(), run);
         }
     });
-    assert_eq!(over, (2, 2));
+    assert_eq!(over, (3, 3));
 }
 
 /// The product's own loop starts, serves and stops, by its wakes alone. Nobody is on the air for the station.
 #[test]
 fn the_loop_of_the_level_serves_both() {
-    let over = both_of::<Untouched>(By::Product, Network::Open, async |mut asks, beside, _| {
+    let over = both_of::<Untouched>(By::Product, Network::Open, async |mut has, beside| {
         for _ in 0..3 {
-            named!(asks);
-            let (connect, serve) = (
-                asks.station.connect.ask(()),
-                asks.access_point.serve.ask(()),
-            );
-            let (linked, serves) = both_came!(asks, connect, serve);
-            assert!(matches!(linked, Ok(Connected::GivenUp(_))), "{linked:?}");
-            assert!(matches!(serves, Ok(Started::Serves(_))), "{serves:?}");
+            let (linked, serves) = has.both(false).await;
+            assert!(matches!(linked, Connected::GivenUp(_)), "{linked:?}");
+            assert!(matches!(serves, Started::Serves(_)), "{serves:?}");
             beside.rests(ms(250)).await;
-            asked!(asks.stop, ());
+            has.stops().await;
         }
     });
     assert_eq!(over, (3, 3));

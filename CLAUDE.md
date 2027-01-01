@@ -271,6 +271,22 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   writers, a record that a device is on and a value outside a device
   that stands for its state are debt to remove, never a precedent to
   repeat.
+- **An application has handles.** A program is three things. Its start alone
+  names the chip: it takes the devices, gives the memory and puts the parts
+  together, and has no logic. The machinery (a radio's session and controller,
+  a network's service, the console) is given to the executor by the start, and
+  the application does not see it. The application names no chip and is lent
+  handles. A command is a method, `async fn(&mut self)`, that answers one
+  `Result` of an outcome or a refusal; the exchange that carries it is the
+  handle's own. Each says what becomes of it when its wait is dropped, and no
+  handle is lost by that. What stands is read by one form everywhere, now and
+  as it changes. What a command needs is its argument, so the order of calls
+  is its type's. A handle is a concrete type; a trait stands where there are
+  several implementations. The times of a protocol have a `DEFAULT` that is
+  seen in its source; what the application decides (the country, the channels,
+  the attempts, the memory) has none. An application that holds an end of an
+  exchange, and an application's logic in a start, are debt to remove, never a
+  precedent to repeat.
 - **Runtime panics.** Runtime code has zero panics; a change adds no runtime
   panic site. Compile-time panics and test assertions are allowed; a
   compile-time check is `const { if !cond { panic!("…") } }` as a const item

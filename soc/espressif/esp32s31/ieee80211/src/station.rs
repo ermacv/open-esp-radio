@@ -29,7 +29,8 @@ use oer_protocols_ieee80211_core_roles_sta::policy::StaPolicy;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{BankShare, TxBlockAckPolicy};
-use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopAnswers};
+use oer_protocols_ieee80211_runtime::handles::Radio;
+use oer_protocols_ieee80211_runtime::program::RadioStopAnswers;
 use oer_protocols_ieee80211_runtime::secret::{self, Asker};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_runtime::station_alone::application::{
@@ -263,8 +264,8 @@ pub fn lanes(rights: ProgramRights<OfImage>) -> (ProgramRights<OfPlaces>, LaneRi
     (rights, lanes)
 }
 
-/// The application's ends.
-pub type Asks = application::Asks<'static, Caps>;
+/// What the application has of its station.
+pub type Handles = application::Handles<'static, Caps>;
 /// The ends of the curve engine's owner.
 pub type CurveAnswers = shared::CurveAnswers<StationAsker>;
 
@@ -277,14 +278,14 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub controller_ends: ControllerEnds,
     /// The questions for the curve's engine, for [`curve`](crate::curve).
     pub curve: CurveAnswers,
-    /// The application's ends.
-    pub asks: Asks,
+    /// What the application has of its role.
+    pub handles: Handles,
     /// The application's end for the secret of a network.
     pub secrets: Asker<'static>,
     /// The application's end for what the data's level counted.
     pub counted: CountedAsks<T>,
-    /// The application's end to stop the radio, whatever its role does.
-    pub stop: RadioStop<'static>,
+    /// The application's handle of the radio, whatever its role does.
+    pub radio: Radio<'static>,
     /// The port of the network behind the station.
     pub net: &'static mut NetPort<T>,
 }
@@ -366,7 +367,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         },
         &notify,
     );
-    let (asks, answers) = places.desk.split();
+    let (handles, answers) = places.desk.split();
     let (ask_curve, curve) = places.curve.split();
     Made {
         level,
@@ -410,10 +411,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             address: OwnAddress::new(identity.addresses.station),
         },
         curve: (curve, (token, ())),
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio: Radio::new(stop),
         net,
     }
 }

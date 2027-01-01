@@ -43,7 +43,8 @@ use oer_protocols_ieee80211_runtime::access_point_alone::{
     Ends, ExchangesAtOnce, Grounds, Lent as ControllerLent, MachineOf, PermitsOf, Policies,
     Program,
 };
-use oer_protocols_ieee80211_runtime::program::{RadioStop, RadioStopAnswers};
+use oer_protocols_ieee80211_runtime::handles::Radio;
+use oer_protocols_ieee80211_runtime::program::RadioStopAnswers;
 use oer_protocols_ieee80211_runtime::secret::{self, Asker};
 use oer_protocols_ieee80211_wire::ap::profile::Advertisement;
 use oer_protocols_ieee80211_wire::country::BssCountry;
@@ -169,7 +170,7 @@ const MACHINE: usize = size_of::<MachineOf<'static, 'static, AccessPoint, CLIENT
 const CONTROLLER: usize =
     size_of::<ControllerOf<'static, 'static, 'static, 'static, AccessPoint, CLIENTS, EXCHANGES>>();
 
-/// The table of the clients, in the application's place.
+/// The table of the clients.
 pub type Clients = TableOfClients<CLIENTS>;
 /// A network as the application names it.
 pub type Profile = ApProfile<CLIENTS>;
@@ -192,6 +193,8 @@ pub struct Places<T: Table, const ENGINE: usize> {
     query_lane: QueryLane,
     watch_lane: WatchLane,
     desk: Desk<'static, CLIENTS>,
+    /// Who is on the network, as the application reads it.
+    on_it: MaybeUninit<Clients>,
     told: MaybeUninit<Told<CLIENTS>>,
     curve: Exchange<Question<ResponderAsker>, Completion<ResponderAsker>>,
     arbiter: Ground<ARBITER>,
@@ -216,6 +219,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
             query_lane: Circulation::new(),
             watch_lane: Circulation::new(),
             desk: Desk::new(),
+            on_it: MaybeUninit::uninit(),
             told: MaybeUninit::uninit(),
             curve: Exchange::new(),
             arbiter: zeroed(),
@@ -317,8 +321,8 @@ pub fn lanes(rights: ProgramRights<OfImage>) -> (ProgramRights<OfPlaces>, LaneRi
     (rights, lanes)
 }
 
-/// The application's ends.
-pub type Asks = application::Asks<'static, 'static, CLIENTS>;
+/// What the application has of its access point.
+pub type Handles = application::Handles<'static, 'static, CLIENTS>;
 /// The ends of the curve engine's owner.
 pub type CurveAnswers = shared::CurveAnswers<ResponderAsker>;
 
@@ -331,14 +335,14 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     pub controller_ends: ControllerEnds,
     /// The questions for the curve's engine, for [`curve`](crate::curve).
     pub curve: CurveAnswers,
-    /// The application's ends.
-    pub asks: Asks,
+    /// What the application has of its role.
+    pub handles: Handles,
     /// The application's end for the secret of a network.
     pub secrets: Asker<'static>,
     /// The application's end for what the data's level counted.
     pub counted: CountedAsks<T>,
-    /// The application's end to stop the radio, whatever its role does.
-    pub stop: RadioStop<'static>,
+    /// The application's handle of the radio, whatever its role does.
+    pub radio: Radio<'static>,
     /// The port of the network behind the access point.
     pub net: &'static mut NetPort<T>,
 }
@@ -455,7 +459,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         },
         &notify,
     );
-    let (asks, answers) = places.desk.split();
+    let (handles, answers) = places.desk.split(places.on_it.write(Clients::nobody()));
     let (ask_curve, curve) = places.curve.split();
     let permits = AccessPointPermits::place(
         &mut places.permits,
@@ -516,10 +520,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             address: identity.addresses.access_point,
         },
         curve: (curve, (token, ())),
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio: Radio::new(stop),
         net,
     }
 }

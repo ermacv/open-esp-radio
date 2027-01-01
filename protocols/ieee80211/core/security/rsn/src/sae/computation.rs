@@ -77,6 +77,20 @@ impl From<SaeCredential> for SaeStationCredential {
 }
 
 impl SaeStationCredential {
+    /// Whether `other` is the same credential for one network's name: the password and its identifier, of which the token is
+    /// made.
+    pub fn is(&self, other: &Self) -> bool {
+        self.credential.password.is(&other.credential.password)
+            && self
+                .identifier
+                .as_ref()
+                .map(SaePasswordIdentifier::as_bytes)
+                == other
+                    .identifier
+                    .as_ref()
+                    .map(SaePasswordIdentifier::as_bytes)
+    }
+
     /// A second zeroizing owner of the same credential.
     pub fn duplicate(&self) -> Self {
         Self {

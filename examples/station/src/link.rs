@@ -2,95 +2,70 @@
 //!
 //! The station tries as often as the program's policy says (`settings::RETRY`), and then it is given up and says why. The program
 //! rests, and asks again; it has no last time. A policy without a last attempt would wait as long, and the program here says no more of an
-//! attempt that failed than that the station was given up ([`Standing::failures`] has each), so nobody would hear that the password is wrong.
+//! attempt that failed than that the station was given up ([`Standing::failures`](oer::station::Standing) has each), so nobody would hear
+//! that the password is wrong.
 
 use embassy_futures::select::{Either, select};
 use oer::host_link::{Text, text};
 use oer::station::{
-    ConnectEnd, Connected, LinkStands, ReasonCode, StaDisconnectReason, Standing, StationFailure,
+    ConnectRefused, Connected, LinkStands, ReasonCode, StaDisconnectReason, StaProfile, Station,
+    StationFailure, StationWatch,
 };
-use oer::time::{Duration, Instant, Timer};
-use oer_portable_memory_hand_over::exchange::{Asked, Asking};
+use oer::time::{Duration, Timer};
 
 /// Between a station that was given up and the next Connect.
 pub const REST: Duration = Duration::from_secs(10);
 
-/// Where the program's Connect is.
-enum Connect<'d> {
-    /// The station works on it: it joins, and tries again.
-    Asked(Asked<'d, (), ConnectEnd>),
-    /// It was answered by a link. One that is lost the station seeks by itself, as often as the policy says.
-    Linked(Asking<'d, (), ConnectEnd>),
-    /// The station was given up.
-    Rests(Asking<'d, (), ConnectEnd>, Instant),
-}
-
-/// Keep the station linked until its controller is gone, and `say` where it stands: why each round came to nothing among it, by the
-/// answer to the round's Connect. The station's own word of that comes once, and not again while it stays the same.
-pub async fn stays(
-    connect: Asking<'_, (), ConnectEnd>,
-    standing: Asking<'_, (), Standing>,
+/// Keep the station linked to `network` until nobody serves it, and `say` where it stands. Why a round came to nothing is said by the
+/// answer to its Connect alone: the watch may have the word of the round before.
+pub async fn stays<K>(
+    station: &mut Station<'_, K>,
+    watch: &mut StationWatch<'_>,
+    network: &StaProfile<K>,
     timer: &impl Timer,
     mut say: impl FnMut(&LinkStands),
 ) {
-    let mut connect = Connect::Asked(connect.ask(()));
-    let mut standing = standing.ask(());
     // What was said last of the link: the station tells of its beacons and its failures too.
     let mut link = LinkStands::None;
-    let rests = |end| Connect::Rests(end, timer.now().saturating_add(REST));
     loop {
-        // What came of the Connect; nothing where it is the station's word that came.
-        connect = match connect {
-            Connect::Asked(mut asked) => match select(asked.arrived(), standing.arrived()).await {
-                Either::First(()) => match asked.try_answered() {
-                    Ok((Ok(Ok(Connected::Linked(_) | Connected::Replaced)), end)) => {
-                        Connect::Linked(end)
-                    }
-                    Ok((Ok(Ok(Connected::GivenUp(why))), end)) => {
-                        say(&LinkStands::GivenUp(why));
-                        rests(end)
-                    }
-                    Ok((Ok(Err(_)), end)) => rests(end),
-                    Ok((Err(_), _)) => return,
-                    Err(asked) => Connect::Asked(asked),
-                },
-                Either::Second(()) => Connect::Asked(asked),
-            },
-            Connect::Linked(end) => {
-                standing.arrived().await;
-                Connect::Linked(end)
-            }
-            Connect::Rests(end, until) => {
-                match select(timer.wait_until(until), standing.arrived()).await {
-                    Either::First(()) => Connect::Asked(end.ask(())),
-                    Either::Second(()) => Connect::Rests(end, until),
+        let mut beside = async || {
+            loop {
+                match next(watch, &mut link).await {
+                    // The Connect's answer says it.
+                    Some(LinkStands::GivenUp(_)) => {}
+                    Some(now) => say(&now),
+                    None => return,
                 }
             }
         };
-        standing = match standing.try_answered() {
-            Ok((Ok(said), end)) => {
-                let another = said.link != link;
-                link = said.link;
-                connect = match (connect, said.link) {
-                    // A link that stood is lost for good.
-                    (Connect::Linked(link), LinkStands::GivenUp(_)) => {
-                        say(&said.link);
-                        rests(link)
-                    }
-                    // The Connect's answer says it.
-                    (connect, LinkStands::GivenUp(_)) => connect,
-                    (connect, _) => {
-                        if another {
-                            say(&said.link);
-                        }
-                        connect
-                    }
+        match select(station.connect(network), beside()).await {
+            // A link that is lost the station seeks by itself, as often as the policy says: until it is lost for good.
+            Either::First(Ok(Connected::Linked(_))) => loop {
+                let Some(now) = next(watch, &mut link).await else {
+                    return;
                 };
-                end.ask(())
-            }
-            Ok((Err(_), _)) => return,
-            Err(waits) => waits,
-        };
+                say(&now);
+                if matches!(now, LinkStands::GivenUp(_)) {
+                    break;
+                }
+            },
+            Either::First(Ok(Connected::GivenUp(why))) => say(&LinkStands::GivenUp(why)),
+            // Nobody else has the station or its radio here, and the program would ask again.
+            Either::First(Ok(Connected::Replaced))
+            | Either::First(Err(ConnectRefused::Linked | ConnectRefused::GoesOn)) => {}
+            Either::First(Err(ConnectRefused::Unserved)) | Either::Second(()) => return,
+        }
+        timer.wait_until(timer.now().saturating_add(REST)).await;
+    }
+}
+
+/// How the link stands, once that is not `last`; `None` as nobody says it any more.
+async fn next(watch: &mut StationWatch<'_>, last: &mut LinkStands) -> Option<LinkStands> {
+    loop {
+        let now = watch.changed().await?.link;
+        if core::mem::replace(last, now) != now {
+            return Some(now);
+        }
     }
 }
 

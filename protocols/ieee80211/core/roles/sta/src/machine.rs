@@ -204,7 +204,7 @@ pub use beacons::{BeaconContradiction, BeaconRefusal, BeaconRefusals, BeaconsSta
 use block_ack::SendRoom;
 use commands::Commands;
 pub use commands::{
-    BackgroundScanEnd, CommandRefusal, ConnectCommand, DisconnectCommand, ScanCommand,
+    BackgroundScanEnd, CommandRefusal, ConnectCommand, DisconnectCommand, OfALink, ScanCommand,
     StaCommandCredit, StaCommandCredits, StaCommandOutcome, StaCommandPermission,
     StaCommandRefused, StaCommandTerminal, StaRequest,
 };
@@ -254,8 +254,8 @@ pub trait StaTypes {
 }
 
 /// The network one connection joins: its SSID and how it protects its link.
-/// The station keeps the profile across reconnections until the next one
-/// replaces it ([`Station::set_profile`]); secrets erase themselves on drop.
+/// A Connect is given it ([`Station::connect`]), and the station keeps a copy of
+/// its own until one of another network; secrets erase themselves on drop.
 pub struct StaProfile<K> {
     /// The network's SSID.
     pub ssid: heapless::Vec<u8, MAX_SSID_LEN>,
@@ -277,20 +277,60 @@ impl<K> core::fmt::Debug for StaProfile<K> {
     }
 }
 
-/// A profile the station did not take: the same profile, which erases its
-/// secrets when dropped, and why.
-pub struct StaProfileRefused<K> {
-    pub profile: StaProfile<K>,
-    pub reason: CommandRefusal,
+impl<K> StaProfile<K> {
+    /// A second owner of the same, with its secrets.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            ssid: self.ssid.clone(),
+            security: self.security.duplicate(),
+            phy: self.phy,
+        }
+    }
+
+    /// Whether `other` names the same network: the name, its protection with the secrets, which are compared in constant
+    /// time, and the request.
+    pub fn is(&self, other: &Self) -> bool {
+        self.ssid == other.ssid && self.security.is(&other.security) && self.phy == other.phy
+    }
 }
 
-impl<K> core::fmt::Debug for StaProfileRefused<K> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("StaProfileRefused")
-            .field("profile", &self.profile)
-            .field("reason", &self.reason)
-            .finish()
+/// The network that the station knows: that of its last Connect.
+struct Known<K> {
+    profile: StaProfile<K>,
+    transition: PersonalTransition,
+}
+
+impl<K> Known<K> {
+    /// Whether `network` is the one that this was made of. One whose transition is over has its pre-shared key no more, and
+    /// of the same password it is the same network, so a Connect to it does not bring that key back.
+    fn is(&self, network: &StaProfile<K>) -> bool {
+        match (self.transition, &self.profile.security, &network.security) {
+            (
+                PersonalTransition::Over,
+                StaSecurity::Wpa3 { credential },
+                StaSecurity::Wpa2AndWpa3 {
+                    credential: given, ..
+                }
+                | StaSecurity::Wpa3 { credential: given },
+            ) => {
+                self.profile.ssid == network.ssid
+                    && credential.is(given)
+                    && self.profile.phy == network.phy
+            }
+            (PersonalTransition::Over | PersonalTransition::Unsaid, _, _) => {
+                self.profile.is(network)
+            }
+        }
     }
+}
+
+/// Which network a Connect was given, by what the station knew.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GivenNetwork {
+    /// The one of the last Connect: what the station learnt of it holds.
+    TheSame,
+    /// Another, or the first.
+    Another,
 }
 
 /// How the station protects its link.
@@ -312,6 +352,40 @@ pub enum StaSecurity {
 }
 
 impl StaSecurity {
+    fn duplicate(&self) -> Self {
+        match self {
+            Self::Open => Self::Open,
+            Self::Wpa2 { pmk } => Self::Wpa2 {
+                pmk: pmk.duplicate(),
+            },
+            Self::Wpa2AndWpa3 { credential, pmk } => Self::Wpa2AndWpa3 {
+                credential: credential.duplicate(),
+                pmk: pmk.duplicate(),
+            },
+            Self::Wpa3 { credential } => Self::Wpa3 {
+                credential: credential.duplicate(),
+            },
+        }
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Open, Self::Open) => true,
+            (Self::Wpa2 { pmk }, Self::Wpa2 { pmk: another }) => pmk.is(another),
+            (
+                Self::Wpa2AndWpa3 { credential, pmk },
+                Self::Wpa2AndWpa3 {
+                    credential: others,
+                    pmk: another,
+                },
+            ) => credential.is(others) && pmk.is(another),
+            (Self::Wpa3 { credential }, Self::Wpa3 { credential: others }) => credential.is(others),
+            (Self::Open | Self::Wpa2 { .. } | Self::Wpa2AndWpa3 { .. } | Self::Wpa3 { .. }, _) => {
+                false
+            }
+        }
+    }
+
     /// The security policy the scan selects and the join associates with.
     pub const fn policy(&self) -> StaSecurityPolicy {
         const fn methods(credential: &SaeStationCredential) -> SaeMethods {
@@ -880,7 +954,7 @@ impl<K: Ieee80211Capabilities> Rules<K> {
 /// Its tables lie in the room it was built in ([`StationRoom`]), and it holds them.
 pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     config: Occupied<'r, StaConfig<C>>,
-    profile: Option<StaProfile<C::Caps>>,
+    network: Option<Known<C::Caps>>,
     state: State<C>,
     keys: Keys,
     /// The tickets of its commands to the engine, and its frame's block.
@@ -2929,7 +3003,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     }
 
     /// Build the station in `room`, where it stays. It has no profile until
-    /// [`Self::set_profile`]; `capacity` proves the group-key slots every
+    /// [`Self::connect`]; `capacity` proves the group-key slots every
     /// protected profile needs. Its keys are erased as its handle is let go.
     #[doc = include_str!("machine/resources_contracts.md")]
     pub fn build<const GROUPS: usize>(
@@ -2970,7 +3044,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 station,
                 Self {
                     config: Occupied::fill(config_place, config),
-                    profile: None,
+                    network: None,
                     state: State::Idle,
                     keys: Keys::new(),
                     courier: Courier::new(permits),
@@ -2997,11 +3071,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// begin for it.
     pub fn begins_on(&self) -> C {
         ScanVisit::from(self.config.channels, self.past.linked).channel
-    }
-
-    /// Whether a profile names the network that a Connect joins.
-    pub const fn has_profile(&self) -> bool {
-        self.profile.is_some()
     }
 
     /// Where the permits of its commands to the engine are: none is on its way unless they are
@@ -3148,66 +3217,28 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     #[cfg(test)]
     /// The security policy of the current profile, if any.
     fn policy(&self) -> Option<StaSecurityPolicy> {
-        self.profile
+        self.network
             .as_ref()
-            .map(|profile| profile.security.policy())
+            .map(|known| known.profile.security.policy())
     }
 
-    /// Admit a request and reserve its terminal before changing protocol state.
-    /// Refusal returns that same request immediately and owes no terminal.
+    /// Join `network`. The station keeps a copy of it, and what it knows of it where it is the one that it knows
+    /// ([`StaProfile::is`]): its PMKSAs, the channel of the last link, and that its transition is over. Those of another are
+    /// forgotten.
+    ///
+    /// # Errors
+    ///
+    /// The station is not idle: the credit comes back, and it keeps the network that it has.
     #[inline(never)]
-    pub fn command(
+    pub fn connect(
         &mut self,
         now: Instant,
-        request: StaRequest<'id, T::ConfigurationPath>,
-    ) -> Result<(), StaCommandRefused<'id, T::ConfigurationPath>> {
+        correlation: u64,
+        credit: StaCommandCredit<'id, T::ConfigurationPath, ConnectCommand>,
+        network: &StaProfile<C::Caps>,
+    ) -> Result<GivenNetwork, StaCommandRefused<'id, T::ConfigurationPath>> {
         self.complete_commands();
-        let command = request.command();
-        let reason = match (command, &self.state) {
-            (StaCommand::Connect, State::Idle) => None,
-            (StaCommand::Connect, State::Associated(associated)) if associated.link.stands() => {
-                Some(CommandRefusal::AlreadyConnected)
-            }
-            (StaCommand::Connect, _) => Some(CommandRefusal::Transitioning),
-            (StaCommand::Disconnect, State::Associated(_) | State::Scan(_) | State::Join(_)) => {
-                None
-            }
-            (StaCommand::Disconnect, State::Idle) => Some(CommandRefusal::NotConnected),
-            (StaCommand::Disconnect, _) => Some(CommandRefusal::Transitioning),
-            (StaCommand::BackgroundScan, State::Associated(associated))
-                if associated.link.stands() =>
-            {
-                None
-            }
-            (StaCommand::BackgroundScan, _) => Some(CommandRefusal::NotConnected),
-        };
-        if let Some(reason) = reason {
-            return Err(StaCommandRefused { request, reason });
-        }
-        let Some((mut context, state)) = self.transition() else {
-            let reason = CommandRefusal::NoProfile;
-            return Err(StaCommandRefused { request, reason });
-        };
-        context.commands.reserve(request);
-        let change = context.step(state, now, Done::Command(command));
-        context.change(state, change);
-        self.complete_commands();
-        Ok(())
-    }
-
-    /// Name the network the next Connect joins. Only an idle station takes
-    /// a profile; otherwise it returns the same profile with the refusal a
-    /// Connect would get now. The previous profile's secrets erase on drop,
-    /// and the PMKSA cache forgets the previous network's associations.
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    pub fn set_profile(
-        &mut self,
-        profile: StaProfile<C::Caps>,
-    ) -> Result<(), StaProfileRefused<C::Caps>> {
-        self.complete_commands();
+        let request = StaRequest::new(correlation, credit);
         let reason = match &self.state {
             State::Idle => None,
             State::Associated(associated) if associated.link.stands() => {
@@ -3221,13 +3252,75 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             | State::Finished(_) => Some(CommandRefusal::Transitioning),
         };
         if let Some(reason) = reason {
-            return Err(StaProfileRefused { profile, reason });
+            return Err(StaCommandRefused { request, reason });
         }
-        if let Some(previous) = &self.profile {
-            self.pmksa.forget_context(&previous.ssid);
+        let given = match &self.network {
+            Some(known) if known.is(network) => GivenNetwork::TheSame,
+            known => {
+                if let Some(previous) = known {
+                    self.pmksa.forget_context(&previous.profile.ssid);
+                }
+                self.network = Some(Known {
+                    profile: network.duplicate(),
+                    transition: PersonalTransition::Unsaid,
+                });
+                self.past = Past::NONE;
+                GivenNetwork::Another
+            }
+        };
+        self.admits(now, request)?;
+        Ok(given)
+    }
+
+    /// Ask what a link is for: a scan beside it, or its end. Reserves its terminal before changing protocol state.
+    ///
+    /// # Errors
+    ///
+    /// Why not: the same request comes back, and owes no terminal.
+    #[inline(never)]
+    pub fn command(
+        &mut self,
+        now: Instant,
+        correlation: u64,
+        asked: OfALink<'id, T::ConfigurationPath>,
+    ) -> Result<(), StaCommandRefused<'id, T::ConfigurationPath>> {
+        self.complete_commands();
+        let reason = match (&asked, &self.state) {
+            (OfALink::Disconnect(_), State::Associated(_) | State::Scan(_) | State::Join(_)) => {
+                None
+            }
+            (OfALink::Disconnect(_), State::Idle) => Some(CommandRefusal::NotConnected),
+            (OfALink::Disconnect(_), _) => Some(CommandRefusal::Transitioning),
+            (OfALink::BackgroundScan(_), State::Associated(associated))
+                if associated.link.stands() =>
+            {
+                None
+            }
+            (OfALink::BackgroundScan(_), _) => Some(CommandRefusal::NotConnected),
+        };
+        let request = StaRequest::new(correlation, asked);
+        if let Some(reason) = reason {
+            return Err(StaCommandRefused { request, reason });
         }
-        self.profile = Some(profile);
-        self.past = Past::NONE;
+        self.admits(now, request)
+    }
+
+    /// Take the step of `request`, whose state was looked at.
+    fn admits(
+        &mut self,
+        now: Instant,
+        request: StaRequest<'id, T::ConfigurationPath>,
+    ) -> Result<(), StaCommandRefused<'id, T::ConfigurationPath>> {
+        let command = request.command();
+        // A station without a network has no link, and no step to take.
+        let Some((mut context, state)) = self.transition() else {
+            let reason = CommandRefusal::NotConnected;
+            return Err(StaCommandRefused { request, reason });
+        };
+        context.commands.reserve(request);
+        let change = context.step(state, now, Done::Command(command));
+        context.change(state, change);
+        self.complete_commands();
         Ok(())
     }
 
@@ -3509,12 +3602,16 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
         else {
             return None;
         };
-        let security = &mut self.profile.as_mut()?.security;
-        let StaSecurity::Wpa2AndWpa3 { credential, .. } = security else {
+        let Known {
+            profile,
+            transition,
+        } = self.network.as_mut()?;
+        let StaSecurity::Wpa2AndWpa3 { credential, .. } = &profile.security else {
             return None;
         };
         let credential = credential.duplicate();
-        *security = StaSecurity::Wpa3 { credential };
+        profile.security = StaSecurity::Wpa3 { credential };
+        *transition = PersonalTransition::Over;
         Some(StaNotice::TransitionOver)
     }
 
@@ -3672,7 +3769,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
     /// The station's state and what its steps are lent; `None` without a network, where there is no step to
     /// take.
     fn transition(&mut self) -> Option<Transition<'_, 'r, 'id, T, C>> {
-        let profile = self.profile.as_ref()?;
+        let profile = &self.network.as_ref()?.profile;
         Some((
             TransitionContext {
                 config: &self.config,

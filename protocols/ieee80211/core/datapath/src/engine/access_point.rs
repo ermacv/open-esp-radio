@@ -54,10 +54,10 @@ use super::{
     Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Parts,
     PeerPlace, Query, Question, ReceiveRule, Rest, Surrounds, Turn, withdraw_own,
 };
-use crate::names::PeerSet;
 use crate::names::{Client, PeerOf, group};
 use crate::own::{GIVEN_FRAMES, GivenLines};
 use crate::plane::{BssData, ClientLink};
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerSet;
 
 /// How a BSS protects its links.
 pub enum BssKeys {
@@ -1132,7 +1132,9 @@ step! {
             }
             rest = rest.and(steps!(follow_frame(engine, turn, at)));
         }
-        for at in engine.parts.lane().watches.each() {
+        let looks = clients!(engine).looks();
+        let watches = engine.parts.lane().watches;
+        for at in watches.and(looks).each() {
             clients!(engine).watched(Client::of_index(at), turn.now);
         }
         let lane = engine.parts.lane();

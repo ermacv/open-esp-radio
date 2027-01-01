@@ -396,3 +396,86 @@ fn what_two_sets_have_in_common_is_what_each_has() {
         assert!(!both.is_empty());
     }
 }
+
+/// What a set says is what its queues say, asked one by one, in their order: of every number of peers that a last word may
+/// have, and of sets with few and with many.
+fn a_set_says_its_queues<const PEERS: usize>(draw: &mut impl FnMut() -> u32) {
+    let every = || {
+        let peers = Index::<PEERS>::every().map(Peer::of_index);
+        peers.flat_map(|peer| WmmUserPriority::ALL.map(|tid| QueueId::new(peer, tid)))
+    };
+    for round in 0..200 {
+        let mut drawn = || {
+            let mut set = QueueSet::<PEERS>::EMPTY;
+            for queue in every() {
+                // One of two, of four and so on.
+                if draw().is_multiple_of(2 << (round % 5)) {
+                    set.insert(queue);
+                }
+            }
+            set
+        };
+        let (one, other) = (drawn(), drawn());
+        let those =
+            |is: &dyn Fn(QueueId<PEERS>) -> bool| every().filter(|q| is(*q)).collect::<Vec<_>>();
+        assert_eq!(one.each().collect::<Vec<_>>(), those(&|q| one.has(q)));
+        assert_eq!(one.first(), those(&|q| one.has(q)).first().copied());
+        assert_eq!(one.is_empty(), those(&|q| one.has(q)).is_empty());
+        let both = one.each_both(&other).collect::<Vec<_>>();
+        assert_eq!(both, those(&|q| one.has(q) && other.has(q)));
+        let less = one.clone().less(&other);
+        assert_eq!(
+            less.each().collect::<Vec<_>>(),
+            those(&|q| one.has(q) && !other.has(q))
+        );
+        let any = WmmUserPriority::ALL
+            .into_iter()
+            .filter(|tid| one.each().any(|q| q.tid() == *tid));
+        assert_eq!(
+            one.of_any().each().collect::<Vec<_>>(),
+            any.collect::<Vec<_>>()
+        );
+        let by_category = one.by_category();
+        for category in WmmAccessCategory::ALL {
+            let of_it = |q: QueueId<PEERS>| q.category() == category;
+            assert_eq!(
+                one.each_of(category).collect::<Vec<_>>(),
+                those(&|q| one.has(q) && of_it(q))
+            );
+            let both = one.each_of_both(&other, category).collect::<Vec<_>>();
+            assert_eq!(both, those(&|q| one.has(q) && other.has(q) && of_it(q)));
+            let peers = category.select(&by_category).each().map(Peer::of_index);
+            let named = Index::every().map(Peer::of_index);
+            let named = named.filter(|peer| one.each().any(|q| q.peer() == *peer && of_it(q)));
+            assert_eq!(peers.collect::<Vec<_>>(), named.collect::<Vec<_>>());
+            let stays = one.each_of(category).last();
+            let mut left = one.clone();
+            left.leave_of(category, [stays, other.each_of(category).next()]);
+            let stays = |q| Some(q) == stays || Some(q) == other.each_of(category).next();
+            assert_eq!(
+                left.each().collect::<Vec<_>>(),
+                those(&|q| one.has(q) && (!of_it(q) || stays(q)))
+            );
+        }
+    }
+    assert_eq!(QueueSet::<PEERS>::ALL.each().count(), PEERS * 8);
+}
+
+#[test]
+fn a_set_of_any_number_of_peers_says_its_queues() {
+    // A congruential generator's high half, from a fixed seed.
+    let mut state = 759_u64;
+    let mut draw = || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (state >> 33) as u32
+    };
+    a_set_says_its_queues::<1>(&mut draw);
+    a_set_says_its_queues::<2>(&mut draw);
+    a_set_says_its_queues::<3>(&mut draw);
+    a_set_says_its_queues::<4>(&mut draw);
+    a_set_says_its_queues::<16>(&mut draw);
+    a_set_says_its_queues::<17>(&mut draw);
+    a_set_says_its_queues::<32>(&mut draw);
+}
