@@ -137,9 +137,9 @@ pub enum NoDenial {}
 /// The one that is told of an anomaly: the core that owns the port's life,
 /// which answers with its stop.
 pub trait TxIndication {
-    /// The hardware did what it must not; the observation is the device's
-    /// diagnostic ([`TxAir::anomaly`]).
-    fn raise(&mut self);
+    /// The hardware did what it must not: what was `observed` goes to the port's record, and
+    /// nothing is decided by it.
+    fn raise(&mut self, observed: TxAnomalyRecord);
 }
 
 /// What the hardware did that it must not.
@@ -152,7 +152,7 @@ pub enum TxAnomaly {
     NoEnd,
 }
 
-/// The device's diagnostic of an anomaly: what was observed, on which
+/// An anomaly as the port's record has it: what was observed, on which
 /// queue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxAnomalyRecord {
@@ -363,22 +363,10 @@ pub struct TxLaid<const BYTES: usize> {
     psdu: TxPsdu<BYTES>,
 }
 
-/// The last anomaly of an opening. Its tag is nought where there was none ([`Air`]).
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum LastAnomaly {
-    None,
-    Was(TxAnomalyRecord),
-}
-
-/// The device's place for the MAC's opening: each queue's air and the
-/// diagnostic of the last anomaly. The right to the queues is the open MAC's,
+/// The device's place for the MAC's opening: each queue's air. The right to the queues is the open MAC's,
 /// which lends them to the device for each call ([`TxQueues`]).
 pub struct TxAir<C, const N: usize> {
     queues: [Air<C, N>; TX_QUEUES],
-    /// The last anomaly: a record for [`Self::anomaly`], which no
-    /// transition reads.
-    anomaly: LastAnomaly,
     /// The diagnostic of what ended without a completion's word: no transition reads it.
     counts: TxCounts,
 }
@@ -405,7 +393,6 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
             const {
                 Self {
                     queues: [const { Air::Free }; TX_QUEUES],
-                    anomaly: LastAnomaly::None,
                     counts: TxCounts {
                         timed_out: 0,
                         edge_missed: 0,
@@ -499,15 +486,6 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     /// What ended in this opening without a completion's word.
     pub fn counts(&self) -> TxCounts {
         self.counts
-    }
-
-    /// The last thing the hardware did in this opening that it must not:
-    /// the diagnostic record, which the reset leaves.
-    pub fn anomaly(&self) -> Option<TxAnomalyRecord> {
-        match self.anomaly {
-            LastAnomaly::None => None,
-            LastAnomaly::Was(record) => Some(record),
-        }
     }
 }
 
@@ -685,11 +663,10 @@ where
         R: TxIndication,
     {
         self.becomes(Air::UntilReset { chain, sent });
-        self.parts.air.anomaly = LastAnomaly::Was(TxAnomalyRecord {
+        self.parts.indication.raise(TxAnomalyRecord {
             queue: self.queue,
             observed,
         });
-        self.parts.indication.raise();
     }
 }
 

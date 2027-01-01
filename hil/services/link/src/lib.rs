@@ -21,6 +21,8 @@ oer_protocols_host_link_wire::messages! {
     topic Chains = "link/chains";
     endpoint ReadMac = "link/read-mac" => Mac;
     topic Mac = "link/mac";
+    endpoint ReadOwnStops = "link/read-own-stops" => OwnStopsTold;
+    topic OwnStopsTold = "link/own-stops";
 }
 
 /// Ask the radio what it refused of what it received, since the installation began.
@@ -386,6 +388,97 @@ pub struct LostFrames {
     pub held_too_long: u32,
 }
 
+/// Read the stops that the radio's port asked for itself.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadOwnStops;
+
+/// The answer to [`ReadOwnStops`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum OwnStopsTold {
+    Told(OwnStops),
+    /// The radio's level is gone.
+    Unserved,
+}
+
+/// How many since the radio's parts were made, and what each that watches the hardware saw at the last. Two at once are
+/// both told. It outlives the runs of the radio, and is told while none goes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct OwnStops {
+    pub stops: u32,
+    pub handler: Option<HandlerSaw>,
+    pub ring: Option<RingSaw>,
+    pub transmit: Option<TransmitSaw>,
+    pub session: Option<PassFailed>,
+}
+
+/// Who says what a chip's radio told of its own stops, as the host hears it: the chip's HIL agent, for an image does not
+/// know its chip's words.
+pub trait TellsOwnStops {
+    /// The radio's own record.
+    type Own;
+    fn told(own: &Self::Own) -> OwnStops;
+}
+
+/// What the MAC's handler saw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HandlerSaw {
+    /// Each that there was, in the order of their names.
+    pub causes: [Option<HandlerCause>; 3],
+    /// The word of the MAC's causes at the fatal assertion, where it was kept.
+    pub raw: Option<u32>,
+}
+
+/// Why the handler left its line closed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum HandlerCause {
+    /// The MAC's fatal assertion.
+    Fatal,
+    /// A cause that rose again behind each clear.
+    Stands,
+    /// Two entries in a row without a cause.
+    Nothing,
+}
+
+/// What the walk of the receive ring saw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum RingSaw {
+    /// A unit of a length that there is not, as its descriptor has it beside the buffer's size.
+    Length { octets: u16, of: u16 },
+    /// The ring's doorbell still pending past its settle.
+    Doorbell,
+    /// The last descriptor that was written is none any more.
+    NoLast,
+    /// It lies outside the ring, by its address's low bits.
+    LastOutside { low: u32 },
+    /// The next that is to be written does.
+    NextOutside { low: u32 },
+}
+
+/// What the transmit device saw, on a hardware queue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TransmitSaw {
+    pub queue: u8,
+    pub end: ChainEnd,
+}
+
+/// The end of a chain that the MAC must not give.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum ChainEnd {
+    /// None came within the longest exchange that there is.
+    None,
+    /// By a status that has no name, with its detail.
+    Status { status: u8, detail: u8 },
+    /// Of a protection exchange that failed, or of the frame's own, by a detail that the vendor has no end for.
+    Detail,
+}
+
+/// What failed in a tracking pass of the PHY.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct PassFailed {
+    /// The wait that ran out, by its site's place in the chip's list; `None`: none did, for RF was not open.
+    pub site: Option<u8>,
+}
+
 oer_protocols_host_link_device::service! {
     /// The link service's requests.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -394,6 +487,7 @@ oer_protocols_host_link_device::service! {
         MoveStream(MoveStream) => command move_stream,
         ReadChains(ReadChains) => command read_chains,
         ReadMac(ReadMac) => command read_mac,
+        ReadOwnStops(ReadOwnStops) => command read_own_stops,
     }
 }
 

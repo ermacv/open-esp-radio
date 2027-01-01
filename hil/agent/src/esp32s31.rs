@@ -1,7 +1,12 @@
 //! The HIL console over the chip's USB console on the
 //! ESP32-S31: the one mount of probes and of images on `oer` alike.
 
+#[cfg(feature = "radio")]
+mod own_stops;
 pub mod profile;
+
+#[cfg(feature = "radio")]
+pub use own_stops::RadioTells;
 
 pub use oer_soc_espressif_esp32s31_composition::host_link::{
     Image, Mount, SaysWell, boot_identity,

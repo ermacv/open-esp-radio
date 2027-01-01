@@ -70,6 +70,7 @@ pub(crate) mod asks;
 mod session;
 mod whose;
 use crate::capabilities::CAPS;
+use crate::life::{HandlerSaw, Observed};
 use crate::received::{HEADER, tests::LATE};
 use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
@@ -127,6 +128,7 @@ impl<L: Layout> PortTypes for Types<L> {
     type Notify = Asks;
     type Platform = Sources;
     type Targets = Ceiling;
+    type Failure = &'static str;
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Eight;
 }
 
@@ -1143,7 +1145,18 @@ cases! {
     a_retune_begins_under_a_gate_the_port_shut: StationModel, "wifi_test_retune",
         |stand, rights| suite::a_retune_begins_under_a_gate_the_port_shut(&mut stand, rights);
     the_indication_holds_until_the_stop: StationModel, "wifi_test_indication",
-        |stand, rights| suite::the_indication_holds_until_the_stop(&mut stand, rights);
+        |stand, rights| {
+            suite::the_indication_holds_until_the_stop(&mut stand, rights);
+            // Each wrong had a run of its own, and the record is of the last: the session's.
+            let own = stand.port.own_stops();
+            let last = Observed {
+                handler: None,
+                ring: None,
+                transmit: None,
+                session: Some(session::PASS),
+            };
+            assert_eq!(*own, StopRecord { stops: 3, last });
+        };
     a_failed_start_answers_its_indication: StationModel, "wifi_test_failed",
         |stand, rights| {
             // No ring is walked before the radio runs, and the handler's line opens as its last step.
@@ -1285,6 +1298,11 @@ fn the_line_over_two_runs<'id, H: Dma>(
         );
         assert_eq!(hears(NOTHING), (Signal::Quiet, opened));
         assert_eq!(hears(NOTHING), (Signal::Raised, Vec::new()));
+        let saw = HandlerSaw {
+            seen: MacInterruptSeen::Nothing.set(),
+            raw: None,
+        };
+        assert_eq!(seated.stand.port.own_stops().last.handler, Some(saw));
         // Its stop, and the next run's start.
         let before = log.accesses().len();
         let running = seated.running.take().expect("the radio runs");

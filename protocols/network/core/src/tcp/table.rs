@@ -984,7 +984,11 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         serials: &mut Serials,
     ) -> Result<(), Told> {
         let now = reached.now;
-        let segment = Segment::parse(reached.octets).map_err(|_| Told::Malformed)?;
+        // Looked at where it lies: out of its result it would be copied.
+        let parsed = Segment::parse(reached.octets);
+        let Ok(segment) = &parsed else {
+            return Err(Told::Malformed);
+        };
         let length = u16::try_from(reached.octets.len()).map_err(|_| Told::Malformed)?;
         let sum = ipv4_pseudo_header(reached.source, reached.destination, IpProtocol::TCP, length)
             .with(segment.header);
@@ -1015,11 +1019,11 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
             if !sum.with(segment.text).verifies() {
                 return Err(Told::Checksum);
             }
-            let knock = self.knock(pair, &segment);
+            let knock = self.knock(pair, segment);
             return match (knock, self.waits.iter().position(|wait| wait.pair == pair)) {
                 (Some(knock), _) => self.knocks(reached, pair, knock, serials),
-                (None, Some(at)) => self.waited(now, at, reached.from, &segment, serials),
-                (None, None) => self.strange(reached.from, pair, &segment, serials),
+                (None, Some(at)) => self.waited(now, at, reached.from, segment, serials),
+                (None, None) => self.strange(reached.from, pair, segment, serials),
             };
         };
         let (serial, reaction) = {

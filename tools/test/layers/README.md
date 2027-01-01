@@ -49,7 +49,7 @@ network's Ethernet contract its two codecs.
 | `HostLink` | `protocols/host-link/*` | portable |
 | `HilProtocol` | `protocols/hil/protocol` | host link, portable |
 | `HilAgent` | `protocols/hil/agent` | host link, HIL protocol, portable |
-| `HilChipAgent` | `hil/agent`, a chip's HIL agent | the composition, the platform and its contracts, host link, HIL agent and protocol, portable, the instructions; the profile service |
+| `HilChipAgent` | `hil/agent`, a chip's HIL agent | the composition, the platform and its contracts, host link, HIL agent and protocol, portable, the instructions; the profile service; the chip's composition of its Wi-Fi and the link service, for the record of a radio's own stops |
 | `HilBinding` | `hil/services/*` | host link, HIL protocol and agent, observation contracts, shared vocabulary, wire, port, runtime, portable without the contracts a wait stands behind (`portable/time/contracts/*`, `portable/bus/contracts/*`) |
 | `HilLibrary` | `hil/echo` | `oer`, HIL bindings, the plan, portable, Embassy adapters. It names no chip |
 | `HilPlan` | `hil/plan` | `protocols/network/*`, portable. The HIL library and the tools read it, no image |

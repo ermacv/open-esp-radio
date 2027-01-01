@@ -373,6 +373,42 @@ fn options_begin_anywhere_and_end_with_their_list() {
     assert!(Segment::parse(&octets).is_ok());
 }
 
+/// The blocks of two SACK options are there in their order, whatever lies between, and a bad option behind them refuses the
+/// segment with them.
+#[test]
+fn blocks_come_from_every_sack_option_and_not_from_a_refused_segment() {
+    let mut options = [1; 24];
+    options[0..10].copy_from_slice(&[5, 10, 0, 0, 0, 1, 0, 0, 0, 9]);
+    options[12..22].copy_from_slice(&[5, 10, 0, 0, 0, 20, 0, 0, 0, 30]);
+    let segment = piece(&options, &[7]);
+    let Control::Stream { sacks, .. } = Segment::parse(&segment).unwrap().fields.control else {
+        panic!("a piece of the stream");
+    };
+    let block = |left, right| SackBlock {
+        left: number(left),
+        right: number(right),
+    };
+    assert_eq!(sacks.as_slice(), [block(1, 9), block(20, 30)]);
+    // A scale of four octets.
+    options[22..24].copy_from_slice(&[3, 4]);
+    let octets = piece(&options, &[7]);
+    assert_eq!(Segment::parse(&octets), Err(TcpError::Option));
+}
+
+/// Blocks that are no whole ones refuse a SYN and a reset too, where no block is read.
+#[test]
+fn a_torn_block_refuses_a_segment_that_has_no_use_for_blocks() {
+    for (bits, control) in [(0x02, "a SYN"), (0x04, "a reset")] {
+        for (length, taken) in [(10, true), (9, false)] {
+            let mut options = [1; 12];
+            options[0..2].copy_from_slice(&[5, length]);
+            let mut octets = piece(&options, &[]);
+            octets[13] = bits;
+            assert_eq!(Segment::parse(&octets).is_ok(), taken, "{control}");
+        }
+    }
+}
+
 #[test]
 fn an_option_out_of_its_segment_says_nothing() {
     // A segment size, a scale and SACK permitted without a SYN.

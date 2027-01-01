@@ -18,8 +18,9 @@
 //! asking end until the answer. What crosses is a datum: the MAC as a part at
 //! rest, a channel, a power.
 //!
-//! **A stop needed** ([`SessionAsks::Stop`]) is an indication without a
-//! payload: the PHY failed under a MAC that runs. The port empties it when it
+//! **A stop needed** ([`NeedStop`]): the PHY failed under a MAC that runs. With it
+//! goes what failed, `F`, which is the session's to name and the port's record alone: nothing
+//! is decided by it. The port empties it when it
 //! asks for the MAC, since what lies there then is an ended run's; the session
 //! raises it only between the MAC's lending and its halt.
 
@@ -29,8 +30,8 @@ use crate::client::{HaltedMac, MacAtRest, ResetMac};
 use crate::places::MacPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
+use oer_portable_memory_hand_over::{AffineSpscQueue, AffineSpscReceiver, AffineSpscSender};
 use oer_portable_memory_hand_over::{AtomicWaker, QueueNotify};
-use oer_portable_memory_hand_over::{Latch, LatchRaise, LatchTake};
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 use oer_protocols_radio_regulatory::QuarterDbm;
 
@@ -76,31 +77,19 @@ pub type Tuned = Result<Option<QuarterDbm>, TuneFailed>;
 /// The answer to a halted MAC.
 pub type Reset<M = ChipPlaces> = ResetMac<M>;
 
-oer_portable_values_bounded::members! {
-    /// What the session tells the port unasked.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum SessionAsks {
-        /// The run is to stop.
-        Stop,
-    }
-}
-
-/// The session's indication, as its latch holds it.
-pub type Asks = oer_portable_values_bounded::Set<SessionAsks>;
-
 /// The link's places, `N` the notify of the port's task: a pend of its level's
 /// line. The session's end wakes through an ordinary waker, from above. The
 /// composition places it once and splits it once.
-pub struct Link<N, M: MacPlaces = ChipPlaces> {
+pub struct Link<N, F, M: MacPlaces = ChipPlaces> {
     mac: Exchange<NeedsMac, Lent<M>, AtomicWaker, N>,
     channel: Exchange<Ghz2_4Channel, Tuned, AtomicWaker, N>,
     reset: Exchange<HaltedMac<M>, Reset<M>, AtomicWaker, N>,
     home: Exchange<Home<M>, (), AtomicWaker, N>,
-    asks: Latch<Asks>,
+    failed: AffineSpscQueue<F, 1>,
     port: N,
 }
 
-impl<N: QueueNotify, M: MacPlaces> Link<N, M> {
+impl<N: QueueNotify, F, M: MacPlaces> Link<N, F, M> {
     /// The link, `port` making each notify of the port's task.
     pub fn new(port: impl Fn() -> N) -> Self {
         Self {
@@ -108,33 +97,33 @@ impl<N: QueueNotify, M: MacPlaces> Link<N, M> {
             channel: Exchange::with_notifies(AtomicWaker::new(), port()),
             reset: Exchange::with_notifies(AtomicWaker::new(), port()),
             home: Exchange::with_notifies(AtomicWaker::new(), port()),
-            asks: Latch::new(),
+            failed: AffineSpscQueue::new(),
             port: port(),
         }
     }
 
     /// The port's ends and the session's.
-    pub fn split(&'static mut self) -> (PortLink<N, M>, SessionLink<N, M>) {
+    pub fn split(&'static mut self) -> (PortLink<N, F, M>, SessionLink<N, F, M>) {
         let Self {
             mac,
             channel,
             reset,
             home,
-            asks,
+            failed,
             port,
         } = self;
         let (ask_mac, mac) = mac.split();
         let (ask_channel, channel) = channel.split();
         let (ask_reset, reset) = reset.split();
         let (ask_home, home) = home.split();
-        let (raise, asked) = asks.split();
+        let (raise, failed) = failed.split();
         (
             PortLink {
                 mac: ask_mac,
                 channel: ask_channel,
                 reset: ask_reset,
                 home: ask_home,
-                stop: StopNeeded { asked },
+                stop: StopNeeded { failed },
             },
             SessionLink {
                 mac,
@@ -242,9 +231,9 @@ pub(crate) struct WayHome<N: 'static, M: MacPlaces + 'static> {
     pub(crate) home: Ask<Home<M>, (), N>,
 }
 
-impl<N: QueueNotify, M: MacPlaces> PortLink<N, M> {
+impl<N: QueueNotify, F, M: MacPlaces> PortLink<N, F, M> {
     /// The questions in their places, the way home, and the session's word that a stop is needed.
-    pub(crate) const fn questions(self) -> (Questions<N, M>, WayHome<N, M>, StopNeeded) {
+    pub(crate) const fn questions(self) -> (Questions<N, M>, WayHome<N, M>, StopNeeded<F>) {
         let Self {
             mac,
             channel,
@@ -262,7 +251,7 @@ impl<N: QueueNotify, M: MacPlaces> PortLink<N, M> {
 
 /// The port's ends of the link.
 #[must_use = "the port asks the session through them alone"]
-pub struct PortLink<N: 'static, M: MacPlaces + 'static = ChipPlaces> {
+pub struct PortLink<N: 'static, F: 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// For the MAC.
     pub mac: Ask<NeedsMac, Lent<M>, N>,
     /// For a channel, the MAC quiet or its core not open yet.
@@ -272,19 +261,19 @@ pub struct PortLink<N: 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// The MAC back at rest.
     pub home: Ask<Home<M>, (), N>,
     /// Whether the session needs a stop.
-    pub stop: StopNeeded,
+    pub stop: StopNeeded<F>,
 }
 
 /// The port's end of the session's indication.
-pub struct StopNeeded {
-    asked: LatchTake<'static, Asks>,
+pub struct StopNeeded<F: 'static> {
+    failed: AffineSpscReceiver<'static, F, 1>,
 }
 
-impl StopNeeded {
-    /// Over its latch's end.
+impl<F> StopNeeded<F> {
+    /// Over its place's end.
     #[cfg(test)]
-    pub(crate) const fn of(asked: LatchTake<'static, Asks>) -> Self {
-        Self { asked }
+    pub(crate) const fn of(failed: AffineSpscReceiver<'static, F, 1>) -> Self {
+        Self { failed }
     }
 
     /// Empty it for a run that begins: what lies there is an ended run's.
@@ -292,26 +281,23 @@ impl StopNeeded {
         self.take();
     }
 
-    /// The stop the session needs, once: `Some` when it was raised since the
+    /// The stop the session needs, once: what failed, when it was raised since the
     /// last look. The port's task is notified by its raise.
-    pub fn take(&mut self) -> Option<SessionAsks> {
-        self.asked
-            .take()
-            .contains(SessionAsks::Stop)
-            .then_some(SessionAsks::Stop)
+    pub fn take(&mut self) -> Option<F> {
+        self.failed.try_receive().ok()
     }
 }
 
 /// The session's ends of the link.
-pub struct SessionLink<N: QueueNotify + 'static, M: MacPlaces + 'static = ChipPlaces> {
+pub struct SessionLink<N: QueueNotify + 'static, F: 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// The port's question for its MAC.
     pub mac: Answers<NeedsMac, Lent<M>, N>,
     /// What the port asks while it has it.
-    pub run: RunLink<N, M>,
+    pub run: RunLink<N, F, M>,
 }
 
 /// The session's ends of the link for one run.
-pub struct RunLink<N: QueueNotify + 'static, M: MacPlaces + 'static = ChipPlaces> {
+pub struct RunLink<N: QueueNotify + 'static, F: 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// A channel.
     pub channel: Answers<Ghz2_4Channel, Tuned, N>,
     /// A halted MAC.
@@ -319,19 +305,22 @@ pub struct RunLink<N: QueueNotify + 'static, M: MacPlaces + 'static = ChipPlaces
     /// The MAC, home.
     pub home: Answers<Home<M>, (), N>,
     /// The session's indication.
-    pub stop: NeedStop<N>,
+    pub stop: NeedStop<N, F>,
 }
 
 /// The session's end of its indication.
-pub struct NeedStop<N: 'static> {
-    raise: LatchRaise<'static, Asks>,
+pub struct NeedStop<N: 'static, F: 'static> {
+    raise: AffineSpscSender<'static, F, 1>,
     port: &'static N,
 }
 
-impl<N: QueueNotify> NeedStop<N> {
-    /// Tell the port that its run is to stop, and notify its task.
-    pub fn raise(&self) {
-        self.raise.raise(SessionAsks::Stop.set());
+impl<N: QueueNotify, F> NeedStop<N, F> {
+    /// Tell the port that its run is to stop, for `failed`, and notify its task. Where an earlier failure lies there
+    /// unread, that one is told: the stop is one.
+    pub fn raise(&mut self, failed: F) {
+        if let Ok(permit) = self.raise.try_reserve() {
+            permit.send(failed);
+        }
         self.port.notify();
     }
 }

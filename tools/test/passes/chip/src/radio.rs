@@ -75,7 +75,7 @@ type OfSeen = Next<OfLink>;
 type OfFatal = Next<OfSeen>;
 /// The first right of the port's own places.
 pub(crate) type OfPort = Next<OfFatal>;
-static LINK: Place<OfLink, MaybeUninit<Link<Nobody>>> = Place::new(MaybeUninit::uninit());
+static LINK: Place<OfLink, MaybeUninit<Link<Nobody, ()>>> = Place::new(MaybeUninit::uninit());
 static SEEN: Place<OfSeen, Latch<MacInterruptSeenSet>> = Place::new(Latch::new());
 static FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQueue::new());
 
@@ -210,7 +210,7 @@ impl LendsRadio for Below {
 pub(crate) struct Session<'s> {
     mac: &'s mut Answers<NeedsMac, Lent<ChipPlaces>, Nobody>,
     lent: Lends,
-    run: &'s mut RunLink<Nobody>,
+    run: &'s mut RunLink<Nobody, ()>,
 }
 
 /// The one MAC of the program: one run asks for it.
@@ -237,7 +237,7 @@ impl Session<'_> {
 /// The port over `mac`, and the case over it. It does not come back.
 async fn runs<T>(
     memory: Memory,
-    session: SessionLink<Nobody>,
+    session: SessionLink<Nobody, ()>,
     mac: ResetMac,
     cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
 ) -> T {

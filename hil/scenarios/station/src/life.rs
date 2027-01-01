@@ -3,8 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use oer_hil_host_echo::link::spread;
+use oer_hil_host_echo::link::{own_stops, spread};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
+use oer_hil_services_link::OwnStops;
 use oer_hil_services_station::{Akm, Connect, Connected, LinkStands, Protection, Security, Why};
 use oer_lab_records::router::{
     ManagementProtection, RouterChannelWidth, RouterFormat, RouterSecurity,
@@ -302,6 +303,9 @@ fn restarts(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let behind = joined(cx)?;
         check(behind == first, format!("{behind:?} behind {first:?}"))?;
     }
+    // Each end was the host's word, and none the radio's own.
+    let own = own_stops(cx)?;
+    check(own == OwnStops::default(), format!("{own:?}"))?;
     leaves(cx)
 }
 

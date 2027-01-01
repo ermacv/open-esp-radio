@@ -9,5 +9,6 @@ What a host asks of a radio of the device whatever its role is. An image mounts 
 | `ReadChains` | the chains that the radio sent since the radio began, by length and by end; `NotCounted` in an image that does not |
 | `ReadRefused` | the units that the radio refused of what it received, by reason; `NoData` while no data flows |
 | `ReadMac` | the MAC's own counters of what it received and did not give; `NoRadio` while none runs |
+| `ReadOwnStops` | the stops that the radio's port asked for itself, and what each that watches the hardware saw at the last; told while no radio runs too |
 
 All are commands, one at a time.

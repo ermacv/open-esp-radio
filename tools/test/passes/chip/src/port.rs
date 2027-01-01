@@ -102,6 +102,7 @@ impl PortTypes for Types {
     type Notify = Nobody;
     type Platform = Sources;
     type Targets = Ceiling;
+    type Failure = ();
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
 }
 
@@ -176,7 +177,7 @@ static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
 /// What the port is built over.
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
-    pub(crate) link: PortLink<Nobody>,
+    pub(crate) link: PortLink<Nobody, ()>,
     pub(crate) ring: RingRest<PortBuffers, PLACE, RING, ChipPlaces>,
     pub(crate) at: <RxParts as ReceiveSide>::Resting,
     pub(crate) rx: RxParts,
@@ -192,7 +193,7 @@ impl Memory {
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
         seen: MacSeen,
-        link: PortLink<Nobody>,
+        link: PortLink<Nobody, ()>,
         cycles: CycleCounter,
     ) -> Self {
         let (ring, rights) = rights.next();

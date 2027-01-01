@@ -30,5 +30,8 @@ pub use oer_protocols_host_link_device::service::Either;
 
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;
+/// What the chip's radio told of its own stops, as the host hears it.
+#[cfg(all(target_arch = "riscv32", feature = "radio"))]
+pub use esp32s31::RadioTells;
 #[cfg(target_arch = "riscv32")]
 pub use esp32s31::{Image, Mount, SaysWell, boot_identity, profile, serve};

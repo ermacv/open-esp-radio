@@ -32,7 +32,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as driver, MacRaise, link::Link, mac_hand_over,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace, wait::PhyTimer};
-use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         system_timer::SystimerAlarm1,
@@ -299,7 +299,8 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
 
 static WRITER: Place<First, oer_hil_agent::Writer> = Place::new(oer_hil_agent::Writer::new());
 type OfLink = Next<First>;
-static LINK: Place<OfLink, MaybeUninit<Link<DataNotify>>> = Place::new(MaybeUninit::uninit());
+static LINK: Place<OfLink, MaybeUninit<Link<DataNotify, PassFailed>>> =
+    Place::new(MaybeUninit::uninit());
 type OfCommands = Next<OfLink>;
 static COMMANDS: Place<OfCommands, MaybeUninit<lent::Lent<'static, Ask, Reply, DataNotify>>> =
     Place::new(MaybeUninit::uninit());
