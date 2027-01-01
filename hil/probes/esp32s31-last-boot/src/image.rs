@@ -7,7 +7,7 @@ use core::convert::Infallible;
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskBaseband, AskBrownout, AskConsole, AskGates, AskHarts, AskStart,
+    self as service, AskBaseband, AskBrownout, AskConsole, AskGates, AskHarts, AskSeen, AskStart,
     BasebandRecord, CAUSES, End, Ending, FAULT, Failure, Gate, Gates, HartsClock, LOAD_ANSWERED,
     LeaveUsb, Leaving, REFUSED, ReadBaseband, Request, SayWell, Shut, Shutting, Started,
     TurnBaseband, Turning, Way,
@@ -482,6 +482,10 @@ impl service::Commander for Asking {
         Turning
     }
 
+    async fn ask_seen(&mut self, _: AskSeen) -> service::Seen {
+        service::Seen(oer_soc_espressif_family_platform_runtime::starts::seen())
+    }
+
     async fn read_baseband(&mut self, _: ReadBaseband) -> Turning {
         self.shut.ready().await.send(Turn::ReadBaseband);
         Turning
@@ -569,6 +573,15 @@ async fn end(
             program_fault(cores, name!(REASON; 32))
         }
         Way::Restart | Way::RestartWithoutConsole => restart_chip(cores),
+        Way::PsramHalfSleep | Way::PsramCut => {
+            use oer_soc_espressif_family_starts::stage::BootStage;
+            oer_soc_espressif_family_platform_runtime::boot_stage::ask(if way == Way::PsramCut {
+                BootStage::PsramCutAsked
+            } else {
+                BootStage::PsramSleepAsked
+            });
+            restart_chip(cores)
+        }
         Way::Unmapped(window) => {
             const REASON: &str = LOAD_ANSWERED;
             crate::unmapped::load(window);

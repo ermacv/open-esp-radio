@@ -114,6 +114,16 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
             oer_portable_machine_riscv::wait_for_interrupt();
         }
     }
+    // MEASURE: the request goes with the first stage that this start writes.
+    let away = match staged::stage_word::previous() {
+        staged::stage_word::Previous::Reached(BootStage::PsramSleepAsked) => {
+            Some(profile::away::Away::HalfSleep)
+        }
+        staged::stage_word::Previous::Reached(BootStage::PsramCutAsked) => {
+            Some(profile::away::Away::Cut)
+        }
+        _ => None,
+    };
     let previous = staged::start(steps::stood());
     // Without a clock there is no wait: the console stays as it was left, and the failure is
     // said on it.
@@ -210,7 +220,7 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
             sensor,
             sensor_supply,
         },
-        supply,
+        (supply, away),
         &mut clock,
         &mut analog.on(),
         &mut active_power,

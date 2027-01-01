@@ -36,6 +36,10 @@ pub enum BootStage {
     /// the next start. That start puts [`Self::RuntimeEntered`] back, by which the one after it reads
     /// this program's end, and is not counted.
     WideResetAsked,
+    /// MEASURE: the program asks the next bootstrap to put the PSRAM to half sleep and back.
+    PsramSleepAsked,
+    /// MEASURE: to take the PSRAM down, its supply too, and bring it up again.
+    PsramCutAsked,
 }
 
 impl BootStage {
@@ -53,6 +57,8 @@ impl BootStage {
             Self::Handoff => 8,
             Self::RuntimeEntered => 9,
             Self::WideResetAsked => 10,
+            Self::PsramSleepAsked => 11,
+            Self::PsramCutAsked => 12,
         }
     }
 
@@ -73,6 +79,8 @@ impl BootStage {
             Self::Handoff => "HANDOFF",
             Self::RuntimeEntered => "RUNTIME",
             Self::WideResetAsked => "WIDE_RESET_ASKED",
+            Self::PsramSleepAsked => "PSRAM_SLEEP_ASKED",
+            Self::PsramCutAsked => "PSRAM_CUT_ASKED",
         }
     }
 
@@ -90,6 +98,8 @@ impl BootStage {
             8 => Self::Handoff,
             9 => Self::RuntimeEntered,
             10 => Self::WideResetAsked,
+            11 => Self::PsramSleepAsked,
+            12 => Self::PsramCutAsked,
             _ => return None,
         })
     }

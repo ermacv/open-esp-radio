@@ -89,7 +89,9 @@ mod rest;
 mod sequence;
 #[cfg(target_arch = "riscv32")]
 pub use {
-    rest::{AtRest, HalfAsleep, Mapped, NotAsleep, StillAsleep, half_sleep, take_down, wake},
+    rest::{
+        AtRest, HalfAsleep, Mapped, NotAsleep, StillAsleep, half_sleep, modes, take_down, wake,
+    },
     sequence::bring_up,
 };
 

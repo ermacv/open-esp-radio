@@ -671,4 +671,6 @@ pub const fn cpu_clock_failure(
 mod tests;
 
 #[cfg(target_arch = "riscv32")]
+pub(crate) mod away;
+#[cfg(target_arch = "riscv32")]
 pub(crate) mod steps;

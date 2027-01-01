@@ -28,7 +28,7 @@ use oer_soc_espressif_family_starts::words::Stood;
 /// The boot's deadline, by the system timer.
 pub(crate) type Deadline<'a> = BootDeadline<'a, BootClock<SystimerCounter>>;
 /// The PLLs' power in the PMU's active state.
-type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
+pub(crate) type Active = oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower<
     oer_soc_espressif_esp32s31_ip_pmu_block::Plls,
 >;
 /// The loop's right to run from the PLL that is held for more than one block.
@@ -339,7 +339,7 @@ pub(crate) fn bias_reference(
 /// The driver's failure, as the bootstrap reports it.
 pub(crate) fn psram(
     owners: super::PsramOwners,
-    supply: PsramSupplyLevel,
+    (supply, away): (PsramSupplyLevel, Option<super::away::Away>),
     clock: &mut boot::SharedClockTree,
     analog: &mut boot::AnalogBusOn<'_>,
     active: &mut Active,
@@ -367,32 +367,35 @@ pub(crate) fn psram(
     );
     settled?;
     let boot::PsramParts {
-        clock: mut controller_clock,
-        mut controller,
-        mut port,
-        mut pads,
+        clock: controller_clock,
+        controller,
+        port,
+        pads,
         mmu,
     } = parts;
+    let mut devices = super::away::Devices {
+        clock,
+        analog,
+        active,
+        controller_clock,
+        controller,
+        port,
+        pads,
+    };
+    let profile = super::PSRAM.with_supply(supply);
     let started = psram::bring_up(
-        psram::PsramDevices {
-            clocks: clock.trunk.clocks(),
-            clock: &mut controller_clock,
-            power: &mut clock.power,
-            gates: &mut clock.gates,
-            divider: &mut clock.memory_divider,
-            active,
-            analog: analog.master(),
-            controller: &mut controller,
-            port: &mut port,
-            pads: &mut pads,
-        },
+        devices.lend(),
         mmu,
         caches.device.sync_engine(),
-        super::PSRAM.with_supply(supply),
+        profile,
         super::PSRAM_WAITS,
         deadline,
     )
-    .map_err(|not_mapped| not_mapped.failure());
+    .map_err(|not_mapped| not_mapped.failure())
+    .and_then(|mapped| match away {
+        Some(away) => super::away::and_back(mapped, away, &mut devices, caches, profile, deadline),
+        None => Ok(mapped),
+    });
     let mut code = || {
         let mut sensor = sensor.settled_by(deadline.clock(), |left| {
             deadline.hold(oer_soc_espressif_family_boot::wait::BootWait::new(

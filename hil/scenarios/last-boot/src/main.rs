@@ -10,6 +10,7 @@ mod baseband;
 mod console;
 mod gates;
 mod harts;
+mod psram;
 
 use std::time::{Duration, Instant};
 
@@ -97,6 +98,16 @@ const CASES: &[Case] = &[
         name: "the-baseband-pll-is-on-behind-every-start",
         within: Duration::from_secs(180),
         run: baseband::is_on_behind_every_start,
+    },
+    Case {
+        name: "measure-the-psram-goes-to-half-sleep-and-back",
+        within: Duration::from_secs(180),
+        run: psram::goes_to_half_sleep_and_back,
+    },
+    Case {
+        name: "measure-the-psram-s-supply-goes-off-and-back",
+        within: Duration::from_secs(180),
+        run: psram::goes_off_and_back,
     },
     Case {
         name: "the-baseband-pll-has-its-own-words",
@@ -610,6 +621,8 @@ fn untimely(way: Way, after: Duration) -> Option<String> {
         | Way::OverStack
         | Way::TrappedInAnInterrupt
         | Way::Fault
+        | Way::PsramHalfSleep
+        | Way::PsramCut
         | Way::Restart
         | Way::RestartWithoutConsole
         | Way::AtTheFirstLine(_)

@@ -116,9 +116,14 @@ pub struct StartWords {
     slow_clock: [u32; 2],
     /// The word of a [`PsramRead`], [`checked`].
     psram_read: [u32; 2],
+    /// MEASURE: what a start that took the PSRAM away saw, [`checked`] each. It outlives the starts.
+    seen: [[u32; 2]; SEEN],
     said: Said,
     refused: RefusedWords,
 }
+
+/// MEASURE: the words of what a start saw.
+pub const SEEN: usize = 8;
 
 include!(concat!(env!("OUT_DIR"), "/start-words.rs"));
 
@@ -207,6 +212,7 @@ impl StartWords {
         stood: [0; 2],
         slow_clock: [0; 2],
         psram_read: [0; 2],
+        seen: [[0; 2]; SEEN],
         said: Said {
             texts: 0,
             next: 0,
@@ -232,6 +238,7 @@ impl StartWords {
             },
             stood,
             refused: self.refused,
+            seen: self.seen,
             ..Self::NONE
         }
     }
@@ -250,6 +257,19 @@ impl StartWords {
             psram_read: checked(found.word()),
             ..self
         }
+    }
+
+    /// MEASURE: these with the word `at` of what the start saw.
+    pub fn seeing(mut self, at: usize, word: u32) -> Self {
+        if let Some(seen) = self.seen.get_mut(at) {
+            *seen = checked(word);
+        }
+        self
+    }
+
+    /// MEASURE: what the start saw.
+    pub fn seen(self) -> [Option<u32>; SEEN] {
+        self.seen.map(read)
     }
 
     /// These with why this start refused; without a number of it, as they are.

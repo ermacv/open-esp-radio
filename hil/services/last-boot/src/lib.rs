@@ -19,6 +19,7 @@ oer_protocols_host_link_wire::messages! {
     endpoint AskHarts = "last-boot/harts" => HartsClock;
     endpoint TurnBaseband = "last-boot/baseband" => Turning;
     endpoint ReadBaseband = "last-boot/baseband-read" => Turning;
+    endpoint AskSeen = "last-boot/seen" => Seen;
     endpoint AskBaseband = "last-boot/baseband-record" => BasebandRecord;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
@@ -29,6 +30,7 @@ oer_protocols_host_link_wire::messages! {
     topic Shutting = "last-boot/shutting";
     topic Gates = "last-boot/gates-are";
     topic HartsClock = "last-boot/harts-clock";
+    topic Seen = "last-boot/seen-is";
     topic Turning = "last-boot/turning";
     topic BasebandRecord = "last-boot/baseband-was";
 }
@@ -60,6 +62,10 @@ pub enum Way {
     Fault,
     /// It restarts the chip.
     Restart,
+    /// MEASURE: it asks the next bootstrap to put the PSRAM to half sleep for half a second, and restarts.
+    PsramHalfSleep,
+    /// MEASURE: to take the PSRAM down for as long, its supply too.
+    PsramCut,
     /// It takes its console off USB, closes the console's clocks, and restarts the chip so.
     RestartWithoutConsole,
     /// After a load from where nothing lies, in this window: by the fault
@@ -303,6 +309,14 @@ pub struct ReadBaseband;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Turning;
 
+/// MEASURE: ask what the last bootstrap that took the PSRAM away saw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskSeen;
+
+/// MEASURE: its words.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Seen(pub [Option<u32>; 8]);
+
 /// How long the PLL is off, in milliseconds.
 pub const OFF_FOR_MS: u32 = 3_000;
 
@@ -385,5 +399,6 @@ oer_protocols_host_link_device::service! {
         TurnBaseband(TurnBaseband) => command turn_baseband,
         ReadBaseband(ReadBaseband) => command read_baseband,
         AskBaseband(AskBaseband) => command ask_baseband,
+        AskSeen(AskSeen) => command ask_seen,
     }
 }

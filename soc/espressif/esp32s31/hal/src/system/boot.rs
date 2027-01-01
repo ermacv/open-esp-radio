@@ -192,7 +192,16 @@ pub const BOOTLOADER_RTC_WATCHDOG: Duration = Duration::from_secs(9);
 /// The bootstrap's whole bring-up, from its first wait to its hand-off. It
 /// leaves the bootloader the rest of [`BOOTLOADER_RTC_WATCHDOG`].
 pub const BOOT_BUDGET: BootBudget =
-    match BootBudget::below(Duration::from_secs(2), BOOTLOADER_RTC_WATCHDOG) {
+    match BootBudget::below(Duration::from_secs(4), BOOTLOADER_RTC_WATCHDOG) {
         Some(budget) => budget,
         None => panic!("the boot budget lies below the bootloader's RTC watchdog"),
     };
+
+/// MEASURE: the PSRAM's devices by name.
+pub type MeasureController = oer_ip_espressif_spi_mem_s_block::PsramController<
+    oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramControllerPlaced,
+>;
+pub type MeasurePort = oer_ip_espressif_spi1_mem_s_block::PsramCommandPort<
+    oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
+>;
+pub type MeasurePads = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;

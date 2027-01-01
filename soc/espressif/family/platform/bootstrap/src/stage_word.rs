@@ -67,6 +67,8 @@ pub fn text(stage: BootStage) -> Text {
         BootStage::Handoff => text!("HANDOFF"),
         BootStage::RuntimeEntered => text!("RUNTIME"),
         BootStage::WideResetAsked => text!("WIDE_RESET_ASKED"),
+        BootStage::PsramSleepAsked => text!("PSRAM_SLEEP_ASKED"),
+        BootStage::PsramCutAsked => text!("PSRAM_CUT_ASKED"),
     }
 }
 
@@ -155,6 +157,14 @@ fn told(starts: &RetainedCell<words::StartWords>, found: words::PsramRead) {
     if let Some(mut held) = starts.try_lock() {
         let words = oer_portable_machine_mmio::read_volatile(&*held).searched(found);
         // Volatile: the runtime or a host reads the words, nothing here does.
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
+}
+
+/// MEASURE: leave the program the word `at` of what this start saw.
+pub fn saw(at: usize, word: u32) {
+    if let Some(mut held) = STARTS.try_lock() {
+        let words = oer_portable_machine_mmio::read_volatile(&*held).seeing(at, word);
         oer_portable_machine_mmio::write_volatile(&mut *held, words);
     }
 }

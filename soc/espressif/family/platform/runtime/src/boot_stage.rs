@@ -20,6 +20,12 @@ pub(crate) fn ask_wide_reset() {
     write(BootStage::WideResetAsked);
 }
 
+/// MEASURE: ask the next bootstrap by `stage`.
+#[doc(hidden)]
+pub fn ask(stage: BootStage) {
+    write(stage);
+}
+
 fn write(stage: BootStage) {
     if let Some(mut word) = WORD.try_lock() {
         // Volatile: this image never reads the word, and a plain store to a

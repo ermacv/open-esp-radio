@@ -119,6 +119,41 @@ impl<P: Placement> PsramPads<P> {
         self.drive(RESET_DRIVE, StrobePad::Unpowered);
     }
 
+    /// MEASURE: how many pads are held, how many have the reset's drive and no delay, and whether the strobe has
+    /// its power, read back.
+    pub fn stand(&self) -> (u32, u32, bool) {
+        macro_rules! count {
+            ($($read:ident $hold:ident $drive:ident $delay:ident;)+) => {{
+                let mut count = (0_u32, 0_u32);
+                $(
+                    let pad = self.words.$read();
+                    count.0 = count.0.saturating_add(u32::from(pad.$hold()));
+                    let reset = pad.$drive().get() == RESET_DRIVE.get() && pad.$delay().get() == 0;
+                    count.1 = count.1.saturating_add(u32::from(reset));
+                )+
+                count
+            }};
+        }
+        let (held, reset) = count! {
+            read_psram_d_pin0 reg_psram_d_hold reg_psram_d_drv reg_psram_d_dlc;
+            read_psram_q_pin0 reg_psram_q_hold reg_psram_q_drv reg_psram_q_dlc;
+            read_psram_wp_pin0 reg_psram_wp_hold reg_psram_wp_drv reg_psram_wp_dlc;
+            read_psram_hold_pin0 reg_psram_hold_hold reg_psram_hold_drv reg_psram_hold_dlc;
+            read_psram_dq4_pin0 reg_psram_dq4_hold reg_psram_dq4_drv reg_psram_dq4_dlc;
+            read_psram_dq5_pin0 reg_psram_dq5_hold reg_psram_dq5_drv reg_psram_dq5_dlc;
+            read_psram_dq6_pin0 reg_psram_dq6_hold reg_psram_dq6_drv reg_psram_dq6_dlc;
+            read_psram_dq7_pin0 reg_psram_dq7_hold reg_psram_dq7_drv reg_psram_dq7_dlc;
+            read_psram_dqs_0_pin0 reg_psram_dqs_hold reg_psram_dqs_0_drv reg_psram_dqs_0_delay_90;
+            read_psram_ck_pin0 reg_psram_ck_hold reg_psram_ck_drv reg_psram_ck_dlc;
+            read_psram_cs_pin0 reg_psram_cs_hold reg_psram_cs_drv reg_psram_cs_dlc;
+        };
+        (
+            held,
+            reset,
+            self.words.read_psram_dqs_0_pin0().reg_psram_dqs_0_xpd(),
+        )
+    }
+
     /// Hold every pad at what it drives now, whatever the controllers do, or let it follow them again.
     ///
     /// SOURCE: ESP-IDF v6.1 `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:313-345`
