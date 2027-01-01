@@ -282,7 +282,7 @@ impl<const CLIENTS: usize> Member<CLIENTS> {
 }
 
 /// An access point's group over a radio of `PEERS` peers: the last of them.
-pub(crate) fn group<const PEERS: usize>() -> Peer<PEERS> {
+pub fn group<const PEERS: usize>() -> Peer<PEERS> {
     Peer::of_index(Index::residue(PEERS.wrapping_sub(1)))
 }
 

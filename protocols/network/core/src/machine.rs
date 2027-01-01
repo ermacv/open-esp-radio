@@ -3111,26 +3111,22 @@ impl<
         }
         let mut changes = self.neighbor_changes;
         let dhcp = self.address.dhcp_hop();
-        // An expired neighbor some work still needs is asked again. The
-        // table names its expired entries, usually none, so a turn walks no
-        // work unless an entry expired.
+        // Most of the time nobody's time came, which one walk of the table says.
+        let is_due = self.neighbors.is_due(now);
+        // An expired neighbor some work still needs is asked again.
         let needs = DataNeeds {
             sockets: [&self.sockets, &[]],
             apart: None,
             echoes: &self.echoes,
             connections: &self.tcp,
         };
-        let hops = self
-            .neighbors
-            .expired(now)
-            .into_iter()
-            .flatten()
-            .filter(|entry| {
-                needs.asks(Some(entry.index), entry.address) || dhcp == Some(entry.address)
-            });
-        for expired in hops {
-            self.neighbors.reask(now, expired, self.serial.next());
-            changes = changes.wrapping_add(1);
+        for at in Index::every().take_while(|_| is_due) {
+            if let Some(address) = self.neighbors.expired(now, at)
+                && (needs.asks(Some(at), address) || dhcp == Some(address))
+            {
+                self.neighbors.reask(now, at, address, self.serial.next());
+                changes = changes.wrapping_add(1);
+            }
         }
         // A renewal's neighbor that is neither known nor asked for is asked
         // for: the reserve keeps an entry for it. So is a connection's, whose
@@ -3153,23 +3149,25 @@ impl<
         let echoes = &mut self.echoes;
         let tcp = &mut self.tcp;
         let mut client = self.address.client_mut();
-        self.neighbors.tick(now, |address| {
-            end_waiting(sockets, address, Outcome::Unreachable, pool);
-            tcp.unreachable(address, pool);
-            echoes.take_through(address, |owed| {
-                pool.give(owed.block);
-                report(events, || NetEvent::Icmp(IcmpDrop::Unreachable));
+        if is_due {
+            self.neighbors.tick(now, |address| {
+                end_waiting(sockets, address, Outcome::Unreachable, pool);
+                tcp.unreachable(address, pool);
+                echoes.take_through(address, |owed| {
+                    pool.give(owed.block);
+                    report(events, || NetEvent::Icmp(IcmpDrop::Unreachable));
+                });
+                // The server's neighbor never answered: the renewal never went,
+                // so it counts as refused, and its next try comes at its time.
+                if dhcp == Some(address)
+                    && let Some(client) = client.as_deref_mut()
+                    && let Some(owed) = client.owed()
+                {
+                    client.refused(now, owed);
+                }
+                changes = changes.wrapping_add(1);
             });
-            // The server's neighbor never answered: the renewal never went,
-            // so it counts as refused, and its next try comes at its time.
-            if dhcp == Some(address)
-                && let Some(client) = client.as_deref_mut()
-                && let Some(owed) = client.owed()
-            {
-                client.refused(now, owed);
-            }
-            changes = changes.wrapping_add(1);
-        });
+        }
         self.neighbor_changes = changes;
     }
 
