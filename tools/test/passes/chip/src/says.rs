@@ -56,8 +56,44 @@ pub(crate) fn airs() -> Air {
 }
 
 /// The case that the evaluator asks for: of `ways`, or behind them of the points of what `grows`, by what `makes` it.
+#[allow(
+    dead_code,
+    reason = "two of the programs have an application, and ask for it too"
+)]
 pub(crate) fn asked<W: Copy>(ways: &[W], grows: &[Grows], makes: &[fn(u32, u32) -> W]) -> W {
-    let Ok(at) = usize::try_from(chosen()) else {
+    case(chosen(), ways, grows, makes)
+}
+
+/// As [`asked`], or what a scenario `is`, whose steps the application is told one by one.
+#[allow(dead_code, reason = "two of the programs have an application")]
+pub(crate) fn asked_or_told<W: Copy>(
+    ways: &[W],
+    grows: &[Grows],
+    makes: &[fn(u32, u32) -> W],
+    is: impl FnOnce() -> W,
+) -> W {
+    match chosen() {
+        u32::MAX => is(),
+        at => case(at, ways, grows, makes),
+    }
+}
+
+/// A part of the next thing that the application of a scenario does ([`oer_tools_test_passes_told`]). The evaluator answers in its place.
+#[allow(dead_code, reason = "two of the programs have an application")]
+#[inline(never)]
+pub(crate) fn told(part: u32) -> u32 {
+    core::hint::black_box(part)
+}
+
+/// What the program says of itself to the evaluator: the thing by its number, and what it is.
+#[allow(dead_code, reason = "two of the programs have an application")]
+#[inline(never)]
+pub(crate) fn fact(of: u32, is: u32) {
+    core::hint::black_box((of, is));
+}
+
+fn case<W: Copy>(at: u32, ways: &[W], grows: &[Grows], makes: &[fn(u32, u32) -> W]) -> W {
+    let Ok(at) = usize::try_from(at) else {
         panic!("the evaluator names a case");
     };
     if let Some(way) = ways.get(at) {

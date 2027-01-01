@@ -32,12 +32,15 @@ oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/mo
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
+oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
+oer-protocols-network-wire = { path = "../../../../protocols/network/wire" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-ip-espressif-cache-block = { path = "../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../../soc/espressif/esp32s31/testing/models" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 toml = { workspace = true }
+oer-tools-test-passes-told = { path = "../told" }
 clap = { workspace = true, features = ["derive"] }
 
 [lints]

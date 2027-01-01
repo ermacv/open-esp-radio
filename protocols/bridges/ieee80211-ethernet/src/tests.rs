@@ -7,7 +7,7 @@ use core::{
     pin::pin,
     task::{Context, Waker},
 };
-use std::{boxed::Box, vec::Vec};
+use std::boxed::Box;
 
 use loom::thread;
 use oer_portable_memory_hand_over::AtomicWaker;

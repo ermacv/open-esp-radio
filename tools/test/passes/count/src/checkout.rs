@@ -5,10 +5,12 @@ use std::sync::Arc;
 
 use oer_os_process::Parent;
 
+use crate::growth::{self, Point};
 use crate::places::Places;
 use crate::programs::Program;
+use crate::scenario::Scenario;
 use crate::words::Words;
-use crate::{Result, build, count, image, names, never, programs, spread};
+use crate::{Result, build, count, image, names, never, programs, radio, spread};
 
 /// How the words of a checkout are read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -96,7 +98,8 @@ fn read(root: &Path, of: &Program, built: &build::Built, asked: &Asked<'_>) -> R
     if asked.words == Read::Whole {
         image::steps_are_there(&built.elf, &words)?;
     }
-    let image = image::Image::read(&built.elf, of.bus, &words)?;
+    let mut image = image::Image::read(&built.elf, of.bus, &words)?;
+    image.cases.extend(scenarios(root, of)?);
     // A way that grows is counted at all its points or at none.
     let called = |case: &image::Case| match &case.point {
         Some(point) => point.way.contains(asked.case),
@@ -122,6 +125,50 @@ fn read(root: &Path, of: &Program, built: &build::Built, asked: &Asked<'_>) -> R
         around,
         cases,
     })
+}
+
+/// The cases of the scenarios in the checkout at `root` that the program `of` plays, each choice of their lists one.
+fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
+    let (Some(plays), Some(directory)) = (&of.plays, &of.scenarios) else {
+        return Ok(Vec::new());
+    };
+    let mut files = Vec::new();
+    for entry in
+        std::fs::read_dir(root.join(directory)).map_err(|error| format!("{directory}: {error}"))?
+    {
+        let name = entry?.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".pass") {
+            files.push(format!("{directory}/{name}"));
+        }
+    }
+    files.sort();
+    let mut cases = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(root.join(&file))
+            .map_err(|error| format!("{file}: {error}"))?;
+        let scenario = Scenario::read(&file, &text)?;
+        if !radio::is_of(&scenario, plays) {
+            continue;
+        }
+        let way = format!("{plays}, {}", scenario.name.replace('-', " "));
+        for (choice, one) in scenario.choices() {
+            let play = radio::play(&one, plays)?;
+            let point = (!choice.is_empty()).then(|| Point {
+                way: way.clone(),
+                at: choice,
+            });
+            cases.push(image::Case {
+                at: u32::MAX,
+                name: point.as_ref().map_or_else(|| way.clone(), growth::name),
+                numbers: [0; 2],
+                point,
+                entry: image::At::new(0),
+                together: play.together(),
+                play: Some(Arc::new(play)),
+            });
+        }
+    }
+    Ok(cases)
 }
 
 /// The cases of `checkouts`, each run by itself, with all the cores for all of them.

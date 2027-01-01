@@ -1,0 +1,9 @@
+scenario sent-by-turns
+of access point
+
+there
+  clients 2 15
+
+go
+  program sends 8 32 datagrams to each client by turns
+  air ends

@@ -503,6 +503,7 @@ pub(crate) fn count(
             image,
             (enters.chosen, case.at),
             enters.aired,
+            case.play.clone(),
             &seen,
         ))),
     };
@@ -558,6 +559,11 @@ pub(crate) fn count(
             .enters
             .is_some_and(|enters| enters.over == machine.pc().get())
         {
+            if let Behind::Chip(chip) = &port
+                && let Some(why) = chip.failure()
+            {
+                return Err(why.into());
+            }
             return Ok(counting.over());
         }
         if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
