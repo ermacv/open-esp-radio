@@ -1,4 +1,4 @@
-use oer_lab_records::station::{StationPower, StationProfile, StationSecurity};
+use oer_lab_records::station::{StationPower, StationProfile, StationSecurity, StationTells};
 
 use super::super::Routing;
 use super::*;
@@ -24,6 +24,7 @@ fn client() -> Client {
         security: StationSecurity::Wpa2,
         address: StationAddress::Dhcp,
         power: StationPower::Awake,
+        tells: StationTells::Events,
     })
     .unwrap()
 }

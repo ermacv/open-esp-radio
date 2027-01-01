@@ -24,7 +24,7 @@ use crate::network::{
 use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
 use crate::{restart, waits};
 
-pub const CASES: [Case; 9] = [
+pub const CASES: [Case; 10] = [
     Case {
         name: "echoed",
         within: Duration::from_secs(240),
@@ -39,6 +39,11 @@ pub const CASES: [Case; 9] = [
         name: "two-ways",
         within: Duration::from_secs(600),
         run: two_ways,
+    },
+    Case {
+        name: "the-key-of-the-group-s-management",
+        within: Duration::from_secs(300),
+        run: the_group_s_management_key,
     },
     Case {
         name: "a-wrong-password",
@@ -205,6 +210,43 @@ fn joins_and_leaves(
     )?;
     none_lost(&lost)?;
     Ok(client)
+}
+
+/// A network of WPA2 that offers the protection of management frames without asking for it: of two clients the one that is able
+/// to has the key of the group's, and the other has none (IEEE Std 802.11-2024, 12.6.3, 12.7.6.4).
+fn the_group_s_management_key(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = Network::named(cx, Security::Wpa2)?;
+    network.serves(cx)?;
+    let mut told = Vec::new();
+    for (by, management) in [
+        (StationSecurity::Wpa2, Management::Protected),
+        (StationSecurity::Wpa2Unprotected, Management::Unprotected),
+    ] {
+        let name = format!("{management:?}");
+        let joined = network.joined_by_the_laptop_that_tells_its_keys(cx, &name, by)?;
+        let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
+        is_by(&client, by, management)?;
+        let (_, left) = joined.leaves()?;
+        awaits(cx, |now| now.iter().count() == 0)?;
+        cx.measure(&name, json!({ "igtk": left.igtk, "joins": left.joins }));
+        told.push((management, left.igtk));
+    }
+    halts(cx)?;
+    ends(cx)?;
+    for (management, igtk) in told {
+        // An IGTK has one of two Key IDs (IEEE Std 802.11-2024, 9.4.2.53).
+        let fits = match management {
+            Management::Protected => matches!(igtk, Some(4 | 5)),
+            Management::Unprotected => igtk.is_none(),
+        };
+        check(
+            fits,
+            format!(
+                "a client whose management frames are {management:?} was given the IGTK {igtk:?}"
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 /// The access point says of `client` what `by` is, and that its management frames are so.

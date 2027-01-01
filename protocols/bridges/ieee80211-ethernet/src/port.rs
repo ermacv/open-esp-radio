@@ -292,7 +292,7 @@ impl<
         // What waited for a link that ended has no way now, and is told so by the next turn.
         self.seen = Links::Changed;
         self.marks.read.raise(this);
-        self.marked.notify();
+        self.marks.told(self.marked);
     }
 
     /// Tell the radio that it gets no more places to copy into, once.
@@ -300,7 +300,7 @@ impl<
         if self.giving == Giving::Goes {
             self.giving = Giving::Closed;
             self.marks.closed.raise(Said::It);
-            self.marked.notify();
+            self.marks.told(self.marked);
         }
     }
 
@@ -355,7 +355,7 @@ impl<
             let this = Peers::one(peer);
             *raised = raised.and(this);
             of.entry(&self.marks.waits).raise(this);
-            self.marked.notify();
+            self.marks.told(self.marked);
         }
         Way::Raised(Asked {
             reaches,
