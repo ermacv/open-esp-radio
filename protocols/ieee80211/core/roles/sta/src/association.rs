@@ -421,12 +421,21 @@ pub fn erp_protection(
     }
 }
 
+/// What a station keeps of an access point that it associated with by HE.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StaHePeer {
+    pub peer: HePeer,
+    /// What the station's MAC follows of the association: what the access point's HE elements said as it was made, the
+    /// AID and the access point's Minimum MPDU Start Spacing, in the color that the BSS has now.
+    pub association: oer_protocols_ieee80211_contracts_lower_mac::HeAssociation,
+}
+
 /// What an associated station knows of its access point: what it receives in the
 /// format of the link and the facts its transmitter follows, from the
 /// access point's scan record and its Association Response.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAssociatedPeer {
-    pub format: PeerFormat,
+    pub format: PeerFormat<StaHePeer>,
     pub legacy_rates: oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates,
     /// The protection facts of the BSS as the association found them; its beacons change them.
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
@@ -522,12 +531,10 @@ impl StaAssociatedPeer {
     }
 
     /// What the station's rate control knows of its access point.
-    pub const fn rate_peer(
-        &self,
-    ) -> oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
+    pub fn rate_peer(&self) -> oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
         oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
             legacy_rates: self.legacy_rates,
-            format: self.format,
+            format: self.format.map(|he| he.peer),
         }
     }
 
@@ -586,6 +593,7 @@ impl StaAssociatedPeer {
             return Err(StaAssociatedPeerError::Rejected(response.status_code));
         }
         let mut demand = HeDemand::Met;
+        let mut he_txop_rts_threshold = TxopRtsThreshold::Off;
         let format = match phy {
             NegotiatedPhy::NonHt => PeerFormat::NonHt,
             NegotiatedPhy::Ht { width, .. } => match response.ht_peer {
@@ -609,6 +617,7 @@ impl StaAssociatedPeer {
                     .ok_or(StaAssociatedPeerError::HeUnsupported)?;
                 let state = parse_he_peer_state(capability, operation)
                     .map_err(StaAssociatedPeerError::HePeer)?;
+                he_txop_rts_threshold = TxopRtsThreshold::Off.after(state.rts_threshold());
                 // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
                 // +0x140..0x150 passes the peer's A-MPDU Parameters bits 4:2 (its
                 // Minimum MPDU Start Spacing, IEEE Std 802.11-2024, 9.4.2.54.3) and
@@ -621,15 +630,17 @@ impl StaAssociatedPeer {
                 .map_err(StaAssociatedPeerError::HeAssociation)?;
                 PeerFormat::He {
                     ht: peer,
-                    he: HePeer {
-                        capabilities,
-                        state,
+                    he: StaHePeer {
+                        peer: HePeer {
+                            capabilities,
+                            extended_range_single_user_permitted: state
+                                .extended_range_single_user_permitted(),
+                        },
                         association,
                     },
                 }
             }
         };
-        let he_peer_state = format.he().map(|he| he.state);
         // In a 40 MHz BSS DSSS and CCK go only where its access point allows them
         // (IEEE Std 802.11-2024, 11.15.8).
         let ofdm_alone = matches!(
@@ -667,9 +678,7 @@ impl StaAssociatedPeer {
                     HtOperationSaid::Nothing => HtProtectionMode::None,
                     HtOperationSaid::Operates { protection, .. } => protection,
                 },
-                he_txop_rts_threshold: he_peer_state.map_or(TxopRtsThreshold::Off, |state| {
-                    TxopRtsThreshold::Off.after(state.rts_threshold())
-                }),
+                he_txop_rts_threshold,
                 basic_rates: BasicRates::from_rate_elements(
                     access_point.supported_rates_bytes(),
                     access_point.extended_supported_rates_bytes(),

@@ -34,13 +34,14 @@ use oer_protocols_ieee80211_core_security_rsn::{EapolKeyFrame, Pmk};
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Agreed, AgreementAsk, BlockAckAdmission, Negotiator, OwedDelba, RequestEnd,
 };
-use oer_protocols_ieee80211_core_upper_mac::phy_mode::PeerFormat;
+use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{NegotiatedLegacyRates, RatePeer};
 use oer_protocols_ieee80211_wire::ap::{ApAssociationAsked, ApPeerDisconnectKind};
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction;
 use oer_protocols_ieee80211_wire::ccmp::CcmpPacketNumber;
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::he::{HeCapabilities, HeNetwork};
 use oer_protocols_ieee80211_wire::ht::HtPeerCapabilities;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::phy::DsssPreamble;
@@ -149,6 +150,33 @@ pub(crate) enum Told {
 pub enum ClientFormat {
     NonHt,
     Ht(HtPeerCapabilities),
+    /// HE at 20 MHz, of a network that has it.
+    He(HtPeerCapabilities, HeCapabilities),
+}
+
+impl ClientFormat {
+    /// What a client that said `ht` and `he` of itself receives of a network, which `serves` HE or has none. An HE client has
+    /// HT too in 2.4 GHz, and HE-MCS 0 to 7 of one stream both ways (IEEE Std 802.11-2024, 26.17.1 and 27.1.1): one that says
+    /// less is served without HE.
+    pub(crate) fn of(
+        ht: Option<HtPeerCapabilities>,
+        he: Option<HeCapabilities>,
+        serves: Option<&HeNetwork>,
+    ) -> Self {
+        match (ht, he.filter(|he| he.has_one_stream()), serves) {
+            (None, _, _) => Self::NonHt,
+            (Some(ht), Some(he), Some(_)) => Self::He(ht, he),
+            (Some(ht), None, _) | (Some(ht), _, None) => Self::Ht(ht),
+        }
+    }
+
+    /// Its HT capabilities; none of one without HT.
+    pub(crate) const fn ht(self) -> Option<HtPeerCapabilities> {
+        match self {
+            Self::NonHt => None,
+            Self::Ht(ht) | Self::He(ht, _) => Some(ht),
+        }
+    }
 }
 
 /// What a client's association request made known of it.
@@ -182,6 +210,13 @@ impl ClientFacts {
                             Width::Mhz20
                         },
                         ht,
+                    },
+                    ClientFormat::He(ht, capabilities) => PeerFormat::He {
+                        ht,
+                        he: HePeer {
+                            capabilities,
+                            extended_range_single_user_permitted: true,
+                        },
                     },
                 },
             },
@@ -1489,7 +1524,9 @@ impl Authorized {
         policy: &ApPolicyValues,
     ) -> Self {
         let admission = match (facts.qos, facts.format) {
-            (PeerQos::Qos, ClientFormat::Ht(_)) => BlockAckAdmission::Admitted,
+            (PeerQos::Qos, ClientFormat::Ht(_) | ClientFormat::He(..)) => {
+                BlockAckAdmission::Admitted
+            }
             (PeerQos::NonQos, _) | (_, ClientFormat::NonHt) => BlockAckAdmission::Refused,
         };
         Self {

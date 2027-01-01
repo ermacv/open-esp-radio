@@ -180,6 +180,7 @@ fn a_configuration_makes_each_operation_once_in_its_order() {
             mac.init_receive_policies();
             mac.init_he_prefix();
             mac.init_he_suffix();
+            mac.set_he_packet_padding();
             mac.init_last_rx_buffer(LAST_BUFFER);
             log.mark(Line::LowRateOff);
             mac.set_bb_rx_hang_time();

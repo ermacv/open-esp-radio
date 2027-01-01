@@ -103,7 +103,7 @@ mod associated_peer {
     }
 
     #[test]
-    fn an_he_association_keeps_the_peer_s_he_state() {
+    fn an_he_association_keeps_what_the_peer_said_of_he() {
         let peer = StaAssociatedPeer::derive(
             &JoinRecord::of(&he_access_point()),
             oer_protocols_ieee80211_wire::protection::ErpProtection::NONE,
@@ -116,12 +116,17 @@ mod associated_peer {
             panic!("an HE association has an HE peer: {:?}", peer.format)
         };
         assert_eq!(ht.ampdu_parameters().to_bytes(), [0x17]);
-        assert_eq!(he.state.bss_color().get(), 5);
-        // The MAC's facts are made of the peer's: spacing 5 of 0x17, and the AID.
+        // The MAC's facts are made of the peer's: color 5, spacing 5 of 0x17, and the AID.
+        assert_eq!(he.association.color().transmit_color().get(), 5);
+        let access_point = he_access_point();
         assert_eq!(
             he.association,
             oer_protocols_ieee80211_contracts_lower_mac::HeAssociation::new(
-                &he.state,
+                &oer_protocols_ieee80211_wire::he::parse_he_peer_state(
+                    access_point.he_capability_ie_bytes(),
+                    access_point.he_operation_ie_bytes(),
+                )
+                .unwrap(),
                 response(0).association_id,
                 oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x17]).spacing(),
             )
@@ -600,23 +605,12 @@ mod associated_peer {
         }
     }
 
-    /// A reserved nominal packet padding costs no association: the access point gets the longest. An HT
-    /// association with it reads none.
+    /// A reserved nominal packet padding costs no association.
     #[test]
-    fn a_reserved_packet_padding_is_the_longest() {
-        use oer_protocols_ieee80211_wire::he::{HePacketPadding, HePacketPaddings};
-        let peer = reserved_padding_peer(he_mode()).unwrap();
-        assert_eq!(
-            peer.format.he().unwrap().state.packet_padding,
-            HePacketPaddings::all(HePacketPadding::Us16)
-        );
-        assert!(
-            reserved_padding_peer(ht_mode())
-                .unwrap()
-                .format
-                .he()
-                .is_none()
-        );
+    fn a_reserved_packet_padding_costs_no_association() {
+        let he = |mode| reserved_padding_peer(mode).unwrap().format.he().copied();
+        assert!(he(he_mode()).is_some());
+        assert!(he(ht_mode()).is_none());
     }
 
     #[test]

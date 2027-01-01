@@ -71,6 +71,7 @@ static COUNTRY: BssCountry = {
 pub(super) fn says(dtim: u8) -> BssSays {
     let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
     BssSays {
+        he: None,
         advertisement: ADVERTISEMENT,
         ssid: Ssid::new(SSID).unwrap(),
         channel: ApChannel::new(channel, &ADVERTISEMENT).unwrap(),

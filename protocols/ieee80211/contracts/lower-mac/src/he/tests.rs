@@ -40,10 +40,6 @@ fn an_association_keeps_the_peer_values_it_was_made_of() {
         MinimumMpduStartSpacing::Us16
     );
     assert_eq!(
-        association.packet_padding(),
-        HePacketPaddings::all(HePacketPadding::Us16)
-    );
-    assert_eq!(
         association.default_packet_extension(),
         DefaultPeDuration::Us16
     );

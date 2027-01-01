@@ -6,8 +6,8 @@ use oer_analysis_riscv_execute::Reg;
 use oer_ip_espressif_wifi_mac_block::registers::{
     bf_report_rate, broadcast_ru_high, broadcast_ru_low, bssid_high, dictionaries::ErsuAckRate,
     ersu_ack_rate, ersu_and_vht_control as uplink, he_buffer_status_control as status,
-    he_default_control as defaults, he_packet_padding as padding, multi_bssid_control as control,
-    multi_bssid_high, rx_field_control,
+    he_default_control as defaults, multi_bssid_control as control, multi_bssid_high,
+    rx_field_control,
 };
 use oer_ip_espressif_wifi_mac_block::with_open;
 use oer_portable_machine_model::{Direction, JournalLog, RawAccess, offset};
@@ -73,7 +73,6 @@ fn run_ours<'c>(
 const CONTROL: Offset = offset!(control::OFFSET);
 const UNITS: Offset = offset!(broadcast_ru_low::OFFSET);
 const MORE_UNITS: Offset = offset!(broadcast_ru_high::OFFSET);
-const PADDING: Offset = offset!(padding::OFFSET);
 const UPLINK: Offset = offset!(uplink::OFFSET);
 const RATES: Offset = offset!(ersu_ack_rate::OFFSET);
 
@@ -103,17 +102,6 @@ fn behind() -> Vec<(Offset, u32, u32)> {
         (MORE_UNITS, 0, broadcast_ru_high::HIGH_ENABLE_MASK),
         (MORE_UNITS, broadcast_ru_high::HIGH_VALUE_MASK, 0),
     ];
-    // `hal_he_set_packet_padding_us(0)`.
-    changes.extend(
-        [
-            padding::BPSK_DURATION_MASK,
-            padding::QPSK_DURATION_MASK,
-            padding::QAM16_DURATION_MASK,
-            padding::QAM64_DURATION_MASK,
-            padding::QAM256_DURATION_MASK,
-        ]
-        .map(|mask| (PADDING, mask, 0)),
-    );
     changes.extend([
         // `hal_he_set_default_pe(0)`.
         (
@@ -195,7 +183,8 @@ fn behind() -> Vec<(Offset, u32, u32)> {
 ///    vendor's leave has no such step, and his MAC goes on answering Triggers for the identifier: this
 ///    item comes from our decision. SOURCE: `HW_WIFIMAC_TRIGGER_ANSWERS_BROADCAST_20261224`,
 ///    where the MAC with these values answered nothing and the next association was answered as before;
-///    the architect's word, 2026-12-24.
+///    the architect's word, 2026-12-24. The packet padding is not among it: no association of ours writes it
+///    ([`super::he_packet_padding`]).
 /// 4. **The MAC is told of no set of BSSIDs any more**: the set's bit, the octet and the index are the
 ///    start's, and the mask with item 3. The vendor ends a set as the next network is outside one, by
 ///    `hal_he_clr_multi_bssid`, and leaves bit 17 of `+0x080` as the set had it. Ours never sets that
