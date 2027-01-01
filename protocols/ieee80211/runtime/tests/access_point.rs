@@ -467,7 +467,8 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
             core::num::NonZeroU8::new(4).unwrap(),
         ),
         says: BssSays {
-            advertisement: ADVERTISEMENT,
+            he: None,
+            advertisement: &ADVERTISEMENT,
             ssid: Ssid::new(b"ap").unwrap(),
             channel: ApChannel::new(
                 Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
@@ -748,7 +749,7 @@ static COUNTRY: BssCountry = {
 fn config() -> ApConfig<ModelCaps> {
     ApConfig {
         address: address(OWN),
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {

@@ -205,6 +205,17 @@ the element that the client took says so, and then the client's own element deci
 - The access point sends no group-addressed management frame: the IGTK, which
   each such client gets in its Message 3, protects none yet.
 
+## HE
+
+An access point whose advertisement has HE (`Advertisement::he`) runs each network that begins 20 MHz wide with it: the start draws a
+color of 1 to 63 (IEEE Std 802.11-2024, 26.17.3.2), which the network keeps for its life, and the Beacon, the Probe Response and the
+(Re)Association Response to a client served by HE say HE Capabilities and HE Operation (`HeNetwork`). A network that begins at 40 MHz
+has HT alone. One that moves to a wider channel keeps its HE, and its HE clients are sent 20 MHz.
+
+A client is served by HE (`ClientFormat::He`) where its request says HT and HE-MCS 0 to 7 of one stream both ways (26.17.1, 27.1.1); else by
+what is left of it. What an access point of ours does not do of HE, and why, is said at the function that makes the elements
+(`he`, `soc/espressif/family/radio/ieee80211/policy/src/access_point.rs`).
+
 ## Agreements for what is sent
 
 An authorized client with QoS and HT has a `Negotiator` of `core/upper-mac`, the same that a station has for its

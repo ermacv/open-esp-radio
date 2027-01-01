@@ -3,7 +3,12 @@
 //! was brought to the state through the public inputs.
 
 use super::*;
+use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
 use oer_protocols_ieee80211_wire::data::PeerQos;
+use oer_protocols_ieee80211_wire::he::{
+    BssColor, HeAdvertisement, HeLocalCapabilities, HeMacCapabilities, HeMcsNssSupport,
+    HeOperationFields, HePhyCapabilities,
+};
 
 /// The states, in the tables' order.
 const STATES: [&str; 8] = [
@@ -223,6 +228,104 @@ fn a_clients_link_has_qos_when_its_request_had_wmms_element() {
         assert_eq!(matches!(facts.format, ClientFormat::Ht(_)), !ht.is_empty());
         assert_eq!(bench.ended(FrameEnd::Delivered), "0: m1 #1");
         assert_eq!(bench.frame[0] & 0x80 != 0, qos == PeerQos::Qos);
+    }
+}
+
+/// What an access point of HE-MCS 0 to 7 says of its HE.
+const HE: HeAdvertisement = HeAdvertisement::new(
+    HeLocalCapabilities {
+        mac: HeMacCapabilities::from_bytes([0; 6]),
+        phy: HePhyCapabilities::from_bytes([0; 11]),
+        receive: HeMcsNssSupport::Mcs0To7,
+        transmit: HeMcsNssSupport::Mcs0To7,
+    },
+    HeOperationFields::from_bytes([0; 6]),
+    HeMcsNssSupport::Mcs0To7,
+);
+
+const WITH_HE: Advertisement = ADVERTISEMENT.with_he(HE);
+
+/// An access point of `advertisement` whose network of `width` is on its way, and the color that its data goes by.
+fn of_he<'p>(
+    place: &'p mut MaybeUninit<ApRoom<'p>>,
+    advertisement: &'static Advertisement,
+    width: ChannelWidth,
+) -> (Bench<'p>, Option<u8>) {
+    let config = ApConfig {
+        advertisement,
+        ..config()
+    };
+    let mut bench = Bench::by(place, config, permits(AP_FRAME_CAPACITY));
+    bench.network = profile(wpa2(), CLIENTS);
+    let channel = Channel::ghz2_4(6, width).unwrap();
+    let [channel] = BssChannel::all(&TEST_DOMAIN, &ADVERTISEMENT, [channel]).unwrap();
+    bench
+        .ap
+        .start(&bench.network, channel, INTERVAL, &mut bench.random)
+        .unwrap();
+    assert_eq!(bench.steps(), "bss starts");
+    let (facts, _) = bench.starting.as_ref().unwrap();
+    let said = facts.says.he.map(|he| he.color());
+    assert_eq!(facts.bss.color, said.unwrap_or(BssColor::ZERO));
+    let color = said.map(BssColor::get);
+    assert_eq!(bench.started(Ok(())), "started");
+    (bench, color)
+}
+
+/// A network has HE where the access point has it and begins 20 MHz wide, with a color of its own (IEEE Std 802.11-2024,
+/// 26.17.3.2).
+#[test]
+fn a_network_of_20_mhz_has_the_access_point_s_he_and_a_color() {
+    use ChannelWidth::{Mhz20, Mhz40Above};
+    for (he, width, colored) in [
+        (&WITH_HE, Mhz20, true),
+        (&WITH_HE, Mhz40Above, false),
+        (&ADVERTISEMENT, Mhz20, false),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let (_, color) = of_he(&mut slot, he, width);
+        assert_eq!(color.is_some(), colored, "{width:?}");
+        assert!(color.is_none_or(|color| (1..=63).contains(&color)));
+    }
+}
+
+/// A client is served by HE where the network has it and the client says HT and HE-MCS 0 to 7 of one stream both ways
+/// (26.17.1, 27.1.1); else by what is left. It is answered with the network's HE where it is served so, and nowhere else.
+#[test]
+fn a_client_is_served_by_he_where_both_have_it() {
+    let channel = Channel::ghz2_4(6, ChannelWidth::Mhz20).unwrap();
+    let ht = oer_protocols_ieee80211_wire::ht::ht_capability_ie(ADVERTISEMENT.ht, channel);
+    let color = BssColor::new(1).unwrap();
+    let whole: [u8; 24] = *HE.network(color).elements().first_chunk().unwrap();
+    let mut deaf = whole;
+    // It receives no HE-MCS of one stream.
+    deaf[20] = 0xff;
+    for (access_point, ht, he, expected) in [
+        (&WITH_HE, &ht[..], &whole[..], PhyFormat::He),
+        (&WITH_HE, &ht, &[], PhyFormat::Ht),
+        (&WITH_HE, &ht, &deaf, PhyFormat::Ht),
+        (&WITH_HE, &[], &whole, PhyFormat::NonHt),
+        (&ADVERTISEMENT, &ht, &whole, PhyFormat::Ht),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let (mut bench, _) = of_he(&mut slot, access_point, ChannelWidth::Mhz20);
+        let mut client = Client::new(1);
+        bring(&mut bench, &mut client, "authenticated");
+        let wmm = [221, 7, 0, 0x50, 0xf2, 2, 0, 1, 0];
+        let elements = Client::elements(&[&RSN[..], ht, he, &wmm].concat());
+        assert_eq!(
+            bench.hear(&client.association_with(&elements)),
+            "0: link made, 0: association 0"
+        );
+        let link = bench.link.expect("the engine is told of its link");
+        assert_eq!(link.rates.peer.format.mode().format(), expected);
+        assert_eq!(link.link.ht.is_some(), !ht.is_empty());
+        // HE Capabilities and HE Operation, one behind the other.
+        let answered = bench
+            .frame
+            .windows(27)
+            .any(|octets| octets[..3] == [255, 22, 35] && octets[24..] == [255, 7, 36]);
+        assert_eq!(answered, expected == PhyFormat::He, "{expected:?}");
     }
 }
 

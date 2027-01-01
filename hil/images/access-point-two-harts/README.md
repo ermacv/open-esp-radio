@@ -1,8 +1,9 @@
 # HIL access point image on two harts
 
-[`hil-access-point`](../access-point/README.md) with its network on hart 1. It is a start alone: the services, the settings
-and the network's address are the library of that package, which its own start uses on one hart. An image's harts are a word of
-its manifest, so the two are two packages.
+[`hil-access-point`](../access-point/README.md) with its network on hart 1, and with HE: its network of 20 MHz serves a client
+that has HE by it, where that of one hart is of HT alone. It is a start alone: the services, the settings
+and the network's address are the library of that package, which its own start uses on one hart. An image's harts and the
+highest format of its radio are words of its manifest, so the two are two packages.
 
 | Hart | Future | What runs |
 | --- | --- | --- |

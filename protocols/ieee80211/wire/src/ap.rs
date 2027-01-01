@@ -28,6 +28,7 @@ use crate::{
     channel_switch::{EXTENDED_CHANNEL_SWITCHING, SupportedOperatingClasses},
     country::BssCountry,
     data::{DataInterfaceRole, plan_data_encapsulation},
+    he::{HE_NETWORK_ELEMENTS_LEN, HeCapabilities, HeNetwork, he_capabilities_among},
     ht::{
         HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_capability_ie_for_peer,
         ht_operation_ie, ht_peer_capabilities,
@@ -47,14 +48,15 @@ pub const AP_ASSOCIATION_RESPONSE_BODY_LEN: usize =
     AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + HT_CAPABILITY_IE_LEN + HT_OPERATION_IE_LEN;
 pub const AP_AUTHENTICATION_RESPONSE_LEN: usize = 30;
 pub const AP_PEER_DISCONNECT_LEN: usize = MANAGEMENT_HEADER_LEN + 2;
-/// The longest association response: one that names a comeback time and repeats the
-/// BSS's RSNXE.
+/// No association response is longer: that of one which names a comeback time, repeats the
+/// BSS's RSNXE and has its HE, though no one has both the first and the last.
 pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24
     + AP_ASSOCIATION_RESPONSE_BODY_LEN
     + TIMEOUT_INTERVAL_ELEMENT_LEN
     + SupportedOperatingClasses::CAPACITY
     + EXTENDED_CHANNEL_SWITCHING.len()
-    + crate::security::RSNXE_CAPACITY;
+    + crate::security::RSNXE_CAPACITY
+    + HE_NETWORK_ELEMENTS_LEN;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
 /// Octets of an HT Control field behind it.
@@ -164,6 +166,8 @@ pub enum ApManagementRequest<'a> {
         legacy_rates: oer_portable_values_bounded::Set<SharedRate>,
         /// Complete one-stream HT receive facts supplied by the peer.
         ht_capabilities: Option<HtPeerCapabilities>,
+        /// What the peer says of its HE.
+        he_capabilities: Option<HeCapabilities>,
         /// The shortest DSSS preamble the peer receives: short when its
         /// Capability Information sets Short Preamble (IEEE Std
         /// 802.11-2024, 9.4.1.4).
@@ -412,6 +416,7 @@ pub fn parse_ap_management_request<'a>(
             }
             let information_elements = reader.remaining();
             let ht_capabilities = ht_peer_capabilities(information_elements);
+            let he_capabilities = he_capabilities_among(information_elements);
             let wmm = wmm_information(information_elements);
             let preamble = if capabilities.short_preamble() {
                 DsssPreamble::Short
@@ -425,6 +430,7 @@ pub fn parse_ap_management_request<'a>(
                 security: association_security_observation(information_elements, capabilities),
                 legacy_rates: shared_legacy_rates(profile, information_elements),
                 ht_capabilities,
+                he_capabilities,
                 preamble,
             })
         }
@@ -724,6 +730,8 @@ pub struct ApAssociationResponse<'a> {
     pub country: &'a BssCountry,
     /// The peer's HT capabilities, which bound the ones it is told.
     pub peer_ht: Option<HtPeerCapabilities>,
+    /// The HE network, to a peer that asked for the association with HE.
+    pub he: Option<&'a HeNetwork>,
     /// The BSS's data protection, which its Privacy bit says.
     pub security: LinkProtection,
     /// The BSS's security elements, whose RSNXE the response repeats.
@@ -826,6 +834,7 @@ impl ApAssociationResponse<'_> {
             &ht_operation_ie(self.channel, self.protection.ht),
             &EXTENDED_CHANNEL_SWITCHING,
             self.elements.rsnxe(),
+            self.he.map_or(&[], |he| he.elements()),
             match self.asked.wmm {
                 WmmInformation::Present => wmm.as_slice(),
                 WmmInformation::Absent => &[],

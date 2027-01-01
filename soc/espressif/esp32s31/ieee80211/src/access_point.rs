@@ -288,7 +288,7 @@ impl Numbers {
     pub(crate) fn config(&'static self, address: IndividualAddress) -> ApConfig<Caps> {
         ApConfig {
             address,
-            advertisement: ADVERTISEMENT,
+            advertisement: &ADVERTISEMENT,
             country: &self.serving.country,
             edca: self.edca,
             policy: self.policy,

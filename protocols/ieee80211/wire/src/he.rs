@@ -638,6 +638,41 @@ pub struct HeCapabilities {
 }
 
 impl HeCapabilities {
+    /// Of an element's fixed octets: its header and the HE MAC Capabilities go before.
+    const fn of(element: &[u8; HE_CAPABILITIES_IE_MIN_LEN]) -> Self {
+        let [
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            _,
+            p0,
+            p1,
+            p2,
+            p3,
+            p4,
+            p5,
+            p6,
+            p7,
+            p8,
+            p9,
+            p10,
+            r0,
+            r1,
+            t0,
+            t1,
+        ] = *element;
+        Self {
+            phy: HePhyCapabilities::from_bytes([p0, p1, p2, p3, p4, p5, p6, p7, p8, p9, p10]),
+            receive_mcs_map: HeMcsMap::from_bytes([r0, r1]),
+            transmit_mcs_map: HeMcsMap::from_bytes([t0, t1]),
+        }
+    }
+
     /// The HE-MCS the peer receives on one stream.
     pub const fn receive_nss1(self) -> HeMcsNssSupport {
         HeMcsNssSupport::one_stream_from_map(self.receive_mcs_map)
@@ -709,6 +744,13 @@ impl BssColor {
             Ok(color) => Some(Self(color)),
             Err(_) => None,
         }
+    }
+
+    /// The color of a network that begins, of the random `octet`: 1 to 63 (IEEE Std 802.11-2024, 26.17.3.2).
+    pub const fn drawn(octet: u8) -> Self {
+        Self(oer_portable_values_bounded::bits::U8::field::<0>(
+            (octet % 63).saturating_add(1),
+        ))
     }
 
     /// The color its field holds.
@@ -1139,23 +1181,94 @@ fn validate_extension<const MINIMUM_LEN: usize>(
     Ok((prefix, tail))
 }
 
+/// The octets of an HE network's two elements.
+pub const HE_NETWORK_ELEMENTS_LEN: usize = HE_CAPABILITIES_IE_MIN_LEN + HE_OPERATION_IE_MIN_LEN;
+
+/// What an access point says of its HE, the color of its network apart.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeAdvertisement {
+    capability: [u8; HE_CAPABILITIES_IE_MIN_LEN],
+    operation: HeOperationFields,
+}
+
+impl HeAdvertisement {
+    /// An access point of 20 MHz in 2.4 GHz that has what `local` says and runs its network by `operation`, whose
+    /// color is each network's own; each HE station of it has `basic` of one stream both ways.
+    pub const fn new(
+        local: HeLocalCapabilities,
+        operation: HeOperationFields,
+        basic: HeMcsNssSupport,
+    ) -> Self {
+        let [o0, o1, o2, color, _, _] = operation.to_bytes();
+        let [b0, b1] = basic.one_stream_map();
+        Self {
+            capability: he_capability_ie(local, HeChannelWidthSet::MHZ20),
+            operation: HeOperationFields::from_bytes([o0, o1, o2, color, b0, b1]),
+        }
+    }
+
+    /// The network that has `color` from its start to its end.
+    pub fn network(&self, color: BssColor) -> HeNetwork {
+        let mut elements = [0; HE_NETWORK_ELEMENTS_LEN];
+        let operation = self.operation.with_bss_color(color.0).to_bytes();
+        let head = [
+            ElementId::EXTENSION.value(),
+            const { crate::encoding::octet::<{ HE_OPERATION_IE_MIN_LEN - 2 }>() },
+            ElementIdExtension::HE_OPERATION.value(),
+        ];
+        crate::encoding::write_array::<0, _, _>(&mut elements, &self.capability);
+        crate::encoding::write_array::<HE_CAPABILITIES_IE_MIN_LEN, _, _>(&mut elements, &head);
+        crate::encoding::write_array::<{ HE_CAPABILITIES_IE_MIN_LEN + 3 }, _, _>(
+            &mut elements,
+            &operation,
+        );
+        HeNetwork { elements, color }
+    }
+}
+
+/// An HE network of an access point: what its frames say of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct HeNetwork {
+    elements: [u8; HE_NETWORK_ELEMENTS_LEN],
+    color: BssColor,
+}
+
+impl HeNetwork {
+    /// Its HE Capabilities and HE Operation elements, which go one behind the other in the Beacon, the Probe Response and
+    /// the (Re)Association Response (IEEE Std 802.11-2024, 9.3.3.2, 9.3.3.6, 9.3.3.8 and 9.3.3.10).
+    pub const fn elements(&self) -> &[u8; HE_NETWORK_ELEMENTS_LEN] {
+        &self.elements
+    }
+
+    /// The color that each HE PPDU of it carries.
+    pub const fn color(&self) -> BssColor {
+        self.color
+    }
+}
+
+/// The HE Capabilities among the elements `bytes`: none where there is no such element, or the first does not hold one.
+pub fn he_capabilities_among(bytes: &[u8]) -> Option<HeCapabilities> {
+    let mut remaining = oer_portable_values_wire::Reader::new(bytes);
+    while let [id, length, ..] = *remaining.remaining() {
+        let Ok(record) = remaining.take(usize::from(length).checked_add(2)?) else {
+            return None;
+        };
+        if ElementId::new(id) == ElementId::EXTENSION
+            && record.get(2).copied().map(ElementIdExtension::new)
+                == Some(ElementIdExtension::HE_CAPABILITIES)
+        {
+            return record.first_chunk().map(HeCapabilities::of);
+        }
+    }
+    None
+}
+
 pub fn parse_he_capabilities(element: &[u8]) -> Result<HeCapabilities, HeElementError> {
     let (element, _) = validate_extension::<HE_CAPABILITIES_IE_MIN_LEN>(
         element,
         ElementIdExtension::HE_CAPABILITIES,
     )?;
-    let mut reader = oer_portable_values_wire::Reader::new(element);
-    reader.take(9).map_err(|_| HeElementError::TooShort)?;
-    let phy = HePhyCapabilities::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    let receive_mcs_map =
-        HeMcsMap::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    let transmit_mcs_map =
-        HeMcsMap::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    Ok(HeCapabilities {
-        phy,
-        receive_mcs_map,
-        transmit_mcs_map,
-    })
+    Ok(HeCapabilities::of(element))
 }
 
 pub fn parse_he_operation(element: &[u8]) -> Result<HeOperation, HeElementError> {
@@ -1498,7 +1611,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 // `slice::get` is not const-stable in the pinned toolchain. Checked splitting
 // retains the same refused-index semantics without indexing or a panic.
