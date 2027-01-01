@@ -21,7 +21,7 @@ clock, the active ICG code and the ICG maps are its edge of "any holder"; the
 analog-I2C master's source select goes with that master's gate; every gate of
 `CLK_CONF1` and `MODEM_CONF` is its device's. A gate's last release
 writes its known value at rest. The 160 MHz reference that the PLL's source comes from is not
-the radio's: the bootstrap opens its gate, with the PLL (`hold_baseband_pll`), and nobody closes it.
+the radio's: the bootstrap opens its gate, with the PLL (`drivers/baseband-pll`), and closes for this share and the voltage's loop's alone.
 The radio runs by its share of it (`Reference`), which `RadioClocks::new` takes
 and `into_parts` gives back.
 Wi-Fi's low-power clock is the 32 kHz crystal where the RTC's slow clock runs from it, and the slow

@@ -30,6 +30,7 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
@@ -517,6 +518,9 @@ station_commands! {
         -> Receives (done: Done);
     /// The interface's HE state.
     He he (state: StationHe) -> He (done: Done);
+    /// The most that the station's network lets it send at. It outlasts [`Self::Stop`]: the station takes it back as it
+    /// leaves.
+    Power power (limit: NetworkPower) -> Power (done: Done);
     /// The station leaves the access point's channel, or came back: the engine tells the access
     /// point so. From the word that it leaves on its link's data rests, and goes again from the
     /// word that it is back, whatever becomes of that word.
@@ -545,6 +549,7 @@ pub struct StationLane<T, B, K: 'static> {
     rest: Place<(TicketOf<kind::Rest, T>, Done)>,
     receive: Place<(TicketOf<kind::Receive, T>, Done)>,
     he: Place<(TicketOf<kind::He, T>, Done)>,
+    power: Place<(TicketOf<kind::Power, T>, Done)>,
     is: Place<TicketOf<kind::Is, T>>,
     stop: StopPlace<TicketOf<kind::Stop, T>>,
     /// The places of the frame's keys that are empty again.
@@ -653,6 +658,7 @@ impl<T, B, K> StationLane<T, B, K> {
             && free(&self.rest)
             && free(&self.receive)
             && free(&self.he)
+            && free(&self.power)
             && free(&self.is)
     }
 
@@ -719,6 +725,7 @@ impl<T, B, K: 'static> StationLane<T, B, K> {
             rest: Place::Free,
             receive: Place::Free,
             he: Place::Free,
+            power: Place::Free,
             is: Place::Free,
             stop: StopPlace::Free,
             rooms: EmptyRooms::NONE,
@@ -1022,6 +1029,16 @@ where
                 Data::Stopped | Data::Rested => Done::Stopped,
             };
             engine.parts.lane().he = Place::Taken((ticket, done));
+        }
+        StationCommand::Power(ticket, limit) => {
+            let done = match engine.data {
+                Data::Flowing => {
+                    turn.port.set_values(ValueCommand::SetPower(limit));
+                    Done::Done
+                }
+                Data::Stopped | Data::Rested => Done::Stopped,
+            };
+            engine.parts.lane().power = Place::Taken((ticket, done));
         }
         StationCommand::Stop(ticket) => {
             engine.parts.lane().stop = StopPlace::Waits(ticket);
@@ -1482,6 +1499,9 @@ pub(super) fn station_ends<
     if let Some((ticket, done)) = lane.he.give() {
         end(StationEnd::He(ticket, done));
     }
+    if let Some((ticket, done)) = lane.power.give() {
+        end(StationEnd::Power(ticket, done));
+    }
     if let Some(ticket) = lane.agreement.give() {
         end(StationEnd::Agreed(ticket));
     }
@@ -1561,6 +1581,9 @@ where
     }
     if let Some((ticket, done)) = lane.he.give() {
         return Some(StationEnd::He(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.power.give() {
+        return Some(StationEnd::Power(ticket, done));
     }
     if let Some(ticket) = lane.agreement.give() {
         return Some(StationEnd::Agreed(ticket));

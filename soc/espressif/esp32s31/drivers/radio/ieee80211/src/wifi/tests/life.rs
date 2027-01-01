@@ -6,8 +6,10 @@ use super::*;
 use crate::hooked::running;
 use crate::wifi::radio::Stands;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
-use oer_protocols_ieee80211_contracts_lower_mac::Station;
+use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
+use oer_protocols_ieee80211_contracts_lower_mac::{Station, ValueCommand};
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use suite::Harness as _;
 
 /// How a run ends, or a start that makes none.
@@ -405,6 +407,24 @@ cases! {
             .copied()
             .collect();
         assert_eq!(of_powers, made);
+        life.stops(StopFrom::Running(running));
+        life.rests_whole(EndsBy::Stop);
+    };
+    // The MAC that runs takes what its network lets the station send at, at once and as the chains do. Without a run nothing is
+    // written, and the next run begins without it.
+    the_networks_power_is_written_as_the_mac_runs: StationModel, "wifi_life_network_power", |stand, rights| {
+        let most = |dbm| ValueCommand::SetPower(NetworkPower::AtMost(Dbm::new(dbm)));
+        let mut life = Life::new(&mut stand, rights);
+        let running = life.runs();
+        assert_eq!(ceiling(&life.stand.port), 100);
+        let log = life.stand.session.log();
+        let writes = writes_of(log, || life.stand.port.set_values(most(14)));
+        assert_eq!(writes, power_writes(Some(100), 11 * 4));
+        assert_eq!(ceiling(&life.stand.port), 11 * 4);
+        life.stops(StopFrom::Running(running));
+        life.stand.port.set_values(most(10));
+        let running = life.runs();
+        assert_eq!(ceiling(&life.stand.port), 100);
         life.stops(StopFrom::Running(running));
         life.rests_whole(EndsBy::Stop);
     };

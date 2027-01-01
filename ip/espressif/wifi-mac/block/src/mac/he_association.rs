@@ -306,7 +306,13 @@ impl<P: Placement> Mac<P> {
     /// Bit 17 of `0x2010_4080` (`ABORT_FRAMES_FROM_TRANS_BSSID`) is not written: the word is the receive
     /// walker's, with its doorbell, and has one writer, the ring's server. The vendor sets the bit for an
     /// index that is not zero, clears it for zero and leaves it as it is at the set's end. Nothing of
-    /// ours sets it, so it stands as the start left it; what it does to the beacon is not established.
+    /// ours sets it, so it stands as the start left it, and the beacons come so.
+    ///
+    /// **The set works beside HE alone** ([`Self::connect_he_bss`]): without it nothing of another member comes. With
+    /// both the whole set is the station's: the MAC passes the group's frames of each member, and acknowledges what any of
+    /// them sends to the station, so which of them is its network's is software's to say.
+    ///
+    /// SOURCE(esp32s31): HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_ctl.o]::hal_he_set_multi_bssid`, as
     /// `libnet80211[ieee80211_mbssid.o]::sta_update_mbssid` calls it; the pair `bssid-set`.

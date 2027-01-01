@@ -20,9 +20,24 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-soc-espressif-family-boot = { path = "../../../soc/espressif/family/boot" }
+oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../../../soc/espressif/esp32s31/drivers/baseband-pll" }
+oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
+oer-soc-espressif-esp32s31-drivers-flash = { path = "../../../soc/espressif/esp32s31/drivers/flash" }
+oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
+oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../../../soc/espressif/esp32s31/ip/modem-lpcon/block" }
+oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../../../soc/espressif/esp32s31/ip/modem-syscon/block" }
+oer-ip-espressif-i2c-ana-mst-block = { path = "../../../ip/espressif/i2c-ana-mst/block" }
+oer-ip-espressif-spi-mem-c-block = { path = "../../../ip/espressif/spi-mem-c/block" }
+oer-ip-espressif-spi1-mem-c-block = { path = "../../../ip/espressif/spi1-mem-c/block" }
+oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
+oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
+oer-portable-values-counter = { path = "../../../portable/values/counter" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../../../soc/espressif/esp32s31/drivers/cpu-clock" }
 oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../../../soc/espressif/esp32s31/drivers/automatic-voltage" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../../soc/espressif/esp32s31/ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../soc/espressif/esp32s31/ip/pmu/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
@@ -45,6 +60,8 @@ console = "hil"
 # A call that has no end has no bound, so the stack that it goes down has a size: its proven need was
 # 4 400 octets without it.
 harts = { boot = { stack = { bytes = 8192 } } }
+# The flash is taken to the crystal by code in SRAM (`#[hot(1)]`): the fetch over the cache is shut meanwhile.
+hot = 1
 
 [package.metadata.open-radio.panic-budget]
 # The panic that the probe is for: one more refuses its image.

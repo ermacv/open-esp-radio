@@ -375,6 +375,8 @@ pub enum Programmed {
     He,
     /// How the station's reports of a sounding go, set.
     SoundingReport,
+    /// The most that the station's network lets it send at, set.
+    Power,
     /// The MAC's block reset, in which every stop ends.
     BlockReset,
 }
@@ -396,6 +398,7 @@ impl Programmed {
             | Self::Gate(_)
             | Self::He
             | Self::SoundingReport
+            | Self::Power
             | Self::BlockReset => None,
         }
     }
@@ -540,6 +543,8 @@ pub struct Values {
     pub he: Option<StationHe>,
     /// How its reports of a sounding go.
     pub report: Option<SoundingReport>,
+    /// What the station's network lets it send at.
+    pub power: oer_protocols_ieee80211_wire::network_power::NetworkPower,
 }
 
 /// A pairwise key as the hardware holds it.
@@ -3389,6 +3394,10 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
             ValueCommand::SetSoundingReport(report) => {
                 self.values.report = Some(report);
                 Programmed::SoundingReport
+            }
+            ValueCommand::SetPower(limit) => {
+                self.values.power = limit;
+                Programmed::Power
             }
         };
         self.program(programmed);

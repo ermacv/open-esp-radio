@@ -13,7 +13,8 @@ use oer_portable_memory_placement::Place;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_drivers_automatic_voltage::{AutomaticVoltage, Devices};
+use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
+use oer_soc_espressif_esp32s31_drivers_flash::Flash;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         bus_monitor::BusMonitorClock,
@@ -124,6 +125,10 @@ pub struct Owners {
     pub monitor: BusMonitorClock,
     /// The radio's parts, at rest: no radio runs in this image.
     pub parts: RadioParts,
+    /// The flash's right to run from the 480 MHz PLL, which it does until its first [`crate::flash::rest`].
+    pub flash_share: Share<node::BasebandPll, holder::Flash>,
+    pub flash: Flash,
+    pub cache: L1Cache,
 }
 
 impl Owners {
@@ -143,18 +148,7 @@ impl Owners {
         let mut owners = self;
         match gate {
             Gate::Reference160 => {
-                let CoreVoltageParts {
-                    supply,
-                    monitor,
-                    clock,
-                    ..
-                } = &mut owners.core_voltage;
-                let devices = Devices {
-                    supply,
-                    monitor,
-                    clock,
-                };
-                drop(AutomaticVoltage::handed_over(devices, &mut owners.voltage));
+                owners.stop_loop();
                 let shut = owners
                     .clocks
                     .shut_reference_160m(owners.radio, owners.voltage);
@@ -196,7 +190,7 @@ impl Owners {
 
 /// Wait the time of a shut gate. With no request heard in it the console is dead: the hart is kept,
 /// so that nothing feeds the watchdog, which resets the chip.
-async fn alone(told: &Told, timer: &Timer<'_>) {
+pub async fn alone(told: &Told, timer: &Timer<'_>) {
     let before = told.heard.load(SeqCst);
     if let Some(until) = timer.now().checked_add(SHUT_FOR) {
         timer.wait_until(until).await;

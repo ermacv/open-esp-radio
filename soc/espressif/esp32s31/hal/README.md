@@ -227,8 +227,9 @@ hold the modem's register bus open.
 
 The bootstrap sets up the PLL chain (the PLLs, the CPU's clock, the cache's
 and PSRAM's clocks). The CPU PLL has its take-down, which a program with its radio at rest
-may call (`RunningClocks::harts`, `drivers/cpu-clock`'s `take_down`); the BBPLL and the MPLL
-have none today. The chain's users and what each holds:
+may call (`RunningClocks::harts`, `drivers/cpu-clock`'s `take_down`). The BBPLL has its own, for
+every share back (`RunningClocks::rejoin`, `drivers/baseband-pll`; HW_S31_BBPLL_OFF_AND_BACK_20270101); the
+MPLL has none. The chain's users and what each holds:
 
 | User | Holds | What dies without it | After a chip reset | `SOURCE:` |
 |---|---|---|---|---|

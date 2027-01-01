@@ -122,8 +122,8 @@ fn codes(dividers: Option<BusDividers>) -> [u8; 4] {
 impl Owners {
     /// Tell how the harts' clock stands, and what went wrong on the way there.
     pub fn tell_harts(&mut self, told: &Told, trouble: Option<Trouble>, timer: &Timer<'_>) {
-        let power = self.parts.pll_power().keeps_cpu_pll();
-        let harts = self.clocks.harts();
+        let harts = self.clocks.harts(&mut self.parts);
+        let power = harts.active.keeps_cpu_pll();
         let pair = harts.divider.dividers();
         let root = root_flag(harts.clocks.root());
         let [first, second] = power;
@@ -147,8 +147,8 @@ impl Owners {
         words.cycles.store(cycles_per_ms(timer), SeqCst);
     }
 
-    /// The voltage's loop stopped, then the harts to the crystal and their PLL off.
-    pub fn rest_on_crystal(&mut self, timer: &Timer<'_>) -> Option<Trouble> {
+    /// The voltage's loop stopped, where one runs.
+    pub fn stop_loop(&mut self) {
         let CoreVoltageParts {
             supply,
             monitor,
@@ -163,18 +163,24 @@ impl Owners {
             },
             &mut self.voltage,
         ));
+    }
+
+    /// The voltage's loop stopped, then the harts to the crystal and their PLL off.
+    pub fn rest_on_crystal(&mut self, timer: &Timer<'_>) -> Option<Trouble> {
+        self.stop_loop();
         let Lent {
             clocks,
             divider,
             gates,
             power,
-        } = self.clocks.harts();
+            mut active,
+        } = self.clocks.harts(&mut self.parts);
         let devices = CpuClockDevices {
             clocks,
             divider,
             gates,
             power,
-            active: &mut self.parts.pll_power(),
+            active: &mut active,
             supply: &mut self.core_voltage.supply,
         };
         let deadline = BootDeadline::start(timer, BOOT_BUDGET);
@@ -189,13 +195,14 @@ impl Owners {
             divider,
             gates,
             power,
-        } = self.clocks.harts();
+            mut active,
+        } = self.clocks.harts(&mut self.parts);
         let devices = CpuClockDevices {
             clocks,
             divider,
             gates,
             power,
-            active: &mut self.parts.pll_power(),
+            active: &mut active,
             supply: &mut self.core_voltage.supply,
         };
         let profile = CpuProfile::DEFAULT.clock();
@@ -211,6 +218,12 @@ impl Owners {
         if up.is_err() {
             return Some(Trouble::Up);
         }
+        self.start_loop(timer)
+    }
+
+    /// The voltage's loop started again, on a chip that carries its calibration.
+    pub fn start_loop(&mut self, timer: &Timer<'_>) -> Option<Trouble> {
+        let deadline = BootDeadline::start(timer, BOOT_BUDGET);
         let CoreVoltageParts {
             supply,
             monitor,

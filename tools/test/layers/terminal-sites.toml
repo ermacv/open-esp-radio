@@ -161,6 +161,8 @@ asked = "an end that a probe's host asks for: it is the case itself"
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::entered:terminal-entry:entered:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware"], stays = "start" }
 "hil/probes/esp32s31-hart-1/src/image.rs:crate::image::start:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-hart-1", classes = ["unexpected-hardware", "requested-reset"], stays = "hardware" }
 
+# hil/probes/esp32s31-last-boot/src/baseband.rs
+"hil/probes/esp32s31-last-boot/src/baseband.rs:crate::baseband:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 # hil/probes/esp32s31-last-boot/src/ends.rs
 "hil/probes/esp32s31-last-boot/src/ends.rs:crate::ends::impl Platform for Twice::fatal:terminal-entry:fatal:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
 "hil/probes/esp32s31-last-boot/src/ends.rs:crate::ends::impl Platform for Twice::software_reset:terminal-reference:software_reset:1" = { owner = "hil/probes/esp32s31-last-boot", classes = ["requested-reset"], stays = "asked" }
