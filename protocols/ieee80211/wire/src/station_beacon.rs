@@ -20,6 +20,7 @@ use crate::channel_switch::{OperatingClass, OperatingClassSaid};
 use crate::color_change::ColorChange;
 use crate::he::{BssColorInformation, HeOperationFields, TxopRtsSaid};
 use crate::ht::HtOperationInfo;
+use crate::network_power::NetworkPower;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionInformation, HtProtectionMode};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -229,6 +230,12 @@ pub struct StaBeaconFrame<'a> {
 }
 
 impl<'a> StaBeaconFrame<'a> {
+    /// The most power that the network lets a station on `channel`, its own primary, send at.
+    pub fn power(&self, channel: Channel) -> NetworkPower {
+        let capability = self.observation.capability_information;
+        NetworkPower::said(capability, self.elements, (channel.band(), Some(channel)))
+    }
+
     /// The octets of its first SSID element.
     pub fn ssid(&self) -> Option<&'a [u8]> {
         Elements::new(self.elements)

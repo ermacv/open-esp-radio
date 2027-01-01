@@ -284,6 +284,7 @@ impl Scripted<'_, '_, '_, '_> {
             StationWord::Rest() => EndWord::Rested(done),
             StationWord::Receive(..) => EndWord::Receives(done),
             StationWord::He(_) => EndWord::He(done),
+            StationWord::Power(_) => EndWord::Power(done),
             StationWord::Is(..) => EndWord::Is(sent),
             StationWord::Stop() => {
                 self.linked = false;

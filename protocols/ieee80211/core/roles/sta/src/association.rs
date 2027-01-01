@@ -319,7 +319,7 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// [`NotNegotiated`].
 pub fn negotiate<C: InstanceChannel>(
     request: &StaPhyRequest<C::Caps>,
-    (he_power, unmet): (Option<StaHePower>, UnmetHe),
+    (he_power, unmet): (Option<HeUlMuPowerCapability>, UnmetHe),
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
@@ -334,7 +334,7 @@ pub fn negotiate<C: InstanceChannel>(
 /// The format and the width of [`negotiate`], whatever the network asks of its members.
 fn chosen<C: InstanceChannel>(
     request: StaPhyRequest<C::Caps>,
-    (he_power, unmet): (Option<StaHePower>, UnmetHe),
+    (he_power, unmet): (Option<HeUlMuPowerCapability>, UnmetHe),
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
@@ -360,8 +360,7 @@ fn chosen<C: InstanceChannel>(
             scanned,
             NegotiatedPhy::He {
                 peer: peer.ok_or(NotNegotiated::HeWithoutHtCapabilities)?,
-                power_capability: he_power.power_capability,
-                he_ul_mu_power: he_power.ul_mu_power,
+                he_ul_mu_power: he_power,
             },
         ));
     }

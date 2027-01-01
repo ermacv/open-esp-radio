@@ -48,7 +48,6 @@ fn ht_peer(ampdu: u8) -> oer_protocols_ieee80211_wire::ht::HtPeerCapabilities {
 fn a_request_says_its_width_and_what_both_take_of_an_ampdu() {
     let he = |peer| NegotiatedPhy::He {
         peer,
-        power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
         he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
     };
     let ht = |width| move |peer| NegotiatedPhy::Ht { width, peer };
@@ -144,6 +143,7 @@ fn association_request_contains_selected_rsn() {
         sequence_number: seq(2),
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4),
+        power: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
         operates: operates(),
         security: &wpa2_rsn(),
         selection: None,
@@ -187,6 +187,7 @@ fn association_encoder_uses_the_explicit_local_profile() {
             peer: ht_peer(0x03),
         }
         .elements(&capabilities, Band::Ghz2_4),
+        power: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
         operates: operates(),
         security: &wpa2_rsn(),
         selection: None,

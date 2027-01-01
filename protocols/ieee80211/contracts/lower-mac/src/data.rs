@@ -19,6 +19,7 @@ use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ampdu::SubframeDistance;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::security::Spp;
 
@@ -426,6 +427,11 @@ pub enum ValueCommand {
     /// some of the same anew, and stands until the next one or until [`StationHe::Off`], a
     /// [`StationHe::Color`] between them among it.
     SetSoundingReport(SoundingReport),
+    /// Send at no more than the station's network lets it, whatever of this radio sends, the MAC's own answers and an access
+    /// point beside the station among it: one channel has one table of powers. It only lowers what the channel is permitted,
+    /// holds behind a move to another channel too, and a start has none. A radio that cannot send at so little sends at its
+    /// least.
+    SetPower(NetworkPower),
 }
 
 /// A port's gate, whose place alone calls it ([`TransmitGate`]). Every chain's

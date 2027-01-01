@@ -714,6 +714,9 @@ fn data_run<'id, H, const G: usize, const A: usize>(
     harness
         .port()
         .set_values(ValueCommand::SetSoundingReport(SoundingReport::Ofdm6M));
+    harness.port().set_values(ValueCommand::SetPower(
+        oer_protocols_ieee80211_wire::network_power::NetworkPower::Unlimited,
+    ));
     close_gate(harness, &mut rights.gate);
     rights.data = Some(StationRights {
         tsf: (),

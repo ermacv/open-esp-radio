@@ -895,11 +895,19 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide> ControlCommands<'id>
     }
 
     fn set_values(&mut self, values: ValueCommand) {
-        if let Some((_, mac)) = self.writes() {
-            match values {
-                ValueCommand::SetHe(state) => he::set(mac, state),
-                ValueCommand::SetSoundingReport(report) => he::report(mac, report),
-            }
+        // Without a run it is the last run's, and the next start has none.
+        if let ValueCommand::SetPower(network) = values {
+            self.parts.powers.limited(network);
+        }
+        let Some(runs) = self.parts.radio.runs() else {
+            return;
+        };
+        let mac = runs.mac.open();
+        match values {
+            ValueCommand::SetHe(state) => he::set(mac, state),
+            ValueCommand::SetSoundingReport(report) => he::report(mac, report),
+            // The next chain takes the table of itself.
+            ValueCommand::SetPower(_) => mac.set_powers(self.parts.powers.table()),
         }
     }
 }
