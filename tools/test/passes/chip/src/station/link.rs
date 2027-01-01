@@ -131,14 +131,6 @@ pub(crate) fn to_the_router() -> StationLink<Caps> {
     }
 }
 
-/// The network behind the station, which asks for its address.
-pub(crate) fn asks() -> Interface {
-    let Some(age) = Age::new(Duration::from_secs(5)) else {
-        panic!("it is a time");
-    };
-    Interface::dhcp(Eui48::new(STATION), Mtu::ETHERNET, age, 1)
-}
-
 /// The network behind the station, at an address of its own.
 pub(crate) fn joins() -> Interface {
     let (Ok(ipv4), Some(age)) = (
