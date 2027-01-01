@@ -1,8 +1,9 @@
-# HIL scenario: an access point of ours and the router on it
+# HIL scenario: an access point of ours and the stand's clients on it
 
 One board runs [`hil-access-point`](../../images/access-point/README.md), which serves a network on channel 13, 20 MHz wide,
 whose name and password are drawn for each case and are neither printed nor kept. The stand's router joins it as a station,
-leases an address of the device, and carries over its radio what this host sends to the access point.
+leases an address of the device, and carries over its radio what this host sends to the access point. The laptop, which is
+this host, joins by its own radio.
 
 | Case | What is checked |
 | --- | --- |
@@ -10,5 +11,10 @@ leases an address of the device, and carries over its radio what this host sends
 | `wpa3` | The same by SAE, with management frames protected |
 | `again` | The network ends with the router on it, and nobody is on a network that ended; it comes again, and the router comes back by itself. Then the radio ends with a client on it and starts again, three times. The pings come back each time |
 | `ten-seconds` | Datagrams for ten seconds: 10 Mbit/s to the device, then as many as the device sends, then more than the link carries to it. No frame that the MAC acknowledged was lost for want of room. How many go and come is told |
+| `the-laptop` | The laptop joins by WPA2 and by WPA3, its management frames protected, is answered as the router is, and leaves. The router listens meanwhile: each message of the access point's that it heard of the handshake was QoS Data. By which TIDs each side answers with BlockAcks is told |
+| `two-ways` | A network of WPA2 and WPA3 in one RSN element, and one whose SAE stands in the elements that override it: the laptop joins by each way, and the access point names that one. By the pre-shared key beside overriding elements its management frames are open, and protected else |
+| `a-wrong-password` | By WPA2 and by WPA3 the laptop tries for 15 s with another password: it is refused, and the access point never names it as a client. With the network's own it joins straight behind that |
+| `two-clients` | The router and the laptop at once. The device sends to one for ten seconds as fast as it can, and the other's streams go there and back meanwhile; then the other way about. Neither falls off, no stream breaks, and no frame that the MAC acknowledged was lost for want of room |
+| `a-sleeper` | The device sends the laptop a datagram each half second, alone and beside the router's streams, while the laptop stays awake and then while it sleeps between its frames. One of a series may be lost. How late each came behind the quickest is told. A laptop that did not sleep judges nothing |
 
 `cargo hil run access-point --board <board>` runs it.

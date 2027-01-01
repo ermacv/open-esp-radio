@@ -808,7 +808,10 @@ fn a_station_s_membership_keeps_its_form() {
     use oer_lab_records::{
         laptop::LaptopOperation,
         router::{EchoCount, RouterChannelWidth, RouterOperation},
-        station::{StationAddress, StationJoined, StationLeft, StationProfile, StationSecurity},
+        station::{
+            StationAddress, StationJoined, StationLeft, StationPower, StationProfile,
+            StationSecurity, StationTried,
+        },
     };
     let address = core::net::Ipv4Addr::new(192, 0, 2, 8);
     let access_point = core::net::Ipv4Addr::new(192, 0, 2, 1);
@@ -819,13 +822,14 @@ fn a_station_s_membership_keeps_its_form() {
         channel: 9,
         security,
         address,
+        power: StationPower::Awake,
     };
     let laptop = LaptopOperation::Join {
         profile: profile(StationSecurity::Wpa3, StationAddress::Dhcp),
     };
     form(
         &laptop,
-        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp"}}"#,
+        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp","power":"awake"}}"#,
     );
     assert!(!format!("{laptop:?}").contains("a-secret"));
     let router = RouterOperation::Join {
@@ -841,7 +845,7 @@ fn a_station_s_membership_keeps_its_form() {
     };
     form(
         &router,
-        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}}},"forward_host":"192.0.2.8"}"#,
+        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}},"power":"awake"},"forward_host":"192.0.2.8"}"#,
     );
     assert!(!format!("{router:?}").contains("a-secret"));
     form(
@@ -859,6 +863,25 @@ fn a_station_s_membership_keeps_its_form() {
             management_protected: true,
         },
         r#"{"address":"192.0.2.8","access_point":"192.0.2.1","width":"mhz40-below","management_protected":true}"#,
+    );
+    let tries = LaptopOperation::Try {
+        profile: StationProfile {
+            power: StationPower::Saves,
+            ..profile(StationSecurity::Wpa2, StationAddress::Dhcp)
+        },
+        seconds: 15,
+    };
+    form(
+        &tries,
+        r#"{"laptop":"try","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"saves"},"seconds":15}"#,
+    );
+    assert!(!format!("{tries:?}").contains("a-secret"));
+    form(
+        &StationTried {
+            joins: 0,
+            refusals: vec!["DISCONNECTED reason=15".into()],
+        },
+        r#"{"joins":0,"refusals":["DISCONNECTED reason=15"]}"#,
     );
     form(
         &StationLeft {

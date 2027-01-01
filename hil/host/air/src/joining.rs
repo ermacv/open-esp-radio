@@ -41,6 +41,8 @@ pub struct Joining {
     pub open: Ways,
     /// EAPOL in the open: Messages 1 to 4 of the first handshake.
     pub eapol: Ways,
+    /// Those of them that are QoS Data.
+    pub eapol_of_a_tid: Ways,
     /// The first three octets of the Extended RSN Capabilities that its last Association Request had in an RSNXE,
     /// those that it had not as zeroes (IEEE Std 802.11-2024, 9.4.2.240); none of a request without one.
     pub asks: Option<[u8; 3]>,
@@ -196,6 +198,9 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                         .any(|&header| behind(header).starts_with(&EAPOL)) =>
             {
                 way(&mut heard.eapol);
+                if control.qos() {
+                    way(&mut heard.eapol_of_a_tid);
+                }
             }
             _ => {}
         }

@@ -862,6 +862,7 @@ fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
             request:
                 LaptopOperation::Serve { .. }
                 | LaptopOperation::Join { .. }
+                | LaptopOperation::Try { .. }
                 | LaptopOperation::Ping { .. },
         } if !covers(claims, &[Claim::shared(AIR)]) => {
             return Some("the laptop's radio sends for us: the lease must hold the air".to_owned());

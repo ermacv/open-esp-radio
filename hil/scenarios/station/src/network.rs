@@ -19,7 +19,7 @@ use oer_lab_records::{
         RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
     },
     second_router::{SecondServe, SecondState},
-    station::{StationAddress, StationProfile, StationSecurity},
+    station::{StationAddress, StationPower, StationProfile, StationSecurity},
     station_link::StationLink,
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -216,6 +216,7 @@ impl Network {
                         channel: CHANNEL,
                         security: StationSecurity::Wpa2,
                         address: StationAddress::Dhcp,
+                        power: StationPower::Awake,
                     },
                 },
             },

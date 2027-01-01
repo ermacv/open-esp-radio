@@ -1,7 +1,8 @@
-//! An access point of ours, whose client is the stand's router. See the README.
+//! An access point of ours, whose clients are the stand's router and its laptop. See the README.
 #![forbid(unsafe_code)]
 
 mod network;
+mod others;
 
 use std::time::{Duration, Instant};
 
@@ -67,7 +68,10 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
     .using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS)],
+        &[
+            Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
+        ],
     )
 }
 

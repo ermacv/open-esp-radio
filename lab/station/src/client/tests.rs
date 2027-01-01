@@ -10,6 +10,7 @@ fn profile(security: StationSecurity) -> StationProfile {
         channel: 13,
         security,
         address: StationAddress::Dhcp,
+        power: StationPower::Awake,
     }
 }
 
@@ -126,6 +127,23 @@ fn a_client_apart_leaves_the_machine_s_own_routes() {
         );
         assert!(
             script.contains("\" dev sta7 \"") && script.contains("exit 6"),
+            "{script}"
+        );
+    }
+}
+
+/// Each driver has its own default: the interface is told either way, before the program joins.
+#[test]
+fn a_client_sleeps_or_not_as_it_is_told() {
+    for (power, word) in [(StationPower::Awake, "off"), (StationPower::Saves, "on")] {
+        let client = Client::new(&StationProfile {
+            power,
+            ..profile(StationSecurity::Wpa2)
+        });
+        let script = place(Routing::Shared).start_script(&client.unwrap());
+        let told = script.find(&format!("iw dev sta7 set power_save {word}\n"));
+        assert!(
+            told < script.find("exec wpa_supplicant") && told.is_some(),
             "{script}"
         );
     }

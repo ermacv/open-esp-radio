@@ -2374,12 +2374,14 @@ name = "oer-hil-scenarios-access-point"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "oer-hil-host-air",
  "oer-hil-host-echo",
  "oer-hil-host-harness",
  "oer-hil-services-access-point",
  "oer-hil-services-link",
  "oer-lab-records",
  "oer-protocols-host-link-wire",
+ "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
  "serde_json",
 ]

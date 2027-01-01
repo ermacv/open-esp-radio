@@ -3,11 +3,11 @@
 
 use core::net::Ipv4Addr;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use oer_lab_capture::{Machine, quote};
 use oer_lab_records::router::EchoCount;
-use oer_lab_records::station::StationLeft;
+use oer_lab_records::station::{StationLeft, StationTried};
 use oer_lab_station::client::{self, Client, Member, Place, Routing};
 use oer_lab_station::ping::{self, Ping};
 use oer_os_process::deadline::Deadline;
@@ -46,6 +46,21 @@ impl<M: Machine> Radio<M> {
             .and_then(quote)?;
         let place = self.place(dhcp);
         client::join(&mut self.machine, &place, client, member)
+    }
+
+    /// Try for `lasts` to be `client`, or until `cancelled`: it may be refused, and asks for no address.
+    ///
+    /// # Errors
+    /// Its program did not run, or something of it is left, which the settling takes away.
+    pub fn try_to_join(
+        &mut self,
+        client: &Client,
+        lasts: Duration,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<StationTried> {
+        self.take()?;
+        let place = self.place(String::new());
+        client::tries(&mut self.machine, &place, client, lasts, cancelled)
     }
 
     /// `count` echoes to `address` from the laptop's address on its radio, and so by the radio.
