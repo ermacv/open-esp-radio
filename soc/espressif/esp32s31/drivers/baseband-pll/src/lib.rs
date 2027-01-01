@@ -96,8 +96,8 @@ pub fn take_down<P: Placement, Q: Placement, R: Placement, S: Placement>(
 /// it behind a sleep runs one, and this is that order. The clock of the LP system's analog-I2C master,
 /// which that code opens too, stands open from the reset on and nobody shuts it.
 ///
-/// A byte of the analog block that was 0x70 before came back as 0x50: what somebody wrote there is
-/// not kept through the off.
+/// The PLL's analog block comes back at the chip's own values: what a radio wrote there is not kept
+/// through the off (HW_S31_BBPLL_OWN_WORDS_20270101).
 ///
 /// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION; HW_S31_BBPLL_OFF_AND_BACK_20270101.
 ///

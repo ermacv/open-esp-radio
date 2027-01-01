@@ -23,7 +23,8 @@ const WATCHDOG: Duration = Duration::from_secs(20);
 /// How often the PLL goes off.
 const TURNS: usize = 2;
 
-/// The PLL goes off and comes back with every word that it had, the calibration's own flags apart; the console
+/// The PLL goes off and comes back with every word that it had, the calibration's own flags apart and the one that a
+/// radio writes, which comes back as the chip's own ([`CHARGE_PUMP`]); the console
 /// returns on the same boot, and the second turn is as the first.
 pub fn goes_off_and_comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let gates = cx.call(AskGates, ANSWER)?;
@@ -96,7 +97,7 @@ fn byte(values: [u8; ANALOG.len()], register: u8) -> Option<u8> {
 /// The analog register of the charge pump's discharge and the reference's divider, which a radio's PHY writes
 /// 0x70, and what the chip has there by itself.
 ///
-/// SOURCE: HW_S31_BBPLL_OFF_AND_BACK_20270101.
+/// SOURCE: HW_S31_BBPLL_OWN_WORDS_20270101.
 const CHARGE_PUMP: u8 = 2;
 const CHARGE_PUMP_S_OWN: u8 = 0x50;
 
@@ -156,12 +157,13 @@ fn wrong(record: &BasebandRecord) -> Vec<String> {
                 wrong.push("before: the analog block reads zero".into());
             }
             for ((register, before), back) in ANALOG.into_iter().zip(before).zip(back) {
-                let same = if register == ANALOG_FLAGS {
-                    before & LOCKED == back & LOCKED
-                } else {
-                    before == back
+                let as_wanted = match register {
+                    ANALOG_FLAGS => before & LOCKED == back & LOCKED,
+                    // The off takes what a radio wrote there.
+                    CHARGE_PUMP => back == CHARGE_PUMP_S_OWN,
+                    _ => before == back,
                 };
-                if !same {
+                if !as_wanted {
                     wrong.push(format!(
                         "the analog register {register:#x} was {before:#04x} and is {back:#04x}"
                     ));
@@ -178,7 +180,9 @@ mod tests {
     use super::*;
     use oer_hil_services_last_boot::Baseband;
 
-    const ANALOG_BEFORE: [u8; ANALOG.len()] = [0x11, 0x22, 0x10, 0x30, 0, 0x80, 0x90, 0xc0, 2, 8];
+    const ANALOG_BEFORE: [u8; ANALOG.len()] =
+        [0x18, 0x25, 0x70, 8, 0x63, 0x80, 0x63, 0xc2, 0x96, 3];
+    const ANALOG_BACK: [u8; ANALOG.len()] = [0x18, 0x25, 0x50, 8, 0x63, 0x80, 0x63, 0xc2, 0x96, 3];
 
     const GOOD: BasebandRecord = BasebandRecord {
         reached: Some(Reached::Back),
@@ -189,13 +193,13 @@ mod tests {
         off: CALIBRATED,
         back: Baseband {
             switches: 0x3f,
-            analog: Some(ANALOG_BEFORE),
+            analog: Some(ANALOG_BACK),
         },
         calibrated_us: 20,
     };
 
     fn back(at: usize, value: u8) -> BasebandRecord {
-        let mut analog = ANALOG_BEFORE;
+        let mut analog = ANALOG_BACK;
         analog[at] = value;
         BasebandRecord {
             back: Baseband {
@@ -217,6 +221,8 @@ mod tests {
     #[test]
     fn a_register_a_switch_or_a_step_that_is_not_the_wanted_one_is_told() {
         assert_eq!(wrong(&back(5, 0)).len(), 1);
+        // What a radio wrote is not the chip's own.
+        assert_eq!(wrong(&back(2, 0x70)).len(), 1);
         for bad in [
             BasebandRecord { off: POWER, ..GOOD },
             BasebandRecord {
