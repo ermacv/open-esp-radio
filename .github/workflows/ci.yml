@@ -454,13 +454,15 @@ jobs:
         run: cargo pins fetch --chip esp32s31 $(cargo vendor-run pins)
       - name: The base
         # This job's artifact of the latest run of `main` that has one, this
-        # run's own left out.
+        # run's own left out. Of this repository's `main`: a fork's branch may
+        # have the name too, and its pull request a run here.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           artifact=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=vendor-run&per_page=100" \
             --jq '[.artifacts[] | select(.expired | not)
-              | select(.workflow_run.head_branch == "main" and .workflow_run.id != ${{ github.run_id }})]
+              | select(.workflow_run.head_branch == "main" and .workflow_run.id != ${{ github.run_id }})
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
               | first | if . == null then "" else "\(.id) \(.workflow_run.id)" end')
           mkdir -p "$RUNNER_TEMP/base"
           if [ -z "$artifact" ]; then

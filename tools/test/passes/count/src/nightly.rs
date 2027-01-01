@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use clap::{Args, Subcommand};
 use oer_build_repository_checkout::git::{self, Worktree};
 use oer_os_process::{Parent, Program};
+use serde::Deserialize;
 
 use crate::checkout::{self, Asked, Read};
 use crate::history::{Cost, History, Merge, Outcome, Point, moved, search};
@@ -170,20 +171,52 @@ fn write(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
+/// What is read of GitHub's list of artifacts.
+#[derive(Deserialize)]
+struct Artifacts {
+    artifacts: Vec<Artifact>,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    expired: bool,
+    workflow_run: Option<Run>,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    id: u64,
+    repository_id: u64,
+    /// The repository that the branch is of; none of one that is gone.
+    head_repository_id: Option<u64>,
+    head_branch: Option<String>,
+}
+
+/// The run of the newest artifact of `listed`, GitHub's list with the newest first, that a run of this repository's `main` made.
+/// The name of the branch alone says nothing: a fork may have a `main` too, and its pull request a run here.
+fn latest(listed: &[u8]) -> Result<Option<u64>> {
+    let Artifacts { artifacts } = serde_json::from_slice(listed)?;
+    let runs = artifacts
+        .into_iter()
+        .filter(|artifact| !artifact.expired)
+        .filter_map(|artifact| artifact.workflow_run);
+    let mut ours = runs.filter(|run| {
+        run.head_branch.as_deref() == Some("main")
+            && run.head_repository_id == Some(run.repository_id)
+    });
+    Ok(ours.next().map(|run| run.id))
+}
+
 /// What the last run of CI on `main` has; none where no run has it.
 fn taken(parent: Parent, root: &Path) -> Result<Option<History>> {
     let mut asks = Program::new("gh");
     asks.current_dir(root).args([
         "api",
         &format!("repos/{{owner}}/{{repo}}/actions/artifacts?name={ARTIFACT}&per_page=100"),
-        "--jq",
-        "[.artifacts[] | select(.expired | not) | select(.workflow_run.head_branch == \"main\")] | first | .workflow_run.id // empty",
     ]);
-    let run = String::from_utf8(oer_os_process::capture(parent, &mut asks)?.stdout)?;
-    let run = run.trim();
-    if run.is_empty() {
+    let Some(run) = latest(&oer_os_process::capture(parent, &mut asks)?.stdout)? else {
         return Ok(None);
-    }
+    };
     // What a download finds there it refuses to write over.
     let directory = root.join("target/passes-history/taken");
     if directory.exists() {
@@ -192,7 +225,14 @@ fn taken(parent: Parent, root: &Path) -> Result<Option<History>> {
     let mut takes = Program::new("gh");
     takes
         .current_dir(root)
-        .args(["run", "download", run, "--name", ARTIFACT, "--dir"])
+        .args([
+            "run",
+            "download",
+            &run.to_string(),
+            "--name",
+            ARTIFACT,
+            "--dir",
+        ])
         .arg(&directory);
     oer_os_process::run(parent, &mut takes)?;
     let file = directory.join("history.jsonl");
@@ -303,4 +343,38 @@ fn night(
     })?;
     eprintln!("passes: {counted} merges between were counted");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fork whose branch is called as ours hands us nothing, nor does an artifact that is gone.
+    #[test]
+    fn the_history_is_taken_of_a_run_of_our_own_main_alone() {
+        let artifact = |id: u64, expired: bool, branch: &str, head: Option<u64>| {
+            serde_json::json!({ "expired": expired, "workflow_run": {
+                "id": id, "repository_id": 7, "head_repository_id": head, "head_branch": branch,
+            } })
+        };
+        let of = |artifacts: &[serde_json::Value]| {
+            let listed =
+                serde_json::json!({ "total_count": artifacts.len(), "artifacts": artifacts });
+            latest(listed.to_string().as_bytes()).unwrap()
+        };
+        let others = [
+            artifact(5, false, "main", Some(8)),
+            artifact(4, false, "main", None),
+            artifact(3, false, "analysis/a", Some(7)),
+            artifact(2, true, "main", Some(7)),
+            serde_json::json!({ "expired": false, "workflow_run": null }),
+        ];
+        assert_eq!(of(&others), None);
+        let ours = [
+            artifact(1, false, "main", Some(7)),
+            artifact(0, false, "main", Some(7)),
+        ];
+        assert_eq!(of(&[&others[..], &ours[..]].concat()), Some(1));
+        assert!(latest(b"{}").is_err());
+    }
 }
