@@ -39,11 +39,17 @@ shell may not change that, and each look at it wakes it again.
 
 ## Operations
 
-`PhoneOperation` (`oer-lab-records`): `State`, `Join`, `Ping`, `Forget`. `Join` does what a person does, since the shell
+`PhoneOperation` (`oer-lab-records`): `State`, `Country`, `Hears`, `RestartWifi`, `Join`, `Ping`, `Forget`. `Hears` is a scan of the radio's own, from which the phone lets our network's channel and level out and nothing else: it tells the radio from the screen. `Join` does what a person does, since the shell
 of a phone without root may not join a network: the network's row, a tap, the passphrase, the dialog's button.
+
+A dialog may lie over the list. One alone is closed: the phone's word that a network refused it, where its text has a
+name in it that the stand gives (`script::STANDS`). Of this join it is the error. Any other is named as the error and
+left to a person.
 
 ```console
 cargo stand phone state
+cargo stand phone country
+cargo stand phone hears --channel 6
 cargo stand phone check
 ```
 

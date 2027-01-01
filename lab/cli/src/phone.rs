@@ -13,7 +13,7 @@ use oer_lab_records::{
         spectrum::{Emits, Need, Spectrum},
     },
     laptop::{LaptopNetwork, LaptopOperation, SERVED_ADDRESS},
-    phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
+    phone::{PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneOperation, PhoneWifi},
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
         EchoCount, HeBasicSet, ManagementProtection, PersonalTransition, RouterChannelWidth,
@@ -39,6 +39,18 @@ enum PhoneCommand {
     /// Print where the phone's Wi-Fi is as JSON; a network that is not ours
     /// has no name there. The phone lies on USB, unlocked.
     State,
+    /// Print the country whose rules the phone's Wi-Fi goes by, as JSON: with one that has no channel 13 its list shows no
+    /// network there.
+    Country,
+    /// The laptop serves a network, and the phone's radio scans for it: what it heard, whatever its settings show.
+    Hears {
+        /// One of 1 to 13; the stand file's else.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=13))]
+        channel: Option<u8>,
+        /// The phone's Wi-Fi goes off and on again before.
+        #[arg(long)]
+        restart_wifi: bool,
+    },
     /// The phone joins the router's network, twenty echoes go each way
     /// and it forgets the network: a line for each. The phone lies on USB,
     /// unlocked, and nobody works it meanwhile.
@@ -193,6 +205,50 @@ pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -
             )?;
             let wifi: PhoneWifi = asks(&mut client, PhoneOperation::State)?;
             println!("{}", serde_json::to_string_pretty(&wifi)?);
+            Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+        }
+        PhoneCommand::Country => {
+            let mut client = crate::service::lease(
+                owner,
+                String::from("stand phone country"),
+                vec![Claim::exclusive(PHONE)],
+            )?;
+            let country: PhoneCountry = asks(&mut client, PhoneOperation::Country)?;
+            println!("{}", serde_json::to_string_pretty(&country)?);
+            Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+        }
+        PhoneCommand::Hears {
+            channel: on,
+            restart_wifi,
+        } => {
+            let channel = match on {
+                Some(channel) => channel,
+                None => channel()?,
+            };
+            oer_lab_fixture::hostapd::build(parent, root)?;
+            let air = Spectrum::wifi(FormatArg::Ht20.over(channel)?, Need::Strict, Emits::Normal);
+            let mut client = crate::service::lease(
+                owner,
+                String::from("stand phone hears"),
+                [Claim::exclusive(PHONE), Claim::exclusive(LAPTOP)]
+                    .into_iter()
+                    .chain(air.claims())
+                    .collect(),
+            )?;
+            if restart_wifi {
+                let () = asks(&mut client, PhoneOperation::RestartWifi)?;
+                println!("the phone's Wi-Fi went off and is on again");
+            }
+            let (ssid, passphrase) = (format!("oer-phone-{}", random(4)?), random(16)?);
+            let network = FormatArg::Ht20.of_the_laptop(channel, SecurityArg::Wpa2.is(), None)?;
+            let running = serves(&mut client, channel, network, &ssid, &passphrase)?;
+            for _ in 0..3 {
+                let heard: PhoneHears =
+                    asks(&mut client, PhoneOperation::Hears { ssid: ssid.clone() })?;
+                println!("{}", serde_json::to_string(&heard)?);
+            }
+            running.cancel()?;
+            running.finish(&mut std::io::sink())?;
             Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
         }
         PhoneCommand::Check(args) => {

@@ -21,6 +21,10 @@ struct Played {
     /// How many of the next taps meet another's row, whose dialog opens.
     strays: u32,
     anothers: bool,
+    /// A dialog lies over the list, and what the look finds of it.
+    over: Option<&'static str>,
+    /// The network refuses the phone, which says so.
+    refuses: bool,
     /// Our network was saved before.
     knows: bool,
     typed: Option<String>,
@@ -35,6 +39,8 @@ struct Played {
 const NAME: &str = "oer-phone-1a";
 const KEY: &str = "0123456789abcdef";
 const NUMBER: u32 = 12;
+/// The word of a refusal by a network of the stand's.
+const REFUSAL: &str = "refusal [48,900][1032,980]\nours [48,1000][1032,1100]\n";
 const LEDGER: &str = "/state/phone.json";
 
 #[derive(Clone, Default)]
@@ -59,6 +65,8 @@ impl Shell for Fake {
         } else if script.contains("uiautomator dump") {
             if played.locked {
                 "elsewhere\n".to_owned()
+            } else if let Some(over) = played.over {
+                format!("settings\njoin [48,1206][1032,1386]\n{over}")
             } else if played.anothers {
                 "settings\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n".to_owned()
             } else if played.asks {
@@ -73,7 +81,9 @@ impl Shell for Fake {
             played.below = played.below.saturating_sub(1);
             String::new()
         } else if first("input tap 520 1050") {
-            if played.strays > 0 {
+            if played.refuses {
+                played.over = Some(REFUSAL);
+            } else if played.strays > 0 {
                 played.strays -= 1;
                 played.anothers = true;
             } else if played.knows {
@@ -86,6 +96,9 @@ impl Shell for Fake {
             } else {
                 // The dialog is there already.
             }
+            String::new()
+        } else if first("input tap 540 1296") {
+            assert!(played.over.take().is_some(), "a tap on nothing");
             String::new()
         } else if first("input keyevent KEYCODE_BACK") {
             played.anothers = false;
@@ -329,4 +342,52 @@ fn a_network_that_never_shows_ends_the_search() {
         ..takes_our_key()
     });
     assert!(bench.joins().unwrap_err().contains("does not show"));
+}
+
+/// What an earlier lease left over the list goes, and the phone joins.
+#[test]
+fn the_word_of_an_earlier_refusal_is_closed() {
+    let bench = Bench::new(Played {
+        over: Some(REFUSAL),
+        ..takes_our_key()
+    });
+    bench.joins().unwrap();
+    assert_eq!(bench.fake.0.borrow().over, None);
+}
+
+#[test]
+fn a_dialog_that_is_not_ours_is_named_and_left_to_a_person() {
+    // Another dialog, and the same one of a network that is not the stand's, or with other words on ours.
+    for over in [
+        "",
+        "refusal [48,900][1032,980]\n",
+        "ours [48,1000][1032,1100]\n",
+    ] {
+        let bench = Bench::new(Played {
+            over: Some(over),
+            ..takes_our_key()
+        });
+        let why = bench.joins().unwrap_err();
+        assert!(why.contains("a dialog that is not ours lies over"), "{why}");
+        let played = bench.fake.0.borrow();
+        assert_eq!(played.over, Some(over));
+        let touched = |script: &String| {
+            ["input tap", "input swipe", "input text", script::BACK]
+                .iter()
+                .any(|what| script.starts_with(what))
+        };
+        assert!(!played.ran.iter().any(touched));
+    }
+}
+
+/// A network that refuses the phone is said to, and nothing is left over the list.
+#[test]
+fn a_refusal_of_this_network_is_the_error() {
+    let bench = Bench::new(Played {
+        refuses: true,
+        ..takes_our_key()
+    });
+    let why = bench.joins().unwrap_err();
+    assert!(why.contains("our network refused it"), "{why}");
+    assert_eq!(bench.fake.0.borrow().over, None);
 }

@@ -16,6 +16,14 @@ use crate::router::EchoCount;
 pub enum PhoneOperation {
     /// Where its Wi-Fi is. Result: a [`PhoneWifi`].
     State,
+    /// The country whose rules its Wi-Fi goes by: what it takes from the networks around it, and by which it leaves channels out.
+    /// Result: a [`PhoneCountry`].
+    Country,
+    /// Whether its radio hears the network `ssid`, by a scan of its own, whatever its screen shows: no other network leaves the
+    /// phone. Result: a [`PhoneHears`].
+    Hears { ssid: String },
+    /// Switch its Wi-Fi off and on again, and wait until it is on. Result: null.
+    RestartWifi,
     /// Join the network `ssid` by the phone's own Wi-Fi settings, with
     /// `passphrase`, or without one where the network is open, and wait for an
     /// address. The network is saved on the phone until it is forgotten, by
@@ -38,11 +46,29 @@ impl core::fmt::Debug for PhoneOperation {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::State => f.write_str("State"),
+            Self::Country => f.write_str("Country"),
+            Self::Hears { ssid } => write!(f, "Hears({ssid})"),
+            Self::RestartWifi => f.write_str("RestartWifi"),
             Self::Join { ssid, .. } => write!(f, "Join({ssid})"),
             Self::Ping { address, count } => write!(f, "Ping({address}, {})", count.get()),
             Self::Forget { ssid } => write!(f, "Forget({ssid})"),
         }
     }
+}
+
+/// The two letters of a country, as the phone says them.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhoneCountry {
+    pub code: String,
+}
+
+/// Whether the phone's radio hears a network of ours.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "hears", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum PhoneHears {
+    Nothing,
+    It { frequency_mhz: u16, dbm: i16 },
 }
 
 /// Where the phone's Wi-Fi is.

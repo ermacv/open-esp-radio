@@ -3,7 +3,9 @@
 
 use std::net::Ipv4Addr;
 
-use oer_lab_records::phone::{PhoneEchoes, PhoneLink, PhoneSecurity, PhoneWifi};
+use oer_lab_records::phone::{
+    PhoneCountry, PhoneEchoes, PhoneHears, PhoneLink, PhoneSecurity, PhoneWifi,
+};
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
@@ -86,6 +88,45 @@ pub fn saved(text: &str) -> Result<Option<u32>> {
     }
 }
 
+/// What [`crate::script::COUNTRY`] answered.
+///
+/// # Errors
+/// It is no code of two letters or digits.
+pub fn country(text: &str) -> Result<PhoneCountry> {
+    let code = text.trim_end();
+    if code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        Ok(PhoneCountry {
+            code: code.to_owned(),
+        })
+    } else {
+        Err(unread("country", text))
+    }
+}
+
+/// What [`crate::script::hears`] answered: the nearest of its access points.
+///
+/// # Errors
+/// It is of another form.
+pub fn hears(text: &str) -> Result<PhoneHears> {
+    let refused = || unread("scan", text);
+    let heard = text
+        .lines()
+        .map(|line| {
+            let (frequency, level) = line.trim_end().split_once(' ').ok_or_else(refused)?;
+            let frequency = frequency.parse::<u16>().map_err(|_| refused())?;
+            let level = level.parse::<i16>().map_err(|_| refused())?;
+            Ok((level, frequency))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(heard
+        .into_iter()
+        .max()
+        .map_or(PhoneHears::Nothing, |(dbm, frequency_mhz)| PhoneHears::It {
+            frequency_mhz,
+            dbm,
+        }))
+}
+
 /// A rectangle of the screen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Bounds {
@@ -150,6 +191,33 @@ pub struct Sought {
     pub key: Option<Bounds>,
     pub join: Option<Bounds>,
     pub list: Option<Bounds>,
+    /// The title of the dialog that says that a network refused the phone.
+    pub refusal: Option<Bounds>,
+    /// A text that has the name of one of the stand's networks in it.
+    pub ours: Option<Bounds>,
+}
+
+/// What lies over the list of networks, if it is not the dialog that asks for a passphrase.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Over {
+    /// None that we know of.
+    Nothing,
+    /// The phone says that a network of the stand's refused it: by this button that is closed.
+    Refusal(Bounds),
+    /// Another dialog, which is a person's to answer.
+    Another,
+}
+
+impl Sought {
+    pub fn over(&self) -> Over {
+        match (self.key, self.list, self.join) {
+            (None, None, Some(button)) if self.refusal.is_some() && self.ours.is_some() => {
+                Over::Refusal(button)
+            }
+            (None, None, Some(_)) => Over::Another,
+            _ => Over::Nothing,
+        }
+    }
 }
 
 /// What [`crate::script::look`] answered.
@@ -173,6 +241,8 @@ pub fn screen(text: &str) -> Result<Screen> {
             "key" => &mut sought.key,
             "join" => &mut sought.join,
             "list" => &mut sought.list,
+            "refusal" => &mut sought.refusal,
+            "ours" => &mut sought.ours,
             _ => return Err(refused()),
         };
         // The first of a kind, from the top of the screen on. One that is scrolled out of sight has no height.
