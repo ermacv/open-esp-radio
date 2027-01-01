@@ -1335,7 +1335,10 @@ pub(super) fn keys(byte: u8) -> FrameKeys {
 fn installed(engine: &Station<'_, '_>) -> (bool, usize) {
     let station = &engine.parts.0;
     let groups = station.groups.iter().filter(|group| group.live().is_some());
-    (station.keys[0].is() == KeyIs::Installed, groups.count())
+    (
+        station.keys.place(Index::residue(0)).is() == KeyIs::Installed,
+        groups.count(),
+    )
 }
 
 pub(super) const EAPOL: FrameClass = FrameClass::Eapol(UP6, PeerQos::Qos);

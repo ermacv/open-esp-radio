@@ -73,6 +73,18 @@ fn address(of: u64) -> Result<u32> {
     Ok(u32::try_from(of)?)
 }
 
+/// The program `bytes` has every step of `words`.
+///
+/// # Errors
+///
+/// One is no function of it.
+pub(crate) fn steps_are_there(bytes: &[u8], words: &Words) -> Result<()> {
+    let elf = Executable::read(bytes)?;
+    let sections = DebugSections::load(elf.contents())?;
+    let named = dwarf::functions(&sections.dwarf()?)?;
+    words.has_its_steps(named.iter().map(String::as_str))
+}
+
 impl Image {
     pub(crate) fn read(bytes: &[u8], bus: Bus, words: &Words) -> Result<Self> {
         let elf = Executable::read(bytes)?;

@@ -36,6 +36,8 @@ fn a_station_joins_by_the_one_way_it_was_asked_for() {
     assert!(has(&wpa3, "key_mgmt=SAE") && has(&wpa3, "ieee80211w=2"));
     let overriding = file(StationSecurity::Wpa3Overriding);
     assert_eq!(overriding, format!("rsn_overriding=2\n{wpa3}"));
+    let open = file(StationSecurity::Wpa2Unprotected);
+    assert!(has(&open, "key_mgmt=WPA-PSK") && has(&open, "ieee80211w=0"));
     assert!(!wpa3.contains("psk="));
     assert!(has(&wpa2, "key_mgmt=WPA-PSK WPA-PSK-SHA256") && has(&wpa2, "ieee80211w=1"));
     assert!(!wpa2.contains("SAE") && !wpa2.contains("sae_password"));
@@ -45,7 +47,7 @@ fn a_station_joins_by_the_one_way_it_was_asked_for() {
     };
     let named = Client::new(&named).unwrap().configuration();
     assert!(has(&named, "sae_password_id=\"one.of-2\"") && !wpa3.contains("sae_password_id"));
-    for file in [wpa2, wpa3] {
+    for file in [wpa2, open, wpa3] {
         assert!(has(&file, "ssid=6f757273") && has(&file, "scan_freq=2472"));
         assert!(file.contains(&format!("=\"{KEY}\"\n")));
     }

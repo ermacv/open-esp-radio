@@ -6,6 +6,8 @@ mod network;
 mod others;
 mod phone;
 mod probed;
+mod restart;
+mod waits;
 
 pub use loads::main as under_load;
 pub use phone::main as with_the_phone;
