@@ -313,7 +313,7 @@ const fn config() -> ApConfig<ModelCaps> {
             Some(address) => address,
             None => panic!("an individual address"),
         },
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         country: &COUNTRY,
         edca: match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
             Some(edca) => edca,

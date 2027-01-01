@@ -200,14 +200,21 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
             oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::HE
         );
         assert_eq!(
-            peer.associated.format.he().unwrap().state.bss_color().get(),
+            peer.associated
+                .format
+                .he()
+                .unwrap()
+                .association
+                .color()
+                .transmit_color()
+                .get(),
             27
         );
         assert!(
             peer.associated
                 .format
                 .he()
-                .is_some_and(|he| he.state.extended_range_single_user_disabled())
+                .is_some_and(|he| !he.peer.extended_range_single_user_permitted)
         );
         assert!(world.take().iter().any(|seen| matches!(
             seen,
@@ -430,19 +437,28 @@ fn the_response_s_bss_color_is_the_link_s() {
         peer.format.mode(),
         oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::HE
     );
-    assert_eq!(peer.format.he().unwrap().state.bss_color().get(), 5);
+    assert_eq!(
+        peer.format
+            .he()
+            .unwrap()
+            .association
+            .color()
+            .transmit_color()
+            .get(),
+        5
+    );
     // Its other HE Operation parameters are the response's too: default PE
     // 2 and ER-SU permitted where the beacon said 4 and disabled.
     let mut operation = HE_OPERATION;
     operation[3] = 0x02;
     operation[5] = 0x00;
     let Answer { peer, .. } = answered(&[&HE_CAPABILITY, &operation]);
-    let state = peer.unwrap().format.he().unwrap().state;
+    let he = *peer.unwrap().format.he().unwrap();
     assert_eq!(
-        state.default_packet_extension_duration(),
+        he.association.default_packet_extension(),
         oer_protocols_ieee80211_wire::he::DefaultPeDuration::Us8
     );
-    assert!(state.extended_range_single_user_permitted());
+    assert!(he.peer.extended_range_single_user_permitted);
 }
 
 #[test]
@@ -504,7 +520,7 @@ fn an_access_point_of_he_mcs_0_to_7_is_an_he_link() {
     assert!(answer.connected);
     let format = answer.peer.unwrap().format;
     assert_eq!(
-        format.he().unwrap().capabilities.receive_nss1(),
+        format.he().unwrap().peer.capabilities.receive_nss1(),
         oer_protocols_ieee80211_wire::he::HeMcsNssSupport::Mcs0To7
     );
 }
@@ -902,8 +918,9 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
                 .format
                 .he()
                 .unwrap()
-                .state
-                .bss_color()
+                .association
+                .color()
+                .transmit_color()
                 .get(),
             5
         );

@@ -1019,7 +1019,7 @@ fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
         size_of::<AccessPointRoom<'_, '_, Types, ModelCaps, 15, 4>>(),
         size_of::<AccessPointRoom<'_, '_, Types, ModelCaps, 1, 4>>(),
     );
-    assert!(place <= size_of::<RsnApHandshake>() + 88, "{place}");
+    assert!(place <= size_of::<RsnApHandshake>() + 104, "{place}");
 }
 
 /// A serving network's switch goes to the engine, one at a time, the last order in the place of

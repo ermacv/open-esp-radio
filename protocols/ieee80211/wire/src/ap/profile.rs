@@ -10,6 +10,7 @@ use oer_portable_values_bounded::Set;
 use crate::{
     channel::{Band, Channel},
     extensions::wmm::WmmParameterSet,
+    he::HeAdvertisement,
     ht::HtLocalCapabilities,
     phy::LegacyRate,
     rates::{AdvertisedRate, SupportedRate},
@@ -169,10 +170,13 @@ pub struct Advertisement {
     pub ht: HtLocalCapabilities,
     /// What the clients contend by.
     pub wmm: WmmParameterSet,
+    /// What its networks of 20 MHz say of HE; none of an access point without it.
+    pub he: Option<HeAdvertisement>,
     capability_information: crate::management::CapabilityInformation,
 }
 
 impl Advertisement {
+    /// An access point without HE ([`Self::with_he`]).
     /// Privacy belongs to the selected security mode, not the hardware profile.
     pub const fn new(
         legacy_rates: LegacyRates,
@@ -188,8 +192,18 @@ impl Advertisement {
             legacy_rates,
             ht,
             wmm,
+            he: None,
             capability_information,
         })
+    }
+
+    /// The same with `he`.
+    #[must_use]
+    pub const fn with_he(self, he: HeAdvertisement) -> Self {
+        Self {
+            he: Some(he),
+            ..self
+        }
     }
 
     /// The Capability Information field under `security`: its Privacy

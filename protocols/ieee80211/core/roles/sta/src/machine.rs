@@ -167,7 +167,7 @@ use {
 };
 
 use crate::association::{
-    NotNegotiated, StaAssociatedPeer, StaAssociatedPeerError, StaHePower, StaPhyRequest,
+    NotNegotiated, StaAssociatedPeer, StaAssociatedPeerError, StaHePeer, StaHePower, StaPhyRequest,
     erp_protection, negotiate,
 };
 use crate::epoch::{LinkEpoch, LinkEpochs};
@@ -6975,7 +6975,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn probe(
         &mut self,
         transmission: &mut Transmission,
-        (channel, whose, link): (C, Whose, PeerFormat),
+        (channel, whose, link): (C, Whose, PeerFormat<StaHePeer>),
         until: Instant,
     ) -> Result<Probed<T, C>, StaDisconnectReason> {
         // Where the domain lets one only listen, the visit does.
@@ -7540,7 +7540,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     fn encode_probe(
         &mut self,
         asks: Asks<C::Caps>,
-        link: Option<PeerFormat>,
+        link: Option<PeerFormat<StaHePeer>>,
         until: Instant,
         purpose: TxPurpose,
     ) -> Result<Command<T, C::Caps>, NotGiven> {

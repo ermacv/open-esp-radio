@@ -162,7 +162,6 @@ pub struct HeAssociation {
     color: HeBssColor,
     association_id: AssociationId,
     minimum_mpdu_start_spacing: MinimumMpduStartSpacing,
-    packet_padding: oer_protocols_ieee80211_wire::he::HePacketPaddings,
     default_packet_extension: oer_protocols_ieee80211_wire::he::DefaultPeDuration,
     max_co_hosted_bssid_indicator: Option<MaxCoHostedBssidIndicator>,
     extended_range_single_user_disabled: bool,
@@ -202,7 +201,6 @@ impl HeAssociation {
             color: HeBssColor::named(peer.operation.color_information()),
             association_id,
             minimum_mpdu_start_spacing,
-            packet_padding: peer.packet_padding,
             default_packet_extension: peer.default_packet_extension_duration(),
             max_co_hosted_bssid_indicator: peer.max_co_hosted_bssid_indicator,
             extended_range_single_user_disabled: peer.extended_range_single_user_disabled(),
@@ -228,11 +226,6 @@ impl HeAssociation {
     /// The access point's minimum MPDU start spacing.
     pub const fn minimum_mpdu_start_spacing(&self) -> MinimumMpduStartSpacing {
         self.minimum_mpdu_start_spacing
-    }
-
-    /// The packet padding that the access point asks for of each constellation.
-    pub const fn packet_padding(&self) -> oer_protocols_ieee80211_wire::he::HePacketPaddings {
-        self.packet_padding
     }
 
     /// The HE Operation's default PE duration.

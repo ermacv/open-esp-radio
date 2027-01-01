@@ -19,6 +19,7 @@ fn individual(octets: [u8; 6]) -> IndividualAddress {
 /// `answer` to an association on the 20 MHz channel 6 of a protected BSS.
 fn response(answer: ApAssociationAnswer) -> ApAssociationResponse<'static> {
     ApAssociationResponse {
+        he: None,
         advertisement: &TEST_ADVERTISEMENT,
         access_point: Eui48::new([2, 0, 0, 0, 0, 1]),
         peer: Eui48::new([2, 0, 0, 0, 0, 2]),
@@ -160,7 +161,7 @@ fn wmms_parameters_answer_wmms_element_alone() {
     }
 }
 
-/// The refusal for now is the longest response, and a station reads its
+/// The refusal for now is the longest response without HE, and a station reads its
 /// time.
 #[test]
 fn a_refusal_for_now_names_its_comeback_time() {
@@ -175,8 +176,9 @@ fn a_refusal_for_now_names_its_comeback_time() {
         ))
     }
     .write(&mut frame);
-    // Its network can be in one class, and the capacity has the most.
-    let longest = AP_ASSOCIATION_RESPONSE_LEN - SupportedOperatingClasses::CAPACITY + CLASSES;
+    // Its network can be in one class, and the capacity has the most; nobody is refused with HE.
+    let longest = AP_ASSOCIATION_RESPONSE_LEN - SupportedOperatingClasses::CAPACITY + CLASSES
+        - HE_NETWORK_ELEMENTS_LEN;
     assert_eq!(length.get(), longest);
     let read = crate::station::association::parse_association_response(
         &frame,
@@ -560,6 +562,7 @@ fn association_retains_the_common_advertised_legacy_rates() {
             },
             legacy_rates: rates(&[0x02, 0x04, 0x0c, 0x30, 0x48, 0x6c]),
             ht_capabilities: None,
+            he_capabilities: None,
             preamble: crate::phy::DsssPreamble::Long,
         })
     );
@@ -621,6 +624,46 @@ fn association_retains_the_peers_complete_ht40_receive_facts() {
     assert!(ht.supports_short_guard_interval(crate::channel::ChannelWidth::Mhz40Above));
     // HT without WMM's element: no QoS client (WMM 1.2.0, 3.1.1).
     assert_eq!(asked.wmm.qos(), crate::data::PeerQos::NonQos);
+}
+
+/// An HE client is known by its element, wherever it lies among the others; one that is cut is none. The two elements of
+/// the network are answered where the caller gives them, in front of WMM's, and nothing else changes.
+#[test]
+fn a_client_s_he_is_read_and_the_network_s_is_answered() {
+    let mut request = [0_u8; 28].to_vec();
+    request[4..10].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+    request[10..16].copy_from_slice(&[2, 0, 0, 0, 0, 2]);
+    request[16..22].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+    request.extend([1, 4, 0x82, 0x84, 0x0c, 0x6c, 255, 1, 36]);
+    let element = crate::he::tests::SEED_CAPABILITY;
+    let he = |elements: &[u8]| {
+        let request = [&request, elements].concat();
+        let access_point = Eui48::new([2, 0, 0, 0, 0, 1]);
+        match parse_ap_management_request(&TEST_ADVERTISEMENT, &request, access_point) {
+            Some(ApManagementRequest::Association {
+                he_capabilities, ..
+            }) => he_capabilities,
+            other => panic!("an association is asked for: {other:?}"),
+        }
+    };
+    let whole = crate::he::parse_he_capabilities(&element).ok();
+    assert!(whole.is_some());
+    assert_eq!(he(&element), whole);
+    assert_eq!(he(&[]), None);
+    assert_eq!(he(&element[..element.len() - 1]), None);
+    assert_eq!(he(&[255, 3, 35, 0, 0]), None);
+
+    let network = crate::he::tests::ADVERTISED.network(crate::he::BssColor::new(5).unwrap());
+    let accepted = ApAssociationAnswer::Accepted(AssociationId::new(1).unwrap());
+    let without = body(&response(accepted));
+    let with = body(&ApAssociationResponse {
+        he: Some(&network),
+        ..response(accepted)
+    });
+    let wmm = TEST_ADVERTISEMENT.wmm.element();
+    let before = without.len() - wmm.len();
+    assert_eq!(with[..before], without[..before]);
+    assert_eq!(with[before..], [&network.elements()[..], &wmm].concat());
 }
 
 #[test]

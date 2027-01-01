@@ -11,7 +11,7 @@ use super::{Mac, beamforming_report::MacBeamformingReportRate, values::MacHeBssC
 use crate::registers::{
     broadcast_ru_high, bssid_high,
     ersu_and_vht_control::AutoAckAllowErsu,
-    he_default_control, he_packet_padding,
+    he_default_control,
     multi_bssid_control::{BssColorEnable, BssidSelect, PartialBssColorEnable},
 };
 
@@ -66,48 +66,6 @@ impl MacHeDefaultPacketExtension {
     }
 }
 
-/// The peer's nominal packet padding, which the register counts in
-/// microseconds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MacHePacketPadding {
-    None,
-    Us8,
-    Us16,
-}
-
-impl MacHePacketPadding {
-    const fn field(self) -> U32<{ he_packet_padding::BPSK_DURATION_WIDTH }> {
-        match self {
-            Self::None => U32::ZERO,
-            Self::Us8 => U32::constant::<8>(),
-            Self::Us16 => U32::constant::<16>(),
-        }
-    }
-}
-
-/// The nominal packet padding of each constellation that the register has a duration for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MacHePacketPaddings {
-    pub bpsk: MacHePacketPadding,
-    pub qpsk: MacHePacketPadding,
-    pub qam16: MacHePacketPadding,
-    pub qam64: MacHePacketPadding,
-    pub qam256: MacHePacketPadding,
-}
-
-impl MacHePacketPaddings {
-    /// `padding` of every constellation.
-    pub const fn all(padding: MacHePacketPadding) -> Self {
-        Self {
-            bpsk: padding,
-            qpsk: padding,
-            qam16: padding,
-            qam64: padding,
-            qam256: padding,
-        }
-    }
-}
-
 /// The exponent of a co-hosted set of BSSIDs: at most eight of the address's
 /// bits differ in it.
 pub type MacMaxCoHostedBssidIndicator = Index<9>;
@@ -119,7 +77,6 @@ pub type MacMaxCoHostedBssidIndicator = Index<9>;
 /// `libpp.a[hal_mac_ctl.o]` leaves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHePeerConfig {
-    pub packet_padding: MacHePacketPaddings,
     pub default_packet_extension: MacHeDefaultPacketExtension,
     /// The Association Response's BSS color, whether it is enabled and
     /// whether it is partial.
@@ -339,31 +296,6 @@ impl<P: Placement> Mac<P> {
         });
     }
 
-    /// The packet padding of each constellation. The vendor has one number for all five, and ours
-    /// says each as the peer asks for it (IEEE Std 802.11-2024, 26.12 and Table 26-13).
-    ///
-    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_packet_padding_us`
-    /// (size `0x70`) replaces the five five-bit durations of `0x2010_4c90`
-    /// in five fresh-read RMWs, BPSK first.
-    pub fn set_he_packet_padding(&mut self, padding: MacHePacketPaddings) {
-        let words = &mut self.words;
-        words.modify_he_packet_padding(|w| {
-            w.set_bpsk_duration(padding.bpsk.field());
-        });
-        words.modify_he_packet_padding(|w| {
-            w.set_qpsk_duration(padding.qpsk.field());
-        });
-        words.modify_he_packet_padding(|w| {
-            w.set_qam16_duration(padding.qam16.field());
-        });
-        words.modify_he_packet_padding(|w| {
-            w.set_qam64_duration(padding.qam64.field());
-        });
-        words.modify_he_packet_padding(|w| {
-            w.set_qam256_duration(padding.qam256.field());
-        });
-    }
-
     /// Begin an HE BSS's connection before authentication: HE BSSID
     /// matching for interface zero, the color bitmap cleared and the BSS
     /// color the scan heard.
@@ -410,7 +342,8 @@ impl<P: Placement> Mac<P> {
     /// The first identifier of the broadcast units is the network's index in its set, zero outside one, as
     /// `ic_set_sta` passes the node's place in the set.
     ///
-    /// SOURCE(esp32s31): `BLOB_LIBPP_HE_ASSOCIATION_RUN_20261228`, the nine calls run against this.
+    /// SOURCE(esp32s31): `BLOB_LIBPP_HE_ASSOCIATION_RUN_20261228`, the nine calls run against this, but for the two of
+    /// `hal_he_set_packet_padding_us`: the padding is the start's ([`Self::set_he_packet_padding`]).
     ///
     /// With it alone the MAC answers a Trigger for the station by itself, no
     /// queue prepared (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`); a MU-BAR only for
@@ -422,7 +355,6 @@ impl<P: Placement> Mac<P> {
             association_id,
             minimum_mpdu_start_spacing,
         } = association;
-        self.set_he_packet_padding(peer.packet_padding);
         self.set_he_bss_color(
             peer.bss_color_enabled,
             peer.bss_color,
@@ -445,7 +377,6 @@ impl<P: Placement> Mac<P> {
         self.set_extended_range_single_user(peer.extended_range_single_user);
 
         self.set_spacing_and_identifier(minimum_mpdu_start_spacing, association_id, network);
-        self.set_he_packet_padding(peer.packet_padding);
         self.init_buffer_status_report();
     }
 
@@ -497,6 +428,8 @@ impl<P: Placement> Mac<P> {
     /// RMW clearing bit 31 of `0x2010_4020`), `hal_mac_color_clr_bitmap`,
     /// then `hal_he_set_bss_color(0, 0, 0, 0)`.
     ///
+    /// The packet padding is no association's and is not written.
+    ///
     /// The vendor stops there, with both color enables clear, and leaves the identifier, the
     /// broadcast units, the padding and the BSR as the association had them: his MAC goes on
     /// answering Triggers for that identifier (`HW_WIFIMAC_TRIGGER_ANSWERS_20261224`). Ours writes
@@ -528,7 +461,6 @@ impl<P: Placement> Mac<P> {
         });
         self.set_unassociated_resource_units();
 
-        self.set_he_packet_padding(MacHePacketPaddings::all(MacHePacketPadding::None));
         self.words.modify_he_default_control(|w| {
             w.set_default_pe_duration(MacHeDefaultPacketExtension::None.field());
         });

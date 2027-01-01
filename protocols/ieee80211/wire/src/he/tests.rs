@@ -280,7 +280,7 @@ fn recovers_vendor_ap_he20_peer_state() {
 
 /// The HE Capabilities and HE Operation elements of the vendor AP the peer
 /// state test recovers, plus a capability that carries no PPE thresholds.
-const SEED_CAPABILITY: [u8; 28] = [
+pub(crate) const SEED_CAPABILITY: [u8; 28] = [
     0xff, 0x1a, 0x23, 0x05, 0x00, 0x18, 0x12, 0x00, 0x10, 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x41, 0x95,
     0x08, 0x00, 0xcc, 0x00, 0xfa, 0xff, 0xfa, 0xff, 0x19, 0x1c, 0xc7, 0x71,
 ];
@@ -863,4 +863,44 @@ fn the_highest_mcs_is_rounded_down_to_a_range_with_a_code() {
     assert_eq!([7, 8].map(up_to), [HeMcsNssSupport::Mcs0To7; 2]);
     assert_eq!([9, 10].map(up_to), [HeMcsNssSupport::Mcs0To9; 2]);
     assert_eq!(up_to(11), HeMcsNssSupport::Mcs0To11);
+}
+
+/// An access point of HE-MCS 0 to 9 that runs its network by no threshold.
+pub(crate) const ADVERTISED: HeAdvertisement = HeAdvertisement::new(
+    HeLocalCapabilities {
+        mac: HeMacCapabilities::from_bytes([0; 6]).with_om_control(true),
+        phy: HePhyCapabilities::from_bytes([0; 11]),
+        receive: HeMcsNssSupport::Mcs0To9,
+        transmit: HeMcsNssSupport::Mcs0To9,
+    },
+    HeOperationFields::from_bytes([0xf0, 0x3f, 0, 0, 0, 0]),
+    HeMcsNssSupport::Mcs0To7,
+);
+
+/// The two elements of a network, as a station of ours reads them: what the access point has, its color in use and whole, and
+/// the set that it asks of everybody.
+#[test]
+fn a_network_s_elements_say_what_it_was_made_of() {
+    let color = BssColor::new(37).unwrap();
+    let network = ADVERTISED.network(color);
+    let (capability, operation) = network.elements().split_at(HE_CAPABILITIES_IE_MIN_LEN);
+    let said = parse_he_capabilities(capability).unwrap();
+    assert_eq!(said.receive_nss1(), HeMcsNssSupport::Mcs0To9);
+    assert_eq!(said.transmit_nss1(), HeMcsNssSupport::Mcs0To9);
+    let state = parse_he_peer_state(capability, operation).unwrap();
+    assert_eq!((state.bss_color(), network.color()), (color, color));
+    assert!(state.bss_color_enabled() && !state.partial_bss_color());
+    assert_eq!(state.rts_threshold(), TxopRtsSaid::Off);
+    let basic = parse_he_operation(operation).unwrap().basic_mcs_nss();
+    assert!(basic.is_met_by(HeMcsMap::from_bytes([0xfc, 0xff])));
+    assert_eq!(basic.to_bytes(), [0xfc, 0xff]);
+}
+
+/// Every draw is a color, and every color is drawn (IEEE Std 802.11-2024, 26.17.3.2).
+#[test]
+fn a_network_draws_each_of_the_sixty_three_colors() {
+    let drawn: std::collections::BTreeSet<u8> = (0..=u8::MAX)
+        .map(|octet| BssColor::drawn(octet).get())
+        .collect();
+    assert!(drawn.into_iter().eq(1..=63));
 }

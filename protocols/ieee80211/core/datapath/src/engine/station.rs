@@ -298,10 +298,6 @@ pub enum Watched {
 }
 
 /// What the engine is told of the station's link, in the place in which it crosses.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it lies in one place, which is as large as a link is, and is read there"
-)]
 pub enum LinkFacts<K> {
     /// The link to the access point, which the station associated with.
     Made(DataLink<K>),
