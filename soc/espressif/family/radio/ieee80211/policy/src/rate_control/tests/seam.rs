@@ -232,6 +232,33 @@ fn highest_he(control: &Control) -> (Option<u8>, Option<u8>) {
     )
 }
 
+/// A PPDU of ours with one HE-LTF is taken by nobody, so a peer that says it receives them is sent none.
+#[test]
+fn a_peer_that_receives_one_he_ltf_is_sent_two() {
+    let peer = he_link_of(he_peer_with(0x70, [0xfd, 0xff], &HE_OPERATION));
+    assert!(
+        peer.format
+            .he()
+            .unwrap()
+            .capabilities
+            .supports_one_ltf_800ns_gi()
+    );
+    let mut short = 0;
+    for db in 0..=70 {
+        let control = control(&peer, metric(db));
+        let sent = rates(&control.alone(Width::Mhz20))
+            .into_iter()
+            .chain([control.aggregate(Width::Mhz20)]);
+        for rate in sent {
+            if let PhyRate::He(rate) = rate {
+                assert_ne!(rate.gi_ltf(), HeGiLtf::Ltf1xGi800Ns, "{db} dB: {rate:?}");
+                short += u32::from(rate.gi_ltf() == HeGiLtf::Ltf2xGi800Ns);
+            }
+        }
+    }
+    assert!(short > 0);
+}
+
 #[test]
 fn a_peer_of_he_mcs_0_to_7_is_sent_none_above_it() {
     let peer = he_link_of(he_peer_of([0xfc, 0xff]));
@@ -652,7 +679,6 @@ fn every_ht_schedule_rate_takes_the_short_guard_interval_exactly_where_the_peer_
             schedule.kind(),
             schedule_state(schedule).rate,
             PpduBandwidth::Mhz20,
-            HeGiLtf::Ltf2xGi800Ns,
         );
         if let Some(PhyRate::Ht(rate)) = raw {
             let (PhyRate::Ht(short), PhyRate::Ht(long)) = (
@@ -840,12 +866,18 @@ fn he_peer_of(map: [u8; 2]) -> HePeer {
 
 /// The same in a network of `operation`.
 fn he_peer_by(map: [u8; 2], operation: &[u8]) -> HePeer {
+    he_peer_with(0x30, map, operation)
+}
+
+/// The same with `phy` as the second octet of its HE PHY Capabilities, whose bit 6 is the reception of one HE-LTF with
+/// 0.8 us (IEEE Std 802.11-2024, 9.4.2.247.3).
+fn he_peer_with(phy: u8, map: [u8; 2], operation: &[u8]) -> HePeer {
     use oer_protocols_ieee80211_wire::he::{parse_he_capabilities, parse_he_peer_state};
     let capability = [
-        255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x30, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
+        255, 22, 35, 0x03, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, phy, 0x8a, 0x1b, 0x0d, 0xc0, 0x1f,
         0x00, 0x02, 0x82, 0x01, map[0], map[1], map[0], map[1],
     ];
-    let state = parse_he_peer_state(&capability, operation).unwrap();
+    let state = parse_he_peer_state(operation).unwrap();
     HePeer {
         capabilities: parse_he_capabilities(&capability).unwrap(),
         extended_range_single_user_permitted: state.extended_range_single_user_permitted(),

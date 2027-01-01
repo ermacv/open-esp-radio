@@ -10,7 +10,7 @@ use oer_hil_host_echo::traffic::ECHO;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Operating, Operation, check};
 use oer_hil_services_access_point::{CLIENTS, Security};
 use oer_hil_services_link::{Host, Way};
-use oer_lab_records::router::{HeldRate, RouterOperation};
+use oer_lab_records::router::{HeGuard, HeldRate, RouterOperation};
 use oer_lab_records::station::{
     ACCESS_POINT_OVER_THE_ROUTER, StationJoined, StationLeft, StationPower, StationSecurity,
     address_of_many,
@@ -25,23 +25,32 @@ use crate::network::{
 use crate::others::{came, unread};
 use crate::{awaits, awaits_within, clients, ends, halts, none_lost, refused, runs};
 
-const CASES: [Case; 3] = [
-    Case {
-        name: "fifteen",
-        within: Duration::from_secs(600),
-        run: by_wpa2,
-    },
-    Case {
-        name: "fifteen-by-sae",
-        within: Duration::from_secs(600),
-        run: by_sae,
-    },
-    Case {
-        name: "fifteen-at-held-rates",
-        within: Duration::from_secs(600),
-        run: at_held_rates,
-    },
-];
+/// The cases, the clients of the third by `at_held_rates`.
+const fn cases(at_held_rates: fn(&mut Cx<'_>) -> Result<(), Failure>) -> [Case; 3] {
+    [
+        Case {
+            name: "fifteen",
+            within: Duration::from_secs(600),
+            run: by_wpa2,
+        },
+        Case {
+            name: "fifteen-by-sae",
+            within: Duration::from_secs(600),
+            run: by_sae,
+        },
+        Case {
+            name: "fifteen-at-held-rates",
+            within: Duration::from_secs(600),
+            run: at_held_rates,
+        },
+    ]
+}
+
+const CASES: [Case; 3] = cases(|cx| at_held_rates(cx, HeldRate::Ht { mcs: 7 }));
+const CASES_OF_HE: [Case; 3] = cases(|cx| {
+    let guard = HeGuard::Ns800;
+    at_held_rates(cx, HeldRate::He { mcs: 7, guard })
+});
 
 /// The program of the scenario `name`, which puts `image`, by its `build`, through the cases of the crowd.
 pub fn main(
@@ -53,6 +62,19 @@ pub fn main(
         name,
         image,
         &[Group::built(build, &CASES).leasing(&NEEDS_OF_BOTH)],
+    )
+}
+
+/// The same of an `image` that has HE, by which the clients come.
+pub fn of_he(
+    name: &'static str,
+    image: &'static str,
+    build: &'static [(&'static str, &'static [&'static str])],
+) -> Main {
+    runs(
+        name,
+        image,
+        &[Group::built(build, &CASES_OF_HE).leasing(&NEEDS_OF_BOTH)],
     )
 }
 
@@ -96,12 +118,12 @@ fn by_sae(cx: &mut Cx<'_>) -> Result<(), Failure> {
     answered.and(left)
 }
 
-/// All fifteen send at once, each aggregate at HT MCS 7 and each lone frame at 11 Mb/s, the fastest that the router's radio holds
+/// All fifteen send at once, each aggregate at `rate`, MCS 7 of their format, and each lone frame at 11 Mb/s, the fastest that the router's radio holds
 /// for one: a mask of its rates has to have a basic rate of the network, and sends a lone frame by that. How fast they come so is
 /// the access point's.
-fn at_held_rates(cx: &mut Cx<'_>) -> Result<(), Failure> {
+fn at_held_rates(cx: &mut Cx<'_>, rate: HeldRate) -> Result<(), Failure> {
     let (network, _) = Network::named(cx, Security::Wpa2)?;
-    let crowd = Crowd::comes(cx, &network, Some(HeldRate::Ht { mcs: 7 }))?;
+    let crowd = Crowd::comes(cx, &network, Some(rate))?;
     let answered = crowd.answered(cx, "answered")?;
     let (sent, came) = crowd.sends(cx)?;
     let left = crowd.leaves(cx)?;
@@ -120,7 +142,7 @@ fn at_held_rates(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// What came of all at once.
 struct Sent {
     mbit_per_s: f64,
-    /// Most of each one's data that the laptop heard went at HT MCS 7, or at 11 Mb/s.
+    /// Most of each one's data that the laptop heard went at MCS 7 of HT or of HE, or at 11 Mb/s.
     at_held_rates: bool,
 }
 
@@ -295,7 +317,11 @@ impl Crowd {
         let at_mcs_7 = of
             .iter()
             .map(|rates| {
-                rates.most(|rate| matches!(rate, PhyRate::Ht(rate) if rate.mcs().index() == 7))
+                rates.most(|rate| match rate {
+                    PhyRate::Ht(rate) => rate.mcs().index() == 7,
+                    PhyRate::He(rate) => rate.mcs().index() == 7,
+                    PhyRate::Legacy(_) => false,
+                })
             })
             .collect::<Vec<_>>();
         let held = of.iter().zip(&at_mcs_7).all(|(rates, fast)| {

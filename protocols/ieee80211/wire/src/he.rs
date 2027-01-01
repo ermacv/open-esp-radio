@@ -4,9 +4,7 @@
 //! The elements' parsers read what serves every channel width up to 80 MHz:
 //! the HE MAC and PHY Capabilities Information, the ≤ 80 MHz HE-MCS maps
 //! and the Operation's fixed fields. The 160 MHz and 80+80 MHz maps are not
-//! read. The one width-dependent value is the packet padding
-//! ([`HePeerState::packet_padding`]), taken for the RU of a 20 MHz
-//! PPDU, the width HE is offered at today.
+//! read, nor is the packet padding that a peer asks for: each HE PPDU of ours has the longest.
 //!
 //! This module does not enable HE transmission. It owns the stateless peer
 //! representation recovered from reviewed vendor behavior. Register
@@ -817,16 +815,9 @@ impl HeOperation {
     }
 }
 
-/// Bounded HE peer state consumed by a chip-specific register backend:
-/// the HE Capabilities element's fixed prefix, the padding it implies, the
-/// HE Operation element's fixed fields and its optional indicator.
+/// What an access point's HE Operation element says of its network: its fixed fields and its optional indicator.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HePeerState {
-    pub capability_prefix: [u8; HE_CAPABILITIES_IE_MIN_LEN],
-    /// The packet padding the peer asks for of each constellation: its Nominal Packet Padding, or
-    /// with PPE Thresholds present those of the 242-tone RU, the RU of a
-    /// 20 MHz PPDU (IEEE Std 802.11-2024, 9.4.2.247.5).
-    pub packet_padding: HePacketPaddings,
     pub operation: HeOperationFields,
     /// The HE Operation's Max Co-Hosted BSSID Indicator, present exactly
     /// when its Co-Hosted BSS bit is set.
@@ -1050,95 +1041,6 @@ pub enum HeElementError {
     WrongExtension,
 }
 
-/// The packet padding a peer asks for (IEEE Std 802.11-2024, 9.4.2.247.3
-/// and .5): none, 8 µs or 16 µs.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum HePacketPadding {
-    #[default]
-    /// No additional packet padding or protection exchange.
-    None,
-    /// Eight microseconds of nominal packet padding.
-    Us8,
-    /// Sixteen microseconds of nominal packet padding.
-    Us16,
-}
-
-impl HePacketPadding {
-    /// The padding a Nominal Packet Padding code names. Code 3 is reserved (IEEE Std 802.11-2024,
-    /// 9.4.2.247.3), and what a receiver of it does is undefined (9.2.2): the longest is given, so the
-    /// peer has no less time than it wanted, whatever it meant. The vendor's gives none.
-    pub const fn from_nominal_code(code: oer_portable_values_bounded::bits::U8<2>) -> Self {
-        match code.get() {
-            0 => Self::None,
-            1 => Self::Us8,
-            _ => Self::Us16,
-        }
-    }
-
-    /// How long it is.
-    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
-        oer_portable_time_values::DomainDuration::from_micros(match self {
-            Self::None => 0,
-            Self::Us8 => 8,
-            Self::Us16 => 16,
-        })
-    }
-}
-
-/// The packet padding that a peer asks for of each constellation, in a PPDU of one stream over the
-/// 242-tone RU, that of a 20 MHz channel.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct HePacketPaddings {
-    pub bpsk: HePacketPadding,
-    pub qpsk: HePacketPadding,
-    pub qam16: HePacketPadding,
-    pub qam64: HePacketPadding,
-    pub qam256: HePacketPadding,
-}
-
-impl HePacketPaddings {
-    /// `padding` of every constellation.
-    pub const fn all(padding: HePacketPadding) -> Self {
-        Self {
-            bpsk: padding,
-            qpsk: padding,
-            qam16: padding,
-            qam64: padding,
-            qam256: padding,
-        }
-    }
-
-    /// By the thresholds of a RU that `thresholds` begins with, if it names the 242-tone RU; with none
-    /// for that RU no constellation asks for any (IEEE Std 802.11-2024, 26.12 and Table 26-13).
-    ///
-    /// A PPDU with DCM goes by the next RU's. None of ours has it.
-    const fn of(thresholds: PpeFields) -> Self {
-        if !thresholds.ru0() {
-            return Self::all(HePacketPadding::None);
-        }
-        // The constellation's index (Table 9-379) against the two thresholds, of which 7 is none and
-        // no index reaches it.
-        const fn asked(index: u8, thresholds: PpeFields) -> HePacketPadding {
-            const NONE: u8 = 7;
-            let (ppet8, ppet16) = (thresholds.ppet8(), thresholds.ppet16());
-            if index >= ppet16 && (index > ppet8 || ppet8 == NONE) {
-                HePacketPadding::Us16
-            } else if index >= ppet8 && index < ppet16 {
-                HePacketPadding::Us8
-            } else {
-                HePacketPadding::None
-            }
-        }
-        Self {
-            bpsk: asked(0, thresholds),
-            qpsk: asked(1, thresholds),
-            qam16: asked(2, thresholds),
-            qam64: asked(3, thresholds),
-            qam256: asked(4, thresholds),
-        }
-    }
-}
-
 oer_portable_values_wire::bitfield! {
     /// The Default PE Duration subfield of the HE Operation Parameters, in
     /// units of 4 µs; codes 5 to 7 are reserved (IEEE Std 802.11-2024,
@@ -1281,52 +1183,16 @@ pub fn parse_he_operation(element: &[u8]) -> Result<HeOperation, HeElementError>
     Ok(HeOperation { fields })
 }
 
-/// Recover the peer fields installed by the pinned HE capability and
-/// operation parsers.
+/// What the HE Operation element `operation` says of its network.
 ///
-/// Primary evidence: complete pinned
-/// `libnet80211[ieee80211_he.o]::ieee80211_parse_hecap,
-/// libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` bodies and their format strings. This function is
-/// deliberately pure; corresponding MMIO transforms are tracked separately
-/// by the hardware backend.
-pub fn parse_he_peer_state(
-    capability: &[u8],
-    operation: &[u8],
-) -> Result<HePeerState, HeElementError> {
-    let (capability, thresholds) = validate_extension::<HE_CAPABILITIES_IE_MIN_LEN>(
-        capability,
-        ElementIdExtension::HE_CAPABILITIES,
-    )?;
+/// SOURCE(esp32s31): complete pinned `libnet80211[ieee80211_he.o]::ieee80211_parse_heopr` and its format strings.
+pub fn parse_he_peer_state(operation: &[u8]) -> Result<HePeerState, HeElementError> {
     let (operation, optional) =
         validate_extension::<HE_OPERATION_IE_MIN_LEN>(operation, ElementIdExtension::HE_OPERATION)?;
-
-    let mut reader = oer_portable_values_wire::Reader::new(capability);
-    reader.take(9).map_err(|_| HeElementError::TooShort)?;
-    let phy = HePhyCapabilities::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
     let mut reader = oer_portable_values_wire::Reader::new(operation);
     reader.take(3).map_err(|_| HeElementError::TooShort)?;
     let fields =
         HeOperationFields::from_bytes(reader.read().map_err(|_| HeElementError::TooShort)?);
-    let capability_prefix = *capability;
-    let packet_padding = if !phy.ppe_present() {
-        HePacketPaddings::all(HePacketPadding::from_nominal_code(phy.nominal_padding()))
-    } else {
-        // The PPE Thresholds field stands behind the HE-MCS maps, the first pair of which
-        // ends the fixed prefix.
-        let widths = MapsBeyond80::from_bytes([phy.channel_width_set().get()]);
-        let mut behind = oer_portable_values_wire::Reader::new(thresholds);
-        for present in [widths.mhz160(), widths.mhz80_80()] {
-            if present {
-                behind
-                    .take(HE_MCS_MAPS_LEN)
-                    .map_err(|_| HeElementError::TooShort)?;
-            }
-        }
-        HePacketPaddings::of(PpeFields::from_bytes(
-            behind.read().map_err(|_| HeElementError::TooShort)?,
-        ))
-    };
-
     // The optional fields after the fixed nine octets: VHT Operation
     // Information (three octets) when present, then the Max Co-Hosted
     // BSSID Indicator (one octet) of a co-hosted BSS (IEEE Std
@@ -1344,8 +1210,6 @@ pub fn parse_he_peer_state(
     };
 
     Ok(HePeerState {
-        capability_prefix,
-        packet_padding,
         operation: fields,
         max_co_hosted_bssid_indicator,
     })
@@ -1570,30 +1434,6 @@ impl HeMcsMap {
     pub const NOT_SUPPORTED: oer_portable_values_bounded::bits::U8<2> =
         oer_portable_values_bounded::bits::U8::constant::<3>();
 }
-oer_portable_values_wire::bitfield! {
-    /// Which HE-MCS maps an HE Capabilities element has beyond those of 80 MHz: a receive and
-    /// a transmit map for each of these bits of its Supported Channel Width Set.
-    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.4, Table 9-377.
-    struct MapsBeyond80[1] (little) {
-        mhz160, with_mhz160: bool = 2..3;
-        mhz80_80, with_mhz80_80: bool = 3..4;
-    }
-}
-
-/// Octets of a receive and a transmit HE-MCS map together.
-/// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.4, Figure 9-901.
-const HE_MCS_MAPS_LEN: usize = 4;
-
-oer_portable_values_wire::bitfield! {
-    /// The first thresholds of a PPE Thresholds field: those of one stream in the smallest RU.
-    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.247.5 (PPE Thresholds field).
-    pub struct PpeFields[2] (little) {
-        pub ru0, with_ru0: bool = 3..4;
-        pub ppet16, with_ppet16: u8 = 7..10;
-        pub ppet8, with_ppet8: u8 = 10..13;
-    }
-}
-
 oer_portable_values_wire::bitfield! {
     /// RU Allocation encoding with one MU-MIMO group count.
     /// SOURCE: IEEE Std 802.11-2024, 27.3.11.8 (HE-SIG-B RU Allocation subfield).

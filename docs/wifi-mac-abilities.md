@@ -41,7 +41,7 @@ access point as it likes, so ours announces what a board has shown and no more.
 | STBC of one stream, received | **part** | An earlier stack took such frames of an access point, with no word written (`HIL_OPEN_HE20_STBC_NSTS_2026_07_30`) | Whether this one does: nobody on the stand sends it | yes | no |
 | LDPC, sent | **seen** | Taken whole by two access points and by a laptop (`HIL_OPEN_HE20_LDPC_MATRIX_2026_07_30`, `HW_WIFIMAC_1X_LTF_AND_106_TONES_ARE_TAKEN_BY_NOBODY_20261231`) | Of no use by itself: one bit announces both directions | no | no |
 | LDPC, received | **not had** | The receiver refuses by the signal field and does not try (`HW_WIFIMAC_REFUSED_BY_THE_SIGNAL_FIELD_20261231`). No bit of its block lets it in, turned one at a time (`HW_WIFIBB_NO_BIT_LETS_LDPC_IN_20261231`, the baseband's facts) | Whether a switch of two bits, or one elsewhere, exists | no | no |
-| 1x HE-LTF | **not had** | Refused by our receiver; what we send with it nobody takes | Whether what is sent is what its signal field says | no | no |
+| 1x HE-LTF | **not had** | Refused by our receiver; what we send with it nobody takes, so no rate of ours chooses it, whatever a peer receives (`HW_WIFIMAC_1X_LTF_COSTS_AN_ACCESS_POINT_ITS_CHAINS_20270101`) | Whether what is sent is what its signal field says | no | no |
 | Extended range, 106 tones | **not had** | The same. The PPDU lasts as long as one of 242 tones | The same | no | no |
 | HE at 40 MHz | **not asked** | The data sheet says 20 MHz alone | Whether the transmitter sends it | no | no |
 
