@@ -1058,7 +1058,7 @@ from then on it has one end, which brings the ticket back.
 
 | Lane | Its tickets | Commands |
 |---|---|---|
-| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
+| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, one of its group's key, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `GroupKey` changes the key of the group's frames and ends once none goes under the last one; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
 | the clients' | one a client | `Link`, held; `Release`; `Agreement`, as a station's; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
 | the questions' | one a client | a `Question`, whose end is what its frame came to: an SA Query Request, the ADDBA Request that a station's `Ask` is, or the DELBA that ends an agreement of ours |
 | the watches' | one a client | the `Watch` of a station, of this client's TIDs |
@@ -1078,7 +1078,12 @@ from then on it has one end, which brings the ticket back.
   `Then::Unlink`).
 - **What a BSS is made of stays in the place in which it came** (`BssFacts`) and is read there: it
   comes back with the stop's end, or with the start's when that is refused (`Starts::Refused`). The
-  group's key crosses in a place of its own, which the start's end brings back erased.
+  group's key crosses in a place of its own, which the start's end brings back erased, and so does each later
+  one (`BssCommand::GroupKey`).
+- **The group's key changes between two frames.** The one before leaves as the group's last frame under it is off
+  the air, and the next is written in its slot: one is enough, for an access point only sends under it. What is laid stays
+  and draws its number under the next key, as it is published. A key of a BSS that stops, of an open one or of stopped
+  data does not go, and its place comes back erased.
 - **The group's frames go behind the beacon that announced them**, once the beacon went, before any
   frame of a client.
 - The stop's end is told behind every end of the four lanes. No other order holds between two lanes.

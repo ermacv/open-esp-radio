@@ -4135,17 +4135,17 @@ impl<
 }
 
 /// What an access point's group is now.
-pub enum GroupPlaceNow<'a, E, G, M> {
+enum GroupPlaceNow<'a, E, G, M> {
     /// It has no link: nothing goes to it.
     Free(FreeGroup<'a, E, G, M>),
     Linked(LinkedGroup<'a, E, G, M>),
 }
 
 /// The handle of a group without a link.
-pub struct FreeGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
+struct FreeGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
 
 /// A linked group's handle.
-pub struct LinkedGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
+struct LinkedGroup<'a, E, G, M>(Reach<'a, E, G>, PhantomData<fn() -> M>);
 
 impl<
     'a,
@@ -4170,7 +4170,7 @@ where
     P::Denial: Copy,
 {
     /// The place of its group: whom it sends to at once, and no client.
-    pub fn group<const GROUPS: usize>(
+    fn group<const GROUPS: usize>(
         &mut self,
     ) -> GroupPlaceNow<'_, engine!(), GroupPeer<'id, GROUPS>, access_point!()>
     where
@@ -4773,10 +4773,8 @@ pub use access_point::{
 };
 pub use beacons::BssSays;
 pub use end::{AccessPointRoom, EitherEnd, GivesBack};
-pub use group::{
-    EmptyGroupTxKey, GroupPeer, GroupTxKeyPlace, GroupWindow, InstalledGroupTxKey, NewGroupLink,
-};
-use group::{GROUP_ADDRESS, GROUP_TID, Sleeper, WindowIs};
+use group::{GROUP_ADDRESS, GROUP_TID, GroupTxKeyPlace, NewGroupLink, Sleeper, WindowIs};
+pub use group::{GroupPeer, GroupWindow};
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use keys::{KeyIs, Keyed};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};
