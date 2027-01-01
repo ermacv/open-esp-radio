@@ -128,10 +128,10 @@ use crate::own::{Commanding, Fate, own_blocks};
 pub use crate::plane::NewLink;
 use crate::plane::{
     BssData, ClientLink, DataPlane, Form, LinkRates, Linked, NotRenumbered, NotTaken, Publishing,
-    Rival, TxWindow, Withdrawn, rest_chains, withdraw_queue,
+    TxWindow, Withdrawn, rest_chains, withdraw_queue,
 };
 use crate::queues::{CONTENDERS, QueueId, QueueSet, TxList, TxQueues, precedence};
-use crate::record::{Attempt, Settled, What, publish_chosen};
+use crate::record::{Attempt, Settled, What, engaged, publish_chosen};
 pub use crate::record::{EnginePort, EngineTx, Frame};
 
 pub use crate::network::{
@@ -2018,12 +2018,13 @@ where
         port: &P,
         (goers, asking): (&Goers<PEERS>, &QueueSet<PEERS>),
         (queue, beside): (QueueId<PEERS>, Beside),
-    ) -> Option<FrontLength> {
+    ) -> Result<FrontLength, Barred<PEERS>> {
         #[cfg(test)]
         assert!(beside == Beside::Others || Beside::of(port, goers, queue) == Beside::Nobody);
         // The one frame that the group has ahead waits behind nobody's.
         if [goers.ahead(), goers.first()].contains(&Some(queue)) {
-            return self.parts.may_lend(port, Rival::Quiet, queue);
+            let lent = self.parts.may_lend(port, queue);
+            return lent.ok_or(Barred::ByItself);
         }
         let first = goers.first();
         let left = usize::from(self.lending.left_free);
@@ -2034,18 +2035,21 @@ where
             first != Some(*other) && !(spares && self.queues.had_less(queue, *other))
         };
         if self.second_share_waits(port, asking, queue) {
-            return None;
+            return Err(Barred::ByItself);
         }
-        let rival = match beside {
-            Beside::Nobody => Rival::Quiet,
+        if beside == Beside::Others {
             // One that holds nothing bars nobody ([`engaged`]).
-            Beside::Others => {
-                let held = port.held();
-                let others = held.data.each_of_both(&goers.now, queue.category());
-                Rival::among(port, others.filter(bars), queue)
+            let held = port.held();
+            let others = held.data.each_of_both(&goers.now, queue.category());
+            if let Some(rival) = others
+                .filter(bars)
+                .find(|other| *other != queue && engaged(port, *other))
+            {
+                return Err(Barred::By(rival));
             }
-        };
-        self.parts.may_lend(port, rival, queue)
+        }
+        let lent = self.parts.may_lend(port, queue);
+        lent.ok_or(Barred::ByItself)
     }
 
     /// Whether `queue` has a chain on the air, and what it would gather behind it is a higher
@@ -2067,6 +2071,13 @@ where
     /// publication still takes, then the next. The first grant takes the queue's bits.
     ///
     /// At most `LENT` buffers are out at once, those of links that ended among them.
+    ///
+    /// **Whoever bars one bars all behind it.** The queues of a category are asked from the one on that had the least air.
+    /// One is refused for a rival, whose frame waits or is being written. With buffers to spare that rival had no more air
+    /// than the one refused, and so no more than any behind it; without, it bars whoever asks. So it bars them all, but
+    /// itself ([`Barred::By`]), and they are not asked. Nothing takes that back in the walk: a loan leaves fewer buffers and
+    /// one queue more that bars. A buffer that is given up ([`give_up_held`]) makes one more free, but it is given for the
+    /// rival's own turn: who is asked before it is asked before that, and who behind it had at least as much air as it.
     fn grants<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
@@ -2107,7 +2118,11 @@ where
         let mut among = asking.clone();
         let mut done = Granting::Nothing;
         let first = goers.first();
+        #[cfg(test)]
+        let mut each = asking.clone();
         while let Some(queue) = first_of(first, &among, &self.queues) {
+            #[cfg(test)]
+            self.passes_over(turn.port, (goers, &asking), &mut each, Some(queue));
             among.remove(queue);
             let priorities = self.asked_of(queue);
             // As many as are known to wait, one of a queue that only asked. A held client gives a
@@ -2117,7 +2132,16 @@ where
             let beside = Beside::of(turn.port, goers, queue);
             // Each turn of it lends a buffer or gives a held client's up; the queue's next
             // publication bounds it.
-            while let Some(front) = self.grantable(turn.port, (goers, &asking), (queue, beside)) {
+            loop {
+                let front = match self.grantable(turn.port, (goers, &asking), (queue, beside)) {
+                    Ok(front) => front,
+                    Err(Barred::ByItself) => break,
+                    Err(Barred::By(rival)) => {
+                        // The group's, that waits with one frame ahead, is barred by nobody.
+                        among.leave_of(queue.category(), [Some(rival), goers.ahead()]);
+                        break;
+                    }
+                };
                 if *budget == 0 {
                     // What is left of a run that began is marked, and the next look finds it owed.
                     return match done {
@@ -2159,7 +2183,32 @@ where
                 }
             }
         }
+        #[cfg(test)]
+        self.passes_over(turn.port, (goers, &asking), &mut each, None);
         done
+    }
+
+    /// The reference of [`Self::grants_among`]: of all that ask, `each` in their order, those in front of `next` were passed
+    /// over, and none of them would have been lent a buffer.
+    #[cfg(test)]
+    fn passes_over(
+        &self,
+        port: &P,
+        (goers, asking): (&Goers<PEERS>, &QueueSet<PEERS>),
+        each: &mut QueueSet<PEERS>,
+        next: Option<QueueId<PEERS>>,
+    ) {
+        while let Some(queue) = first_of(goers.first(), each, &self.queues) {
+            each.remove(queue);
+            if Some(queue) == next {
+                return;
+            }
+            let beside = Beside::of(port, goers, queue);
+            let lent = self.grantable(port, (goers, asking), (queue, beside));
+            assert!(lent.is_err(), "{queue:?} was passed over");
+            tests::grants::PASSED_OVER.with(|passed| passed.set(passed.get().wrapping_add(1)));
+        }
+        assert_eq!(next, None, "it asks for nothing");
     }
 
     /// Publish each access category's lists whose hardware queue is free:
@@ -2384,10 +2433,7 @@ where
             let Some(queue) = next.filter(|queue| {
                 gathered(*queue)
                     && self.parts.goes(queue.peer()) == Goes::All
-                    && self
-                        .parts
-                        .may_lend(turn.port, Rival::Quiet, *queue)
-                        .is_none()
+                    && self.parts.may_lend(turn.port, *queue).is_none()
             }) else {
                 continue;
             };
@@ -4151,6 +4197,15 @@ where
     pub fn key(&mut self) -> GroupTxKeyPlace<'_, 'id> {
         self.0.part_mut().key_now()
     }
+}
+
+/// Why no buffer is lent for a queue ([`Engine::grantable`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Barred<const PEERS: usize> {
+    /// By what is so of itself: its next publication lies whole, or what it would gather is a higher category's.
+    ByItself,
+    /// By this queue of its category, which bars all behind it too, but itself.
+    By(QueueId<PEERS>),
 }
 
 /// Whether another queue of a category holds anything in the port beside one of it, and may go.

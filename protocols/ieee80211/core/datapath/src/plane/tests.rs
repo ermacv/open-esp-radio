@@ -391,8 +391,13 @@ impl<'id> World<'id> {
         let queue = QueueOf::of_tid(tid.unwrap_or(priority));
         let id = queue.id();
         let its = QueueId::of_category(id.peer(), id.tid().access_category());
-        let rival = Rival::among(&self.port, its, id);
-        let front = match self.plane.may_lend(&self.port, rival, queue, self.rule) {
+        if its
+            .into_iter()
+            .any(|other| other != id && crate::record::engaged(&self.port, other))
+        {
+            return Intake::Wait(Waits::Queue);
+        }
+        let front = match self.plane.may_lend(&self.port, queue, self.rule) {
             Ok(front) => front,
             Err(waits) => return Intake::Wait(waits),
         };
