@@ -579,7 +579,7 @@ fn instance_families_follow_one_and_three_harts() {
             model
                 .instances()
                 .iter()
-                .filter(|i| i.block_type == "COUNTER")
+                .filter(|i| i.block.type_name() == Some("COUNTER"))
                 .count(),
             harts as usize
         );

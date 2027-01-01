@@ -717,13 +717,6 @@ rejects_control!(
     ErrorKind::Type(mmio::ErrorKind::InvalidSources)
 );
 rejects_control!(
-    root_rejects_power_domains,
-    "root.toml",
-    "chip = \"testchip\"",
-    "chip = \"testchip\"\npower-domains = []",
-    ErrorKind::Type(mmio::ErrorKind::Parse(_))
-);
-rejects_control!(
     instance_rejects_parents,
     "root.toml",
     "name = \"TIMG0\"",

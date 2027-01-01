@@ -469,6 +469,7 @@ interrupt-sources = { count = 169, sources = ["IDF_INTERRUPTS_H"] }
 types = ["types/uart.toml", "types/bbpll.toml"]   # relative to the root
 units = ["ip/espressif/timg"]     # relative to the checkout
 layouts = ["layouts/rx-descriptor.toml"]
+# or `instance-files = ["instances/modem.toml"]`, each a list of `[[instances]]`
 
 [[instances]]
 name = "TIMG0"
@@ -576,6 +577,9 @@ is taken whole: bits outside every part are not stored, and the layout's
 description says so with its `SOURCE:`. It has no image, no setter and no
 word.
 
+The instances stand in the root, or in the files that `instance-files` names, one file a bus; a root that
+names files has none of its own, and a row that is refused is told with its file.
+
 Loading expands every instance: each register element and field gets an
 absolute address (an `AnalogAddress` in the analog space) and the identity
 `INSTANCE.REGISTER.FIELD`, with `%s` replaced by the `dim` or group index
@@ -603,6 +607,46 @@ too, and binds each role once for each hart, by the role's name with the hart's 
 unit asks for `core`, the instance binds `core0` and `core1`). A `shared` division of it takes its
 hart's proof with each store, and its only stores are the unit's `[[images]]`: whole bytes of an array
 that it holds, one method an image.
+
+### The tree of the peripherals
+
+A root that names its `[[buses]]` states the whole tree: what each peripheral of the chip hangs from,
+with our code for it or without.
+
+```toml
+[[buses]]
+name = "HP_PERI1"
+ranges = [{ from = 0x20380000, to = 0x2039e000 }]   # `to` is the first address behind it
+sources = [..]
+
+[[power-domains]]
+name = "HP_CNNT"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_HP_CNNT_PD_EN"   # where it can go off
+after = ["TOP"]                                     # goes off only behind these
+sources = [..]
+
+[[instances]]
+name = "PULSE"
+type = { unread = "no code touches it" }            # in the place of a type's name
+base = 0x2038f000
+extent = { size = 0x1000 }
+sources = [..]
+clocks = [{ role = "bus", field = "..", feed = "APB", sources = [..] }]
+resets = { none = [..] }                            # these sources show that there is none
+power-domains = { unknown = "what was searched" }   # no source says it
+```
+
+- **An instance is of a type or unread.** Of an unread one the PAC has nothing and no policy claims a
+  word; its interrupts name no output. Once its registers are read, the type's name takes the place of the reason.
+- **`clocks`, `resets` and `power-domains` are rows, or why there is none**: an empty list is refused, for it
+  would not tell "has none" from "was not looked at". A clock in `ungated` is a row too.
+- **A clock says what feeds it**: a mux before it does, or its `feed`, a clock source or
+  `{ unknown = ".." }`; never both.
+- **The bus is not said but follows**: an instance lies whole in one range of one bus. Ranges do not overlap,
+  and the order of the power domains has no ring.
+
+A root without buses has no row of this kind. `cargo registers tree --chip <chip>` prints the tree, `--by clock`,
+`power` or `reset` too, and `--of <instance>` all of one with its sources; its last line counts what is not told.
 
 ### Fixed clocks, resets and selectors
 
@@ -672,6 +716,9 @@ second source, as `cargo vendor-check check interrupts` is for the interrupts' n
 cycles and unknown parents are errors; unknown frequencies stay absent. A frequency is the chip's:
 a PLL that a program sets to a rate names its parent alone.
 
+A source that a field selects has a `selector = { field = "..", inputs = { 0 = "XTAL" } }` in the place of its parent;
+each input is a source that does not come of it.
+
 A source that one bit opens names it by `gate`, a clock gate as an instance's is: a gate is an
 instance's, a group's or a source's, one alone. A source that divides its parent names by `divider`
 the `plain` field that holds the divisor less one. Where the parent's frequency, the source's and
@@ -688,9 +735,8 @@ sources share the chip expansion budget. Copied identities, roles, input
 names and source-string slots count toward its text limit. Budget checks
 precede relation expansion; parent-chain validation visits each clock once.
 
-There are no power-domain or instance `parents` fields: the root states no S31
-subsystem's members and no reset that holds several blocks. Where a source establishes
-such a reset, the owner of its word says so (`CRYPTO_CTRL0`'s three, in
+There are no instance `parents`: a reset that holds several blocks is not stated by the root. Where a
+source establishes such a reset, the owner of its word says so (`CRYPTO_CTRL0`'s three, in
 `soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/crypto.rs`).
 Known common controls use explicit field links and shared controls.
 Reference counts, module dependency sets, enable/reset order, writers,
