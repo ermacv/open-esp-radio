@@ -4,8 +4,8 @@
 use core::num::NonZeroU8;
 
 use oer_hil_services_wifi_port::{
-    Category, Forge, Interface, Join, Key, Listen, Move, PowerMode, Queues, Rate, Received,
-    Refusal, Renew, Settled, StartBss,
+    Category, Disturbance, Forge, Interface, Join, Key, Listen, Looks, Move, PowerMode, Queues,
+    Rate, Received, Refusal, Renew, Settled, StartBss,
 };
 
 use crate::image::Answer;
@@ -33,6 +33,8 @@ pub(crate) enum Own {
 pub(crate) enum Ask {
     BringUp,
     Reinstall,
+    Disturb(Disturbance),
+    WatchMemory(Looks),
     Stop,
     Join(Join),
     Renew(Renew),

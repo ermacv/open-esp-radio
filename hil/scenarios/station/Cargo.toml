@@ -13,6 +13,7 @@ oer-hil-host-air = { path = "../../host/air" }
 oer-hil-host-echo = { path = "../../host/echo" }
 oer-hil-host-harness = { path = "../../host/harness" }
 oer-hil-services-station = { path = "../../services/station" }
+oer-hil-services-station-fails = { path = "../../services/station-fails" }
 oer-hil-services-link = { path = "../../services/link" }
 oer-hil-services-wifi-port = { path = "../../services/wifi-port" }
 oer-lab-records = { path = "../../../lab/records" }

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod behind_a_beacon;
+mod disturbed;
 mod ear;
 mod he;
 mod he_bounds;
@@ -37,7 +38,7 @@ const ROLES: &[Role] = &[
 ];
 const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 22] = [
     Case {
         name: "bring-up",
         within: Duration::from_secs(120),
@@ -128,7 +129,17 @@ const CASES: [Case; 20] = [
         within: Duration::from_secs(120),
         run: a_trap_in_the_data_s_level,
     },
-    // The last two: they end the runs of all three.
+    Case {
+        name: "timeouts",
+        within: Duration::from_secs(180),
+        run: disturbed::timeouts,
+    },
+    // The last three: they end the runs of all three.
+    Case {
+        name: "stop-without-an-end",
+        within: Duration::from_secs(900),
+        run: disturbed::stop_without_an_end,
+    },
     Case {
         name: "second-start",
         within: Duration::from_secs(120),

@@ -31,6 +31,7 @@ router.
 | `lost-and-found` | The access point's frames end without a word: the station says that it lost it, and joins it by itself once it is there again, three times, with datagrams each time |
 | `restarts` | The radio ends with its link up and starts again, three times in one boot, at 40 MHz by WPA2: the same link, and datagrams each time |
 | `cold-starts` | Ten boots from no power, each with three joinings at 40 MHz by WPA3, and datagrams in each |
+| `fifty-runs` | Fifty runs of the radio in one boot, at 40 MHz by WPA3: a start, a joining, a lease, two seconds of datagrams each way, an end. The same link each time, and the radio never stops by itself; the median of the last ten is within 10 % of the first ten's each way, and within 20 % in the time to the link |
 
 | `overlap-search` | A network of the laptop at 40 MHz that asks for reports each 10 s, and the router a neighbour without HT on its second channel, 9: the station leaves its channel to look at the others, two absences begin 400 ms apart at the least; it reports channel 9 within two searches; the network narrows, the link goes on, and a second behind the report no frame of the station goes at 40 MHz. The observer heard it |
 | `overlap-unasked` | The same, but that the network takes no report: the station stays on its channel, and the network at 40 MHz |

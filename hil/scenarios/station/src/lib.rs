@@ -3,10 +3,12 @@
 
 mod a_set;
 mod beside;
+mod fails;
 mod foreign;
 mod he;
 mod held;
 mod life;
+mod many;
 mod measured;
 pub mod network;
 mod overlap;
@@ -34,6 +36,7 @@ use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 use serde_json::json;
 
 pub use crate::beside::main as beside_others;
+pub use crate::fails::main as fails;
 pub use crate::he::main as he;
 pub use crate::held::main as he_held;
 use crate::network::Network;
@@ -252,6 +255,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &a_set::CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &[])], &many::OF_HT).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["near"])], &overlap::FOREIGN).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["speed", "near"])], &foreign::CASES)

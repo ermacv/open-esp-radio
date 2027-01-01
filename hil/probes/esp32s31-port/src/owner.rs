@@ -6,10 +6,10 @@ use oer_hil_agent::{
     serve::{Ran, Run, Unanswered},
 };
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
-    Forged, GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening,
-    Long, Moved, MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal,
-    Reinstalled, Relayed, Relays, Renewed, Sent, Settled, Stopped, Taken,
+    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Disturbed,
+    Ending, Forged, GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken,
+    Listening, Long, MemoryWatched, Moved, MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet,
+    Received, Refusal, Reinstalled, Relayed, Relays, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
@@ -129,6 +129,33 @@ impl Owner {
                 Settling::NeedsStop(settled) => Sent::NeedsStop(settled),
             },
         )
+    }
+
+    /// The MAC is disturbed once half of the frames settled.
+    async fn send_without_an_end(
+        &mut self,
+        asked: service::SendWithoutAnEnd,
+    ) -> Result<Sent, Unanswered> {
+        step!(
+            self.offers_at_once(asked.to, 0, asked.frames).await?,
+            Sent::Refused
+        );
+        let half = step!(self.settles(asked.frames / 2).await?, Sent::Refused);
+        let ended = match half {
+            Settling::Settled(_) => {
+                let disturb = Ask::Disturb(service::Disturbance::NoEnd);
+                if let Reply::Refused(refusal) = self.radio(disturb).await? {
+                    return Ok(Sent::Refused(*refusal));
+                }
+                step!(self.settles(asked.frames).await?, Sent::Refused)
+            }
+            Settling::Hung(_) | Settling::NeedsStop(_) => half,
+        };
+        Ok(match ended {
+            Settling::Settled(settled) => Sent::Sent(settled),
+            Settling::Hung(settled) => Sent::Hung(settled),
+            Settling::NeedsStop(settled) => Sent::NeedsStop(settled),
+        })
     }
 
     /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
@@ -369,6 +396,8 @@ impl Owner {
             Command::BringUp(_) => Ask::BringUp,
             Command::Stop(_) => Ask::Stop,
             Command::Reinstall(_) => Ask::Reinstall,
+            Command::Disturb(asked) => Ask::Disturb(asked.by),
+            Command::WatchMemory(asked) => Ask::WatchMemory(asked.look),
             Command::Join(join) => Ask::Join(*join),
             Command::Renew(renew) => Ask::Renew(*renew),
             Command::Agree(asked) => Ask::Agree(asked.at, asked.category),
@@ -383,6 +412,9 @@ impl Owner {
             Command::WatchChannel(asked) => Ask::WatchChannel(asked.micros),
             Command::AskLines(_) => Ask::Lines,
             Command::Send(asked) => return Ok(Answer::Sent(self.send(asked).await?)),
+            Command::SendWithoutAnEnd(asked) => {
+                return Ok(Answer::Sent(self.send_without_an_end(*asked).await?));
+            }
             Command::SendGroup(asked) => {
                 return Ok(Answer::GroupSent(self.send_group(asked).await?));
             }
@@ -465,7 +497,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Forge(_) => Answer::Forged(Forged::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
-        Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
+        Command::Send(_) | Command::SendWithoutAnEnd(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
@@ -475,6 +507,8 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
         Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
+        Command::Disturb(_) => Answer::Disturbed(Disturbed::Refused(refusal)),
+        Command::WatchMemory(_) => Answer::MemoryWatched(MemoryWatched::Refused(refusal)),
         Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
         Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }

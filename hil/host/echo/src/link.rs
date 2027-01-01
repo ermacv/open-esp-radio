@@ -258,6 +258,27 @@ pub fn opens(socket: &UdpSocket) -> Result<SocketAddrV4, Failure> {
     Ok(own)
 }
 
+/// How long it takes from here until the device at `address` echoes, asked again and again within `limit`. One that came back
+/// to a network asks for its lease anew, and answers nobody until it has it.
+pub fn first_echo(address: Ipv4Addr, limit: Duration) -> Result<Duration, Failure> {
+    /// Longer than a lone echo takes.
+    const AGAIN: Duration = Duration::from_millis(50);
+    let begun = Instant::now();
+    let socket = socket_to(address)?;
+    socket
+        .set_read_timeout(Some(AGAIN))
+        .map_err(io("a socket"))?;
+    while begun.elapsed() < limit {
+        socket.send(&[0; 16]).map_err(io("a datagram"))?;
+        if socket.recv(&mut [0; 16]).is_ok() {
+            return Ok(begun.elapsed());
+        }
+    }
+    Err(Failure::Fail(format!(
+        "{address} echoes nothing within {limit:?}"
+    )))
+}
+
 /// The datagrams that come to `socket` until nothing comes for the time of the socket: how many, their octets, and the
 /// microseconds from the first to the last.
 pub fn counted(socket: &UdpSocket) -> (u64, u64, u128) {
