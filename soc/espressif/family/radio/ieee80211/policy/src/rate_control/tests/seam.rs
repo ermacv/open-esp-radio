@@ -9,9 +9,9 @@ use oer_portable_values_power::Dbm;
 use oer_portable_values_power::Snr;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AckSnr, AggregateEnd, AggregateOutcome, AmpduCapabilities, Band, BlockAckReport, BlockAckSnr,
-    FormatWidths, HeAssociation, Ieee80211Capabilities, IndeterminateCause, LinkMetric,
-    LowerMacCapabilities, MpduOctets, RateSupport, ReceiveRule, RetryPlan, SingleResponse,
-    SnrSample, SoundingReport, Support, TxOutcome, Width,
+    FormatWidths, Ieee80211Capabilities, IndeterminateCause, LinkMetric, LowerMacCapabilities,
+    MpduOctets, RateSupport, ReceiveRule, RetryPlan, SingleResponse, SnrSample, SoundingReport,
+    Support, TxOutcome, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{HePeer, PeerFormat};
 use oer_protocols_ieee80211_core_upper_mac::rate_control::{
@@ -848,13 +848,7 @@ fn he_peer_by(map: [u8; 2], operation: &[u8]) -> HePeer {
     let state = parse_he_peer_state(&capability, operation).unwrap();
     HePeer {
         capabilities: parse_he_capabilities(&capability).unwrap(),
-        state,
-        association: HeAssociation::new(
-            &state,
-            oer_protocols_ieee80211_wire::management::AidField::from_bytes([1, 0xc0]),
-            oer_protocols_ieee80211_wire::ht::HtAmpduParameters::from_bytes([0x17]).spacing(),
-        )
-        .unwrap(),
+        extended_range_single_user_permitted: state.extended_range_single_user_permitted(),
     }
 }
 

@@ -146,6 +146,7 @@ fn beacon_association_and_peer_rate_admission_use_the_supplied_profile() {
     assert_eq!(u16::from_le_bytes(beacon[34..36].try_into().unwrap()), 1);
     let mut response = [0; AP_ASSOCIATION_RESPONSE_LEN];
     ApAssociationResponse {
+        he: None,
         advertisement: &profile,
         access_point: Eui48::new(address),
         peer: Eui48::new(peer),

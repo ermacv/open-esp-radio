@@ -39,7 +39,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation};
 use oer_portable_crypto_contracts_engine::engines::Engines;
-use oer_portable_crypto_contracts_engine::random::RandomSource;
+use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource, draw};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
@@ -89,7 +89,7 @@ use oer_protocols_ieee80211_wire::data::{
 };
 use oer_protocols_ieee80211_wire::eapol::{GTK_KDE_LEN, IGTK_KDE_LEN};
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, FrameProtection};
-use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::he::{BssColor, HeNetwork};
 use oer_protocols_ieee80211_wire::management::{AssociationId, ReasonCodeField};
 use oer_protocols_ieee80211_wire::phy::{DsssPreamble, LegacyRate};
 use oer_protocols_ieee80211_wire::protection::{
@@ -240,8 +240,13 @@ enum Life<const CLIENTS: usize> {
     Given(Network<CLIENTS>, Security),
 }
 
-/// What the application chose of the network, its security apart.
+/// What the application chose of the network, its security apart, and its HE.
 struct Network<const CLIENTS: usize> {
+    /// Of a network that began 20 MHz wide, of an access point that has HE, with the color that it keeps for its life
+    /// (IEEE Std 802.11-2024, 26.17.3.2). HE wider than 20 MHz goes by LDPC alone (27.1.1), which our receiver does not take
+    /// (the policy's `he_capability`); HT carries more at 40 MHz than HE at 20. One that moves to a wider channel keeps it:
+    /// its HE clients are sent 20 MHz.
+    he: Option<HeNetwork>,
     ssid: Ssid,
     dtim_period: DtimPeriod,
     limit: ApClientLimit<CLIENTS>,
@@ -470,7 +475,7 @@ pub enum ApDrop {
 pub enum ApStartRefused {
     /// The present run has not told that it stopped.
     Serving,
-    /// The random source gave no group keys.
+    /// The random source gave no group keys, or no color.
     NoRandom,
     /// The access point gave its permits back ([`AccessPoint::give`]).
     NoPermits,
@@ -695,9 +700,9 @@ impl Members {
                 self.erp = self.erp.with_barker(true);
             }
         }
-        let width = match facts.format {
-            ClientFormat::NonHt => Narrowest::NonHt,
-            ClientFormat::Ht(ht) => {
+        let width = match facts.format.ht() {
+            None => Narrowest::NonHt,
+            Some(ht) => {
                 self.non_greenfield_present |= !ht.supports_greenfield();
                 if ht.supports_40_mhz() {
                     Narrowest::Mhz40
@@ -732,17 +737,19 @@ impl Members {
 }
 
 /// What an association's response says of the BSS.
-struct ResponseFacts {
+struct ResponseFacts<'n> {
+    /// Of a network that has HE.
+    he: Option<&'n HeNetwork>,
     channel: ApChannel,
     security: LinkProtection,
     elements: BssSecurityElements,
     protection: ApBssProtection,
 }
 
-impl ResponseFacts {
+impl ResponseFacts<'_> {
     /// The response `answer` to `to`.
     fn of<'c, K>(
-        &self,
+        &'c self,
         config: &'c ApConfig<K>,
         to: IndividualAddress,
         asked: ApAssociationAsked,
@@ -758,9 +765,10 @@ impl ResponseFacts {
             sequence: UNNUMBERED,
             channel: self.channel.get(),
             country: config.country,
-            peer_ht: match format {
-                ClientFormat::NonHt => None,
-                ClientFormat::Ht(ht) => Some(ht),
+            peer_ht: format.ht(),
+            he: match format {
+                ClientFormat::He(..) => self.he,
+                ClientFormat::NonHt | ClientFormat::Ht(_) => None,
             },
             security: self.security,
             elements: self.elements,
@@ -939,10 +947,18 @@ impl<
             interval,
             goes: Goes::Stays,
         };
+        let he = match (self.config.advertisement.he, air.channel.get().width()) {
+            (Some(he), ChannelWidth::Mhz20) => {
+                let [octet] = draw(random).map_err(|RandomRefused| ApStartRefused::NoRandom)?;
+                Some(he.network(BssColor::drawn(octet)))
+            }
+            (Some(_), ChannelWidth::Mhz40Above | ChannelWidth::Mhz40Below) | (None, _) => None,
+        };
         // The secrets of the last one go first, so that the next ones are made where they stay.
         self.life = Life::Bare;
         self.life = Life::Given(
             Network {
+                he,
                 ssid: network.ssid,
                 dtim_period: network.dtim_period,
                 limit: network.limit,
@@ -1296,16 +1312,18 @@ impl<
                 security,
                 legacy_rates,
                 ht_capabilities,
+                he_capabilities,
                 preamble,
             } => {
                 let rates = NegotiatedLegacyRates::of_set(legacy_rates);
                 let facts = rates.map(|legacy_rates| ClientFacts {
                     legacy_rates,
                     preamble,
-                    format: match ht_capabilities {
-                        None => ClientFormat::NonHt,
-                        Some(ht) => ClientFormat::Ht(ht),
-                    },
+                    format: ClientFormat::of(
+                        ht_capabilities,
+                        he_capabilities,
+                        door.network.he.as_ref(),
+                    ),
                     qos: asked.wmm.qos(),
                     link_metric,
                     sleeps: door.air.interval.listened(listens),
@@ -1498,6 +1516,7 @@ impl<
             return Owed::Nothing;
         }
         let facts = ResponseFacts {
+            he: network.he.as_ref(),
             channel: air.channel,
             security: offered.link_protection(),
             elements: offered.advertisement(),
@@ -1641,7 +1660,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
                 // Its members are none yet, and the engine knows the BSS's own part.
                 protection: BssProtection::UNPROTECTED,
                 widest: Widest::Channel,
-                color: BssColor::ZERO,
+                color: self.he.as_ref().map_or(BssColor::ZERO, HeNetwork::color),
                 own: unicast(air.channel.rate()),
             },
             rule: AccessPointReceive {
@@ -1651,6 +1670,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
             window: config.policy.values().group_window,
             says: BssSays {
                 advertisement: config.advertisement,
+                he: self.he,
                 ssid: self.ssid,
                 channel: air.channel,
                 country: config.country,
@@ -1667,7 +1687,7 @@ impl<const CLIENTS: usize> Network<CLIENTS> {
 struct ClientStep<'a, const CLIENTS: usize> {
     client: Index<CLIENTS>,
     address: IndividualAddress,
-    facts: ResponseFacts,
+    facts: ResponseFacts<'a>,
     /// The run's group keys; a network without them builds no Message 3.
     group: Option<&'a NetworkKeys>,
     /// What a client that came by SAE is told of the whole network.
@@ -1713,16 +1733,13 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                             attempts: policy.member_attempts().get(),
                         }),
                     },
-                    ht: match make.facts.format {
-                        ClientFormat::NonHt => None,
-                        ClientFormat::Ht(ht) => {
-                            let ampdu = ht.ampdu_parameters();
-                            Some(HtLimits {
-                                spacing: ampdu.spacing(),
-                                max_length: ampdu.max_ampdu_length(),
-                            })
+                    ht: make.facts.format.ht().map(|ht| {
+                        let ampdu = ht.ampdu_parameters();
+                        HtLimits {
+                            spacing: ampdu.spacing(),
+                            max_length: ampdu.max_ampdu_length(),
                         }
-                    },
+                    }),
                     windows: [None; 8],
                     management: make.management,
                     sleeps: make.facts.sleeps,

@@ -23,6 +23,7 @@ use crate::{
     encoding::FrameParts,
     extensions::wmm::WMM_PARAMETER_ELEMENT_LEN,
     frame::FrameControlFields,
+    he::{HE_NETWORK_ELEMENTS_LEN, HeNetwork},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, ht_capability_ie, ht_operation_ie},
     management::{AP_PLACES, AssociationId, MAX_SSID_LEN},
     protection::ApBssProtection,
@@ -66,6 +67,7 @@ pub const AP_PROBE_RESPONSE_CAPACITY: usize = FIXED_LEN
     + HT_OPERATION_IE_LEN
     + EXTENDED_CHANNEL_SWITCHING.len()
     + RSNXE_CAPACITY
+    + HE_NETWORK_ELEMENTS_LEN
     + OVERRIDING_CAPACITY;
 
 /// The longest beacon: a probe response and the TIM.
@@ -197,6 +199,8 @@ impl ApWaiting {
 #[derive(Clone, Copy, Debug)]
 pub struct ApBss<'a> {
     pub advertisement: &'a Advertisement,
+    /// What it says of its HE; none of a network without it.
+    pub he: Option<&'a HeNetwork>,
     /// The access point's address, its BSSID.
     pub access_point: Eui48,
     pub ssid: &'a Ssid,
@@ -439,6 +443,7 @@ impl ApBss<'_> {
             &ht_operation_ie(channel, self.protection.ht),
             &EXTENDED_CHANNEL_SWITCHING,
             self.security.rsnxe(),
+            self.he.map_or(&[], |he| he.elements()),
             &self.advertisement.wmm.element(),
             self.security.overriding(),
         ])

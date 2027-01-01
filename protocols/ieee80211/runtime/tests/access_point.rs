@@ -467,6 +467,7 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
             core::num::NonZeroU8::new(4).unwrap(),
         ),
         says: BssSays {
+            he: None,
             advertisement: ADVERTISEMENT,
             ssid: Ssid::new(b"ap").unwrap(),
             channel: ApChannel::new(

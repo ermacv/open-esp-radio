@@ -37,6 +37,7 @@ fn the_association_response_is_the_recorded_one() {
     let written = |security, answer| {
         let mut frame = [0; AP_FRAME_CAPACITY];
         ApAssociationResponse {
+            he: None,
             advertisement: &ADVERTISEMENT,
             access_point: ACCESS_POINT,
             peer: PEER,

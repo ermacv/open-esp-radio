@@ -224,7 +224,7 @@ pub const fn he_capability<K: Ieee80211Capabilities>() -> [u8; 24] {
 }
 
 /// 16 us, in both fields of a padding.
-const PADDING_16_US: U8<2> = U8::constant::<2>();
+pub(crate) const PADDING_16_US: U8<2> = U8::constant::<2>();
 /// Four space-time streams, less one.
 const FOUR_STREAMS: U8<3> = U8::constant::<3>();
 

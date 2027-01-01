@@ -374,6 +374,7 @@ impl<P: Placement> Ready<P> {
         // their answers dropped. Its ROM reasserts fields of the PHY's that our PHY's initialization
         // owns; ours would compute and drop, so it is not made.
         mac.init_he_suffix();
+        mac.set_he_packet_padding();
 
         // Complete `mac_last_rxbuf_init`, including its three separate enable RMWs, over its caller's rules.
         mac.init_last_rx_buffer(B::LAST_BUFFER);

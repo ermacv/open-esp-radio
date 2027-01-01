@@ -138,6 +138,7 @@ static COUNTRY: BssCountry = {
 /// What the BSS says of itself: an open network, whatever its keys are.
 fn says() -> Option<BssSays> {
     Some(BssSays {
+        he: None,
         advertisement: ADVERTISEMENT,
         ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
         channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT)?,
