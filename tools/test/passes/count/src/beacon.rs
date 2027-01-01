@@ -43,10 +43,12 @@ pub(crate) fn names(frame: &[u8]) -> Option<Names> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::frames::BEACON;
 
     /// A beacon with this TIM between two other elements.
     pub(crate) fn beacon(tim: &[u8]) -> Vec<u8> {
         let mut frame = vec![0; FIXED];
+        frame[0] = BEACON;
         frame.extend([0, 2, b'a', b'p', 5, u8::try_from(tim.len()).unwrap()]);
         frame.extend(tim);
         frame.extend([42, 1, 0]);
