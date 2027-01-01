@@ -5,7 +5,7 @@
 //! program's watchdog is awaited, and the next start tells the record. A board that stays silent has its
 //! port switched off and on, which takes the record.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_last_boot::{
@@ -20,6 +20,8 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// off for three seconds, the program waits twelve to be heard, and the watchdog holds nine. The search for the
 /// lost console took ten of them at the least.
 const WATCHDOG: Duration = Duration::from_secs(20);
+/// The bound of a turn's end behind its console's return: the program waits twelve seconds to be heard.
+const HEARD: Duration = Duration::from_secs(20);
 /// How often the PLL goes off.
 const TURNS: usize = 2;
 
@@ -58,8 +60,29 @@ pub fn goes_off_and_comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
         if !differ.is_empty() {
             return Err(Failure::Fail(differ.join("; ")));
         }
+        is_over(cx)?;
     }
     Ok(())
+}
+
+/// Wait for the end of a turn, and be heard until it: the program waits for a request behind each, and takes the
+/// next turn only behind that. One asked for before has its console off all the while.
+///
+/// SOURCE: HW_S31_BBPLL_OFF_AND_BACK_20270101, its second run.
+fn is_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let began = Instant::now();
+    loop {
+        let record = cx.call(AskBaseband, ANSWER)?;
+        if record.reached == Some(Reached::Heard) {
+            return Ok(());
+        }
+        if began.elapsed() > HEARD {
+            return Err(Failure::Fail(format!(
+                "the turn is not over: it reached {:?}",
+                record.reached
+            )));
+        }
+    }
 }
 
 /// The PLL's words as the program before left them, and behind a cut of the power, which takes what any
