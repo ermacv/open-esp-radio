@@ -59,17 +59,19 @@ fn merges(parent: Parent, root: &Path, main: &str) -> Result<Vec<Merge>> {
         "log",
         "--first-parent",
         "--reverse",
-        "--format=%H%x09%ct%x09%s",
+        "--format=%H%x09%ct%x09%cs%x09%s",
         main,
     ];
     let lines = git::lines(parent, root, log)?;
     let merge = |(number, line): (u64, &String)| {
-        let mut parts = line.splitn(3, '\t');
-        let (revision, time, subject) = (parts.next()?, parts.next()?, parts.next()?);
+        let mut parts = line.splitn(4, '\t');
+        let (revision, time) = (parts.next()?, parts.next()?);
+        let (day, subject) = (parts.next()?, parts.next()?);
         Some(Merge {
             revision: revision.to_owned(),
             number,
             time: time.parse().ok()?,
+            day: day.to_owned(),
             subject: subject.to_owned(),
         })
     };

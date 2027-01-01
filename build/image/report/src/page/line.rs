@@ -30,13 +30,13 @@ pub fn line(values: &[Value], (from, to): (u64, u64)) -> String {
     let wide = to.saturating_sub(from).max(1);
     let x = |at: u64| {
         let part = at.saturating_sub(from).min(wide);
-        let along = part.saturating_mul(WIDTH - 2 * EDGE) / wide;
-        along.saturating_add(EDGE)
+        let along = part.saturating_mul(WIDTH - 2 * EDGE).checked_div(wide);
+        along.unwrap_or(0).saturating_add(EDGE)
     };
     let y = |value: u64| {
         let part = most.saturating_sub(value);
-        let down = part.saturating_mul(HEIGHT - 2 * EDGE) / high;
-        down.saturating_add(EDGE)
+        let down = part.saturating_mul(HEIGHT - 2 * EDGE).checked_div(high);
+        down.unwrap_or(0).saturating_add(EDGE)
     };
     let mut out = format!("<svg viewBox=\"0 0 {WIDTH} {HEIGHT}\" class=\"line\" role=\"img\">");
     let mut points = String::new();

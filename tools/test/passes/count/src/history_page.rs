@@ -14,22 +14,6 @@ const DAYS: u64 = 90;
 /// So many cases are named of one find.
 const NAMED: usize = 3;
 
-/// The day of `time`, in seconds of Unix, as `2027-01-01` in universal time.
-///
-/// SOURCE: the count of days of the proleptic Gregorian calendar by eras of 400 years, which ISO 8601 uses.
-pub(crate) fn day(time: u64) -> String {
-    let days = (time / DAY).saturating_add(719_468);
-    let (era, of_era) = (days / 146_097, days % 146_097);
-    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year + year / 4 - year / 100);
-    // A year of this count begins with March.
-    let month = (5 * of_year + 2) / 153;
-    let of_month = of_year - (153 * month + 2) / 5 + 1;
-    let month = if month < 10 { month + 3 } else { month - 9 };
-    let year = year + 400 * era + u64::from(month <= 2);
-    format!("{year:04}-{month:02}-{of_month:02}")
-}
-
 fn short(revision: &str) -> &str {
     revision.get(..9).unwrap_or(revision)
 }
@@ -68,7 +52,7 @@ fn stands(history: &History, newest: Option<&Merge>) -> String {
     };
     format!(
         "The last point is of {}: {}, {behind}.",
-        day(last.merge.time),
+        last.merge.day,
         named(&last.merge)
     )
 }
@@ -112,7 +96,7 @@ fn row(found: &Found<'_>) -> [Cell; 4] {
         .first()
         .is_some_and(|moved| moved.to > moved.from);
     [
-        Cell::of(day(behind.time)),
+        Cell::of(behind.day.clone()),
         Cell::of(who).state(if dearer { "warn" } else { "good" }),
         Cell::of(cases.join("<br>")),
         Cell::of(format!(
@@ -147,12 +131,7 @@ fn line(
             Value {
                 at: merge.time,
                 value: cost.instructions,
-                title: format!(
-                    "{} {}: {}",
-                    day(merge.time),
-                    named(merge),
-                    cost.instructions
-                ),
+                title: format!("{} {}: {}", merge.day, named(merge), cost.instructions),
                 class: match moved {
                     Some(moved) if moved.to > moved.from => "bad",
                     Some(_) => "good",
@@ -183,7 +162,7 @@ pub(crate) fn page(history: &History, newest: Option<&Merge>) -> String {
             "{}: {} since {}, and no one merge has a hundredth of it",
             moved.case,
             percent(moved.thousandths()),
-            day(since.merge.time)
+            since.merge.day
         );
         Row::new(State::Warn, says, "")
     });
@@ -230,6 +209,10 @@ pub(crate) fn page(history: &History, newest: Option<&Merge>) -> String {
         .map_or(0, |point| point.merge.time);
     let first = history.points().next().map_or(0, |point| point.merge.time);
     let since = until.saturating_sub(DAYS * DAY).max(first);
+    let drawn: Vec<_> = history
+        .counted()
+        .filter(|point| point.merge.time >= since)
+        .collect();
     let mut programs: BTreeMap<String, Vec<(String, [Cell; 4])>> = BTreeMap::new();
     let last = history.counted().next_back();
     for (case, cost) in last.and_then(Point::cases).into_iter().flatten() {
@@ -262,8 +245,8 @@ pub(crate) fn page(history: &History, newest: Option<&Merge>) -> String {
     body.push_str(&format!(
         "<h2>The cases</h2><p>Instructions a frame of each, from {} to {}; a mark's words are over it. A large mark is a merge, or some, that \
          moved the case. Where a line begins anew the case is counted in another way from there on.</p>",
-        day(since),
-        day(until)
+        drawn.first().map_or("", |point| &point.merge.day),
+        drawn.last().map_or("", |point| &point.merge.day)
     ));
     for (program, cases) in programs {
         let (grows, alone): (Vec<_>, Vec<_>) =
@@ -300,7 +283,7 @@ pub(crate) fn page(history: &History, newest: Option<&Merge>) -> String {
         ]);
         for (merge, why) in missing.into_iter().rev() {
             table.row([
-                Cell::of(day(merge.time)),
+                Cell::of(merge.day.clone()),
                 Cell::of(escape(&named(merge))),
                 Cell::of(escape(why)),
             ]);
@@ -337,19 +320,6 @@ fn said(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::history::tests::{merge, missing, point};
-
-    #[test]
-    fn a_time_has_its_day() {
-        for (time, says) in [
-            (0, "1970-01-01"),
-            (951_782_400, "2000-02-29"),
-            (1_798_761_599, "2026-12-31"),
-            (1_798_761_600, "2027-01-01"),
-            (1_835_395_200, "2028-02-29"),
-        ] {
-            assert_eq!(day(time), says);
-        }
-    }
 
     /// A merge that moved a case is named with the command for the two, one that could not be counted with why, and the page says
     /// how old its last point is.

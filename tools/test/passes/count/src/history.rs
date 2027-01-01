@@ -15,8 +15,9 @@ pub(crate) struct Merge {
     pub(crate) revision: String,
     /// How many merges lead to it, itself among them: the order of two, and whether they are neighbors.
     pub(crate) number: u64,
-    /// Its time, in seconds of Unix.
+    /// Its time, in seconds of Unix, and its day as `2027-01-01`.
     pub(crate) time: u64,
+    pub(crate) day: String,
     pub(crate) subject: String,
 }
 
@@ -129,6 +130,7 @@ pub(crate) fn moved_alike(before: &[Case], now: &[Case]) -> Vec<String> {
             revision: String::new(),
             number: 0,
             time: 0,
+            day: String::new(),
             subject: String::new(),
         },
         outcome: Outcome::Counted {
@@ -221,7 +223,7 @@ pub(crate) fn search(
     mut counts: impl FnMut(&Merge) -> Result<Point>,
 ) -> Result<usize> {
     let mut spans = vec![(from, to)];
-    let mut counted = 0;
+    let mut counted = 0_usize;
     while counted < most {
         // The widest move of those that have a merge between them which was not counted yet.
         let next = spans.iter().enumerate().filter_map(|(at, (from, to))| {
@@ -240,7 +242,7 @@ pub(crate) fn search(
             break;
         };
         let point = counts(merge)?;
-        counted += 1;
+        counted = counted.saturating_add(1);
         if point.cases().is_some() {
             let (from, to) = spans.remove(at.0);
             spans.extend([(from, merge.number), (merge.number, to)]);
@@ -333,6 +335,7 @@ pub(crate) mod tests {
             revision: format!("{number:09}{:031}", 0),
             number,
             time: number * DAY / 10,
+            day: format!("day {}", number / 10),
             subject: format!("feat: the merge {number} (#{number})"),
         }
     }
