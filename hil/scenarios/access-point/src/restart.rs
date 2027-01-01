@@ -200,32 +200,33 @@ pub fn under_the_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
         std::thread::sleep(Duration::from_millis(100));
     };
     let without = begun.elapsed();
+    let pinged = if is_back {
+        // The access point has it before its DHCP is done.
+        phone::has_an_address(cx, 0)?;
+        pings_of_the_phone(cx, "pings-behind")?
+    } else {
+        Vec::new()
+    };
+    // Sooner or later it prefers another network that it knows, which has an Internet behind it.
+    let now = clients(cx)?;
+    let elsewhere = the_phone_is(cx, "behind")? == PhoneWifi::Another;
     let file = heard(listens)?;
     let slept = Sleep::of(&file, phone.radio).map_err(unread)?;
     let told = open_ends(&file, own).map_err(unread)?;
     let reasons = told.iter().map(|end| end.reason).collect::<Vec<_>>();
-    let elsewhere = !is_back && the_phone_is(cx, "went")? == PhoneWifi::Another;
     cx.measure(
         "the-phone",
         json!({
             "came_back": is_back,
             "without_a_link_ms": without.as_millis(),
+            "pings_behind": pinged,
+            "came": now.joined,
+            "left": now.left,
             "went_to_another_network": elsewhere,
             "told_by_reasons": reasons,
             "sleep": slept,
         }),
     );
-    if is_back {
-        // The access point has it before its DHCP is done.
-        phone::has_an_address(cx, 0)?;
-        let pinged = pings_of_the_phone(cx, "pings-behind")?;
-        phone::leaves(cx, &network)?;
-        check(
-            pinged.len() >= 8,
-            format!("{} of 10 pings came back", pinged.len()),
-        )?;
-        return phone::it_slept(&slept);
-    }
     phone::leaves(cx, &network)?;
     if elsewhere {
         return Err(Failure::NotJudged(
@@ -233,7 +234,14 @@ pub fn under_the_phone(cx: &mut Cx<'_>) -> Result<(), Failure> {
             "the phone went to another network that it knows".to_owned(),
         ));
     }
-    Err(Failure::Fail(format!(
-        "the phone was not back within {BACK:?}"
-    )))
+    check(is_back, format!("the phone was not back within {BACK:?}"))?;
+    check(
+        pinged.len() >= 8 && now.joined == 1,
+        format!(
+            "{} of 10 pings came back, and it came {} times",
+            pinged.len(),
+            now.joined
+        ),
+    )?;
+    phone::it_slept(&slept)
 }
