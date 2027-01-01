@@ -108,3 +108,8 @@ pub struct StationTried {
 /// The address by which the wired host reaches the access point that the router joined: every packet to it goes over
 /// the router's radio, for no machine has it.
 pub const ACCESS_POINT_OVER_THE_ROUTER: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 2);
+
+/// The address on the air of client `number` of many that one radio of the router's has: a local one, of the stand's own.
+pub const fn address_of_many(number: u8) -> [u8; 6] {
+    [0x02, 0x0e, 0x52, 0, 0, number]
+}

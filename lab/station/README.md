@@ -10,6 +10,7 @@ shell of this host.
 | `client::Client` | the network to join, checked: its name, its passphrase, one channel, WPA2 or WPA3, an address by DHCP or a given one, whether it sleeps between its frames |
 | `client::Place` | where it is on its machine: the radio, the interface, the directory of its files, the DHCP client, the routes |
 | `client::join` | one membership, from its joining until its `Member` is cancelled |
+| `client::crowd` | many clients of one radio, 1 to 15: an interface, an address on the air, a lease and a table of routes for each, and one program for all. Each answers ARP for its own address alone; one of them leaves while the others stay |
 | `client::tries` | an attempt of some seconds: how often it joined, and what refused it |
 | `ping` | a series of echoes, and its report |
 | `serve::Served` | the other side: a network of ours, checked, and the file of `hostapd` that serves it, for the laptop's radio and for the second router's |
