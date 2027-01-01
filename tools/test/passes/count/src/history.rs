@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::count::Case;
+use crate::renamed;
 use crate::report::each;
 
 /// A merge of `main`.
@@ -182,8 +183,14 @@ impl History {
         Ok(text)
     }
 
-    /// `point`, in place of the one that its merge had.
-    pub(crate) fn add(&mut self, point: Point) {
+    /// `point`, in place of the one that its merge had, its cases by the names that they have now.
+    pub(crate) fn add(&mut self, mut point: Point) {
+        if let Outcome::Counted { cases, .. } = &mut point.outcome {
+            let named = core::mem::take(cases).into_iter();
+            *cases = named
+                .map(|(name, cost)| (renamed::now(&name), cost))
+                .collect();
+        }
         self.0.insert(point.merge.number, point);
     }
 
@@ -462,6 +469,30 @@ pub(crate) mod tests {
             ("sent", 11_000, 1)
         );
         assert_eq!(crept(&history).len(), 1);
+    }
+
+    /// A point that was counted under a case's old name lies on the line of the new one.
+    #[test]
+    fn a_case_with_another_name_keeps_its_line() {
+        let mut history = History::default();
+        history.add(point(
+            1,
+            1,
+            &[("station nothing", 1_000), ("port nothing", 50)],
+        ));
+        history.add(point(
+            2,
+            1,
+            &[("station, nothing", 1_200), ("port nothing", 50)],
+        ));
+        let (before, behind) = (history.get(1).unwrap(), history.get(2).unwrap());
+        let moved = moved(before, behind);
+        assert_eq!(moved.len(), 1);
+        let one = &moved[0];
+        assert_eq!(
+            (one.case, one.from, one.to),
+            ("station, nothing", 1_000, 1_200)
+        );
     }
 
     #[test]

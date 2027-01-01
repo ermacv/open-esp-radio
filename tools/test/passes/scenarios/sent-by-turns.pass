@@ -2,8 +2,8 @@ scenario sent-by-turns
 of access point
 
 there
-  clients 2 15
+  clients 1 2 4 8 15
 
 go
-  program sends 8 32 datagrams to each client by turns
+  program sends 1 4 8 32 datagrams to each client by turns
   air ends

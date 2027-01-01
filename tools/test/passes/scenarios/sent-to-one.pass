@@ -1,0 +1,10 @@
+scenario sent-to-one
+of access point, station of both, access point of both
+
+there
+  clients 1 2 4 8 15
+
+# The others are linked and silent.
+go
+  program sends 1 4 8 32 datagrams to peer 1
+  air ends

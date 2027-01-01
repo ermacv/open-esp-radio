@@ -1,5 +1,6 @@
 scenario nothing
-of both
+of station
 
+# The level is woken, and nobody has anything.
 go
   nobody has anything

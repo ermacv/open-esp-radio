@@ -1,18 +1,16 @@
 //! The cases of an access point on one hart: a program with a socket, the network's service with its DHCP server, the
 //! bridge, the engine of an access point with places for fifteen clients, and the chip's port, whole. The data's level is
 //! the product's own (`level::serve`), as in a station's cases beside this. A beacon goes where a scenario
-//! has them: the BSS is begun then, and in the other cases it is not. What the controller does is not in it.
+//! has them: the BSS is begun then, and in the others it is not. What the controller does is not in it.
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
 use oer_portable_values_bounded::Index;
 
 use crate::port::Nobody;
-use oer_hil_plan::radio::DATAGRAMS;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
@@ -46,17 +44,17 @@ use oer_soc_espressif_esp32s31_ieee80211::{
     CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
     STAGING, WINDOW,
 };
-use oer_tools_test_passes_told::BEACONS;
+use oer_tools_test_passes_told::{ASKED_FOR, BEACONS, LINKED, PLACES, TIMED, WATCHED};
 
 use crate::bss;
 use crate::clients;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, CLIENTS, GROUPS, PEERS};
-use crate::says::{Axis, asked_or_told, cases, frames, grows, of_clients, over};
+use crate::says::{fact, over, told as asks};
 use crate::whole::{
-    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
-    address, plays, told_way,
+    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds,
+    address, plays,
 };
 
 type Engine<'r, 'p, 'id, S, C, Q, W> = EngineOfAccessPoint<
@@ -86,14 +84,15 @@ type OfTheLife<'id> = (
     TransmitGate<'id>,
 );
 
-/// The case that the evaluator asks for.
+/// The scenario that the evaluator has.
 pub(crate) fn run<'id>(
     port: &mut ChipPort<'_, 'id>,
     life: OfTheLife<'id>,
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let case = asked_or_told(&WAYS, &GROWS, &MAKES, || told_way(CLIENTS as u32));
+    fact(PLACES, CLIENTS as u32);
+    let linked = asks(LINKED) as u8;
     with_local_network(|right| {
         let all = pin!(generation(async |radio| {
             generation(async |bss| {
@@ -108,7 +107,7 @@ pub(crate) fn run<'id>(
                                     (session, channel),
                                     (radio, units),
                                     (bss, clients, queries, watches),
-                                    case,
+                                    linked,
                                 );
                             })
                             .await
@@ -133,7 +132,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
     (mut session, channel): (Session<'_>, SupportedChannel<Caps>),
     grants: (Grant<R>, Grant<U>),
     of_the_role: (Grant<S>, Grant<C>, Grant<Q>, Grant<W>),
-    (way, linked): (Way, u8),
+    linked: u8,
 ) {
     // The network's memory lives as long as what it borrows of this frame.
     let lanes: &mut NetLanes<'_, B> = Box::leak(Box::new(Lanes::new(
@@ -278,11 +277,8 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
             }
         }
     }
-    let dtim = if way == Way::Told {
-        crate::says::told(BEACONS)
-    } else {
-        0
-    };
+    let dtim = asks(BEACONS);
+    let asked_for = asks(ASKED_FOR);
     if dtim != 0 {
         let facts = bss::says(dtim);
         let start = BssCommand::Start(BssTickets::of(bss.tickets).start, facts, BssKeys::Open);
@@ -350,7 +346,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
             panic!("a link with QoS has TIDs");
         }
         // Its agreement begins by the controller's word, below.
-        if let Way::Timed(..) = way {
+        if asked_for == TIMED {
             continue;
         }
         let NamePlace::Named(tid) = linked.naming() else {
@@ -358,7 +354,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         };
         let _ = tid.tx_agreement(BlockAckWindow::constant::<{ CHAIN as u16 }>(), &mut turn!());
     }
-    if let Way::Timed(..) = way {
+    if asked_for == TIMED {
         let Some(after) = BlockAckTimeout::from_bytes([0xff; 2]).after() else {
             panic!("it is a time");
         };
@@ -372,7 +368,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
             telling.send(ticket, (Client::of_index(client), word));
         }
     }
-    if let Way::Watched(..) | Way::Timed(..) = way {
+    if let WATCHED | TIMED = asked_for {
         for (client, ticket) in Index::every()
             .zip(watches.tickets)
             .take(usize::from(linked))
@@ -392,7 +388,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
             panic!("the installation is not released");
         }
     });
-    let meanwhile = RefCell::new(Vec::new());
+    let meanwhile = Cell::new(false);
     let mut cut = Cut {
         port: net,
         level: &level,
@@ -404,46 +400,6 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         &mut cut,
         (&level, &meanwhile),
         &now,
-        (way, linked),
+        linked,
     );
-}
-
-cases! {
-    access_point_nothing: Way::Nothing, 1, 1_u16;
-    access_point_nothing_with_15_clients: Way::Nothing, 15, 1_u16;
-    access_point_received_1: Way::Received(1, 1), 1, 1_u16;
-    access_point_received_4_at_once: Way::Received(4, 1), 1, 4_u16;
-    access_point_received_8_at_once: Way::Received(8, 1), 1, 8_u16;
-    access_point_received_8_with_15_clients: Way::Received(8, 1), 15, 8_u16;
-    access_point_received_8_of_two: Way::Received(8, 2), 2, 8_u16;
-    access_point_received_8_of_15: Way::Received(8, 15), 15, 8_u16;
-    access_point_sent_1: Way::Sent(1, 1), 1, 1_u16;
-    access_point_sent_4_at_once: Way::Sent(4, 1), 1, 4_u16;
-    access_point_sent_32_at_once: Way::Sent(32, 1), 1, 32_u16;
-    access_point_sent_32_with_15_clients: Way::Sent(32, 1), 15, 32_u16;
-    access_point_sent_32_to_two_by_turns: Way::Sent(32, 2), 2, 32_u16;
-    access_point_sent_32_to_15_by_turns: Way::Sent(32, 15), 15, 32_u16;
-    access_point_sent_32_to_15_watched: Way::Watched(32, 15), 15, 32_u16;
-    access_point_sent_32_to_15_of_a_time: Way::Timed(32, 15), 15, 32_u16;
-    access_point_sent_32_to_8_beside_7_asleep: Way::Beside(32, 8), 15, 32_u16;
-    access_point_sent_32_more: Way::Kept(32), 1, 32_u16;
-    access_point_sent_8_to_a_sleeper: Way::Asleep(8), 1, 8_u16;
-    access_point_relayed_by_a_program: Way::Relayed, 2, 1_u16;
-    access_point_received_for_another_client: Way::ForAnother, 2, 1_u16;
-}
-
-/// No more than a program's socket holds unread.
-const RECEIVED: Axis = Axis::of(frames, DATAGRAMS, &[1, 4, 8, 32]);
-const SENT: Axis = Axis::of(frames, CHAIN, &[1, 4, 8, 32]);
-
-grows! {
-    access_point_nothing_to_do: of_clients(CLIENTS), Axis::NONE => |clients, _| (Way::Nothing, clients as u8);
-    access_point_received_from_one: of_clients(CLIENTS), RECEIVED
-        => |clients, frames| (Way::Received(frames as u16, 1), clients as u8);
-    access_point_received_by_turns: of_clients(CLIENTS), RECEIVED
-        => |clients, frames| (Way::Received(frames as u16, clients as u8), clients as u8);
-    access_point_sent_to_one: of_clients(CLIENTS), SENT
-        => |clients, frames| (Way::Sent(frames as u16, 1), clients as u8);
-    access_point_sent_by_turns: of_clients(CLIENTS), SENT
-        => |clients, frames| (Way::Sent(frames as u16, clients as u8), clients as u8);
 }

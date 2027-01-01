@@ -1,0 +1,11 @@
+scenario sent-to-watched-clients
+of access point
+
+there
+  clients 15
+  each client is watched
+
+# Its controller watches the TIDs of each, as one does that decides of agreements.
+go
+  program sends 32 datagrams to each client by turns
+  air ends

@@ -4,14 +4,12 @@
 //! its line and the timer's registers, and a rate control of one rate stands for the family's.
 
 use alloc::boxed::Box;
-use alloc::vec::Vec;
-use core::cell::RefCell;
+use core::cell::{Cell, RefCell};
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
 
 use crate::port::Nobody;
-use oer_hil_plan::radio::DATAGRAMS;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
@@ -44,16 +42,16 @@ use oer_soc_espressif_esp32s31_ieee80211::{
     STAGING, WINDOW,
 };
 
-use oer_tools_test_passes_told::IS_LEASED;
+use oer_tools_test_passes_told::{IS_LEASED, PLACES};
 
 use crate::link;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
 use crate::role::{AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, ROUTER, STATION};
-use crate::says::{Axis, asked_or_told, cases, frames, grows, over};
+use crate::says::{fact, over, told as asks};
 use crate::whole::{
-    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
-    address, plays, told_way,
+    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds,
+    address, plays,
 };
 
 type Engine<'r, 'p, 'id, T> = EngineOfStation<
@@ -81,14 +79,14 @@ type OfTheLife<'id> = (
     TransmitGate<'id>,
 );
 
-/// The case that the evaluator asks for.
+/// The scenario that the evaluator has.
 pub(crate) fn run<'id>(
     port: &mut ChipPort<'_, 'id>,
     life: OfTheLife<'id>,
     session: Session<'_>,
     channel: SupportedChannel<Caps>,
 ) -> ! {
-    let (way, _) = asked_or_told(&WAYS, &GROWS, &MAKES, || told_way(1));
+    fact(PLACES, 1);
     with_local_network(|right| {
         let all = pin!(generation(async |radio| {
             generation(async |of_station| {
@@ -100,7 +98,6 @@ pub(crate) fn run<'id>(
                         session,
                         channel,
                         (radio, of_station, units),
-                        way,
                     );
                 })
                 .await
@@ -119,7 +116,6 @@ fn station<'id, B: Brand, R, S, U>(
     mut session: Session<'_>,
     channel: SupportedChannel<Caps>,
     grants: (Grant<R>, Grant<S>, Grant<U>),
-    way: Way,
 ) {
     // The network's memory lives as long as what it borrows of this frame.
     let lanes: &mut NetLanes<'_, B> = Box::leak(Box::new(Lanes::new(
@@ -299,13 +295,13 @@ fn station<'id, B: Brand, R, S, U>(
             panic!("the installation is not released");
         }
     });
-    let meanwhile = RefCell::new(Vec::new());
+    let meanwhile = Cell::new(false);
     let mut cut = Cut {
         port: net,
         level: &level,
         meanwhile: &meanwhile,
     };
-    let interface = if way == Way::Told && crate::says::told(IS_LEASED) != 0 {
+    let interface = if asks(IS_LEASED) != 0 {
         let Some(age) = Age::new(Duration::from_secs(5)) else {
             panic!("it is a time");
         };
@@ -313,38 +309,5 @@ fn station<'id, B: Brand, R, S, U>(
     } else {
         link::joins()
     };
-    plays::<link::OfAStation, _, _, _>(
-        (right, interface),
-        &mut cut,
-        (&level, &meanwhile),
-        &now,
-        (way, 1),
-    );
-}
-
-/// Three more than the staging has places for, which the ring keeps.
-const PAST_THE_STAGING: u16 = STAGING as u16 + 3;
-/// Three interrupts' of the largest image, and no more than an agreement's window.
-const WITHIN_A_WINDOW: u16 = if WINDOW < 24 { WINDOW as u16 } else { 24 };
-
-cases! {
-    station_nothing: Way::Nothing, 1, 1_u16;
-    station_received_1: Way::Received(1, 1), 1, 1_u16;
-    station_received_4_at_once: Way::Received(4, 1), 1, 4_u16;
-    station_received_8_at_once: Way::Received(8, 1), 1, 8_u16;
-    station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
-    station_received_n_behind: Way::Behind(PAST_THE_STAGING), 1, PAST_THE_STAGING;
-    station_received_n_behind_: Way::Behind(WITHIN_A_WINDOW), 1, WITHIN_A_WINDOW;
-    station_received_n_behind_a_hole: Way::Hole(WITHIN_A_WINDOW), 1, WITHIN_A_WINDOW;
-    station_sent_1: Way::Sent(1, 1), 1, 1_u16;
-    station_sent_4_at_once: Way::Sent(4, 1), 1, 4_u16;
-    station_sent_n_at_once: Way::Sent(CHAIN as u16, 1), 1, CHAIN;
-    station_sent_n_more: Way::Kept(CHAIN as u16), 1, CHAIN;
-}
-
-grows! {
-    station_received: Axis::NONE, Axis::of(frames, DATAGRAMS, &[1, 4, 8, 32])
-        => |_, frames| (Way::Received(frames as u16, 1), 1);
-    station_sent: Axis::NONE, Axis::of(frames, CHAIN, &[1, 4, 8, 32])
-        => |_, frames| (Way::Sent(frames as u16, 1), 1);
+    plays::<link::OfAStation, _, _, _>((right, interface), &mut cut, (&level, &meanwhile), &now, 1);
 }
