@@ -213,7 +213,7 @@ pub struct ApConfig<K> {
     /// Its address, its BSSID.
     pub address: IndividualAddress,
     /// What it advertises of its radio.
-    pub advertisement: Advertisement,
+    pub advertisement: &'static Advertisement,
     /// Where its network may be: of the instance's channels ([`BssChannel::country`]).
     pub country: &'static BssCountry,
     /// What its own frames contend by, and how long an MSDU of each access category lives. What the clients contend by is
@@ -757,7 +757,7 @@ impl ResponseFacts<'_> {
         format: ClientFormat,
     ) -> ApAssociationResponse<'c> {
         ApAssociationResponse {
-            advertisement: &config.advertisement,
+            advertisement: config.advertisement,
             access_point: config.address.get(),
             peer: to.get(),
             asked,
@@ -1289,7 +1289,7 @@ impl<
             return door.receive_protected(&header, integrity);
         }
         let Some(request) = parse_ap_management_request(
-            &door.config.advertisement,
+            door.config.advertisement,
             frame,
             door.config.address.get(),
         ) else {
@@ -2047,7 +2047,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize, const EXCHANGES: usize>
         }
         place.heard_protected();
         let request = parse_ap_management_request(
-            &self.config.advertisement,
+            self.config.advertisement,
             header.frame(),
             self.config.address.get(),
         );

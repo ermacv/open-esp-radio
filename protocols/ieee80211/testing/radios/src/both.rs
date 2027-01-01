@@ -221,7 +221,7 @@ static COUNTRY: BssCountry = BssChannel::country(&channels());
 pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<ModelCaps> {
     ApConfig {
         address: IndividualAddress::new(Eui48::new(address)).unwrap(),
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {
