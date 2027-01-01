@@ -46,7 +46,7 @@ use crate::serial::{Serial, Serials};
 use crate::tcp::connection::{Cut, Works};
 use crate::tcp::noted::Has;
 use crate::tcp::table::{
-    Carries, Hop, NoTcp, Reached, SegmentText, Stray, Streams, Told, Wanted, Which,
+    Carries, Goes, Hop, NoTcp, Reached, SegmentShort, Stray, Streams, Told, Wanted, Which,
 };
 use crate::tcp::{
     Accepted, ConnectRefused, ConnectionId, ConnectionOptions, Connects, Dropped, End,
@@ -234,7 +234,7 @@ impl<B> Grant<B> {
 /// A frame ready to write, as values: any but a datagram's, which is written from its place
 /// ([`Core::write_datagram`]).
 #[derive(Debug)]
-pub(crate) enum Frame<'a, R, W> {
+pub(crate) enum Frame<'a, R> {
     Arp([u8; ARP_FRAME]),
     /// The DHCP client's message, written in the slot after its headers,
     /// the UDP checksum last.
@@ -252,12 +252,6 @@ pub(crate) enum Frame<'a, R, W> {
         headers: [u8; IP_HEADERS],
         reply: [u8; icmp::ECHO_HEADER_LEN],
         data: &'a [u8],
-    },
-    /// A TCP segment, its text cut from its connection's store as it is
-    /// written.
-    Segment {
-        headers: [u8; IP_HEADERS],
-        segment: W,
     },
 }
 
@@ -312,7 +306,7 @@ pub enum FillFailed {
     Declined(Declined),
 }
 
-impl<R: ServerReply + Copy, W: SegmentText> Frame<'_, R, W> {
+impl<R: ServerReply + Copy> Frame<'_, R> {
     pub(crate) fn length(&self) -> usize {
         match self {
             Self::Arp(frame) => frame.len(),
@@ -326,7 +320,6 @@ impl<R: ServerReply + Copy, W: SegmentText> Frame<'_, R, W> {
                 .len()
                 .saturating_add(reply.len())
                 .saturating_add(data.len()),
-            Self::Segment { segment, .. } => IP_HEADERS.saturating_add(segment.length().get()),
         }
     }
 
@@ -350,15 +343,6 @@ impl<R: ServerReply + Copy, W: SegmentText> Frame<'_, R, W> {
                 reply,
                 data,
             } => write_echo(slot, headers, *reply, data),
-            Self::Segment {
-                headers, segment, ..
-            } => {
-                let (head, rest) = slot
-                    .split_first_chunk_mut::<IP_HEADERS>()
-                    .ok_or(FillFailed::SlotTooShort)?;
-                *head = *headers;
-                segment.write(rest).map_err(|_| FillFailed::SlotTooShort)
-            }
         }
     }
 }
@@ -3563,8 +3547,8 @@ impl<
     /// What the connection at `place` would send, if it carries `carries`,
     /// its neighbor is known and our address is its own.
     fn segment_demand(&self, now: Instant, place: RowIndex, carries: Carries) -> Option<Demand<B>> {
-        let due = self.tcp.due(place)?;
-        if due.carries != carries || self.usable(now)?.address() != due.local {
+        let due = self.tcp.due(place, carries)?;
+        if self.usable(now)?.address() != due.local {
             return None;
         }
         let found = self.neighbors.find(now, due.hop)?;
@@ -3600,6 +3584,9 @@ impl<
         {
             let (at, to) = ((*socket, *place, *serial), (grant.0.peer, found.as_ref()));
             return self.write_datagram(now, at, to, slot, produce);
+        }
+        if let Work::Segment { which, found } = &grant.0.work {
+            return self.write_segment(now, *which, (grant.0.peer, found.as_ref()), slot);
         }
         let frame = self.frame(now, grant)?;
         let length = frame.length();
@@ -3773,11 +3760,7 @@ impl<
     /// neighbor address, a later reply or a retired command is `None`. Only
     /// [`NetworkOwner`](crate::NetworkOwner) reaches this, so the port's
     /// answer is always committed.
-    pub(crate) fn frame(
-        &self,
-        now: Instant,
-        grant: &Grant<B>,
-    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
+    pub(crate) fn frame(&self, now: Instant, grant: &Grant<B>) -> Option<Frame<'_, S::Reply<'_>>> {
         match grant.0.work {
             Work::Reply { serial } => {
                 let reply = self.replies.iter().find(|reply| reply.serial == serial)?;
@@ -3800,50 +3783,54 @@ impl<
                     owed.address,
                 )
             }
-            // It is written from its place.
-            Work::Datagram { .. } => None,
+            // They are written from their places.
+            Work::Datagram { .. } | Work::Segment { .. } => None,
             Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.0.peer),
             Work::Leasing { serial } => self.leasing_frame(serial),
             Work::Echo { serial, found } => self.echo_frame(now, serial, grant.0.peer, &found),
-            Work::Segment { which, found } => {
-                self.segment_frame(now, which, grant.0.peer, found.as_ref())
-            }
         }
     }
 
-    /// The segment `which` names for `peer`, while its connection would still
-    /// send that one, its neighbor is still there, and our address is its own.
-    fn segment_frame(
+    /// Write the segment `which` names for `peer` from where it lies, while its connection would still send that one, its
+    /// neighbor is still there, and our address is its own: the headers and the text each once, in their places.
+    fn write_segment(
         &self,
         now: Instant,
         which: Which,
-        peer: Eui48,
-        found: Option<&Holds>,
-    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
-        let tcp = &self.tcp;
-        let dscp = match which {
-            Which::Answer(_) | Which::Half(_) => BEST_EFFORT,
-            Which::Of { place, .. } => {
-                let due = tcp.due(place)?;
-                if self.next_hop(now, Some(due.hop), found, peer)? != peer {
-                    return None;
-                }
-                due.dscp
-            }
+        (peer, found): (Eui48, Option<&Holds>),
+        slot: &mut Slot<'_>,
+    ) -> Option<Result<Filled, FillFailed>> {
+        let Some((head, rest)) = slot.octets().split_first_chunk_mut::<IP_HEADERS>() else {
+            return Some(Err(FillFailed::SlotTooShort));
         };
-        let (pair, segment) = tcp.segment(which, self.segment_size())?;
-        if self.usable(now)?.address() != pair.local {
-            return None;
-        }
-        let mut headers = [0; IP_HEADERS];
+        let may = |goes: &Goes| {
+            let reaches = goes.through.is_none_or(|(through, _)| {
+                self.next_hop(now, Some(through), found, peer) == Some(peer)
+            });
+            reaches
+                && self
+                    .usable(now)
+                    .is_some_and(|ipv4| ipv4.address() == goes.pair.local)
+        };
+        let (goes, length) = match self
+            .tcp
+            .write_segment(which, self.segment_size(), rest, may)?
+        {
+            Ok(written) => written,
+            Err(SegmentShort) => return Some(Err(FillFailed::SlotTooShort)),
+        };
         self.ip_headers(
             peer,
-            (pair.local, pair.remote.address),
-            (IpProtocol::TCP, dscp),
-            segment.length().get(),
-            &mut Writer::new(&mut headers),
+            (goes.pair.local, goes.pair.remote.address),
+            (
+                IpProtocol::TCP,
+                goes.through.map_or(BEST_EFFORT, |(_, dscp)| dscp),
+            ),
+            length.get(),
+            &mut Writer::new(head),
         )?;
-        Some(Frame::Segment { headers, segment })
+        let length = IP_HEADERS.saturating_add(length.get());
+        Some(slot.filled(length).ok_or(FillFailed::SlotTooShort))
     }
 
     /// Ethernet and IPv4 headers to `peer`, between two addresses, of a
@@ -3886,7 +3873,7 @@ impl<
         now: Instant,
         serial: Serial,
         peer: Eui48,
-    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>>> {
         let client = self.address.client()?;
         if self.dhcp_peer(now, client)? != peer {
             return None;
@@ -3920,7 +3907,7 @@ impl<
     /// settled when it was owed, so its grant cannot name another station.
     #[cold]
     #[inline(never)]
-    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
+    fn leasing_frame(&self, serial: Serial) -> Option<Frame<'_, S::Reply<'_>>> {
         let server = self.address.server()?;
         if let Some(address) = server.asks(serial) {
             return self.arp_frame(Operation::Request, Eui48::BROADCAST, Eui48::ZERO, address);
@@ -3959,7 +3946,7 @@ impl<
         serial: Serial,
         peer: Eui48,
         found: &Holds,
-    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>>> {
         let owed = self.echoes.get(serial)?;
         if self.next_hop(now, Some(owed.hop), Some(found), peer)? != peer {
             return None;
@@ -3988,7 +3975,7 @@ impl<
         destination: Eui48,
         target_hardware: Eui48,
         target_protocol: Ipv4Address,
-    ) -> Option<Frame<'_, S::Reply<'_>, X::Segment<'_>>> {
+    ) -> Option<Frame<'_, S::Reply<'_>>> {
         let mut frame = [0; ARP_FRAME];
         let (head, rest) = frame.split_at_mut_checked(ethernet::HEADER_LEN)?;
         EthernetHeader {

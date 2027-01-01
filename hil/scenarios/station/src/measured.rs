@@ -377,7 +377,7 @@ pub fn beside_a_pair(
     leaves(cx)
 }
 
-fn told_of(refused: Option<Counts>) -> Result<Counts, Failure> {
+pub fn told_of(refused: Option<Counts>) -> Result<Counts, Failure> {
     refused.ok_or_else(|| Failure::Fail("the device told nothing of what it refused".to_owned()))
 }
 
@@ -387,6 +387,7 @@ pub struct Joined {
     pub address: Ipv4Addr,
     pub socket: UdpSocket,
     quiet: StationLink,
+    busy_permille: Option<u64>,
 }
 
 impl Joined {
@@ -412,10 +413,34 @@ impl Joined {
         address: Ipv4Addr,
         mhz: u32,
     ) -> Result<Self, Failure> {
+        Self::behind(cx, turn, (own, address, mhz), QUIET)
+    }
+
+    /// The device, joined with `address`, `mhz` wide, behind as long a time without traffic as `quiet`.
+    pub fn watched(
+        cx: &mut Cx<'_>,
+        address: Ipv4Addr,
+        mhz: u32,
+        quiet: Duration,
+    ) -> Result<Self, Failure> {
+        let own = Eui48::new(stands(cx)?.own);
+        Self::behind(cx, "", (own, address, mhz), quiet)
+    }
+
+    fn behind(
+        cx: &mut Cx<'_>,
+        turn: &str,
+        (own, address, mhz): (Eui48, Ipv4Addr, u32),
+        lasts: Duration,
+    ) -> Result<Self, Failure> {
         let before = Network::link(cx, &format!("{turn}quiet-begins"), own)?;
-        std::thread::sleep(QUIET);
+        std::thread::sleep(lasts);
         let quiet = Network::link(cx, &format!("{turn}quiet-ends"), own)?;
-        cx.measure(format!("{turn}channel-before"), channel(&before, &quiet));
+        let told = channel(&before, &quiet);
+        let busy_permille = told
+            .get("busy_permille")
+            .and_then(serde_json::Value::as_u64);
+        cx.measure(format!("{turn}channel-before"), told);
         check(
             quiet.width_mhz == Some(mhz),
             format!("the router's channel has {:?} MHz", quiet.width_mhz),
@@ -425,7 +450,21 @@ impl Joined {
             address,
             socket: socket_to(address)?,
             quiet,
+            busy_permille,
         })
+    }
+
+    /// How busy the channel was before anything went, in permille; none where the router's radio did not tell.
+    pub const fn busy_permille(&self) -> Option<u64> {
+        self.busy_permille
+    }
+
+    /// What the channel and the router's radio did since then is told.
+    pub fn ends(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let behind = Network::link(cx, "ends", self.own)?;
+        cx.measure("channel-meanwhile", channel(&self.quiet, &behind));
+        cx.measure("the-routers-chains", radio(&self.quiet, &behind));
+        Ok(())
     }
 }
 
@@ -520,9 +559,13 @@ impl RouterBeside {
 /// In bits a second. HE-MCS 9 is 114.7 million of frames.
 pub const FLOOD: u64 = 120_000_000;
 
-/// Datagrams each way for ten seconds, one way after the other: the device's, and then this host's, both as fast as
-/// 20 MHz carry them.
-pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2], Failure> {
+/// Datagrams each way for ten seconds, one way after the other: the device's, and then this host's, the host's
+/// at `offered` bits a second.
+pub fn one_after_the_other(
+    cx: &mut Cx<'_>,
+    joined: &Joined,
+    offered: u64,
+) -> Result<[Went; 2], Failure> {
     let chains = own_chains(cx)?;
     let (told, moved) = from_the_device(cx, &joined.socket, Goes::One, &mut ())?;
     let between = Network::link(cx, "sent-ends", joined.own)?;
@@ -540,8 +583,7 @@ pub fn one_after_the_other(cx: &mut Cx<'_>, joined: &Joined) -> Result<[Went; 2]
     cx.measure("its-chains", json!(difference(&chains, &now)));
     cx.measure("channel-as-it-sent", channel(&joined.quiet, &between));
     cx.measure("the-router-as-it-sent", radio(&joined.quiet, &between));
-    let offered = (Wide::Mhz20.offered(), OCTETS);
-    let taken = to_the_device(cx, &joined.socket, offered, &mut ())?;
+    let taken = to_the_device(cx, &joined.socket, (offered, OCTETS), &mut ())?;
     let behind = Network::link(cx, "received-ends", joined.own)?;
     let mbit_per_s = speed(&taken.told);
     cx.measure("received", taken.told);

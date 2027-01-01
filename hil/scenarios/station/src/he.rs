@@ -16,7 +16,7 @@ use serde_json::json;
 use crate::KEYS;
 use crate::a_set;
 use crate::many;
-use crate::measured::{Joined, Went, one_after_the_other};
+use crate::measured::{FLOOD, Joined, Went, Wide, one_after_the_other};
 use crate::network::{Listens, NEEDS, Network};
 use crate::pings;
 use crate::station::{joins, leases, names, stands};
@@ -198,7 +198,8 @@ fn joined_by(
     cx.measure("datagrams", json!(echoed));
     check(echoed >= 9, format!("{echoed} of 10 datagrams came back"))?;
     let before = stands(cx)?;
-    let [sent, received] = one_after_the_other(cx, &joined)?;
+    let [sent, received] =
+        one_after_the_other(cx, &joined, if he { FLOOD } else { Wide::Mhz20.offered() })?;
     let now = stands(cx)?;
     leaves(cx)?;
     check(

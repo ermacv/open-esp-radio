@@ -107,6 +107,8 @@ pub(crate) struct FlightInner<S: VecStorage<Record> + ?Sized> {
     held: u16,
     /// Their octets that are kept.
     held_octets: Span,
+    /// Segments that went again. The others lie in the order in which they went.
+    again: u16,
     records: DequeInner<Record, S>,
 }
 
@@ -138,6 +140,7 @@ impl<const SEGMENTS: usize> Flight<SEGMENTS> {
             lost: 0,
             held: 0,
             held_octets: Span::ZERO,
+            again: 0,
             records: DequeInner::new(),
         }
     }
@@ -152,6 +155,8 @@ impl<const SEGMENTS: usize> Flight<SEGMENTS> {
 pub(crate) enum Fate {
     Stays,
     Lost,
+    /// It went behind whoever is asked about, and so did each that lies behind it and went once.
+    WentLater,
 }
 
 impl FlightView {
@@ -163,6 +168,7 @@ impl FlightView {
         self.held_octets = Span::ZERO;
         self.lost = 0;
         self.held = 0;
+        self.again = 0;
     }
 
     /// SND.UNA: the first number not acknowledged.
@@ -260,6 +266,19 @@ impl FlightView {
     /// or again: `at` is where a record begins, or [`Self::high`]. Of a record
     /// that goes on past `to` the rest stands as it stood.
     pub(crate) fn goes(&mut self, at: SequenceNumber, to: SequenceNumber, now: Instant) {
+        // New text has no record, and stands behind them all: each of them is looked at for what goes again alone.
+        if at == self.high() {
+            self.enters(Stands::UnderWay, span(at, to), Whole::Yes);
+            let record = Record {
+                end: to,
+                sent: now,
+                stands: Stands::UnderWay,
+                times: Times::Once,
+                went: Went::Whole,
+            };
+            self.replace(self.records.storage_len(), 0, record);
+            return;
+        }
         let index = self
             .records
             .iter()
@@ -301,13 +320,22 @@ impl FlightView {
         };
         self.enters(Stands::UnderWay, span(at, to), Whole::Yes);
         self.replace(index, gone, record);
+        self.counts_again();
+    }
+
+    /// Count those that went again, where records were put together or cut: rare beside the looks that ask for it.
+    fn counts_again(&mut self) {
+        let again = self.records.iter();
+        let again = again.filter(|record| record.times == Times::Again).count();
+        self.again = u16::try_from(again).unwrap_or(u16::MAX);
     }
 
     /// Put `record` in the place of the `gone` ones from `index` on. For none
     /// it needs a free place, which who chose the segment looked for.
     fn replace(&mut self, index: usize, gone: usize, record: Record) {
         let Some(more) = gone.checked_sub(1) else {
-            if self.records.push_back(record).is_ok() {
+            let behind = index == self.records.storage_len();
+            if self.records.push_back(record).is_ok() && !behind {
                 // Each from `index` on moves one place back.
                 let mut moved = record;
                 for place in self.records.iter_mut().skip(index) {
@@ -356,6 +384,9 @@ impl FlightView {
             let octets = span(self.first, record.end);
             self.leaves(record.stands, octets, Whole::Yes);
             self.first = record.end;
+            if record.times == Times::Again {
+                self.again = self.again.saturating_sub(1);
+            }
             if record.stands != Stands::Kept {
                 told.delivered = told.delivered.saturating_and(octets);
                 each(&record.delivered(octets, How::Acknowledged));
@@ -400,10 +431,13 @@ impl FlightView {
         let mut index = 0;
         while let Some(record) = self.records.get(index).copied() {
             let octets = span(begin, record.end);
-            if record.stands == Stands::UnderWay
-                && fate(&record.delivered(octets, How::Acknowledged)) == Fate::Lost
-            {
-                self.stands(index, Stands::Lost, octets);
+            if record.stands == Stands::UnderWay {
+                match fate(&record.delivered(octets, How::Acknowledged)) {
+                    Fate::Stays => {}
+                    Fate::Lost => self.stands(index, Stands::Lost, octets),
+                    Fate::WentLater if self.again == 0 => return,
+                    Fate::WentLater => {}
+                }
             }
             begin = record.end;
             index = index.saturating_add(1);
@@ -475,6 +509,7 @@ impl FlightView {
             to = to.saturating_add(1);
         }
         self.records.truncate(to);
+        self.counts_again();
     }
 
     /// Everything under way is lost.

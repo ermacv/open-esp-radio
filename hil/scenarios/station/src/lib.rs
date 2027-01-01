@@ -5,6 +5,7 @@ mod a_set;
 mod beside;
 mod fails;
 mod foreign;
+mod gate;
 mod he;
 mod held;
 mod life;
@@ -38,6 +39,7 @@ use serde_json::json;
 
 pub use crate::beside::main as beside_others;
 pub use crate::fails::main as fails;
+pub use crate::gate::{main as gate, of_he as gate_of_he};
 pub use crate::he::main as he;
 pub use crate::held::main as he_held;
 use crate::network::Network;

@@ -31,8 +31,9 @@ use crate::tcp::connection::{
     Arrival, Cut, Delivery, Last, Open, Opening, PeerSyn, Reaction, Resting, Room, State, Stores,
 };
 use crate::tcp::flight::Flight;
-use crate::tcp::noted::{Has, Noted, Places, Sender};
+use crate::tcp::noted::{Changes, Has, Noted, Places, Sender};
 use crate::tcp::send::Given;
+use crate::tcp::sending::Piece;
 use crate::tcp::{
     BadChecksum, ConnectionOptions, Dropped, Ending, Pair, ReceivedText, Secret, SendStore,
     StreamLength, TcpTerms, WindowBlocks, store_span,
@@ -794,6 +795,8 @@ pub enum Which {
         place: RowIndex,
         serial: Serial,
         cut: Cut,
+        /// Of its place, as it was cut: as long as they are these, it would be cut the same.
+        as_of: Changes,
     },
 }
 
@@ -803,7 +806,6 @@ pub struct DueSegment {
     pub(crate) local: Ipv4Address,
     pub(crate) hop: Ipv4Address,
     pub(crate) dscp: Dscp,
-    pub(crate) carries: Carries,
 }
 
 /// What a segment is to the order of work.
@@ -814,12 +816,22 @@ pub enum Carries {
     Text,
 }
 
-/// A segment to write.
-#[derive(Debug)]
-pub struct SegmentFrame<'a, 't, 'm, B, const SIZE: usize> {
-    pair: Pair,
-    header: Header,
-    text: Option<(SequenceNumber, Span, &'a SendStore<'t, 'm, B, SIZE>)>,
+/// Where a segment goes that is written.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Goes {
+    pub(crate) pair: Pair,
+    /// Its neighbor and its priority; of an answer to a stranger none: it goes where its segment came from.
+    pub(crate) through: Option<(Ipv4Address, Dscp)>,
+}
+
+impl Goes {
+    /// To a stranger of `pair`.
+    const fn back(pair: Pair) -> Self {
+        Self {
+            pair,
+            through: None,
+        }
+    }
 }
 
 impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
@@ -1431,43 +1443,35 @@ impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
     }
 }
 
-impl<B, const SIZE: usize> SegmentText for SegmentFrame<'_, '_, '_, B, SIZE> {
-    fn length(&self) -> SegmentLength {
-        let text = self.text.map_or(Span::ZERO, |(_, length, _)| length);
-        segment_length(&self.header, text)
+/// Write `header` at the front of `room` and `text` behind it, cut from its store, and the checksum of both: how long
+/// the segment is.
+fn write_whole<B, const SIZE: usize>(
+    pair: &Pair,
+    header: &Header,
+    text: Option<(&Piece, &SendStore<'_, '_, B, SIZE>)>,
+    room: &mut [u8],
+) -> Result<SegmentLength, SegmentShort> {
+    let length = segment_length(header, text.map_or(Span::ZERO, |(piece, _)| piece.length));
+    let room = room.get_mut(..length.get()).ok_or(SegmentShort)?;
+    let (head, rest) = room
+        .split_at_mut_checked(header.length().get())
+        .ok_or(SegmentShort)?;
+    header
+        .write(&mut Writer::new(head))
+        .map_err(|_| SegmentShort)?;
+    let mut sum = ipv4_pseudo_header(
+        pair.local,
+        pair.remote.address,
+        IpProtocol::TCP,
+        length.to_u16(),
+    )
+    .with(head);
+    if let Some((piece, store)) = text {
+        sum = store.cut(piece.at, rest, sum).map_err(|_| SegmentShort)?;
     }
-
-    fn write(&self, room: &mut [u8]) -> Result<(), SegmentShort> {
-        let length = self.length();
-        let room = room.get_mut(..length.get()).ok_or(SegmentShort)?;
-        let (head, text) = room
-            .split_at_mut_checked(self.header.length().get())
-            .ok_or(SegmentShort)?;
-        self.header
-            .write(&mut Writer::new(head))
-            .map_err(|_| SegmentShort)?;
-        let mut sum = ipv4_pseudo_header(
-            self.pair.local,
-            self.pair.remote.address,
-            IpProtocol::TCP,
-            length.to_u16(),
-        )
-        .with(head);
-        if let Some((at, _, store)) = self.text {
-            sum = store.cut(at, text, sum).map_err(|_| SegmentShort)?;
-        }
-        fill_checksum(head, sum).map_err(|_| SegmentShort)
-    }
+    fill_checksum(head, sum).map_err(|_| SegmentShort)?;
+    Ok(length)
 }
-
-// A frame holds a reference to the store, whatever the brand is.
-impl<B, const SIZE: usize> Clone for SegmentFrame<'_, '_, '_, B, SIZE> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<B, const SIZE: usize> Copy for SegmentFrame<'_, '_, '_, B, SIZE> {}
 
 /// The octets of a segment, its header with it: what one datagram carries behind the least
 /// header of IPv4 (RFC 791, 3.1).
@@ -1479,17 +1483,6 @@ fn segment_length(header: &Header, text: Span) -> SegmentLength {
     SegmentLength::clamped(header.length().get().saturating_add(text.octets()))
 }
 
-/// A segment as the core writes it.
-pub trait SegmentText {
-    /// Its octets, header and text.
-    fn length(&self) -> SegmentLength;
-    /// Write it at the front of `room`, its checksum with it.
-    ///
-    /// # Errors
-    /// [`SegmentShort`].
-    fn write(&self, room: &mut [u8]) -> Result<(), SegmentShort>;
-}
-
 /// The room does not hold the segment, or what it was cut from is gone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SegmentShort;
@@ -1498,20 +1491,6 @@ pub struct SegmentShort;
 /// nothing to do.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct NoTcp;
-
-/// The segment of a core without connections: there is none.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NoSegment {}
-
-impl SegmentText for NoSegment {
-    fn length(&self) -> SegmentLength {
-        match *self {}
-    }
-
-    fn write(&self, _room: &mut [u8]) -> Result<(), SegmentShort> {
-        match *self {}
-    }
-}
 
 /// What a core carries of TCP: [`NoTcp`], or a table lent to it.
 pub trait Streams<'m, B, const SIZE: usize>: sealed::Streams<'m, B, SIZE> {}
@@ -1539,9 +1518,10 @@ pub(crate) mod sealed {
 
     use super::{
         Accepted, Answer, Carries, ConnectRefused, ConnectionId, Connections, DueSegment, End,
-        HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening, NoSegment, NoTcp,
-        NotEnded, Place, Progress, Reached, Read, Running, Says, SegmentFrame, SegmentText,
+        Goes, HANDSHAKE, Holder, ListenOptions, ListenRefused, ListenerId, Listening, NoTcp,
+        NotEnded, Place, Progress, Reached, Read, Running, Says, SegmentLength, SegmentShort,
         Standing, Stored, Stray, StreamLength, Told, Wanted, Which, WriteRefusal, WriteRefused,
+        write_whole,
     };
     use crate::block::{Block, Group, Pool};
     use crate::interface::Ipv4;
@@ -1553,12 +1533,6 @@ pub(crate) mod sealed {
     /// What the core asks of its connections. The names in it are public in
     /// private modules, so nobody outside this crate can call it.
     pub trait Streams<'m, B, const SIZE: usize> {
-        /// A segment, borrowed from the table: nothing of it lives past the
-        /// port's answer.
-        type Segment<'a>: SegmentText + Copy
-        where
-            Self: 'a;
-
         /// How many places there are.
         fn places(&self) -> usize;
         /// The `nth` of them, if there are so many.
@@ -1580,18 +1554,20 @@ pub(crate) mod sealed {
         fn any(&self) -> Has;
         /// Whether the one at `place` has, or may have. With [`Has::Nothing`] [`Self::due`] is none.
         fn has(&self, place: RowIndex) -> Has;
-        /// What the connection at `place` would send now.
-        fn due(&self, place: RowIndex) -> Option<DueSegment>;
+        /// What the connection at `place` would send now, if that is what `carries` says.
+        fn due(&self, place: RowIndex, carries: Carries) -> Option<DueSegment>;
         /// How many segments the connection of `which` could send one behind another, that one among
         /// them.
         fn segments(&self, which: Which) -> u8;
-        /// The segment `which` names, while it is still that one, and where
-        /// it goes.
-        fn segment(
+        /// Write the segment `which` names at the front of `room`, while it is still that one and `may` go: where it goes
+        /// and how long it is.
+        fn write_segment(
             &self,
             which: Which,
             segment_size: SegmentSize,
-        ) -> Option<(Pair, Self::Segment<'_>)>;
+            room: &mut [u8],
+            may: impl FnOnce(&Goes) -> bool,
+        ) -> Option<Result<(Goes, SegmentLength), SegmentShort>>;
         /// The port took it.
         fn went(&mut self, now: Instant, which: Which);
         /// The port refused it for good.
@@ -1699,8 +1675,6 @@ pub(crate) mod sealed {
     }
 
     impl<'m, B, const SIZE: usize> Streams<'m, B, SIZE> for NoTcp {
-        type Segment<'a> = NoSegment;
-
         fn places(&self) -> usize {
             0
         }
@@ -1727,13 +1701,19 @@ pub(crate) mod sealed {
         fn has(&self, _: RowIndex) -> Has {
             Has::Nothing
         }
-        fn due(&self, _: RowIndex) -> Option<DueSegment> {
+        fn due(&self, _: RowIndex, _: Carries) -> Option<DueSegment> {
             None
         }
         fn segments(&self, _: Which) -> u8 {
             1
         }
-        fn segment(&self, _: Which, _: SegmentSize) -> Option<(Pair, NoSegment)> {
+        fn write_segment(
+            &self,
+            _: Which,
+            _: SegmentSize,
+            _: &mut [u8],
+            _: impl FnOnce(&Goes) -> bool,
+        ) -> Option<Result<(Goes, SegmentLength), SegmentShort>> {
             None
         }
         fn went(&mut self, _: Instant, _: Which) {}
@@ -1767,11 +1747,6 @@ pub(crate) mod sealed {
     }
 
     impl<'t, 'm, B, const SIZE: usize> Streams<'m, B, SIZE> for &mut Connections<'t, 'm, B, SIZE> {
-        type Segment<'a>
-            = SegmentFrame<'a, 't, 'm, B, SIZE>
-        where
-            Self: 'a;
-
         fn places(&self) -> usize {
             self.places.len().get()
         }
@@ -1827,45 +1802,44 @@ pub(crate) mod sealed {
             self.places.has(place)
         }
 
-        fn due(&self, place: RowIndex) -> Option<DueSegment> {
+        fn due(&self, place: RowIndex, carries: Carries) -> Option<DueSegment> {
             let place_of = self.places.entry(place);
             let Standing::Running(running) = &place_of.standing else {
                 return None;
             };
+            // Without this each text would be cut to be told that it is no acknowledgement.
+            if carries == Carries::Control && running.state.controls() == Has::Nothing {
+                return None;
+            }
             let cut = running.state.cut(&place_of.stores, &running.options)?;
-            let carries = match cut {
+            let is = match cut {
                 Cut::Synchronize | Cut::Acknowledge | Cut::Ask => Carries::Control,
                 Cut::Piece(_) => Carries::Text,
             };
-            Some(DueSegment {
+            (is == carries).then_some(DueSegment {
                 which: Which::Of {
                     place,
                     serial: running.serial,
                     cut,
+                    as_of: self.places.changes(place),
                 },
                 local: running.pair.local,
                 hop: running.through,
                 dscp: running.options.dscp,
-                carries,
             })
         }
 
-        fn segment(
+        fn write_segment(
             &self,
             which: Which,
             segment_size: SegmentSize,
-        ) -> Option<(Pair, Self::Segment<'_>)> {
-            match which {
+            room: &mut [u8],
+            may: impl FnOnce(&Goes) -> bool,
+        ) -> Option<Result<(Goes, SegmentLength), SegmentShort>> {
+            let (goes, header, text) = match which {
                 Which::Answer(serial) => {
                     let answer = self.answers.iter().find(|answer| answer.serial == serial)?;
-                    Some((
-                        answer.pair,
-                        SegmentFrame {
-                            pair: answer.pair,
-                            header: answer.header(),
-                            text: None,
-                        },
-                    ))
+                    (Goes::back(answer.pair), answer.header(), None)
                 }
                 Which::Half(serial) => {
                     let half = self
@@ -1873,43 +1847,47 @@ pub(crate) mod sealed {
                         .iter()
                         .find(|half| half.serial == serial)
                         .filter(|half| half.opening.owes() == Owes::Syn)?;
-                    Some((
-                        half.pair,
-                        SegmentFrame {
-                            pair: half.pair,
-                            header: half.header(segment_size),
-                            text: None,
-                        },
-                    ))
+                    (Goes::back(half.pair), half.header(segment_size), None)
                 }
-                Which::Of { place, serial, cut } => {
+                Which::Of {
+                    place,
+                    serial,
+                    cut,
+                    as_of,
+                } => {
+                    let changes = self.places.changes(place);
                     let place = self.places.entry(place);
                     let Standing::Running(running) = &place.standing else {
                         return None;
                     };
-                    let current = running.state.cut(&place.stores, &running.options);
-                    if running.serial != serial || current != Some(cut) {
+                    // A place that changed since is asked anew: the change may have been of nothing that it sends.
+                    if running.serial != serial
+                        || (changes != as_of
+                            && running.state.cut(&place.stores, &running.options) != Some(cut))
+                    {
                         return None;
                     }
+                    let goes = Goes {
+                        pair: running.pair,
+                        through: Some((running.through, running.options.dscp)),
+                    };
+                    let header =
+                        running
+                            .state
+                            .header(cut, &running.pair, segment_size, &place.stores);
                     let text = match cut {
-                        Cut::Piece(piece) => Some((piece.at, piece.length, &place.stores.send)),
+                        Cut::Piece(piece) => Some((piece, &place.stores.send)),
                         Cut::Synchronize | Cut::Acknowledge | Cut::Ask => None,
                     };
-                    Some((
-                        running.pair,
-                        SegmentFrame {
-                            pair: running.pair,
-                            header: running.state.header(
-                                cut,
-                                &running.pair,
-                                segment_size,
-                                &place.stores,
-                            ),
-                            text,
-                        },
-                    ))
+                    (goes, header, text)
                 }
+            };
+            if !may(&goes) {
+                return None;
             }
+            let text = text.as_ref().map(|(piece, store)| (piece, *store));
+            let written = write_whole(&goes.pair, &header, text, room);
+            Some(written.map(|length| (goes, length)))
         }
 
         fn went(&mut self, now: Instant, which: Which) {
@@ -1921,7 +1899,9 @@ pub(crate) mod sealed {
                         half.opening.went(now);
                     }
                 }
-                Which::Of { place, serial, cut } => {
+                Which::Of {
+                    place, serial, cut, ..
+                } => {
                     let mut place = self.places.slot(place);
                     let Place { standing, stores } = &mut *place;
                     if let Standing::Running(running) = standing
