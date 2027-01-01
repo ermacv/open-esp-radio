@@ -13,7 +13,7 @@ use crate::Result;
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Owed {
-    /// The networks of ours that the phone was given and may have saved.
+    /// The networks of ours that the phone was offered.
     pub networks: Vec<String>,
 }
 

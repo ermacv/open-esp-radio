@@ -9,7 +9,7 @@ use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_hil_services_access_point::{Halt, NameNetwork, Named, Security, Serve, Served};
 use oer_lab_records::claims::spectrum::{self, Emits};
 use oer_lab_records::laptop::LaptopOperation;
-use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi};
+use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneKey, PhoneOperation, PhoneWifi};
 use oer_lab_records::readiness::{LAPTOP, PHONE, ROUTER};
 use oer_lab_records::router::{CaptureWidth, EchoCount, RouterOperation};
 use oer_lab_records::station::{
@@ -54,8 +54,8 @@ const JOINS: Duration = Duration::from_secs(90);
 const LEAVES: Duration = Duration::from_secs(40);
 /// How long the laptop tries with a password that is not the network's.
 const TRIES: u8 = 15;
-/// How long the phone's settings may take for a join or a forgetting, tap by tap.
-const TAPS: Duration = Duration::from_secs(180);
+/// How long the phone may take for a join, which has 60 s, or a forgetting.
+const TAKES: Duration = Duration::from_secs(90);
 /// How long the network may take to come up: a radio's whole start.
 const SERVES: Duration = Duration::from_secs(20);
 
@@ -192,15 +192,19 @@ impl Network {
             .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the laptop: {error}")))
     }
 
-    /// The stand's phone joins it, through its settings, and has an address. Its screen has to be unlocked.
+    /// The stand's phone is offered it, joins it by itself and has an address: by SAE where its RSN element has that.
     pub fn joined_by_the_phone(&self, cx: &mut Cx<'_>, name: &str) -> Result<PhoneJoined, Failure> {
         let request = PhoneOperation::Join {
             ssid: self.name.clone(),
-            passphrase: Some(self.password.clone()),
+            by: match self.security {
+                // It knows nothing of the elements that override.
+                Security::Wpa2 | Security::Wpa3Overriding => PhoneKey::Wpa2(self.password.clone()),
+                Security::Wpa3 | Security::Wpa2AndWpa3 => PhoneKey::Wpa3(self.password.clone()),
+            },
         };
         let given = cx
             .operate(name, Operation::Phone { request })?
-            .finished(TAPS)?;
+            .finished(TAKES)?;
         serde_json::from_value(given.result)
             .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the phone: {error}")))
     }
@@ -211,7 +215,7 @@ impl Network {
             ssid: self.name.clone(),
         };
         cx.operate(name, Operation::Phone { request })?
-            .finished(TAPS)?;
+            .finished(TAKES)?;
         Ok(())
     }
 
