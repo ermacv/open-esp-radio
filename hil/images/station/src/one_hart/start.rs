@@ -204,40 +204,58 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(curves = curve.run(clocks.ecc, curve_timer));
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
+    let (ask_lease, lease_answers) = LEASE.take(lease).split();
     match runs(
         (session, controller, curves),
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
-            runner: Runner {
-                hart,
-                own,
-                watchdog: chip.watchdogs.rtc,
-                line: lines.line0,
-                wake,
-                irq: lines.irq0,
-            },
-            own: addresses.station.get(),
-            clock: time.clock,
-            console,
-            boot,
-            last: &last,
-            writer: WRITER.take(writer),
             network: made,
             address: ADDRESS.take(address),
             port: net,
             speed,
             streams,
-            lease: LEASE.take(lease).split(),
-            sampler,
-            station: Commands::over(asks, secrets, PHY, time.clock),
-            moves: Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole)),
+            lease: lease_answers,
+            host: Host {
+                runner: Runner {
+                    hart,
+                    own,
+                    watchdog: chip.watchdogs.rtc,
+                    line: lines.line0,
+                    wake,
+                    irq: lines.irq0,
+                },
+                own: addresses.station.get(),
+                clock: time.clock,
+                console,
+                boot,
+                last: &last,
+                writer: WRITER.take(writer),
+                lease: ask_lease,
+                sampler,
+                station: Commands::over(asks, secrets, PHY, time.clock),
+                moves: Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole)),
+            },
         },
     ) {}
 }
 
 /// What the users of the radio have.
 struct Beside<'a, C, I> {
+    network: Made<NetworkBrand, NetPort>,
+    address: &'static mut ConfigurationWatch,
+    port: &'static mut NetPort,
+    /// The host's questions for datagrams.
+    speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
+    /// And those for a stream.
+    streams: Answering<'static, MoveStream, StreamMoved>,
+    /// The end that answers for the network's address.
+    lease: Answering<'static, (), Address>,
+    host: Host<'a, C, I>,
+}
+
+/// What the console has, and the runner of all.
+struct Host<'a, C, I> {
     runner: Runner<'a>,
     /// The station's address.
     own: Eui48,
@@ -246,18 +264,8 @@ struct Beside<'a, C, I> {
     boot: u64,
     last: &'a Last,
     writer: &'static mut Writer,
-    network: Made<NetworkBrand, NetPort>,
-    address: &'static mut ConfigurationWatch,
-    port: &'static mut NetPort,
-    /// The host's questions for datagrams.
-    speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
-    /// And those for a stream.
-    streams: Answering<'static, MoveStream, StreamMoved>,
-    /// The end that asks for the network's address, and the one that answers.
-    lease: (
-        Asking<'static, (), Address>,
-        Answering<'static, (), Address>,
-    ),
+    /// The end that asks for the network's address.
+    lease: Asking<'static, (), Address>,
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
     station: (Commands<'static, Caps, C>, AsksStanding<'static>),
@@ -281,7 +289,7 @@ fn runs<C: Clock, I: Idles>(
     users((radio, control, curves), timer, beside)
 }
 
-/// Those of its users lie here, and the executor runs all of them for good.
+/// Those of the network lie here.
 fn users<C: Clock, I: Idles>(
     (radio, control, curves): (
         Pin<&mut impl Future<Output = ()>>,
@@ -292,6 +300,53 @@ fn users<C: Clock, I: Idles>(
     beside: Beside<'_, C, I>,
 ) -> Infallible {
     let Beside {
+        network: Made { mut service, ends },
+        address,
+        port,
+        mut speed,
+        streams: mut asked_streams,
+        lease: mut leased,
+        host,
+    } = beside;
+    let Ends { mut udp, mut tcp } = ends;
+    let on_hart = host.runner.hart.on_hart();
+    let idles = || idle_of(&on_hart).map(|account| account.idle);
+    let address = service.watch(address);
+    pinned!(
+        net = async {
+            // Nobody stops it: whatever ends a run, the next goes on.
+            loop {
+                service.run(port, timer, &mut ()).await;
+            }
+        }
+    );
+    pinned!(
+        echoes = async {
+            pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
+            pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, timer, &idles));
+            pinned!(addresses = echo::addresses(address, &mut leased));
+            select(select(datagrams, streams), addresses).await;
+        }
+    );
+    consoles((radio, control, curves), (net, echoes), timer, host)
+}
+
+/// Those of the console lie here, apart from the others, so that no frame of a call has them all; and the executor runs
+/// each for good.
+fn consoles<C: Clock, I: Idles>(
+    (radio, control, curves): (
+        Pin<&mut impl Future<Output = ()>>,
+        Pin<&mut impl Future<Output = ()>>,
+        Pin<&mut impl Future<Output = ()>>,
+    ),
+    (net, echoes): (
+        Pin<&mut impl Future<Output = ()>>,
+        Pin<&mut impl Future<Output = ()>>,
+    ),
+    timer: &impl Timer,
+    host: Host<'_, C, I>,
+) -> Infallible {
+    let Host {
         runner,
         own,
         clock,
@@ -299,20 +354,12 @@ fn users<C: Clock, I: Idles>(
         boot,
         last,
         writer,
-        network: Made { mut service, ends },
-        address,
-        port,
-        mut speed,
-        streams: mut asked_streams,
-        lease: (ask_lease, mut leased),
+        lease: ask_lease,
         sampler,
         station: (commands, standing),
         moves,
-    } = beside;
-    let Ends { mut udp, mut tcp } = ends;
+    } = host;
     let on_hart = runner.hart.on_hart();
-    let idles = || idle_of(&on_hart).map(|account| account.idle);
-    let address = service.watch(address);
     let stands = Latest::new(NOTHING);
     let reads = Reads {
         stands: &stands,
@@ -330,22 +377,6 @@ fn users<C: Clock, I: Idles>(
     #[cfg(not(oer_profile))]
     let (core::marker::PhantomData, mut reads, mut commands) =
         (sampler, (NothingRead, reads), (moves, commands));
-    pinned!(
-        net = async {
-            // Nobody stops it: whatever ends a run, the next goes on.
-            loop {
-                service.run(port, timer, &mut ()).await;
-            }
-        }
-    );
-    pinned!(
-        echoes = async {
-            pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
-            pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, timer, &idles));
-            pinned!(addresses = echo::addresses(address, &mut leased));
-            select(select(datagrams, streams), addresses).await;
-        }
-    );
     pinned!(follows = follow(standing, ask_lease, &clock, &stands));
     pinned!(
         host = async {
