@@ -1143,6 +1143,10 @@ where
 const REST: usize = CHAIN_FRAMES.saturating_sub(1);
 
 /// The octets of a PSDU, which HT-SIG's LENGTH holds for every buffer.
+const fn octets<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
+    PsduOctets::new(MacHtLength::of_psdu(psdu).get() as u32)
+}
+
 /// MEASURE: with the HT Control that the MAC puts in.
 fn placed<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
     let place = oer_ip_espressif_wifi_mac_block::PLACE.load(core::sync::atomic::Ordering::SeqCst);
