@@ -8,7 +8,7 @@
 //!
 //! 1. the controller's bus clock opened, its reset asserted and released,
 //!    the memory PLL selected as its source;
-//! 2. the PHY's supply: current limited, level set, detector on, powered,
+//! 2. the PHY's supply: current limited, level set, ripple suppressed, powered,
 //!    current unlimited, then held for its settle;
 //! 3. the memory PLL: its references set, its calibration let run, then powered and kept in
 //!    the PMU's active state. It calibrates by itself as it gets its power, with its analog

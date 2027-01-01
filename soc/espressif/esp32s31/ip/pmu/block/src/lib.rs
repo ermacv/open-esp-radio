@@ -183,14 +183,19 @@ impl<P: Placement> BootPower<P> {
         });
     }
 
-    /// Enable the PSRAM supply's voltage detector.
-    pub fn enable_psram_supply_detector(&mut self) {
+    /// Suppress the ripple of the PSRAM's supply (`EXT_LDO_EN_VDET`, which is no detector).
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_PSRAM_LDO.
+    pub fn suppress_psram_supply_ripple(&mut self) {
         self.part.modify_ext_ldo_ctrl(|w| {
             w.set_ext_ldo_en_vdet();
         });
     }
 
-    /// Power the PSRAM supply (`PSRAM_XPD`).
+    /// Switch the PSRAM's supply on (`PSRAM_XPD`), which is the memory PLL's too: that PLL comes on
+    /// behind the supply's settle.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_PSRAM_LDO.
     pub fn power_psram_supply(&mut self) {
         self.part.modify_psram_cfg(|w| {
             w.set_psram_xpd();

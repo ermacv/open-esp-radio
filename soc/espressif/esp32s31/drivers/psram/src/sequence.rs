@@ -401,7 +401,7 @@ where
 
     power.limit_psram_supply_current(CurrentLimit::Limited);
     power.set_psram_supply_level(profile.supply());
-    power.enable_psram_supply_detector();
+    power.suppress_psram_supply_ripple();
     power.power_psram_supply();
     power.limit_psram_supply_current(CurrentLimit::Unlimited);
     deadline.hold(waits.supply_settle)?;

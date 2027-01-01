@@ -82,7 +82,8 @@ pub fn take_down<P: Placement, Q: Placement, R: Placement, S: Placement>(
 /// A start runs it, whatever it finds, and a program behind [`take_down`]. What a PLL was before is not asked:
 ///
 /// - one that an earlier stage left running has ended its calibration, and the wait ends at its first look;
-/// - one that is off, as a narrow reset in the middle of a take-down leaves it, calibrates;
+/// - one that is off, as a narrow reset in the middle of a take-down leaves it, calibrates
+///   (HW_S31_BBPLL_FOUND_OFF_AT_A_START_20270101);
 /// - one whose calibration was held stopped calibrates anew.
 ///
 /// The vendor's clock tree switches it on without a calibration and notes that one is due; what restores
