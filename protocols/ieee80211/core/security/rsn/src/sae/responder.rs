@@ -594,7 +594,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                     ..
                 },
                 Turn::Since(_),
-            ) => Some((place, likeness(&received.values, &own.values))),
+            ) => Some((place, likeness(&received.values, &own.values()))),
             _ => None,
         });
         match ours {
@@ -931,7 +931,7 @@ impl<'r, const EXCHANGES: usize> SaeResponder<'r, EXCHANGES> {
                             SaePwe::HashToElement => StatusCode::SAE_HASH_TO_ELEMENT,
                             SaePwe::HuntingAndPecking => StatusCode::SUCCESS,
                         },
-                        body: SaeBody::commit(&own.values),
+                        body: SaeBody::commit(&own.values()),
                     });
                 }
                 Exchange::Accepted {

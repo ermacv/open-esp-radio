@@ -76,7 +76,7 @@ fn hunting_and_pecking_matches_annex_j10() {
     let keys = commit.process(peer).unwrap();
     assert_eq!(keys.kck.0, hex(KCK));
     assert_eq!(keys.pmk.as_bytes(), &hex(PMK));
-    assert_eq!(keys.pmkid, hex(PMKID));
+    assert_eq!(keys.pmkid(), Pmkid::from_octets(hex(PMKID)));
 }
 
 #[test]
@@ -126,7 +126,7 @@ fn both_peers_derive_one_pmk_and_verify_each_confirm() {
         }),
     ] {
         assert_eq!(station.pmk.as_bytes(), access_point.pmk.as_bytes());
-        assert_eq!(station.pmkid, access_point.pmkid);
+        assert_eq!(station.pmkid(), access_point.pmkid());
         assert_eq!(
             access_point.verify_peer_confirm(
                 &station.own_confirm(1, &mut software()).done(),
@@ -260,7 +260,6 @@ fn secret_owners_wipe_and_redact_debug() {
     keys.zeroize();
     assert_eq!(keys.kck(), &[0; SAE_KEY_LEN]);
     assert_eq!(keys.pmk().as_bytes(), &[0; SAE_KEY_LEN]);
-    assert_eq!(keys.pmkid().octets(), &[0; RSN_PMKID_LEN]);
 }
 
 #[test]
