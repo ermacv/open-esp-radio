@@ -599,6 +599,38 @@ fn no_route_refuses_and_returns_the_block() {
     });
 }
 
+/// RFC 1122, 3.2.1.3: none of these is a host, so the router is not given them either.
+#[test]
+fn what_is_no_host_is_refused_beside_a_router() {
+    world!(|stack| {
+        let socket = stack.open(5000, best_effort()).unwrap();
+        for address in [
+            [0, 0, 0, 0],
+            [127, 0, 0, 1],
+            [192, 0, 2, 0],
+            [224, 0, 0, 251],
+            [239, 255, 255, 250],
+            [240, 0, 0, 1],
+        ] {
+            let block = filled(stack.pool(), b"nowhere");
+            let to = Remote {
+                address: Ipv4Address::new(address),
+                port: 7,
+            };
+            let refused = stack.send(at(0), &socket, to, block).unwrap_err();
+            assert_eq!(refused.reason, SendRefusal::NoRoute, "{address:?}");
+            stack.pool().give(refused.block);
+            assert_eq!(stack.poll_demand(at(0)), None, "nobody is asked");
+        }
+        let block = filled(stack.pool(), b"to all");
+        let all = Remote {
+            address: Ipv4Address::BROADCAST,
+            port: 7,
+        };
+        stack.send(at(0), &socket, all, block).unwrap();
+    });
+}
+
 #[test]
 fn a_refused_frame_moves_nothing_and_its_outcome_waits_for_acceptance() {
     world!(|stack| {
