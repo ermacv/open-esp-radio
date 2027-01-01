@@ -65,14 +65,18 @@ pub const fn legacy_code(rate: LegacyRate) -> RateCode {
 /// Legacy codes decode in every schedule. HT codes (`0x10..=0x17` long GI,
 /// `0x1a..=0x21` short GI) are one-stream MCS 0-7 at `ht_bandwidth`. In the
 /// 802.11ax schedule `0x10..=0x19` is HE20 SU MCS 0-9 with two HE-LTFs and
-/// a 1.6 µs guard interval, and `0x1a..=0x23` the same MCS with
-/// `he_800ns_gi_ltf`, which must be one of the 0.8 µs forms; HE rates are
-/// BCC without DCM, which the code does not carry.
+/// a 1.6 µs guard interval, and `0x1a..=0x23` the same MCS with two and a
+/// 0.8 µs one; HE rates are BCC without DCM, which the code does not carry.
+///
+/// The other form of 0.8 µs, with one HE-LTF, is sent to nobody, whatever the
+/// peer says that it receives.
+///
+/// SOURCE(esp32s31): HW_WIFIMAC_1X_LTF_AND_106_TONES_ARE_TAKEN_BY_NOBODY_20261231,
+/// HW_WIFIMAC_1X_LTF_COSTS_AN_ACCESS_POINT_ITS_CHAINS_20270101.
 pub const fn phy_rate(
     kind: RateScheduleKind,
     code: RateCode,
     ht_bandwidth: PpduBandwidth,
-    he_800ns_gi_ltf: HeGiLtf,
 ) -> Option<PhyRate> {
     if let Some(rate) = legacy_rate(code) {
         return Some(PhyRate::Legacy(rate));
@@ -84,13 +88,7 @@ pub const fn phy_rate(
         let (index, gi_ltf) = if code >= 0x10 && code <= 0x19 {
             (code.wrapping_sub(0x10), HeGiLtf::Ltf2xGi1600Ns)
         } else if code >= 0x1a && code <= 0x23 {
-            if !matches!(
-                he_800ns_gi_ltf,
-                HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns
-            ) {
-                return None;
-            }
-            (code.wrapping_sub(0x1a), he_800ns_gi_ltf)
+            (code.wrapping_sub(0x1a), HeGiLtf::Ltf2xGi800Ns)
         } else {
             return None;
         };
@@ -154,7 +152,6 @@ mod tests {
             RateScheduleKind::Dot11N,
             RateCode::new(0x17),
             PpduBandwidth::Mhz40,
-            HeGiLtf::Ltf2xGi800Ns,
         );
         assert_eq!(
             ht,
@@ -171,27 +168,15 @@ mod tests {
             RateScheduleKind::Dot11Ax,
             RateCode::new(0x19),
             PpduBandwidth::Mhz20,
-            HeGiLtf::Ltf2xGi800Ns,
         );
         assert!(matches!(he, Some(PhyRate::He(rate))
             if rate.mcs().index() == 9 && rate.gi_ltf() == HeGiLtf::Ltf2xGi1600Ns));
-        // The 0.8 µs domain needs a 0.8 µs form.
-        assert_eq!(
-            phy_rate(
-                RateScheduleKind::Dot11Ax,
-                RateCode::new(0x23),
-                PpduBandwidth::Mhz20,
-                HeGiLtf::Ltf4xGi3200Ns
-            ),
-            None
-        );
         // Long Range codes have no portable rate.
         assert_eq!(
             phy_rate(
                 RateScheduleKind::Dot11G,
                 RateCode::new(0x29),
-                PpduBandwidth::Mhz20,
-                HeGiLtf::Ltf2xGi800Ns
+                PpduBandwidth::Mhz20
             ),
             None
         );
@@ -200,55 +185,46 @@ mod tests {
     #[test]
     fn every_mcs_code_preserves_its_guard_interval_and_exact_index() {
         for kind in [RateScheduleKind::Dot11N, RateScheduleKind::Dot11Ax] {
-            for gi in [
-                HeGiLtf::Ltf1xGi800Ns,
-                HeGiLtf::Ltf2xGi800Ns,
-                HeGiLtf::Ltf2xGi1600Ns,
-                HeGiLtf::Ltf4xGi3200Ns,
-            ] {
-                for code in 0x10..=u8::MAX {
-                    let rate = phy_rate(kind, RateCode::new(code), PpduBandwidth::Mhz40, gi);
-                    // Signed, wider arithmetic independently detects either
-                    // an underflowed base subtraction or a clamped index.
-                    let long_index = i16::from(code) - 0x10;
-                    let short_index = i16::from(code) - 0x1a;
-                    match kind {
-                        RateScheduleKind::Dot11N => {
-                            let (index, short) = if (0..8).contains(&long_index) {
-                                (long_index, false)
-                            } else if (0..8).contains(&short_index) {
-                                (short_index, true)
-                            } else {
-                                assert_eq!(rate, None);
-                                continue;
-                            };
-                            let Some(PhyRate::Ht(rate)) = rate else {
-                                panic!("HT code {code}")
-                            };
-                            assert_eq!(i16::from(rate.mcs().index()), index);
-                            assert_eq!(rate.short_gi(), short);
-                            assert_eq!(rate.bandwidth(), PpduBandwidth::Mhz40);
-                        }
-                        RateScheduleKind::Dot11Ax => {
-                            let (index, gi) = if (0..10).contains(&long_index) {
-                                (long_index, HeGiLtf::Ltf2xGi1600Ns)
-                            } else if (0..10).contains(&short_index)
-                                && matches!(gi, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns)
-                            {
-                                (short_index, gi)
-                            } else {
-                                assert_eq!(rate, None);
-                                continue;
-                            };
-                            let Some(PhyRate::He(rate)) = rate else {
-                                panic!("HE code {code}")
-                            };
-                            assert_eq!(i16::from(rate.mcs().index()), index);
-                            assert_eq!(rate.gi_ltf(), gi);
-                            assert_eq!(rate.bandwidth(), PpduBandwidth::Mhz20);
-                        }
-                        _ => unreachable!(),
+            for code in 0x10..=u8::MAX {
+                let rate = phy_rate(kind, RateCode::new(code), PpduBandwidth::Mhz40);
+                // Signed, wider arithmetic independently detects either
+                // an underflowed base subtraction or a clamped index.
+                let long_index = i16::from(code) - 0x10;
+                let short_index = i16::from(code) - 0x1a;
+                match kind {
+                    RateScheduleKind::Dot11N => {
+                        let (index, short) = if (0..8).contains(&long_index) {
+                            (long_index, false)
+                        } else if (0..8).contains(&short_index) {
+                            (short_index, true)
+                        } else {
+                            assert_eq!(rate, None);
+                            continue;
+                        };
+                        let Some(PhyRate::Ht(rate)) = rate else {
+                            panic!("HT code {code}")
+                        };
+                        assert_eq!(i16::from(rate.mcs().index()), index);
+                        assert_eq!(rate.short_gi(), short);
+                        assert_eq!(rate.bandwidth(), PpduBandwidth::Mhz40);
                     }
+                    RateScheduleKind::Dot11Ax => {
+                        let (index, gi) = if (0..10).contains(&long_index) {
+                            (long_index, HeGiLtf::Ltf2xGi1600Ns)
+                        } else if (0..10).contains(&short_index) {
+                            (short_index, HeGiLtf::Ltf2xGi800Ns)
+                        } else {
+                            assert_eq!(rate, None);
+                            continue;
+                        };
+                        let Some(PhyRate::He(rate)) = rate else {
+                            panic!("HE code {code}")
+                        };
+                        assert_eq!(i16::from(rate.mcs().index()), index);
+                        assert_eq!(rate.gi_ltf(), gi);
+                        assert_eq!(rate.bandwidth(), PpduBandwidth::Mhz20);
+                    }
+                    _ => unreachable!(),
                 }
             }
         }
