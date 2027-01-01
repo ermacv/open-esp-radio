@@ -2,6 +2,12 @@
 //! receive, in the pool's blocks.
 //!
 //! SOURCE: RFC 9293; what else each module follows, it names.
+//!
+//! DEPARTURE: RFC 9293, 3.9.2.1 (MUST-51 to MUST-53), has an application give a
+//! connection a source route, and the route of a SYN that came with one turned
+//! for the answers. Ours have none, and one that came is not read: RFC 7126,
+//! 4.3 and 4.4, has such packets dropped on the way. The owner's word,
+//! 2027-01-02.
 
 use core::num::NonZeroU16;
 use oer_portable_values_bounded::Length;

@@ -1111,6 +1111,10 @@ impl<
                     self.switched = Switched::Told(switches);
                 }
             }
+            // The machine asks for none: a run has one key.
+            BssEnd::GroupKeyed(ticket, _, room) => {
+                let _: Option<()> = self.courier.group_keyed(ticket, room);
+            }
             // A machine that has its permits asks for no block's return.
             BssEnd::Stopped(ticket, room) => {
                 if let Some(()) = self.courier.stopped(ticket, room)

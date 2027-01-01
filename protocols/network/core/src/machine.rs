@@ -56,6 +56,11 @@ use crate::tcp::{
 use oer_protocols_network_contracts_ethernet::Slot;
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
+///
+/// DEPARTURE: RFC 9293, 3.9.2 (MUST-49), has a segment's configurable. Here it
+/// is this number for whatever goes: 64 is what hosts have, nobody asks for
+/// another, and each composition would have a field more to fill. The owner's
+/// word, 2027-01-02.
 const TIME_TO_LIVE: u8 = 64;
 /// Headers before a datagram's data.
 const HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + UDP_HEADER_LEN;
@@ -954,7 +959,9 @@ pub enum SendRefusal {
     NoPlace,
     /// Longer than the interface's MTU. A final refusal.
     TooLong,
-    /// No route leads there. A final refusal for this configuration.
+    /// No route leads there, or it is neither a host's address nor a broadcast
+    /// of the interface: a group's, a loopback's, a network's number. A final
+    /// refusal for this configuration.
     NoRoute,
     /// Every neighbor entry is asked for or holds a neighbor a datagram
     /// needs, until one answers, gives up or that datagram ends.
