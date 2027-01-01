@@ -51,7 +51,7 @@ impl<B: Brand> Spares for HandleSet<B> {
         Self::put(self, buffer);
     }
 
-    fn pick(&self) -> Option<Handle<B>> {
+    #[optimize(speed)] fn pick(&self) -> Option<Handle<B>> {
         Self::pick(self)
     }
 }
@@ -170,7 +170,7 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
 {
     /// One service of `walk`: its units, in its order, until one is left or
     /// the walk offers nothing more.
-    pub fn serve<const N: usize, P: Port<N, Buffer = S::Buffer>>(
+    #[optimize(speed)] pub fn serve<const N: usize, P: Port<N, Buffer = S::Buffer>>(
         &mut self,
         walk: &mut Walk<'_, N, P>,
     ) -> Served {
@@ -199,7 +199,7 @@ impl<S: Spares, const L: usize, const LONGEST: usize, const DOWN: usize, const P
     }
 
     /// One unit, in the entry's order.
-    fn entry<const N: usize, P: Port<N, Buffer = S::Buffer>>(
+    #[optimize(speed)] fn entry<const N: usize, P: Port<N, Buffer = S::Buffer>>(
         &mut self,
         walk: &mut Walk<'_, N, P>,
     ) -> Entry {

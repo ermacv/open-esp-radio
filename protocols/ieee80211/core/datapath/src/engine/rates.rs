@@ -33,7 +33,7 @@ impl<'a, 'c, K: Ieee80211Capabilities> Minted<'a, 'c, K> {
         Self(on)
     }
 
-    fn width(&self, widest: Widest) -> Width {
+    #[optimize(speed)] fn width(&self, widest: Widest) -> Width {
         width_on(self.0.channel(), widest)
     }
 }
@@ -43,7 +43,7 @@ impl<'c, K: Ieee80211Capabilities, Pace: RateControl, const PEERS: usize>
 {
     /// Where the channel carries no stage of the controller's plan the slowest rate that both
     /// sides have goes; no plan that was asked with the right width comes to that.
-    fn single(
+    #[optimize(speed)] fn single(
         &mut self,
         kept: &Kept<Pace>,
         _plan: PpduPlan<PEERS>,
@@ -62,7 +62,7 @@ impl<'c, K: Ieee80211Capabilities, Pace: RateControl, const PEERS: usize>
         DataPlan::Peer(plan)
     }
 
-    fn aggregate(
+    #[optimize(speed)] fn aggregate(
         &mut self,
         kept: &Kept<Pace>,
         _plan: PpduPlan<PEERS>,

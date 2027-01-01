@@ -105,7 +105,7 @@ pub enum Clock {
 
 impl Clock {
     /// What `deadline` is at `now`.
-    fn of(deadline: Option<Instant>, now: Instant) -> Self {
+    #[optimize(speed)] fn of(deadline: Option<Instant>, now: Instant) -> Self {
         if deadline.is_some_and(|at| at <= now) {
             Self::Came
         } else {
@@ -116,7 +116,7 @@ impl Clock {
 
 impl Came {
     /// Ask the sources, at `now`.
-    pub fn poll<'id>(
+    #[optimize(speed)] pub fn poll<'id>(
         port: &mut impl PortWake<'id>,
         network: &mut impl NetworkWake,
         cx: &mut Context<'_>,
@@ -132,7 +132,7 @@ impl Came {
     /// What of it is work for an engine that is `reading`: a ring that it does not read is none, whatever lies
     /// there. The network's room is, and the engine's deadline.
     #[must_use]
-    pub const fn worked_on(mut self, reading: Reading) -> Self {
+    #[optimize(speed)] pub const fn worked_on(mut self, reading: Reading) -> Self {
         if let Reading::Drains = reading {
             self.port.rx = Signal::Quiet;
         }
@@ -140,7 +140,7 @@ impl Came {
     }
 
     /// Whether nothing came.
-    pub const fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub const fn is_empty(&self) -> bool {
         self.port.is_empty()
             && !self.network.sends.is_raised()
             && !self.network.receives.is_raised()
@@ -148,7 +148,7 @@ impl Came {
 }
 
 /// What came by now, whatever it is.
-pub async fn look<'id>(
+#[optimize(speed)] pub async fn look<'id>(
     port: &mut impl PortWake<'id>,
     network: &mut impl NetworkWake,
     timer: &impl Timer,
@@ -162,7 +162,7 @@ pub async fn look<'id>(
 /// waiting is asked again.
 ///
 /// It takes nothing from anybody: let go, it leaves all as it was.
-pub async fn wait<
+#[optimize(speed)] pub async fn wait<
     'r,
     'id: 'r,
     P,
@@ -219,7 +219,7 @@ where
 }
 
 /// The sooner of the engine's deadline and the port's.
-fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
+#[optimize(speed)] fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
     engine.into_iter().chain(port).min()
 }
 
@@ -231,7 +231,7 @@ fn wake_at(engine: Option<Instant>, port: Option<Instant>) -> Option<Instant> {
 ///
 /// Longest run: three sections: a receive round and the deadline's, behind the port's ends or
 /// before an intake.
-pub fn turn<
+#[optimize(speed)] pub fn turn<
     'r,
     'id: 'r,
     P,

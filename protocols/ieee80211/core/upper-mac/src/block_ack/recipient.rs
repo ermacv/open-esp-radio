@@ -334,7 +334,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     /// format past HT and VHT (`+0x280`), else to the negotiated start, or so
     /// that the window ends at it when it is behind that too (`+0x28c` to
     /// `+0x2ae`). Any other is dropped.
-    pub fn arrives(&mut self, arrival: Arrival) -> Option<SequenceNumber> {
+    #[optimize(speed)] pub fn arrives(&mut self, arrival: Arrival) -> Option<SequenceNumber> {
         let Arrival {
             sequence,
             age,
@@ -403,7 +403,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         self.negotiation.response()
     }
 
-    pub fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub fn deadline(&self) -> Option<Instant> {
         // The sooner wins.
         match (self.inactivity, self.gap) {
             (Inactivity::At(inactivity), GapWait::Until(gap)) => Some(inactivity.min(gap)),
@@ -413,7 +413,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         }
     }
 
-    pub fn expired(&self, now: Instant) -> bool {
+    #[optimize(speed)] pub fn expired(&self, now: Instant) -> bool {
         match self.inactivity {
             Inactivity::Off => false,
             Inactivity::At(deadline) => now >= deadline,
@@ -432,7 +432,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
     /// repeat, or a BlockAckReq. Its inactivity restarts.
     ///
     /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (the inactivity timer at a recipient).
-    pub fn heard(&mut self, now: Instant) {
+    #[optimize(speed)] pub fn heard(&mut self, now: Instant) {
         if let Inactivity::At(_) = self.inactivity
             && let Some(after) = self.negotiation.timeout.after()
         {
@@ -442,7 +442,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
 
     /// Let the common in-order MPDU of `sequence` pass ([`RxReorderBuffer::pass`]): it needs
     /// no slot, and a hole behind it has its own time from now.
-    pub fn pass(
+    #[optimize(speed)] pub fn pass(
         &mut self,
         now: Instant,
         sequence: SequenceNumber,
@@ -474,7 +474,7 @@ impl<const WINDOW: usize, const SLOTS: usize> RxBlockAckSession<WINDOW, SLOTS> {
         })
     }
 
-    pub fn expire_gap(
+    #[optimize(speed)] pub fn expire_gap(
         &mut self,
         now: Instant,
         gap_timeout: NonZeroDuration,

@@ -64,10 +64,10 @@ impl<N: QueueNotify + ?Sized> QueueNotify for &N {
 }
 
 impl QueueNotify for AtomicWaker {
-    fn register(&self, cx: &mut Context<'_>) {
+    #[optimize(speed)] fn register(&self, cx: &mut Context<'_>) {
         AtomicWaker::register(self, cx.waker());
     }
-    fn notify(&self) {
+    #[optimize(speed)] fn notify(&self) {
         self.wake();
     }
 }
@@ -190,7 +190,7 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
 {
     /// Cells free now, observed without reserving one; a concurrent receive
     /// may free another before the next send.
-    pub fn free_capacity(&self) -> usize {
+    #[optimize(speed)] pub fn free_capacity(&self) -> usize {
         self.sender.free_capacity()
     }
 
@@ -211,7 +211,7 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     }
 
     /// End a burst: notify the consumer if a held value waits for it.
-    pub fn flush(&self) {
+    #[optimize(speed)] pub fn flush(&self) {
         if self.held.take() {
             self.consumer.notify();
         }
@@ -220,7 +220,7 @@ impl<'a, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// Reserve one vacant cell now, without waiting or registering a wake;
     /// `None` while the queue is full. The caller keeps its value until it
     /// sends through the permit.
-    pub fn try_reserve(&mut self) -> Option<WakingSpscSendPermit<'_, T, DEPTH, C, P, W>> {
+    #[optimize(speed)] pub fn try_reserve(&mut self) -> Option<WakingSpscSendPermit<'_, T, DEPTH, C, P, W>> {
         // The look is the permit's proof, and the borrow of this end keeps it: see `AffineSpscQueue::publish`.
         if self.sender.try_reserve().is_err() {
             return None;
@@ -321,13 +321,13 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     WakingSpscSendPermit<'_, T, DEPTH, C, P, W>
 {
     /// Publish once and wake the consumer. The reserved cell cannot be full.
-    pub fn send(self, value: T) {
+    #[optimize(speed)] pub fn send(self, value: T) {
         self.sender.sender.send_to_the_vacant(value);
         self.sender.consumer.notify();
     }
 
     /// The same within a burst, whose end tells the consumer ([`WakingSpscSender::flush`]).
-    pub fn send_held(self, value: T) {
+    #[optimize(speed)] pub fn send_held(self, value: T) {
         self.sender.sender.send_to_the_vacant(value);
         self.sender.held.set(true);
     }
@@ -434,16 +434,16 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     WakingSpscReceiver<'_, T, DEPTH, C, P, W>
 {
     /// Current queued owners, observed without consuming one or changing wakes.
-    pub fn len(&self) -> usize {
+    #[optimize(speed)] pub fn len(&self) -> usize {
         self.receiver.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub fn is_empty(&self) -> bool {
         self.receiver.is_empty()
     }
 
     #[must_use]
-    pub fn try_receive(&self) -> Option<T> {
+    #[optimize(speed)] pub fn try_receive(&self) -> Option<T> {
         let value = self.receiver.try_receive().ok()?;
         // Only a producer waiting for a cell hears of it: across harts a
         // notify is an interrupt.
@@ -454,12 +454,12 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     /// The next value where it lies, of a burst: a producer that waits for a cell is
     /// notified once, by the burst's [`Self::tell_room`], and finds as many as the
     /// burst freed. One that waits stays unheard until then.
-    pub fn next_held(&mut self) -> Option<AffineSpscNext<'_, T, DEPTH, W>> {
+    #[optimize(speed)] pub fn next_held(&mut self) -> Option<AffineSpscNext<'_, T, DEPTH, W>> {
         self.receiver.try_next()
     }
 
     /// End a burst of takes: notify a producer that waits for a cell.
-    pub fn tell_room(&self) {
+    #[optimize(speed)] pub fn tell_room(&self) {
         if self.producer_waits.was_raised() {
             self.producer.notify();
         }
@@ -488,14 +488,14 @@ impl<T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word>
     ///     assert_eq!(receiver.try_receive(), Some(1));
     /// }
     /// ```
-    pub async fn ready(&mut self) {
+    #[optimize(speed)] pub async fn ready(&mut self) {
         poll_fn(|cx| self.poll_ready(cx)).await;
     }
 
     /// Whether a value is there; if none is, `cx` hears the next. For an end that
     /// several parts of one context share: the last to ask is the one that is
     /// told. [`Self::ready`] keeps that to one by its borrow.
-    pub fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] pub fn poll_ready(&self, cx: &mut Context<'_>) -> Poll<()> {
         // Register before testing the queue: a publication before registration
         // is found by the load; a later one wakes this registration.
         self.consumer.register(cx);

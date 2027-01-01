@@ -143,7 +143,7 @@ impl<B: Brand, const PLACE: usize, const BYTES: usize> TxRoom<B, PLACE, BYTES> {
     }
 
     /// Write `publication`'s fields into the entry of the frame laid here, which no chain holds.
-    pub fn publish(&mut self, publication: TxPublication) {
+    #[optimize(speed)] pub fn publish(&mut self, publication: TxPublication) {
         // Not a case: a buffer has an entry's octets above its floor.
         let Some((entry, _)) = self.parts() else {
             return;
@@ -168,7 +168,7 @@ impl<B: Brand, const PLACE: usize, const BYTES: usize> TxRoom<B, PLACE, BYTES> {
 
 impl<B: Brand, const PLACE: usize, const BYTES: usize> AsMut<[u8]> for TxRoom<B, PLACE, BYTES> {
     /// The MPDU's room.
-    fn as_mut(&mut self) -> &mut [u8] {
+    #[optimize(speed)] fn as_mut(&mut self) -> &mut [u8] {
         let mpdu = TX_ENTRY_BYTES..const { TX_ENTRY_BYTES + BYTES };
         self.0.bytes_mut().get_mut(mpdu).unwrap_or(&mut [])
     }
@@ -260,7 +260,7 @@ impl<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize>
     /// Lay the frame whose MPDU of `length` octets is written in `room` at the place `at`, which
     /// no chain holds; the MAC appends `mic` and the FCS.
     /// Answers the PSDU, which a program's length is made of.
-    pub fn lay(
+    #[optimize(speed)] pub fn lay(
         &mut self,
         at: Index<N>,
         room: &mut TxRoom<B, PLACE, BYTES>,
@@ -316,7 +316,7 @@ impl<B: Brand, const PLACE: usize, const N: usize, const BYTES: usize>
 
     /// Link `from`, which no chain holds, to `to` on the descriptor's
     /// side: its one link word, zero for a chain's last.
-    pub fn link(&mut self, from: Index<N>, to: Option<Index<N>>) {
+    #[optimize(speed)] pub fn link(&mut self, from: Index<N>, to: Option<Index<N>>) {
         let next = to.map(|to| self.at.element(to));
         from.entry(self.descriptors)
             .next()

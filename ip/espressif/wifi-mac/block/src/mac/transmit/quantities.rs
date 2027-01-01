@@ -197,7 +197,7 @@ impl MacHtLength {
 
     /// The PSDU a lay of the installation made: every PSDU of a buffer of
     /// `BYTES` octets fits HT-SIG's LENGTH.
-    pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
+    #[optimize(speed)] pub const fn of_psdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
         const {
             if TxPsdu::<BYTES>::MAX > u16::MAX as usize {
                 panic!("HT-SIG's LENGTH holds every PSDU of the buffer");
@@ -213,7 +213,7 @@ impl MacHtLength {
     /// bounds it by the recipient's Maximum A-MPDU Length, whose longest is
     /// the field's; a longer one, which it never makes, reads as the
     /// longest.
-    pub const fn of_ampdu(octets: u32) -> Self {
+    #[optimize(speed)] pub const fn of_ampdu(octets: u32) -> Self {
         let held = match octets.to_le_bytes() {
             [low, high, 0, 0] => u16::from_le_bytes([low, high]),
             _ => u16::MAX,
@@ -308,7 +308,7 @@ impl MacTxDescriptorCount {
 
     /// The count of an aggregate of a head and `rest` MPDUs more, of at
     /// most `MAX`, which the field holds whole with the head.
-    pub const fn of_head_and<const MAX: usize>(rest: Length<MAX>) -> Self {
+    #[optimize(speed)] pub const fn of_head_and<const MAX: usize>(rest: Length<MAX>) -> Self {
         const {
             if MAX >= ht_descriptor_counts::DESCRIPTOR_COUNT_A_MAX as usize {
                 panic!("the descriptor count holds every aggregate's count");
@@ -351,7 +351,7 @@ impl MacTxKey {
         self.0
     }
 
-    pub(super) const fn field(self) -> U32<{ plcp1::KEY_ENTRY_INDEX_WIDTH }> {
+    #[optimize(speed)] pub(super) const fn field(self) -> U32<{ plcp1::KEY_ENTRY_INDEX_WIDTH }> {
         const {
             if entry_peer_control::COUNT > 1 << plcp1::KEY_ENTRY_INDEX_WIDTH {
                 panic!("the key entry field holds every entry");
@@ -413,7 +413,7 @@ impl MacMinimumMpduLength {
     /// of 26 octets and an FCS), so it asks no empty delimiter.
     ///
     /// SOURCE(esp32s31): `BLOB_LIBPP_TRC_AMPDU_PARAM`: the spacing codes 0 to 4 are 20.
-    pub(super) const fn ht_field(self) -> U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> {
+    #[optimize(speed)] pub(super) const fn ht_field(self) -> U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> {
         const LEAST: U32<{ protection::MINIMUM_MPDU_LENGTH_CBW20_WIDTH }> = U32::constant::<20>();
         if self.0.get() < LEAST.get() {
             LEAST

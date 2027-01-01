@@ -43,14 +43,14 @@ impl<'a, T> Row<'a, T> {
 
     /// How many entries there are.
     #[must_use]
-    pub const fn len(&self) -> NonZeroUsize {
+    #[optimize(speed)] pub const fn len(&self) -> NonZeroUsize {
         // The first and `rest`, whose octets are less than the address space.
         NonZeroUsize::MIN.saturating_add(self.rest.len())
     }
 
     /// The entry at `index`.
     #[must_use]
-    pub fn entry(&self, index: RowIndex) -> &T {
+    #[optimize(speed)] pub fn entry(&self, index: RowIndex) -> &T {
         match index.behind_first(self.len()) {
             Some(at) => self.rest.get(at).unwrap_or(self.first),
             None => self.first,
@@ -58,7 +58,7 @@ impl<'a, T> Row<'a, T> {
     }
 
     /// The entry at `index`, to change.
-    pub fn slot(&mut self, index: RowIndex) -> &mut T {
+    #[optimize(speed)] pub fn slot(&mut self, index: RowIndex) -> &mut T {
         match index.behind_first(self.len()) {
             Some(at) => self.rest.get_mut(at).unwrap_or(self.first),
             None => self.first,
@@ -78,28 +78,28 @@ impl<'a, T> Row<'a, T> {
 
     /// The index of the entry `at` places from the first, if there are so many.
     #[must_use]
-    pub fn index(&self, at: usize) -> Option<RowIndex> {
+    #[optimize(speed)] pub fn index(&self, at: usize) -> Option<RowIndex> {
         (at < self.len().get()).then_some(RowIndex(at))
     }
 
     /// How many entries lie before the one at `index`.
     #[must_use]
-    pub fn before(&self, index: RowIndex) -> usize {
+    #[optimize(speed)] pub fn before(&self, index: RowIndex) -> usize {
         index.0 % self.len()
     }
 
     /// Every entry, in order.
-    pub fn iter(&self) -> impl Iterator<Item = &T> {
+    #[optimize(speed)] pub fn iter(&self) -> impl Iterator<Item = &T> {
         once(&*self.first).chain(&*self.rest)
     }
 
     /// Every entry, in order, to change.
-    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+    #[optimize(speed)] pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         once(&mut *self.first).chain(&mut *self.rest)
     }
 
     /// Every entry with its index, in order.
-    pub fn indexed(&self) -> impl Iterator<Item = (RowIndex, &T)> {
+    #[optimize(speed)] pub fn indexed(&self) -> impl Iterator<Item = (RowIndex, &T)> {
         (0..).map(RowIndex).zip(self.iter())
     }
 
@@ -137,12 +137,12 @@ impl RowIndex {
     /// # let _ = nowhere;
     /// ```
     #[must_use]
-    pub fn within<const N: usize>(self) -> Index<N> {
+    #[optimize(speed)] pub fn within<const N: usize>(self) -> Index<N> {
         Index::residue(self.0)
     }
 
     /// Below `length`: `None` for the first, or the place behind it.
-    fn behind_first(self, length: NonZeroUsize) -> Option<usize> {
+    #[optimize(speed)] fn behind_first(self, length: NonZeroUsize) -> Option<usize> {
         (self.0 % length).checked_sub(1)
     }
 }

@@ -21,7 +21,7 @@ pub enum Told {
 
 impl Told {
     /// What `report` tells where `newest` is the newest number that went.
-    pub fn of(report: BlockAckReport, newest: SequenceNumber) -> Self {
+    #[optimize(speed)] pub fn of(report: BlockAckReport, newest: SequenceNumber) -> Self {
         if newest.wrapping_add(1).precedes(report.start_sequence) {
             Self::Past(report.start_sequence)
         } else {
@@ -36,7 +36,7 @@ impl Told {
     /// its reorder waits for them yet.
     ///
     /// SOURCE(esp32s31): the vendor sends such a frame again too, `libpp.a[pp.o]::ppResortTxAMPDU`.
-    pub const fn of_frame(self, sequence: SequenceNumber) -> Fate {
+    #[optimize(speed)] pub const fn of_frame(self, sequence: SequenceNumber) -> Fate {
         let Self::OfThem(report) = self else {
             return Fate::Missed;
         };
@@ -73,7 +73,7 @@ pub struct EarlyBits {
 
 impl EarlyBits {
     /// Those of `report` behind `newest`, the newest number that went; `None` where it has none.
-    pub fn of(report: BlockAckReport, newest: SequenceNumber) -> Option<Self> {
+    #[optimize(speed)] pub fn of(report: BlockAckReport, newest: SequenceNumber) -> Option<Self> {
         let first = report
             .start_sequence
             .forward_distance(newest.wrapping_add(1));

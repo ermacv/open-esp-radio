@@ -148,7 +148,7 @@ impl LoansBack {
         }
     }
 
-    pub(crate) const fn bell(&self) -> &Bell {
+    #[optimize(speed)] pub(crate) const fn bell(&self) -> &Bell {
         &self.bell
     }
 }
@@ -171,7 +171,7 @@ impl Place {
     }
 
     /// The loans out.
-    const fn held(self) -> usize {
+    #[optimize(speed)] const fn held(self) -> usize {
         match self {
             Self::Free => 0,
             Self::Lends { held, .. } => held,
@@ -189,7 +189,7 @@ impl Place {
     }
 
     /// `back` of its loans are home.
-    fn returned(self, back: usize) -> Self {
+    #[optimize(speed)] fn returned(self, back: usize) -> Self {
         let held = self.held().saturating_sub(back);
         match self {
             Self::Free => Self::Free,
@@ -318,7 +318,7 @@ impl<'m, B> Loans<'m, B> {
     }
 
     /// Count the loans that were let go since the last look: how many they were.
-    pub fn take_back(&mut self) -> usize {
+    #[optimize(speed)] pub fn take_back(&mut self) -> usize {
         let mut loans = self.back.old.take();
         self.old = self.old.saturating_sub(loans);
         for (place, back) in self.places.iter_mut().zip(&self.back.held) {

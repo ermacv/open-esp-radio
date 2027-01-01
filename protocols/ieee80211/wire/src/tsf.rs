@@ -52,7 +52,7 @@ impl TimeUnits {
 
     /// The span of the domain `D` these units last: every count fits, as
     /// `u16::MAX * 1024` is below `2^26`.
-    pub const fn span<D>(self) -> DomainDuration<D> {
+    #[optimize(speed)] pub const fn span<D>(self) -> DomainDuration<D> {
         DomainDuration::from_micros((self.0 as u64).wrapping_mul(MICROS_PER_TIME_UNIT))
     }
 }

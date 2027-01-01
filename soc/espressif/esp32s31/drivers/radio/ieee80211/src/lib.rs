@@ -169,7 +169,7 @@ pub struct RingRecord {
 
 impl RingRecord {
     /// A service counted.
-    fn count(&mut self, served: &Served) {
+    #[optimize(speed)] fn count(&mut self, served: &Served) {
         self.rebound = self.rebound.saturating_add(served.rebound);
         self.joined = self.joined.saturating_add(served.joined);
         self.longer = self.longer.saturating_add(served.longer);

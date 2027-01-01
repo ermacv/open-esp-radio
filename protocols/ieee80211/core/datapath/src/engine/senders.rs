@@ -65,7 +65,7 @@ pub(super) enum HeldData {
 
 impl HeldData {
     /// Without a key anybody could send it.
-    fn of<I: InterfaceRole>(carriage: Carriage, protection: LinkProtection) -> Self {
+    #[optimize(speed)] fn of<I: InterfaceRole>(carriage: Carriage, protection: LinkProtection) -> Self {
         match (carriage, I::ROLE, protection) {
             (
                 Carriage::Held {
@@ -182,7 +182,7 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
 
     /// A frame of it was taken, `under` its key or on an open link: it is here, and a BlockAckReq
     /// that it did not answer goes again.
-    pub(super) fn is_here(&mut self, under: Option<KeyName>) -> AsksAgain {
+    #[optimize(speed)] pub(super) fn is_here(&mut self, under: Option<KeyName>) -> AsksAgain {
         match (under, self.from.protection) {
             (Some(KeyName::Pairwise), _) | (None, LinkProtection::Open) => is_here(self.windows),
             // EAPOL in the clear on a protected link anybody sends, and a group's frame is of any
@@ -193,7 +193,7 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
 
     /// A frame of it was taken, `under` its key: whether that opens the link, whose data goes from `now`
     /// on.
-    pub(super) fn opens(&mut self, under: Option<KeyName>, now: Instant) -> Opens {
+    #[optimize(speed)] pub(super) fn opens(&mut self, under: Option<KeyName>, now: Instant) -> Opens {
         match (under, self.from.held) {
             (Some(KeyName::Pairwise), HeldData::Opens) => {
                 *self.carriage = Carriage::Carrying;
@@ -224,7 +224,7 @@ impl<'id, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>
     }
 
     /// What is remembered, for a frame `under` a key.
-    pub(super) fn checks(&mut self, under: Option<KeyName>) -> Checks<'_> {
+    #[optimize(speed)] pub(super) fn checks(&mut self, under: Option<KeyName>) -> Checks<'_> {
         let key = match under {
             None => None,
             Some(KeyName::Pairwise) => self.pairwise.received(),
@@ -252,7 +252,7 @@ pub enum OwnAddresses {
 
 impl OwnAddresses {
     /// The address of the interface of `role`; `None`: there is none.
-    pub(super) fn of(self, role: VifRole) -> Option<IndividualAddress> {
+    #[optimize(speed)] pub(super) fn of(self, role: VifRole) -> Option<IndividualAddress> {
         match (self, role) {
             (Self::One(of, own), role) => (of == role).then_some(own),
             (Self::Both(both), VifRole::Station) => Some(both.station()),
@@ -276,7 +276,7 @@ impl OwnAddresses {
     /// - A Public Action to a group without a BSS speaks to every receiver (9.3.3.1), so to both
     ///   interfaces.
     /// - What says that it was sent by us was not.
-    pub(super) fn whose<M>(self, view: &Received<'_, M>) -> Option<Readers> {
+    #[optimize(speed)] pub(super) fn whose<M>(self, view: &Received<'_, M>) -> Option<Readers> {
         let is = |role, address| self.of(role).is_some_and(|own| own.get() == address);
         let station = |address| is(VifRole::Station, address);
         let access_point = |address| is(VifRole::AccessPoint, address);
@@ -365,13 +365,13 @@ pub(super) struct At {
 
 impl At {
     /// The interface's own address.
-    pub(super) const fn own(self) -> Eui48 {
+    #[optimize(speed)] pub(super) const fn own(self) -> Eui48 {
         self.own.get()
     }
 
     /// Whether a data frame to `receiver` is one to an interface of role `I`: to its own
     /// address, and to a station also a group's.
-    pub(super) fn addressed<I: InterfaceRole>(self, receiver: Eui48) -> bool {
+    #[optimize(speed)] pub(super) fn addressed<I: InterfaceRole>(self, receiver: Eui48) -> bool {
         receiver == self.own()
             || match I::ROLE {
                 VifRole::Station => IndividualAddress::new(receiver).is_none(),
@@ -381,7 +381,7 @@ impl At {
 }
 
 /// Who `linked`, at `peer` of the interface at `own`, is.
-fn rx_peer<I: InterfaceRole, Pace: RateControl, const COUNT: usize>(
+#[optimize(speed)] fn rx_peer<I: InterfaceRole, Pace: RateControl, const COUNT: usize>(
     peer: PeerOf<I, COUNT>,
     linked: &Linked<Kept<Pace>>,
     at: At,
@@ -411,7 +411,7 @@ where
 {
     /// Who sent a frame from `transmitter` to `receiver`; `None` for a frame
     /// of no link of ours, or to somebody else.
-    pub(super) fn of(
+    #[optimize(speed)] pub(super) fn of(
         &mut self,
         receiver: Eui48,
         transmitter: Eui48,
@@ -445,7 +445,7 @@ where
 
     /// What a frame says of its sender, beside its own way: of a client where it is, and of a station's
     /// access point that it is on the channel `on`, where the port stands.
-    pub(super) fn heard<M: RxMetadata>(
+    #[optimize(speed)] pub(super) fn heard<M: RxMetadata>(
         &mut self,
         view: &Received<'_, M>,
         on: Channel,

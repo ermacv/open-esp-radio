@@ -132,7 +132,7 @@ impl Reno {
     /// down a whole segment goes for any part of one (RFC 9937, 3: none may
     /// go once the data in flight "matches or exceeds cwnd"), or the first
     /// repeat would wait for a second acknowledgement.
-    pub(crate) fn room(&self, under_way: Span) -> Span {
+    #[optimize(speed)] pub(crate) fn room(&self, under_way: Span) -> Span {
         let left = self.window.less(under_way);
         match self.recovery {
             Recovery::Fast { .. } if left != Span::ZERO => left.max(self.segment.span()),
@@ -140,7 +140,7 @@ impl Reno {
         }
     }
 
-    pub(crate) const fn recovery(&self) -> Recovery {
+    #[optimize(speed)] pub(crate) const fn recovery(&self) -> Recovery {
         self.recovery
     }
 
@@ -151,7 +151,7 @@ impl Reno {
     /// Else the window grows, but not while it comes down. The growth is by
     /// what was acknowledged, equation (2), and never by how many
     /// acknowledgements said it.
-    pub(crate) fn acknowledged(&mut self, first: SequenceNumber, new: Span) -> Ended {
+    #[optimize(speed)] pub(crate) fn acknowledged(&mut self, first: SequenceNumber, new: Span) -> Ended {
         match self.recovery {
             Recovery::Fast { until, .. } if until.to(first) != Way::Behind => {
                 self.window = self.threshold;
@@ -170,7 +170,7 @@ impl Reno {
         Ended::No
     }
 
-    fn grows(&mut self, new: Span) {
+    #[optimize(speed)] fn grows(&mut self, new: Span) {
         if self.window < self.threshold {
             let on = new.min(self.segment.span());
             self.window = self.window.saturating_and(on);
@@ -220,7 +220,7 @@ impl Reno {
     /// An acknowledgement told of `delivered` octets, with `under_way` left in
     /// the network: how much may go for it while the window comes down (RFC
     /// 9937, 6.2).
-    pub(crate) fn delivered(&mut self, delivered: Span, under_way: Span, going: Going) {
+    #[optimize(speed)] pub(crate) fn delivered(&mut self, delivered: Span, under_way: Span, going: Going) {
         let Recovery::Fast { rate, .. } = &mut self.recovery else {
             return;
         };
@@ -248,7 +248,7 @@ impl Reno {
     }
 
     /// `octets` went.
-    pub(crate) fn went(&mut self, octets: Span) {
+    #[optimize(speed)] pub(crate) fn went(&mut self, octets: Span) {
         if let Recovery::Fast { rate, .. } = &mut self.recovery {
             rate.out = rate.out.saturating_and(octets);
         }

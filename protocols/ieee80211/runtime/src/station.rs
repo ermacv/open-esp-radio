@@ -81,7 +81,7 @@ where
         StationCommanded<'id, P, StationTicket<Lane>, PEERS, MSDU, BYTES, FRAMES>,
     X: Surrounds<'id, P, PEERS, MSDU>,
 {
-    fn take_commands(
+    #[optimize(speed)] fn take_commands(
         &mut self,
         engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
         owed: Rest,
@@ -95,7 +95,7 @@ where
     }
 
     /// Behind each section, since a key goes on once the air is quiet and what waits for it behind it.
-    fn give_ends(
+    #[optimize(speed)] fn give_ends(
         &mut self,
         engine: &mut Engine<'r, 'id, P, S, PEERS, LENT, MSDU, BYTES, FRAMES, STAGING>,
         owed: Rest,

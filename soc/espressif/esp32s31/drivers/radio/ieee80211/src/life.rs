@@ -152,7 +152,7 @@ impl<C, F> Needs<C, F> {
     /// A fatal assertion and a cause that stands ask for the stop, and so does the second entry in
     /// a row that saw nothing; behind the first the line is opened again. The hardware makes none:
     /// of 2 999 825 entries none saw nothing. SOURCE: HW_WIFIMAC_ENTRIES_WITH_NOTHING_20261225.
-    pub fn look(
+    #[optimize(speed)] pub fn look(
         &mut self,
         ring: Option<Anomaly<C>>,
         (seen, mac): (MacInterruptSeenSet, &mut MacSeen),
@@ -226,7 +226,7 @@ impl<C, F> Needs<C, F> {
     }
 
     /// Whether it stands.
-    pub const fn signal(&self) -> Signal {
+    #[optimize(speed)] pub const fn signal(&self) -> Signal {
         match self.need {
             Need::Stands => Signal::Raised,
             Need::None | Need::Answered => Signal::Quiet,

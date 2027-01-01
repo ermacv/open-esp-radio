@@ -292,7 +292,7 @@ struct Active<K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize> {
 impl<K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>
     Active<K, PEERS, FRAMES, WINDOW>
 {
-    const fn lane(&self) -> RxLane<PEERS> {
+    #[optimize(speed)] const fn lane(&self) -> RxLane<PEERS> {
         RxLane {
             peer: self.peer,
             tid: self.session.tid(),
@@ -370,7 +370,7 @@ type Bank<'id, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usiz
     AgreementPlace<'id, I, (), Active<K, PEERS, FRAMES, WINDOW>>;
 
 /// The running agreement's data of `bank`, if one runs.
-fn active<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
+#[optimize(speed)] fn active<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
     bank: &'b Occupied<'_, Bank<'_, I, K, PEERS, FRAMES, WINDOW>>,
 ) -> Option<&'b Active<K, PEERS, FRAMES, WINDOW>> {
     match bank.data() {
@@ -380,7 +380,7 @@ fn active<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize
 }
 
 /// The same, lent.
-fn active_mut<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
+#[optimize(speed)] fn active_mut<'b, I, K, const PEERS: usize, const FRAMES: usize, const WINDOW: usize>(
     bank: &'b mut Occupied<'_, Bank<'_, I, K, PEERS, FRAMES, WINDOW>>,
 ) -> Option<&'b mut Active<K, PEERS, FRAMES, WINDOW>> {
     match bank.data_mut() {
@@ -596,7 +596,7 @@ impl<
 
     /// The earliest inactivity or reorder-gap deadline of the running
     /// agreements: the one place it is read.
-    pub fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub fn deadline(&self) -> Option<Instant> {
         self.banks
             .iter()
             .filter_map(|bank| active(bank)?.session.deadline())
@@ -604,13 +604,13 @@ impl<
     }
 
     /// The next frame released in sequence order.
-    pub fn pop_ready(&mut self) -> Option<T::Frame> {
+    #[optimize(speed)] pub fn pop_ready(&mut self) -> Option<T::Frame> {
         self.tables.frames.pop_released()
     }
 
     /// The frames the agreements retain: in a reorder window or in delivery
     /// order.
-    pub fn retained(&self) -> Length<FRAMES> {
+    #[optimize(speed)] pub fn retained(&self) -> Length<FRAMES> {
         self.tables.frames.kept()
     }
 
@@ -622,7 +622,7 @@ impl<
     }
 
     /// The bank of `lane`'s running agreement.
-    fn bank(&self, lane: RxLane<PEERS>) -> Option<Index<BANKS>> {
+    #[optimize(speed)] fn bank(&self, lane: RxLane<PEERS>) -> Option<Index<BANKS>> {
         Index::every().find(|index: &Index<BANKS>| {
             active(index.entry(&self.banks)).is_some_and(|active| active.lane() == lane)
         })
@@ -635,7 +635,7 @@ impl<
 
     /// The peer of `lane` sent something of its TID at `now`, whatever becomes of it: the inactivity of
     /// its agreement restarts.
-    pub fn heard(&mut self, now: Instant, lane: RxLane<PEERS>) {
+    #[optimize(speed)] pub fn heard(&mut self, now: Instant, lane: RxLane<PEERS>) {
         if let Some(active) = self
             .bank(lane)
             .and_then(|index| active_mut(index.slot(&mut self.banks)))
@@ -911,12 +911,12 @@ impl<
     }
 
     /// At whom a pass looks: nobody else is owed a reply.
-    pub fn looks(&self) -> PeerSet<PEERS> {
+    #[optimize(speed)] pub fn looks(&self) -> PeerSet<PEERS> {
         self.tables.replies.looks()
     }
 
     /// Whoever is owed no reply is not looked at any more, until one is.
-    pub fn finds_plain(&mut self) {
+    #[optimize(speed)] pub fn finds_plain(&mut self) {
         let owed = |owed: &Owed| matches!(owed, Owed::Yet(_));
         let replies = &mut self.tables.replies;
         replies.find(|replies| match replies.iter().any(owed) {
@@ -926,7 +926,7 @@ impl<
     }
 
     /// Whether `peer` is owed a reply ([`Self::replies`]).
-    pub fn owes_reply(&self, peer: Index<PEERS>) -> bool {
+    #[optimize(speed)] pub fn owes_reply(&self, peer: Index<PEERS>) -> bool {
         let replies = self.tables.replies.place(peer);
         replies.iter().any(|owed| matches!(owed, Owed::Yet(_)))
     }
@@ -996,7 +996,7 @@ impl<
     /// Expire inactive agreements, each ended through `port` with a DELBA,
     /// and reorder gaps. Whether a peer is owed one.
     #[inline(never)]
-    pub fn tick(
+    #[optimize(speed)] pub fn tick(
         &mut self,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,
@@ -1026,7 +1026,7 @@ impl<
     /// `arrival` says. An agreement whose window it shows wrong begins anew at it,
     /// through `port`.
     #[inline(never)]
-    pub fn receive(
+    #[optimize(speed)] pub fn receive(
         &mut self,
         port: &mut impl LinkCommands<'id, Caps = T::Caps>,
         now: Instant,

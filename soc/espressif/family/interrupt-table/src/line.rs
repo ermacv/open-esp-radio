@@ -185,7 +185,7 @@ pub struct Placed<E: Entry> {
 impl<E: Entry> Placed<E> {
     /// One entry: the handler, and its line closed under what it leaves standing.
     #[inline(always)]
-    pub(crate) fn enter<const H: u8>(
+    #[optimize(speed)] pub(crate) fn enter<const H: u8>(
         &mut self,
         handler: for<'call> fn(&mut E::Part, Here<'call, E>) -> Leaves,
     ) where

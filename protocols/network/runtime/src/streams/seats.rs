@@ -131,7 +131,7 @@ impl<
         Self::unlisten(self, now, listener, events);
     }
 
-    fn write(
+    #[optimize(speed)] fn write(
         &mut self,
         now: Instant,
         id: &ConnectionId<B>,
@@ -140,7 +140,7 @@ impl<
         Self::write(self, now, id, block).map_err(|refused| refused.block)
     }
 
-    fn read(&mut self, id: &ConnectionId<B>) -> Option<Read<'m, B, SIZE>> {
+    #[optimize(speed)] fn read(&mut self, id: &ConnectionId<B>) -> Option<Read<'m, B, SIZE>> {
         Self::read(self, id).ok()
     }
 
@@ -157,15 +157,15 @@ impl<
         self.abort(now, id, events)
     }
 
-    fn stands(&self, id: &ConnectionId<B>) -> (Progress, Stored) {
+    #[optimize(speed)] fn stands(&self, id: &ConnectionId<B>) -> (Progress, Stored) {
         (self.progress(id), self.stored(id))
     }
 
-    fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
+    #[optimize(speed)] fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
         Self::take_end(self, id)
     }
 
-    fn take(&mut self) -> Option<Block<'m, B, SIZE>> {
+    #[optimize(speed)] fn take(&mut self) -> Option<Block<'m, B, SIZE>> {
         self.pool().take_as(Group::streams()).ok()
     }
 }
@@ -289,7 +289,7 @@ impl<'a, 'm, B, const SIZE: usize> SeatEnd<'a, 'm, B, SIZE> {
 
     /// Take what the seat said: the texts that it had rooms for, and then what it wants. The texts
     /// were sent before that, or it left them.
-    fn hears<O: Holds<'m, B, SIZE>>(
+    #[optimize(speed)] fn hears<O: Holds<'m, B, SIZE>>(
         &mut self,
         now: Instant,
         owner: &mut O,
@@ -360,7 +360,7 @@ impl<'a, 'm, B, const SIZE: usize> SeatEnd<'a, 'm, B, SIZE> {
     }
 
     /// Hear whether its application dropped it.
-    fn drops(&mut self) {
+    #[optimize(speed)] fn drops(&mut self) {
         if let Some(side) = self.lanes.last.take() {
             self.lanes.role.set(Role::Client);
             self.stands = Stands::Free(side);
@@ -380,7 +380,7 @@ impl<'a, 'm, B, const SIZE: usize> SeatEnd<'a, 'm, B, SIZE> {
     }
 
     /// Give the seat what the core has for its connection.
-    fn tells<O: Holds<'m, B, SIZE>>(&mut self, owner: &mut O) {
+    #[optimize(speed)] fn tells<O: Holds<'m, B, SIZE>>(&mut self, owner: &mut O) {
         if let Stands::Opening(id, remote) = &self.stands {
             let ((progress, _), remote) = (owner.stands(id), *remote);
             match progress {
@@ -557,7 +557,7 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
     }
 
     /// The seats of the service.
-    fn ends(&mut self) -> impl Iterator<Item = &mut SeatEnd<'a, 'm, B, SIZE>> {
+    #[optimize(speed)] fn ends(&mut self) -> impl Iterator<Item = &mut SeatEnd<'a, 'm, B, SIZE>> {
         self.places.iter_mut().flatten()
     }
 
@@ -616,7 +616,7 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
         }
     }
 
-    fn hears_all(
+    #[optimize(speed)] fn hears_all(
         &mut self,
         now: Instant,
         owner: &mut impl Holds<'m, B, SIZE>,
@@ -647,7 +647,7 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
         }
     }
 
-    fn tells_all(&mut self, owner: &mut impl Holds<'m, B, SIZE>) {
+    #[optimize(speed)] fn tells_all(&mut self, owner: &mut impl Holds<'m, B, SIZE>) {
         for (number, listener) in (0..).map(ListenerNumber).zip(self.listeners.iter()) {
             let Some(listener) = listener else {
                 continue;
@@ -835,7 +835,7 @@ pub(crate) mod sealed {
     impl<'a, 'm, B, const SIZE: usize, X: Connects<'m, B, SIZE>> Sits<'m, B, SIZE, X>
         for Seats<'a, 'm, B, SIZE>
     {
-        fn said(&self) -> Words {
+        #[optimize(speed)] fn said(&self) -> Words {
             let silent = self.places.iter().all(|place| match place {
                 Some(end) => {
                     let lanes = end.lanes;
@@ -849,14 +849,14 @@ pub(crate) mod sealed {
             if silent { Words::None } else { Words::Some }
         }
 
-        fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        #[optimize(speed)] fn poll(&mut self, cx: &mut Context<'_>) -> Poll<()> {
             // Each hears its next.
             self.ends().fold(Poll::Pending, |ready, end| {
                 either(ready, end.lanes.poll(cx))
             })
         }
 
-        fn hears<
+        #[optimize(speed)] fn hears<
             const SOCKETS: usize,
             const CREDITS: usize,
             const RECEIVED: usize,
@@ -872,7 +872,7 @@ pub(crate) mod sealed {
             self.hears_all(now, owner, events);
         }
 
-        fn tells<
+        #[optimize(speed)] fn tells<
             const SOCKETS: usize,
             const CREDITS: usize,
             const RECEIVED: usize,
@@ -943,14 +943,14 @@ pub(crate) mod sealed {
 
 impl<B, const SIZE: usize> Lanes<'_, '_, B, SIZE> {
     /// Whether something was said; `cx` hears the next.
-    fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
         let spoke = either(self.spoke.poll(cx), self.last.poll(cx));
         either(spoke, either(self.rooms.poll(cx), self.read.poll(cx)))
     }
 }
 
 /// Ready if one is.
-const fn either(one: Poll<()>, other: Poll<()>) -> Poll<()> {
+#[optimize(speed)] const fn either(one: Poll<()>, other: Poll<()>) -> Poll<()> {
     match (one, other) {
         (Poll::Pending, Poll::Pending) => Poll::Pending,
         _ => Poll::Ready(()),

@@ -89,14 +89,14 @@ impl EdcaParameterSet {
     }
 
     /// Advertised fields, excluding the local lifetime attributes.
-    pub const fn wmm(self) -> WmmParameterSet {
+    #[optimize(speed)] pub const fn wmm(self) -> WmmParameterSet {
         self.wmm
     }
 
     /// The lifetime of an MSDU of this access category: at a station its
     /// dot11EDCATableMSDULifetime, at an access point its dot11QAPEDCATableMSDULifetime (IEEE Std
     /// 802.11-2024, 10.23.2.12.1).
-    pub const fn msdu_lifetime(
+    #[optimize(speed)] pub const fn msdu_lifetime(
         &self,
         category: WmmAccessCategory,
     ) -> oer_portable_time_values::Duration {
@@ -104,7 +104,7 @@ impl EdcaParameterSet {
     }
 
     /// Complete record for this access category.
-    pub const fn access_category(self, category: WmmAccessCategory) -> EdcaAcParameters {
+    #[optimize(speed)] pub const fn access_category(self, category: WmmAccessCategory) -> EdcaAcParameters {
         EdcaAcParameters {
             wmm: self.wmm.access_category(category),
             msdu_lifetime: self.msdu_lifetime(category),

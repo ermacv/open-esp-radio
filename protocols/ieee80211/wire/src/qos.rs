@@ -285,7 +285,7 @@ impl WmmUserPriority {
             UserPriority::Up7 => h,
         }
     }
-    pub const fn access_category(self) -> WmmAccessCategory {
+    #[optimize(speed)] pub const fn access_category(self) -> WmmAccessCategory {
         match self.0 {
             UserPriority::Up0 | UserPriority::Up3 => WmmAccessCategory::BestEffort,
             UserPriority::Up1 | UserPriority::Up2 => WmmAccessCategory::Background,
@@ -320,7 +320,7 @@ impl Priorities {
 
     /// Those of `category`.
     #[must_use]
-    pub const fn of(category: WmmAccessCategory) -> Self {
+    #[optimize(speed)] pub const fn of(category: WmmAccessCategory) -> Self {
         use WmmUserPriority as Up;
         let [one, other] = match category {
             WmmAccessCategory::BestEffort => [Up::UP0, Up::UP3],
@@ -351,30 +351,30 @@ impl Priorities {
 
     /// This set with `priority`.
     #[must_use]
-    pub const fn with(self, priority: WmmUserPriority) -> Self {
+    #[optimize(speed)] pub const fn with(self, priority: WmmUserPriority) -> Self {
         Self(self.0 | Self::bit(priority))
     }
 
     /// This set but for `priority`.
     #[must_use]
-    pub const fn without(self, priority: WmmUserPriority) -> Self {
+    #[optimize(speed)] pub const fn without(self, priority: WmmUserPriority) -> Self {
         Self(self.0 & !Self::bit(priority))
     }
 
     /// The members of both sets.
     #[must_use]
-    pub const fn both(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn both(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 
     /// Whether `priority` is of the set.
     #[must_use]
-    pub const fn has(self, priority: WmmUserPriority) -> bool {
+    #[optimize(speed)] pub const fn has(self, priority: WmmUserPriority) -> bool {
         self.0 & Self::bit(priority) != 0
     }
 
     /// Its members, in TID order. A walk costs what it has: each step takes out the lowest.
-    pub fn each(self) -> impl Iterator<Item = WmmUserPriority> {
+    #[optimize(speed)] pub fn each(self) -> impl Iterator<Item = WmmUserPriority> {
         let mut left = self.0;
         core::iter::from_fn(move || {
             let lowest = u8::try_from(left.trailing_zeros()).ok()?;
@@ -386,7 +386,7 @@ impl Priorities {
     }
 
     /// Below eight by the priority's making.
-    const fn bit(priority: WmmUserPriority) -> u8 {
+    #[optimize(speed)] const fn bit(priority: WmmUserPriority) -> u8 {
         1_u8.wrapping_shl(priority.value() as u32)
     }
 }

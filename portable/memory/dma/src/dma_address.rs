@@ -114,7 +114,7 @@ impl<L: DmaLayout> DmaRef<L> {
     /// The caller, in this crate, gives an `offset` below `size_of::<L>()`:
     /// the byte lies inside the `L` this reference names, so inside its
     /// window, and the sum does not wrap.
-    pub(crate) const fn byte_within(self, offset: u32) -> DmaWindowAddress<L::Window> {
+    #[optimize(speed)] pub(crate) const fn byte_within(self, offset: u32) -> DmaWindowAddress<L::Window> {
         DmaWindowAddress {
             address: self.address.address.wrapping_add(offset),
             window: PhantomData,
@@ -147,7 +147,7 @@ impl<L: DmaLayout, const N: usize> DmaRef<[L; N]> {
 
     /// The reference to item `at` of the run, which lies `at` strides into
     /// it: the items of an array lie back to back.
-    pub fn element(self, at: oer_portable_values_bounded::Index<N>) -> DmaRef<L> {
+    #[optimize(speed)] pub fn element(self, at: oer_portable_values_bounded::Index<N>) -> DmaRef<L> {
         // `at < N`: below the run's size, which `STRIDE` checked.
         DmaRef::within_placed(
             self.byte_within(at.to_u32().wrapping_mul(Self::STRIDE))

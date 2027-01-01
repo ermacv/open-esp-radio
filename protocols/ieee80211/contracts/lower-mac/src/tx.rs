@@ -43,7 +43,7 @@ pub enum Protection {
 
 impl Protection {
     /// The legacy rate of the protection frame, if the attempt has one.
-    pub const fn control_rate(self) -> Option<oer_protocols_ieee80211_wire::phy::LegacyRate> {
+    #[optimize(speed)] pub const fn control_rate(self) -> Option<oer_protocols_ieee80211_wire::phy::LegacyRate> {
         match self {
             Self::None => None,
             Self::RtsCts { rate } | Self::CtsToSelf { rate } => Some(rate),
@@ -239,7 +239,7 @@ pub type AggregateOutcome<B, D> = TxOutcome<AggregateEnd<B, D>>;
 
 impl<A, D> SingleOutcome<A, D> {
     /// Whether the frame was delivered.
-    pub const fn is_delivered(&self) -> bool {
+    #[optimize(speed)] pub const fn is_delivered(&self) -> bool {
         matches!(self, Self::Ended(SingleEnd::Delivered(_)))
     }
 }
@@ -284,7 +284,7 @@ pub type SingleAt<'t, K> = Single<crate::LegacyPortRate<'t, K>, crate::PortRate<
 
 impl<L, A> Single<L, A> {
     /// What it solicits.
-    pub const fn response(&self) -> TxResponse {
+    #[optimize(speed)] pub const fn response(&self) -> TxResponse {
         match self {
             Self::Unanswered(_) => TxResponse::None,
             Self::Acked(_) => TxResponse::Ack,
@@ -293,7 +293,7 @@ impl<L, A> Single<L, A> {
     }
 
     /// The same with each rate as `legacy` or `any` makes it.
-    pub fn map<M, B>(self, legacy: impl FnOnce(L) -> M, any: impl FnOnce(A) -> B) -> Single<M, B> {
+    #[optimize(speed)] pub fn map<M, B>(self, legacy: impl FnOnce(L) -> M, any: impl FnOnce(A) -> B) -> Single<M, B> {
         match self {
             Self::Unanswered(rate) => Single::Unanswered(legacy(rate)),
             Self::Acked(rate) => Single::Acked(any(rate)),
@@ -304,7 +304,7 @@ impl<L, A> Single<L, A> {
 
 impl<T> Single<T, T> {
     /// What it holds, whatever answers it.
-    pub fn held(self) -> T {
+    #[optimize(speed)] pub fn held(self) -> T {
         match self {
             Self::Unanswered(held) | Self::Acked(held) | Self::BlockAckReq(held) => held,
         }
@@ -313,14 +313,14 @@ impl<T> Single<T, T> {
 
 impl Single<oer_protocols_ieee80211_wire::phy::LegacyRate, PhyRate> {
     /// The rate.
-    pub fn rate(self) -> PhyRate {
+    #[optimize(speed)] pub fn rate(self) -> PhyRate {
         self.map(PhyRate::Legacy, |rate| rate).held()
     }
 }
 
 impl<'t, K> SingleAt<'t, K> {
     /// As it is published, in a BSS of `color`.
-    pub fn in_bss(
+    #[optimize(speed)] pub fn in_bss(
         self,
         color: oer_protocols_ieee80211_wire::he::BssColor,
     ) -> crate::SinglePpdu<'t, K> {
@@ -328,7 +328,7 @@ impl<'t, K> SingleAt<'t, K> {
     }
 
     /// Its rate, plain.
-    pub fn plain(self) -> Single<oer_protocols_ieee80211_wire::phy::LegacyRate, PhyRate> {
+    #[optimize(speed)] pub fn plain(self) -> Single<oer_protocols_ieee80211_wire::phy::LegacyRate, PhyRate> {
         self.map(|rate| rate.get(), |rate| rate.get())
     }
 }
@@ -386,7 +386,7 @@ impl<R: Copy> Copy for RetryPlan<R> {}
 
 impl<R> RetryPlan<R> {
     /// The plan of `first` alone.
-    pub fn new(first: RetryStage<R>) -> Self {
+    #[optimize(speed)] pub fn new(first: RetryStage<R>) -> Self {
         Self {
             first,
             rest: core::array::from_fn(|_| None),
@@ -436,7 +436,7 @@ impl<R> RetryPlan<R> {
     /// let rates: Vec<_> = (0..4).map(|sent| plan.rate_at(sent)).collect();
     /// assert_eq!(rates, [Some('a'), Some('a'), Some('b'), None]);
     /// ```
-    pub fn rate_at(&self, sent: u8) -> Option<R>
+    #[optimize(speed)] pub fn rate_at(&self, sent: u8) -> Option<R>
     where
         R: Copy,
     {
@@ -471,7 +471,7 @@ impl<R> RetryPlan<R> {
     }
 
     /// The transmissions the plan makes at most.
-    pub fn transmissions(&self) -> u16 {
+    #[optimize(speed)] pub fn transmissions(&self) -> u16 {
         // Four stages of at most 255: no sum of them saturates.
         self.stages().fold(0_u16, |total, stage| {
             total.saturating_add(u16::from(stage.transmissions.get()))
@@ -541,7 +541,7 @@ impl<R> RetryPlan<R> {
     /// Keep the stages whose rates `rate` accepts, in their original order.
     /// Each retained stage keeps its exact transmission count;
     /// `None` means every stage was refused.
-    pub fn filter_map<S>(self, mut rate: impl FnMut(R) -> Option<S>) -> Option<RetryPlan<S>> {
+    #[optimize(speed)] pub fn filter_map<S>(self, mut rate: impl FnMut(R) -> Option<S>) -> Option<RetryPlan<S>> {
         let mut accepted = core::iter::once(self.first)
             .chain(self.rest.into_iter().flatten())
             .filter_map(|stage| {

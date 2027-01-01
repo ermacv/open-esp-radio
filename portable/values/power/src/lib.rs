@@ -22,7 +22,7 @@ impl Dbm {
     }
 
     /// This power, a signal's, over that of the noise, wrapping as a signed octet does.
-    pub const fn over(self, noise: Self) -> Snr {
+    #[optimize(speed)] pub const fn over(self, noise: Self) -> Snr {
         Snr(self.0.wrapping_sub(noise.0))
     }
 

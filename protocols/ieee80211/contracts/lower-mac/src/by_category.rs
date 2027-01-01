@@ -60,7 +60,7 @@ impl<V> ByCategory<V> {
     }
 
     /// The value of `category`.
-    pub const fn at(&self, category: WmmAccessCategory) -> &V {
+    #[optimize(speed)] pub const fn at(&self, category: WmmAccessCategory) -> &V {
         match category {
             WmmAccessCategory::BestEffort => &self.best_effort,
             WmmAccessCategory::Background => &self.background,
@@ -70,7 +70,7 @@ impl<V> ByCategory<V> {
     }
 
     /// The same, lent.
-    pub const fn at_mut(&mut self, category: WmmAccessCategory) -> &mut V {
+    #[optimize(speed)] pub const fn at_mut(&mut self, category: WmmAccessCategory) -> &mut V {
         match category {
             WmmAccessCategory::BestEffort => &mut self.best_effort,
             WmmAccessCategory::Background => &mut self.background,

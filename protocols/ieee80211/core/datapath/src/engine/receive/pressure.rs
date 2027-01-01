@@ -263,7 +263,7 @@ enum Row<const N: usize> {
 }
 
 impl<const N: usize> Row<N> {
-    const fn count(self) -> usize {
+    #[optimize(speed)] const fn count(self) -> usize {
         match self {
             Self::Empty => 0,
             Self::Of { count, .. } => count.get(),
@@ -369,7 +369,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     }
 
     /// The slots of `row`, in their turns.
-    fn each(&self, row: Index<ROWS>) -> impl Iterator<Item = Index<N>> + '_ {
+    #[optimize(speed)] fn each(&self, row: Index<ROWS>) -> impl Iterator<Item = Index<N>> + '_ {
         let mut next = match row.read(&self.rows) {
             Row::Empty => None,
             Row::Of { first, .. } => Some(first),
@@ -386,7 +386,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     ///
     /// A station's began to wait in their turns, so its first one is over first. An access point's did not: a
     /// client's first data has the turn of its coming, and waits for the network from later on.
-    fn bound(&self, bound: impl Fn(&Waiting<H>) -> Option<Instant>) -> Option<Instant> {
+    #[optimize(speed)] fn bound(&self, bound: impl Fn(&Waiting<H>) -> Option<Instant>) -> Option<Instant> {
         let station = Self::row(Line::Station);
         let others = Index::<ROWS>::every()
             .filter(|row| *row != station)
@@ -406,7 +406,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     }
 
     /// The one of `line` whose turn is first.
-    fn first(&self, line: VifRole) -> Option<&Waiting<H>> {
+    #[optimize(speed)] fn first(&self, line: VifRole) -> Option<&Waiting<H>> {
         match Self::row(Line::of(line)).read(&self.rows) {
             Row::Empty => None,
             Row::Of { first, .. } => self.waits(first),
@@ -419,7 +419,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     }
 
     /// The first in the row of `line` that `is`, taken out; `None`: none is.
-    fn pop_where(&mut self, line: Line, is: impl Fn(&Waiting<H>) -> bool) -> Option<Waiting<H>> {
+    #[optimize(speed)] fn pop_where(&mut self, line: Line, is: impl Fn(&Waiting<H>) -> bool) -> Option<Waiting<H>> {
         let row = Self::row(line);
         let mut before = None;
         let at = self.each(row).find(|at| {
@@ -461,7 +461,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     }
 
     /// How many wait.
-    fn count(&self) -> usize {
+    #[optimize(speed)] fn count(&self) -> usize {
         let count = self
             .rows
             .iter()
@@ -472,7 +472,7 @@ impl<H: Slotted<N>, const N: usize> Slots<H, N> {
     }
 
     /// How many wait for a network, all but the clients' first data.
-    fn for_a_network(&self) -> usize {
+    #[optimize(speed)] fn for_a_network(&self) -> usize {
         let firsts = Self::row(FIRSTS).read(&self.rows).count();
         self.count().saturating_sub(firsts)
     }
@@ -548,7 +548,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     }
 
     /// Whether a round reads the ring.
-    pub(super) const fn reading(&self) -> Reading {
+    #[optimize(speed)] pub(super) const fn reading(&self) -> Reading {
         self.reading
     }
 
@@ -559,14 +559,14 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
 
     /// The ring is read again where nobody waits for a network any more. A client's first data waits for its
     /// link and is not asked.
-    pub(super) fn drained(&mut self) {
+    #[optimize(speed)] pub(super) fn drained(&mut self) {
         if self.units.for_a_network() == 0 && self.asides.count() == 0 {
             self.reading = Reading::Reads;
         }
     }
 
     /// Where the next place comes from, of the `staging` of the port, `outside` of them the reorder's.
-    pub(super) fn frees(&self, outside: Length<PLACES>, staging: usize) -> Frees {
+    #[optimize(speed)] pub(super) fn frees(&self, outside: Length<PLACES>, staging: usize) -> Frees {
         let kept = outside.get().saturating_add(usize::from(self.lent));
         let waits = self.units.count();
         if kept.saturating_add(waits) < staging {
@@ -584,7 +584,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     }
 
     /// The network and the controller gave `reclaimed` units back.
-    pub(super) fn reclaimed(&mut self, reclaimed: usize) {
+    #[optimize(speed)] pub(super) fn reclaimed(&mut self, reclaimed: usize) {
         self.lent = self
             .lent
             .saturating_sub(u8::try_from(reclaimed).unwrap_or(u8::MAX));
@@ -654,7 +654,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     }
 
     /// The first bound of what waits: its moment and `late`.
-    pub(super) fn bound(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(super) fn bound(&self) -> Option<Instant> {
         let units = self.units.bound(|waiting| self.over(waiting));
         let asides = self.asides.bound(|waiting| self.over(waiting));
         units.into_iter().chain(asides).min()
@@ -673,7 +673,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// Look at the clients' first data at `now`: what goes waits for the network from now on, in
     /// its turn, and one that waited too long, or whose link is gone, is given back. `None`: none
     /// is left to give back.
-    pub(super) fn first_data(&mut self, stands: impl Fn(&U) -> Stands, now: Instant) -> Option<U> {
+    #[optimize(speed)] pub(super) fn first_data(&mut self, stands: impl Fn(&U) -> Stands, now: Instant) -> Option<U> {
         let goes = |waiting: &Waiting<U>| {
             waiting.line.is_first() && stands(&waiting.handle) == Stands::Goes
         };
@@ -724,7 +724,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// The head of `line`, decided with what `unit` or `aside` reads of it: a held link's
     /// and a late one are refused; else it is
     /// delivered while its network has room, or still waits.
-    pub(super) fn next<T, W, R: Takes>(
+    #[optimize(speed)] pub(super) fn next<T, W, R: Takes>(
         &mut self,
         line: VifRole,
         unit: impl FnOnce(&U) -> (Need<T>, Link<W>),
@@ -835,7 +835,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     /// one that waits it waits too (the room has two dimensions: a
     /// later unit could be lent where the waiting one cannot be copied),
     /// else it is delivered, or waits, in the last free place too.
-    pub(super) fn offer<T, W, R: Takes>(
+    #[optimize(speed)] pub(super) fn offer<T, W, R: Takes>(
         &mut self,
         unit: U,
         line: VifRole,
@@ -985,12 +985,12 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
     }
 
     /// Whether nothing of `line` waits.
-    fn none_waits(&self, line: VifRole) -> bool {
+    #[optimize(speed)] fn none_waits(&self, line: VifRole) -> bool {
         self.units.first(line).is_none() && self.asides.first(line).is_none()
     }
 
     /// The turn of one that begins to wait: after every one that did.
-    fn next_turn(&mut self) -> u64 {
+    #[optimize(speed)] fn next_turn(&mut self) -> u64 {
         let turn = self.turn;
         // One a frame: 2^64 of them never come.
         self.turn = turn.wrapping_add(1);
@@ -1008,7 +1008,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         clippy::type_complexity,
         reason = "the decision's types are its unit's, its network's and its caller's"
     )]
-    fn delivers<T, W, R: Takes>(
+    #[optimize(speed)] fn delivers<T, W, R: Takes>(
         &mut self,
         unit: U,
         (data, to): (T, W),
@@ -1068,7 +1068,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
 
     /// Where one more unit would hold its place, beside those the core's units
     /// take and those taken outside it.
-    pub(super) fn place(&self, Places { outside, staging }: Places) -> Place {
+    #[optimize(speed)] pub(super) fn place(&self, Places { outside, staging }: Places) -> Place {
         let taken = outside
             .get()
             .saturating_add(usize::from(self.lent))

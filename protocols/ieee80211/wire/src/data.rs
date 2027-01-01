@@ -560,7 +560,7 @@ fn data_payload<'a>(header: &crate::frame::DecodedHeader<'a>) -> Result<&'a [u8]
 /// # Errors
 ///
 /// It is shorter than they are, or names no EtherType.
-pub fn msdu_of_body(body: &[u8]) -> Result<(EtherType, &[u8]), DataDecapError> {
+#[optimize(speed)] pub fn msdu_of_body(body: &[u8]) -> Result<(EtherType, &[u8]), DataDecapError> {
     let mut reader = oer_portable_values_wire::Reader::new(body);
     let llc = reader
         .array::<LLC_SNAP_HEADER_LEN>()

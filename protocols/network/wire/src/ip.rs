@@ -138,7 +138,7 @@ impl Dscp {
     }
 
     /// The field that carries this codepoint, with no ECN.
-    pub const fn field(self) -> DsField {
+    #[optimize(speed)] pub const fn field(self) -> DsField {
         DsField::from_bytes([0]).with_dscp(self.0)
     }
 
@@ -287,7 +287,7 @@ impl<'a> Ipv4Header<'a> {
 
     /// Check the header at the front of `packet`: version 4, a header length
     /// of at least five words within a total length within `packet`.
-    pub fn parse(packet: &'a [u8]) -> Result<Self, IpError> {
+    #[optimize(speed)] pub fn parse(packet: &'a [u8]) -> Result<Self, IpError> {
         let mut reader = Reader::new(packet);
         let fixed = reader
             .read::<{ IPV4_MIN_LEN - 2 * Ipv4Address::LEN }>()
@@ -366,7 +366,7 @@ impl<'a> Ipv4Header<'a> {
 
     /// Whether this packet is a fragment: a later one, or the first of
     /// several.
-    pub const fn is_fragment(&self) -> bool {
+    #[optimize(speed)] pub const fn is_fragment(&self) -> bool {
         self.fragment.more_fragments() || self.fragment.offset() != 0
     }
 

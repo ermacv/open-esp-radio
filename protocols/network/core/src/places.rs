@@ -66,7 +66,7 @@ pub(crate) struct Waits {
 
 impl Waits {
     /// When its time is over.
-    pub(crate) fn until(&self) -> Instant {
+    #[optimize(speed)] pub(crate) fn until(&self) -> Instant {
         self.since.saturating_add(self.patience)
     }
 }
@@ -106,7 +106,7 @@ pub(crate) enum Command<'m, B, const SIZE: usize, const CREDITS: usize, T> {
 
 impl<B, const SIZE: usize, const CREDITS: usize, T: Copy> Command<'_, B, SIZE, CREDITS, T> {
     /// What named it.
-    pub(crate) const fn whose(&self) -> Whose<T, CREDITS> {
+    #[optimize(speed)] pub(crate) const fn whose(&self) -> Whose<T, CREDITS> {
         match self {
             Self::Sending(sending) => Whose::Credit(sending.credit),
             Self::Declared(declared) => Whose::Produced(declared.tag),
@@ -114,7 +114,7 @@ impl<B, const SIZE: usize, const CREDITS: usize, T: Copy> Command<'_, B, SIZE, C
     }
 
     /// Whom it goes to.
-    pub(crate) const fn remote(&self) -> Remote {
+    #[optimize(speed)] pub(crate) const fn remote(&self) -> Remote {
         match self {
             Self::Sending(Sending { remote, .. }) | Self::Declared(Declared { remote, .. }) => {
                 *remote
@@ -123,14 +123,14 @@ impl<B, const SIZE: usize, const CREDITS: usize, T: Copy> Command<'_, B, SIZE, C
     }
 
     /// The neighbor it goes through, which it protects.
-    pub(crate) const fn hop(&self) -> Option<Ipv4Address> {
+    #[optimize(speed)] pub(crate) const fn hop(&self) -> Option<Ipv4Address> {
         match self {
             Self::Sending(Sending { hop, .. }) | Self::Declared(Declared { hop, .. }) => *hop,
         }
     }
 
     /// How long it may wait.
-    pub(crate) const fn waits(&self) -> Waits {
+    #[optimize(speed)] pub(crate) const fn waits(&self) -> Waits {
         match self {
             Self::Sending(Sending { waits, .. }) | Self::Declared(Declared { waits, .. }) => *waits,
         }
@@ -185,14 +185,14 @@ enum Line<const CREDITS: usize> {
 
 impl<const CREDITS: usize> Line<CREDITS> {
     /// How many places are on it.
-    const fn count(self) -> usize {
+    #[optimize(speed)] const fn count(self) -> usize {
         match self {
             Self::Empty => 0,
             Self::Of { count, .. } => count,
         }
     }
 
-    const fn head(self) -> Option<Index<CREDITS>> {
+    #[optimize(speed)] const fn head(self) -> Option<Index<CREDITS>> {
         match self {
             Self::Empty => None,
             Self::Of { head, .. } => Some(head),
@@ -200,12 +200,12 @@ impl<const CREDITS: usize> Line<CREDITS> {
     }
 
     /// `next` of a place on it, or `None` for its last, whose next is the first.
-    fn behind(self, next: Index<CREDITS>) -> Option<Index<CREDITS>> {
+    #[optimize(speed)] fn behind(self, next: Index<CREDITS>) -> Option<Index<CREDITS>> {
         (self.head() != Some(next)).then_some(next)
     }
 
     /// With `number` behind its tail, and what its links are there.
-    const fn push(self, number: Index<CREDITS>) -> (Self, Links<CREDITS>) {
+    #[optimize(speed)] const fn push(self, number: Index<CREDITS>) -> (Self, Links<CREDITS>) {
         let (head, tail, count) = match self {
             Self::Empty => (number, number, 0),
             Self::Of { head, tail, count } => (head, tail, count),
@@ -224,7 +224,7 @@ impl<const CREDITS: usize> Line<CREDITS> {
     }
 
     /// Without `number`, which `links` linked.
-    fn without(self, number: Index<CREDITS>, links: Links<CREDITS>) -> Self {
+    #[optimize(speed)] fn without(self, number: Index<CREDITS>, links: Links<CREDITS>) -> Self {
         match self {
             Self::Of { head, tail, count } if count > 1 => Self::Of {
                 head: if head == number { links.next } else { head },
@@ -303,7 +303,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
     Place<'m, B, SIZE, CREDITS, NEIGHBORS, T>
 {
     /// The chain it is on, and where.
-    const fn stands(&self) -> Option<(Chain, &Links<CREDITS>)> {
+    #[optimize(speed)] const fn stands(&self) -> Option<(Chain, &Links<CREDITS>)> {
         match self {
             Self::Fresh => None,
             Self::Free(links) => Some((Chain::Free, links)),
@@ -312,7 +312,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
         }
     }
 
-    const fn links(&mut self) -> Option<&mut Links<CREDITS>> {
+    #[optimize(speed)] const fn links(&mut self) -> Option<&mut Links<CREDITS>> {
         match self {
             Self::Fresh => None,
             Self::Free(links) | Self::Running(links, ..) | Self::Ended(links, _) => Some(links),
@@ -320,7 +320,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
     }
 
     /// What runs in it.
-    const fn runs(&self) -> Option<(&Links<CREDITS>, &Running<'m, B, SIZE, CREDITS, T>)> {
+    #[optimize(speed)] const fn runs(&self) -> Option<(&Links<CREDITS>, &Running<'m, B, SIZE, CREDITS, T>)> {
         match self {
             Self::Running(links, _, running) => Some((links, running)),
             Self::Fresh | Self::Free(_) | Self::Ended(..) => None,
@@ -346,7 +346,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
     }
 
     /// The same, to change.
-    const fn among_mut(&mut self) -> Option<&mut Among<CREDITS, NEIGHBORS>> {
+    #[optimize(speed)] const fn among_mut(&mut self) -> Option<&mut Among<CREDITS, NEIGHBORS>> {
         match self {
             Self::Running(_, among, _) => Some(among),
             Self::Fresh | Self::Free(_) | Self::Ended(..) => None,
@@ -537,7 +537,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// What runs in a place that was given out, while that is `serial`'s command.
-    pub(crate) fn of(
+    #[optimize(speed)] pub(crate) fn of(
         &self,
         at: RowIndex,
         serial: Serial,
@@ -558,7 +558,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     /// `next` stands in `number` from here on: off the chain of what it was, whose command is let go where it lies,
     /// and behind the last on its own. Nothing else writes a used place.
     #[inline(always)]
-    fn becomes<S: Stands<'m, B, SIZE, CREDITS, NEIGHBORS, T>>(
+    #[optimize(speed)] fn becomes<S: Stands<'m, B, SIZE, CREDITS, NEIGHBORS, T>>(
         &mut self,
         number: Index<CREDITS>,
         next: S,
@@ -586,7 +586,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// Change the links of the place `at`.
-    fn link(&mut self, at: Index<CREDITS>, change: impl FnOnce(&mut Links<CREDITS>)) {
+    #[optimize(speed)] fn link(&mut self, at: Index<CREDITS>, change: impl FnOnce(&mut Links<CREDITS>)) {
         // A place that was never used has none. No link names one but its own, as it is linked alone, and that is
         // written behind this: `Self::becomes` alone writes the links, and the place that they lie in.
         if let Some(links) = at.slot(&mut self.places).links() {
@@ -594,7 +594,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
         }
     }
 
-    fn first_mut(&mut self, through: By<NEIGHBORS>) -> &mut First<CREDITS> {
+    #[optimize(speed)] fn first_mut(&mut self, through: By<NEIGHBORS>) -> &mut First<CREDITS> {
         match through {
             By::Neighbor(at) => at.slot(&mut self.first),
             By::Broadcast => &mut self.broadcast,
@@ -602,7 +602,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// The first that goes so.
-    fn first_of(&self, through: By<NEIGHBORS>) -> Option<Index<CREDITS>> {
+    #[optimize(speed)] fn first_of(&self, through: By<NEIGHBORS>) -> Option<Index<CREDITS>> {
         match through {
             By::Neighbor(at) => at.read(&self.first),
             By::Broadcast => self.broadcast,
@@ -611,7 +611,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// Change where the running command `at` stands among its neighbor's.
-    fn link_among(
+    #[optimize(speed)] fn link_among(
         &mut self,
         at: Index<CREDITS>,
         change: impl FnOnce(&mut Among<CREDITS, NEIGHBORS>),
@@ -623,7 +623,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// Where `number`, which begins to run, stands among those through `through`: behind their last.
-    fn joins(
+    #[optimize(speed)] fn joins(
         &mut self,
         number: Index<CREDITS>,
         through: By<NEIGHBORS>,
@@ -663,7 +663,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// `number`, which stood so among its neighbor's, runs no more.
-    fn leaves(&mut self, number: Index<CREDITS>, among: Among<CREDITS, NEIGHBORS>) {
+    #[optimize(speed)] fn leaves(&mut self, number: Index<CREDITS>, among: Among<CREDITS, NEIGHBORS>) {
         let Among { through, links, .. } = among;
         let behind = if links.next == number {
             First::Nobody
@@ -694,7 +694,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// A free place, which [`Self::start`] takes.
-    pub(crate) fn vacant(&self) -> Option<Vacant<CREDITS>> {
+    #[optimize(speed)] pub(crate) fn vacant(&self) -> Option<Vacant<CREDITS>> {
         self.free
             .head()
             .or(match self.fresh {
@@ -705,7 +705,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// Run `command` as `serial`'s command in `vacant`, through the neighbor's entry `through` or as a broadcast.
-    pub(crate) fn start(
+    #[optimize(speed)] pub(crate) fn start(
         &mut self,
         vacant: Vacant<CREDITS>,
         serial: Serial,
@@ -742,7 +742,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
 
     /// The port took `serial`'s command in the place `at`: it ends here, its place frees with no end to tell, its
     /// block goes to `pool`, and what named it comes back. `None`: it does not run there.
-    pub(crate) fn accepted(
+    #[optimize(speed)] pub(crate) fn accepted(
         &mut self,
         at: RowIndex,
         serial: Serial,
@@ -827,7 +827,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// The next end not yet told, oldest first, and the close's last: each is told once, and its place frees.
-    pub(crate) fn tell(&mut self) -> Option<ToldEnd<T, CREDITS>> {
+    #[optimize(speed)] pub(crate) fn tell(&mut self) -> Option<ToldEnd<T, CREDITS>> {
         let first = stands(self.ended.head(), |at| at.entry(&self.places), Place::ended);
         if let Some((number, &ended)) = first {
             let Ended {
@@ -845,13 +845,13 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// How many commands run.
-    pub(crate) const fn count_running(&self) -> usize {
+    #[optimize(speed)] pub(crate) const fn count_running(&self) -> usize {
         self.running.count()
     }
 
     /// The running command at `at` of the running chain, or its first, with its number and the neighbor's entry that it goes
     /// through, and what stands behind it; `None` where the chain is over.
-    pub(crate) fn running_at(
+    #[optimize(speed)] pub(crate) fn running_at(
         &self,
         at: Option<Index<CREDITS>>,
     ) -> Option<Here<'_, 'm, B, SIZE, CREDITS, NEIGHBORS, T>> {
@@ -867,7 +867,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// Whether a running command goes through the neighbor's entry `at`.
-    pub(crate) fn needs(&self, at: Index<NEIGHBORS>) -> bool {
+    #[optimize(speed)] pub(crate) fn needs(&self, at: Index<NEIGHBORS>) -> bool {
         self.first_of(By::Neighbor(at)).is_some()
     }
 
@@ -888,7 +888,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// By whom what runs in `at` goes; `None`: nothing runs there.
-    pub(crate) fn way(&self, at: RowIndex) -> Option<By<NEIGHBORS>> {
+    #[optimize(speed)] pub(crate) fn way(&self, at: RowIndex) -> Option<By<NEIGHBORS>> {
         let number: Index<CREDITS> = at.within();
         Some(number.entry(&self.places).among()?.through)
     }
@@ -907,7 +907,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     }
 
     /// The running commands, oldest first.
-    pub(crate) fn running(
+    #[optimize(speed)] pub(crate) fn running(
         &self,
     ) -> impl Iterator<Item = (Index<CREDITS>, &Running<'m, B, SIZE, CREDITS, T>)> + Clone + '_
     {
@@ -922,7 +922,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
 
     /// Whether a command runs: the running chain has a head. Every place a
     /// walk of [`Self::running`] visits is on that chain.
-    pub(crate) const fn runs(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn runs(&self) -> bool {
         self.running.head().is_some()
     }
 

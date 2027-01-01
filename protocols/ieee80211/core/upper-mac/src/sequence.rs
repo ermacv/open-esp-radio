@@ -27,14 +27,14 @@ impl SequenceSpace for SequenceNumber {
         next(self)
     }
 
-    fn precedes(self, later: Self) -> bool {
+    #[optimize(speed)] fn precedes(self, later: Self) -> bool {
         let distance = self.forward_distance(later);
         distance != 0 && distance < Self::HALF_SPACE
     }
 }
 
 /// The following sequence number, for a constant context.
-const fn next(sequence: SequenceNumber) -> SequenceNumber {
+#[optimize(speed)] const fn next(sequence: SequenceNumber) -> SequenceNumber {
     sequence.wrapping_add(1)
 }
 
@@ -68,7 +68,7 @@ impl SequenceCounter {
 
     /// Consume the next sequence number, wrapping in the 802.11 twelve-bit
     /// sequence space.
-    pub const fn take(&mut self) -> SequenceNumber {
+    #[optimize(speed)] pub const fn take(&mut self) -> SequenceNumber {
         let sequence = self.next;
         self.next = next(sequence);
         sequence

@@ -77,14 +77,14 @@ impl<F, const FRAMES: usize> Cells<F, FRAMES> {
     };
 
     /// How many frames lie here.
-    pub(super) fn kept(&self) -> Length<FRAMES> {
+    #[optimize(speed)] pub(super) fn kept(&self) -> Length<FRAMES> {
         #[cfg(test)]
         self.check();
         self.kept
     }
 
     /// Whether a released frame waits to leave.
-    pub(super) const fn releases(&self) -> bool {
+    #[optimize(speed)] pub(super) const fn releases(&self) -> bool {
         matches!(self.released, Line::Of { .. })
     }
 
@@ -107,7 +107,7 @@ impl<F, const FRAMES: usize> Cells<F, FRAMES> {
     }
 
     /// The frame that was released first, taken out.
-    pub(super) fn pop_released(&mut self) -> Option<F> {
+    #[optimize(speed)] pub(super) fn pop_released(&mut self) -> Option<F> {
         let Line::Of { first, .. } = self.released else {
             return None;
         };

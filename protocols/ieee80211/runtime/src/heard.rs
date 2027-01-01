@@ -46,7 +46,7 @@ impl<Lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
     /// so that a frame which comes then finds it.
     ///
     /// Longest run: a ticket a unit.
-    pub fn take_read(&mut self) {
+    #[optimize(speed)] pub fn take_read(&mut self) {
         while let Some(read) = self.read.take() {
             self.desk.back(UnitRead::join(read));
         }

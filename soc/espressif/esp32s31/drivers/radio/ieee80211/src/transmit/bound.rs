@@ -26,7 +26,7 @@ impl Bound {
     /// The queue's own timeout is the sooner of the two: its edge came within the lifetime, 200 of 200,
     /// so the bound is that and one TU more. SOURCE(esp32s31):
     /// HW_WIFIMAC_TX_TIMEOUT_EDGE_20261225.
-    pub(super) fn of_started(now: Instant, lifetime: RemainingLifetime) -> Self {
+    #[optimize(speed)] pub(super) fn of_started(now: Instant, lifetime: RemainingLifetime) -> Self {
         let units = TimeUnits::new(lifetime.time_units().get().saturating_add(1));
         Self::Waits(now.saturating_add(units.span()))
     }
@@ -41,7 +41,7 @@ impl Bound {
     }
 
     /// The instant; none of a chain that is taken back at once.
-    pub(super) const fn at(self) -> Option<Instant> {
+    #[optimize(speed)] pub(super) const fn at(self) -> Option<Instant> {
         match self {
             Self::Waits(until) | Self::OnAir(until) => Some(until),
             Self::GateCloses => None,
@@ -49,7 +49,7 @@ impl Bound {
     }
 
     /// Whether it came at `now`.
-    pub(super) fn came(self, now: Instant) -> bool {
+    #[optimize(speed)] pub(super) fn came(self, now: Instant) -> bool {
         self.at().is_none_or(|until| until <= now)
     }
 }
@@ -123,7 +123,7 @@ impl<K: SettleCounter + ?Sized, T> SettleCounter for TxTime<'_, K, T> {
 }
 
 impl<K: ?Sized, T: Clock> Clock for TxTime<'_, K, T> {
-    fn now(&self) -> Instant {
+    #[optimize(speed)] fn now(&self) -> Instant {
         self.clock.now()
     }
 }

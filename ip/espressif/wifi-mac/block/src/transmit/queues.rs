@@ -103,7 +103,7 @@ impl<M: DmaWindow, P: Reaches<M>> TxQueues<'_, P, M> {
     /// Program `queue` for the chain of `installation` whose first frame lies
     /// at the place `head` and start it. The caller's own state is the proof that
     /// the queue holds no chain: nothing is read.
-    pub fn start_chain_tx<
+    #[optimize(speed)] pub fn start_chain_tx<
         B: Brand<Window = M>,
         const PLACE: usize,
         const N: usize,
@@ -120,23 +120,23 @@ impl<M: DmaWindow, P: Reaches<M>> TxQueues<'_, P, M> {
     }
 
     /// [`Mac::channel_busy`], for who starts a chain: whether another sent since the last one ended.
-    pub fn channel_busy(&self) -> Reading<ChannelBusy> {
+    #[optimize(speed)] pub fn channel_busy(&self) -> Reading<ChannelBusy> {
         self.mac.channel_busy()
     }
 
     /// What ended on the queues, each of the MAC's two words read once.
-    pub fn tx_ends(&self) -> MacTxEnds {
+    #[optimize(speed)] pub fn tx_ends(&self) -> MacTxEnds {
         self.mac.mac_tx_ends()
     }
 
     /// The completion of a queue read completed, taken and acknowledged.
-    pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
+    #[optimize(speed)] pub fn take_tx_completion(&mut self, completed: MacTxCompleted) -> MacTxCompletionObservation {
         self.mac.take_mac_tx_completion(completed)
     }
 
     /// The completion of a queue read completed with the BlockAck it
     /// captured, taken and acknowledged.
-    pub fn take_block_ack_completion(
+    #[optimize(speed)] pub fn take_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
     ) -> MacTxBlockAckCompletion {

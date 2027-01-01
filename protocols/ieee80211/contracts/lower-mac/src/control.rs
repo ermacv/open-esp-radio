@@ -56,7 +56,7 @@ impl ReceiveRule {
     ///
     /// A beacon is the BSS's from whoever sends the beacons of its set (IEEE Std 802.11-2024, 11.1.3.8), and a group's
     /// frame from its own access point alone. The hardware may pass those of the set's other networks too.
-    pub fn admitting(head: &RxHead, address: Eui48, bss: Option<&NamedBss>) -> ReceiveFilter {
+    #[optimize(speed)] pub fn admitting(head: &RxHead, address: Eui48, bss: Option<&NamedBss>) -> ReceiveFilter {
         let header = match head {
             RxHead::Control(_) => return Self::OwnControl.set(),
             // By no other rule: whoever asks for its own frames alone hears nothing of these.

@@ -161,7 +161,7 @@ pub enum MacLegacyRate {
 
 impl MacLegacyRate {
     /// The rate's `PLCP1%s.RATE` value.
-    pub const fn plcp_rate(self) -> PlcpRate {
+    #[optimize(speed)] pub const fn plcp_rate(self) -> PlcpRate {
         use MacDsssPreamble::{Long, Short};
         match self {
             Self::Dsss1M => PlcpRate::Dsss1mLong,
@@ -183,7 +183,7 @@ impl MacLegacyRate {
     }
 
     /// The rate's `LENGTH_CONTROL%s.RTS_RATE` value.
-    pub const fn rts_rate(self) -> RtsRate {
+    #[optimize(speed)] pub const fn rts_rate(self) -> RtsRate {
         use MacDsssPreamble::{Long, Short};
         match self {
             Self::Dsss1M => RtsRate::Dsss1mLong,
@@ -229,12 +229,12 @@ impl MacLegacyRate {
 
     /// The rate's `PLCP1%s.RATE` code (`wifi_phy_rate_t`): the number the
     /// backend's rate control and the receive descriptors carry.
-    pub const fn code(self) -> U32<5> {
+    #[optimize(speed)] pub const fn code(self) -> U32<5> {
         self.plcp_rate().bits()
     }
 
     /// The power table's entry of the rate: its code's, which is below 16.
-    pub fn power_entry(self) -> TxPowerEntry {
+    #[optimize(speed)] pub fn power_entry(self) -> TxPowerEntry {
         const {
             let mut code = 16;
             while code < 32 {
@@ -250,7 +250,7 @@ impl MacLegacyRate {
     }
 
     /// The non-HT rate of a rate code; an unknown or HT code has none.
-    pub const fn from_code(code: U32<5>) -> Option<Self> {
+    #[optimize(speed)] pub const fn from_code(code: U32<5>) -> Option<Self> {
         match PlcpRate::from_bits(code) {
             Some(rate) => Self::from_plcp_rate(rate),
             None => None,
@@ -273,7 +273,7 @@ pub enum MacTxProtection {
 
 impl MacTxProtection {
     /// The request's `PROTECTION%s.SOFTWARE_CTS` value.
-    const fn software_cts(self) -> protection::SoftwareCts {
+    #[optimize(speed)] const fn software_cts(self) -> protection::SoftwareCts {
         match self {
             Self::CtsToSelf => protection::SoftwareCts::Requested,
             Self::None | Self::RtsCts => protection::SoftwareCts::None,
@@ -281,7 +281,7 @@ impl MacTxProtection {
     }
 
     /// The request's `PROTECTION%s.SOFTWARE_RTS` value.
-    const fn software_rts(self) -> protection::SoftwareRts {
+    #[optimize(speed)] const fn software_rts(self) -> protection::SoftwareRts {
         match self {
             Self::RtsCts => protection::SoftwareRts::Requested,
             Self::None | Self::CtsToSelf => protection::SoftwareRts::None,
@@ -453,7 +453,7 @@ pub struct MacHtRate {
 impl MacHtRate {
     /// The power table's entry of the rate, either guard interval's:
     /// 16 + MCS ([`TxPowerEntry`]).
-    pub fn power_entry(self) -> TxPowerEntry {
+    #[optimize(speed)] pub fn power_entry(self) -> TxPowerEntry {
         TxPowerEntry::of_mcs(match self.mcs {
             MacHtMcs::Mcs0 => Index::constant::<0>(),
             MacHtMcs::Mcs1 => Index::constant::<1>(),
@@ -466,7 +466,7 @@ impl MacHtRate {
         })
     }
 
-    const fn plcp_rate(self) -> PlcpRate {
+    #[optimize(speed)] const fn plcp_rate(self) -> PlcpRate {
         match (self.guard_interval, self.mcs) {
             (GuardInterval::Normal, MacHtMcs::Mcs0) => PlcpRate::HtLongMcs0,
             (GuardInterval::Normal, MacHtMcs::Mcs1) => PlcpRate::HtLongMcs1,
@@ -916,7 +916,7 @@ pub struct MacTxTimedOut {
 
 impl MacTxEnds {
     /// What ended on `queue`, given once; `None`: nothing did.
-    pub fn take(&mut self, queue: MacTxQueueIndex) -> Option<MacTxEnd> {
+    #[optimize(speed)] pub fn take(&mut self, queue: MacTxQueueIndex) -> Option<MacTxEnd> {
         let of_queue = queue.set();
         if self.completed.includes(of_queue) {
             self.completed = self.completed.without(of_queue);
@@ -1033,7 +1033,7 @@ impl<P: Placement> Mac<P> {
     /// one fresh-read protection update.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::mac_tx_set_plcp0`.
-    fn publish_prepared_control<M: DmaWindow>(
+    #[optimize(speed)] fn publish_prepared_control<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
         descriptor_head: DmaRef<WifiTxDmaDescriptor<M>>,
@@ -1058,7 +1058,7 @@ impl<P: Placement> Mac<P> {
     }
 
     /// The PLCP1%s image, stored whole (complete `mac_tx_set_plcp1`).
-    fn publish_plcp1(&mut self, queue: MacTxQueueIndex, plcp1: Plcp1) {
+    #[optimize(speed)] fn publish_plcp1(&mut self, queue: MacTxQueueIndex, plcp1: Plcp1) {
         self.words.store_plcp1(
             queue.bank(),
             plcp1::Whole {
@@ -1075,7 +1075,7 @@ impl<P: Placement> Mac<P> {
     }
 
     /// The parent's independent PTI-low edge.
-    fn set_txop(&mut self, queue: MacTxQueueIndex, txop: Txop) {
+    #[optimize(speed)] fn set_txop(&mut self, queue: MacTxQueueIndex, txop: Txop) {
         self.words.modify_pti(queue.bank(), |w| {
             w.set_txop(txop);
         });
@@ -1109,7 +1109,7 @@ impl<P: Placement> Mac<P> {
     }
 
     /// POWER%s stored whole (complete `hal_mac_tx_set_ppdu`).
-    fn publish_power(
+    #[optimize(speed)] fn publish_power(
         &mut self,
         queue: MacTxQueueIndex,
         data_primary: TxPowerIndex,
@@ -1135,7 +1135,7 @@ impl<P: Placement> Mac<P> {
     /// packet PTI, so these values must not be collapsed into one field.
     /// Each field is intentionally a separate fresh-read RMW and must not
     /// be coalesced.
-    fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, settings: MacTxQueueSettings) {
+    #[optimize(speed)] fn publish_packet_pti(&mut self, queue: MacTxQueueIndex, settings: MacTxQueueSettings) {
         let bank = queue.bank();
         self.words.modify_config(bank, |w| {
             w.set_scheduler_priority(settings.scheduler_priority.field());
@@ -1211,7 +1211,7 @@ impl<P: Placement> Mac<P> {
     ///
     /// An HT PPDU has two vector words more than a non-HT one and three edges of
     /// the descriptor counts.
-    fn program_ht_mac_tx_ppdu<M: DmaWindow>(
+    #[optimize(speed)] fn program_ht_mac_tx_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
         head: DmaRef<WifiTxDmaDescriptor<M>>,
@@ -1459,7 +1459,7 @@ impl<P: Placement> Mac<P> {
 
     /// What ended on the queues: `COMPLETE_STATE` read once, then
     /// `QUEUE_STATE` once.
-    pub(crate) fn mac_tx_ends(&self) -> MacTxEnds {
+    #[optimize(speed)] pub(crate) fn mac_tx_ends(&self) -> MacTxEnds {
         let words = &self.words;
         let completed = queue::completed(words);
         let [collided, timed_out] = queue::not_sent(words);
@@ -1471,7 +1471,7 @@ impl<P: Placement> Mac<P> {
     }
 
     /// Take the completion of the queue read `completed` and acknowledge it.
-    pub(crate) fn take_mac_tx_completion(
+    #[optimize(speed)] pub(crate) fn take_mac_tx_completion(
         &mut self,
         completed: MacTxCompleted,
     ) -> MacTxCompletionObservation {
@@ -1559,7 +1559,7 @@ impl<P: Placement> Mac<P> {
     /// to be needed: the queue is not started again before both are done.
     ///
     /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_tx_get_blockack`.
-    pub(crate) fn take_mac_block_ack_completion(
+    #[optimize(speed)] pub(crate) fn take_mac_block_ack_completion(
         &mut self,
         completed: MacTxCompleted,
     ) -> MacTxBlockAckCompletion {
@@ -1698,7 +1698,7 @@ impl<P: Placement> Mac<P> {
     /// HE Control (`BLOB_LIBPP_MAC_TX_SET_TB`). An RTS is asked for by
     /// [`Self::start_chain_mac_tx`], where the vendor asks here
     /// (`BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`).
-    pub(crate) fn program_ppdu<M: DmaWindow>(
+    #[optimize(speed)] pub(crate) fn program_ppdu<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
         head: DmaRef<WifiTxDmaDescriptor<M>>,
@@ -1714,7 +1714,7 @@ impl<P: Placement> Mac<P> {
     }
 
     /// What `queue` contends with for its next chain, and whose the chain is.
-    pub(crate) fn configure_edca(
+    #[optimize(speed)] pub(crate) fn configure_edca(
         &mut self,
         queue: MacTxQueueIndex,
         aifsn: MacAifsn,
@@ -1741,7 +1741,7 @@ impl<P: Placement> Mac<P> {
     /// `libpp[hal_mac_tx.o]::hal_mac_txq_enable`. No old event of the queue is cleared: in this
     /// order the first chain of each queue behind the MAC's start had its own end
     /// (`HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227`).
-    pub(crate) fn start_chain_mac_tx<M: DmaWindow>(
+    #[optimize(speed)] pub(crate) fn start_chain_mac_tx<M: DmaWindow>(
         &mut self,
         queue: MacTxQueueIndex,
         head: DmaRef<WifiTxDmaDescriptor<M>>,
@@ -1770,7 +1770,7 @@ pub enum MacTxProgram {
 
 impl MacTxProgram {
     /// The control frame's part.
-    pub const fn control(&self) -> &MacTxControlFrame {
+    #[optimize(speed)] pub const fn control(&self) -> &MacTxControlFrame {
         match self {
             Self::Legacy(program) => &program.parameters.control,
             Self::Ht(program) => &program.parameters.control,
@@ -1779,7 +1779,7 @@ impl MacTxProgram {
     }
 
     /// The queue's part.
-    const fn queue(&self) -> &MacTxQueueSettings {
+    #[optimize(speed)] const fn queue(&self) -> &MacTxQueueSettings {
         match self {
             Self::Legacy(program) => &program.parameters.queue,
             Self::Ht(program) => &program.parameters.queue,

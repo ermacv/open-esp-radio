@@ -93,7 +93,7 @@ pub enum LentUnit<H: Home, const BYTES: usize, const L: usize> {
 }
 
 impl<H: Home, const BYTES: usize, const L: usize> AsRef<[u8]> for LentUnit<H, BYTES, L> {
-    fn as_ref(&self) -> &[u8] {
+    #[optimize(speed)] fn as_ref(&self) -> &[u8] {
         match self {
             Self::Buffer(loan) => loan.bytes(),
             Self::Long(LongLoan { held, octets, .. }) => held.frame(*octets),

@@ -28,7 +28,7 @@ impl VolatileCell {
 
     /// One volatile read.
     #[inline(always)]
-    pub fn get(&self) -> u32 {
+    #[optimize(speed)] pub fn get(&self) -> u32 {
         // SAFETY: the cell is not `Sync`, so no other thread accesses it;
         // the pointer is valid and aligned for as long as `self`.
         unsafe { self.0.get().read_volatile() }
@@ -36,7 +36,7 @@ impl VolatileCell {
 
     /// One volatile write.
     #[inline(always)]
-    pub fn set(&self, value: u32) {
+    #[optimize(speed)] pub fn set(&self, value: u32) {
         // SAFETY: as in `get`; `UnsafeCell` permits the write through `&self`
         // and no reference into the cell's value exists.
         unsafe { self.0.get().write_volatile(value) }

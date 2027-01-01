@@ -37,7 +37,7 @@ const UNSEEN: Duration = Duration::from_micros(64);
 ///
 /// Behind another's frame the MAC counts anew, so the draw is written alone: what passed before that frame would be
 /// waited for a second time. A number past the field is the draw alone too: such a start goes in step with nobody.
-pub(super) fn number<K: Ieee80211Capabilities>(
+#[optimize(speed)] pub(super) fn number<K: Ieee80211Capabilities>(
     contention: Contention<K>,
     idle: Option<Duration>,
 ) -> MacBackoff {

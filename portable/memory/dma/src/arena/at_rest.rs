@@ -62,7 +62,7 @@ impl<B: Brand> HandleSet<B> {
     }
 
     /// `handle` rests here from now on.
-    pub fn put(&self, handle: Handle<B>) {
+    #[optimize(speed)] pub fn put(&self, handle: Handle<B>) {
         let (word, bit) = place(handle.index);
         // ORDERING: Release: the taker's acquire of this bit sees what the handle's holder wrote
         // to the buffer and what it did with it before. Nothing is read by it, so no more.
@@ -74,7 +74,7 @@ impl<B: Brand> HandleSet<B> {
     ///
     /// A handle put while this looks may be missed: who puts it tells its taker after.
     #[must_use = "a buffer whose handle is let go is out of its arena for good"]
-    pub fn pick(&self) -> Option<Handle<B>> {
+    #[optimize(speed)] pub fn pick(&self) -> Option<Handle<B>> {
         for at in Index::<WORDS>::every() {
             let word = at.entry(&self.words);
             // ORDERING: Relaxed: only where to try; the bit is owned by the clearing below.
@@ -130,14 +130,14 @@ impl<B: Brand> Default for HandleSet<B> {
 
 /// The word and the bit of the buffer `index`, which is below `COUNT` and so below
 /// [`MAX_BUFFERS`]: no residue here changes it.
-fn place(index: u16) -> (Index<WORDS>, u32) {
+#[optimize(speed)] fn place(index: u16) -> (Index<WORDS>, u32) {
     let index = usize::from(index);
     let bit = Index::<BITS>::residue(index);
     (Index::residue(index / BITS), 1 << bit.to_u32())
 }
 
 /// The buffer of the bit `offset` of the word `at`: [`place`] undone, below [`MAX_BUFFERS`].
-fn buffer(at: Index<WORDS>, offset: Index<BITS>) -> u16 {
+#[optimize(speed)] fn buffer(at: Index<WORDS>, offset: Index<BITS>) -> u16 {
     Index::<MAX_BUFFERS>::residue(at.get().wrapping_mul(BITS).wrapping_add(offset.get())).to_u16()
 }
 

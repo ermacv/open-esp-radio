@@ -132,7 +132,7 @@ macro_rules! width {
             /// The span from `earlier` to this: exact while it is shorter than
             /// the width, and the remainder over it otherwise.
             #[must_use]
-            pub const fn since(self, earlier: Self) -> Ticks<C, $width> {
+            #[optimize(speed)] pub const fn since(self, earlier: Self) -> Ticks<C, $width> {
                 Ticks::<C, $width>::new(self.count.wrapping_sub(earlier.count))
             }
 
@@ -180,7 +180,7 @@ macro_rules! width {
 
             /// `times` of it, wrapping: where the product is known to fit.
             #[must_use]
-            pub const fn wrapping_mul(self, times: $width) -> Self {
+            #[optimize(speed)] pub const fn wrapping_mul(self, times: $width) -> Self {
                 Self::new(self.count.wrapping_mul(times))
             }
 

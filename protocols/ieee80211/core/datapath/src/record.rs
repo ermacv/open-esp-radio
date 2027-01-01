@@ -198,12 +198,12 @@ impl Tries {
     };
 
     /// Whether the frame may have reached a receiver.
-    pub(crate) const fn seen(self) -> bool {
+    #[optimize(speed)] pub(crate) const fn seen(self) -> bool {
         matches!(self.seen, Seen::Maybe)
     }
 
     /// The attempts as a single MPDU.
-    pub(crate) const fn singles(self) -> u8 {
+    #[optimize(speed)] pub(crate) const fn singles(self) -> u8 {
         self.sent.saturating_add(self.off_air)
     }
 
@@ -214,7 +214,7 @@ impl Tries {
 
     /// The same after one more attempt of the frame alone, `counts` of them.
     #[must_use]
-    pub(crate) const fn single(self, tried: Tried, counts: u8) -> Self {
+    #[optimize(speed)] pub(crate) const fn single(self, tried: Tried, counts: u8) -> Self {
         let counted = match tried {
             Tried::Not => self,
             Tried::OffAir => Self {
@@ -231,7 +231,7 @@ impl Tries {
 
     /// The same after one more in an aggregate.
     #[must_use]
-    const fn aggregate(self, tried: Tried, counts: u8) -> Self {
+    #[optimize(speed)] const fn aggregate(self, tried: Tried, counts: u8) -> Self {
         let counted = Self {
             aggregates: self.aggregates.saturating_add(counts),
             ..self
@@ -239,7 +239,7 @@ impl Tries {
         self.after(tried, counted)
     }
 
-    const fn after(self, tried: Tried, counted: Self) -> Self {
+    #[optimize(speed)] const fn after(self, tried: Tried, counted: Self) -> Self {
         match tried {
             Tried::Not => self,
             Tried::OffAir => counted,
@@ -254,12 +254,12 @@ impl Tries {
 impl Frame {
     /// Whether a transmission of it may have reached a receiver, as a
     /// single or in an aggregate.
-    pub(crate) const fn reached_air(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn reached_air(&self) -> bool {
         self.tries().seen()
     }
 
     /// Its failed attempts.
-    pub(crate) const fn tries(&self) -> Tries {
+    #[optimize(speed)] pub(crate) const fn tries(&self) -> Tries {
         match self.what {
             What::Msdu(tries) | What::Own(_, tries) => tries,
         }
@@ -268,7 +268,7 @@ impl Frame {
     /// Since when it could go: it was laid, and its link's data was let go at `let_go`. Its
     /// MSDU's lifetime counts from here, so what waited for a client that slept is not old
     /// as the client asks for it.
-    pub(crate) fn could_go(&self, let_go: Instant) -> Instant {
+    #[optimize(speed)] pub(crate) fn could_go(&self, let_go: Instant) -> Instant {
         self.admitted.max(let_go)
     }
 }
@@ -287,7 +287,7 @@ impl Frame {
 }
 
 /// What an aggregate's end says of the attempt of its frames.
-const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
+#[optimize(speed)] const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
     match outcome {
         TxOutcome::Ended(AggregateEnd::Delivered { .. } | AggregateEnd::AckTimeout)
         | TxOutcome::Indeterminate(_) => Tried::Sent,
@@ -297,7 +297,7 @@ const fn aggregate_tried<B, D>(outcome: &AggregateOutcome<B, D>) -> Tried {
 }
 
 /// The same of a single's: its MPDU went on the air, or whether it went is not known.
-pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
+#[optimize(speed)] pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
     match outcome {
         TxOutcome::Ended(SingleEnd::Delivered(_) | SingleEnd::AckTimeout)
         | TxOutcome::Indeterminate(_) => Tried::Sent,
@@ -311,7 +311,7 @@ pub(crate) const fn single_tried<A, D>(outcome: &SingleOutcome<A, D>) -> Tried {
 ///
 /// SOURCE: IEEE Std 802.11-2024, 10.23.2.2: the window stays where a backoff is invoked with
 /// neither, reasons a), g) and h).
-pub(crate) const fn moves_the_window<K, B, D>(sent: &Sent<K, B, D>) -> bool {
+#[optimize(speed)] pub(crate) const fn moves_the_window<K, B, D>(sent: &Sent<K, B, D>) -> bool {
     let tried = match sent {
         Sent::Single { outcome, .. } => single_tried(outcome),
         Sent::Aggregate { outcome, .. } => aggregate_tried(outcome),
@@ -330,7 +330,7 @@ pub(crate) const fn moves_the_window<K, B, D>(sent: &Sent<K, B, D>) -> bool {
 /// 11.2.3.10 lets no aging discard a frame that is buffered for a client before the client's listen
 /// interval is over; and how long the network keeps what it has not given is the network's. The
 /// owner's word, 2026-12-26.
-pub(crate) fn expired(record: &Frame, let_go: Instant, now: Instant, lifetime: Duration) -> bool {
+#[optimize(speed)] pub(crate) fn expired(record: &Frame, let_go: Instant, now: Instant, lifetime: Duration) -> bool {
     now.checked_duration_since(record.could_go(let_go))
         .is_some_and(|age| age >= lifetime)
 }
@@ -441,7 +441,7 @@ enum ChainLink {
 
 impl ChainLink {
     /// How many of an ended link's MSDUs were acknowledged, and how many were lost.
-    const fn of_the_ended(self) -> (u8, u8) {
+    #[optimize(speed)] const fn of_the_ended(self) -> (u8, u8) {
         match self {
             Self::Current => (0, 0),
             Self::Ended { acknowledged, lost } => (acknowledged, lost),
@@ -514,7 +514,7 @@ enum Psdu {
 
 impl Psdu {
     /// Its octets.
-    const fn octets(self) -> PsduOctets {
+    #[optimize(speed)] const fn octets(self) -> PsduOctets {
         match self {
             Self::Nothing => PsduOctets::ZERO,
             Self::Single(octets) => octets,
@@ -554,7 +554,7 @@ impl Moves {
     }
 
     /// The number the window moves to; `None` when it stays.
-    fn window_to(self) -> Option<SequenceNumber> {
+    #[optimize(speed)] fn window_to(self) -> Option<SequenceNumber> {
         match self {
             Self::Stays => None,
             Self::Left(last) => Some(last.wrapping_add(1)),
@@ -567,7 +567,7 @@ impl<'a, Caps, E, C, T, K, B, D, const PEERS: usize> ChainEnd<'a, Caps, E, C, T,
     /// The end of `sent`, settled as `settling` says: `current` tells a
     /// record of a link that still holds, `budget` the transmissions of a
     /// single's plan.
-    pub(crate) fn new(
+    #[optimize(speed)] pub(crate) fn new(
         queue: QueueId<PEERS>,
         sent: Sent<K, B, D>,
         settling: Settling<'a, Caps>,
@@ -595,7 +595,7 @@ where
     C: Fn(QueueId<PEERS>, &Frame) -> Option<Holds>,
     T: FnMut(PpduPlan<PEERS>) -> u16,
 {
-    fn frame(&mut self, record: &mut Frame) -> Delivery {
+    #[optimize(speed)] fn frame(&mut self, record: &mut Frame) -> Delivery {
         self.settled(record)
     }
 
@@ -643,7 +643,7 @@ where
     T: FnMut(PpduPlan<PEERS>) -> u16,
 {
     /// The chain's next frame is counted, and its octets: its position in the chain.
-    fn goes(&mut self, record: &Frame) -> Index<CHAIN_FRAMES> {
+    #[optimize(speed)] fn goes(&mut self, record: &Frame) -> Index<CHAIN_FRAMES> {
         let tally = &mut self.tally;
         // A chain has no more.
         let position = Index::residue(usize::from(tally.went));
@@ -663,7 +663,7 @@ where
     }
 
     /// The chain's next frame: whether it leaves.
-    fn settled(&mut self, record: &mut Frame) -> Delivery {
+    #[optimize(speed)] fn settled(&mut self, record: &mut Frame) -> Delivery {
         let position = self.goes(record);
         let tally = &mut self.tally;
         let (now, edca) = match self.settling {
@@ -868,7 +868,7 @@ where
 {
     /// The tally of the end: its cost, from the single's plan or the
     /// aggregate's octets, its lesson and its window's head.
-    pub(crate) fn ended(self) -> Ended<K, B, D, PEERS> {
+    #[optimize(speed)] pub(crate) fn ended(self) -> Ended<K, B, D, PEERS> {
         let Self {
             queue,
             sent,
@@ -1043,7 +1043,7 @@ fn alone_lesson<K, B, D>(
 }
 
 /// How a chain of one data frame ended, as it is told.
-const fn alone_end<A, D>(outcome: &SingleOutcome<A, D>) -> AloneEnd {
+#[optimize(speed)] const fn alone_end<A, D>(outcome: &SingleOutcome<A, D>) -> AloneEnd {
     match outcome {
         TxOutcome::Ended(SingleEnd::Delivered(_)) => AloneEnd::Acknowledged,
         TxOutcome::Ended(SingleEnd::AckTimeout) => AloneEnd::Unanswered,
@@ -1068,7 +1068,7 @@ impl<A: Settlement<Frame>, B: Settlement<Frame>> Settlement<Frame> for End<A, B>
         }
     }
 
-    fn frame(&mut self, record: &mut Frame) -> Delivery {
+    #[optimize(speed)] fn frame(&mut self, record: &mut Frame) -> Delivery {
         match self {
             Self::Data(end) => end.frame(record),
             Self::Own(end) => end.frame(record),
@@ -1104,7 +1104,7 @@ pub(crate) struct OwnReads<S, C> {
 /// the policy gives it now (the plan is asked at each publication, and its
 /// end at the settlement, so both read the plan as it is then). `next` says whether the chain that is
 /// ready behind it goes first ([`TxPort::settle`]).
-pub(crate) fn settle_one<
+#[optimize(speed)] pub(crate) fn settle_one<
     'id,
     'e,
     P,
@@ -1340,7 +1340,7 @@ enum Asked {
 ///
 /// Longest run of a category: a pass takes a frame from the port or a queue
 /// from the set, or is the last.
-pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+#[optimize(speed)] pub(crate) fn publish_chosen<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &mut P,
     goes: impl Fn(QueueId<PEERS>) -> bool,
     choose: impl Fn(&QueueSet<PEERS>) -> Option<QueueId<PEERS>>,

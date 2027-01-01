@@ -20,7 +20,7 @@ impl<const MAX: usize> Length<MAX> {
     pub const ZERO: Self = Self(0);
 
     /// The length `length`, if it is at most `MAX`.
-    pub const fn new(length: usize) -> Result<Self, LengthError> {
+    #[optimize(speed)] pub const fn new(length: usize) -> Result<Self, LengthError> {
         if length <= MAX {
             Ok(Self(length))
         } else {
@@ -43,7 +43,7 @@ impl<const MAX: usize> Length<MAX> {
     }
 
     /// The length `length`, or `MAX` past it.
-    pub const fn clamped(length: usize) -> Self {
+    #[optimize(speed)] pub const fn clamped(length: usize) -> Self {
         Self(if length > MAX { MAX } else { length })
     }
 
@@ -51,7 +51,7 @@ impl<const MAX: usize> Length<MAX> {
     /// keeps within `MAX` (the items of one list of `MAX` places) stays
     /// exact.
     #[must_use]
-    pub const fn increment(self) -> Self {
+    #[optimize(speed)] pub const fn increment(self) -> Self {
         if self.0 < MAX {
             Self(self.0.saturating_add(1))
         } else {
@@ -61,14 +61,14 @@ impl<const MAX: usize> Length<MAX> {
 
     /// This length with one item less, at least zero.
     #[must_use]
-    pub const fn decrement(self) -> Self {
+    #[optimize(speed)] pub const fn decrement(self) -> Self {
         Self(self.0.saturating_sub(1))
     }
 
     /// This length less `other`, at least zero: the items of a list that
     /// are not in its prefix of `other`.
     #[must_use]
-    pub const fn less<const M: usize>(self, other: Length<M>) -> Self {
+    #[optimize(speed)] pub const fn less<const M: usize>(self, other: Length<M>) -> Self {
         Self(self.0.saturating_sub(other.0))
     }
 
@@ -83,7 +83,7 @@ impl<const MAX: usize> Length<MAX> {
     /// ```compile_fail,E0080
     /// let _ = oer_portable_values_bounded::Length::<65536>::ZERO.to_u16();
     /// ```
-    pub const fn to_u16(self) -> u16 {
+    #[optimize(speed)] pub const fn to_u16(self) -> u16 {
         const {
             if MAX > u16::MAX as usize {
                 panic!("every length up to the maximum is a 16-bit count");

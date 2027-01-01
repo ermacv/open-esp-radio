@@ -22,7 +22,7 @@ impl Serials {
 
     /// The next number. The counter wraps after 2^64 numbers, which no
     /// brand's life reaches.
-    pub(crate) const fn next(&mut self) -> Serial {
+    #[optimize(speed)] pub(crate) const fn next(&mut self) -> Serial {
         self.0 = self.0.wrapping_add(1);
         Serial(self.0)
     }

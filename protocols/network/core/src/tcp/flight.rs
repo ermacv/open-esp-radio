@@ -166,27 +166,27 @@ impl FlightView {
     }
 
     /// SND.UNA: the first number not acknowledged.
-    pub(crate) const fn first(&self) -> SequenceNumber {
+    #[optimize(speed)] pub(crate) const fn first(&self) -> SequenceNumber {
         self.first
     }
 
     /// SND.NXT: past every number sent.
-    pub(crate) fn high(&self) -> SequenceNumber {
+    #[optimize(speed)] pub(crate) fn high(&self) -> SequenceNumber {
         self.records.back().map_or(self.first, |last| last.end)
     }
 
     /// Whether some of it is lost.
-    pub(crate) const fn has_lost(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn has_lost(&self) -> bool {
         self.lost != 0
     }
 
     /// FlightSize: what was sent and is not acknowledged.
-    pub(crate) fn outstanding(&self) -> Span {
+    #[optimize(speed)] pub(crate) fn outstanding(&self) -> Span {
         span(self.first, self.high())
     }
 
     /// What is in the network: neither lost nor kept.
-    pub(crate) const fn under_way(&self) -> Span {
+    #[optimize(speed)] pub(crate) const fn under_way(&self) -> Span {
         self.under_way
     }
 
@@ -196,16 +196,16 @@ impl FlightView {
     }
 
     /// Segments the peer keeps past a gap.
-    pub(crate) const fn kept(&self) -> u16 {
+    #[optimize(speed)] pub(crate) const fn kept(&self) -> u16 {
         self.held
     }
 
     /// Segments that are to go again.
-    pub(crate) const fn lost(&self) -> u16 {
+    #[optimize(speed)] pub(crate) const fn lost(&self) -> u16 {
         self.lost
     }
 
-    pub(crate) fn segments(&self) -> usize {
+    #[optimize(speed)] pub(crate) fn segments(&self) -> usize {
         self.records.storage_len()
     }
 
@@ -216,7 +216,7 @@ impl FlightView {
 
     /// The first numbers that are to go again: every lost segment up to the
     /// next that is not.
-    pub(crate) fn first_lost(&self) -> Option<Range> {
+    #[optimize(speed)] pub(crate) fn first_lost(&self) -> Option<Range> {
         if self.lost == 0 {
             return None;
         }
@@ -259,7 +259,7 @@ impl FlightView {
     /// The numbers from `at` to before `to` went at `now`, for the first time
     /// or again: `at` is where a record begins, or [`Self::high`]. Of a record
     /// that goes on past `to` the rest stands as it stood.
-    pub(crate) fn goes(&mut self, at: SequenceNumber, to: SequenceNumber, now: Instant) {
+    #[optimize(speed)] pub(crate) fn goes(&mut self, at: SequenceNumber, to: SequenceNumber, now: Instant) {
         let index = self
             .records
             .iter()
@@ -305,7 +305,7 @@ impl FlightView {
 
     /// Put `record` in the place of the `gone` ones from `index` on. For none
     /// it needs a free place, which who chose the segment looked for.
-    fn replace(&mut self, index: usize, gone: usize, record: Record) {
+    #[optimize(speed)] fn replace(&mut self, index: usize, gone: usize, record: Record) {
         let Some(more) = gone.checked_sub(1) else {
             if self.records.push_back(record).is_ok() {
                 // Each from `index` on moves one place back.
@@ -339,7 +339,7 @@ impl FlightView {
     ///
     /// A block of numbers that were never sent is no block, and one that
     /// covers a part of a segment says nothing of it.
-    pub(crate) fn acknowledge(
+    #[optimize(speed)] pub(crate) fn acknowledge(
         &mut self,
         to: SequenceNumber,
         blocks: &[SackBlock],
@@ -395,7 +395,7 @@ impl FlightView {
     }
 
     /// Ask `fate` of each segment under way, and take the lost ones for that.
-    pub(crate) fn lose(&mut self, mut fate: impl FnMut(&Delivered) -> Fate) {
+    #[optimize(speed)] pub(crate) fn lose(&mut self, mut fate: impl FnMut(&Delivered) -> Fate) {
         let mut begin = self.first;
         let mut index = 0;
         while let Some(record) = self.records.get(index).copied() {
@@ -505,7 +505,7 @@ impl FlightView {
         }
     }
 
-    fn leaves(&mut self, stands: Stands, octets: Span, whole: Whole) {
+    #[optimize(speed)] fn leaves(&mut self, stands: Stands, octets: Span, whole: Whole) {
         let one = u16::from(whole == Whole::Yes);
         match stands {
             Stands::UnderWay => self.under_way = self.under_way.less(octets),
@@ -517,7 +517,7 @@ impl FlightView {
         }
     }
 
-    fn enters(&mut self, stands: Stands, octets: Span, whole: Whole) {
+    #[optimize(speed)] fn enters(&mut self, stands: Stands, octets: Span, whole: Whole) {
         let one = u16::from(whole == Whole::Yes);
         match stands {
             Stands::UnderWay => self.under_way = self.under_way.saturating_and(octets),
@@ -545,7 +545,7 @@ enum Whole {
 }
 
 impl Record {
-    const fn delivered(&self, octets: Span, how: How) -> Delivered {
+    #[optimize(speed)] const fn delivered(&self, octets: Span, how: How) -> Delivered {
         Delivered {
             end: self.end,
             octets,

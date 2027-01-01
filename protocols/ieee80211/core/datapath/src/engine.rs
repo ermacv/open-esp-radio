@@ -513,7 +513,7 @@ impl Carriage {
     }
 
     /// Whether what the peer sends is taken, as [`Self::Carrying`] says of our own data too.
-    const fn is(self) -> Carrying {
+    #[optimize(speed)] const fn is(self) -> Carrying {
         match self {
             Self::Carrying
             | Self::Held {
@@ -621,7 +621,7 @@ impl Carriage {
     }
 
     /// What a silence of the kind `of` waited for came: whether there was one.
-    const fn is_over(&mut self, of: Silence) -> bool {
+    #[optimize(speed)] const fn is_over(&mut self, of: Silence) -> bool {
         let (since, behind) = match (*self, of) {
             (
                 Self::Held {
@@ -688,7 +688,7 @@ struct Kept<Pace> {
 impl<Pace> Kept<Pace> {
     /// The peer's sleep, by which its data goes; `None` where nothing of it goes: its link is held, a write
     /// of its key, which `key` says of, waits for the air, or the radio's `air` is elsewhere.
-    fn passes(&self, air: radio::Air, key: KeyIs) -> Option<Sleep> {
+    #[optimize(speed)] fn passes(&self, air: radio::Air, key: KeyIs) -> Option<Sleep> {
         let goes =
             air == radio::Air::Here && self.carriage == Carriage::Carrying && key != KeyIs::Writing;
         goes.then_some(self.sleep)
@@ -702,7 +702,7 @@ impl<Pace> Kept<Pace> {
     }
 
     /// The MSDU of `tid` left: a poll that it answered is over.
-    fn answered(&mut self, tid: WmmUserPriority) {
+    #[optimize(speed)] fn answered(&mut self, tid: WmmUserPriority) {
         if let Sleep::Asleep { poll, .. } = &mut self.sleep
             && *poll == Retrieval::Sent(tid)
         {
@@ -824,7 +824,7 @@ pub enum Rest {
 
 impl Rest {
     /// What two sections leave: a round when either does.
-    pub const fn and(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn and(self, other: Self) -> Self {
         match (self, other) {
             (Self::Event, Self::Event) => Self::Event,
             (Self::Round, _) | (_, Self::Round) => Self::Round,
@@ -1158,22 +1158,22 @@ impl<const PEERS: usize> Goers<PEERS> {
     };
 
     /// Whether `queue` is of those that go, now or behind the group's window.
-    fn stands(&self, queue: QueueId<PEERS>) -> bool {
+    #[optimize(speed)] fn stands(&self, queue: QueueId<PEERS>) -> bool {
         self.all.has(queue.peer().index()) || self.alone.has(queue)
     }
 
     /// Whether `queue` goes now.
-    fn has(&self, queue: QueueId<PEERS>) -> bool {
+    #[optimize(speed)] fn has(&self, queue: QueueId<PEERS>) -> bool {
         self.stands(queue) && !self.behind.has(queue.peer().index())
     }
 
     /// The group's queue, while its window is open and it may go ([`Goes::First`]).
-    fn first(&self) -> Option<QueueId<PEERS>> {
+    #[optimize(speed)] fn first(&self) -> Option<QueueId<PEERS>> {
         (self.group == Goes::First).then(|| QueueId::new(names::group(), GROUP_TID))
     }
 
     /// The group's queue, while it waits with one frame ahead ([`Goes::Ahead`]).
-    fn ahead(&self) -> Option<QueueId<PEERS>> {
+    #[optimize(speed)] fn ahead(&self) -> Option<QueueId<PEERS>> {
         (self.group == Goes::Ahead).then(|| QueueId::new(names::group(), GROUP_TID))
     }
 }
@@ -1530,7 +1530,7 @@ where
     }
 
     /// The network has MSDUs.
-    pub fn offered<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] pub fn offered<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
@@ -1538,14 +1538,14 @@ where
     }
 
     /// The round that a section owed ([`Rest::Round`]): the places' waits, then the intake.
-    pub fn round<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
+    #[optimize(speed)] pub fn round<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let places = self.advance_places(turn);
         places.and(self.intake(turn))
     }
 
     /// The port's transmit fact: each chain's end, then
     /// the places' waits, then the intake.
-    pub fn transmitted<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] pub fn transmitted<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
@@ -1585,7 +1585,7 @@ where
 
     /// Whether a receive round reads the port's ring now. While it drains, the port's receive fact is no work
     /// for a pump: what brings the ring back is the network's room or [`Self::deadline`].
-    pub fn reading(&self) -> Reading {
+    #[optimize(speed)] pub fn reading(&self) -> Reading {
         match self.data {
             Data::Flowing => self.receive.reading(),
             Data::Stopped | Data::Rested => Reading::Reads,
@@ -1598,7 +1598,7 @@ where
     ///
     /// It is what stands now, whichever section ran last: a pump asks it as it goes to wait
     /// and keeps nothing.
-    pub fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub fn deadline(&self) -> Option<Instant> {
         // Of stopped data nothing waits by the clock but what the radio's stop ends.
         let parts = match self.data {
             Data::Flowing => self.parts.deadline(),
@@ -1614,7 +1614,7 @@ where
     /// data, and then it is nobody's and its frame is lost.
     ///
     /// Longest run: an answer a buffer out, `LENT` at most.
-    fn answers<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn answers<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Answered {
@@ -1668,7 +1668,7 @@ where
 
     /// Take what the network raised. A bit for a peer without a link lies where nobody reads it, and is dropped as a
     /// link begins.
-    fn raises<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
+    #[optimize(speed)] fn raises<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         turn.network.raised(self.queues.raised());
     }
 
@@ -1677,7 +1677,7 @@ where
     ///
     /// Each priority that the network asked for goes the way admission control and its link give it now. One whose
     /// category is closed, and every lower one, has no queue: it waits until that opens, or ends by its age where it lies.
-    fn asking(&self, port: &P, goers: &Goers<PEERS>, asks: &mut Asks<PEERS>) {
+    #[optimize(speed)] fn asking(&self, port: &P, goers: &Goers<PEERS>, asks: &mut Asks<PEERS>) {
         let ahead = goers.ahead();
         for asked in self.queues.waits().each() {
             let peer = asked.peer();
@@ -1704,7 +1704,7 @@ where
 
     /// Work out in `goers` whose data goes: every queue of a peer that listens, of a client that sleeps the one its poll is
     /// answered from, and the group's when nobody sleeps or behind a DTIM beacon.
-    fn goers(&self, port: &P, goers: &mut Goers<PEERS>) {
+    #[optimize(speed)] fn goers(&self, port: &P, goers: &mut Goers<PEERS>) {
         #[cfg(test)]
         self.looks_at_all();
         goers.all = self.parts.plain_go();
@@ -1753,7 +1753,7 @@ where
     }
 
     /// `goers` behind a step of the intake that may have changed them: [`Stand`] says of which it cannot.
-    fn goers_behind(&self, goers: &mut Goers<PEERS>, port: &P) {
+    #[optimize(speed)] fn goers_behind(&self, goers: &mut Goers<PEERS>, port: &P) {
         if goers.stand == Stand::Section {
             #[cfg(test)]
             assert_eq!(*goers, self.goers_anew(port));
@@ -1826,7 +1826,7 @@ where
     }
 
     /// The priorities the network asked for that go to `queue` now.
-    fn asked_of(&self, queue: QueueId<PEERS>) -> Priorities {
+    #[optimize(speed)] fn asked_of(&self, queue: QueueId<PEERS>) -> Priorities {
         let peer = queue.peer();
         WmmUserPriority::ALL
             .into_iter()
@@ -1836,7 +1836,7 @@ where
     }
 
     /// One receive round over the port.
-    fn receive_round<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn receive_round<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rounded {
@@ -1922,7 +1922,7 @@ where
 
     /// The places' waits: the gate's closing polled, the key that waits
     /// written ([`Self::write_waiting`]).
-    fn advance_places<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn advance_places<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Rest {
@@ -1932,7 +1932,7 @@ where
     }
 
     /// What the gate is, a closing one polled.
-    fn poll_gate(&mut self, port: &mut P, now: Instant) -> GateNow<'_, 'id> {
+    #[optimize(speed)] fn poll_gate(&mut self, port: &mut P, now: Instant) -> GateNow<'_, 'id> {
         match self.gate.now() {
             GateNow::Closing(closing) => match closing.poll(port, now) {
                 Ok(shut) => GateNow::Shut(shut),
@@ -1945,7 +1945,7 @@ where
     /// Each key's write that waits, once its peer's air is quiet; `None` when nothing was written.
     /// A frame of a key that is gone may land later: the port says so of it. A removal is followed by a round,
     /// whose rest is the answer.
-    fn write_waiting<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn write_waiting<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
     ) -> Option<Rest> {
@@ -1997,7 +1997,7 @@ where
     /// Longest run: `LENT` + budget lays, the budget's grants, a publication a hardware
     /// queue (a chain is on the air until its end, which no pass brings), and a drop a
     /// frame that waited since before the turn. Then the numbers of the TIDs that are named.
-    fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
+    #[optimize(speed)] fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut budget = self.lending.section.max(1);
         let mut again = Again::Anyway;
         self.parts.quiet_passes(turn.now);
@@ -2073,7 +2073,7 @@ where
     /// **Beside a chain on the air a queue gathers its next one**, its second share, while a whole
     /// publication and the engine's own stay free beside it, or while no higher category asks. One that
     /// asks later may find every buffer taken, and waits for one chain at the most.
-    fn grantable(
+    #[optimize(speed)] fn grantable(
         &self,
         port: &P,
         (goers, asking): (&Goers<PEERS>, Priorities),
@@ -2115,7 +2115,7 @@ where
 
     /// Whether `queue` has a chain on the air, and what it would gather behind it is a higher
     /// category's, one of `asking`: of the TIDs by which any queue asks.
-    fn second_share_waits(&self, port: &P, asking: Priorities, queue: QueueId<PEERS>) -> bool {
+    #[optimize(speed)] fn second_share_waits(&self, port: &P, asking: Priorities, queue: QueueId<PEERS>) -> bool {
         let whole = P::Caps::CAPS.ampdu.max_subframes.get();
         port.queue(queue.list()).out != ChainLength::ZERO
             && port.buffers_free().get() <= whole.saturating_add(S::OWN_BLOCKS)
@@ -2134,7 +2134,7 @@ where
     /// itself ([`Barred::By`]), and they are not asked. Nothing takes that back in the walk: a loan leaves fewer buffers and
     /// one queue more that bars. A buffer that is given up ([`give_up_held`]) makes one more free, but it is given for the
     /// rival's own turn: who is asked before it is asked before that, and who behind it had at least as much air as it.
-    fn grants<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn grants<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
         of: (&Goers<PEERS>, &mut QueueSet<PEERS>),
@@ -2164,7 +2164,7 @@ where
     }
 
     /// [`Self::grants`], of queues that something waits for, where `out` buffers are out.
-    fn grants_among<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn grants_among<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
         (goers, among): (&Goers<PEERS>, &mut QueueSet<PEERS>),
@@ -2267,7 +2267,7 @@ where
 
     /// Publish each access category's lists whose hardware queue is free:
     /// what it did, and whether another behind it may do anything.
-    fn publish<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn publish<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
         goers: &mut Goers<PEERS>,
@@ -2369,7 +2369,7 @@ where
     }
 
     /// Settle every chain the port ended, a chain that is ready behind one going first where it may.
-    fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
+    #[optimize(speed)] fn settled<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) {
         let ready = WmmAccessCategory::ALL
             .map(|category| turn.port.ready(TxContender::Category(category)))
             .map(|list| list.and_then(TxList::data));
@@ -2446,7 +2446,7 @@ where
     /// **Whose turn it is** the accounts say among all that have something to go, one whose frames the
     /// network still holds too, with the chain on the air taken as charged already. One who comes to
     /// have less air behind this waits for one chain more, as behind a chain that was published.
-    fn makes_ready<X: Surrounds<'id, P, PEERS, MSDU>>(
+    #[optimize(speed)] fn makes_ready<X: Surrounds<'id, P, PEERS, MSDU>>(
         &mut self,
         turn: &mut Turn<'_, P, X>,
         goers: &mut Goers<PEERS>,
@@ -4272,7 +4272,7 @@ enum Beside {
 }
 
 impl Beside {
-    fn of<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] fn of<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         port: &P,
         goers: &Goers<PEERS>,
         queue: QueueId<PEERS>,
@@ -4292,7 +4292,7 @@ impl Beside {
 }
 
 /// How many buffers are out, by the port's walk over all of them.
-fn rooms_out<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(port: &P) -> usize
+#[optimize(speed)] fn rooms_out<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(port: &P) -> usize
 where
     P: EngineTx<'id, PEERS, BYTES, FRAMES>,
 {
@@ -4304,7 +4304,7 @@ where
 /// The queue of `among` whose turn it is: the group's behind a DTIM beacon, before the station's
 /// too, else the one that the air is owed to. So the window is as long as the group's own
 /// frames, and all pay for it alike.
-fn first_of<const PEERS: usize>(
+#[optimize(speed)] fn first_of<const PEERS: usize>(
     first: Option<QueueId<PEERS>>,
     among: &QueueSet<PEERS>,
     queues: &TxQueues<PEERS>,
@@ -4348,7 +4348,7 @@ where
 }
 
 /// The frames of `queue` that wait in the port, and the buffers lent for more.
-fn here<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+#[optimize(speed)] fn here<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     queue: QueueId<PEERS>,
 ) -> usize
@@ -4383,7 +4383,7 @@ fn withdraw_own<
 
 /// Whether the port has a buffer for the network beside those that it keeps back
 /// ([`Parts::kept_back`]).
-fn spares<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+#[optimize(speed)] fn spares<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
     port: &P,
     kept_back: usize,
 ) -> bool
@@ -4541,7 +4541,7 @@ impl<Pace> Linked<Kept<Pace>> {
 
     /// What a silence of the kind `of` waited for came: whether there was one, behind which what the link
     /// has goes from `now` on.
-    fn is_over(&mut self, of: Silence, now: Instant) -> bool {
+    #[optimize(speed)] fn is_over(&mut self, of: Silence, now: Instant) -> bool {
         let ends = self.kept.carriage.is_over(of);
         if ends {
             self.goes_from(now);

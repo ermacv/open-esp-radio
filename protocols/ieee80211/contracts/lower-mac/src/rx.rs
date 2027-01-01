@@ -90,7 +90,7 @@ pub struct LinkMetric(oer_portable_values_power::Snr);
 
 impl LinkMetric {
     /// The metric of a frame received at `rssi` over `noise_floor`.
-    pub const fn new(
+    #[optimize(speed)] pub const fn new(
         rssi: oer_portable_values_power::Dbm,
         noise_floor: oer_portable_values_power::Dbm,
     ) -> Self {

@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_core_installation::mover::{Input, Mover, Rests, Step
 
 /// Carry one step of `mover` out over `engine`, from `input` at `now`, to where it rests; and the
 /// round that the engine is owed behind it.
-pub(crate) fn walk<
+#[optimize(speed)] pub(crate) fn walk<
     'r,
     'id: 'r,
     C: Copy,

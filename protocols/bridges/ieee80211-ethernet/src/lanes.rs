@@ -105,20 +105,20 @@ impl Peers {
         self.0 == 0
     }
 
-    pub(crate) const fn and(self, other: Self) -> Self {
+    #[optimize(speed)] pub(crate) const fn and(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
-    pub(crate) const fn without(self, other: Self) -> Self {
+    #[optimize(speed)] pub(crate) const fn without(self, other: Self) -> Self {
         Self(self.0 & !other.0)
     }
 
-    pub(crate) const fn has<const PEERS: usize>(self, peer: Peer<PEERS>) -> bool {
+    #[optimize(speed)] pub(crate) const fn has<const PEERS: usize>(self, peer: Peer<PEERS>) -> bool {
         self.0 & Self::one(peer).0 != 0
     }
 
     /// Each of them: a step a member, whatever the places for peers are.
-    pub(crate) fn each<const PEERS: usize>(self) -> impl Iterator<Item = Peer<PEERS>> {
+    #[optimize(speed)] pub(crate) fn each<const PEERS: usize>(self) -> impl Iterator<Item = Peer<PEERS>> {
         let mut left = self.0;
         core::iter::from_fn(move || {
             let lowest = u8::try_from(left.trailing_zeros()).ok()?;
@@ -142,7 +142,7 @@ impl LatchSet for Peers {
 pub(crate) const PRIORITIES: usize = WmmUserPriority::ALL.len();
 
 /// The place of `priority` in a table by priorities.
-pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
+#[optimize(speed)] pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
     Index::of_number(U32::<3>::field::<0>(priority.value() as u32))
 }
 
@@ -208,7 +208,7 @@ pub(crate) struct Marking<'p> {
 
 impl Marking<'_> {
     /// Say that a mark was made, behind it, and tell the radio.
-    pub(crate) fn told(&self, radio: &impl QueueNotify) {
+    #[optimize(speed)] pub(crate) fn told(&self, radio: &impl QueueNotify) {
         self.any.raise(Said::It);
         radio.notify();
     }

@@ -70,7 +70,7 @@ impl<M> Set<M> {
     /// exact.
     #[doc(hidden)]
     #[must_use]
-    pub const fn of_place(place: Index<32>) -> Self {
+    #[optimize(speed)] pub const fn of_place(place: Index<32>) -> Self {
         Self {
             bits: 1_u32 << place.to_u32(),
             members: PhantomData,
@@ -79,7 +79,7 @@ impl<M> Set<M> {
 
     /// The members of either set.
     #[must_use]
-    pub const fn union(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn union(self, other: Self) -> Self {
         Self {
             bits: self.bits | other.bits,
             members: PhantomData,
@@ -88,7 +88,7 @@ impl<M> Set<M> {
 
     /// The members of both sets.
     #[must_use]
-    pub const fn intersection(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn intersection(self, other: Self) -> Self {
         Self {
             bits: self.bits & other.bits,
             members: PhantomData,
@@ -106,13 +106,13 @@ impl<M> Set<M> {
 
     /// Whether every member of `other` is in this set.
     #[must_use]
-    pub const fn includes(self, other: Self) -> bool {
+    #[optimize(speed)] pub const fn includes(self, other: Self) -> bool {
         self.bits & other.bits == other.bits
     }
 
     /// Whether the set has no member.
     #[must_use]
-    pub const fn is_empty(self) -> bool {
+    #[optimize(speed)] pub const fn is_empty(self) -> bool {
         self.bits == 0
     }
 
@@ -168,7 +168,7 @@ impl<M: Member> Set<M> {
     /// The set of the members whose reading is present: each pair a
     /// generated reader's value and the member it names.
     #[must_use]
-    pub fn of_present(readings: impl IntoIterator<Item = (bool, M)>) -> Self {
+    #[optimize(speed)] pub fn of_present(readings: impl IntoIterator<Item = (bool, M)>) -> Self {
         readings
             .into_iter()
             .filter(|(present, _)| *present)
@@ -177,12 +177,12 @@ impl<M: Member> Set<M> {
 
     /// Whether `member` is in the set.
     #[must_use]
-    pub fn contains(self, member: M) -> bool {
+    #[optimize(speed)] pub fn contains(self, member: M) -> bool {
         self.includes(Self::of(member))
     }
 
     /// The set's members, in their order.
-    pub fn members(self) -> impl Iterator<Item = M> {
+    #[optimize(speed)] pub fn members(self) -> impl Iterator<Item = M> {
         M::ALL
             .iter()
             .copied()
@@ -273,7 +273,7 @@ macro_rules! members {
         impl $name {
             /// The set of this member alone.
             #[must_use]
-            pub const fn set(self) -> $crate::Set<Self> {
+            #[optimize(speed)] pub const fn set(self) -> $crate::Set<Self> {
                 const {
                     let all = <$name as $crate::set::Member>::ALL;
                     if all.len() > 32 {

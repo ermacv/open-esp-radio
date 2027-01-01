@@ -577,7 +577,7 @@ pub(super) enum Place<T> {
 
 impl<T> Place<T> {
     /// The ticket, when one lies here.
-    pub(super) fn give(&mut self) -> Option<T> {
+    #[optimize(speed)] pub(super) fn give(&mut self) -> Option<T> {
         match core::mem::replace(self, Self::Free) {
             Self::Taken(ticket) => Some(ticket),
             Self::Free => None,
@@ -779,14 +779,14 @@ macro_rules! commanded {
             take(self, command, turn)
         }
 
-        fn follows<X: Surrounds<'id, P, PEERS, MSDU>>(
+        #[optimize(speed)] fn follows<X: Surrounds<'id, P, PEERS, MSDU>>(
             &mut self,
             turn: &mut Turn<'_, P, X>,
         ) -> Rest {
             follow(self, turn)
         }
 
-        fn ended(&mut self, port: &mut P) -> Option<StationEnd<T, P::Block, P::Caps>> {
+        #[optimize(speed)] fn ended(&mut self, port: &mut P) -> Option<StationEnd<T, P::Block, P::Caps>> {
             give(self, port)
         }
     };
@@ -879,7 +879,7 @@ where
 }
 
 /// The station, among the parts of a radio.
-fn part<
+#[optimize(speed)] fn part<
     's,
     'r,
     'id: 'r,
@@ -1238,7 +1238,7 @@ where
 }
 
 /// Do what the frame in its place waits for, and what follows it, as far as it goes now.
-fn follow<
+#[optimize(speed)] fn follow<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -1290,7 +1290,7 @@ where
 }
 
 /// Do what is next for the frame that was given.
-fn follow_frame<
+#[optimize(speed)] fn follow_frame<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
@@ -1547,7 +1547,7 @@ pub(super) fn station_ends<
 }
 
 /// The next command that ended.
-fn give<
+#[optimize(speed)] fn give<
     'r,
     'id: 'r,
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,

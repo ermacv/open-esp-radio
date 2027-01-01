@@ -457,7 +457,7 @@ pub trait PortRates<'id>: PortBase<'id> {
     /// Run `call` with the mint of the channel. No rate that it mints leaves the call, and the
     /// channel does not change inside it: a start and a retune, which change it, take a right
     /// ([`Stopped`], [`Running`]) that `call` is not given.
-    fn on_channel<R>(
+    #[optimize(speed)] fn on_channel<R>(
         &mut self,
         call: impl for<'c> FnOnce(&mut Self, &OnChannel<'c, Self::Caps>) -> R,
     ) -> R
@@ -503,7 +503,7 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
 
     /// The rate, when the port's capabilities send it on the channel: a check of the caller's
     /// value.
-    pub fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'c, K>> {
+    #[optimize(speed)] pub fn rate(&self, rate: crate::PhyRate) -> Option<PortRate<'c, K>> {
         K::CAPS
             .supports_rate(rate, self.channel)
             .then(|| PortRate::checked(rate))
@@ -615,7 +615,7 @@ impl<'c, K: crate::Ieee80211Capabilities> OnChannel<'c, K> {
     }
 
     /// The rate, when the port aggregates at it.
-    pub fn ampdu_rate(&self, rate: PortRate<'c, K>) -> Option<AmpduRate<'c, K>> {
+    #[optimize(speed)] pub fn ampdu_rate(&self, rate: PortRate<'c, K>) -> Option<AmpduRate<'c, K>> {
         AmpduRate::checked(rate, &K::CAPS.ampdu)
     }
 }

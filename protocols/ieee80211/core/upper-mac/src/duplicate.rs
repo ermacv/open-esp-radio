@@ -35,7 +35,7 @@ impl RxDuplicateFilter {
     /// sequence space. Nothing changes: an MPDU refused by a later check was
     /// never accepted, and its retry is no duplicate.
     #[inline(always)]
-    pub fn is_duplicate(
+    #[optimize(speed)] pub fn is_duplicate(
         &self,
         retry: RetrySubfield,
         sequence_control: SequenceControl,
@@ -49,7 +49,7 @@ impl RxDuplicateFilter {
     /// An MPDU of `sequence_control` passed every check: it is the last one
     /// accepted in its sequence space.
     #[inline(always)]
-    pub fn accept(&mut self, sequence_control: SequenceControl, tid: Option<Tid>) {
+    #[optimize(speed)] pub fn accept(&mut self, sequence_control: SequenceControl, tid: Option<Tid>) {
         let [legacy, tids @ ..] = &mut self.last;
         let last = match tid {
             Some(tid) => tid.select_mut(tids),

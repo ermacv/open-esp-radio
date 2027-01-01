@@ -75,7 +75,7 @@ pub struct ByContender<V> {
 
 impl<V> ByContender<V> {
     /// The value of `contender`.
-    pub const fn at(&self, contender: TxContender) -> &V {
+    #[optimize(speed)] pub const fn at(&self, contender: TxContender) -> &V {
         match contender {
             TxContender::Category(category) => self.categories.at(category),
             TxContender::Beacon => &self.beacon,
@@ -159,7 +159,7 @@ impl<'f> Front<'f> {
     ///
     /// A port calls it with a buffer's whole memory, whose size its build holds against the longest front, and no
     /// front is shorter than an Ethernet header: so both are there whole.
-    pub fn of(mpdu: &'f mut [u8], length: FrontLength) -> Self {
+    #[optimize(speed)] pub fn of(mpdu: &'f mut [u8], length: FrontLength) -> Self {
         let mut octets = mpdu.iter_mut();
         if let Some(last) = octets.len().saturating_sub(length.get()).checked_sub(1) {
             octets.nth_back(last);
@@ -524,7 +524,7 @@ pub struct QueueNow<const FRAMES: usize> {
 impl<const FRAMES: usize> QueueNow<FRAMES> {
     /// The frames that wait: those of the list not in the chain out.
     #[must_use]
-    pub const fn waiting(self) -> Length<FRAMES> {
+    #[optimize(speed)] pub const fn waiting(self) -> Length<FRAMES> {
         self.laid.less(self.out)
     }
 }

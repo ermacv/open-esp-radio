@@ -79,7 +79,7 @@ impl<'a> Reader<'a> {
         Ok(result)
     }
 
-    pub const fn u8(&mut self) -> Result<u8, Error> {
+    #[optimize(speed)] pub const fn u8(&mut self) -> Result<u8, Error> {
         match self.read() {
             Ok([value]) => Ok(value),
             Err(error) => Err(error),
@@ -107,7 +107,7 @@ pub struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    pub fn new(bytes: &'a mut [u8]) -> Self {
+    #[optimize(speed)] pub fn new(bytes: &'a mut [u8]) -> Self {
         Self { bytes, written: 0 }
     }
     pub const fn written(&self) -> usize {
@@ -116,7 +116,7 @@ impl<'a> Writer<'a> {
     pub const fn remaining(&self) -> usize {
         self.bytes.len()
     }
-    pub fn write(&mut self, input: &[u8]) -> Result<(), Error> {
+    #[optimize(speed)] pub fn write(&mut self, input: &[u8]) -> Result<(), Error> {
         if input.len() > self.bytes.len() {
             return Err(Error::Truncated {
                 required: input.len(),

@@ -30,21 +30,21 @@ enum List<const N: usize> {
 
 impl<const N: usize> List<N> {
     /// How many buffers it has.
-    const fn length(self) -> Length<N> {
+    #[optimize(speed)] const fn length(self) -> Length<N> {
         match self {
             Self::Empty => Length::ZERO,
             Self::Of { length, .. } => Length::clamped(length.get() as usize),
         }
     }
 
-    const fn first(self) -> Option<IndexOctet<N>> {
+    #[optimize(speed)] const fn first(self) -> Option<IndexOctet<N>> {
         match self {
             Self::Empty => None,
             Self::Of { first, .. } => Some(first),
         }
     }
 
-    const fn last(self) -> Option<IndexOctet<N>> {
+    #[optimize(speed)] const fn last(self) -> Option<IndexOctet<N>> {
         match self {
             Self::Empty => None,
             Self::Of { last, .. } => Some(last),
@@ -52,7 +52,7 @@ impl<const N: usize> List<N> {
     }
 
     /// With `place` behind its last.
-    const fn with(self, place: IndexOctet<N>) -> Self {
+    #[optimize(speed)] const fn with(self, place: IndexOctet<N>) -> Self {
         match self {
             Self::Empty => Self::Of {
                 first: place,
@@ -68,7 +68,7 @@ impl<const N: usize> List<N> {
     }
 
     /// Without `place`, between `before` and `next`.
-    fn without(self, place: IndexOctet<N>, before: Option<IndexOctet<N>>, next: Next<N>) -> Self {
+    #[optimize(speed)] fn without(self, place: IndexOctet<N>, before: Option<IndexOctet<N>>, next: Next<N>) -> Self {
         let Self::Of {
             first,
             last,
@@ -140,7 +140,7 @@ enum Buffer<Q, R, M, L, const N: usize> {
 
 impl<Q, R, M, L, const N: usize> Buffer<Q, R, M, L, N> {
     /// Whether it is out for a queue's frame, the disowned among them.
-    const fn is_lent(&self) -> bool {
+    #[optimize(speed)] const fn is_lent(&self) -> bool {
         matches!(self, Self::Lent(_) | Self::Disowned)
     }
 }
@@ -189,12 +189,12 @@ impl<const N: usize> Line<N> {
     };
 
     /// Whether it has neither a frame nor a buffer lent.
-    const fn is_empty(self) -> bool {
+    #[optimize(speed)] const fn is_empty(self) -> bool {
         matches!(self.list, List::Empty) && self.lent == 0
     }
 
     /// How many buffers are lent for it.
-    const fn lent(self) -> Length<N> {
+    #[optimize(speed)] const fn lent(self) -> Length<N> {
         Length::clamped(self.lent as usize)
     }
 }
@@ -241,16 +241,16 @@ impl<Q: TxQueue, R, M, L, const N: usize, const QUEUES: usize> Buffers<Q, R, M, 
     }
 
     /// The buffers lent for a queue's frames and not come back, the disowned among them.
-    pub(crate) fn rooms_out(&self) -> Length<N> {
+    #[optimize(speed)] pub(crate) fn rooms_out(&self) -> Length<N> {
         Length::clamped(N.saturating_sub(self.home.get()))
     }
 
-    pub(crate) const fn free(&self) -> Length<N> {
+    #[optimize(speed)] pub(crate) const fn free(&self) -> Length<N> {
         self.free.count
     }
 
     /// The queues that have a frame or a buffer lent.
-    pub(crate) const fn held(&self) -> &Q::Set {
+    #[optimize(speed)] pub(crate) const fn held(&self) -> &Q::Set {
         &self.held
     }
 }
@@ -259,13 +259,13 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     Buffers<Q, R, M, L, N, QUEUES>
 {
     /// How many frames `queue` has, and how many buffers are lent for it.
-    pub(crate) fn counts(&self, queue: Q) -> (Length<N>, Length<N>) {
+    #[optimize(speed)] pub(crate) fn counts(&self, queue: Q) -> (Length<N>, Length<N>) {
         let line = queue.place().read(&self.queues);
         (line.list.length(), line.lent())
     }
 
     /// The first frame of `queue`.
-    pub(crate) fn first(&self, queue: Q) -> Option<Index<N>> {
+    #[optimize(speed)] pub(crate) fn first(&self, queue: Q) -> Option<Index<N>> {
         let line = queue.place().entry(&self.queues);
         Some(line.list.first()?.at())
     }
@@ -274,7 +274,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     ///
     /// **It is asked of a buffer that a queue's list or a chain names**, and there one lies: [`Self::becomes`] alone
     /// writes a buffer, and puts it on the list of what it is.
-    pub(crate) fn frame(&self, at: Index<N>) -> Option<Lying<&Lies<R, M, L>, N>> {
+    #[optimize(speed)] pub(crate) fn frame(&self, at: Index<N>) -> Option<Lying<&Lies<R, M, L>, N>> {
         match at.entry(&self.buffers) {
             Buffer::Lies(next, lies) => Some(Lying {
                 frame: lies,
@@ -285,7 +285,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// The same, to be written.
-    pub(crate) fn frame_mut(&mut self, at: Index<N>) -> Option<Lying<&mut Lies<R, M, L>, N>> {
+    #[optimize(speed)] pub(crate) fn frame_mut(&mut self, at: Index<N>) -> Option<Lying<&mut Lies<R, M, L>, N>> {
         match at.slot(&mut self.buffers) {
             Buffer::Lies(next, lies) => Some(Lying {
                 frame: lies,
@@ -296,7 +296,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// The frames of `queue`, oldest first.
-    pub(crate) fn frames(&self, queue: Q) -> impl Iterator<Item = (Index<N>, &Lies<R, M, L>)> + '_ {
+    #[optimize(speed)] pub(crate) fn frames(&self, queue: Q) -> impl Iterator<Item = (Index<N>, &Lies<R, M, L>)> + '_ {
         let mut next = self.first(queue);
         core::iter::from_fn(move || {
             let at = next?;
@@ -307,7 +307,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// The first free buffer goes out, for `whom`: its memory and its place. `None`: none is free.
-    pub(crate) fn take(&mut self, whom: Out<Q::Lent>) -> Option<(M, IndexOctet<N>)> {
+    #[optimize(speed)] pub(crate) fn take(&mut self, whom: Out<Q::Lent>) -> Option<(M, IndexOctet<N>)> {
         let Next::Buffer(place) = self.free.first else {
             return None;
         };
@@ -343,7 +343,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     /// Within its callers the record is written once, from the engine's answer to its place. Called, it is moved there
     /// twice more.
     #[inline(always)]
-    pub(crate) fn lies(
+    #[optimize(speed)] pub(crate) fn lies(
         &mut self,
         queue: Q,
         at: Index<N>,
@@ -366,7 +366,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
 
     /// The frame in the buffer at `at`, which is of `queue`, behind the one at `before`, leaves it,
     /// and the buffer is free.
-    pub(crate) fn leaves(&mut self, queue: Q, before: Option<Index<N>>, at: Index<N>) {
+    #[optimize(speed)] pub(crate) fn leaves(&mut self, queue: Q, before: Option<Index<N>>, at: Index<N>) {
         let from = From::Queue(queue, before);
         self.becomes(at, from, To::Free, |buffer, next, memory| {
             // What was on a list has its memory.
@@ -378,7 +378,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
 
     /// The buffer at `at` came back: the queue it was lent for, which has one fewer
     /// out; `None` when nobody owned it.
-    pub(crate) fn came_back(&mut self, at: Index<N>) -> Option<Q::Lent> {
+    #[optimize(speed)] pub(crate) fn came_back(&mut self, at: Index<N>) -> Option<Q::Lent> {
         let Buffer::Lent(queue) = *at.entry(&self.buffers) else {
             return None;
         };
@@ -404,7 +404,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     ///
     /// Each of its callers names both, and has the rest of it left out.
     #[inline(always)]
-    fn becomes<T>(
+    #[optimize(speed)] fn becomes<T>(
         &mut self,
         at: Index<N>,
         from: From<Q, N>,
@@ -477,7 +477,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// `next` lies behind the frame at `at`, which is on a queue's list.
-    fn link(&mut self, at: Index<N>, next: Next<N>) {
+    #[optimize(speed)] fn link(&mut self, at: Index<N>, next: Next<N>) {
         // A queue's list names buffers with a frame alone: `Self::becomes` alone writes both.
         if let Buffer::Lies(link, _) = at.slot(&mut self.buffers) {
             *link = next;
@@ -485,7 +485,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const QUEUES: usize>
     }
 
     /// Change the line of `queue`: whether it holds anything is said anew.
-    fn line<T>(&mut self, queue: Q, change: impl FnOnce(&mut Line<N>) -> T) -> T {
+    #[optimize(speed)] fn line<T>(&mut self, queue: Q, change: impl FnOnce(&mut Line<N>) -> T) -> T {
         let line = queue.place().slot(&mut self.queues);
         let done = change(line);
         if line.is_empty() {

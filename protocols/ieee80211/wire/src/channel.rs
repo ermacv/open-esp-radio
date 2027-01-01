@@ -56,7 +56,7 @@ impl Bandwidth {
     }
 
     /// Whether it is no wider than `other`.
-    pub const fn fits(self, other: Self) -> bool {
+    #[optimize(speed)] pub const fn fits(self, other: Self) -> bool {
         self.0 <= other.0
     }
 }
@@ -160,7 +160,7 @@ impl Channel {
         }
     }
 
-    pub const fn band(self) -> Band {
+    #[optimize(speed)] pub const fn band(self) -> Band {
         self.0.entry().band
     }
 
@@ -170,7 +170,7 @@ impl Channel {
     }
     /// Whether who stands on this channel stands on `other` too: they have one primary channel, and
     /// `other` is no wider than it, or the same.
-    pub fn carries(self, other: Self) -> bool {
+    #[optimize(speed)] pub fn carries(self, other: Self) -> bool {
         self == other
             || (self.band() == other.band()
                 && self.number() == other.number()
@@ -187,11 +187,11 @@ impl Channel {
         }
     }
 
-    pub const fn width(self) -> ChannelWidth {
+    #[optimize(speed)] pub const fn width(self) -> ChannelWidth {
         self.0.entry().width
     }
     /// How wide it is.
-    pub const fn bandwidth(self) -> Bandwidth {
+    #[optimize(speed)] pub const fn bandwidth(self) -> Bandwidth {
         self.width().bandwidth()
     }
     /// The centre of its primary 20 MHz.
@@ -223,7 +223,7 @@ macro_rules! channel_table {
         enum ChannelIndex { $($index = $slot,)+ }
 
         impl ChannelIndex {
-            const fn entry(self) -> &'static ChannelEntry {
+            #[optimize(speed)] const fn entry(self) -> &'static ChannelEntry {
                 // Every array subscript is a constant, checked at compilation.
                 match self { $(Self::$index => &CHANNELS[$slot],)+ }
             }

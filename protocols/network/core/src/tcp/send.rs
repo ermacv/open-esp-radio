@@ -91,11 +91,11 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
 
     /// The first octet not acknowledged.
     #[must_use]
-    pub const fn start(&self) -> SequenceNumber {
+    #[optimize(speed)] pub const fn start(&self) -> SequenceNumber {
         self.flight.first()
     }
 
-    pub(crate) fn stream(&self) -> Stream<'_> {
+    #[optimize(speed)] pub(crate) fn stream(&self) -> Stream<'_> {
         Stream {
             flight: self.flight,
             end: self.end(),
@@ -103,19 +103,19 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     }
 
     /// Past the last octet given, and what was sent.
-    pub(crate) fn parts(&mut self) -> (SequenceNumber, &mut FlightView) {
+    #[optimize(speed)] pub(crate) fn parts(&mut self) -> (SequenceNumber, &mut FlightView) {
         (self.end(), self.flight)
     }
 
     /// The number the next octet given takes.
     #[must_use]
-    pub fn end(&self) -> SequenceNumber {
+    #[optimize(speed)] pub fn end(&self) -> SequenceNumber {
         self.pieces.back().map_or(self.start(), |piece| piece.end)
     }
 
     /// The blocks held.
     #[must_use]
-    pub fn blocks(&self) -> usize {
+    #[optimize(speed)] pub fn blocks(&self) -> usize {
         self.pieces.storage_len()
     }
 
@@ -123,7 +123,7 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`GiveRefused`], with the block.
-    pub fn give(&mut self, block: Block<'m, B, SIZE>) -> Result<(), GiveRefused<'m, B, SIZE>> {
+    #[optimize(speed)] pub fn give(&mut self, block: Block<'m, B, SIZE>) -> Result<(), GiveRefused<'m, B, SIZE>> {
         let octets = block.octets().len();
         if octets == 0 {
             let reason = GiveRefusal::Empty;
@@ -144,7 +144,7 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     /// # Errors
     /// [`NotHeld`]: some of them are acknowledged already, or not given yet.
     /// Nothing was written.
-    pub fn cut(
+    #[optimize(speed)] pub fn cut(
         &self,
         at: SequenceNumber,
         room: &mut [u8],
@@ -183,7 +183,7 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     }
 
     /// Give `pool` each block that lies wholly before SND.UNA.
-    pub(crate) fn frees(&mut self, pool: &mut Pool<'m, B, SIZE>) {
+    #[optimize(speed)] pub(crate) fn frees(&mut self, pool: &mut Pool<'m, B, SIZE>) {
         let to = self.start();
         while let Some(piece) = self
             .pieces
@@ -194,13 +194,13 @@ impl<'t, 'm, B, const SIZE: usize> SendStore<'t, 'm, B, SIZE> {
     }
 
     /// Whether `at` is the first octet not acknowledged or past it.
-    fn ahead(&self, at: SequenceNumber) -> Result<(), NotHeld> {
+    #[optimize(speed)] fn ahead(&self, at: SequenceNumber) -> Result<(), NotHeld> {
         ahead(self.start(), at).map(|_| ())
     }
 }
 
 /// How far `to` is ahead of `from`.
-const fn ahead(from: SequenceNumber, to: SequenceNumber) -> Result<Span, NotHeld> {
+#[optimize(speed)] const fn ahead(from: SequenceNumber, to: SequenceNumber) -> Result<Span, NotHeld> {
     match from.to(to) {
         Way::Ahead(span) => Ok(span),
         Way::Behind => Err(NotHeld),

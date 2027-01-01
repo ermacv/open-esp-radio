@@ -129,7 +129,7 @@ pub enum TxReceiver {
 impl TxReceiver {
     /// Who a PPDU that solicits `response` is for: a group answers neither a frame nor an RTS
     /// (IEEE Std 802.11-2024, 10.3.6).
-    pub const fn of(response: TxResponse) -> Self {
+    #[optimize(speed)] pub const fn of(response: TxResponse) -> Self {
         match response {
             TxResponse::None => Self::Group,
             TxResponse::Ack | TxResponse::BlockAck => Self::Individual,

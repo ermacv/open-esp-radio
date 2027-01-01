@@ -55,7 +55,7 @@ pub struct RxHeader {
 impl RxHeader {
     /// The fields of `decoded`, a header of `frame`.
     #[inline]
-    pub fn of(decoded: &DecodedHeader<'_>, frame: &[u8]) -> Option<Self> {
+    #[optimize(speed)] pub fn of(decoded: &DecodedHeader<'_>, frame: &[u8]) -> Option<Self> {
         let body = frame.len().checked_sub(decoded.body().len())?;
         Some(Self {
             control: decoded.control(),
@@ -98,7 +98,7 @@ impl RxHead {
     /// which the port counts and gives back to the ring at its staging, as a frame
     /// the air damaged. Of one the record says nothing new.
     #[inline]
-    pub fn read(&mut self, frame: &[u8]) -> Option<()> {
+    #[optimize(speed)] pub fn read(&mut self, frame: &[u8]) -> Option<()> {
         if let Some(decoded) = DecodedHeader::decode(frame)
             && let Some(header) = RxHeader::of(&decoded, frame)
         {
@@ -128,7 +128,7 @@ impl RxHead {
     }
 
     /// The decoded header of a data or a management frame that came whole.
-    pub const fn header(&self) -> Option<&RxHeader> {
+    #[optimize(speed)] pub const fn header(&self) -> Option<&RxHeader> {
         match self {
             Self::Frame(header) => Some(header),
             Self::Control(_) | Self::Keyless(_) => None,
@@ -420,24 +420,24 @@ impl PlaceSet {
 
     /// The set and `place`.
     #[must_use]
-    pub const fn with(self, place: Index<PLACES>) -> Self {
+    #[optimize(speed)] pub const fn with(self, place: Index<PLACES>) -> Self {
         Self(self.0 | bit(place))
     }
 
     /// The places of either.
     #[must_use]
-    pub const fn union(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
     /// The set less `place`.
     #[must_use]
-    pub const fn without(self, place: Index<PLACES>) -> Self {
+    #[optimize(speed)] pub const fn without(self, place: Index<PLACES>) -> Self {
         Self(self.0 & !bit(place))
     }
 
     /// How many are in it.
-    pub const fn len(self) -> usize {
+    #[optimize(speed)] pub const fn len(self) -> usize {
         Index::<65>::ones(self.0).get()
     }
 
@@ -447,7 +447,7 @@ impl PlaceSet {
     }
 
     /// The first place that is not in it; `None`: each is.
-    pub const fn first_out(self) -> Option<Index<PLACES>> {
+    #[optimize(speed)] pub const fn first_out(self) -> Option<Index<PLACES>> {
         match Index::new(Index::<65>::trailing_ones(self.0).get()) {
             Ok(place) => Some(place),
             Err(_) => None,
@@ -455,13 +455,13 @@ impl PlaceSet {
     }
 
     /// Whether `place` is in it.
-    pub const fn has(self, place: Index<PLACES>) -> bool {
+    #[optimize(speed)] pub const fn has(self, place: Index<PLACES>) -> bool {
         self.0 & bit(place) != 0
     }
 }
 
 /// The bit of `place`: a set has one for each.
-const fn bit(place: Index<PLACES>) -> u64 {
+#[optimize(speed)] const fn bit(place: Index<PLACES>) -> u64 {
     const {
         if PLACES > u64::BITS as usize {
             panic!("a set of places is one word");
@@ -489,7 +489,7 @@ impl StagedPlaces {
     /// One more place, in ring order. A place that is among them stays where
     /// it is: a service stages one unit into a place. So there is room for
     /// every place, and none is refused.
-    pub fn push(&mut self, place: Index<PLACES>) {
+    #[optimize(speed)] pub fn push(&mut self, place: Index<PLACES>) {
         if self.all.has(place) {
             return;
         }
@@ -499,7 +499,7 @@ impl StagedPlaces {
     }
 
     /// How many there are.
-    pub const fn len(&self) -> usize {
+    #[optimize(speed)] pub const fn len(&self) -> usize {
         self.all.len()
     }
 
@@ -509,7 +509,7 @@ impl StagedPlaces {
     }
 
     /// The one that `before` came before; `None`: no more came.
-    pub fn at(&self, before: u8) -> Option<Index<PLACES>> {
+    #[optimize(speed)] pub fn at(&self, before: u8) -> Option<Index<PLACES>> {
         match Index::<PLACES>::new(before.into()) {
             Ok(at) if at.get() < self.len() => Some(Index::residue(at.read(&self.order).into())),
             // Behind the last.
@@ -545,14 +545,14 @@ impl<'id, P: ReceivePort<'id> + crate::LinkCommands<'id>> Round<'_, 'id, P> {
     /// agreement's addition or end, a pairwise or a group key's write), for a step that
     /// a received frame asks inside the round: the view reaches none of the
     /// round's own primitives.
-    pub fn link(&mut self) -> &mut impl crate::LinkCommands<'id, Caps = P::Caps> {
+    #[optimize(speed)] pub fn link(&mut self) -> &mut impl crate::LinkCommands<'id, Caps = P::Caps> {
         &mut *self.port
     }
 }
 
 impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// Open a round over `port`: the per-round work, once.
-    pub fn open(port: &'p mut P, now: Instant) -> Self {
+    #[optimize(speed)] pub fn open(port: &'p mut P, now: Instant) -> Self {
         const {
             if P::STAGING > PLACES {
                 panic!("a round's sets have a bit for each of a port's places");
@@ -578,7 +578,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
 
     /// The next staged unit, in ring order, taken from the port: the ring is serviced once a
     /// round, at the first call.
-    pub fn staged(&mut self) -> Option<UnitHandle<'id, P::Held>> {
+    #[optimize(speed)] pub fn staged(&mut self) -> Option<UnitHandle<'id, P::Held>> {
         let Self {
             port,
             seal,
@@ -618,7 +618,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
 
     /// Whether the ring stands for a unit over several buffers that has no place: one that waits in the
     /// last of them ([`UnitHandle::Last`]) stops all that is received. Quiet before the ring was serviced.
-    pub fn stands(&mut self) -> Signal {
+    #[optimize(speed)] pub fn stands(&mut self) -> Signal {
         match self.ring {
             Ring::Read(_) => self.port.round_stands(&self.seal),
             Ring::Unread => Signal::Quiet,
@@ -626,7 +626,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     }
 
     /// A taken unit, read in place.
-    pub fn unit<'u>(&'u self, unit: impl Into<UnitRef<'u, 'id, P::Held>>) -> Received<'u, P::Meta>
+    #[optimize(speed)] pub fn unit<'u>(&'u self, unit: impl Into<UnitRef<'u, 'id, P::Held>>) -> Received<'u, P::Meta>
     where
         P::Held: 'u,
         'id: 'u,
@@ -638,7 +638,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     }
 
     /// Lend a taken unit to the network: it keeps its place.
-    pub fn lend(&mut self, unit: Lendable<'id, P::Held>) -> P::Lent {
+    #[optimize(speed)] pub fn lend(&mut self, unit: Lendable<'id, P::Held>) -> P::Lent {
         let Lendable {
             place,
             held,
@@ -660,7 +660,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     }
 
     /// Close the round: one return of everything not taken or released.
-    pub fn close(self) -> Rest {
+    #[optimize(speed)] pub fn close(self) -> Rest {
         let Self {
             port, seal, back, ..
         } = self;

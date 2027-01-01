@@ -72,7 +72,7 @@ impl<T: PowerTargets> ChannelPowers<T> {
     }
 
     /// The table of both readers.
-    pub const fn table(&self) -> &TxPowerTable {
+    #[optimize(speed)] pub const fn table(&self) -> &TxPowerTable {
         &self.table
     }
 }

@@ -35,7 +35,7 @@ const fn word(half: usize) -> u32 {
 /// machine's that a program relies on: the ones named here and an implementer's own,
 /// checked at build.
 #[inline(always)]
-fn read<const CSR: u16>() -> usize {
+#[optimize(speed)] fn read<const CSR: u16>() -> usize {
     const {
         match CSR {
             number::MHARTID
@@ -99,7 +99,7 @@ pub fn hart_id() -> usize {
 /// This hart's cycle counter, its low 32 bits: they wrap in seconds, so a span
 /// that can be longer is read by [`cycle64`].
 #[inline(always)]
-pub fn cycle32() -> Reading<HartCycles> {
+#[optimize(speed)] pub fn cycle32() -> Reading<HartCycles> {
     Reading::new(word(read::<{ number::MCYCLE }>()))
 }
 

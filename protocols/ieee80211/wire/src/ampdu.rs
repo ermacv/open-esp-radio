@@ -82,7 +82,7 @@ pub struct AmpduLength {
 
 impl AmpduLength {
     /// The A-MPDU of the one PSDU `psdu`.
-    pub const fn of_head(psdu: PsduOctets) -> Self {
+    #[optimize(speed)] pub const fn of_head(psdu: PsduOctets) -> Self {
         Self {
             octets: DELIMITER.saturating_add(psdu.0),
             last: psdu,
@@ -92,7 +92,7 @@ impl AmpduLength {
     /// The empty delimiters the last MPDU takes when another follows it no
     /// sooner than `minimum` after its start: rounded up, so that the
     /// next never starts early.
-    pub const fn empty_delimiters(self, minimum: SubframeDistance) -> EmptyDelimiters {
+    #[optimize(speed)] pub const fn empty_delimiters(self, minimum: SubframeDistance) -> EmptyDelimiters {
         let padded = self.last.0.saturating_add(3) & !3;
         EmptyDelimiters(
             minimum
@@ -105,7 +105,7 @@ impl AmpduLength {
 
     /// The A-MPDU with the PSDU `psdu` after its last MPDU, which
     /// takes `empty` ([`Self::empty_delimiters`]).
-    pub const fn with(self, empty: EmptyDelimiters, psdu: PsduOctets) -> Self {
+    #[optimize(speed)] pub const fn with(self, empty: EmptyDelimiters, psdu: PsduOctets) -> Self {
         // The octets before the last PSDU are whole subframes and its
         // delimiter: the padding is the PSDU's own.
         let padded = self.octets.saturating_add(3) & !3;

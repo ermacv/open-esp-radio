@@ -205,7 +205,7 @@ type TxSingleOutcome = SingleOutcome<ResponseSnr, NoDenial>;
 type TxAggregateOutcome = AggregateOutcome<ResponseSnr, NoDenial>;
 
 /// The BlockAck's window: its starting sequence number and its bitmap.
-fn report(block_ack: MacTxBlockAck) -> BlockAckReport {
+#[optimize(speed)] fn report(block_ack: MacTxBlockAck) -> BlockAckReport {
     BlockAckReport::new(
         // Twelve bits: the sum is the number itself.
         SequenceNumber::ZERO.wrapping_add(block_ack.starting_sequence.to_u16()),
@@ -345,7 +345,7 @@ impl<C: Copy, const N: usize> Clone for Air<C, N> {
 
 impl<C, const N: usize> Air<C, N> {
     /// The instant of its chain's bound.
-    const fn until(&self) -> Option<Instant> {
+    #[optimize(speed)] const fn until(&self) -> Option<Instant> {
         match self {
             Self::Sending { bound, .. } => bound.at(),
             Self::Free | Self::Settled { .. } | Self::Ended { .. } | Self::UntilReset { .. } => {
@@ -405,7 +405,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     }
 
     /// What the air of `hardware` is now ([`Device::air_is`]).
-    pub fn is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
+    #[optimize(speed)] pub fn is(&self, hardware: Index<TX_QUEUES>) -> AirIs<C> {
         match *hardware.entry(&self.queues) {
             Air::Free | Air::Settled { .. } => AirIs::Free,
             Air::Sending { chain, .. } | Air::UntilReset { chain, .. } => AirIs::Sending(chain),
@@ -414,7 +414,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     }
 
     /// The value of the chain that is ready on `hardware` ([`Device::ready_is`]).
-    pub fn ready(&self, hardware: Index<TX_QUEUES>) -> Option<C> {
+    #[optimize(speed)] pub fn ready(&self, hardware: Index<TX_QUEUES>) -> Option<C> {
         match hardware.entry(&self.queues) {
             Air::Sending { next, .. } => next.map(|ready| ready.chain),
             Air::Free | Air::Settled { .. } | Air::Ended { .. } | Air::UntilReset { .. } => None,
@@ -479,7 +479,7 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     }
 
     /// The nearest instant at which a chain is looked at though its MAC said nothing.
-    pub fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub fn deadline(&self) -> Option<Instant> {
         self.queues.iter().filter_map(Air::until).min()
     }
 
@@ -578,17 +578,17 @@ where
     B: Brand<Window = DmaWindow>,
 {
     /// The queue as the MAC names it.
-    fn mac_queue(&self) -> MacTxQueueIndex {
+    #[optimize(speed)] fn mac_queue(&self) -> MacTxQueueIndex {
         self.queue.read(&MacTxQueueIndex::ALL)
     }
 
     /// The queue's air is `air` from now on.
-    fn becomes(&mut self, air: Air<C, N>) {
+    #[optimize(speed)] fn becomes(&mut self, air: Air<C, N>) {
         *self.queue.slot(&mut self.parts.air.queues) = air;
     }
 
     /// The queue's chain ended, and the port read it now, when the channel had been busy for `busy`.
-    fn settled(&mut self, busy: Reading<ChannelBusy>)
+    #[optimize(speed)] fn settled(&mut self, busy: Reading<ChannelBusy>)
     where
         K: Clock,
     {
@@ -600,7 +600,7 @@ where
     /// all that time. None since the opening, or where anybody sent: the counter sees the shortest frame.
     ///
     /// SOURCE(esp32s31): HW_WIFIMAC_PRIMARY_BUSY_SEES_A_SHORT_FRAME_20261230.
-    fn idle_since_the_last_end(
+    #[optimize(speed)] fn idle_since_the_last_end(
         &self,
         now: Instant,
         busy: Reading<ChannelBusy>,
@@ -767,7 +767,7 @@ where
 }
 
 /// The hardware queues, in order.
-fn queues() -> impl Iterator<Item = Index<TX_QUEUES>> {
+#[optimize(speed)] fn queues() -> impl Iterator<Item = Index<TX_QUEUES>> {
     core::iter::successors(Some(Index::constant::<0>()), |queue| queue.next())
 }
 
@@ -778,14 +778,14 @@ where
     B: Brand<Window = DmaWindow>,
 {
     /// The first queue whose chain the MAC's reset ended.
-    fn ended_by_reset(&self) -> Option<Index<TX_QUEUES>> {
+    #[optimize(speed)] fn ended_by_reset(&self) -> Option<Index<TX_QUEUES>> {
         queues().find(|queue| matches!(queue.entry(&self.air.queues), Air::Ended { .. }))
     }
 
     /// The first queue whose chain `mac` ended, and what it says of it; else the first whose bound
     /// came. The MAC's two words of the queues' ends are read once, and only with a chain
     /// on the air.
-    fn ended_by_mac<M: MacPlaces>(
+    #[optimize(speed)] fn ended_by_mac<M: MacPlaces>(
         &self,
         mac: &TxQueues<'_, M::WifiMac, DmaWindow>,
     ) -> Option<(Index<TX_QUEUES>, Look)>
@@ -830,7 +830,7 @@ where
     /// Whether a chain ended and is not settled: the port's transmit fact, which stands until
     /// a settlement finds none. A chain held until the MAC's reset is none: nobody can take it
     /// before.
-    pub fn has_ended(&self) -> Signal
+    #[optimize(speed)] pub fn has_ended(&self) -> Signal
     where
         K: Clock,
     {
@@ -872,7 +872,7 @@ where
         self.parts.air.is(hardware)
     }
 
-    fn free(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Free<'_>> {
+    #[optimize(speed)] fn free(&mut self, hardware: Index<TX_QUEUES>) -> Option<Self::Free<'_>> {
         let Self { mac, parts, .. } = self;
         match (hardware.entry(&parts.air.queues), mac) {
             (Air::Free | Air::Settled { .. }, TxMac::Runs(mac, powers)) => Some(TxLinks {
@@ -910,7 +910,7 @@ where
         }
     }
 
-    fn ended(&mut self) -> Option<Self::Ended<'_>> {
+    #[optimize(speed)] fn ended(&mut self) -> Option<Self::Ended<'_>> {
         let Self { mac, parts, .. } = self;
         let (queue, by) = match (parts.ended_by_reset(), mac) {
             (Some(queue), _) => (queue, EndedBy::Reset),
@@ -931,7 +931,7 @@ where
         })
     }
 
-    fn lay<I: InterfaceRole>(
+    #[optimize(speed)] fn lay<I: InterfaceRole>(
         &mut self,
         at: Index<N>,
         room: &mut TxRoom<B, PLACE, BYTES>,
@@ -978,7 +978,7 @@ where
     type Laid = TxLaid<BYTES>;
     type Memory = TxRoom<B, PLACE, BYTES>;
 
-    fn link_single<'c>(
+    #[optimize(speed)] fn link_single<'c>(
         self,
         frame: Laid<'_, Self::Memory, Self::Laid, N>,
         plan: &SinglePpdu<'c, Caps>,
@@ -1001,7 +1001,7 @@ where
         }
     }
 
-    fn link_aggregate<'c>(
+    #[optimize(speed)] fn link_aggregate<'c>(
         self,
         first: Laid<'_, Self::Memory, Self::Laid, N>,
         next: Option<Index<N>>,
@@ -1068,7 +1068,7 @@ where
 {
     /// `frame`, which is counted, goes before the one at `next`, or last: then nothing follows it,
     /// neither a frame nor a delimiter.
-    fn goes(
+    #[optimize(speed)] fn goes(
         &mut self,
         frame: Laid<'_, TxRoom<B, PLACE, BYTES>, TxLaid<BYTES>, N>,
         next: Option<Index<N>>,
@@ -1095,13 +1095,13 @@ where
     type Laid = TxLaid<BYTES>;
     type Memory = TxRoom<B, PLACE, BYTES>;
 
-    fn frame(&mut self, frame: Laid<'_, Self::Memory, Self::Laid, N>, next: Option<Index<N>>) {
+    #[optimize(speed)] fn frame(&mut self, frame: Laid<'_, Self::Memory, Self::Laid, N>, next: Option<Index<N>>) {
         self.length = self.length.with(self.gap, octets(frame.laid.psdu));
         self.after_head = self.after_head.increment();
         self.goes(frame, next);
     }
 
-    fn linked(self) -> Self::Linked {
+    #[optimize(speed)] fn linked(self) -> Self::Linked {
         TxLinked {
             goes: self.goes,
             view: self.view,
@@ -1120,7 +1120,7 @@ where
 const REST: usize = CHAIN_FRAMES.saturating_sub(1);
 
 /// The octets of a PSDU, which HT-SIG's LENGTH holds for every buffer.
-const fn octets<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
+#[optimize(speed)] const fn octets<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> PsduOctets {
     PsduOctets::new(MacHtLength::of_psdu(psdu).get() as u32)
 }
 
@@ -1144,7 +1144,7 @@ const fn extra_delimiters(empty: EmptyDelimiters) -> TxExtraDelimiters {
 }
 
 /// The settings of a queue's start: the device's.
-fn settings<K: Ieee80211Capabilities>(
+#[optimize(speed)] fn settings<K: Ieee80211Capabilities>(
     contention: Contention<K>,
     lifetime: RemainingLifetime,
     interface: MacInterface,
@@ -1184,7 +1184,7 @@ where
     B: Brand<Window = DmaWindow>,
 {
     /// The chain as plain values, with what linked it.
-    fn ready(
+    #[optimize(speed)] fn ready(
         self,
         chain: C,
         protection: Protection,
@@ -1220,7 +1220,7 @@ where
     B: Brand<Window = DmaWindow>,
     C: Copy,
 {
-    fn start<Edca: Ieee80211Capabilities>(
+    #[optimize(speed)] fn start<Edca: Ieee80211Capabilities>(
         self,
         chain: C,
         protection: Protection,
@@ -1265,7 +1265,7 @@ where
         self.ready.chain
     }
 
-    fn start<Edca: Ieee80211Capabilities>(
+    #[optimize(speed)] fn start<Edca: Ieee80211Capabilities>(
         self,
         contention: Contention<Edca>,
         lifetime: RemainingLifetime,
@@ -1345,7 +1345,7 @@ pub enum Read {
 /// (`HW_WIFIMAC_TX_ENTRY_REQUIRED_20261117`):
 /// never an ACK timeout, so never a retry, but an anomaly; 4/4 is the frame
 /// the stop cut (`HW_WIFIMAC_STOP_CUTS_TX_20261118`).
-pub fn read(status: MacTxCompletionStatus) -> Read {
+#[optimize(speed)] pub fn read(status: MacTxCompletionStatus) -> Read {
     use MacTxDetail::{Named, Unnamed};
     match status {
         MacTxCompletionStatus::Success => Read::End(EndIs::Sent),
@@ -1388,7 +1388,7 @@ pub fn read(status: MacTxCompletionStatus) -> Read {
 /// other stations, 41 over an equal window with the sender quiet. One
 /// repeat of each would have made at least 400. An aggregate's start is
 /// the same queue's and the same two words'.
-fn outcome(is: EndIs, response: Option<SingleResponse<ResponseSnr>>) -> TxSingleOutcome {
+#[optimize(speed)] fn outcome(is: EndIs, response: Option<SingleResponse<ResponseSnr>>) -> TxSingleOutcome {
     TxOutcome::Ended(match is {
         EndIs::Sent => match response {
             Some(response) => SingleEnd::Delivered(response),
@@ -1406,7 +1406,7 @@ fn outcome(is: EndIs, response: Option<SingleResponse<ResponseSnr>>) -> TxSingle
 
 /// The outcome of an aggregate that ended as `is`, with what the
 /// MAC captured of its BlockAck.
-fn aggregate_outcome(is: EndIs, completion: &MacTxBlockAckCompletion) -> TxAggregateOutcome {
+#[optimize(speed)] fn aggregate_outcome(is: EndIs, completion: &MacTxBlockAckCompletion) -> TxAggregateOutcome {
     TxOutcome::Ended(match is {
         EndIs::Sent => match completion.block_ack {
             Some(block_ack) => AggregateEnd::Delivered {
@@ -1437,7 +1437,7 @@ where
     type Sent = TxSent;
     type Next = TxNext<'d, 'a, 'm, M, K, R, C, B, PLACE, N, BYTES>;
 
-    fn settle(self) -> Option<Settled<C, TxSent, Self::Next>> {
+    #[optimize(speed)] fn settle(self) -> Option<Settled<C, TxSent, Self::Next>> {
         let alone = |(chain, sent)| Settled {
             chain,
             next: None,

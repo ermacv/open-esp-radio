@@ -291,7 +291,7 @@ impl<'id, C> Mover<'id, C> {
 
 impl<'id, C: Copy> Mover<'id, C> {
     /// One input, then on as far as nothing has to be waited for.
-    pub fn step(&mut self, input: Input<'id, C>, now: Instant) -> Step<'_, 'id, C> {
+    #[optimize(speed)] pub fn step(&mut self, input: Input<'id, C>, now: Instant) -> Step<'_, 'id, C> {
         match input {
             // Nothing is under way: the permit that comes here would lie in it.
             Input::Order(order, stands) => {
@@ -309,7 +309,7 @@ impl<'id, C: Copy> Mover<'id, C> {
     }
 
     /// On from where it is.
-    fn go(&mut self, now: Instant) -> Step<'_, 'id, C> {
+    #[optimize(speed)] fn go(&mut self, now: Instant) -> Step<'_, 'id, C> {
         if let At::Away { back, .. } = &self.at {
             if now < *back {
                 return Step::Rests(Rests::Until(Some(*back)));

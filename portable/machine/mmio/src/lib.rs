@@ -78,7 +78,7 @@ pub enum Fence {
 impl Fence {
     /// The processor's instruction; on a host the compiler's fence.
     #[inline(always)]
-    fn run(self) {
+    #[optimize(speed)] fn run(self) {
         match self {
             Self::All => oer_portable_machine_riscv::fence(),
             Self::MemoryThenDevice => oer_portable_machine_riscv::fence_w_o(),
@@ -107,7 +107,7 @@ mod sealed {
         fn store_byte(&self, offset: usize, value: u32);
         /// Order the accesses round it.
         #[inline(always)]
-        fn order(&self, fence: Fence) {
+        #[optimize(speed)] fn order(&self, fence: Fence) {
             fence.run();
         }
         /// A second handle on the same placement, for the parts of a division.
@@ -128,7 +128,7 @@ mod sealed {
         fn load_byte(&self, offset: usize) -> u32;
         /// Order the accesses round it, for a [`Copies`](super::Copies).
         #[inline(always)]
-        fn order(&self, fence: Fence) {
+        #[optimize(speed)] fn order(&self, fence: Fence) {
             fence.run();
         }
     }
@@ -172,7 +172,7 @@ struct DeviceWord(*mut u32);
 )]
 impl DeviceWord {
     #[inline(always)]
-    fn load(self) -> u32 {
+    #[optimize(speed)] fn load(self) -> u32 {
         // SAFETY: the private callers check this aligned word is one of the
         // register list their Block, Part or Reader is of. An instance's words
         // satisfy assume_owned's device-register promise. A host word lies in
@@ -186,7 +186,7 @@ impl DeviceWord {
     }
 
     #[inline(always)]
-    fn store(self, value: u32) {
+    #[optimize(speed)] fn store(self, value: u32) {
         // SAFETY: the private callers check this aligned word is one of the
         // register list their Block, Part or Copies is of. An instance's words
         // satisfy assume_owned's device-register promise: a store to them is
@@ -361,7 +361,7 @@ pub struct At<I: Instance> {
 
 /// The device word at byte `offset` from the base of `I`.
 #[inline(always)]
-fn device_word<I: Instance>(offset: usize) -> *mut u32 {
+#[optimize(speed)] fn device_word<I: Instance>(offset: usize) -> *mut u32 {
     core::ptr::with_exposed_provenance_mut(I::BASE.wrapping_add(offset))
 }
 
@@ -369,12 +369,12 @@ impl<I: Instance> sealed::Sealed for At<I> {
     type Reading = AtReading<I>;
 
     #[inline(always)]
-    fn load(&self, offset: usize) -> u32 {
+    #[optimize(speed)] fn load(&self, offset: usize) -> u32 {
         DeviceWord(device_word::<I>(offset)).load()
     }
 
     #[inline(always)]
-    fn store(&self, offset: usize, value: u32) {
+    #[optimize(speed)] fn store(&self, offset: usize, value: u32) {
         DeviceWord(device_word::<I>(offset)).store(value);
     }
 
@@ -418,12 +418,12 @@ impl<I: Instance> Copy for AtReading<I> {}
 
 impl<I: Instance> sealed::Reading for AtReading<I> {
     #[inline(always)]
-    fn load(&self, offset: usize) -> u32 {
+    #[optimize(speed)] fn load(&self, offset: usize) -> u32 {
         DeviceWord(device_word::<I>(offset)).load()
     }
 
     #[inline(always)]
-    fn store(&self, offset: usize, value: u32) {
+    #[optimize(speed)] fn store(&self, offset: usize, value: u32) {
         DeviceWord(device_word::<I>(offset)).store(value);
     }
 
@@ -938,13 +938,13 @@ impl<P: Placement, R: Registers> Block<P, R> {
     /// says. It reaches no word; the call names the block whose accesses are
     /// ordered, so that a test's record holds it among them.
     #[inline(always)]
-    pub fn order(&self, fence: Fence) {
+    #[optimize(speed)] pub fn order(&self, fence: Fence) {
         self.place.order(fence);
     }
 
     /// One volatile read of the word at byte `OFFSET`.
     #[inline(always)]
-    pub fn read<const OFFSET: usize>(&self) -> u32 {
+    #[optimize(speed)] pub fn read<const OFFSET: usize>(&self) -> u32 {
         const {
             if !(listed(R::WORDS, OFFSET)) {
                 panic!("the block lists the word");
@@ -955,7 +955,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
 
     /// One volatile write of the whole word at byte `OFFSET`.
     #[inline(always)]
-    pub fn write<const OFFSET: usize>(&mut self, value: u32) {
+    #[optimize(speed)] pub fn write<const OFFSET: usize>(&mut self, value: u32) {
         const {
             if !(listed(R::WORDS, OFFSET)) {
                 panic!("the block lists the word");
@@ -1026,7 +1026,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
 
     /// One volatile read of element `index` of the word array at `OFFSET`.
     #[inline(always)]
-    pub fn read_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+    #[optimize(speed)] pub fn read_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
         &self,
         index: Index<COUNT>,
     ) -> u32 {
@@ -1041,7 +1041,7 @@ impl<P: Placement, R: Registers> Block<P, R> {
 
     /// One volatile write of element `index` of the word array at `OFFSET`.
     #[inline(always)]
-    pub fn write_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
+    #[optimize(speed)] pub fn write_indexed<const OFFSET: usize, const STRIDE: usize, const COUNT: usize>(
         &mut self,
         index: Index<COUNT>,
         value: u32,
@@ -1410,13 +1410,13 @@ impl<P: Placement, R: SharedRegisters> Copies<P, R> {
     /// says. It reaches no word; the call names the block whose accesses are
     /// ordered, so that a test's record holds it among them.
     #[inline(always)]
-    pub fn order(&self, fence: Fence) {
+    #[optimize(speed)] pub fn order(&self, fence: Fence) {
         sealed::Reading::order(&self.place, fence);
     }
 
     /// One volatile read of the word at byte `OFFSET`.
     #[inline(always)]
-    pub fn read<const OFFSET: usize>(&self) -> u32 {
+    #[optimize(speed)] pub fn read<const OFFSET: usize>(&self) -> u32 {
         const {
             if !(listed(R::WORDS, OFFSET)) {
                 panic!("the block lists the word");
@@ -1428,7 +1428,7 @@ impl<P: Placement, R: SharedRegisters> Copies<P, R> {
     /// One volatile store of the whole word at byte `OFFSET`, which reads
     /// nothing back ([`Block::write_shared`]).
     #[inline(always)]
-    pub fn write_shared<const OFFSET: usize>(&self, value: u32) {
+    #[optimize(speed)] pub fn write_shared<const OFFSET: usize>(&self, value: u32) {
         const {
             if !(listed(R::WORDS, OFFSET)) {
                 panic!("the block lists the word");

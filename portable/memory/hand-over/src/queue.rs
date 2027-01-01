@@ -35,12 +35,12 @@ struct Cursor<const DEPTH: usize>(usize);
 
 impl<const DEPTH: usize> Cursor<DEPTH> {
     /// The cell it names.
-    fn cell(self) -> Index<DEPTH> {
+    #[optimize(speed)] fn cell(self) -> Index<DEPTH> {
         Index::residue(self.0)
     }
 
     /// The position behind it.
-    const fn next(self) -> Self {
+    #[optimize(speed)] const fn next(self) -> Self {
         // A position is below `2 * DEPTH`, which fits `usize`
         // (`check_capacity`): neither operation wraps.
         let next = self.0.wrapping_add(1);
@@ -53,7 +53,7 @@ impl<const DEPTH: usize> Cursor<DEPTH> {
 
     /// The cells from it to `later`: at most all of them, as the ends keep it. Two looks
     /// of a third may see more.
-    const fn to(self, later: Self) -> Length<DEPTH> {
+    #[optimize(speed)] const fn to(self, later: Self) -> Length<DEPTH> {
         // Both are below `2 * DEPTH`, which fits `usize`
         // (`check_capacity`): no operation here wraps.
         Length::clamped(if later.0 >= self.0 {
@@ -193,7 +193,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
         )
     }
 
-    fn len(&self) -> usize {
+    #[optimize(speed)] fn len(&self) -> usize {
         // The length is a snapshot that decides no access to a slot;
         // `vacant_slot` and `try_receive` take their own looks.
         let consumer = Cursor::<DEPTH>(self.consumer.theirs());
@@ -201,15 +201,15 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     }
 
     /// Whether it has none, by the same snapshot.
-    fn is_empty(&self) -> bool {
+    #[optimize(speed)] fn is_empty(&self) -> bool {
         self.consumer.theirs() == self.producer.theirs()
     }
 
-    fn slot(&self, cursor: Cursor<DEPTH>) -> &UnsafeCell<MaybeUninit<T>> {
+    #[optimize(speed)] fn slot(&self, cursor: Cursor<DEPTH>) -> &UnsafeCell<MaybeUninit<T>> {
         cursor.cell().entry(&self.values)
     }
 
-    fn vacant_slot(&self) -> Option<AffineSpscSendPermit<'_, T, DEPTH, W>> {
+    #[optimize(speed)] fn vacant_slot(&self) -> Option<AffineSpscSendPermit<'_, T, DEPTH, W>> {
         let producer = Cursor(self.producer.own());
         // The slot this cursor frees was read before this side writes it.
         let consumer = Cursor(self.consumer.theirs());
@@ -233,7 +233,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     }
 
     #[inline]
-    fn try_receive(&self, leaves: Leaves) -> Result<T, AffineSpscTryReceiveError> {
+    #[optimize(speed)] fn try_receive(&self, leaves: Leaves) -> Result<T, AffineSpscTryReceiveError> {
         let consumer = Cursor(self.consumer.own());
         // The slot this cursor passed was written before this side reads it.
         let producer = Cursor(self.producer.theirs());
@@ -245,7 +245,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
 
     /// Take the value at the consumer's cursor `consumer`, whose slot is published, and leave in its cell what
     /// `leaves` says.
-    fn take(&self, consumer: Cursor<DEPTH>, leaves: Leaves) -> T {
+    #[optimize(speed)] fn take(&self, consumer: Cursor<DEPTH>, leaves: Leaves) -> T {
         let value = self.slot(consumer).with_mut(|slot| {
             #[expect(
                 unsafe_code,
@@ -292,7 +292,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     }
 
     /// Lend the next value to `look`, which is there by the same proof. It stays.
-    fn look_at_next<V>(&self, look: impl FnOnce(&T) -> V) -> V {
+    #[optimize(speed)] fn look_at_next<V>(&self, look: impl FnOnce(&T) -> V) -> V {
         self.slot(Cursor(self.consumer.own())).with(|slot| {
             #[expect(
                 unsafe_code,
@@ -323,11 +323,11 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
 
     /// Drop the value at the consumer's cursor `consumer`, whose slot is published, where it lies. The cell
     /// is the producer's behind it, also where the value's own destructor unwinds.
-    fn let_go(&self, consumer: Cursor<DEPTH>) {
+    #[optimize(speed)] fn let_go(&self, consumer: Cursor<DEPTH>) {
         /// Moves the consumer's cursor on as it ends.
         struct Behind<'a, W: Word, const DEPTH: usize>(&'a W, Cursor<DEPTH>);
         impl<W: Word, const DEPTH: usize> Drop for Behind<'_, W, DEPTH> {
-            fn drop(&mut self) {
+            #[optimize(speed)] fn drop(&mut self) {
                 self.0.publish(self.1.next().0);
             }
         }
@@ -358,7 +358,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
     /// Write `value` in the cell the producer's cursor `producer` names and
     /// publish it: the one write of a cell, for both ways a sender has to
     /// a vacant one.
-    fn publish(&self, producer: Cursor<DEPTH>, value: T) {
+    #[optimize(speed)] fn publish(&self, producer: Cursor<DEPTH>, value: T) {
         self.slot(producer).with_mut(|slot| {
         #[expect(
             unsafe_code,
@@ -410,7 +410,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscQueue<T, DEPTH, W> {
 
     /// Write `value` in the next cell, which is vacant by the caller's proof
     /// ([`Self::publish`]) and not by a look at the consumer.
-    fn publish_next(&self, value: T) {
+    #[optimize(speed)] fn publish_next(&self, value: T) {
         self.publish(Cursor(self.producer.own()), value);
     }
 }
@@ -462,7 +462,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
     /// sender.try_reserve().ok().unwrap().send(1);
     /// assert_eq!(receiver.try_receive(), Ok(1));
     /// ```
-    pub fn try_reserve(&mut self) -> Result<AffineSpscSendPermit<'_, T, DEPTH, W>, &mut Self> {
+    #[optimize(speed)] pub fn try_reserve(&mut self) -> Result<AffineSpscSendPermit<'_, T, DEPTH, W>, &mut Self> {
         match self.queue.vacant_slot() {
             Some(permit) => Ok(permit),
             None => Err(self),
@@ -477,7 +477,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
 
     /// Send into the cell that [`Self::try_reserve`] found vacant, with this end borrowed alone since: a waking
     /// sender's permit ([`AffineSpscQueue::publish`] has the argument).
-    pub(crate) fn send_to_the_vacant(&self, value: T) {
+    #[optimize(speed)] pub(crate) fn send_to_the_vacant(&self, value: T) {
         self.queue.publish_next(value);
     }
 
@@ -487,7 +487,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
         self.queue.try_receive(Leaves::Zeroes).ok()
     }
 
-    pub fn len(&self) -> usize {
+    #[optimize(speed)] pub fn len(&self) -> usize {
         self.queue.len()
     }
 
@@ -495,7 +495,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscSender<'_, T, DEPTH, W> {
         self.queue.is_empty()
     }
 
-    pub fn free_capacity(&self) -> usize {
+    #[optimize(speed)] pub fn free_capacity(&self) -> usize {
         DEPTH.saturating_sub(self.len())
     }
 }
@@ -513,7 +513,7 @@ pub struct AffineSpscSendPermit<'sender, T, const DEPTH: usize, W: Word = Atomic
 
 impl<T, const DEPTH: usize, W: Word> AffineSpscSendPermit<'_, T, DEPTH, W> {
     /// Publish into the reserved cell, transferring the complete owner.
-    pub fn send(self, value: T) {
+    #[optimize(speed)] pub fn send(self, value: T) {
         self.queue.publish(self.producer, value);
     }
 }
@@ -528,7 +528,7 @@ pub struct AffineSpscReceiver<'queue, T, const DEPTH: usize, W: Word = AtomicUsi
 
 impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
     #[inline]
-    pub fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
+    #[optimize(speed)] pub fn try_receive(&self) -> Result<T, AffineSpscTryReceiveError> {
         self.queue.try_receive(Leaves::Octets)
     }
 
@@ -544,7 +544,7 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
     /// receiver.try_receive().unwrap();
     /// next.let_go();
     /// ```
-    pub fn try_next(&mut self) -> Option<AffineSpscNext<'_, T, DEPTH, W>> {
+    #[optimize(speed)] pub fn try_next(&mut self) -> Option<AffineSpscNext<'_, T, DEPTH, W>> {
         (!self.queue.is_empty()).then_some(AffineSpscNext {
             queue: self.queue,
             _alone: PhantomData,
@@ -567,11 +567,11 @@ impl<T, const DEPTH: usize, W: Word> AffineSpscReceiver<'_, T, DEPTH, W> {
         self.queue.look_at_next(look)
     }
 
-    pub fn len(&self) -> usize {
+    #[optimize(speed)] pub fn len(&self) -> usize {
         self.queue.len()
     }
 
-    pub fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
 }
@@ -587,18 +587,18 @@ pub struct AffineSpscNext<'receiver, T, const DEPTH: usize, W: Word = AtomicUsiz
 
 impl<T, const DEPTH: usize, W: Word> AffineSpscNext<'_, T, DEPTH, W> {
     /// Lend it to `look`. It stays.
-    pub fn look<V>(&self, look: impl FnOnce(&T) -> V) -> V {
+    #[optimize(speed)] pub fn look<V>(&self, look: impl FnOnce(&T) -> V) -> V {
         self.queue.look_at_next(look)
     }
 
     /// Move it out: its cell is the producer's.
-    pub fn take(self) -> T {
+    #[optimize(speed)] pub fn take(self) -> T {
         self.queue
             .take(Cursor(self.queue.consumer.own()), Leaves::Octets)
     }
 
     /// Drop it where it lies: its cell is the producer's.
-    pub fn let_go(self) {
+    #[optimize(speed)] pub fn let_go(self) {
         self.queue.let_go(Cursor(self.queue.consumer.own()));
     }
 }

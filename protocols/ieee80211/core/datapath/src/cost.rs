@@ -73,7 +73,7 @@ macro_rules! response {
 /// SOURCE: IEEE Std 802.11-2024 10.6.6.5.2 (a control response goes at a
 /// basic rate of the eliciting frame's modulation class), 15.4.3 and 17.4.3
 /// (TXTIME).
-pub const fn response_air(rate: PhyRate, solicited: TxResponse) -> Duration {
+#[optimize(speed)] pub const fn response_air(rate: PhyRate, solicited: TxResponse) -> Duration {
     const DSSS: LegacyRate = LegacyRate::Dsss1M;
     const OFDM: LegacyRate = LegacyRate::Ofdm6M;
     match (rate, solicited) {
@@ -125,7 +125,7 @@ pub(crate) fn txop(
 }
 
 /// The PPDU that carries `psdu` at `rate`, the wire's own bound of it.
-fn ppdu_air(rate: PhyRate, psdu: PsduOctets) -> Option<Duration> {
+#[optimize(speed)] fn ppdu_air(rate: PhyRate, psdu: PsduOctets) -> Option<Duration> {
     rate.max_ppdu_duration(psdu)
 }
 
@@ -136,7 +136,7 @@ fn ppdu_air(rate: PhyRate, psdu: PsduOctets) -> Option<Duration> {
 ///
 /// SOURCE: IEEE Std 802.11-2024 10.3.2.9 (RTS, SIFS, CTS, SIFS), 10.3.2.15
 /// (CTS-to-self and a SIFS).
-fn protection_air(protection: Protection) -> Option<Duration> {
+#[optimize(speed)] fn protection_air(protection: Protection) -> Option<Duration> {
     let frame = |rate, psdu| ppdu_air(PhyRate::Legacy(rate), psdu)?.checked_add(SIFS);
     match protection {
         Protection::None => Some(Duration::ZERO),
@@ -156,7 +156,7 @@ fn protection_air(protection: Protection) -> Option<Duration> {
 /// its control exchange).
 ///
 /// The exchange lasts no longer than `within` either, where something other than the TXOP ends it.
-pub(crate) fn aggregate_air(
+#[optimize(speed)] pub(crate) fn aggregate_air(
     rate: PhyRate,
     protection: Protection,
     limit: TxopLimit,
@@ -178,12 +178,12 @@ pub(crate) fn aggregate_air(
 }
 
 /// One transmission of `psdu` at `rate` and its response.
-pub fn transmission_air(rate: PhyRate, psdu: PsduOctets, response: TxResponse) -> Option<Duration> {
+#[optimize(speed)] pub fn transmission_air(rate: PhyRate, psdu: PsduOctets, response: TxResponse) -> Option<Duration> {
     ppdu_air(rate, psdu)?.checked_add(response_air(rate, response))
 }
 
 /// `air` as an estimate: unknown when the model could not time it.
-const fn estimate(air: Option<Duration>) -> TxEstimate {
+#[optimize(speed)] const fn estimate(air: Option<Duration>) -> TxEstimate {
     match air {
         Some(air) => TxEstimate::Estimated(air),
         None => TxEstimate::Unknown,
@@ -200,7 +200,7 @@ fn unanswered(protection: Protection) -> TxEstimate {
 }
 
 /// One transmission of `psdu` at `rate` behind `protection`, with its `response`.
-pub(crate) fn transmission(
+#[optimize(speed)] pub(crate) fn transmission(
     went: (PhyRate, Protection),
     psdu: PsduOctets,
     response: TxResponse,
@@ -209,7 +209,7 @@ pub(crate) fn transmission(
 }
 
 /// The time of the same; none of one that the model cannot time.
-pub(crate) fn exchange(
+#[optimize(speed)] pub(crate) fn exchange(
     (rate, protection): (PhyRate, Protection),
     psdu: PsduOctets,
     response: TxResponse,
@@ -231,7 +231,7 @@ pub(crate) fn longest_alone(psdu: PsduOctets) -> Option<Duration> {
 /// What a single of `psdu` cost, by the `stage` it went at and
 /// its outcome: its transmission at the stage's rate, with the
 /// response the stage solicits.
-pub fn single_cost<A, D>(
+#[optimize(speed)] pub fn single_cost<A, D>(
     stage: &SingleWent,
     psdu: PsduOctets,
     outcome: &SingleOutcome<A, D>,
@@ -250,7 +250,7 @@ pub fn single_cost<A, D>(
 
 /// What an aggregate of `psdu` cost, as it `went` and by its outcome: its
 /// transmission at its rate, with its BlockAck.
-pub fn aggregate_cost<B, D>(
+#[optimize(speed)] pub fn aggregate_cost<B, D>(
     went: &AggregateWent,
     psdu: PsduOctets,
     outcome: &AggregateOutcome<B, D>,

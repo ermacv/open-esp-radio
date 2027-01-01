@@ -219,7 +219,7 @@ impl TcpTerms {
         })
     }
 
-    const fn delayed_ack(&self) -> Duration {
+    #[optimize(speed)] const fn delayed_ack(&self) -> Duration {
         self.delayed_ack
     }
 
@@ -254,7 +254,7 @@ impl StreamLength {
 
     /// This and `more` behind it. At 10 Gbit/s the integer is full after five centuries.
     #[must_use]
-    pub(crate) fn saturating_and(self, more: Span) -> Self {
+    #[optimize(speed)] pub(crate) fn saturating_and(self, more: Span) -> Self {
         Self(self.0.saturating_add(u64::from(more.get())))
     }
 
@@ -266,21 +266,21 @@ impl StreamLength {
 }
 
 /// How far `to` is past `from`, none if it is before it.
-pub(crate) const fn span(from: SequenceNumber, to: SequenceNumber) -> Span {
+#[optimize(speed)] pub(crate) const fn span(from: SequenceNumber, to: SequenceNumber) -> Span {
     match from.to(to) {
         Way::Ahead(span) => span,
         Way::Behind => Span::ZERO,
     }
 }
 
-pub(crate) const fn earlier(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
+#[optimize(speed)] pub(crate) const fn earlier(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
     match one.to(other) {
         Way::Ahead(_) => one,
         Way::Behind => other,
     }
 }
 
-pub(crate) const fn later(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
+#[optimize(speed)] pub(crate) const fn later(one: SequenceNumber, other: SequenceNumber) -> SequenceNumber {
     match one.to(other) {
         Way::Ahead(_) => other,
         Way::Behind => one,

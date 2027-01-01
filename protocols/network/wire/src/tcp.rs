@@ -184,14 +184,14 @@ impl SegmentSize {
 
     /// `text`, or the nearest a segment can have.
     #[must_use]
-    pub fn nearest(text: Span) -> Self {
+    #[optimize(speed)] pub fn nearest(text: Span) -> Self {
         let octets = u16::try_from(text.get()).unwrap_or(u16::MAX);
         Self(NonZeroU16::new(octets).unwrap_or(NonZeroU16::MIN))
     }
 
     /// What is left of it beside `options`, an octet at least (RFC 9293, 3.7.1).
     #[must_use]
-    pub fn beside(self, options: OptionsLength) -> Self {
+    #[optimize(speed)] pub fn beside(self, options: OptionsLength) -> Self {
         Self::nearest(self.span().less(Span::of(options)))
     }
 
@@ -263,14 +263,14 @@ impl SackBlocks {
 
     /// The octets their option takes in a header, its padding with it.
     #[must_use]
-    pub const fn length(&self) -> OptionsLength {
+    #[optimize(speed)] pub const fn length(&self) -> OptionsLength {
         Self::length_of(self.count)
     }
 
     /// The octets that the option of `count` blocks takes: who only makes room for them needs
     /// no blocks.
     #[must_use]
-    pub const fn length_of(count: Length<SACK_BLOCKS>) -> OptionsLength {
+    #[optimize(speed)] pub const fn length_of(count: Length<SACK_BLOCKS>) -> OptionsLength {
         const {
             if SACK_BLOCKS * 8 + 4 > MAX_HEADER_LEN - HEADER_LEN {
                 panic!("a header holds the blocks");
@@ -284,7 +284,7 @@ impl SackBlocks {
 
     /// The blocks.
     #[must_use]
-    pub fn as_slice(&self) -> &[SackBlock] {
+    #[optimize(speed)] pub fn as_slice(&self) -> &[SackBlock] {
         self.count.prefix(&self.blocks)
     }
 }
@@ -343,7 +343,7 @@ pub struct Header {
 impl Header {
     /// How long the header is, its options and their padding with it.
     #[must_use]
-    pub fn length(&self) -> Length<MAX_HEADER_LEN> {
+    #[optimize(speed)] pub fn length(&self) -> Length<MAX_HEADER_LEN> {
         let options = match &self.control {
             Control::Synchronize(options) => {
                 let mut words = 0;
@@ -371,7 +371,7 @@ impl Header {
     ///
     /// # Errors
     /// [`Error::Truncated`]: `writer` has not [`Self::length`] octets left.
-    pub fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error> {
+    #[optimize(speed)] pub fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error> {
         let length = self.length().get();
         if writer.remaining() < length {
             return Err(Error::Truncated {
@@ -427,7 +427,7 @@ fn write_syn_options(writer: &mut Writer<'_>, options: SynOptions) -> Result<(),
     Ok(())
 }
 
-fn write_sacks(writer: &mut Writer<'_>, blocks: &[SackBlock]) -> Result<(), Error> {
+#[optimize(speed)] fn write_sacks(writer: &mut Writer<'_>, blocks: &[SackBlock]) -> Result<(), Error> {
     if blocks.is_empty() {
         return Ok(());
     }
@@ -449,7 +449,7 @@ fn write_sacks(writer: &mut Writer<'_>, blocks: &[SackBlock]) -> Result<(), Erro
 ///
 /// # Errors
 /// [`TcpError::Truncated`]: `segment` holds no header, and stays as it was.
-pub fn fill_checksum(segment: &mut [u8], sum: Checksum) -> Result<(), TcpError> {
+#[optimize(speed)] pub fn fill_checksum(segment: &mut [u8], sum: Checksum) -> Result<(), TcpError> {
     let fixed = segment
         .first_chunk_mut::<HEADER_LEN>()
         .ok_or(TcpError::Truncated)?;
@@ -477,7 +477,7 @@ impl<'a> Segment<'a> {
     ///
     /// # Errors
     /// [`TcpError`].
-    pub fn parse(octets: &'a [u8]) -> Result<Self, TcpError> {
+    #[optimize(speed)] pub fn parse(octets: &'a [u8]) -> Result<Self, TcpError> {
         let fixed = octets
             .first_chunk::<HEADER_LEN>()
             .ok_or(TcpError::Truncated)?;
@@ -527,7 +527,7 @@ impl<'a> Segment<'a> {
     ///
     /// # Errors
     /// [`SpanTooLong`]: a text no IP packet carries.
-    pub fn span(&self) -> Result<Span, SpanTooLong> {
+    #[optimize(speed)] pub fn span(&self) -> Result<Span, SpanTooLong> {
         let control = match self.fields.control {
             Control::Synchronize(_)
             | Control::Stream {
@@ -561,7 +561,7 @@ enum Sacks {
 impl Options {
     /// Read the options' octets, up to the end of the list; each is as long as its kind may be. One said twice counts as
     /// said last.
-    fn read(octets: &[u8]) -> Result<Self, TcpError> {
+    #[optimize(speed)] fn read(octets: &[u8]) -> Result<Self, TcpError> {
         let mut options = Self::default();
         each_option(octets, |kind, value| options.take(kind, value))?;
         Ok(options)
@@ -596,7 +596,7 @@ impl Options {
 
 /// Give `take` each option of the list `octets` with its value, up to the list's end. An option may begin at any octet
 /// (MUST-64).
-fn each_option(
+#[optimize(speed)] fn each_option(
     octets: &[u8],
     mut take: impl FnMut(OptionKind, &[u8]) -> Result<(), TcpError>,
 ) -> Result<(), TcpError> {

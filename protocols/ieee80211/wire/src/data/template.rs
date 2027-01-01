@@ -181,7 +181,7 @@ impl DataLinkEnds {
     }
 
     /// Whether the peer negotiated QoS: QoS Data with a TID.
-    pub const fn peer_qos(&self) -> PeerQos {
+    #[optimize(speed)] pub const fn peer_qos(&self) -> PeerQos {
         self.qos
     }
 
@@ -192,7 +192,7 @@ impl DataLinkEnds {
 
     /// The peer the data goes to. Of a group's the broadcast address, though each MPDU has its MSDU's
     /// destination.
-    pub const fn receiver(&self) -> Eui48 {
+    #[optimize(speed)] pub const fn receiver(&self) -> Eui48 {
         let [_, _, _, _, a0, a1, a2, a3, a4, a5, ..] = self.header;
         Eui48::new([a0, a1, a2, a3, a4, a5])
     }
@@ -235,14 +235,14 @@ impl PrefixLength {
     }
 
     /// It, as any length of what goes before a payload.
-    pub const fn length(self) -> Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }> {
+    #[optimize(speed)] pub const fn length(self) -> Length<{ DataHeaderTemplate::MAX_PREFIX_LEN }> {
         Length::clamped(self.get())
     }
 }
 
 impl DataHeaderTemplate<'_> {
     /// Whether the peer negotiated QoS: QoS Data with a TID.
-    pub const fn peer_qos(&self) -> PeerQos {
+    #[optimize(speed)] pub const fn peer_qos(&self) -> PeerQos {
         self.ends.qos
     }
 
@@ -257,7 +257,7 @@ impl DataHeaderTemplate<'_> {
         IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN;
 
     /// The length of the prefix [`Self::write_before`] writes.
-    pub const fn prefix_len(&self) -> PrefixLength {
+    #[optimize(speed)] pub const fn prefix_len(&self) -> PrefixLength {
         const LEGACY_OPEN: usize = IEEE80211_LEGACY_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         const QOS_OPEN: usize = IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN;
         const LEGACY_CCMP: usize =

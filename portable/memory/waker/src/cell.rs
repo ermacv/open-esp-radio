@@ -20,13 +20,13 @@ impl<T> UnsafeCell<T> {
 
     /// Read what lies in the cell.
     #[inline(always)]
-    pub fn with<R>(&self, access: impl FnOnce(*const T) -> R) -> R {
+    #[optimize(speed)] pub fn with<R>(&self, access: impl FnOnce(*const T) -> R) -> R {
         access(self.0.get())
     }
 
     /// Write what lies in the cell.
     #[inline(always)]
-    pub fn with_mut<R>(&self, access: impl FnOnce(*mut T) -> R) -> R {
+    #[optimize(speed)] pub fn with_mut<R>(&self, access: impl FnOnce(*mut T) -> R) -> R {
         access(self.0.get())
     }
 }

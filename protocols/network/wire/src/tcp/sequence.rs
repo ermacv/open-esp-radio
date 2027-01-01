@@ -28,7 +28,7 @@ impl SequenceNumber {
 
     /// The number `span` past this one, on the circle.
     #[must_use]
-    pub const fn plus(self, span: Span) -> Self {
+    #[optimize(speed)] pub const fn plus(self, span: Span) -> Self {
         Self(self.0.wrapping_add(span.0))
     }
 
@@ -40,7 +40,7 @@ impl SequenceNumber {
 
     /// Where `other` lies from here.
     #[must_use]
-    pub const fn to(self, other: Self) -> Way {
+    #[optimize(speed)] pub const fn to(self, other: Self) -> Way {
         match Span::new(other.0.wrapping_sub(self.0)) {
             Ok(span) => Way::Ahead(span),
             Err(SpanTooLong) => Way::Behind,
@@ -83,7 +83,7 @@ impl Span {
     /// The numbers `octets` take, or [`Self::MAX`] if they are more: what a
     /// reader goes on to cut to its window anyway.
     #[must_use]
-    pub fn up_to(octets: usize) -> Self {
+    #[optimize(speed)] pub fn up_to(octets: usize) -> Self {
         u32::try_from(octets).map_or(Self::MAX, |numbers| Self(numbers).min(Self::MAX))
     }
 
@@ -120,7 +120,7 @@ impl Span {
     ///
     /// # Errors
     /// [`SpanTooLong`]: past [`Self::MAX`].
-    pub const fn and(self, more: Self) -> Result<Self, SpanTooLong> {
+    #[optimize(speed)] pub const fn and(self, more: Self) -> Result<Self, SpanTooLong> {
         // Two halves of the circle do not pass the integer.
         Self::new(self.0.wrapping_add(more.0))
     }
@@ -128,7 +128,7 @@ impl Span {
     /// This and `more` behind it, or [`Self::MAX`] if they are more: for the parts of one
     /// flight or window, which is never longer.
     #[must_use]
-    pub const fn saturating_and(self, more: Self) -> Self {
+    #[optimize(speed)] pub const fn saturating_and(self, more: Self) -> Self {
         match self.and(more) {
             Ok(both) => both,
             Err(SpanTooLong) => Self::MAX,
@@ -137,13 +137,13 @@ impl Span {
 
     /// Half of it, rounded down.
     #[must_use]
-    pub const fn half(self) -> Self {
+    #[optimize(speed)] pub const fn half(self) -> Self {
         Self(self.0 >> 1)
     }
 
     /// What is left of this past its first `part`, none if `part` is longer.
     #[must_use]
-    pub const fn less(self, part: Self) -> Self {
+    #[optimize(speed)] pub const fn less(self, part: Self) -> Self {
         Self(self.0.saturating_sub(part.0))
     }
 }

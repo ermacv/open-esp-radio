@@ -119,7 +119,7 @@ impl AmpduLengthTable {
 
     /// The longest A-MPDU at `rate`; `None` at a rate the backend sends none
     /// at.
-    pub(crate) fn at(&self, rate: AmpduPhy) -> Option<LongestAmpdu> {
+    #[optimize(speed)] pub(crate) fn at(&self, rate: AmpduPhy) -> Option<LongestAmpdu> {
         let length = match rate {
             AmpduPhy::Ht(ht) => {
                 let width = match ht.bandwidth() {

@@ -171,7 +171,7 @@ impl Owed {
     }
 
     /// An acknowledgement went, with nothing beside it.
-    const fn less_one(self) -> Self {
+    #[optimize(speed)] const fn less_one(self) -> Self {
         match self {
             Self::Nothing | Self::By(_) | Self::Now(Copies::One) => Self::Nothing,
             Self::Now(Copies::Two) => Self::Now(Copies::One),
@@ -354,7 +354,7 @@ impl State {
     }
 
     /// Whether [`Self::cut`] may find something.
-    pub(crate) fn has<B, const SIZE: usize>(&self, stores: &Stores<'_, '_, B, SIZE>) -> Has {
+    #[optimize(speed)] pub(crate) fn has<B, const SIZE: usize>(&self, stores: &Stores<'_, '_, B, SIZE>) -> Has {
         let open = match self {
             Self::Opening(opening) => {
                 return match opening.owes() {
@@ -374,7 +374,7 @@ impl State {
     }
 
     /// What goes now.
-    pub(crate) fn cut<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn cut<B, const SIZE: usize>(
         &self,
         stores: &Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
@@ -405,7 +405,7 @@ impl State {
     }
 
     /// How many segments it could send one behind another now, one at the least ([`Sending::segments`]).
-    pub(crate) fn segments<B, const SIZE: usize>(&self, stores: &Stores<'_, '_, B, SIZE>) -> u8 {
+    #[optimize(speed)] pub(crate) fn segments<B, const SIZE: usize>(&self, stores: &Stores<'_, '_, B, SIZE>) -> u8 {
         match self {
             Self::Open(
                 open @ Open {
@@ -422,7 +422,7 @@ impl State {
     }
 
     /// The header of `cut`, which [`Self::cut`] gave.
-    pub(crate) fn header<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn header<B, const SIZE: usize>(
         &self,
         cut: Cut,
         pair: &Pair,
@@ -454,7 +454,7 @@ impl State {
     }
 
     /// The port took `cut`.
-    pub(crate) fn went<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn went<B, const SIZE: usize>(
         &mut self,
         now: Instant,
         cut: Cut,
@@ -495,7 +495,7 @@ impl State {
     ///
     /// # Errors
     /// [`BadChecksum`]: nothing changed.
-    pub(crate) fn arrives<'t, 'm, B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn arrives<'t, 'm, B, const SIZE: usize>(
         &mut self,
         arrival: &Arrival<'_>,
         stores: &mut Stores<'t, 'm, B, SIZE>,
@@ -528,7 +528,7 @@ impl State {
     ///
     /// # Errors
     /// The connection ended.
-    pub(crate) fn tick<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn tick<B, const SIZE: usize>(
         &mut self,
         now: Instant,
         stores: &mut Stores<'_, '_, B, SIZE>,
@@ -609,7 +609,7 @@ impl State {
     }
 
     /// When [`Self::tick`] has something.
-    pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
         match self {
             Self::Opening(opening) => Some(opening.deadline(OPENING)),
             Self::Open(open) => {
@@ -629,7 +629,7 @@ impl State {
 
     /// Whether anything of ours is still to be acknowledged or to go: what
     /// needs its next hop.
-    pub(crate) fn works<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn works<B, const SIZE: usize>(
         &self,
         stores: &Stores<'_, '_, B, SIZE>,
         options: &ConnectionOptions,
@@ -1005,7 +1005,7 @@ impl Open {
 
     /// How the peer is asked whether it lives, if it is now: only while nothing of ours waits for
     /// it (MUST-26). What waits has bounds of its own.
-    const fn asks(&self, options: &ConnectionOptions) -> Option<Asking> {
+    #[optimize(speed)] const fn asks(&self, options: &ConnectionOptions) -> Option<Asking> {
         let waits = match &self.ours {
             Ours::Sending(sending) => sending.waits(),
             Ours::Acknowledged(_) => Waits::ForNothing,
@@ -1017,7 +1017,7 @@ impl Open {
     }
 
     /// When the next question is due, or the end.
-    const fn asks_at(&self, asking: Asking) -> Instant {
+    #[optimize(speed)] const fn asks_at(&self, asking: Asking) -> Instant {
         self.since.saturating_add(match self.asked {
             Asked::Nothing => asking.after,
             Asked::Owes(_) | Asked::Went(_) => asking.every,
@@ -1026,7 +1026,7 @@ impl Open {
 
     /// Owe the next question if it is due at `now`. It counts from here on, whether it goes or not:
     /// a peer that no way leads to is as a silent one.
-    fn asks_again(&mut self, now: Instant, options: &ConnectionOptions) -> Result<(), Ending> {
+    #[optimize(speed)] fn asks_again(&mut self, now: Instant, options: &ConnectionOptions) -> Result<(), Ending> {
         let Some(asking) = self.asks(options) else {
             return Ok(());
         };
@@ -1046,7 +1046,7 @@ impl Open {
     }
 
     /// SND.NXT.
-    pub(crate) fn next<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn next<B, const SIZE: usize>(
         &self,
         store: &SendStore<'_, '_, B, SIZE>,
     ) -> SequenceNumber {
@@ -1059,7 +1059,7 @@ impl Open {
     /// What the peer is told that we keep past a gap: every island, the one
     /// that grew last first (RFC 2018, 4). There are never more than a header
     /// holds.
-    fn keeps<B, const SIZE: usize>(&self, store: &ReceiveStore<'_, '_, B, SIZE>) -> SackBlocks {
+    #[optimize(speed)] fn keeps<B, const SIZE: usize>(&self, store: &ReceiveStore<'_, '_, B, SIZE>) -> SackBlocks {
         let mut blocks = SackBlocks::NONE;
         if matches!(self.finds, Finds::Selective(_)) {
             for island in store.newest_first() {
@@ -1077,7 +1077,7 @@ impl Open {
 
     /// The octets of options beside a text: they come out of its segment (RFC
     /// 9293, 3.7.1).
-    pub(crate) fn beside<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn beside<B, const SIZE: usize>(
         &self,
         store: &ReceiveStore<'_, '_, B, SIZE>,
     ) -> OptionsLength {
@@ -1088,7 +1088,7 @@ impl Open {
     }
 
     /// RCV.NXT, the peer's FIN with it.
-    const fn expects<B, const SIZE: usize>(
+    #[optimize(speed)] const fn expects<B, const SIZE: usize>(
         &self,
         store: &ReceiveStore<'_, '_, B, SIZE>,
     ) -> SequenceNumber {
@@ -1099,7 +1099,7 @@ impl Open {
     }
 
     /// Whether the peer may send more.
-    pub(crate) const fn hears(&self) -> Hears {
+    #[optimize(speed)] pub(crate) const fn hears(&self) -> Hears {
         match self.theirs {
             Theirs::Open | Theirs::Ending(_) => Hears::More,
             Theirs::Finished => Hears::Nothing,
@@ -1107,7 +1107,7 @@ impl Open {
     }
 
     /// Whether the application may send more.
-    pub(crate) const fn speaks(&self) -> Speaks {
+    #[optimize(speed)] pub(crate) const fn speaks(&self) -> Speaks {
         match &self.ours {
             Ours::Sending(sending) if matches!(sending.fin(), Fin::NotAsked) => Speaks::More,
             Ours::Sending(_) | Ours::Acknowledged(_) => Speaks::Nothing,
@@ -1115,7 +1115,7 @@ impl Open {
     }
 
     /// Whether what we sent is on its way or was sent again and again.
-    pub(crate) const fn delivery(&self) -> Delivery {
+    #[optimize(speed)] pub(crate) const fn delivery(&self) -> Delivery {
         match &self.ours {
             Ours::Sending(sending) if sending.repeats() >= R1 => Delivery::Delayed,
             Ours::Sending(_) | Ours::Acknowledged(_) => Delivery::Going,
@@ -1143,7 +1143,7 @@ impl Open {
     }
 
     /// The application gave a block.
-    pub(crate) fn gave<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn gave<B, const SIZE: usize>(
         &mut self,
         now: Instant,
         store: &SendStore<'_, '_, B, SIZE>,
@@ -1157,7 +1157,7 @@ impl Open {
 
     /// Announce more, once the reader or the pool made room worth telling:
     /// RFC 9293, 3.8.6.2.2 with Fr = 1/2.
-    pub(crate) fn widen<B, const SIZE: usize>(
+    #[optimize(speed)] pub(crate) fn widen<B, const SIZE: usize>(
         &mut self,
         stores: &mut Stores<'_, '_, B, SIZE>,
         segment_size: SegmentSize,
@@ -1178,7 +1178,7 @@ impl Open {
     /// RFC 9293, 3.10.7.4, the first five steps, with RFC 5961: what
     /// `segment` is to this connection. It changes nothing, as its checksum
     /// is not known yet.
-    fn judge<B, const SIZE: usize>(
+    #[optimize(speed)] fn judge<B, const SIZE: usize>(
         &self,
         segment: &Segment<'_>,
         stores: &Stores<'_, '_, B, SIZE>,
@@ -1226,7 +1226,7 @@ impl Open {
         Verdict::Take(number)
     }
 
-    fn arrives<'t, 'm, B, const SIZE: usize>(
+    #[optimize(speed)] fn arrives<'t, 'm, B, const SIZE: usize>(
         &mut self,
         arrival: &Arrival<'_>,
         stores: &mut Stores<'t, 'm, B, SIZE>,
@@ -1319,7 +1319,7 @@ impl Open {
 
     /// The acknowledgement and the window of an acceptable segment. What the
     /// connection became, if it ended.
-    fn acknowledged<'t, 'm, B, const SIZE: usize>(
+    #[optimize(speed)] fn acknowledged<'t, 'm, B, const SIZE: usize>(
         &mut self,
         number: SequenceNumber,
         arrival: &Arrival<'_>,
@@ -1405,7 +1405,7 @@ impl Open {
     /// Here one speaks for all that a turn read: MUST-58 and MUST-59 have every
     /// segment that waits read first, and an aggregate of thirty-two would take
     /// the air for sixteen answers.
-    fn owes_for<B, const SIZE: usize>(
+    #[optimize(speed)] fn owes_for<B, const SIZE: usize>(
         &mut self,
         entered: Entered,
         before: Before,
@@ -1436,7 +1436,7 @@ impl Open {
 }
 
 /// Whether `at` lies in the `window` numbers from `first` on.
-fn within(first: SequenceNumber, at: SequenceNumber, window: Span) -> bool {
+#[optimize(speed)] fn within(first: SequenceNumber, at: SequenceNumber, window: Span) -> bool {
     match first.to(at) {
         Way::Ahead(past) => past < window,
         Way::Behind => false,

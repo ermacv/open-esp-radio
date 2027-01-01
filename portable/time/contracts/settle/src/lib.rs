@@ -92,7 +92,7 @@ pub trait SettleCounter {
     /// again. One that only counts, as a chip's does, leaves it as it is; one
     /// that lends another's count passes it on.
     #[inline]
-    fn begin(&self, ask: Ask) -> Ticks<Self::Counter> {
+    #[optimize(speed)] fn begin(&self, ask: Ask) -> Ticks<Self::Counter> {
         self.cycles(ask.limit())
     }
     /// The ticks of `limit`, rounded up: a settle is at least its limit. A
@@ -160,7 +160,7 @@ pub struct Unsettled;
 /// passed; the first attempt always runs, and the last one runs after the
 /// limit was seen. The limit is counted from the settle's own start, its
 /// first sample: what ran before it is not counted against it.
-pub fn settle<K: SettleCounter + ?Sized, T>(
+#[optimize(speed)] pub fn settle<K: SettleCounter + ?Sized, T>(
     settle: Settle<'_, K>,
     attempt: impl FnMut() -> Option<T>,
 ) -> Result<T, Unsettled> {
@@ -168,7 +168,7 @@ pub fn settle<K: SettleCounter + ?Sized, T>(
 }
 
 /// The one loop of a wait that asks `ask` of `counter`.
-fn until<K: SettleCounter + ?Sized, T>(
+#[optimize(speed)] fn until<K: SettleCounter + ?Sized, T>(
     counter: &K,
     ask: Ask,
     mut attempt: impl FnMut() -> Option<T>,

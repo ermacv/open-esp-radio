@@ -28,7 +28,7 @@ impl AcAdmission {
     };
 
     /// The restrictions of the EDCA parameters a station contends with.
-    pub const fn from_edca(edca: WmmParameterSet) -> Self {
+    #[optimize(speed)] pub const fn from_edca(edca: WmmParameterSet) -> Self {
         Self {
             restricted: [
                 edca.access_category(WmmAccessCategory::BestEffort)
@@ -44,7 +44,7 @@ impl AcAdmission {
     }
 
     /// Whether `category` is unavailable without an admission.
-    pub const fn restricts(self, category: WmmAccessCategory) -> bool {
+    #[optimize(speed)] pub const fn restricts(self, category: WmmAccessCategory) -> bool {
         *category.select(&self.restricted)
     }
 
@@ -52,7 +52,7 @@ impl AcAdmission {
     /// one when its access category is available, else the canonical
     /// priority of the next lower available category; `None` when no lower
     /// category is available either.
-    pub const fn admitted_user_priority(
+    #[optimize(speed)] pub const fn admitted_user_priority(
         self,
         requested: WmmUserPriority,
     ) -> Option<WmmUserPriority> {

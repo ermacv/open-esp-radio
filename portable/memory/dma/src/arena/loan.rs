@@ -37,7 +37,7 @@ pub struct Held<H: Home> {
 }
 
 impl<H: Home> Drop for Held<H> {
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         // The one handle goes on: what is left here is dropped with its owner and gives no bytes.
         H::SET.put(self.handle.passed_on());
     }
@@ -76,7 +76,7 @@ impl<H: Home, const BYTES: usize> Loan<H, BYTES> {
     }
 
     /// The bytes lent.
-    pub fn bytes(&self) -> &[u8] {
+    #[optimize(speed)] pub fn bytes(&self) -> &[u8] {
         self.place.bytes(&self.held.handle)
     }
 

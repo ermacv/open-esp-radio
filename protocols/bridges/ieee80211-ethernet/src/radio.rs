@@ -93,7 +93,7 @@ enum Waits {
 
 impl Waits {
     /// Something waits for `peers` too, of `priority`.
-    fn mark(&mut self, priority: WmmUserPriority, peers: Peers) {
+    #[optimize(speed)] fn mark(&mut self, priority: WmmUserPriority, peers: Peers) {
         match self {
             Self::Nothing => {
                 let mut all = [Peers::NONE; PRIORITIES];
@@ -163,7 +163,7 @@ impl<
 > LendsUnit<L, PEERS> for UnitCell<'_, B, L, C, PEERS, MSDU, UNITS, LANE, N, M>
 {
     /// The unit first: whoever reads the word finds it.
-    fn lend(self, data: LentData<L, PEERS>) {
+    #[optimize(speed)] fn lend(self, data: LentData<L, PEERS>) {
         self.unit.send(data);
         self.word.send(Down::Unit);
     }
@@ -192,7 +192,7 @@ impl<B, C, const PEERS: usize, const MSDU: usize, const LANE: usize, M: QueueNot
     ///   intake sees, since it takes the marks behind the answers.
     ///
     /// The two promises that this stands on are the engine's ([`Sends`]).
-    fn grant(self, grant: Grant<B, PEERS, MSDU>) {
+    #[optimize(speed)] fn grant(self, grant: Grant<B, PEERS, MSDU>) {
         self.0.send(Down::Grant(grant));
     }
 }
@@ -322,7 +322,7 @@ impl<
     /// What waits is taken first ([`Marks`](crate::Marks)). A mark of the link before may be held
     /// with one of the new: a bit too many, for which the engine lends a buffer that comes back
     /// unused.
-    fn look(&mut self) {
+    #[optimize(speed)] fn look(&mut self) {
         if self.marks.any.take() == Said::It {
             self.take_marks();
         }
@@ -335,7 +335,7 @@ impl<
         }
     }
 
-    fn take_marks(&mut self) {
+    #[optimize(speed)] fn take_marks(&mut self) {
         for (priority, marks) in WmmUserPriority::ALL.into_iter().zip(&mut self.marks.waits) {
             let marked = marks.take();
             if !marked.is_none() {
@@ -357,7 +357,7 @@ impl<
     }
 
     /// Whether the network has read the last change of `peer`'s link.
-    fn is_read(&self, peer: Peer<PEERS>) -> bool {
+    #[optimize(speed)] fn is_read(&self, peer: Peer<PEERS>) -> bool {
         peer.index().read(self.links) == Told::All
     }
 
@@ -373,7 +373,7 @@ impl<
     }
 
     /// Take the places that came. There are `COPIES` of them in all, so there is room for each.
-    fn hold_places(&mut self) {
+    #[optimize(speed)] fn hold_places(&mut self) {
         while !self.held.is_full()
             && let Some(place) = self.places.try_receive()
         {
@@ -384,7 +384,7 @@ impl<
     }
 
     /// For how many of `most` frames there are a place and a cell of the lane.
-    fn copies(&self, most: NonZeroU16) -> Option<NonZeroU16> {
+    #[optimize(speed)] fn copies(&self, most: NonZeroU16) -> Option<NonZeroU16> {
         let count = self.held.len().min(self.lane.free_capacity());
         let count = u16::try_from(count).unwrap_or(u16::MAX);
         NonZeroU16::new(count).map(|count| count.min(most))
@@ -433,7 +433,7 @@ impl<
 {
     /// The places to copy into are taken here alone: a round copies no more frames than there are at
     /// its beginning, whatever the network gives meanwhile on another hart.
-    fn round_begins(&mut self) {
+    #[optimize(speed)] fn round_begins(&mut self) {
         self.lacked.set(Lacked::Nothing);
         self.hold_places();
     }
@@ -456,7 +456,7 @@ impl<
         }
     }
 
-    fn give(
+    #[optimize(speed)] fn give(
         &mut self,
         _: Peer<PEERS>,
         first: First,
@@ -586,7 +586,7 @@ impl<
         self.change(peer, None);
     }
 
-    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+    #[optimize(speed)] fn raised(&mut self, into: &mut QueueSet<PEERS>) {
         self.look();
         for peer in self.untold.each() {
             if let Told::Here(station) = peer.index().read(self.links) {
@@ -616,14 +616,14 @@ impl<
         }
     }
 
-    fn way(&mut self, _: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
+    #[optimize(speed)] fn way(&mut self, _: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
         match self.lane.try_reserve() {
             Some(cell) => GrantWay::Free(GrantCell(cell)),
             None => GrantWay::Taken,
         }
     }
 
-    fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
+    #[optimize(speed)] fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
         let answer = self.answers.next_held()?.take();
         self.answers.tell_room();
         Some(answer)
@@ -646,7 +646,7 @@ impl<
 > RadioEnd<B, L, PEERS, MSDU>
     for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
-    fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] fn poll_sends(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let answered = self.answers.poll_ready(cx);
         self.marked.register(cx);
         self.look();
@@ -660,7 +660,7 @@ impl<
         }
     }
 
-    fn poll_receives(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] fn poll_receives(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let (cell, place) = match self.lacked.get() {
             Lacked::Nothing => return Poll::Pending,
             Lacked::Place => (false, true),

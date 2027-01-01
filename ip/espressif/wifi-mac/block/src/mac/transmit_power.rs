@@ -149,7 +149,7 @@ impl TxPowerTable {
     }
 
     /// The pair at `entry`.
-    pub fn at(&self, entry: TxPowerEntry) -> TxPowerPair {
+    #[optimize(speed)] pub fn at(&self, entry: TxPowerEntry) -> TxPowerPair {
         entry.0.read(&self.entries)
     }
 

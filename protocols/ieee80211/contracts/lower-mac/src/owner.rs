@@ -179,7 +179,7 @@ impl<K: Ieee80211Capabilities> SupportedChannel<K> {
     }
 
     /// The channel.
-    pub const fn channel(&self) -> Channel {
+    #[optimize(speed)] pub const fn channel(&self) -> Channel {
         self.permitted.channel().channel()
     }
 
@@ -550,7 +550,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     }
 
     /// The lifetime of an MSDU of `category`.
-    pub const fn msdu_lifetime(
+    #[optimize(speed)] pub const fn msdu_lifetime(
         &self,
         category: WmmAccessCategory,
     ) -> oer_portable_time_values::Duration {

@@ -11,7 +11,7 @@ use core::task::{Context, Poll};
 pub use oer_portable_memory_hand_over::one_context::{Bell, Latest, Queue, Receiver, Sender};
 
 /// Wait until `look` sees something, asked once and then at each ring of `bell`.
-pub(crate) async fn until<T>(bell: &Bell, mut look: impl FnMut() -> Option<T>) -> T {
+#[optimize(speed)] pub(crate) async fn until<T>(bell: &Bell, mut look: impl FnMut() -> Option<T>) -> T {
     poll_fn(|cx| {
         loop {
             // What rang before is in what is looked at.
@@ -52,7 +52,7 @@ impl<T> Back<T> {
         self.came.ring();
     }
 
-    pub(crate) fn take(&self) -> Option<T> {
+    #[optimize(speed)] pub(crate) fn take(&self) -> Option<T> {
         self.came.take();
         match self.stands.replace(Whereabouts::Out) {
             Whereabouts::Here(value) => Some(value),
@@ -60,12 +60,12 @@ impl<T> Back<T> {
         }
     }
 
-    pub(crate) const fn is_out(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn is_out(&self) -> bool {
         self.came.count() == 0
     }
 
     /// Ready if it came; if not, `cx` hears of it.
-    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
         self.came.poll(cx)
     }
 }

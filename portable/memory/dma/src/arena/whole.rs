@@ -48,7 +48,7 @@ impl<B: Brand, const BYTES: usize> Whole<B, BYTES> {
     }
 
     /// The bytes above the floor, to write.
-    pub fn bytes_mut(&mut self) -> &mut [u8] {
+    #[optimize(speed)] pub fn bytes_mut(&mut self) -> &mut [u8] {
         self.place.bytes_mut(self)
     }
 }

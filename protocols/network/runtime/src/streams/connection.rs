@@ -49,7 +49,7 @@ impl<'s, 'a, 'm, B, const SIZE: usize> Connection<'s, 'a, 'm, B, SIZE> {
     }
 
     /// Its two halves, for a program that waits for both at once.
-    pub fn halves(&mut self) -> (Writer<'_, 'a, 'm, B, SIZE>, Reader<'_, 'a, 'm, B, SIZE>) {
+    #[optimize(speed)] pub fn halves(&mut self) -> (Writer<'_, 'a, 'm, B, SIZE>, Reader<'_, 'a, 'm, B, SIZE>) {
         let Side { voice, heard, .. } = &mut *self.side;
         let lanes = voice.lanes;
         (Writer { voice }, Reader { lanes, heard })
@@ -122,7 +122,7 @@ impl<'c, 'a, 'm, B, const SIZE: usize> Writer<'c, 'a, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`Over`].
-    pub async fn reserve(&mut self) -> Result<Room<'c, 'a, 'm, B, SIZE>, Over> {
+    #[optimize(speed)] pub async fn reserve(&mut self) -> Result<Room<'c, 'a, 'm, B, SIZE>, Over> {
         let voice = self.voice;
         if voice.speaks.get() != Speaks::Stream {
             return Err(Over);
@@ -222,7 +222,7 @@ pub struct Room<'c, 'a, 'm, B, const SIZE: usize> {
 struct Granted<'c, 'a, 'm, B, const SIZE: usize>(&'c Voice<'a, 'm, B, SIZE>);
 
 impl<B, const SIZE: usize> Drop for Granted<'_, '_, '_, B, SIZE> {
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         self.0.lanes.rooms.ring();
     }
 }
@@ -246,7 +246,7 @@ impl<'c, 'a, 'm, B, const SIZE: usize> Room<'c, 'a, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`BlockTooShort`].
-    pub fn set_length(&mut self, length: usize) -> Result<(), BlockTooShort> {
+    #[optimize(speed)] pub fn set_length(&mut self, length: usize) -> Result<(), BlockTooShort> {
         self.block.set_length(length)
     }
 
@@ -256,7 +256,7 @@ impl<'c, 'a, 'm, B, const SIZE: usize> Room<'c, 'a, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`NotSent`], with the room.
-    pub fn send(self) -> Result<(), NotSent<'c, 'a, 'm, B, SIZE>> {
+    #[optimize(speed)] pub fn send(self) -> Result<(), NotSent<'c, 'a, 'm, B, SIZE>> {
         let voice = self.granted.0;
         let reason = match voice.speaks.get() {
             Speaks::Finished | Speaks::Over => Unsendable::Over,
@@ -294,7 +294,7 @@ pub struct Reader<'c, 'a, 'm, B, const SIZE: usize> {
 
 impl<'a, 'm, B, const SIZE: usize> Reader<'_, 'a, 'm, B, SIZE> {
     /// What the peer said next. A dropped wait loses nothing.
-    pub async fn received(&mut self) -> Said<'a, 'm, B, SIZE> {
+    #[optimize(speed)] pub async fn received(&mut self) -> Said<'a, 'm, B, SIZE> {
         let Self { lanes, heard } = self;
         until(&lanes.reader, || {
             if let Some(block) = lanes.received.take() {
@@ -335,7 +335,7 @@ pub struct Text<'a, 'm, B, const SIZE: usize> {
 struct Reading<'a>(&'a Bell);
 
 impl Drop for Reading<'_> {
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         self.0.ring();
     }
 }
@@ -343,7 +343,7 @@ impl Drop for Reading<'_> {
 impl<B, const SIZE: usize> Text<'_, '_, B, SIZE> {
     /// Its octets.
     #[must_use]
-    pub fn octets(&self) -> &[u8] {
+    #[optimize(speed)] pub fn octets(&self) -> &[u8] {
         self.block.octets()
     }
 }

@@ -476,7 +476,7 @@ impl<M: MacPlaces> RadioAccess<M, Open<M::WifiMac>> {
     }
 
     /// The four transmit queues.
-    pub const fn transmit(&mut self) -> TxQueues<'_, M::WifiMac, DmaWindow> {
+    #[optimize(speed)] pub const fn transmit(&mut self) -> TxQueues<'_, M::WifiMac, DmaWindow> {
         self.mac.transmit()
     }
 }

@@ -143,7 +143,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
     }
 
     /// When the first reply's time is over, as far as it is known.
-    pub(crate) fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) fn deadline(&self) -> Option<Instant> {
         self.owed
             .iter()
             .flatten()
@@ -152,7 +152,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
     }
 
     /// Whether no reply is owed.
-    pub(crate) fn none(&self) -> bool {
+    #[optimize(speed)] pub(crate) fn none(&self) -> bool {
         self.owed.iter().all(Option::is_none)
     }
 
@@ -172,7 +172,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
 
     /// The oldest reply owed after `after`'s serial, as [`Self::iter`]
     /// orders them; with `None`, the oldest.
-    pub(crate) fn next_after(&self, after: Option<Serial>) -> Option<&Owed<'m, B, SIZE>> {
+    #[optimize(speed)] pub(crate) fn next_after(&self, after: Option<Serial>) -> Option<&Owed<'m, B, SIZE>> {
         self.owed
             .iter()
             .flatten()
@@ -188,7 +188,7 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
     }
 
     /// Whether a reply goes through `address`.
-    pub(crate) fn needs(&self, address: Ipv4Address) -> bool {
+    #[optimize(speed)] pub(crate) fn needs(&self, address: Ipv4Address) -> bool {
         self.owed.iter().flatten().any(|owed| owed.hop == address)
     }
 

@@ -71,7 +71,7 @@ pub(crate) struct Link {
 
 impl Interface {
     /// Whom a link to `station` reaches.
-    fn reaches(self, station: Eui48) -> Reaches {
+    #[optimize(speed)] fn reaches(self, station: Eui48) -> Reaches {
         match (self, station.kind()) {
             (Self::Station, _) => Reaches::Everyone,
             (Self::AccessPoint, Eui48Kind::Individual(_)) => Reaches::Station(station),
@@ -116,7 +116,7 @@ enum Giving {
 }
 
 impl<C> Front<C> {
-    const fn is_lane(&self) -> bool {
+    #[optimize(speed)] const fn is_lane(&self) -> bool {
         matches!(self, Self::Lane)
     }
 }
@@ -219,7 +219,7 @@ impl<
     }
 
     /// The link that the interface is up with: a station's access point, an access point's group.
-    fn bearer(&self) -> Option<Link> {
+    #[optimize(speed)] fn bearer(&self) -> Option<Link> {
         match self.interface {
             Interface::Station => self.links.iter().flatten().next().copied(),
             Interface::AccessPoint => group::<PEERS>().index().read(self.links),
@@ -243,7 +243,7 @@ impl<
 > Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
     /// Take from the lane up to the next unit, which is read next, and no more buffers than there is room for.
-    fn pull(&mut self) {
+    #[optimize(speed)] fn pull(&mut self) {
         while self.front.is_lane() && !self.came.is_full() {
             match self.lane.try_receive() {
                 None => {
@@ -271,7 +271,7 @@ impl<
     }
 
     /// A buffer came: it is answered in its turn, behind those before it.
-    fn keep(&mut self, came: Came<B, PEERS, MSDU>) {
+    #[optimize(speed)] fn keep(&mut self, came: Came<B, PEERS, MSDU>) {
         if let Err(came) = self.came.push_back(came)
             // `pull` takes none from the lane while there is no room for it here.
             && let Some(cell) = self.answers.try_reserve()
@@ -305,7 +305,7 @@ impl<
     }
 
     /// The next place that came home empty.
-    fn returned(&mut self) -> Option<C> {
+    #[optimize(speed)] fn returned(&mut self) -> Option<C> {
         let place = self.empty.try_receive()?;
         self.out = self.out.saturating_sub(1);
         Some(place)
@@ -330,11 +330,11 @@ impl<
     /// The peers of an access point, but for the group; a station has its one link.
     const STATIONS: usize = PEERS.saturating_sub(1);
 
-    fn priority(dscp: Dscp) -> Priority {
+    #[optimize(speed)] fn priority(dscp: Dscp) -> Priority {
         qos::priority(qos::station_user_priority(dscp))
     }
 
-    fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
+    #[optimize(speed)] fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
         let link = Peer::<PEERS>::every().find_map(|peer| {
             let reaches = self
                 .interface
@@ -363,7 +363,7 @@ impl<
         })
     }
 
-    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
+    #[optimize(speed)] fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         loop {
             if self.came.is_empty() {
                 self.pull();
@@ -427,7 +427,7 @@ impl<
             .map_or(Duration::ZERO, |link| link.station.sleeps)
     }
 
-    fn flush(&mut self) {
+    #[optimize(speed)] fn flush(&mut self) {
         self.answers.flush();
     }
 }
@@ -447,7 +447,7 @@ impl<
     H: Stands,
 > PortWakes for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
-    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if self.lane.poll_ready(cx).is_ready() {
             // The links that came are those that the next turn asks for.
             self.pull();
@@ -486,7 +486,7 @@ impl<
     type Held = Kept<L, PEERS>;
     type CopyPlace = C;
 
-    fn take_places(&mut self, mut next: impl FnMut() -> Option<C>) {
+    #[optimize(speed)] fn take_places(&mut self, mut next: impl FnMut() -> Option<C>) {
         // A radio that lacks no place takes them at its next round. One that lacks one is told once, by the
         // end of these: on a level above this task it would else come between two of them, for a frame each.
         let mut places = self.places.to_asker();
@@ -544,7 +544,7 @@ impl<
         }
     }
 
-    fn take_frame(
+    #[optimize(speed)] fn take_frame(
         &mut self,
         mut read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
     ) -> Taken<Self::Held, C> {
@@ -598,7 +598,7 @@ impl<
         }
     }
 
-    fn link(&self) -> LinkSnapshot {
+    #[optimize(speed)] fn link(&self) -> LinkSnapshot {
         let changes = self.changes;
         match self.bearer() {
             None => LinkSnapshot {
@@ -614,7 +614,7 @@ impl<
     }
 }
 
-const fn view(msdu: MsduParts<'_>) -> EthernetFrameView<'_> {
+#[optimize(speed)] const fn view(msdu: MsduParts<'_>) -> EthernetFrameView<'_> {
     EthernetFrameView {
         destination: msdu.destination,
         source: msdu.source,

@@ -138,7 +138,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// The largest window.
-    pub const fn largest(&self) -> Span {
+    #[optimize(speed)] pub const fn largest(&self) -> Span {
         self.most
     }
 
@@ -154,19 +154,19 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
 
     /// RCV.NXT: the first octet not received.
     #[must_use]
-    pub const fn next(&self) -> SequenceNumber {
+    #[optimize(speed)] pub const fn next(&self) -> SequenceNumber {
         self.next
     }
 
     /// RCV.WND: what was announced and has not come.
     #[must_use]
-    pub const fn window(&self) -> Span {
+    #[optimize(speed)] pub const fn window(&self) -> Span {
         span(self.next, self.edge)
     }
 
     /// How many octets are received in order and not read.
     #[must_use]
-    pub const fn unread(&self) -> Span {
+    #[optimize(speed)] pub const fn unread(&self) -> Span {
         span(self.unread, self.next)
     }
 
@@ -177,14 +177,14 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// How many of them there are.
-    pub(crate) fn held(&self) -> Length<ISLANDS> {
+    #[optimize(speed)] pub(crate) fn held(&self) -> Length<ISLANDS> {
         // The list has room for no more.
         Length::clamped(self.islands.len())
     }
 
     /// The same, the one that grew last first (RFC 2018, 4), and the rest in
     /// their order.
-    pub(crate) fn newest_first(&self) -> impl Iterator<Item = Island> {
+    #[optimize(speed)] pub(crate) fn newest_first(&self) -> impl Iterator<Item = Island> {
         let newest = self.newest;
         let grew = move |island: &&Island| {
             island.from.to(newest) != Way::Behind && newest.to(island.to) != Way::Behind
@@ -210,7 +210,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     /// The largest window there is memory for: the cells held, and `free`
     /// blocks more.
     #[must_use]
-    pub fn room(&self, free: usize) -> Span {
+    #[optimize(speed)] pub fn room(&self, free: usize) -> Span {
         let cells = self.cells.storage_len().saturating_add(free);
         let octets = Span::up_to(cells.saturating_mul(SIZE)).min(self.most);
         span(self.next, self.base.plus(octets))
@@ -220,7 +220,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     /// and answer what is announced now. The edge never moves left (RFC
     /// 9293, 3.8.6, SHLD-14): a window that is less than what the peer was
     /// told changes nothing.
-    pub fn open(&mut self, window: Span) -> Span {
+    #[optimize(speed)] pub fn open(&mut self, window: Span) -> Span {
         let asked = earlier(self.next.plus(window), self.base.plus(self.most));
         self.edge = later(self.edge, asked);
         self.window()
@@ -232,7 +232,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`BadChecksum`]: nothing changed that a reader or a peer could see.
-    pub fn arrive(
+    #[optimize(speed)] pub fn arrive(
         &mut self,
         at: SequenceNumber,
         text: &[u8],
@@ -265,7 +265,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     ///
     /// # Errors
     /// [`NoBlock`]: there is a text, and it stays.
-    pub fn read(
+    #[optimize(speed)] pub fn read(
         &mut self,
         pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Option<ReceivedText<'m, B, SIZE>>, NoBlock> {
@@ -304,12 +304,12 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// How far `at` is past the first cell's first octet.
-    const fn place(&self, at: SequenceNumber) -> Span {
+    #[optimize(speed)] const fn place(&self, at: SequenceNumber) -> Span {
         span(self.base, at)
     }
 
     /// Take the cells `new` needs.
-    fn make_way(&mut self, new: Island, pool: &mut Pool<'m, B, SIZE>) -> Result<(), Entered> {
+    #[optimize(speed)] fn make_way(&mut self, new: Island, pool: &mut Pool<'m, B, SIZE>) -> Result<(), Entered> {
         if span(new.from, new.to) == Span::ZERO {
             return Err(Entered::Nothing);
         }
@@ -332,7 +332,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
 
     /// Sum `text`, which begins at `at`, and copy what of `new` is not held
     /// into its cells. `None` if the cells do not reach that far.
-    fn copy(
+    #[optimize(speed)] fn copy(
         &mut self,
         at: SequenceNumber,
         text: &[u8],
@@ -361,7 +361,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// `new` is in its cells: the stream goes on, or an island grows.
-    fn enter(&mut self, new: Island) -> Entered {
+    #[optimize(speed)] fn enter(&mut self, new: Island) -> Entered {
         let mut joined = new;
         self.islands.retain(|held| {
             let apart = !held.touches(joined);
@@ -398,7 +398,7 @@ impl<'t, 'm, B, const SIZE: usize> ReceiveStore<'t, 'm, B, SIZE> {
     }
 
     /// Give the cells past the first `count` to `pool`.
-    fn keep_cells(&mut self, count: usize, pool: &mut Pool<'m, B, SIZE>) {
+    #[optimize(speed)] fn keep_cells(&mut self, count: usize, pool: &mut Pool<'m, B, SIZE>) {
         for _ in count..self.cells.storage_len() {
             if let Some(cell) = self.cells.pop_back() {
                 pool.give(cell);
@@ -416,7 +416,7 @@ impl Island {
 
 /// Copy `text` into the cells from `place` on, and sum it. `None` if they end
 /// before it does.
-fn write<B, const SIZE: usize>(
+#[optimize(speed)] fn write<B, const SIZE: usize>(
     cells: &mut DequeView<Block<'_, B, SIZE>>,
     place: Span,
     text: &[u8],

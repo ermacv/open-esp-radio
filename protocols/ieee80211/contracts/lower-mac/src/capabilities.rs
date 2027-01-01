@@ -42,7 +42,7 @@ impl Width {
 
     /// The width of a PPDU of `bandwidth`, when a width names it: 20 and
     /// 40 MHz do.
-    pub const fn of_bandwidth(bandwidth: PpduBandwidth) -> Option<Self> {
+    #[optimize(speed)] pub const fn of_bandwidth(bandwidth: PpduBandwidth) -> Option<Self> {
         match bandwidth {
             PpduBandwidth::Mhz20 => Some(Self::Mhz20),
             PpduBandwidth::Mhz40 => Some(Self::Mhz40),
@@ -105,7 +105,7 @@ pub struct FormatWidths {
 
 impl FormatWidths {
     /// The widths `format` is offered at.
-    pub const fn of(self, format: PhyFormat) -> Set<Width> {
+    #[optimize(speed)] pub const fn of(self, format: PhyFormat) -> Set<Width> {
         match format {
             PhyFormat::NonHt => self.non_ht,
             PhyFormat::Ht => self.ht,
@@ -193,7 +193,7 @@ impl RateSupport {
     /// Whether the backend has `rate`; its bandwidth against the format's
     /// widths and the channel is checked by
     /// [`LowerMacCapabilities::supports_rate`].
-    pub const fn supports(self, rate: PhyRate) -> bool {
+    #[optimize(speed)] pub const fn supports(self, rate: PhyRate) -> bool {
         match rate {
             PhyRate::Legacy(rate) => {
                 if rate.is_ofdm() {
@@ -292,7 +292,7 @@ impl LowerMacCapabilities {
     }
 
     /// Whether the backend sends `rate` on `channel`.
-    pub const fn supports_rate(self, rate: PhyRate, channel: Channel) -> bool {
+    #[optimize(speed)] pub const fn supports_rate(self, rate: PhyRate, channel: Channel) -> bool {
         let dsss_in_5ghz = matches!(channel.band(), Band::Ghz5)
             && matches!(rate, PhyRate::Legacy(legacy) if !legacy.is_ofdm());
         self.rates.supports(rate)

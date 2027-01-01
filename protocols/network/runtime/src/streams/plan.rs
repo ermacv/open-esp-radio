@@ -31,7 +31,7 @@ impl Share {
         }
     }
 
-    pub(super) const fn given(&self) -> usize {
+    #[optimize(speed)] pub(super) const fn given(&self) -> usize {
         self.given
     }
 
@@ -39,7 +39,7 @@ impl Share {
         self.window
     }
 
-    pub(super) const fn read(&self) -> usize {
+    #[optimize(speed)] pub(super) const fn read(&self) -> usize {
         self.read
     }
 }

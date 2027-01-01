@@ -331,7 +331,7 @@ impl<P: Placement> Mac<P> {
     /// write is this; its reads find the entries that its bitmap frees. It asks
     /// first whether the bit is set (+0x2e) and writes nothing where it is
     /// clear.
-    pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
+    #[optimize(speed)] pub fn clear_he_trigger_based_queue(&mut self, queue: MacTxQueueIndex) {
         self.words.modify_queue_control(queue.bank(), |w| {
             w.clear_trigger_based_enable();
         });

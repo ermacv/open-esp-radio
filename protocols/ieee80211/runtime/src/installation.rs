@@ -81,7 +81,7 @@ pub struct Carried {
 
 /// Carry one step of `machine` out, from `input` at `now`, to where it waits for somebody. A
 /// round that it asks for itself (a retired installation goes on to its release) is made here.
-pub fn drive<'id, P: RadioPort<'id>>(
+#[optimize(speed)] pub fn drive<'id, P: RadioPort<'id>>(
     machine: &mut MachineOf<'id, P>,
     input: Input<'id, P::Channel>,
     port: &mut P,

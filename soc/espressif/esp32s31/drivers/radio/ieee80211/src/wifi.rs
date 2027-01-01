@@ -390,19 +390,19 @@ impl<
         self.staging.stop(&self.ends);
     }
 
-    fn anomaly(
+    #[optimize(speed)] fn anomaly(
         &mut self,
         served: &mut Self::Serving,
     ) -> Option<Anomaly<<Self::Ring as ServedRing>::Control>> {
         served.anomaly()
     }
 
-    fn came(&mut self, served: &mut Self::Serving) {
+    #[optimize(speed)] fn came(&mut self, served: &mut Self::Serving) {
         served.came();
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal {
+    #[optimize(speed)] fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal {
         // Who waits for a buffer that came home: a unit without a place, and of a radio that does not
         // run whoever waits for all of its memory. A ring that stands without a spare waits for a
         // place too: the arena has a buffer a staging place beyond the ring's (`RxSide::new`), so
@@ -441,12 +441,12 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn stands(&mut self, served: &mut Self::Serving) -> Signal {
+    #[optimize(speed)] fn stands(&mut self, served: &mut Self::Serving) -> Signal {
         served.wants_place()
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn open(&mut self, served: Option<&mut Self::Serving>) -> usize {
+    #[optimize(speed)] fn open(&mut self, served: Option<&mut Self::Serving>) -> usize {
         let (freed, up) = self.staging.open(&mut self.ends);
         if let (Some(served), Up::Something) = (served, up) {
             // As in `service`: the port's next look serves what was left.
@@ -460,7 +460,7 @@ impl<
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn service(
+    #[optimize(speed)] fn service(
         &mut self,
         served: &mut Self::Serving,
         reception: &impl Reception,
@@ -485,24 +485,24 @@ impl<
         }
     }
 
-    fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H, L>>> {
+    #[optimize(speed)] fn take(&mut self, place: Index<PLACES>) -> Option<Taken<HeldUnit<H, L>>> {
         self.staging.take::<BYTES, LONG>(&self.arena, place)
     }
 
-    fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
+    #[optimize(speed)] fn unit(&self, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.staging.unit(place)
     }
 
-    fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H, L>) -> &'s [u8] {
+    #[optimize(speed)] fn held<'s>(&'s self, place: Index<PLACES>, held: &'s HeldUnit<H, L>) -> &'s [u8] {
         self.staging.held(&self.arena, place, held)
     }
 
-    fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H, L>) -> LentUnit<H, BYTES, L> {
+    #[optimize(speed)] fn lend(&mut self, place: Index<PLACES>, held: HeldUnit<H, L>) -> LentUnit<H, BYTES, L> {
         self.staging.lend(&self.arena, place, held)
     }
 
     #[oer_portable_memory_hot::uncached]
-    fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet) -> Rest {
+    #[optimize(speed)] fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet) -> Rest {
         let (rest, up) = self.staging.close(&mut self.ends, back);
         let left = match (served, up) {
             (Some(served), Up::Something) => served.went_up(),
@@ -751,17 +751,17 @@ struct Heard<'p, M: MacPlaces> {
 }
 
 impl<M: MacPlaces> Reception for Heard<'_, M> {
-    fn asks(&self, head: &RxHead) -> Asked {
+    #[optimize(speed)] fn asks(&self, head: &RxHead) -> Asked {
         self.writes.asks(head)
     }
     fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
         self.writes
             .verified((header, began), || self.mac.mac_local_time())
     }
-    fn channel(&self) -> Channel {
+    #[optimize(speed)] fn channel(&self) -> Channel {
         self.channel
     }
-    fn noise(&self) -> Dbm {
+    #[optimize(speed)] fn noise(&self) -> Dbm {
         self.noise
     }
 }
@@ -772,7 +772,7 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> PortBase<'id> for Port<'_, 'id, C, T,
 }
 
 impl<'id, C: PortTypes, T, W: ReceiveSide> PortRates<'id> for Port<'_, 'id, C, T, W> {
-    fn channel(&self) -> Channel {
+    #[optimize(speed)] fn channel(&self) -> Channel {
         self.parts.channel.channel()
     }
 }
@@ -939,12 +939,12 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
     const STAGING: usize = W::STAGING;
     const RING: RingUnits = W::UNITS;
 
-    fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
+    #[optimize(speed)] fn round_open(&mut self, _: &Sealed, _: Instant) -> usize {
         let served = self.parts.radio.runs().map(|runs| &mut runs.served);
         self.parts.rx.open(served)
     }
 
-    fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
+    #[optimize(speed)] fn round_service(&mut self, _: &Sealed, staged: &mut StagedPlaces) {
         // A round is opened without a run too, and rightly: the network and the controller let units go when they like,
         // behind the radio's stop as well, and the installation's release waits for them, which `round_open` takes
         // home. The ring is not there then, and that nothing was staged is its true answer, as of an empty one.
@@ -967,30 +967,30 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         }
     }
 
-    fn round_stands(&mut self, _: &Sealed) -> Signal {
+    #[optimize(speed)] fn round_stands(&mut self, _: &Sealed) -> Signal {
         match self.parts.radio.runs() {
             Some(runs) => self.parts.rx.stands(&mut runs.served),
             None => Signal::Quiet,
         }
     }
 
-    fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<W::Held>> {
+    #[optimize(speed)] fn round_take(&mut self, _: &Sealed, place: Index<PLACES>) -> Option<Taken<W::Held>> {
         self.parts.rx.take(place)
     }
 
-    fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<UnitMeta> {
+    #[optimize(speed)] fn round_unit(&self, _: &Sealed, place: Index<PLACES>) -> &Staged<UnitMeta> {
         self.parts.rx.unit(place)
     }
 
-    fn round_held<'s>(&'s self, _: &Sealed, place: Index<PLACES>, held: &'s W::Held) -> &'s [u8] {
+    #[optimize(speed)] fn round_held<'s>(&'s self, _: &Sealed, place: Index<PLACES>, held: &'s W::Held) -> &'s [u8] {
         self.parts.rx.held(place, held)
     }
 
-    fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {
+    #[optimize(speed)] fn round_lend(&mut self, _: &Sealed, place: Index<PLACES>, held: W::Held) -> W::Lent {
         self.parts.rx.lend(place, held)
     }
 
-    fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
+    #[optimize(speed)] fn round_close(&mut self, _: &Sealed, back: PlaceSet) -> Rest {
         let served = self.parts.radio.runs().map(|runs| &mut runs.served);
         self.parts.rx.close(served, back)
     }
@@ -1047,7 +1047,7 @@ impl<
 
     /// `call` with the book and the device: over the MAC's queues while the radio runs, with none
     /// while it is stopped.
-    fn transmit<A>(
+    #[optimize(speed)] fn transmit<A>(
         &mut self,
         call: impl FnOnce(&mut Lent<'_, '_, C, W, Q, R, B, PLACE, N, BYTES, QUEUES>) -> A,
     ) -> A {
@@ -1135,11 +1135,11 @@ where
     Q: TxQueuePlace<QUEUES>,
     R: Copy,
 {
-    fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+    #[optimize(speed)] fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         self.transmit(|port| port.lend(queue, front))
     }
 
-    fn lay<I: InterfaceRole, E>(
+    #[optimize(speed)] fn lay<I: InterfaceRole, E>(
         &mut self,
         room: Self::Room,
         write: impl FnOnce(Q::Lent, Front<'_>) -> Result<Laying<R, BYTES>, E>,
@@ -1151,11 +1151,11 @@ where
         self.transmit(|port| port.unused(room));
     }
 
-    fn rooms_out(&self) -> Length<N> {
+    #[optimize(speed)] fn rooms_out(&self) -> Length<N> {
         self.tx.book.rooms_out()
     }
 
-    fn buffers_free(&self) -> Length<N> {
+    #[optimize(speed)] fn buffers_free(&self) -> Length<N> {
         self.tx.book.buffers_free()
     }
 
@@ -1181,7 +1181,7 @@ where
         self.transmit(|port| port.block_unused(block));
     }
 
-    fn publish<'c>(
+    #[optimize(speed)] fn publish<'c>(
         &mut self,
         queue: Q,
         publication: &mut impl Publish<'c, R, C::Caps>,
@@ -1197,7 +1197,7 @@ where
         self.transmit(|port| port.prepare(queue, publication))
     }
 
-    fn ready(&self, contender: TxContender) -> Option<Q> {
+    #[optimize(speed)] fn ready(&self, contender: TxContender) -> Option<Q> {
         self.tx
             .book
             .ready(contender, |hardware| self.tx.air.ready(hardware))
@@ -1207,7 +1207,7 @@ where
         self.transmit(|port| port.unprepare(contender));
     }
 
-    fn settle<E: Settlement<R>>(
+    #[optimize(speed)] fn settle<E: Settlement<R>>(
         &mut self,
         next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<C::Caps>>,
         ended: impl FnOnce(Q, SentOf<Self>) -> E,
@@ -1215,17 +1215,17 @@ where
         self.transmit(|port| port.settle(next, ended))
     }
 
-    fn held(&self) -> impl Deref<Target = Q::Set> {
+    #[optimize(speed)] fn held(&self) -> impl Deref<Target = Q::Set> {
         self.tx.book.held()
     }
 
-    fn queue(&self, queue: Q) -> QueueNow<N> {
+    #[optimize(speed)] fn queue(&self, queue: Q) -> QueueNow<N> {
         self.tx
             .book
             .queue(queue, |hardware| self.tx.air.is(hardware))
     }
 
-    fn air(&self, contender: TxContender) -> HardwareIs {
+    #[optimize(speed)] fn air(&self, contender: TxContender) -> HardwareIs {
         self.tx
             .book
             .air(contender, |hardware| self.tx.air.is(hardware))
@@ -1264,7 +1264,7 @@ where
 {
     /// The facts. What rises pends the task's line, but for a loan that comes home: that wakes who waits for
     /// it, by `cx`.
-    fn poll_facts(&mut self, cx: &mut Context<'_>, _: Instant) -> Facts {
+    #[optimize(speed)] fn poll_facts(&mut self, cx: &mut Context<'_>, _: Instant) -> Facts {
         let tx = self.transmit(|port| port.device.has_ended());
         // Before the ring is walked: a unit that lands behind the walk leaves its word for the next
         // look. Taken behind it, the word would go with a walk that had not seen the unit.
@@ -1293,7 +1293,7 @@ where
 
     /// The next look at the ready edge of a MAC that starts, which the start's own poll moves, or the
     /// nearest bound of a chain that has no end yet.
-    fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] fn deadline(&self) -> Option<Instant> {
         let start = self.parts.radio.deadline();
         start.into_iter().chain(self.tx.air.deadline()).min()
     }

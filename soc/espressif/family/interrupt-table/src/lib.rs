@@ -1091,7 +1091,7 @@ pub mod __private {
     /// The caller is the vector of `E`'s line, on its hart.
     #[inline(always)]
     #[expect(unsafe_code, reason = "the call is its vector's by contract")]
-    pub unsafe fn vector<E: crate::Entry, const H: u8>(
+    #[optimize(speed)] pub unsafe fn vector<E: crate::Entry, const H: u8>(
         handler: for<'call> fn(&mut E::Part, crate::Here<'call, E>) -> crate::Leaves,
     ) where
         E::Byte: crate::LineByte<H>,

@@ -149,12 +149,12 @@ impl<B> Demand<B> {
     }
 
     /// The station that its frame goes to, and the DSCP that its header has.
-    pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
+    #[optimize(speed)] pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
         (self.peer, self.dscp)
     }
 
     /// Whose data it carries: a socket's or a connection's; none of control work.
-    pub(crate) const fn flow(&self) -> Option<Flow> {
+    #[optimize(speed)] pub(crate) const fn flow(&self) -> Option<Flow> {
         match self.work {
             Work::Datagram { socket, .. } => Some(Flow::socket(socket)),
             Work::Segment {
@@ -213,12 +213,12 @@ impl<B> Grant<B> {
     }
 
     /// The station that its frame goes to, and the DSCP that its header has.
-    pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
+    #[optimize(speed)] pub(crate) const fn goes_to(&self) -> (Eui48, Dscp) {
         self.0.goes_to()
     }
 
     /// Whose data it carries.
-    pub(crate) const fn flow(&self) -> Option<Flow> {
+    #[optimize(speed)] pub(crate) const fn flow(&self) -> Option<Flow> {
         self.0.flow()
     }
 
@@ -313,7 +313,7 @@ pub enum FillFailed {
 }
 
 impl<R: ServerReply + Copy, W: SegmentText> Frame<'_, R, W> {
-    pub(crate) fn length(&self) -> usize {
+    #[optimize(speed)] pub(crate) fn length(&self) -> usize {
         match self {
             Self::Arp(frame) => frame.len(),
             Self::Dhcp { message, .. } => HEADERS.saturating_add(message.length().get()),
@@ -331,7 +331,7 @@ impl<R: ServerReply + Copy, W: SegmentText> Frame<'_, R, W> {
     }
 
     /// Write the frame into `slot`.
-    pub(crate) fn write(&self, room: &mut Slot<'_>) -> Result<(), FillFailed> {
+    #[optimize(speed)] pub(crate) fn write(&self, room: &mut Slot<'_>) -> Result<(), FillFailed> {
         let slot = room.octets();
         match self {
             // Control frames are rare beside data: their writes stay apart
@@ -445,7 +445,7 @@ type OpenHeaders<'s> = (&'s mut [u8; HEADERS], &'s mut [u8], Checksum);
 
 /// Write the headers of a datagram of `length` octets of data, numbered `identification`, at the front of `slot`:
 /// `template`'s octets once, and the fields that vary in place.
-fn open_headers<'s>(
+#[optimize(speed)] fn open_headers<'s>(
     slot: &'s mut [u8],
     template: &UdpFrameTemplate,
     length: DatagramSize,
@@ -559,7 +559,7 @@ impl<const NEIGHBORS: usize> Prepared<NEIGHBORS> {
 
     /// Whether this serves a datagram to `remote` now. Under the same address of the interface it goes through the same
     /// neighbor: a change of that ends whatever was accepted before.
-    fn serves(
+    #[optimize(speed)] fn serves(
         &self,
         remote: Remote,
         version: u32,
@@ -599,12 +599,12 @@ impl<const NEIGHBORS: usize> Remembered<NEIGHBORS> {
         }
     }
 
-    fn place(remote: Remote) -> Index<NEIGHBORS> {
+    #[optimize(speed)] fn place(remote: Remote) -> Index<NEIGHBORS> {
         let [.., last] = remote.address.octets();
         Index::residue(last.into())
     }
 
-    fn of(&self, remote: Remote) -> Option<&Prepared<NEIGHBORS>> {
+    #[optimize(speed)] fn of(&self, remote: Remote) -> Option<&Prepared<NEIGHBORS>> {
         match Self::place(remote).entry(&self.0) {
             Kept::Nothing => None,
             Kept::Is(prepared) => Some(prepared),
@@ -828,7 +828,7 @@ fn trouble_of(notice: &Notice<'_>) -> Trouble {
 
 /// The largest text of a segment in a packet of `mtu` octets (RFC 9293, 3.7.1):
 /// less the two headers, their options never counted.
-fn text_within(mtu: u16) -> SegmentSize {
+#[optimize(speed)] fn text_within(mtu: u16) -> SegmentSize {
     const HEADERS: usize = IPV4_HEADER_LEN + tcp::HEADER_LEN;
     SegmentSize::nearest(Span::up_to(usize::from(mtu).saturating_sub(HEADERS)))
 }
@@ -897,7 +897,7 @@ impl DatagramSize {
 
     /// What a memory of `ROOM` octets holds. One that may hold more than a datagram has does not
     /// build.
-    pub(crate) const fn of<const ROOM: usize>(octets: Length<ROOM>) -> Self {
+    #[optimize(speed)] pub(crate) const fn of<const ROOM: usize>(octets: Length<ROOM>) -> Self {
         const {
             if ROOM > LONGEST_DATA {
                 panic!("a datagram's data has as many octets as a packet has room for");
@@ -907,7 +907,7 @@ impl DatagramSize {
     }
 
     /// The most in a packet of `mtu` octets: less the two headers.
-    const fn within(mtu: u16) -> Self {
+    #[optimize(speed)] const fn within(mtu: u16) -> Self {
         Self(mtu.saturating_sub(28))
     }
 
@@ -1029,7 +1029,7 @@ impl<'f> Unsummed<'f> {
     }
 
     /// The data into `block`, which holds nothing of use behind an error.
-    fn copy<B, const SIZE: usize>(self, block: &mut Block<'_, B, SIZE>) -> Result<(), NetEvent> {
+    #[optimize(speed)] fn copy<B, const SIZE: usize>(self, block: &mut Block<'_, B, SIZE>) -> Result<(), NetEvent> {
         let Some(before) = self.before else {
             return block.fill(self.data).map_err(|_| NetEvent::TooLong);
         };
@@ -1068,7 +1068,7 @@ enum Opened<B> {
 }
 
 impl<B> Opened<B> {
-    const fn port(&self) -> Option<u16> {
+    #[optimize(speed)] const fn port(&self) -> Option<u16> {
         match self {
             Self::Closed => None,
             Self::Open { port, .. } => Some(*port),
@@ -1190,12 +1190,12 @@ impl<
 
     /// Whether something waits to go through `address`, whose entry is `at`: a connection at rest
     /// asks for nobody.
-    fn asks(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
+    #[optimize(speed)] fn asks(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
         self.packets(at, address) || self.streams(address, |works| works == Works::Now)
     }
 
     /// Of the datagrams each protects the entry that it goes through, so without one there is none.
-    fn packets(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
+    #[optimize(speed)] fn packets(&self, at: Option<Index<NEIGHBORS>>, address: Ipv4Address) -> bool {
         let of_a_socket = at.is_some_and(|at| {
             let sockets = self.sockets.iter().copied().flatten();
             self.apart.is_some_and(|places| places.needs(at))
@@ -1204,7 +1204,7 @@ impl<
         of_a_socket || self.echoes.needs(address)
     }
 
-    fn streams(&self, address: Ipv4Address, counts: impl Fn(Works) -> bool) -> bool {
+    #[optimize(speed)] fn streams(&self, address: Ipv4Address, counts: impl Fn(Works) -> bool) -> bool {
         (0..self.connections.places())
             .filter_map(|nth| self.connections.hop(self.connections.place(nth)?))
             .any(|(hop, works)| hop == address && counts(works))
@@ -1273,7 +1273,7 @@ enum Address<S> {
 
 impl<S: Serves> Address<S> {
     /// The limited broadcast address, or the network's own.
-    fn is_broadcast(&self, address: Ipv4Address) -> bool {
+    #[optimize(speed)] fn is_broadcast(&self, address: Ipv4Address) -> bool {
         address == Ipv4Address::BROADCAST
             || self
                 .ipv4()
@@ -1281,7 +1281,7 @@ impl<S: Serves> Address<S> {
     }
 
     /// The address in use.
-    fn ipv4(&self) -> Option<Ipv4> {
+    #[optimize(speed)] fn ipv4(&self) -> Option<Ipv4> {
         match self {
             Self::Given(ipv4) => Some(*ipv4),
             Self::Serving(server) => Some(*server.ipv4()),
@@ -1289,7 +1289,7 @@ impl<S: Serves> Address<S> {
         }
     }
 
-    const fn client(&self) -> Option<&Client> {
+    #[optimize(speed)] const fn client(&self) -> Option<&Client> {
         match self {
             Self::Given(_) | Self::Serving(_) => None,
             Self::Dhcp(client) => Some(client),
@@ -1318,7 +1318,7 @@ impl<S: Serves> Address<S> {
     }
 
     /// The neighbor the DHCP client's owed unicast goes through.
-    fn dhcp_hop(&self) -> Option<Ipv4Address> {
+    #[optimize(speed)] fn dhcp_hop(&self) -> Option<Ipv4Address> {
         let client = self.client()?;
         client.owed()?;
         match client.destination() {
@@ -1496,7 +1496,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: 
     Admitted<'_, 'm, B, SIZE, CREDITS, NEIGHBORS, T>
 {
     /// Run what `run` makes in the place that was found free.
-    fn start(
+    #[optimize(speed)] fn start(
         self,
         run: impl FnOnce(Option<Ipv4Address>) -> Command<'m, B, SIZE, CREDITS, T>,
     ) -> WorkId {
@@ -1821,7 +1821,7 @@ impl<
 
     /// A wrapping count that moves whenever [`Self::configuration`] may have
     /// changed: an address, a lease's times, the client's state, the link.
-    pub const fn configuration_changes(&self) -> u32 {
+    #[optimize(speed)] pub const fn configuration_changes(&self) -> u32 {
         self.configuration_changes
     }
 
@@ -1874,7 +1874,7 @@ impl<
     /// One that goes down stops the client's messages until it is up.
     ///
     /// It says whether a link of the port came or went, this one or a client's of an access point.
-    pub fn link(&mut self, now: Instant, link: LinkSnapshot) -> LinkNews {
+    #[optimize(speed)] pub fn link(&mut self, now: Instant, link: LinkSnapshot) -> LinkNews {
         let news = self.link_news(link);
         let was = core::mem::replace(&mut self.link, link);
         if (link.state, link.epoch) == (was.state, was.epoch) {
@@ -1899,7 +1899,7 @@ impl<
     }
 
     /// Whether `link` says of a link that came or went since [`Self::link`].
-    pub(crate) fn link_news(&self, link: LinkSnapshot) -> LinkNews {
+    #[optimize(speed)] pub(crate) fn link_news(&self, link: LinkSnapshot) -> LinkNews {
         if link == self.link {
             LinkNews::AsBefore
         } else {
@@ -1909,7 +1909,7 @@ impl<
 
     /// The address a send may use at `now`: none past its lease's end, even
     /// before a tick has taken it away, RFC 2131, 4.4.5.
-    fn usable(&self, now: Instant) -> Option<Ipv4> {
+    #[optimize(speed)] fn usable(&self, now: Instant) -> Option<Ipv4> {
         self.address.ipv4().filter(|_| {
             !self
                 .address
@@ -1926,7 +1926,7 @@ impl<
     }
 
     /// The limited broadcast address, or the network's own.
-    fn is_broadcast(&self, address: Ipv4Address) -> bool {
+    #[optimize(speed)] fn is_broadcast(&self, address: Ipv4Address) -> bool {
         self.address.is_broadcast(address)
     }
 
@@ -1940,7 +1940,7 @@ impl<
         may_resolve(&self.address, &self.neighbors, &self.data_needs(), hop)
     }
 
-    const fn data_needs(&self) -> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T, X> {
+    #[optimize(speed)] const fn data_needs(&self) -> DataNeeds<'_, 'm, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T, X> {
         DataNeeds {
             sockets: [&self.sockets, &[]],
             apart: None,
@@ -1950,7 +1950,7 @@ impl<
     }
 
     /// The largest text of a segment that fits the interface.
-    fn segment_size(&self) -> SegmentSize {
+    #[optimize(speed)] fn segment_size(&self) -> SegmentSize {
         text_within(self.station.mtu.octets())
     }
 
@@ -2062,7 +2062,7 @@ impl<
         })
     }
 
-    fn socket_mut(
+    #[optimize(speed)] fn socket_mut(
         &mut self,
         index: RowIndex,
         serial: Serial,
@@ -2078,7 +2078,7 @@ impl<
     ///
     /// # Errors
     /// [`SendRefused`], with the block.
-    pub fn send(
+    #[optimize(speed)] pub fn send(
         &mut self,
         now: Instant,
         socket: &SocketId<B>,
@@ -2134,7 +2134,7 @@ impl<
 
     /// Admit a datagram of `length` octets on `socket` to `remote`: its free
     /// place and the neighbor it goes through, asked for if unknown.
-    fn admit(
+    #[optimize(speed)] fn admit(
         &mut self,
         now: Instant,
         socket: &SocketId<B>,
@@ -2231,7 +2231,7 @@ impl<
     }
 
     /// Something that may have freed a neighbor entry for a new send.
-    fn neighbors_moved(&mut self) {
+    #[optimize(speed)] fn neighbors_moved(&mut self) {
         self.neighbor_changes = self.neighbor_changes.wrapping_add(1);
     }
 
@@ -2273,7 +2273,7 @@ impl<
         ended
     }
 
-    fn forget_unneeded(&mut self) {
+    #[optimize(speed)] fn forget_unneeded(&mut self) {
         let needs = DataNeeds {
             sockets: [&self.sockets, &[]],
             apart: None,
@@ -2291,7 +2291,7 @@ impl<
     /// them: its end came with the publication ([`Went`]). A socket reopened in
     /// the same place is another, and the ends of an earlier one tell it
     /// nothing. `count` hears each end told ([`Count::told`]).
-    pub fn next_end<C: Count + ?Sized>(
+    #[optimize(speed)] pub fn next_end<C: Count + ?Sized>(
         &mut self,
         ends: &Ends<B>,
         count: &C,
@@ -2361,7 +2361,7 @@ impl<
     ///
     /// # Errors
     /// [`StaleSocket`]: a final refusal.
-    pub fn receive(
+    #[optimize(speed)] pub fn receive(
         &mut self,
         socket: &SocketId<B>,
     ) -> Result<Option<Arrival<'m, B, SIZE>>, StaleSocket> {
@@ -2450,7 +2450,7 @@ impl<
     /// payload, held as `holding` says. A datagram for a lending socket in a
     /// lendable buffer is not copied: the answer names its socket and where
     /// its data lies in the frame's payload, for its holder to lend.
-    pub fn input_view(
+    #[optimize(speed)] pub fn input_view(
         &mut self,
         now: Instant,
         frame: EthernetFrameView<'_>,
@@ -2576,7 +2576,7 @@ impl<
 
     /// Take one received frame but a datagram for a socket, which comes back
     /// to be copied or lent.
-    fn arrived<'f>(
+    #[optimize(speed)] fn arrived<'f>(
         &mut self,
         now: Instant,
         frame: EthernetFrameView<'f>,
@@ -2654,7 +2654,7 @@ impl<
         }
     }
 
-    fn input_ipv4<'f>(
+    #[optimize(speed)] fn input_ipv4<'f>(
         &mut self,
         now: Instant,
         from: IndividualAddress,
@@ -2805,7 +2805,7 @@ impl<
     }
 
     /// A TCP segment from another host to our own address.
-    fn input_tcp(
+    #[optimize(speed)] fn input_tcp(
         &mut self,
         reached: &mut Reached<'_>,
         pool: &mut Pool<'m, B, SIZE>,
@@ -2857,7 +2857,7 @@ impl<
     }
 
     /// Copy `arrived` into a block of its socket's group.
-    fn copy_in(
+    #[optimize(speed)] fn copy_in(
         &mut self,
         arrived: Arrived<'_, B, SOCKETS>,
         pool: &mut Pool<'m, B, SIZE>,
@@ -3087,7 +3087,7 @@ impl<
     ///
     /// The DHCP client's times come here too: a lease past its end goes, and
     /// the work that waited on its address ends [`Outcome::Readdressed`].
-    pub fn tick(
+    #[optimize(speed)] pub fn tick(
         &mut self,
         now: Instant,
         pool: &mut Pool<'m, B, SIZE>,
@@ -3197,7 +3197,7 @@ impl<
     }
 
     /// How long a work accepted at `now` may wait.
-    const fn waits(&self, now: Instant) -> Waits {
+    #[optimize(speed)] const fn waits(&self, now: Instant) -> Waits {
         Waits {
             since: now,
             patience: self.station.age.get(),
@@ -3275,7 +3275,7 @@ impl<
     ///
     /// A socket's works run in the order they were accepted, so the first of them that waits for
     /// nobody who sleeps is the first of those: the look ends there.
-    pub(crate) fn oldest(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) fn oldest(&self) -> Option<Instant> {
         let age = self.station.age.get();
         let works = self.sockets.iter().filter_map(|socket| {
             let mut first = None;
@@ -3296,7 +3296,7 @@ impl<
     /// of a neighbor a datagram, a reply or a connection's segment needs, a
     /// DHCP time, or a connection's. Nothing else
     /// makes demand appear.
-    pub fn poll_deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub fn poll_deadline(&self) -> Option<Instant> {
         let needs = self.data_needs();
         let dhcp = self.address.dhcp_hop();
         let neighbors = self
@@ -3318,13 +3318,13 @@ impl<
     /// state; the walk of the running chains visits no place for it. The
     /// neighbor table comes last, a look at each of its `NEIGHBORS` entries.
     /// `false` says only that work may be ready.
-    pub fn idle(&self) -> bool {
+    #[optimize(speed)] pub fn idle(&self) -> bool {
         self.control() == Has::Nothing && self.sockets.iter().all(|socket| !socket.places.runs())
     }
 
     /// Whether control work may be there: whose sources hold nothing has certainly none. A connection's
     /// acknowledgement is control and its text is not, so one that has something may have it.
-    fn control(&self) -> Has {
+    #[optimize(speed)] fn control(&self) -> Has {
         let none = self.replies.is_empty()
             && self.echoes.none()
             && self.address.client().and_then(Client::owed).is_none()
@@ -3343,7 +3343,7 @@ impl<
     /// first; a direct interface takes [`Self::poll_demand`]. `count`
     /// hears each running place the walk of the sockets' running chains
     /// visits ([`Count::walked`]), ready or not, on every pass a caller makes.
-    pub fn demands<'s, C: Count + ?Sized>(
+    #[optimize(speed)] pub fn demands<'s, C: Count + ?Sized>(
         &'s self,
         now: Instant,
         count: &'s C,
@@ -3499,7 +3499,7 @@ impl<
         }
     }
 
-    fn datagram_demand(
+    #[optimize(speed)] fn datagram_demand(
         &self,
         now: Instant,
         index: Index<SOCKETS>,
@@ -3537,7 +3537,7 @@ impl<
     }
 
     /// The work `work` of `socket` among [`Self::demands`]; `None`: it is not ready, or no more.
-    pub(crate) fn demand_of(
+    #[optimize(speed)] pub(crate) fn demand_of(
         &self,
         now: Instant,
         socket: &SocketId<B>,
@@ -3551,18 +3551,18 @@ impl<
     }
 
     /// The writes of its neighbors until now.
-    pub(crate) fn neighbor_writes(&self) -> NeighborWrites {
+    #[optimize(speed)] pub(crate) fn neighbor_writes(&self) -> NeighborWrites {
         self.neighbors.writes()
     }
 
     /// How many places the connections have.
-    fn connections(&self) -> usize {
+    #[optimize(speed)] fn connections(&self) -> usize {
         self.tcp.places()
     }
 
     /// What the connection at `place` would send, if it carries `carries`,
     /// its neighbor is known and our address is its own.
-    fn segment_demand(&self, now: Instant, place: RowIndex, carries: Carries) -> Option<Demand<B>> {
+    #[optimize(speed)] fn segment_demand(&self, now: Instant, place: RowIndex, carries: Carries) -> Option<Demand<B>> {
         let due = self.tcp.due(place)?;
         if due.carries != carries || self.usable(now)?.address() != due.local {
             return None;
@@ -3584,7 +3584,7 @@ impl<
     /// # Errors
     /// [`FillFailed`]: the slot holds no frame, and the work is as it was.
     #[inline(never)]
-    pub(crate) fn write_frame(
+    #[optimize(speed)] pub(crate) fn write_frame(
         &self,
         now: Instant,
         grant: &Grant<B>,
@@ -3610,7 +3610,7 @@ impl<
     /// How many frames the source of `grant`'s work has, that one among them: the commands that run in
     /// its socket, the segments that its connection could send. The other sources are not counted, nor
     /// is it looked whom each goes to: it is a hint ([`More`](oer_protocols_network_contracts_ethernet::More)).
-    pub(crate) fn source_of(&self, grant: &Grant<B>) -> u8 {
+    #[optimize(speed)] pub(crate) fn source_of(&self, grant: &Grant<B>) -> u8 {
         match grant.0.work {
             Work::Datagram { socket, .. } => {
                 let runs = socket
@@ -3671,7 +3671,7 @@ impl<
     /// through. It is written where it stays: a grant is the longest of what goes round here. The walk has a frame of its
     /// own, which whoever writes a frame beside it does not carry.
     #[inline(never)]
-    pub(crate) fn first<C: Count + ?Sized>(
+    #[optimize(speed)] pub(crate) fn first<C: Count + ?Sized>(
         &self,
         now: Instant,
         (reaches, near): (Reaches, Option<Index<NEIGHBORS>>),
@@ -3700,7 +3700,7 @@ impl<
     /// [`Self::first`] where nothing but datagrams can be ready: no source is asked that has nothing. Without an entry `near`
     /// by which a buffer's one station is known, or with nothing of its there, it is no whole walk: another entry may be
     /// that station's.
-    fn first_datagram<C: Count + ?Sized>(
+    #[optimize(speed)] fn first_datagram<C: Count + ?Sized>(
         &self,
         now: Instant,
         (reaches, near): (Reaches, Option<Index<NEIGHBORS>>),
@@ -3773,7 +3773,7 @@ impl<
     /// neighbor address, a later reply or a retired command is `None`. Only
     /// [`NetworkOwner`](crate::NetworkOwner) reaches this, so the port's
     /// answer is always committed.
-    pub(crate) fn frame(
+    #[optimize(speed)] pub(crate) fn frame(
         &self,
         now: Instant,
         grant: &Grant<B>,
@@ -3813,7 +3813,7 @@ impl<
 
     /// The segment `which` names for `peer`, while its connection would still
     /// send that one, its neighbor is still there, and our address is its own.
-    fn segment_frame(
+    #[optimize(speed)] fn segment_frame(
         &self,
         now: Instant,
         which: Which,
@@ -3848,7 +3848,7 @@ impl<
 
     /// Ethernet and IPv4 headers to `peer`, between two addresses, of a
     /// protocol and a priority, carrying `length` octets.
-    fn ip_headers(
+    #[optimize(speed)] fn ip_headers(
         &self,
         peer: Eui48,
         (source, destination): (Ipv4Address, Ipv4Address),
@@ -4012,7 +4012,7 @@ impl<
 
     /// The station address of `hop`, none for a broadcast: what the demand
     /// `found` while that holds, else a new look at the table.
-    fn next_hop(
+    #[optimize(speed)] fn next_hop(
         &self,
         now: Instant,
         hop: Option<Ipv4Address>,
@@ -4034,7 +4034,7 @@ impl<
     /// declared work's is `produce`'s to write in place, through a [`Payload`] that sums it as it is written; it
     /// is called for no other. A producer that leaves part of its data unwritten declines
     /// ([`Declined::Unwritable`]): no octet an earlier use of the slot left goes out. The UDP checksum goes last.
-    fn write_datagram(
+    #[optimize(speed)] fn write_datagram(
         &self,
         now: Instant,
         (socket, place, serial): (RowIndex, RowIndex, Serial),
@@ -4191,7 +4191,7 @@ impl<
     }
 
     /// The turn after a connection's segment is the next one's.
-    fn turn_past(&mut self, which: Which) {
+    #[optimize(speed)] fn turn_past(&mut self, which: Which) {
         if let Which::Of { place, .. } = which {
             self.cursor = SOCKETS
                 .saturating_add(self.tcp.before(place))
@@ -4256,7 +4256,7 @@ impl<
     /// The granted work's frame was written: it is the port's from now on. A
     /// datagram ends `Accepted` here, its place free, and comes back with what
     /// named it: its one end, told at once.
-    pub(crate) fn commit(
+    #[optimize(speed)] pub(crate) fn commit(
         &mut self,
         now: Instant,
         grant: &Grant<B>,
@@ -4454,7 +4454,7 @@ impl<
     ///
     /// # Errors
     /// [`WriteRefused`], with the block.
-    pub fn write(
+    #[optimize(speed)] pub fn write(
         &mut self,
         now: Instant,
         id: &ConnectionId<B>,
@@ -4469,7 +4469,7 @@ impl<
     /// # Errors
     /// [`NoBlock`]: there is text, and it needs a block that the pool has not: the
     /// next read after one came back has it.
-    pub fn read(
+    #[optimize(speed)] pub fn read(
         &mut self,
         id: &ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE>,
@@ -4511,13 +4511,13 @@ impl<
     }
 
     /// How `id` stands.
-    pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
+    #[optimize(speed)] pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
         self.tcp.progress(id)
     }
 
     /// The blocks a connection holds of what it was given, and what it
     /// received that nobody read yet.
-    pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
+    #[optimize(speed)] pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
         self.tcp.stored(id)
     }
 
@@ -4531,7 +4531,7 @@ impl<
     ///
     /// # Errors
     /// [`NotEnded`], with the connection.
-    pub fn take_end(
+    #[optimize(speed)] pub fn take_end(
         &mut self,
         id: ConnectionId<B>,
         pool: &mut Pool<'m, B, SIZE>,
@@ -4709,7 +4709,7 @@ impl<
     }
 
     /// Every socket and connection was visited: on to the next entry of the station that is walked for.
-    fn around(&mut self) {
+    #[optimize(speed)] fn around(&mut self) {
         self.at = DemandAt::Done;
         if let Whom::Station { station, first, at } = self.whom {
             let neighbors = &self.core.neighbors;
@@ -4747,7 +4747,7 @@ impl<
     }
 
     /// Leave out what else waits in the socket whose datagram came last.
-    pub(crate) fn next_source(&mut self) {
+    #[optimize(speed)] pub(crate) fn next_source(&mut self) {
         if let DemandAt::Datagrams {
             offset,
             at: Some(_),
@@ -4799,7 +4799,7 @@ impl<
 > Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X>
 {
     /// Leave the next in `into`, or nothing. It is written where it stays.
-    pub(crate) fn step(&mut self, into: &mut Option<Grant<B>>) {
+    #[optimize(speed)] pub(crate) fn step(&mut self, into: &mut Option<Grant<B>>) {
         let core = self.core;
         let brand = core.brand;
         let control = |peer: Eui48, work: Work| Demand {

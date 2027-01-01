@@ -140,7 +140,7 @@ impl<B: Brand, const BYTES: usize> DmaLayout for ArenaPlace<B, BYTES> {
 /// type, which safe code can make, they would give bytes that no handle holds.
 impl<B: Brand, const BYTES: usize> ArenaPlace<B, BYTES> {
     /// The CPU's bytes of a held buffer: its handle's span, or all above the floor.
-    fn bytes<'h>(&'static self, held: &'h impl Custody<B>) -> &'h [u8] {
+    #[optimize(speed)] fn bytes<'h>(&'static self, held: &'h impl Custody<B>) -> &'h [u8] {
         let (index, span) = held.custody();
         let start = self.cpu_start(index, span);
         #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
@@ -160,7 +160,7 @@ impl<B: Brand, const BYTES: usize> ArenaPlace<B, BYTES> {
     }
 
     /// [`Self::bytes`], to write.
-    fn bytes_mut<'h>(&'static self, held: &'h mut impl Custody<B>) -> &'h mut [u8] {
+    #[optimize(speed)] fn bytes_mut<'h>(&'static self, held: &'h mut impl Custody<B>) -> &'h mut [u8] {
         let (index, span) = held.custody();
         let start = self.cpu_start(index, span);
         #[expect(unsafe_code, reason = "a held buffer's CPU bytes")]
@@ -171,7 +171,7 @@ impl<B: Brand, const BYTES: usize> ArenaPlace<B, BYTES> {
         }
     }
 
-    fn cpu_start(&self, index: u16, span: Span<B>) -> *mut u8 {
+    #[optimize(speed)] fn cpu_start(&self, index: u16, span: Span<B>) -> *mut u8 {
         let offset = (buffer_offset::<B>(index) as usize).wrapping_add(usize::from(span.start));
         self.bytes.get().cast::<u8>().wrapping_add(offset)
     }
@@ -221,7 +221,7 @@ where
 
 impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// The CPU's bytes of a held buffer: its handle's span.
-    pub fn bytes<'h>(&self, handle: &'h Handle<B>) -> &'h [u8] {
+    #[optimize(speed)] pub fn bytes<'h>(&self, handle: &'h Handle<B>) -> &'h [u8] {
         self.place.bytes(handle)
     }
 
@@ -237,7 +237,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
 
     /// Where the hardware reads a buffer that is held whole: its first byte above the floor. The
     /// buffer stays its holder's, who writes nothing in it while the hardware reads.
-    pub const fn read_at(&self, whole: &Whole<B, BYTES>) -> DmaWindowAddress<B::Window> {
+    #[optimize(speed)] pub const fn read_at(&self, whole: &Whole<B, BYTES>) -> DmaWindowAddress<B::Window> {
         let floor = Span::<B>::FULL.start as u32;
         // Inside the buffer: the floor is below its size (`geometry_refusal`).
         self.at
@@ -250,20 +250,20 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     }
 
     /// The bytes of a buffer held so.
-    pub fn held_bytes<'h, H: Home<Brand = B>>(&self, held: &'h Held<H>) -> &'h [u8] {
+    #[optimize(speed)] pub fn held_bytes<'h, H: Home<Brand = B>>(&self, held: &'h Held<H>) -> &'h [u8] {
         self.place.bytes(&held.handle)
     }
 
     /// Lend a held buffer to whoever takes its bytes and lets them go in its own time: its drop
     /// brings the handle to rest in its home, `H`, and says so.
-    pub const fn loan<H: Home<Brand = B>>(&self, held: Held<H>) -> Loan<H, BYTES> {
+    #[optimize(speed)] pub const fn loan<H: Home<Brand = B>>(&self, held: Held<H>) -> Loan<H, BYTES> {
         Loan::of(self.place, held)
     }
 
     /// Lend a held buffer to the hardware: the handle goes, and the buffer's
     /// address (its first byte, below the floor included) is the HAL's to
     /// publish.
-    pub fn lend(&self, handle: Handle<B>) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
+    #[optimize(speed)] pub fn lend(&self, handle: Handle<B>) -> (BufferIndex<B>, DmaWindowAddress<B::Window>) {
         let offset = buffer_offset::<B>(handle.index);
         #[cfg(any(test, feature = "test-support"))]
         self.place.holders.lend(handle.index);
@@ -290,7 +290,7 @@ impl<B: Brand, const BYTES: usize> Arena<B, BYTES> {
     /// (a receive unit's header, or a chain continuation's first bytes): a
     /// view whose one operation copies them out. A lent buffer has no
     /// handle, so the floor of memory the hardware owns cannot be asked for.
-    pub fn floor<'h>(&self, handle: &'h Handle<B>) -> Floor<'h, B, BYTES> {
+    #[optimize(speed)] pub fn floor<'h>(&self, handle: &'h Handle<B>) -> Floor<'h, B, BYTES> {
         Floor {
             place: self.place,
             index: handle.index,
@@ -382,7 +382,7 @@ impl<B: Brand, const BYTES: usize> Floor<'_, B, BYTES> {
 
 /// Buffer `index`'s first byte in the place: `index < COUNT`, so below
 /// `COUNT × SIZE`, which fits `u32` (`Arena::new`).
-const fn buffer_offset<B: Brand>(index: u16) -> u32 {
+#[optimize(speed)] const fn buffer_offset<B: Brand>(index: u16) -> u32 {
     (index as u32).wrapping_mul(Span::<B>::FULL.end as u32)
 }
 
@@ -424,7 +424,7 @@ impl<B: Brand> Handle<B> {
     /// # Errors
     ///
     /// [`Beyond`]: there are fewer bytes than that; nothing changed.
-    pub fn keep(&mut self, octets: usize) -> Result<(), Beyond> {
+    #[optimize(speed)] pub fn keep(&mut self, octets: usize) -> Result<(), Beyond> {
         let within = Span::new(self.span.start(), octets).filter(|kept| kept.end <= self.span.end);
         self.span = within.ok_or(Beyond)?;
         Ok(())
@@ -439,7 +439,7 @@ impl<B: Brand> Handle<B> {
 
     /// The handle, out of an owner that is being dropped and uses it no more: a destructor cannot
     /// give it by value.
-    fn passed_on(&mut self) -> Self {
+    #[optimize(speed)] fn passed_on(&mut self) -> Self {
         Self {
             index: self.index,
             span: self.span,
@@ -454,7 +454,7 @@ trait Custody<B: Brand> {
 }
 
 impl<B: Brand> Custody<B> for Handle<B> {
-    fn custody(&self) -> (u16, Span<B>) {
+    #[optimize(speed)] fn custody(&self) -> (u16, Span<B>) {
         (self.index, self.span)
     }
 }
@@ -528,7 +528,7 @@ impl<B: Brand> Span<B> {
 
     /// The `len` bytes from `start`, if they lie between the floor and the
     /// buffer's end: where the hardware reported its unit is checked here.
-    pub const fn new(start: usize, len: usize) -> Option<Self> {
+    #[optimize(speed)] pub const fn new(start: usize, len: usize) -> Option<Self> {
         let Some(end) = start.checked_add(len) else {
             return None;
         };
@@ -566,7 +566,7 @@ impl<B: Brand> Span<B> {
     }
 
     /// The span's bytes.
-    pub const fn len(self) -> usize {
+    #[optimize(speed)] pub const fn len(self) -> usize {
         self.end.wrapping_sub(self.start) as usize
     }
 

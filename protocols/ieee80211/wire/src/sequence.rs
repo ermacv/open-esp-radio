@@ -33,7 +33,7 @@ impl SequenceNumber {
     }
 
     /// The Sequence Number subfield of a Sequence Control field.
-    pub const fn from_sequence_control(field: SequenceControl) -> Self {
+    #[optimize(speed)] pub const fn from_sequence_control(field: SequenceControl) -> Self {
         Self(field.sequence())
     }
 
@@ -46,7 +46,7 @@ impl SequenceNumber {
     /// SOURCE: IEEE Std 802.11-2024, 10.3.2.14.2 (sequence numbers are
     /// assigned modulo 4096).
     #[must_use]
-    pub const fn wrapping_add(self, increment: u16) -> Self {
+    #[optimize(speed)] pub const fn wrapping_add(self, increment: u16) -> Self {
         // u16 wrapping is congruent modulo this power-of-two space.
         Self::residue(self.get().wrapping_add(increment))
     }
@@ -62,18 +62,18 @@ impl SequenceNumber {
     ///
     /// SOURCE: IEEE Std 802.11-2024, 10.25.1 (a block ack's arithmetic is
     /// modulo 4096).
-    pub const fn forward_distance(self, later: Self) -> u16 {
+    #[optimize(speed)] pub const fn forward_distance(self, later: Self) -> u16 {
         Self::residue(later.get().wrapping_sub(self.get())).get()
     }
 
     /// `count` modulo 4096: the number in the low twelve bits of a
     /// sixteen-bit count, read as their field.
-    const fn residue(count: u16) -> Self {
+    #[optimize(speed)] const fn residue(count: u16) -> Self {
         Self(Residue::from_bytes([0; 2]).with_count(count).residue())
     }
 
     /// Sequence Control of an unfragmented MPDU (fragment number zero).
-    pub const fn sequence_control(self) -> SequenceControl {
+    #[optimize(speed)] pub const fn sequence_control(self) -> SequenceControl {
         SequenceControl::from_bytes([0; 2]).with_sequence(self.0)
     }
 }

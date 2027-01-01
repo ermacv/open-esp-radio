@@ -267,7 +267,7 @@ enum Next<'id, C> {
 ///
 /// Longest run: that of [`data::turn`], a stop of the data and of the radio, or a start, and a command
 /// a ticket: none comes again before its end was read.
-pub fn pass<
+#[optimize(speed)] pub fn pass<
     'r,
     'id: 'r,
     Lane,
@@ -341,7 +341,7 @@ where
 /// What came goes to the installation's machine as `input`, a move under way has its turn, and then every
 /// command that lies in the lane is taken, as long as the radio is at rest between them. What it leaves goes to `served`,
 /// behind what the last one left there; the instant of the move is told anew.
-fn serve<
+#[optimize(speed)] fn serve<
     'r,
     'id: 'r,
     Lane,
@@ -391,7 +391,7 @@ fn serve<
 }
 
 /// Carry `first` and all that comes of it, and then the lane's commands, until none is left.
-fn follow<
+#[optimize(speed)] fn follow<
     'r,
     'id: 'r,
     Lane,

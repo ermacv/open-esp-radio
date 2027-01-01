@@ -252,7 +252,7 @@ impl<const SIZE: usize> Span<SIZE> {
 }
 
 impl<const SIZE: usize> Placed<'_, SIZE> {
-    const fn span(&self) -> Span<SIZE> {
+    #[optimize(speed)] const fn span(&self) -> Span<SIZE> {
         Span {
             length: self.length,
             group: self.group,
@@ -260,7 +260,7 @@ impl<const SIZE: usize> Placed<'_, SIZE> {
         }
     }
 
-    const fn holds(&mut self, span: Span<SIZE>) {
+    #[optimize(speed)] const fn holds(&mut self, span: Span<SIZE>) {
         Span {
             length: self.length,
             group: self.group,
@@ -299,13 +299,13 @@ enum Chain<'m, const SIZE: usize> {
 
 impl<'m, const SIZE: usize> Chain<'m, SIZE> {
     /// Put `place` first.
-    fn push(&mut self, place: &'m mut Placed<'m, SIZE>) {
+    #[optimize(speed)] fn push(&mut self, place: &'m mut Placed<'m, SIZE>) {
         place.link = Link::On(replace(self, Self::End));
         *self = Self::Head(place);
     }
 
     /// Take the first place, if there is one.
-    fn pop(&mut self) -> Option<&'m mut Placed<'m, SIZE>> {
+    #[optimize(speed)] fn pop(&mut self) -> Option<&'m mut Placed<'m, SIZE>> {
         let Self::Head(place) = replace(self, Self::End) else {
             return None;
         };
@@ -329,18 +329,18 @@ impl<'m, const SIZE: usize> Free<'m, SIZE> {
         count: 0,
     };
 
-    fn push(&mut self, place: &'m mut Placed<'m, SIZE>) {
+    #[optimize(speed)] fn push(&mut self, place: &'m mut Placed<'m, SIZE>) {
         self.places.push(place);
         self.count = self.count.saturating_add(1);
     }
 
-    fn pop(&mut self) -> Option<&'m mut Placed<'m, SIZE>> {
+    #[optimize(speed)] fn pop(&mut self) -> Option<&'m mut Placed<'m, SIZE>> {
         let place = self.places.pop()?;
         self.count = self.count.saturating_sub(1);
         Some(place)
     }
 
-    const fn count(&self) -> usize {
+    #[optimize(speed)] const fn count(&self) -> usize {
         self.count
     }
 }
@@ -365,7 +365,7 @@ pub struct Block<'m, B, const SIZE: usize> {
 }
 
 impl<B, const SIZE: usize> Drop for Block<'_, B, SIZE> {
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         #[expect(
             clippy::disallowed_methods,
             reason = "its destructor gives the place away"
@@ -382,14 +382,14 @@ impl<B, const SIZE: usize> Drop for Block<'_, B, SIZE> {
 impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     /// What it holds of its octets, and all of them: none without a place, which no holder can
     /// find. This and [`Self::holds`] are where that is asked.
-    fn view(&self) -> (Span<SIZE>, &[u8]) {
+    #[optimize(speed)] fn view(&self) -> (Span<SIZE>, &[u8]) {
         self.place
             .as_ref()
             .map_or((Span::NOTHING, &[]), |place| (place.span(), &place.bytes))
     }
 
     /// It holds `span` from here on, of these octets.
-    fn holds(&mut self, span: Span<SIZE>) -> &mut [u8] {
+    #[optimize(speed)] fn holds(&mut self, span: Span<SIZE>) -> &mut [u8] {
         self.place.as_mut().map_or(&mut [], |place| {
             place.holds(span);
             &mut place.bytes
@@ -406,7 +406,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     }
 
     /// The whole block, to fill.
-    pub fn space(&mut self) -> &mut [u8] {
+    #[optimize(speed)] pub fn space(&mut self) -> &mut [u8] {
         let (span, _) = self.view();
         self.holds(Span { begins: 0, ..span })
     }
@@ -415,25 +415,25 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     ///
     /// # Errors
     /// `length` passes the block; what it held stays.
-    pub fn set_length(&mut self, length: usize) -> Result<(), BlockTooShort> {
+    #[optimize(speed)] pub fn set_length(&mut self, length: usize) -> Result<(), BlockTooShort> {
         let length = Length::new(length).map_err(|_| BlockTooShort)?;
         self.hold(length);
         Ok(())
     }
 
     /// Say how many octets the block holds, a length already checked.
-    pub(crate) fn hold(&mut self, length: Length<SIZE>) {
+    #[optimize(speed)] pub(crate) fn hold(&mut self, length: Length<SIZE>) {
         let (span, _) = self.view();
         self.holds(Span { length, ..span });
     }
 
     /// How many octets the block holds.
-    pub(crate) fn length(&self) -> Length<SIZE> {
+    #[optimize(speed)] pub(crate) fn length(&self) -> Length<SIZE> {
         self.view().0.length
     }
 
     /// The octets the block holds.
-    pub fn octets(&self) -> &[u8] {
+    #[optimize(speed)] pub fn octets(&self) -> &[u8] {
         let (Span { begins, length, .. }, bytes) = self.view();
         // `narrow` made the two, inside of the block.
         bytes
@@ -462,7 +462,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     ///
     /// # Errors
     /// `octets` do not fit; the block stays as it was.
-    pub(crate) fn fill_summed(
+    #[optimize(speed)] pub(crate) fn fill_summed(
         &mut self,
         octets: &[u8],
         sum: Checksum,
@@ -481,7 +481,7 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
     ///
     /// # Errors
     /// They pass the block; what it held stays.
-    pub(crate) fn narrow(&mut self, begins: usize, length: usize) -> Result<(), BlockTooShort> {
+    #[optimize(speed)] pub(crate) fn narrow(&mut self, begins: usize, length: usize) -> Result<(), BlockTooShort> {
         let end = begins.checked_add(length).filter(|end| *end <= SIZE);
         let (Some(_), Ok(begins), Ok(length)) = (end, u16::try_from(begins), Length::new(length))
         else {
@@ -531,7 +531,7 @@ impl<'m, B, const SIZE: usize> BlockLane<'m, B, SIZE> {
     }
 
     /// `block` goes behind all that are in it.
-    pub fn put(&self, mut block: Block<'m, B, SIZE>) {
+    #[optimize(speed)] pub fn put(&self, mut block: Block<'m, B, SIZE>) {
         let home = block.home;
         #[expect(
             clippy::disallowed_methods,
@@ -549,7 +549,7 @@ impl<'m, B, const SIZE: usize> BlockLane<'m, B, SIZE> {
     }
 
     /// The first that was put, if one is in it.
-    pub fn take(&self) -> Option<Block<'m, B, SIZE>> {
+    #[optimize(speed)] pub fn take(&self) -> Option<Block<'m, B, SIZE>> {
         let UnderWay::Some {
             home,
             mut put,
@@ -722,7 +722,7 @@ impl<B> Clone for Group<B> {
 impl<B> Copy for Group<B> {}
 
 impl<B> PartialEq for Group<B> {
-    fn eq(&self, other: &Self) -> bool {
+    #[optimize(speed)] fn eq(&self, other: &Self) -> bool {
         self.index == other.index
     }
 }
@@ -816,11 +816,11 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     }
 
     /// Of the kept blocks, those not taken yet.
-    fn untaken(&self) -> usize {
+    #[optimize(speed)] fn untaken(&self) -> usize {
         self.streams.saturating_sub(self.held(Group::streams()))
     }
 
-    fn account(&self, group: Group<B>) -> &Account {
+    #[optimize(speed)] fn account(&self, group: Group<B>) -> &Account {
         group.index.entry(&self.groups)
     }
 
@@ -836,7 +836,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     ///
     /// # Errors
     /// [`BlockRefused`]: nothing changed.
-    pub fn take_as(&mut self, group: Group<B>) -> Result<Block<'m, B, SIZE>, BlockRefused> {
+    #[optimize(speed)] pub fn take_as(&mut self, group: Group<B>) -> Result<Block<'m, B, SIZE>, BlockRefused> {
         let place = self.placed(group)?;
         Ok(Block {
             place: Some(place),
@@ -846,7 +846,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     }
 
     /// The place of a free block, emptied, counted toward `group`.
-    fn placed(&mut self, group: Group<B>) -> Result<&'m mut Placed<'m, SIZE>, BlockRefused> {
+    #[optimize(speed)] fn placed(&mut self, group: Group<B>) -> Result<&'m mut Placed<'m, SIZE>, BlockRefused> {
         if self.free_for(group) == 0 {
             // What was let go since the last look may be one for it.
             self.take_home();
@@ -918,7 +918,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     }
 
     /// Let `block` go, and take home what was: it stops counting toward its group now.
-    pub fn give(&mut self, block: Block<'m, B, SIZE>) {
+    #[optimize(speed)] pub fn give(&mut self, block: Block<'m, B, SIZE>) {
         drop(block);
         self.take_home();
     }
@@ -926,7 +926,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     /// Take the blocks that were let go since the last look: only now does each stop counting
     /// toward its group.
     /// How many they were.
-    pub fn take_home(&mut self) -> usize {
+    #[optimize(speed)] pub fn take_home(&mut self) -> usize {
         self.home.loans.bell().take();
         let mut blocks = 0_usize;
         let mut came = self.home.came.replace(Chain::End);
@@ -941,20 +941,20 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
 
     /// The bell that a block or a loan rings as it is let go, since the last look: who waits for
     /// one polls it.
-    pub const fn homecoming(&self) -> &'m Bell {
+    #[optimize(speed)] pub const fn homecoming(&self) -> &'m Bell {
         self.home.loans.bell()
     }
 
     /// How many blocks `group` may take now.
     // Asked at several places of a turn: one body, not one in each.
     #[inline(never)]
-    pub fn free_for(&self, group: Group<B>) -> usize {
+    #[optimize(speed)] pub fn free_for(&self, group: Group<B>) -> usize {
         self.free_as(group).min(self.below_limit(group))
     }
 
     /// The free blocks, less those kept for the streams' group if `group` is
     /// another.
-    fn free_as(&self, group: Group<B>) -> usize {
+    #[optimize(speed)] fn free_as(&self, group: Group<B>) -> usize {
         if group == Group::streams() {
             self.free()
         } else {
@@ -963,7 +963,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     }
 
     /// How many blocks `group` is below its limit, free or not.
-    pub fn below_limit(&self, group: Group<B>) -> usize {
+    #[optimize(speed)] pub fn below_limit(&self, group: Group<B>) -> usize {
         let account = self.account(group);
         account.limit.saturating_sub(account.held)
     }
@@ -985,12 +985,12 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
     }
 
     /// Blocks out of the pool that count toward `group`.
-    pub fn held(&self, group: Group<B>) -> usize {
+    #[optimize(speed)] pub fn held(&self, group: Group<B>) -> usize {
         self.account(group).held
     }
 
     /// How many blocks are free.
-    pub const fn free(&self) -> usize {
+    #[optimize(speed)] pub const fn free(&self) -> usize {
         self.free.count()
     }
 

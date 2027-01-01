@@ -138,19 +138,19 @@ impl<'id, I: InterfaceRole> PeerKey<'id, I> {
     }
 
     /// Its place, by which the port's chains name it.
-    pub(super) const fn at(&self) -> ChainKey {
+    #[optimize(speed)] pub(super) const fn at(&self) -> ChainKey {
         ChainKey::Pairwise(self.place.at())
     }
 
     /// The installed key; none without one.
-    pub(super) const fn installed(&self) -> Option<KeySerial> {
+    #[optimize(speed)] pub(super) const fn installed(&self) -> Option<KeySerial> {
         match self.place.seen() {
             KeyNow::Installed(live) => Some(live.transmit.serial()),
             KeyNow::Empty(_) => None,
         }
     }
 
-    pub(super) const fn is(&self) -> KeyIs {
+    #[optimize(speed)] pub(super) const fn is(&self) -> KeyIs {
         match self.place.seen() {
             KeyNow::Empty(Next::Nothing) => KeyIs::Empty,
             KeyNow::Installed(Live {

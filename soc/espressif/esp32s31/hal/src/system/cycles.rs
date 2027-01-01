@@ -47,11 +47,11 @@ impl CycleCounter {
 impl SettleCounter for CycleCounter {
     type Counter = HartCycles;
 
-    fn cycles(&self, limit: SettleLimit) -> Ticks<HartCycles> {
+    #[optimize(speed)] fn cycles(&self, limit: SettleLimit) -> Ticks<HartCycles> {
         self.micro.wrapping_mul(limit.micros())
     }
 
-    fn sample(&self) -> Reading<HartCycles> {
+    #[optimize(speed)] fn sample(&self) -> Reading<HartCycles> {
         #[cfg(target_arch = "riscv32")]
         {
             oer_portable_machine_riscv::cycle32()

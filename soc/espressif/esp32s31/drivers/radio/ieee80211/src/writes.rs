@@ -156,7 +156,7 @@ impl Interface {
     }
 
     /// Whether the interface's rule asks for `head`.
-    fn asks(&self, head: &RxHead) -> Asked {
+    #[optimize(speed)] fn asks(&self, head: &RxHead) -> Asked {
         let Rule::Set {
             address,
             ref bss,
@@ -225,7 +225,7 @@ impl LinkWrites {
 
     /// Whether an interface's rule asks for the frame `head`: the MAC passes more than the rules
     /// say.
-    pub fn asks(&self, head: &RxHead) -> Asked {
+    #[optimize(speed)] pub fn asks(&self, head: &RxHead) -> Asked {
         match (self.station.asks(head), self.access_point.asks(head)) {
             (Asked::ByNone, Asked::ByNone) => Asked::ByNone,
             (Asked::For, _) | (_, Asked::For) => Asked::For,
@@ -247,7 +247,7 @@ impl LinkWrites {
 
     /// The MAC's time, by `now`, where a round's beginning is asked for: while a removed key's frame
     /// may lie before the rounds ([`Self::round_emptied`]).
-    pub fn round_begins(&self, now: impl FnOnce() -> Reading<MacTime>) -> Option<Reading<MacTime>> {
+    #[optimize(speed)] pub fn round_begins(&self, now: impl FnOnce() -> Reading<MacTime>) -> Option<Reading<MacTime>> {
         self.removals()
             .iter()
             .any(|keys| matches!(keys, Keys::Removed(_)))

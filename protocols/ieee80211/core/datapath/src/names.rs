@@ -74,7 +74,7 @@ impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
     }
 
     /// The names over a radio of `PEERS` peers of `peers`, which are places of the interface's.
-    pub(crate) fn names<const PEERS: usize>(peers: PeerSet<COUNT>) -> PeerSet<PEERS> {
+    #[optimize(speed)] pub(crate) fn names<const PEERS: usize>(peers: PeerSet<COUNT>) -> PeerSet<PEERS> {
         peers.placed(Self(Index::FIRST, PhantomData).peer::<PEERS>().index())
     }
 
@@ -162,7 +162,7 @@ impl<I: InterfaceRole, const COUNT: usize> QueueOf<I, COUNT> {
         self.tid
     }
 
-    pub(crate) fn category(self) -> WmmAccessCategory {
+    #[optimize(speed)] pub(crate) fn category(self) -> WmmAccessCategory {
         self.tid.access_category()
     }
 

@@ -64,7 +64,7 @@ pub(super) enum Vector {
 
 impl Vector {
     /// The PPDU's program behind `protection`, with the queue's `settings`.
-    pub(super) fn program(
+    #[optimize(speed)] pub(super) fn program(
         self,
         protection: Protection,
         settings: MacTxQueueSettings,
@@ -109,7 +109,7 @@ impl Vector {
 }
 
 /// The single `ppdu` whose frame is `psdu`.
-pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
+#[optimize(speed)] pub(super) fn single<K: Ieee80211Capabilities, const BYTES: usize>(
     ppdu: SinglePpdu<'_, K>,
     psdu: TxPsdu<BYTES>,
 ) -> Vector {
@@ -149,7 +149,7 @@ const NO_NEXT: MacMinimumMpduLength = MacMinimumMpduLength::octets(U32::ZERO);
 
 /// The container a single of `ppdu`'s format is sent in, which its frame's
 /// entry names: an HE single is an S-MPDU.
-pub(super) fn container<K>(ppdu: SinglePpdu<'_, K>) -> TxContainer {
+#[optimize(speed)] pub(super) fn container<K>(ppdu: SinglePpdu<'_, K>) -> TxContainer {
     match ppdu {
         Single::Acked(rate) if matches!(rate.phy(), SinglePhy::He(_)) => TxContainer::HeSingleMpdu,
         Single::Unanswered(_) | Single::BlockAckReq(_) | Single::Acked(_) => TxContainer::Mpdu,
@@ -168,7 +168,7 @@ pub(super) struct Ampdu {
 /// The least octets between two subframes' starts of `ppdu`, as the MAC's
 /// fields and the count of its frames' delimiters hold them: one number, by
 /// which both go.
-pub(super) fn minimum<K: Ieee80211Capabilities>(
+#[optimize(speed)] pub(super) fn minimum<K: Ieee80211Capabilities>(
     ppdu: &AggregatePpdu<'_, K>,
 ) -> MacMinimumMpduLength {
     MacMinimumMpduLength::octets(ppdu.minimum.field::<{ MacMinimumMpduLength::WIDTH }>())
@@ -182,7 +182,7 @@ pub(super) enum Burst {
 }
 
 /// The aggregate `ppdu`, none of its frames linked.
-pub(super) fn burst<K: Ieee80211Capabilities>(ppdu: &AggregatePpdu<'_, K>) -> Burst {
+#[optimize(speed)] pub(super) fn burst<K: Ieee80211Capabilities>(ppdu: &AggregatePpdu<'_, K>) -> Burst {
     match ppdu.rate.phy() {
         AmpduPhy::Ht(rate) => Burst::Ht(HtRates::<K>::mac(rate), minimum(ppdu)),
         AmpduPhy::He(HeSu { rate, color }) => {
@@ -193,7 +193,7 @@ pub(super) fn burst<K: Ieee80211Capabilities>(ppdu: &AggregatePpdu<'_, K>) -> Bu
 
 impl Burst {
     /// The aggregate linked as `ampdu`.
-    pub(super) fn of(self, Ampdu { octets, count }: Ampdu) -> Vector {
+    #[optimize(speed)] pub(super) fn of(self, Ampdu { octets, count }: Ampdu) -> Vector {
         match self {
             Self::Ht(rate, minimum) => Vector::Ht {
                 rate,
@@ -213,7 +213,7 @@ impl Burst {
 }
 
 /// An HT PPDU's program.
-fn ht(
+#[optimize(speed)] fn ht(
     rate: MacHtRate,
     format: MacHtTxFormat,
     length: MacHtLength,
@@ -278,7 +278,7 @@ fn he(
 /// The control exchange of `protection`, at its rate and the power
 /// calibrated for it. Without one the queue's words hold the rate `of_data`
 /// the vendor gives the data's.
-fn control(
+#[optimize(speed)] fn control(
     protection: Protection,
     of_data: MacLegacyRate,
     powers: &TxPowerTable,
@@ -319,7 +319,7 @@ const fn legacy_control(rate: MacLegacyRate) -> MacLegacyRate {
 
 /// The control frame's rate the vendor gives an HT rate, either guard
 /// interval's ([`legacy_control`]'s `SOURCE:`).
-const fn ht_control(mcs: MacHtMcs) -> MacLegacyRate {
+#[optimize(speed)] const fn ht_control(mcs: MacHtMcs) -> MacLegacyRate {
     match mcs {
         MacHtMcs::Mcs0 => MacLegacyRate::Ofdm6M,
         MacHtMcs::Mcs1 | MacHtMcs::Mcs2 => MacLegacyRate::Ofdm12M,
@@ -410,7 +410,7 @@ impl<K: Ieee80211Capabilities> HtRates<K> {
     };
 
     /// `rate` in the MAC's words.
-    const fn mac(rate: HtRate) -> MacHtRate {
+    #[optimize(speed)] const fn mac(rate: HtRate) -> MacHtRate {
         const { Self::SENT };
         MacHtRate {
             mcs: match rate.mcs().index() {

@@ -118,7 +118,7 @@ impl MacSeen {
     }
 
     /// Everything the handler saw since the last take.
-    pub fn take(&mut self) -> MacInterruptSeenSet {
+    #[optimize(speed)] pub fn take(&mut self) -> MacInterruptSeenSet {
         self.seen.take()
     }
 
@@ -187,7 +187,7 @@ pub trait HandlerRaise {
 /// The MAC bank's handler: one entry over it ([`mac_entry`]), which pends from this handler's witness
 /// (`here`): who serves the ring for a receive (`Received`), the port's task for a
 /// chain's end and for what closes the line.
-pub fn wifi_interrupt<E, R, S, P>(
+#[optimize(speed)] pub fn wifi_interrupt<E, R, S, P>(
     events: &mut E,
     raise: &mut MacRaise<S, P>,
     here: Here<'_, R>,
@@ -213,7 +213,7 @@ where
 /// - for a first sample that held nothing.
 ///
 /// Where it parts from the vendor's handler: the pair `mac-interrupt` (`tools/vendor/run`).
-pub fn mac_entry<E: MacEvents, H: HandlerRaise>(events: &mut E, hears: &mut H) -> Leaves {
+#[optimize(speed)] pub fn mac_entry<E: MacEvents, H: HandlerRaise>(events: &mut E, hears: &mut H) -> Leaves {
     let mut status = events.status();
     let mut seen = E::seen(&status);
     if seen.is_empty() {
@@ -250,7 +250,7 @@ where
     S: HandlerPend<R>,
     P: HandlerPend<R>,
 {
-    fn raise(&mut self, seen: MacInterruptSeenSet) {
+    #[optimize(speed)] fn raise(&mut self, seen: MacInterruptSeenSet) {
         self.raise.raise(seen, &self.here);
     }
 
@@ -269,7 +269,7 @@ where
 
 impl<S, P> MacRaise<S, P> {
     /// Latch `seen`, and pend whom it is for.
-    fn raise<R: Entry>(&mut self, seen: MacInterruptSeenSet, here: &Here<'_, R>)
+    #[optimize(speed)] fn raise<R: Entry>(&mut self, seen: MacInterruptSeenSet, here: &Here<'_, R>)
     where
         S: HandlerPend<R>,
         P: HandlerPend<R>,

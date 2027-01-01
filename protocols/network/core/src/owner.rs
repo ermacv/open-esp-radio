@@ -117,13 +117,13 @@ pub enum Told {
 }
 
 /// Tell `port` that `grant`'s work waits, and hear whether there is a way for it.
-fn raised<B, P: FramePort>(port: &mut P, grant: &Grant<B>) -> Way {
+#[optimize(speed)] fn raised<B, P: FramePort>(port: &mut P, grant: &Grant<B>) -> Way {
     let (destination, dscp) = grant.goes_to();
     port.raise(destination, P::priority(dscp))
 }
 
 /// Whether a buffer for `asked` is for a frame of that DSCP to `destination`.
-fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> bool {
+#[optimize(speed)] fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> bool {
     asked.has(destination, P::priority(dscp))
 }
 
@@ -230,7 +230,7 @@ impl<
 
     /// Tell the port of the datagram `work` of `socket`, which the core just took.
     #[inline(never)]
-    pub fn tell<P: FramePort>(
+    #[optimize(speed)] pub fn tell<P: FramePort>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -256,7 +256,7 @@ impl<
     /// datagram [`Outcome::Unreachable`](crate::Outcome::Unreachable). The first that waits comes
     /// back, for [`Self::publish`].
     #[inline(never)]
-    pub fn raise<P: FramePort, C: Count + ?Sized>(
+    #[optimize(speed)] pub fn raise<P: FramePort, C: Count + ?Sized>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -330,7 +330,7 @@ impl<
     ///
     /// # Errors
     /// [`Unsent`]: without a buffer `next` is as it was, and else it expects nothing.
-    pub fn publish<P: FramePort, C: Count + ?Sized>(
+    #[optimize(speed)] pub fn publish<P: FramePort, C: Count + ?Sized>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -378,7 +378,7 @@ impl<
 
     /// Fill the next buffer that the port lends with what `next` expects, or, where the buffer is not for that,
     /// with what `another` finds for it.
-    fn fill<P: FramePort, C: Count + ?Sized>(
+    #[optimize(speed)] fn fill<P: FramePort, C: Count + ?Sized>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -462,7 +462,7 @@ impl<
     }
 
     /// Advance to `now`; see [`Core::tick`]. What waited too long ends.
-    pub fn tick(
+    #[optimize(speed)] pub fn tick(
         &mut self,
         port: &impl FramePort,
         now: Instant,
@@ -476,13 +476,13 @@ impl<
     }
 
     /// Tell the core the port's link at `now`; see [`Core::link`].
-    pub fn observe_link(&mut self, port: &impl FrameSource, now: Instant) -> LinkNews {
+    #[optimize(speed)] pub fn observe_link(&mut self, port: &impl FrameSource, now: Instant) -> LinkNews {
         self.core.link(now, port.link())
     }
 
     /// Whether a link of the port came or went since [`Self::observe_link`]: a port that reads its links with its
     /// frames has them in the middle of a turn.
-    pub fn link_news(&self, port: &impl FrameSource) -> LinkNews {
+    #[optimize(speed)] pub fn link_news(&self, port: &impl FrameSource) -> LinkNews {
         self.core.link_news(port.link())
     }
 
@@ -492,7 +492,7 @@ impl<
     }
 
     /// See [`Core::configuration_changes`].
-    pub const fn configuration_changes(&self) -> u32 {
+    #[optimize(speed)] pub const fn configuration_changes(&self) -> u32 {
         self.core.configuration_changes()
     }
 
@@ -508,7 +508,7 @@ impl<
     }
 
     /// See [`Core::poll_deadline`].
-    pub fn poll_deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub fn poll_deadline(&self) -> Option<Instant> {
         self.core.poll_deadline()
     }
 
@@ -559,7 +559,7 @@ impl<
     /// dropped with [`NotLent`] counted, and its buffer stays the port's.
     /// `count` hears a refusal for want of credit with the loans then out
     /// ([`Count::no_credit`]).
-    pub fn take_frame<P, C: Count + ?Sized>(
+    #[optimize(speed)] pub fn take_frame<P, C: Count + ?Sized>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -638,7 +638,7 @@ impl<
 
     /// Give the port blocks to copy into, for as many frames as it has a cell for, counted toward
     /// `group`: never the pool's last one, which control work needs.
-    pub fn give_places<P>(&mut self, port: &mut P, group: Group<B>, _right: CopyPlaces<SIZE>)
+    #[optimize(speed)] pub fn give_places<P>(&mut self, port: &mut P, group: Group<B>, _right: CopyPlaces<SIZE>)
     where
         P: FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
     {
@@ -695,7 +695,7 @@ impl<
     }
 
     /// See [`Core::next_end`].
-    pub fn next_end<C: Count + ?Sized>(
+    #[optimize(speed)] pub fn next_end<C: Count + ?Sized>(
         &mut self,
         ends: &Ends<B>,
         count: &C,
@@ -704,7 +704,7 @@ impl<
     }
 
     /// The writes of the neighbors until now.
-    pub fn neighbor_writes(&self) -> NeighborWrites {
+    #[optimize(speed)] pub fn neighbor_writes(&self) -> NeighborWrites {
         self.core.neighbor_writes()
     }
 
@@ -717,7 +717,7 @@ impl<
     ///
     /// # Errors
     /// [`SendRefused`], with the block.
-    pub fn send(
+    #[optimize(speed)] pub fn send(
         &mut self,
         now: Instant,
         socket: &SocketId<B>,
@@ -732,7 +732,7 @@ impl<
     ///
     /// # Errors
     /// [`StaleSocket`].
-    pub fn receive(
+    #[optimize(speed)] pub fn receive(
         &mut self,
         socket: &SocketId<B>,
     ) -> Result<Option<Arrival<'m, B, SIZE>>, StaleSocket> {
@@ -792,7 +792,7 @@ impl<
     }
 
     /// The pool, for blocks to fill and blocks to give back.
-    pub const fn pool(&mut self) -> &mut Pool<'m, B, SIZE> {
+    #[optimize(speed)] pub const fn pool(&mut self) -> &mut Pool<'m, B, SIZE> {
         &mut self.pool
     }
 
@@ -883,7 +883,7 @@ impl<
     ///
     /// # Errors
     /// [`WriteRefused`], with the block.
-    pub fn write(
+    #[optimize(speed)] pub fn write(
         &mut self,
         now: Instant,
         id: &ConnectionId<B>,
@@ -897,7 +897,7 @@ impl<
     /// # Errors
     /// [`NoBlock`]: there is text, and it needs a block that the pool has not: the
     /// next read after one came back has it.
-    pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, NoBlock> {
+    #[optimize(speed)] pub fn read(&mut self, id: &ConnectionId<B>) -> Result<Read<'m, B, SIZE>, NoBlock> {
         self.core.read(id, &mut self.pool)
     }
 
@@ -917,12 +917,12 @@ impl<
     }
 
     /// See [`Core::progress`].
-    pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
+    #[optimize(speed)] pub fn progress(&self, id: &ConnectionId<B>) -> Progress {
         self.core.progress(id)
     }
 
     /// See [`Core::stored`].
-    pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
+    #[optimize(speed)] pub fn stored(&self, id: &ConnectionId<B>) -> Stored {
         self.core.stored(id)
     }
 
@@ -930,7 +930,7 @@ impl<
     ///
     /// # Errors
     /// [`NotEnded`], with the connection.
-    pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
+    #[optimize(speed)] pub fn take_end(&mut self, id: ConnectionId<B>) -> Result<End, NotEnded<B>> {
         self.core.take_end(id, &mut self.pool)
     }
 }

@@ -42,7 +42,7 @@ pub struct IndexError {
 
 impl<const COUNT: usize> Index<COUNT> {
     /// The index `index`, if it is below `COUNT`.
-    pub const fn new(index: usize) -> Result<Self, IndexError> {
+    #[optimize(speed)] pub const fn new(index: usize) -> Result<Self, IndexError> {
         if index < COUNT {
             Ok(Self(index))
         } else {
@@ -129,7 +129,7 @@ impl<const COUNT: usize> Index<COUNT> {
     /// let ones = oer_portable_values_bounded::Index::<64>::ones(7);
     /// # let _ = ones;
     /// ```
-    pub const fn ones(word: u64) -> Self {
+    #[optimize(speed)] pub const fn ones(word: u64) -> Self {
         const {
             if COUNT <= u64::BITS as usize {
                 panic!("every count of a word's ones is below the bound");
@@ -148,7 +148,7 @@ impl<const COUNT: usize> Index<COUNT> {
     /// let run = oer_portable_values_bounded::Index::<64>::trailing_ones(7);
     /// # let _ = run;
     /// ```
-    pub const fn trailing_ones(word: u64) -> Self {
+    #[optimize(speed)] pub const fn trailing_ones(word: u64) -> Self {
         const {
             if COUNT <= u64::BITS as usize {
                 panic!("every run of a word's ones is below the bound");
@@ -185,7 +185,7 @@ impl<const COUNT: usize> Index<COUNT> {
     /// let index = oer_portable_values_bounded::Index::<0>::residue(7);
     /// # let _ = index;
     /// ```
-    pub fn residue(value: usize) -> Self {
+    #[optimize(speed)] pub fn residue(value: usize) -> Self {
         Self(value % Self::LENGTH)
     }
 
@@ -204,7 +204,7 @@ impl<const COUNT: usize> Index<COUNT> {
     };
 
     /// The index after this one; `None` past the last.
-    pub const fn next(self) -> Option<Self> {
+    #[optimize(speed)] pub const fn next(self) -> Option<Self> {
         match self.0.checked_add(1) {
             Some(next) if next < COUNT => Some(Self(next)),
             _ => None,
@@ -221,7 +221,7 @@ impl<const COUNT: usize> Index<COUNT> {
 
     /// `amount` indices on, wrapping at `COUNT`: a ring's walk.
     #[must_use]
-    pub fn advance(self, amount: usize) -> Self {
+    #[optimize(speed)] pub fn advance(self, amount: usize) -> Self {
         let amount = amount % Self::LENGTH;
         // `self.0 < COUNT`, so `COUNT - self.0` does not wrap.
         let remaining = COUNT.wrapping_sub(self.0);
@@ -234,7 +234,7 @@ impl<const COUNT: usize> Index<COUNT> {
 
     /// The index before, wrapping at `COUNT`: a ring's step back.
     #[must_use]
-    pub const fn retreat(self) -> Self {
+    #[optimize(speed)] pub const fn retreat(self) -> Self {
         Self(if self.0 == 0 {
             COUNT.wrapping_sub(1)
         } else {
@@ -244,7 +244,7 @@ impl<const COUNT: usize> Index<COUNT> {
 
     /// How many indices on `end` lies around the ring, below `COUNT`.
     #[must_use]
-    pub const fn distance_to(self, end: Self) -> usize {
+    #[optimize(speed)] pub const fn distance_to(self, end: Self) -> usize {
         if end.0 >= self.0 {
             end.0.wrapping_sub(self.0)
         } else {

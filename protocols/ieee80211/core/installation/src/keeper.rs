@@ -239,7 +239,7 @@ impl<'id, C, T> Keeper<'id, C, T> {
 impl<'id, C: Copy, T> Keeper<'id, C, T> {
     /// Take the next command that `next` gives, while the radio is at rest: `None` when it is not or
     /// nothing is there. What lies in the lane meanwhile waits for the end of what is under way.
-    pub fn take(
+    #[optimize(speed)] pub fn take(
         &mut self,
         next: impl FnOnce() -> Option<(T, RadioWord<T, C>)>,
         up: &mut impl FnMut(T, RadioEndWord),

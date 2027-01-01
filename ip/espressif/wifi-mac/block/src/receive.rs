@@ -104,7 +104,7 @@ pub struct Standing<const N: usize> {
 
 /// The walker's cursor `words`, resolved against the ring of `N` descriptors at `base`. Zero is no
 /// descriptor's: the table lies off an address with zero low bits.
-fn cursor<M: DmaWindow, const N: usize>(
+#[optimize(speed)] fn cursor<M: DmaWindow, const N: usize>(
     words: CursorWords,
     base: DmaWindowAddress<M>,
 ) -> Cursor<N> {
@@ -462,7 +462,7 @@ where
 
     /// One service of the ring: its order and its atoms, lent together
     /// ([`Service::walk`]); the doorbell's settles count on `counter`.
-    pub fn service<'r, K: SettleCounter + ?Sized>(
+    #[optimize(speed)] pub fn service<'r, K: SettleCounter + ?Sized>(
         &'r mut self,
         counter: &'r K,
     ) -> Service<'r, B, BYTES, N, W, K> {
@@ -504,7 +504,7 @@ where
     K: SettleCounter + ?Sized,
 {
     /// The order's walk over the atoms: the cursor read once.
-    pub fn walk(&mut self) -> Walk<'_, N, Atoms<'r, B, BYTES, N, W, K>> {
+    #[optimize(speed)] pub fn walk(&mut self) -> Walk<'_, N, Atoms<'r, B, BYTES, N, W, K>> {
         self.list.walk(&mut self.atoms)
     }
 }
@@ -557,11 +557,11 @@ where
     K: SettleCounter + ?Sized,
 {
     /// The descriptor `at`.
-    fn descriptor(&self, at: Index<N>) -> RxDescriptor<'_, B::Window> {
+    #[optimize(speed)] fn descriptor(&self, at: Index<N>) -> RxDescriptor<'_, B::Window> {
         RxDescriptor::of(at.entry(self.descriptors))
     }
 
-    fn doorbell(&mut self) -> Result<(), Unsettled> {
+    #[optimize(speed)] fn doorbell(&mut self) -> Result<(), Unsettled> {
         let walker = &mut *self.walker;
         walker.fence();
         walker.ring();
@@ -583,11 +583,11 @@ where
     type Single = Span<B>;
     type Last = LastBytes<B>;
 
-    fn cursor(&mut self) -> Cursor<N> {
+    #[optimize(speed)] fn cursor(&mut self) -> Cursor<N> {
         cursor(self.walker.cursor(), self.at.address())
     }
 
-    fn word(&self, at: Index<N>) -> Word {
+    #[optimize(speed)] fn word(&self, at: Index<N>) -> Word {
         let word = self.descriptor(at).word0();
         if word.rx_done() {
             Word::Done {
@@ -602,7 +602,7 @@ where
         self.descriptor(at).word0()
     }
 
-    fn single(&self, length: BufferBytes) -> Option<Span<B>> {
+    #[optimize(speed)] fn single(&self, length: BufferBytes) -> Option<Span<B>> {
         length
             .get()
             .checked_sub(FRAME_AT)
@@ -633,7 +633,7 @@ where
         )
     }
 
-    fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
+    #[optimize(speed)] fn rebind(&mut self, unit: Exchangeable<N, Span<B>>, spare: Handle<B>) -> Handle<B> {
         let at = unit.unit().first();
         let (spare, buffer) = self.arena.lend(spare);
         self.descriptor(at)
@@ -683,14 +683,14 @@ where
         }
     }
 
-    fn link(&mut self, tail: Index<N>, first: Index<N>) {
+    #[optimize(speed)] fn link(&mut self, tail: Index<N>, first: Index<N>) {
         let first = self.at.element(first);
         self.walker.fence();
         self.descriptor(tail).publish_next(Some(first));
         self.walker.fence();
     }
 
-    fn ring(&mut self) -> Rung {
+    #[optimize(speed)] fn ring(&mut self) -> Rung {
         match self.doorbell() {
             Ok(()) => Rung::Accepted,
             Err(Unsettled) => Rung::Pending,

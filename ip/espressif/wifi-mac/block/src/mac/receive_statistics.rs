@@ -123,7 +123,7 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): HW_WIFIMAC_PRIMARY_BUSY_MICROS_20261227,
     /// HW_WIFIMAC_PRIMARY_BUSY_HAS_OWN_FRAMES_20261228,
     /// HW_WIFIMAC_PRIMARY_BUSY_SEES_A_SHORT_FRAME_20261230.
-    pub fn channel_busy(&self) -> Reading<ChannelBusy> {
+    #[optimize(speed)] pub fn channel_busy(&self) -> Reading<ChannelBusy> {
         Reading::new(self.words.read_primary_busy_micros().value())
     }
 

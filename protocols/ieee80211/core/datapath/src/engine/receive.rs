@@ -316,7 +316,7 @@ where
 {
     /// The agreements' waits at the round's instant: a gap that ran out, an agreement
     /// nothing came under for its timeout.
-    pub(super) fn tick<P, N, C, const PEERS: usize>(
+    #[optimize(speed)] pub(super) fn tick<P, N, C, const PEERS: usize>(
         self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
     ) where
@@ -350,7 +350,7 @@ impl<H, const STAGING: usize> Slotted<STAGING> for UnitHandle<'_, H> {
 impl<'id, H, const STAGING: usize> Unit<STAGING> for UnitHandle<'id, H> {
     type Lendable = Lendable<'id, H>;
 
-    fn lendable(self) -> Result<Lendable<'id, H>, Self> {
+    #[optimize(speed)] fn lendable(self) -> Result<Lendable<'id, H>, Self> {
         match self {
             Self::Lendable(unit) => Ok(unit),
             last @ Self::Last(_) => Err(last),
@@ -373,7 +373,7 @@ impl Slotted<CONTEXTS> for WholeMsdu<'_> {
 }
 
 /// The line of the link that a unit came on, `sender` its peer.
-const fn link<const PEERS: usize>(sender: Option<(Peer<PEERS>, Carrying)>) -> Link<Peer<PEERS>> {
+#[optimize(speed)] const fn link<const PEERS: usize>(sender: Option<(Peer<PEERS>, Carrying)>) -> Link<Peer<PEERS>> {
     match sender {
         Some((peer, Carrying::Carrying)) => Link::Carrying(peer),
         Some((_, Carrying::Held)) | None => Link::Held,
@@ -406,7 +406,7 @@ impl<'n, L, N: Receives<L, PEERS>, const PEERS: usize> Takes for Of<'n, N, L, PE
         self.network.room(self.peer)
     }
 
-    fn give(self, first: First, most: NonZeroU16) -> Gives<Self::Cell, Self::Places> {
+    #[optimize(speed)] fn give(self, first: First, most: NonZeroU16) -> Gives<Self::Cell, Self::Places> {
         self.network.give(self.peer, first, most)
     }
 
@@ -443,7 +443,7 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
     Section<'s, 'p, 'id, P, N, C, PEERS>
 {
     /// Open a round over `port` at `now`.
-    fn open(
+    #[optimize(speed)] fn open(
         port: &'p mut P,
         network: &'s mut N,
         told: &'s mut C,
@@ -478,7 +478,7 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
 
     /// The port's places, `outside` of them taken outside the pressure rule. Those that a
     /// controller's units may still take are nobody else's.
-    fn places<const STAGING: usize>(&self, outside: Length<STAGING>) -> Places
+    #[optimize(speed)] fn places<const STAGING: usize>(&self, outside: Length<STAGING>) -> Places
     where
         C: Told<'id, P::Lent, P::Meta, PEERS>,
     {
@@ -489,7 +489,7 @@ impl<'s, 'p, 'id, P: DataPlanePort<'id>, N, C, const PEERS: usize>
     }
 
     /// The staged unit of `handle`, as it was received.
-    pub(super) fn view<'u>(
+    #[optimize(speed)] pub(super) fn view<'u>(
         &'u self,
         handle: &'u UnitHandle<'id, P::Held>,
     ) -> Received<'u, P::Meta> {
@@ -605,7 +605,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     }
 
     /// Whether the next round reads the ring.
-    pub(super) fn reading(&self) -> Reading {
+    #[optimize(speed)] pub(super) fn reading(&self) -> Reading {
         self.delivery.pressure.reading()
     }
 
@@ -642,12 +642,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     }
 
     /// When the oldest of what waits for the network is late.
-    pub(super) fn bound(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(super) fn bound(&self) -> Option<Instant> {
         self.delivery.pressure.bound()
     }
 
     /// One round over `port` for the interfaces `parts`.
-    pub(super) fn round<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] pub(super) fn round<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         network: &mut N,
@@ -752,7 +752,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     }
 
     /// What waits for the network goes, as far as that has room.
-    fn waits_go<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] fn waits_go<P, N, C, S, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         parts: &mut S,
@@ -831,7 +831,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
 
     /// Take the staged unit of `handle`, which is for the interface of `links`; the others'
     /// agreements retain `others`. Whether it is kept in the last place.
-    pub(super) fn staged<
+    #[optimize(speed)] pub(super) fn staged<
         P,
         N,
         C,
@@ -1089,7 +1089,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
 
     /// Deliver what the reorder of `links` released, in its order, behind what waits;
     /// a held link's is refused. The other interfaces' agreements retain `others`.
-    pub(super) fn ready<
+    #[optimize(speed)] pub(super) fn ready<
         P,
         N,
         C,
@@ -1157,7 +1157,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
     ///
     /// The packet number is read here, before a delivery writes Ethernet
     /// addresses over its header; what waits for the network was checked.
-    fn next_in_order<P, N, C, I, const PEERS: usize, const COUNT: usize, const GROUPS: usize>(
+    #[optimize(speed)] fn next_in_order<P, N, C, I, const PEERS: usize, const COUNT: usize, const GROUPS: usize>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         sender: &mut Sender<'_, '_, 'id, I, COUNT, GROUPS>,
@@ -1249,7 +1249,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
 
     /// Carry out what the core decided, in the open `round`. What the network gave is in the decision, and is the way
     /// to it.
-    fn carry<P, C, S, const PEERS: usize>(
+    #[optimize(speed)] fn carry<P, C, S, const PEERS: usize>(
         &mut self,
         round: &mut Round<'_, 'id, P>,
         decision: Decided<'r, 'id, H, C, S, PEERS>,
@@ -1311,7 +1311,7 @@ fn copy<M>(unit: Received<'_, M>, msdus: Msdus, skip: u16, mut places: impl Copi
 
 /// What the unit of `view` needs of the network, from its bytes. `own` is the
 /// address of the interface that it is for.
-fn need<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Need<Msdus> {
+#[optimize(speed)] fn need<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Need<Msdus> {
     match msdus(view, own) {
         Ok(msdus) => Need::Data(msdus, msdus.count()),
         Err(reason) => Need::Unread(reason),
@@ -1359,7 +1359,7 @@ enum Route<'a, 's, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
 
 impl<I, const COUNT: usize, const GROUPS: usize> Route<'_, '_, '_, '_, I, COUNT, GROUPS> {
     /// The lane of the agreement that the unit is of, when there is one.
-    fn lane(&self) -> Option<RxLane<COUNT>> {
+    #[optimize(speed)] fn lane(&self) -> Option<RxLane<COUNT>> {
         match self {
             Self::Data(_, arrival) => arrival.as_ref().map(|arrival| arrival.lane),
             Self::Window(lane, _) => Some(*lane),
@@ -1375,7 +1375,7 @@ impl<I, const COUNT: usize, const GROUPS: usize> Route<'_, '_, '_, '_, I, COUNT,
 
     /// The lane whose agreement `view`, which goes this way, takes for granted: a BlockAckReq does,
     /// and data that asks for a BlockAck alone.
-    fn uses_agreement<M>(&self, view: &Received<'_, M>) -> Option<RxLane<COUNT>> {
+    #[optimize(speed)] fn uses_agreement<M>(&self, view: &Received<'_, M>) -> Option<RxLane<COUNT>> {
         match self {
             Self::Window(lane, _) => Some(*lane),
             Self::Data(_, Some(arrival)) => {
@@ -1475,7 +1475,7 @@ where
 
 /// The lane of the agreement that a data frame of `peer` is of: an individually addressed QoS
 /// frame's.
-fn agreement_lane<I: InterfaceRole, const COUNT: usize>(
+#[optimize(speed)] fn agreement_lane<I: InterfaceRole, const COUNT: usize>(
     header: &RxHeader,
     peer: PeerOf<I, COUNT>,
 ) -> Option<RxLane<COUNT>> {
@@ -1489,7 +1489,7 @@ fn agreement_lane<I: InterfaceRole, const COUNT: usize>(
 /// How a whole data frame of `peer`, of `age`, arrives at the agreement that
 /// would order it: an individually addressed QoS frame's (IEEE Std
 /// 802.11-2024, 10.25.6).
-fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
+#[optimize(speed)] fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
     peer: PeerOf<I, COUNT>,
@@ -1509,7 +1509,7 @@ fn ordered<M: RxMetadata, I: InterfaceRole, const COUNT: usize>(
 /// How a frame came. A port that does not say is taken to have given a frame
 /// of an aggregate: the narrower reading, after which an unnumbered frame
 /// moves no window.
-const fn carried(meta: &RxMeta) -> Carried {
+#[optimize(speed)] const fn carried(meta: &RxMeta) -> Carried {
     let he = matches!(
         meta.rate,
         RxEvidence::HardwareObserved(PhyRate::He(_))
@@ -1526,7 +1526,7 @@ const fn carried(meta: &RxMeta) -> Carried {
 /// The route of a staged unit. Of data it takes nothing: a frame's packet number
 /// and Sequence Control are taken as it leaves the reorder ([`accept`]). A management frame waits
 /// for none, and its number is taken here.
-fn route<'a, 's, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: usize>(
+#[optimize(speed)] fn route<'a, 's, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: usize>(
     (view, header): (&Received<'_, M>, &RxHeader),
     stay: Stay,
     sender: Option<&'a mut Sender<'s, 'r, 'id, I, COUNT, GROUPS>>,
@@ -1682,7 +1682,7 @@ where
 
 /// Whether a frame is a part of its MSDU: more follow, or it is not the
 /// first.
-const fn fragment(header: &RxHeader) -> bool {
+#[optimize(speed)] const fn fragment(header: &RxHeader) -> bool {
     header.control.more_fragments() || header.sequence_control.fragment().get() != 0
 }
 
@@ -1745,7 +1745,7 @@ fn joined<'m, M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 /// Whether a data frame is this interface's own group frame, which its
 /// access point sent to the whole BSS, the interface with it (IEEE Std
 /// 802.11-2024, 10.3.6). An A-MSDU's Address 3 names no source.
-fn returned(header: &RxHeader, own: Eui48) -> bool {
+#[optimize(speed)] fn returned(header: &RxHeader, own: Eui48) -> bool {
     header.control.ds() == 2
         && !individual(header)
         && header.address3 == own
@@ -1753,7 +1753,7 @@ fn returned(header: &RxHeader, own: Eui48) -> bool {
 }
 
 /// Whether a frame is addressed to one station.
-const fn individual(header: &RxHeader) -> bool {
+#[optimize(speed)] const fn individual(header: &RxHeader) -> bool {
     IndividualAddress::new(header.receiver).is_some()
 }
 
@@ -1768,7 +1768,7 @@ struct Numbered {
 /// for; `None` for an unprotected frame. The address decides the key and the
 /// CCMP header has to name the same: a group key's holder, which is every
 /// client of a BSS, sends no individually addressed frame with it.
-fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbered>, RxRefusal> {
+#[optimize(speed)] fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbered>, RxRefusal> {
     if !header.control.protected() {
         return Ok(None);
     }
@@ -1804,7 +1804,7 @@ fn numbered<M>(view: &Received<'_, M>, header: &RxHeader) -> Result<Option<Numbe
 /// ended, which its window does not know. A frame of the agreement that is no repeat never meets it:
 /// the filter knows the last number taken alone, and that of a retry. Linux's mac80211 filters them
 /// so too. The owner's word, 2026-12-26.
-fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
+#[optimize(speed)] fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     header: &RxHeader,
     sender: &mut Sender<'_, '_, '_, I, COUNT, GROUPS>,
@@ -1844,7 +1844,7 @@ fn look<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 /// lane's highest from now on, its Sequence Control the last accepted of
 /// its sequence space, and a frame under the sender's own key says that it was here at `now`.
 /// The key it came under; none, unprotected.
-fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
+#[optimize(speed)] fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     view: &Received<'_, M>,
     sender: &mut Sender<'_, '_, '_, I, COUNT, GROUPS>,
     now: Instant,
@@ -1878,7 +1878,7 @@ fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
 
 /// Whether a data frame is EAPOL: one MSDU of its EtherType. Inside an
 /// A-MSDU it is refused with the unit ([`RxRefusal::AggregatedEapol`]).
-fn eapol<M>(view: &Received<'_, M>) -> bool {
+#[optimize(speed)] fn eapol<M>(view: &Received<'_, M>) -> bool {
     matches!(only_ether_type(view), Some(EtherType::EAPOL))
 }
 
@@ -1905,7 +1905,7 @@ const fn verified(crypto: RxEvidence<RxCryptoStatus>) -> Result<(), RxRefusal> {
 /// when protected, the CCMP header the port keeps; to the end of the bytes
 /// (the port's bytes end at the body: a MIC the hardware checked is not in
 /// them).
-fn payload_of<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
+#[optimize(speed)] fn payload_of<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
     let hidden = if header.control.protected() {
         CCMP_HEADER_LEN
     } else {
@@ -1916,7 +1916,7 @@ fn payload_of<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
 
 /// The body of the data MPDU of `header` in `bytes`, when it carries whole MSDUs between a station and
 /// its access point; `None` of any other. The header was read once, as the unit was staged.
-fn whole_body<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
+#[optimize(speed)] fn whole_body<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
     let whole = header.control.carries_msdu()
         && !header.control.more_fragments()
         && header.sequence_control.fragment().get() == 0;
@@ -1926,7 +1926,7 @@ fn whole_body<'f>(header: &RxHeader, bytes: &'f [u8]) -> Option<&'f [u8]> {
 
 /// How a data frame is addressed, from its DS bits: from the DS to a
 /// station, or to the DS from a client (IEEE Std 802.11-2024, 9.2.4.1.4).
-const fn role_of(header: &RxHeader) -> DataInterfaceRole {
+#[optimize(speed)] const fn role_of(header: &RxHeader) -> DataInterfaceRole {
     match header.control.ds() {
         2 => DataInterfaceRole::Station,
         _ => DataInterfaceRole::AccessPoint,
@@ -1934,7 +1934,7 @@ const fn role_of(header: &RxHeader) -> DataInterfaceRole {
 }
 
 /// The EtherType of a data frame of one MSDU, when it decapsulates.
-fn only_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
+#[optimize(speed)] fn only_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
     let RxHead::Frame(header) = view.head else {
         return None;
     };
@@ -1990,7 +1990,7 @@ fn subframe(
 /// Where the MSDUs of a data unit lie, read whole. A group's that the interface at `own` sent
 /// itself is left out of an A-MSDU, whose others go on (IEEE Std 802.11-2024, 10.2.8); alone it was
 /// refused before the reorder ([`returned`]).
-fn msdus<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Result<Msdus, RxRefusal> {
+#[optimize(speed)] fn msdus<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Result<Msdus, RxRefusal> {
     let RxHead::Frame(header) = view.head else {
         return Err(RxRefusal::Undecapsulable);
     };

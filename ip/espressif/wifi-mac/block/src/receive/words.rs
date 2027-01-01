@@ -73,7 +73,7 @@ const fn offset(address: usize) -> AddressLow {
 
 impl<P: Placement> Walking<P> {
     /// Order descriptor memory and MMIO at a hardware ownership boundary.
-    pub(super) fn order_device_accesses(&mut self) {
+    #[optimize(speed)] pub(super) fn order_device_accesses(&mut self) {
         self.0.order(Fence::All);
     }
 
@@ -104,17 +104,17 @@ impl<P: Placement> Walking<P> {
         });
     }
 
-    pub(super) fn mac_rx_last_descriptor_low(&self) -> AddressLow {
+    #[optimize(speed)] pub(super) fn mac_rx_last_descriptor_low(&self) -> AddressLow {
         self.0.read_rx_last_descriptor().address_low()
     }
 
-    pub(super) fn mac_rx_next_descriptor_low(&self) -> AddressLow {
+    #[optimize(speed)] pub(super) fn mac_rx_next_descriptor_low(&self) -> AddressLow {
         self.0.read_rx_next_descriptor().address_low()
     }
 
     /// Whether the append/reload doorbell is still pending: the hardware
     /// clears it when it accepts the request.
-    pub(super) fn mac_rx_reload_pending(&self) -> bool {
+    #[optimize(speed)] pub(super) fn mac_rx_reload_pending(&self) -> bool {
         self.0.rx_control_append_descriptor_reload_pending()
     }
 
@@ -149,7 +149,7 @@ impl<P: Placement> Walking<P> {
     ///
     /// SOURCE(esp32s31): complete `libpp.a[hal_mac_rx.o]::hal_mac_rx_set_dscr_reload`, run against this
     /// (`BLOB_LIBPP_RX_WALKER_RUN_20261228`).
-    pub(super) fn request_mac_rx_descriptor_reload(&mut self) {
+    #[optimize(speed)] pub(super) fn request_mac_rx_descriptor_reload(&mut self) {
         self.0.trigger_rx_control_append_descriptor_reload();
     }
 

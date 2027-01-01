@@ -91,7 +91,7 @@ impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
     }
 
     /// The place among its interface's.
-    pub const fn at(&self) -> PairwiseAt {
+    #[optimize(speed)] pub const fn at(&self) -> PairwiseAt {
         match &self.state {
             KeyState::Empty(slot, _) => slot.at,
             KeyState::Installed(installed, _) => installed.at,
@@ -107,7 +107,7 @@ impl<'id, I, L, W> KeyPlace<'id, I, L, W> {
     }
 
     /// What the holder keeps in the place now, lent to read.
-    pub const fn seen(&self) -> KeyNow<&W, &L> {
+    #[optimize(speed)] pub const fn seen(&self) -> KeyNow<&W, &L> {
         match &self.state {
             KeyState::Empty(_, kept) => KeyNow::Empty(kept),
             KeyState::Installed(_, live) => KeyNow::Installed(live),
@@ -342,7 +342,7 @@ impl RuleIs {
     /// How the data of the interface's links is protected: the one place that says it. Without a rule
     /// it is that of a link under CCMP that has no key, so that nothing goes and nothing that came open
     /// is taken: no rule is no open network.
-    pub const fn protection(self) -> LinkProtection {
+    #[optimize(speed)] pub const fn protection(self) -> LinkProtection {
         match self {
             Self::Set(InterfaceProtection::Open) => LinkProtection::Open,
             Self::Off | Self::Set(InterfaceProtection::Ccmp128(_)) => LinkProtection::Ccmp,
@@ -387,7 +387,7 @@ impl<'id, I> RulePlace<'id, I> {
     }
 
     /// What the rule is.
-    pub const fn is(&self) -> RuleIs {
+    #[optimize(speed)] pub const fn is(&self) -> RuleIs {
         match self.state {
             RuleState::Off(_) => RuleIs::Off,
             RuleState::Set(_, protection) => RuleIs::Set(protection),
@@ -671,7 +671,7 @@ impl<'id, I, S, A> AgreementPlace<'id, I, S, A> {
     }
 
     /// What its holder keeps of it.
-    pub const fn data(&self) -> AgreementData<'_, S, A> {
+    #[optimize(speed)] pub const fn data(&self) -> AgreementData<'_, S, A> {
         match &self.state {
             AgreementState::Slot(_, data) => AgreementData::Slot(data),
             AgreementState::Running(_, data) => AgreementData::Running(data),
@@ -679,7 +679,7 @@ impl<'id, I, S, A> AgreementPlace<'id, I, S, A> {
     }
 
     /// The same, lent.
-    pub const fn data_mut(&mut self) -> AgreementDataMut<'_, S, A> {
+    #[optimize(speed)] pub const fn data_mut(&mut self) -> AgreementDataMut<'_, S, A> {
         match &mut self.state {
             AgreementState::Slot(_, data) => AgreementDataMut::Slot(data),
             AgreementState::Running(_, data) => AgreementDataMut::Running(data),
@@ -828,12 +828,12 @@ impl<'id> TransmitGate<'id> {
     }
 
     /// What the gate is.
-    pub const fn is(&self) -> GateIs {
+    #[optimize(speed)] pub const fn is(&self) -> GateIs {
         self.is
     }
 
     /// The view of the place's state.
-    pub const fn now(&mut self) -> GateNow<'_, 'id> {
+    #[optimize(speed)] pub const fn now(&mut self) -> GateNow<'_, 'id> {
         match self.is {
             GateIs::Shut => GateNow::Shut(ShutGate { place: self }),
             GateIs::Open => GateNow::Open(OpenGate { place: self }),

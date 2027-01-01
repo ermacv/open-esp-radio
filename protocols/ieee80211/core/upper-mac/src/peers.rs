@@ -24,7 +24,7 @@ impl<const COUNT: usize> PeerSet<COUNT> {
     };
 
     /// Those whose bit of `bits` is set, of the places of the table alone.
-    pub const fn from_bits(bits: u32) -> Self {
+    #[optimize(speed)] pub const fn from_bits(bits: u32) -> Self {
         let Self(every) = Self::ALL;
         Self(bits & every)
     }
@@ -33,11 +33,11 @@ impl<const COUNT: usize> PeerSet<COUNT> {
         1_u32.wrapping_shl(u32::from(place.to_u8()))
     }
 
-    pub fn insert(&mut self, place: Index<COUNT>) {
+    #[optimize(speed)] pub fn insert(&mut self, place: Index<COUNT>) {
         self.0 |= Self::bit(place);
     }
 
-    pub fn remove(&mut self, place: Index<COUNT>) {
+    #[optimize(speed)] pub fn remove(&mut self, place: Index<COUNT>) {
         self.0 &= !Self::bit(place);
     }
 
@@ -45,33 +45,33 @@ impl<const COUNT: usize> PeerSet<COUNT> {
         self.0 & Self::bit(place) != 0
     }
 
-    pub const fn is_empty(self) -> bool {
+    #[optimize(speed)] pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
     /// The same, as the places of a longer table in which these begin at `first`.
-    pub fn placed<const IN: usize>(self, first: Index<IN>) -> PeerSet<IN> {
+    #[optimize(speed)] pub fn placed<const IN: usize>(self, first: Index<IN>) -> PeerSet<IN> {
         PeerSet::from_bits(self.0.wrapping_shl(u32::from(first.to_u8())))
     }
 
     /// Those of either.
-    pub const fn or(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn or(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
     /// Those of both.
-    pub const fn and(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn and(self, other: Self) -> Self {
         Self(self.0 & other.0)
     }
 
     /// Those that `other` has not.
-    pub const fn less(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn less(self, other: Self) -> Self {
         Self(self.0 & !other.0)
     }
 
     /// The places, in their order. Each step takes out the very bit that it found, so the walk ends
     /// whatever the word holds.
-    pub fn each(self) -> impl Iterator<Item = Index<COUNT>> {
+    #[optimize(speed)] pub fn each(self) -> impl Iterator<Item = Index<COUNT>> {
         let mut left = self;
         core::iter::from_fn(move || {
             let first = left.first()?;
@@ -87,7 +87,7 @@ impl<const COUNT: usize> PeerSet<COUNT> {
     }
 
     /// The first of them.
-    pub fn first(self) -> Option<Index<COUNT>> {
+    #[optimize(speed)] pub fn first(self) -> Option<Index<COUNT>> {
         // Below `COUNT`: no other bit is set.
         let place = usize::try_from(self.0.trailing_zeros()).unwrap_or(0);
         (!self.is_empty()).then(|| Index::residue(place))
@@ -119,11 +119,11 @@ impl<P, const COUNT: usize> Places<COUNT> for [P; COUNT] {
 impl<P, const COUNT: usize> Places<COUNT> for Occupied<'_, [P; COUNT]> {
     type Place = P;
 
-    fn place(&self, at: Index<COUNT>) -> &P {
+    #[optimize(speed)] fn place(&self, at: Index<COUNT>) -> &P {
         at.entry(self)
     }
 
-    fn place_mut(&mut self, at: Index<COUNT>) -> &mut P {
+    #[optimize(speed)] fn place_mut(&mut self, at: Index<COUNT>) -> &mut P {
         at.slot(self)
     }
 }
@@ -155,11 +155,11 @@ impl<const COUNT: usize> Finds<COUNT> {
         time: PeerSet::EMPTY,
     };
 
-    fn changed(&mut self, at: Index<COUNT>) {
+    #[optimize(speed)] fn changed(&mut self, at: Index<COUNT>) {
         self.left.remove(at);
     }
 
-    fn found(&mut self, at: Index<COUNT>, found: Found) {
+    #[optimize(speed)] fn found(&mut self, at: Index<COUNT>, found: Found) {
         match found {
             Found::Plain => self.time.remove(at),
             Found::Timed => self.time.insert(at),
@@ -168,7 +168,7 @@ impl<const COUNT: usize> Finds<COUNT> {
         self.left.insert(at);
     }
 
-    const fn others(self) -> PeerSet<COUNT> {
+    #[optimize(speed)] const fn others(self) -> PeerSet<COUNT> {
         PeerSet::ALL.less(self.left)
     }
 
@@ -203,18 +203,18 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
         }
     }
 
-    pub fn place(&self, at: Index<COUNT>) -> &T::Place {
+    #[optimize(speed)] pub fn place(&self, at: Index<COUNT>) -> &T::Place {
         self.places.place(at)
     }
 
     /// The place, to be changed: the peer is looked at from now on.
-    pub fn change(&mut self, at: Index<COUNT>) -> &mut T::Place {
+    #[optimize(speed)] pub fn change(&mut self, at: Index<COUNT>) -> &mut T::Place {
         self.finds.changed(at);
         self.places.place_mut(at)
     }
 
     /// The place of the first `among` them of which `is` says so, to be changed as by [`Self::change`].
-    pub fn change_first(
+    #[optimize(speed)] pub fn change_first(
         &mut self,
         among: PeerSet<COUNT>,
         is: impl Fn(&T::Place) -> bool,
@@ -224,17 +224,17 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
     }
 
     /// At whom a pass looks.
-    pub const fn looks(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub const fn looks(&self) -> PeerSet<COUNT> {
         self.finds.others()
     }
 
     /// Who has nothing but a time: none of [`Self::looks`].
-    pub const fn timed(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub const fn timed(&self) -> PeerSet<COUNT> {
         self.finds.timed()
     }
 
     /// Look at each of [`Self::looks`]: what `found` says is so until the peer changes.
-    pub fn find(&mut self, found: impl Fn(&T::Place) -> Found) {
+    #[optimize(speed)] pub fn find(&mut self, found: impl Fn(&T::Place) -> Found) {
         for at in self.looks().each() {
             self.finds.found(at, found(self.places.place(at)));
         }

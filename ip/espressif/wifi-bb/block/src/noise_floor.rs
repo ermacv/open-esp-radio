@@ -22,7 +22,7 @@ impl NoiseLevel {
     /// the twelve-bit field unconditionally and shifts by two; complete
     /// `libpp[wdev.o]::wDev_GetNoiseFloor` consumes that result, adds two, shifts by
     /// two and stores a byte.
-    const fn of_code(code: U32<12>) -> Self {
+    #[optimize(speed)] const fn of_code(code: U32<12>) -> Self {
         let sixteenths = code.get().cast_signed().saturating_sub(0x1000);
         let quarters = sixteenths >> 2;
         let dbm = quarters.saturating_add(2) >> 2;
@@ -47,7 +47,7 @@ impl<P: Placement> NoiseFloor<P> {
     /// reads `0x2010_708c[11:0]` and performs the first arithmetic divide by four; the vendor's rate
     /// control (`libpp[trc.o]::rcUpSched`, `libpp[trc.o]::rcLowerSched`) reads it so as it decides.
     #[must_use]
-    pub fn level(&self) -> NoiseLevel {
+    #[optimize(speed)] pub fn level(&self) -> NoiseLevel {
         NoiseLevel::of_code(
             self.read_noise_floor_measurement()
                 .signed_sixteenth_db_code(),

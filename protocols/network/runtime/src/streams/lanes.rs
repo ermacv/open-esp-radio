@@ -148,7 +148,7 @@ impl<'m, B, const SIZE: usize> Lanes<'_, 'm, B, SIZE> {
     }
 
     /// Whether the network ended.
-    pub(super) fn is_gone(&self) -> bool {
+    #[optimize(speed)] pub(super) fn is_gone(&self) -> bool {
         self.service.get() == Service::Gone
     }
 
@@ -166,7 +166,7 @@ impl<'m, B, const SIZE: usize> Lanes<'_, 'm, B, SIZE> {
     }
 
     /// The stream's next text; let go if nobody sends it any more.
-    pub(super) fn sends(&self, text: Block<'m, B, SIZE>) {
+    #[optimize(speed)] pub(super) fn sends(&self, text: Block<'m, B, SIZE>) {
         if !self.is_gone() {
             self.texts.put(text);
             self.spoke.ring();

@@ -56,7 +56,7 @@ impl Ipv4Address {
     }
 
     /// The number a prefix or a mask is counted in.
-    pub const fn bits(self) -> u32 {
+    #[optimize(speed)] pub const fn bits(self) -> u32 {
         Ipv4Number::from_bytes(self.0).value()
     }
 
@@ -73,7 +73,7 @@ impl Ipv4Address {
     ///
     /// # Errors
     /// [`Error`]: fewer octets are left, and none is taken.
-    pub fn read(reader: &mut Reader<'_>) -> Result<Self, Error> {
+    #[optimize(speed)] pub fn read(reader: &mut Reader<'_>) -> Result<Self, Error> {
         reader.read().map(Self)
     }
 }

@@ -45,7 +45,7 @@ impl<K> Clone for AmpduRate<'_, K> {
 impl<'p, K> AmpduRate<'p, K> {
     /// A rate a port checked, when the port of `capabilities` sends an
     /// A-MPDU at it; nothing outside this crate mints one.
-    pub(crate) fn checked(rate: PortRate<'p, K>, capabilities: &AmpduCapabilities) -> Option<Self> {
+    #[optimize(speed)] pub(crate) fn checked(rate: PortRate<'p, K>, capabilities: &AmpduCapabilities) -> Option<Self> {
         let phy = match rate.get() {
             PhyRate::Legacy(_) => return None,
             PhyRate::Ht(rate) => AmpduPhy::Ht(rate),
@@ -75,7 +75,7 @@ impl<'p, K> AmpduRate<'p, K> {
     }
 
     /// The rate.
-    pub const fn rate(&self) -> PortRate<'p, K> {
+    #[optimize(speed)] pub const fn rate(&self) -> PortRate<'p, K> {
         PortRate::checked(match self.phy {
             AmpduPhy::Ht(rate) => PhyRate::Ht(rate),
             AmpduPhy::He(rate) => PhyRate::He(rate),
@@ -84,7 +84,7 @@ impl<'p, K> AmpduRate<'p, K> {
 
     /// The least octets from one subframe's start to the next's in an
     /// aggregate at this rate for a recipient of `spacing`.
-    pub const fn minimum_subframe(&self, spacing: MinimumMpduStartSpacing) -> MinimumSubframe<K> {
+    #[optimize(speed)] pub const fn minimum_subframe(&self, spacing: MinimumMpduStartSpacing) -> MinimumSubframe<K> {
         MinimumSubframe {
             distance: match self.phy {
                 AmpduPhy::Ht(rate) => rate.minimum_subframe(spacing),
@@ -130,7 +130,7 @@ impl<K: Ieee80211Capabilities> MinimumSubframe<K> {
     /// The octets as a backend's field of `BITS` bits holds them: that the
     /// largest minimum of the rates `K` names fits is checked as the
     /// program is built, so a field too narrow for them does not compile.
-    pub const fn field<const BITS: u32>(self) -> U32<BITS> {
+    #[optimize(speed)] pub const fn field<const BITS: u32>(self) -> U32<BITS> {
         const {
             if U32::<BITS>::new(K::CAPS.largest_minimum_subframe().get()).is_err() {
                 panic!("the field holds every rate's minimum subframe");

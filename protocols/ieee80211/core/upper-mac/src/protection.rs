@@ -91,7 +91,7 @@ pub enum Ahead {
 impl Ahead {
     /// What goes ahead of a PPDU of `psdu`, `txop` telling how its TXOP lasts against the threshold
     /// it is given, answered at the rate it is given.
-    pub fn protection(
+    #[optimize(speed)] pub fn protection(
         self,
         psdu: PsduOctets,
         txop: impl FnOnce(Duration, LegacyRate) -> Txop,
@@ -122,7 +122,7 @@ impl Ahead {
     }
 
     /// The longest of what may go ahead: a TXOP that has room for it has room for what goes.
-    pub const fn longest(self) -> Protection {
+    #[optimize(speed)] pub const fn longest(self) -> Protection {
         match self {
             Self::Settled(protection) => protection,
             Self::ByTxop { rate, .. } | Self::ByLength { rate, .. } => Protection::RtsCts { rate },
@@ -132,7 +132,7 @@ impl Ahead {
     /// How wide the PPDU behind it may be. A DSSS or CCK frame has 20 MHz, and before a PPDU of
     /// 40 a control frame goes on both halves, which only an OFDM one does (IEEE Std 802.11-2024,
     /// 10.27.3.1, Table 10-27).
-    pub const fn behind(self) -> Widest {
+    #[optimize(speed)] pub const fn behind(self) -> Widest {
         match self.longest().control_rate() {
             Some(rate) if !rate.is_ofdm() => Widest::Mhz20,
             Some(_) | None => Widest::Channel,
@@ -154,7 +154,7 @@ impl ProtectionPolicy {
     }
 
     /// Select what goes ahead of one PPDU and its control-frame rate.
-    pub fn select(&self, ppdu: ProtectedPpdu) -> Ahead {
+    #[optimize(speed)] pub fn select(&self, ppdu: ProtectedPpdu) -> Ahead {
         let (non_dsss, ht_protected) = match ppdu.rate {
             PhyRate::Legacy(rate) => (rate.is_ofdm(), false),
             PhyRate::Ht(rate) => (true, ht_protects(self.bss.ht, rate.bandwidth())),
@@ -236,7 +236,7 @@ impl ProtectionPolicy {
     /// falls back to the ERP mandatory set. DSSS/HR control frames use the
     /// short preamble only when the BSS allows it and does not require
     /// Barker long preambles; 1 Mb/s always uses the long preamble.
-    fn control_rate(&self, data: PhyRate) -> LegacyRate {
+    #[optimize(speed)] fn control_rate(&self, data: PhyRate) -> LegacyRate {
         let dsss_only = self.bss.erp.use_protection();
         let eligible = |rate: &LegacyRate| !dsss_only || !rate.is_ofdm();
         let mut advertised = self.bss.basic_rates.rates().filter(eligible);
@@ -261,7 +261,7 @@ impl ProtectionPolicy {
 /// Select from a nonempty candidate sequence. A rate at or below the data
 /// rate outranks every faster rate; within either class choose the fastest
 /// admissible rate or the slowest rate above the data rate, respectively.
-fn select_control_rate(
+#[optimize(speed)] fn select_control_rate(
     first: LegacyRate,
     rest: impl Iterator<Item = LegacyRate>,
     data: PhyRate,
@@ -289,7 +289,7 @@ fn select_control_rate(
 /// Nonmember and non-HT mixed modes protect every HT PPDU; 20-MHz mode
 /// protects only 40-MHz PPDUs. HE PPDUs follow the HT rules, as in mt76x02
 /// and rt2800, because non-HE stations cannot decode them either.
-const fn ht_protects(mode: HtProtectionMode, bandwidth: PpduBandwidth) -> bool {
+#[optimize(speed)] const fn ht_protects(mode: HtProtectionMode, bandwidth: PpduBandwidth) -> bool {
     match mode {
         HtProtectionMode::None => false,
         HtProtectionMode::TwentyMhz => matches!(bandwidth, PpduBandwidth::Mhz40),

@@ -14,7 +14,7 @@ use oer_protocols_network_wire::ip::Dscp;
 /// priority. Unknown codepoints and endpoint-sourced CS6/CS7 are bleached
 /// to UP0, so a marking does not acquire the network-control priority.
 /// RFC 8622's Lower Effort codepoint joins CS1 in the background category.
-pub const fn station_user_priority(dscp: Dscp) -> WmmUserPriority {
+#[optimize(speed)] pub const fn station_user_priority(dscp: Dscp) -> WmmUserPriority {
     match dscp.value() {
         // Lower Effort and CS1.
         1 | 8 => WmmUserPriority::UP1,
@@ -38,7 +38,7 @@ pub(crate) const fn priority(of: WmmUserPriority) -> Priority {
 }
 
 /// The engine's set in the network's words.
-pub(crate) fn priorities(of: qos::Priorities) -> Priorities {
+#[optimize(speed)] pub(crate) fn priorities(of: qos::Priorities) -> Priorities {
     of.each()
         .fold(Priorities::NONE, |set, one| set.with(priority(one)))
 }

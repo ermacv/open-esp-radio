@@ -26,7 +26,7 @@ pub struct Ended<A, R: ServedRing> {
 // As hot as the entries that call it: its place in SRAM does not hang on whether it is
 // inlined there.
 #[oer_portable_memory_hot::uncached]
-fn service<
+#[optimize(speed)] fn service<
     R: ServedRing,
     const L: usize,
     const LONGEST: usize,
@@ -91,7 +91,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     }
 
     /// The MAC said that it received since the last look: a walk is owed.
-    pub fn came(&mut self) {
+    #[optimize(speed)] pub fn came(&mut self) {
         match self.last {
             Last::Stopped(_) | Last::Owed => self.last = Last::Owed,
             Last::Anomaly(_) | Last::Told => {}
@@ -100,7 +100,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
 
     /// The port asks whether a unit is down, and has a place for one: the ring is served where a walk is owed, or
     /// where the last one left its end unseen.
-    pub fn look(&mut self) {
+    #[optimize(speed)] pub fn look(&mut self) {
         match self.last {
             Last::Stopped(Stop::Walked) | Last::Anomaly(_) | Last::Told => {}
             Last::Owed
@@ -111,7 +111,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     }
 
     /// The port takes units down now: the ring is served, whatever is owed.
-    pub fn serve(&mut self) {
+    #[optimize(speed)] pub fn serve(&mut self) {
         if let Last::Anomaly(_) | Last::Told = self.last {
             return;
         }
@@ -136,7 +136,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     }
 
     /// Whether the ring stands for want of a long place: the last service left a unit for it.
-    pub fn wants_place(&self) -> Signal {
+    #[optimize(speed)] pub fn wants_place(&self) -> Signal {
         match self.last {
             Last::Stopped(Stop::NoPlace) => Signal::Raised,
             Last::Stopped(Stop::Walked | Stop::DownFull | Stop::NoSpare | Stop::Blocked(_))
@@ -147,7 +147,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     }
 
     /// What the walk saw that the hardware must not do, once: it needs the stop, and nothing is served until that.
-    pub fn anomaly(&mut self) -> Option<Anomaly<R::Control>> {
+    #[optimize(speed)] pub fn anomaly(&mut self) -> Option<Anomaly<R::Control>> {
         match self.last {
             Last::Anomaly(anomaly) => {
                 self.last = Last::Told;

@@ -56,7 +56,7 @@ impl NetworkQuiet {
     }
 
     /// It is `now`: one begins or ends.
-    pub(crate) fn passes(&mut self, now: Instant) {
+    #[optimize(speed)] pub(crate) fn passes(&mut self, now: Instant) {
         if let Self::Ahead(QuietInterval { from, until, on }) = *self
             && from <= now
         {
@@ -69,12 +69,12 @@ impl NetworkQuiet {
         }
     }
 
-    pub(crate) const fn runs(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn runs(&self) -> bool {
         matches!(self, Self::Runs { .. })
     }
 
     /// When the next one is over.
-    pub(crate) const fn until(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) const fn until(&self) -> Option<Instant> {
         match self {
             Self::No => None,
             Self::Ahead(QuietInterval { until, .. }) | Self::Runs { until, .. } => Some(*until),
@@ -82,7 +82,7 @@ impl NetworkQuiet {
     }
 
     /// What an exchange on the network's channel is bound by.
-    pub(crate) const fn ends(&self) -> Ends {
+    #[optimize(speed)] pub(crate) const fn ends(&self) -> Ends {
         match self {
             Self::No => Ends::AtAnyTime,
             Self::Ahead(QuietInterval { from, .. }) => Ends::By(*from),
@@ -116,7 +116,7 @@ pub(crate) enum Ends {
 impl Ends {
     /// The longest exchange that may begin at `now`; `None`: any may. A chain is given no less than
     /// one TU to wait for the air, so that much is not the exchange's.
-    pub(crate) fn longest(self, now: Instant) -> Option<Duration> {
+    #[optimize(speed)] pub(crate) fn longest(self, now: Instant) -> Option<Duration> {
         match self {
             Self::AtAnyTime => None,
             Self::BeforeItBegins => Some(Duration::ZERO),
@@ -130,7 +130,7 @@ impl Ends {
 
     /// How long a chain that is given to the port at `now` may wait for the air, where what it puts on
     /// it lasts `exchange`, when that is known. `None`: it does not begin before this.
-    pub(crate) fn waits(
+    #[optimize(speed)] pub(crate) fn waits(
         self,
         now: Instant,
         exchange: impl FnOnce() -> Option<Duration>,

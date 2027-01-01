@@ -29,7 +29,7 @@ impl<Q: Copy, const N: usize> Chain<Q, N> {
     }
 
     /// With the frame at `at`, which lies behind its last.
-    pub(crate) const fn joined(self, at: Index<N>) -> Self {
+    #[optimize(speed)] pub(crate) const fn joined(self, at: Index<N>) -> Self {
         Self {
             queue: self.queue,
             count: self.count.increment(),

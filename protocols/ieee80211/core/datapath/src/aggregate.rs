@@ -27,7 +27,7 @@ impl PpduLimit {
     ///
     /// The time is that of the PPDU at the width `rate` names: a port sends it at no other
     /// ([`PortRate`](oer_protocols_ieee80211_contracts_lower_mac::PortRate)).
-    pub(crate) fn new(
+    #[optimize(speed)] pub(crate) fn new(
         subframes: ChainLength,
         max_length: PsduOctets,
         rate: PhyRate,
@@ -43,12 +43,12 @@ impl PpduLimit {
     }
 
     /// The most subframes one aggregate takes.
-    pub(crate) const fn subframes(&self) -> usize {
+    #[optimize(speed)] pub(crate) const fn subframes(&self) -> usize {
         self.subframes.get()
     }
 
     /// The longest aggregate in octets, delimiters and padding included.
-    pub(crate) const fn octets(&self) -> PsduOctets {
+    #[optimize(speed)] pub(crate) const fn octets(&self) -> PsduOctets {
         self.octets
     }
 }

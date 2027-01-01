@@ -60,14 +60,14 @@ impl<K, P: core::fmt::Debug> core::fmt::Debug for PpduRate<'_, K, P> {
 
 impl<K, P: Copy> PpduRate<'_, K, P> {
     /// The PPDU's format with its rate.
-    pub const fn phy(&self) -> P {
+    #[optimize(speed)] pub const fn phy(&self) -> P {
         self.phy
     }
 }
 
 impl<K> SingleRate<'_, K> {
     /// The rate.
-    pub const fn get(&self) -> PhyRate {
+    #[optimize(speed)] pub const fn get(&self) -> PhyRate {
         match self.phy {
             SinglePhy::Legacy(rate) => PhyRate::Legacy(rate),
             SinglePhy::Ht(rate) => PhyRate::Ht(rate),
@@ -78,7 +78,7 @@ impl<K> SingleRate<'_, K> {
 
 impl<K> AggregateRate<'_, K> {
     /// The rate.
-    pub const fn get(&self) -> PhyRate {
+    #[optimize(speed)] pub const fn get(&self) -> PhyRate {
         match self.phy {
             AmpduPhy::Ht(rate) => PhyRate::Ht(rate),
             AmpduPhy::He(HeSu { rate, .. }) => PhyRate::He(rate),
@@ -89,7 +89,7 @@ impl<K> AggregateRate<'_, K> {
 impl<'t, K> PortRate<'t, K> {
     /// The rate of a single published in a BSS of `color`, which an HE PPDU
     /// alone carries.
-    pub const fn in_bss(self, color: BssColor) -> SingleRate<'t, K> {
+    #[optimize(speed)] pub const fn in_bss(self, color: BssColor) -> SingleRate<'t, K> {
         PpduRate {
             phy: match self.get() {
                 PhyRate::Legacy(rate) => SinglePhy::Legacy(rate),

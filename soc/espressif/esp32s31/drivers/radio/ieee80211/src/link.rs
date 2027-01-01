@@ -283,7 +283,7 @@ impl<F> StopNeeded<F> {
 
     /// The stop the session needs, once: what failed, when it was raised since the
     /// last look. The port's task is notified by its raise.
-    pub fn take(&mut self) -> Option<F> {
+    #[optimize(speed)] pub fn take(&mut self) -> Option<F> {
         self.failed.try_receive().ok()
     }
 }

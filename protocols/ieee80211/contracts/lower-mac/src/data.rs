@@ -82,7 +82,7 @@ pub struct Facts {
 
 impl Facts {
     /// Whether the signals held nothing.
-    pub const fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub const fn is_empty(&self) -> bool {
         !self.tx.is_raised() && !self.rx.is_raised() && !self.needs_stop.is_raised()
     }
 }

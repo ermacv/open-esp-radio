@@ -39,7 +39,7 @@ impl Asks {
     }
 
     /// Whether anything is asked.
-    pub(crate) const fn any(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn any(&self) -> bool {
         self.blocks.count() != 0 || self.close.count() != 0
     }
 
@@ -50,7 +50,7 @@ impl Asks {
     }
 
     /// Ready if anything is asked; `cx` hears the next.
-    pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] pub(crate) fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
         match (self.blocks.poll(cx), self.close.poll(cx)) {
             (Poll::Pending, Poll::Pending) => Poll::Pending,
             _ => Poll::Ready(()),
@@ -87,7 +87,7 @@ impl<'m, B, const SIZE: usize> Told<'m, B, SIZE> {
     }
 
     /// A block that the socket asked for.
-    pub(crate) fn grants(&self, block: Block<'m, B, SIZE>) {
+    #[optimize(speed)] pub(crate) fn grants(&self, block: Block<'m, B, SIZE>) {
         self.grants.put(block);
         self.news.ring();
     }
@@ -104,7 +104,7 @@ impl<'m, B, const SIZE: usize> Told<'m, B, SIZE> {
         self.news.ring();
     }
 
-    fn is_over(&self) -> bool {
+    #[optimize(speed)] fn is_over(&self) -> bool {
         self.over.get() != Over::No
     }
 
@@ -179,12 +179,12 @@ impl<const CREDITS: usize> Credits<CREDITS> {
     }
 
     /// Whether a tag is free for a command.
-    pub(crate) fn any_free(&self) -> bool {
+    #[optimize(speed)] pub(crate) fn any_free(&self) -> bool {
         self.free().is_some()
     }
 
     /// The first free tag, and its credit.
-    fn free(&self) -> Option<(Index<CREDITS>, &Credit)> {
+    #[optimize(speed)] fn free(&self) -> Option<(Index<CREDITS>, &Credit)> {
         Index::every()
             .zip(&self.credits)
             .find(|(_, credit)| credit.held.get() == Held::Free)
@@ -192,7 +192,7 @@ impl<const CREDITS: usize> Credits<CREDITS> {
 
     /// The command of `tag` ended with `sent`: its observer hears, or, gone, its
     /// credit is free. One that has its result keeps it.
-    pub(crate) fn tell(&self, tag: Index<CREDITS>, sent: Sent) {
+    #[optimize(speed)] pub(crate) fn tell(&self, tag: Index<CREDITS>, sent: Sent) {
         let credit = tag.entry(&self.credits);
         match credit.held.get() {
             Held::GivenUp => {
@@ -454,7 +454,7 @@ impl Observer<'_> {
         self.result().ok_or(self)
     }
 
-    const fn result(&self) -> Option<Sent> {
+    #[optimize(speed)] const fn result(&self) -> Option<Sent> {
         match self.credit.held.get() {
             Held::Ended(sent) => Some(sent),
             Held::Free | Held::Runs | Held::GivenUp => None,
@@ -469,7 +469,7 @@ impl core::fmt::Debug for Observer<'_> {
 }
 
 impl Drop for Observer<'_> {
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         if self.result().is_some() {
             self.credit.held.set(Held::Free);
             self.freed.ring();
@@ -531,7 +531,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// Whether it takes commands.
-    fn is_open(&self) -> bool {
+    #[optimize(speed)] fn is_open(&self) -> bool {
         self.life == Life::Open && !self.told.is_over()
     }
 
@@ -544,7 +544,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     /// Give back what is ready beyond the look-ahead, which was more: another socket, or what comes for this
     /// one, has no block of it otherwise until this one sends again. One that was asked for and comes yet goes as
     /// the socket is read next.
-    fn lets_go(&mut self) {
+    #[optimize(speed)] fn lets_go(&mut self) {
         while self.asked > self.ahead {
             let Some(block) = self.told.grants.take() else {
                 return;
@@ -555,7 +555,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// A reservation that came, if any.
-    fn take_reserved(&mut self) -> Option<Block<'m, B, SIZE>> {
+    #[optimize(speed)] fn take_reserved(&mut self) -> Option<Block<'m, B, SIZE>> {
         let block = self.told.grants.take()?;
         self.asked = self.asked.decrement();
         self.refill();
@@ -570,7 +570,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     /// smaller one (sixteen after nine), a send can still find none and wait
     /// for the next request. A look-ahead of one block asks when it finds
     /// none, as before. A closed socket asks for nothing.
-    fn refill(&mut self) {
+    #[optimize(speed)] fn refill(&mut self) {
         if self.ahead.get() == 1 || !self.is_open() {
             return;
         }
@@ -579,7 +579,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
 
     /// Ask for what the look-ahead lacks beyond the blocks that came and those asked for, if that is
     /// at least `least`.
-    fn ask(&mut self, least: usize) {
+    #[optimize(speed)] fn ask(&mut self, least: usize) {
         let lacks = self.ahead.less(self.asked).get();
         if lacks == 0 || lacks < least {
             return;
@@ -596,7 +596,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// [`Socket::credit`].
-    async fn credit(&mut self) -> Result<(), SocketClosed> {
+    #[optimize(speed)] async fn credit(&mut self) -> Result<(), SocketClosed> {
         if self.life != Life::Open {
             return Err(SocketClosed);
         }
@@ -639,7 +639,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// [`Socket::try_reserve`].
-    fn try_reserve(&mut self) -> Result<Option<Block<'m, B, SIZE>>, SocketClosed> {
+    #[optimize(speed)] fn try_reserve(&mut self) -> Result<Option<Block<'m, B, SIZE>>, SocketClosed> {
         let held = self.take_reserved();
         if held.is_some() {
             return Ok(held);
@@ -652,7 +652,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// [`Socket::send`].
-    fn send(
+    #[optimize(speed)] fn send(
         &mut self,
         remote: Remote,
         block: Block<'m, B, SIZE>,
@@ -697,7 +697,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// [`Socket::try_receive`].
-    fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
+    #[optimize(speed)] fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
         self.lets_go();
         self.arrivals.try_receive()
     }
@@ -769,7 +769,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     ///
     /// # Errors
     /// [`SocketClosed`].
-    pub async fn credit(&mut self) -> Result<(), SocketClosed> {
+    #[optimize(speed)] pub async fn credit(&mut self) -> Result<(), SocketClosed> {
         match &mut self.side {
             Some(side) => side.credit().await,
             None => Err(SocketClosed),
@@ -793,7 +793,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     ///
     /// # Errors
     /// [`SocketClosed`].
-    pub fn try_reserve(&mut self) -> Result<Option<Block<'m, B, SIZE>>, SocketClosed> {
+    #[optimize(speed)] pub fn try_reserve(&mut self) -> Result<Option<Block<'m, B, SIZE>>, SocketClosed> {
         match &mut self.side {
             Some(side) => side.try_reserve(),
             None => Err(SocketClosed),
@@ -807,7 +807,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     ///
     /// # Errors
     /// [`Refused`].
-    pub fn send(
+    #[optimize(speed)] pub fn send(
         &mut self,
         remote: Remote,
         block: Block<'m, B, SIZE>,
@@ -834,7 +834,7 @@ impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     }
 
     /// [`Self::receive`] without waiting: the next arrival if one is here.
-    pub fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
+    #[optimize(speed)] pub fn try_receive(&mut self) -> Option<Arrival<'m, B, SIZE>> {
         match &mut self.side {
             Some(side) => side.try_receive(),
             None => None,

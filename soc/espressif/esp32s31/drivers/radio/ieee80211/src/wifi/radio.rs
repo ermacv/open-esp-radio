@@ -196,7 +196,7 @@ enum Step {
 
 impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
     /// The run, while the MAC is open and no stop was asked.
-    pub(super) const fn runs(&mut self) -> Option<&mut Runs<C, W>> {
+    #[optimize(speed)] pub(super) const fn runs(&mut self) -> Option<&mut Runs<C, W>> {
         match self {
             Self::Runs(runs, _) => Some(runs),
             _ => None,
@@ -212,7 +212,7 @@ impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
     }
 
     /// The instant of the next look at the MAC's ready edge.
-    pub(super) const fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(super) const fn deadline(&self) -> Option<Instant> {
         match self {
             Self::Rises(_, _, Rising::Preparing(mac)) => Some(mac.next()),
             _ => None,

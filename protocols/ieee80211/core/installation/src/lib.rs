@@ -487,7 +487,7 @@ const fn proof<'p, 'id, C>(at: &'p At<'id>, goal: &Goal<C>) -> Option<&'p Runnin
 }
 
 impl At<'_> {
-    const fn position(&self) -> Position {
+    #[optimize(speed)] const fn position(&self) -> Position {
         match self {
             Self::Stopped(_) => Position::Stopped,
             Self::Starting(_) => Position::Starting,
@@ -525,7 +525,7 @@ enum Goal<C> {
 }
 
 impl<C> Goal<C> {
-    const fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] const fn deadline(&self) -> Option<Instant> {
         match self {
             Self::Open { deadline, .. } => *deadline,
             Self::None | Self::Service => None,
@@ -534,7 +534,7 @@ impl<C> Goal<C> {
 
     /// Whether the goal ends the run: a halt, a release, or the stop the
     /// port asked for.
-    const fn ends(&self) -> bool {
+    #[optimize(speed)] const fn ends(&self) -> bool {
         match self {
             Self::Service
             | Self::Open {
@@ -622,7 +622,7 @@ impl<'id, C: Copy> Machine<'id, C> {
     /// of the machine, is decided here, before the step: a release is only
     /// ever asked by a step that begins retired, and nothing is said before
     /// it in that step.
-    pub fn step<'s>(&'s mut self, input: Input<'id, C>, now: Instant) -> Step<'s, 'id, C> {
+    #[optimize(speed)] pub fn step<'s>(&'s mut self, input: Input<'id, C>, now: Instant) -> Step<'s, 'id, C> {
         if self.release_due(&input, now) {
             self.prepare_release(input);
             return self.release();
@@ -648,7 +648,7 @@ impl<'id, C: Copy> Machine<'id, C> {
     /// Whether this input leaves a retired installation due for its
     /// release in this step: its goal releases with the network staying or
     /// stopped, and no deadline passed.
-    fn release_due(&self, input: &Input<'id, C>, now: Instant) -> bool {
+    #[optimize(speed)] fn release_due(&self, input: &Input<'id, C>, now: Instant) -> bool {
         let Life::Port {
             at: At::Retired(_), ..
         } = &self.life
@@ -740,7 +740,7 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         }
     }
 
-    fn wake(&self) -> Step<'m, 'id, C> {
+    #[optimize(speed)] fn wake(&self) -> Step<'m, 'id, C> {
         Step::Rest(Rest::Wake(self.goal.deadline()))
     }
 
@@ -812,7 +812,7 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         }
     }
 
-    fn step(self, input: Input<'id, C>, now: Instant) -> Step<'m, 'id, C> {
+    #[optimize(speed)] fn step(self, input: Input<'id, C>, now: Instant) -> Step<'m, 'id, C> {
         match input {
             Input::Request(request) => self.request(request, now),
             Input::Turn => match *self.goal {
@@ -938,13 +938,13 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
     }
 
     /// Take the position's right out for an ask.
-    fn take(&mut self) -> At<'id> {
+    #[optimize(speed)] fn take(&mut self) -> At<'id> {
         let position = self.at.position();
         mem::replace(self.at, At::Out(position))
     }
 
     /// Towards the goal, as far as the answers allow.
-    fn advance(mut self, now: Instant) -> Step<'m, 'id, C> {
+    #[optimize(speed)] fn advance(mut self, now: Instant) -> Step<'m, 'id, C> {
         let goal = *self.goal;
         match self.take() {
             At::Running(running) => {

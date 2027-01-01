@@ -43,7 +43,7 @@ impl Rto {
 
     /// The timeout now. The clock's granularity is a microsecond, far below
     /// [`LEAST`], so (2.3)'s G has no part in it.
-    pub(crate) fn now(self) -> Duration {
+    #[optimize(speed)] pub(crate) fn now(self) -> Duration {
         let once = match self.measured {
             Measured::Nothing => FIRST,
             Measured::LostSyn => AFTER_LOST_SYN,
@@ -61,7 +61,7 @@ impl Rto {
     }
 
     /// SRTT, once a round trip was measured.
-    pub(crate) const fn smoothed(&self) -> Option<Duration> {
+    #[optimize(speed)] pub(crate) const fn smoothed(&self) -> Option<Duration> {
         match self.measured {
             Measured::Nothing | Measured::LostSyn => None,
             Measured::RoundTrip { smoothed, .. } => Some(smoothed),
@@ -89,7 +89,7 @@ impl Rto {
     }
 
     /// A segment sent once was acknowledged after `trip` (2.2, 2.3).
-    pub(crate) fn measured(&mut self, trip: Duration) {
+    #[optimize(speed)] pub(crate) fn measured(&mut self, trip: Duration) {
         let trip = trip.min(MOST);
         let measured = match self.measured {
             Measured::Nothing | Measured::LostSyn => Measured::RoundTrip {
@@ -115,7 +115,7 @@ impl Rto {
 
 /// All parts of `old` but one, and that one of `new`, of `PARTS`: both at most
 /// [`MOST`], so nothing saturates.
-const fn mean<const PARTS: u64>(old: Duration, new: Duration) -> Duration {
+#[optimize(speed)] const fn mean<const PARTS: u64>(old: Duration, new: Duration) -> Duration {
     old.saturating_mul(PARTS.saturating_sub(1))
         .saturating_add(new)
         .divided::<PARTS>()

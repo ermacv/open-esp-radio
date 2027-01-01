@@ -119,7 +119,7 @@ impl<D> DomainInstant<D> {
     /// let later = DomainInstant::<SecondRadio>::from_micros(30);
     /// let _ = later.checked_duration_since(earlier);
     /// ```
-    pub const fn checked_duration_since(self, earlier: Self) -> Option<DomainDuration<D>> {
+    #[optimize(speed)] pub const fn checked_duration_since(self, earlier: Self) -> Option<DomainDuration<D>> {
         match self.micros.checked_sub(earlier.micros) {
             Some(micros) => Some(DomainDuration::from_micros(micros)),
             None => None,
@@ -136,7 +136,7 @@ impl<D> Clone for DomainInstant<D> {
 impl<D> Copy for DomainInstant<D> {}
 
 impl<D> PartialEq for DomainInstant<D> {
-    fn eq(&self, other: &Self) -> bool {
+    #[optimize(speed)] fn eq(&self, other: &Self) -> bool {
         self.micros == other.micros
     }
 }
@@ -144,13 +144,13 @@ impl<D> PartialEq for DomainInstant<D> {
 impl<D> Eq for DomainInstant<D> {}
 
 impl<D> PartialOrd for DomainInstant<D> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    #[optimize(speed)] fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl<D> Ord for DomainInstant<D> {
-    fn cmp(&self, other: &Self) -> Ordering {
+    #[optimize(speed)] fn cmp(&self, other: &Self) -> Ordering {
         self.micros.cmp(&other.micros)
     }
 }
@@ -281,7 +281,7 @@ impl<D> DomainDuration<D> {
     /// # let _ = none;
     /// ```
     #[must_use]
-    pub const fn divided<const PARTS: u64>(self) -> Self {
+    #[optimize(speed)] pub const fn divided<const PARTS: u64>(self) -> Self {
         const {
             if PARTS == 0 {
                 panic!("a span is cut into parts");
@@ -294,7 +294,7 @@ impl<D> DomainDuration<D> {
     }
 
     /// How many whole `period`s lie in it.
-    pub const fn whole(self, period: NonZeroDomainDuration<D>) -> u64 {
+    #[optimize(speed)] pub const fn whole(self, period: NonZeroDomainDuration<D>) -> u64 {
         match self.micros.checked_div(period.micros.get()) {
             Some(periods) => periods,
             None => 0,
@@ -302,7 +302,7 @@ impl<D> DomainDuration<D> {
     }
 
     /// How many `period`s reach over it: the count rounded up, none over no time.
-    pub const fn covering(self, period: NonZeroDomainDuration<D>) -> u64 {
+    #[optimize(speed)] pub const fn covering(self, period: NonZeroDomainDuration<D>) -> u64 {
         let whole = self.whole(period);
         match self.micros.checked_rem(period.micros.get()) {
             // One more than a quotient that left a rest is no more than the count of
@@ -333,7 +333,7 @@ impl<D> DomainDuration<D> {
     }
 
     /// The sum, or `None` past `u64::MAX` microseconds.
-    pub const fn checked_add(self, other: Self) -> Option<Self> {
+    #[optimize(speed)] pub const fn checked_add(self, other: Self) -> Option<Self> {
         match self.micros.checked_add(other.micros) {
             Some(micros) => Some(Self::from_micros(micros)),
             None => None,
@@ -349,7 +349,7 @@ impl<D> DomainDuration<D> {
     }
 
     /// The span repeated `count` times, or `None` past `u64::MAX` microseconds.
-    pub const fn checked_mul(self, count: u64) -> Option<Self> {
+    #[optimize(speed)] pub const fn checked_mul(self, count: u64) -> Option<Self> {
         match self.micros.checked_mul(count) {
             Some(micros) => Some(Self::from_micros(micros)),
             None => None,
@@ -381,7 +381,7 @@ impl<D> Default for DomainDuration<D> {
 }
 
 impl<D> PartialEq for DomainDuration<D> {
-    fn eq(&self, other: &Self) -> bool {
+    #[optimize(speed)] fn eq(&self, other: &Self) -> bool {
         self.micros == other.micros
     }
 }
@@ -389,13 +389,13 @@ impl<D> PartialEq for DomainDuration<D> {
 impl<D> Eq for DomainDuration<D> {}
 
 impl<D> PartialOrd for DomainDuration<D> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+    #[optimize(speed)] fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl<D> Ord for DomainDuration<D> {
-    fn cmp(&self, other: &Self) -> Ordering {
+    #[optimize(speed)] fn cmp(&self, other: &Self) -> Ordering {
         self.micros.cmp(&other.micros)
     }
 }
@@ -555,7 +555,7 @@ impl<D: Deadlines> DomainInstant<D> {
     /// The deadline `duration` later, or the end of representable time when
     /// it lies past it: such a deadline never comes, and `u64` microseconds
     /// outlast any image. Use it for deadlines, never to measure time.
-    pub const fn saturating_add(self, duration: DomainDuration<D>) -> Self {
+    #[optimize(speed)] pub const fn saturating_add(self, duration: DomainDuration<D>) -> Self {
         Self::from_micros(self.micros.saturating_add(duration.micros))
     }
 
@@ -568,7 +568,7 @@ impl<D: Deadlines> DomainInstant<D> {
     /// let start = DomainInstant::<Radio>::from_micros(10);
     /// let _ = start.saturating_duration_since(start);
     /// ```
-    pub const fn saturating_duration_since(self, earlier: Self) -> DomainDuration<D> {
+    #[optimize(speed)] pub const fn saturating_duration_since(self, earlier: Self) -> DomainDuration<D> {
         DomainDuration::from_micros(self.micros.saturating_sub(earlier.micros))
     }
 }
@@ -576,13 +576,13 @@ impl<D: Deadlines> DomainInstant<D> {
 impl<D: Deadlines> DomainDuration<D> {
     /// The sum, or the longest span: of what a deadline is made of.
     #[must_use]
-    pub const fn saturating_add(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn saturating_add(self, other: Self) -> Self {
         Self::from_micros(self.micros.saturating_add(other.micros))
     }
 
     /// The span repeated `count` times, or the longest span.
     #[must_use]
-    pub const fn saturating_mul(self, count: u64) -> Self {
+    #[optimize(speed)] pub const fn saturating_mul(self, count: u64) -> Self {
         Self::from_micros(self.micros.saturating_mul(count))
     }
 
@@ -595,7 +595,7 @@ impl<D: Deadlines> DomainDuration<D> {
     /// let span = DomainDuration::<Radio>::from_micros(10);
     /// let _ = span.saturating_sub(span);
     /// ```
-    pub const fn saturating_sub(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn saturating_sub(self, other: Self) -> Self {
         Self::from_micros(self.micros.saturating_sub(other.micros))
     }
 }

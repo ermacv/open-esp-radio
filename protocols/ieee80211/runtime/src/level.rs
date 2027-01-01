@@ -106,12 +106,12 @@ impl<'place, Lane, L: AsRef<[u8]>, M, const PEERS: usize, const UNITS: usize>
     }
 
     /// Take the ticket of each unit that was read, before a pass's turn over the data.
-    pub fn take_read(&mut self) {
+    #[optimize(speed)] pub fn take_read(&mut self) {
         self.units.take_read();
     }
 
     /// Whether something went up since this was asked last: the controller is to be woken for it.
-    pub fn gave(&mut self) -> Signal {
+    #[optimize(speed)] pub fn gave(&mut self) -> Signal {
         core::mem::take(&mut self.gave)
     }
 }
@@ -158,7 +158,7 @@ impl Between {
     };
 
     /// Whether the next pass has work already.
-    fn goes_on(self) -> bool {
+    #[optimize(speed)] fn goes_on(self) -> bool {
         self.data == Rest::Round || self.network.is_raised()
     }
 }
@@ -194,7 +194,7 @@ pub struct Passed<'id> {
 /// the roles'. `turn` is over `up` and the network, `came` what they had.
 ///
 /// Longest run: that of [`radio::pass`] and of the two of [`RolesLanes`].
-pub fn pass<
+#[optimize(speed)] pub fn pass<
     'r,
     'id: 'r,
     OfRadio,
@@ -289,7 +289,7 @@ pub struct Around<'t, P, N, V, D, A> {
 ///
 /// The controller tells this task by `told` of a command, and of a frame that it read; `controller` tells
 /// it of what goes up.
-pub async fn serve<
+#[optimize(speed)] pub async fn serve<
     'r,
     'id: 'r,
     'up,
@@ -374,7 +374,7 @@ where
 
 /// What the pass behind the one that left `between` is over: what came by now, where that has work already, and else
 /// what ends the wait for it.
-async fn next<
+#[optimize(speed)] async fn next<
     'r,
     'id: 'r,
     P,

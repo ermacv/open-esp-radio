@@ -62,7 +62,7 @@ pub enum LegacyRate {
 
 impl LegacyRate {
     /// The data rate.
-    pub const fn data_rate(self) -> DataRate {
+    #[optimize(speed)] pub const fn data_rate(self) -> DataRate {
         DataRate(match self {
             Self::Dsss1M => 1_000,
             Self::Dsss2M(_) => 2_000,
@@ -100,7 +100,7 @@ pub enum PpduBandwidth {
 
 impl PpduBandwidth {
     /// The megahertz of it: of both halves of 80+80 MHz.
-    pub const fn width(self) -> Bandwidth {
+    #[optimize(speed)] pub const fn width(self) -> Bandwidth {
         Bandwidth::from_mhz(match self {
             Self::Mhz20 => 20,
             Self::Mhz40 => 40,
@@ -129,7 +129,7 @@ impl HtMcs {
     }
 
     /// The spatial streams the MCS uses.
-    pub const fn spatial_streams(self) -> SpatialStreams {
+    #[optimize(speed)] pub const fn spatial_streams(self) -> SpatialStreams {
         SpatialStreams(match self.0 {
             0..=7 => 1,
             8..=15 => 2,
@@ -200,14 +200,14 @@ impl HtRate {
     }
 
     /// 400 ns rather than 800 ns guard interval.
-    pub const fn short_gi(self) -> bool {
+    #[optimize(speed)] pub const fn short_gi(self) -> bool {
         self.short_gi
     }
 
     /// The data rate: the one-stream rate of IEEE Std 802.11-2024
     /// Tables 19-27 and 19-28, rounded to 100 kb/s as the tables print it,
     /// times the spatial streams.
-    pub const fn data_rate(self) -> DataRate {
+    #[optimize(speed)] pub const fn data_rate(self) -> DataRate {
         let parameters = self.parameters();
         if self.short_gi {
             parameters.short_gi
@@ -220,7 +220,7 @@ impl HtRate {
     /// this rate for a recipient of `spacing`: what the rate sends in that
     /// time, rounded up, so that no MPDU starts early (IEEE Std 802.11-2024,
     /// 10.12.3). At most 1 200, four streams' at 40 MHz.
-    pub const fn minimum_subframe(
+    #[optimize(speed)] pub const fn minimum_subframe(
         self,
         spacing: crate::ht::MinimumMpduStartSpacing,
     ) -> SubframeDistance {
@@ -235,7 +235,7 @@ impl HtRate {
         })
     }
 
-    const fn parameters(self) -> HtParameters {
+    #[optimize(speed)] const fn parameters(self) -> HtParameters {
         macro_rules! rate {
             ($long:literal, $short:literal, $streams:literal) => {
                 const {
@@ -694,7 +694,7 @@ pub enum PhyRate {
 
 impl PhyRate {
     /// The PPDU bandwidth; a non-HT PPDU occupies 20 MHz.
-    pub const fn bandwidth(self) -> PpduBandwidth {
+    #[optimize(speed)] pub const fn bandwidth(self) -> PpduBandwidth {
         match self {
             Self::Legacy(_) => PpduBandwidth::Mhz20,
             Self::Ht(rate) => rate.bandwidth,
@@ -724,7 +724,7 @@ impl PhyRate {
     }
 
     /// The nominal data rate.
-    pub const fn data_rate(self) -> DataRate {
+    #[optimize(speed)] pub const fn data_rate(self) -> DataRate {
         match self {
             Self::Legacy(rate) => rate.data_rate(),
             Self::Ht(rate) => rate.data_rate(),
@@ -743,7 +743,7 @@ impl PhyRate {
     /// extension, the limit errs short by that extension.
     ///
     /// An HE SU PPDU lasts at most as long, [`HE_SU_MAX_TXTIME`].
-    pub const fn max_txtime(self) -> Option<Duration> {
+    #[optimize(speed)] pub const fn max_txtime(self) -> Option<Duration> {
         match self {
             Self::Ht(_) => Some(HT_MIXED_MAX_TXTIME),
             Self::He(_) => Some(HE_SU_MAX_TXTIME),
@@ -759,7 +759,7 @@ impl PhyRate {
     /// (16 us). A caller keeping an exchange within a TXOP limit stays
     /// within the limit by this bound. `None` refuses a duration that cannot
     /// be represented in microseconds by a `u32`.
-    pub const fn max_ppdu_duration(self, psdu: PsduOctets) -> Option<Duration> {
+    #[optimize(speed)] pub const fn max_ppdu_duration(self, psdu: PsduOctets) -> Option<Duration> {
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -850,7 +850,7 @@ impl PhyRate {
     /// `limit` by [`Self::max_ppdu_duration`]: that function's inverse, each
     /// format's terms and clauses its own. `None` where no PSDU fits, not
     /// even an empty one. A length past a `u32` is answered as its largest.
-    pub const fn max_psdu_within(self, limit: Duration) -> Option<PsduOctets> {
+    #[optimize(speed)] pub const fn max_psdu_within(self, limit: Duration) -> Option<PsduOctets> {
         macro_rules! checked {
             ($value:expr) => {
                 match $value {
@@ -950,7 +950,7 @@ const fn ht_preamble(streams: SpatialStreams) -> Duration {
 }
 
 /// Ceiling division which refuses a zero divisor and an unrepresentable result.
-const fn ceil_div(value: u64, divisor: u64) -> Option<u64> {
+#[optimize(speed)] const fn ceil_div(value: u64, divisor: u64) -> Option<u64> {
     let Some(quotient) = value.checked_div(divisor) else {
         return None;
     };

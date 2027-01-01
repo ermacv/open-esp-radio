@@ -49,12 +49,12 @@ impl<const PEERS: usize> QueueId<PEERS> {
     }
 
     /// Its list in the port.
-    pub const fn list(self) -> TxList<PEERS> {
+    #[optimize(speed)] pub const fn list(self) -> TxList<PEERS> {
         TxList::Data(self)
     }
 
     /// Its access category, whose hardware queue its chains go from.
-    pub(crate) fn category(self) -> WmmAccessCategory {
+    #[optimize(speed)] pub(crate) fn category(self) -> WmmAccessCategory {
         self.tid.access_category()
     }
 
@@ -69,7 +69,7 @@ impl<const PEERS: usize> QueueId<PEERS> {
     }
 
     /// The TID as an index of a peer's queues.
-    fn tid_index(self) -> Index<TIDS> {
+    #[optimize(speed)] fn tid_index(self) -> Index<TIDS> {
         Index::residue(usize::from(self.tid.value()))
     }
 
@@ -183,7 +183,7 @@ pub struct TxHeld<const PEERS: usize> {
 
 impl<const PEERS: usize> TxHeld<PEERS> {
     /// The own lists of the interface of `role`.
-    pub(crate) const fn own(&self, role: VifRole) -> OwnLists {
+    #[optimize(speed)] pub(crate) const fn own(&self, role: VifRole) -> OwnLists {
         match role {
             VifRole::Station => self.station,
             VifRole::AccessPoint => self.access_point,
@@ -205,7 +205,7 @@ impl<const PEERS: usize> TxQueueSet<TxList<PEERS>> for TxHeld<PEERS> {
         access_point: OwnLists::EMPTY,
     };
 
-    fn insert(&mut self, list: TxList<PEERS>) {
+    #[optimize(speed)] fn insert(&mut self, list: TxList<PEERS>) {
         match list {
             TxList::Data(queue) => self.data.insert(queue),
             TxList::Own(role, list) => {
@@ -215,7 +215,7 @@ impl<const PEERS: usize> TxQueueSet<TxList<PEERS>> for TxHeld<PEERS> {
         }
     }
 
-    fn remove(&mut self, list: TxList<PEERS>) {
+    #[optimize(speed)] fn remove(&mut self, list: TxList<PEERS>) {
         match list {
             TxList::Data(queue) => self.data.remove(queue),
             TxList::Own(role, list) => {
@@ -241,7 +241,7 @@ impl OwnLists {
         self.0 & Self::bit(list) != 0
     }
 
-    pub(crate) const fn is_empty(self) -> bool {
+    #[optimize(speed)] pub(crate) const fn is_empty(self) -> bool {
         self.0 == 0
     }
 }
@@ -253,7 +253,7 @@ const _: () = {
 };
 
 impl<const PEERS: usize> From<QueueId<PEERS>> for TxList<PEERS> {
-    fn from(queue: QueueId<PEERS>) -> Self {
+    #[optimize(speed)] fn from(queue: QueueId<PEERS>) -> Self {
         queue.list()
     }
 }
@@ -262,7 +262,7 @@ impl<const PEERS: usize> TxQueue for TxList<PEERS> {
     type Set = TxHeld<PEERS>;
     type Lent = QueueId<PEERS>;
 
-    fn contender(self) -> TxContender {
+    #[optimize(speed)] fn contender(self) -> TxContender {
         match self {
             Self::Data(queue) => TxContender::Category(queue.tid.access_category()),
             Self::Own(_, list) => list.contender(),
@@ -271,7 +271,7 @@ impl<const PEERS: usize> TxQueue for TxList<PEERS> {
 }
 
 impl<const PEERS: usize, const LISTS: usize> TxQueuePlace<LISTS> for TxList<PEERS> {
-    fn place(self) -> Index<LISTS> {
+    #[optimize(speed)] fn place(self) -> Index<LISTS> {
         const {
             if LISTS != Self::COUNT {
                 panic!("a list a peer and TID, and each interface's own");
@@ -349,7 +349,7 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     const WORDS: usize = PEERS.wrapping_add(3) / 4;
 
     /// Its words.
-    fn words(&self) -> impl Iterator<Item = Four> {
+    #[optimize(speed)] fn words(&self) -> impl Iterator<Item = Four> {
         let last = match self.0.last_chunk::<4>() {
             // The last four, without those that are of the word before.
             Some(four) => word(*four).wrapping_shr(Self::BEFORE),
@@ -365,12 +365,12 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         })
     }
 
-    pub fn insert(&mut self, queue: QueueId<PEERS>) {
+    #[optimize(speed)] pub fn insert(&mut self, queue: QueueId<PEERS>) {
         let tids = queue.peer.index().slot(&mut self.0);
         *tids = tids.with(queue.tid);
     }
 
-    pub fn remove(&mut self, queue: QueueId<PEERS>) {
+    #[optimize(speed)] pub fn remove(&mut self, queue: QueueId<PEERS>) {
         let tids = queue.peer.index().slot(&mut self.0);
         *tids = tids.without(queue.tid);
     }
@@ -397,7 +397,7 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 
     /// Whether `queue` is of the set.
-    pub fn has(&self, queue: QueueId<PEERS>) -> bool {
+    #[optimize(speed)] pub fn has(&self, queue: QueueId<PEERS>) -> bool {
         self.of_peer(queue.peer).has(queue.tid)
     }
 
@@ -407,17 +407,17 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 
     /// Whether it has none.
-    pub fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub fn is_empty(&self) -> bool {
         self.words().all(|word| word == 0)
     }
 
     /// The TIDs whose queue of `peer` is of the set.
-    fn of_peer(&self, peer: Peer<PEERS>) -> Priorities {
+    #[optimize(speed)] fn of_peer(&self, peer: Peer<PEERS>) -> Priorities {
         *peer.index().entry(&self.0)
     }
 
     /// The TIDs of which any peer has a queue in the set.
-    pub(crate) fn of_any(&self) -> Priorities {
+    #[optimize(speed)] pub(crate) fn of_any(&self) -> Priorities {
         let any = self.words().fold(0, core::ops::BitOr::bitor);
         let any = any | any >> 16;
         Priorities::from_bits(U8::<8>::field_u32::<0>(any | any >> 8).get())
@@ -442,7 +442,7 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 
     /// Its queues of `category`, by peer and TID.
-    pub(crate) fn each_of(
+    #[optimize(speed)] pub(crate) fn each_of(
         &self,
         category: WmmAccessCategory,
     ) -> impl Iterator<Item = QueueId<PEERS>> {
@@ -451,7 +451,7 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 
     /// Its queues, by peer and TID.
-    pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
+    #[optimize(speed)] pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
         by_peer(self.words())
     }
 
@@ -472,7 +472,7 @@ pub(crate) fn has_higher(tids: Priorities, category: WmmAccessCategory) -> bool 
 }
 
 /// The queues of `words`, which are each four peers' in their order: a step a queue, and one a word.
-fn by_peer<const PEERS: usize>(
+#[optimize(speed)] fn by_peer<const PEERS: usize>(
     mut words: impl Iterator<Item = Four>,
 ) -> impl Iterator<Item = QueueId<PEERS>> {
     // What is left of a word, its first peer and that of the word behind it.
@@ -592,19 +592,19 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     }
 
     /// Something waits for `peer`, of `priority` as it was asked for.
-    pub fn wait(&mut self, peer: Peer<PEERS>, priority: WmmUserPriority) {
+    #[optimize(speed)] pub fn wait(&mut self, peer: Peer<PEERS>, priority: WmmUserPriority) {
         self.waits.insert(QueueId::new(peer, priority));
     }
 
     /// A buffer is granted for `peer` and `priorities`: what waits of them is taken.
-    pub fn granted(&mut self, peer: Peer<PEERS>, priorities: Priorities) {
+    #[optimize(speed)] pub fn granted(&mut self, peer: Peer<PEERS>, priorities: Priorities) {
         for priority in priorities.each() {
             self.waits.remove(QueueId::new(peer, priority));
         }
     }
 
     /// The network said that `frames` wait for `queue`, for which no buffer is out.
-    pub fn told(&mut self, queue: QueueId<PEERS>, frames: u8) {
+    #[optimize(speed)] pub fn told(&mut self, queue: QueueId<PEERS>, frames: u8) {
         *queue
             .tid()
             .select_mut(queue.peer().index().slot(&mut self.known)) = frames;
@@ -612,7 +612,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
 
     /// A buffer is lent for a frame of `queue`, which was asked for by `priorities`: how many more are
     /// known to wait. With none left the marks are taken.
-    pub fn takes(&mut self, queue: QueueId<PEERS>, priorities: Priorities) -> u8 {
+    #[optimize(speed)] pub fn takes(&mut self, queue: QueueId<PEERS>, priorities: Priorities) -> u8 {
         let known = queue
             .tid()
             .select_mut(queue.peer().index().slot(&mut self.known));
@@ -634,7 +634,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// go, now. A queue whose last frame is on the air asks for nothing.
     ///
     /// Longest run: the peers that owe and those that ask, whatever places there are.
-    pub fn level(&mut self, asking: &QueueSet<PEERS>) {
+    #[optimize(speed)] pub fn level(&mut self, asking: &QueueSet<PEERS>) {
         // Nobody's account is above nought: only who asked is remembered, for the next time.
         if self.peers_owing.iter().all(|owing| owing.is_empty()) && self.owing.is_empty() {
             self.asked.clone_from(asking);
@@ -673,7 +673,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
 
     /// The air `queue` took: its peer's in its category, then its own among its peer's. Who
     /// took less goes first.
-    fn taken(&self, queue: QueueId<PEERS>) -> (AirTime, AirTime) {
+    #[optimize(speed)] fn taken(&self, queue: QueueId<PEERS>) -> (AirTime, AirTime) {
         let peer = queue.peer().read(&self.peer_served);
         (*queue.category().select(&peer), self.air(queue))
     }
@@ -687,7 +687,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// transmission starts from: of the highest access
     /// category there the peer that had the least air, and of its queues the
     /// one that had the least.
-    pub fn least_air(&self, among: &QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
+    #[optimize(speed)] pub fn least_air(&self, among: &QueueSet<PEERS>) -> Option<QueueId<PEERS>> {
         // The highest category any ready queue holds.
         let any = among.of_any();
         if any.is_empty() {
@@ -724,7 +724,7 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// One attempt of `queue` ended, costing `cost`: its queue and its peer
     /// take it once. An attempt of unknown cost takes the dearest known
     /// one, never nothing.
-    pub fn charge(&mut self, queue: QueueId<PEERS>, cost: TxEstimate) {
+    #[optimize(speed)] pub fn charge(&mut self, queue: QueueId<PEERS>, cost: TxEstimate) {
         let known = match cost {
             TxEstimate::Estimated(airtime) => AirTime::of(airtime),
             TxEstimate::Unknown => None,
@@ -746,14 +746,14 @@ impl<const PEERS: usize> TxQueues<PEERS> {
         }
     }
 
-    pub fn air(&self, queue: QueueId<PEERS>) -> AirTime {
+    #[optimize(speed)] pub fn air(&self, queue: QueueId<PEERS>) -> AirTime {
         queue.read(&self.served)
     }
 }
 
 /// `account` counts from `least`, what the least served of those that stayed had, and what is
 /// below that is level with it; anew when nobody stayed. What it owes then.
-fn since(account: &mut AirTime, least: Option<AirTime>) -> Owes {
+#[optimize(speed)] fn since(account: &mut AirTime, least: Option<AirTime>) -> Owes {
     *account = least.map_or(AirTime::NONE, |least| account.above(least));
     match *account {
         AirTime::NONE => Owes::Nothing,
@@ -781,7 +781,7 @@ impl AirTime {
         Duration::from_micros(self.0 as u64)
     }
 
-    const fn add(&mut self, took: Self) {
+    #[optimize(speed)] const fn add(&mut self, took: Self) {
         self.0 = self.0.saturating_add(took.0);
     }
 

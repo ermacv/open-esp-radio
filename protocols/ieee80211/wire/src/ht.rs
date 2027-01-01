@@ -420,7 +420,7 @@ impl QuarterMicroseconds {
 
 impl MinimumMpduStartSpacing {
     /// The time.
-    pub(crate) const fn time(self) -> QuarterMicroseconds {
+    #[optimize(speed)] pub(crate) const fn time(self) -> QuarterMicroseconds {
         QuarterMicroseconds(match self {
             Self::NoRestriction => 0,
             Self::Us0_25 => 1,

@@ -80,7 +80,7 @@ impl MacInterruptObservation {
     }
 
     /// The observation as the set a latch holds.
-    pub fn seen(self) -> MacInterruptSeenSet {
+    #[optimize(speed)] pub fn seen(self) -> MacInterruptSeenSet {
         let cause = |cause: MacInterruptCause, seen: MacInterruptSeen| {
             Set::of_present([(self.work_events.contains(cause), seen)])
         };
@@ -158,11 +158,11 @@ impl MacInterruptSnapshot {
 
     /// Whether one of the causes that `cleared` names is up again. By the word's bits: two causes
     /// that an observation gives one name are two here.
-    pub const fn holds_again(&self, cleared: ClearedMacInterrupts) -> bool {
+    #[optimize(speed)] pub const fn holds_again(&self, cleared: ClearedMacInterrupts) -> bool {
         self.bits() & cleared.0 != 0
     }
 
-    pub fn observation(&self) -> MacInterruptObservation {
+    #[optimize(speed)] pub fn observation(&self) -> MacInterruptObservation {
         let sample = &self.0;
         let work_events = Set::of_present([
             (sample.tx_complete(), MacInterruptCause::TxComplete),
@@ -249,7 +249,7 @@ impl<P: Placement> MacInterruptEventRegisters<P> {
     /// status address and complete `libpp[wdev.o]::wDev_ProcessFiq` consumes exactly this
     /// status image. The runtime mask is configured before IRQ activation and
     /// is not sampled by the vendor FIQ transaction.
-    pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
+    #[optimize(speed)] pub fn mac_interrupt_status(&self) -> MacInterruptSnapshot {
         MacInterruptSnapshot(self.events.sample_mac_interrupt())
     }
 
@@ -257,7 +257,7 @@ impl<P: Placement> MacInterruptEventRegisters<P> {
     ///
     /// SOURCE(esp32s31): complete `libpp.a::hal_mac_interrupt_clr_event` is one
     /// full-width store to the write-to-clear register.
-    pub fn acknowledge_mac_interrupts(
+    #[optimize(speed)] pub fn acknowledge_mac_interrupts(
         &mut self,
         snapshot: MacInterruptSnapshot,
     ) -> ClearedMacInterrupts {
@@ -313,19 +313,19 @@ impl<P: Placement> MacEvents for MacInterruptEventRegisters<P> {
     type Status = MacInterruptSnapshot;
     type Cleared = ClearedMacInterrupts;
 
-    fn status(&self) -> MacInterruptSnapshot {
+    #[optimize(speed)] fn status(&self) -> MacInterruptSnapshot {
         self.mac_interrupt_status()
     }
 
-    fn seen(status: &MacInterruptSnapshot) -> MacInterruptSeenSet {
+    #[optimize(speed)] fn seen(status: &MacInterruptSnapshot) -> MacInterruptSeenSet {
         status.observation().seen()
     }
 
-    fn acknowledge(&mut self, status: MacInterruptSnapshot) -> ClearedMacInterrupts {
+    #[optimize(speed)] fn acknowledge(&mut self, status: MacInterruptSnapshot) -> ClearedMacInterrupts {
         self.acknowledge_mac_interrupts(status)
     }
 
-    fn behind(status: &MacInterruptSnapshot, cleared: ClearedMacInterrupts) -> Behind {
+    #[optimize(speed)] fn behind(status: &MacInterruptSnapshot, cleared: ClearedMacInterrupts) -> Behind {
         if status.holds_again(cleared) {
             Behind::UpAgain
         } else {

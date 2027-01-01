@@ -61,41 +61,41 @@ impl<'t, P: Sender> Places<'t, P> {
         }
     }
 
-    pub(super) const fn len(&self) -> NonZeroUsize {
+    #[optimize(speed)] pub(super) const fn len(&self) -> NonZeroUsize {
         self.row.len()
     }
 
     /// The index of the place `at` places from the first, if there are so many.
-    pub(super) fn index(&self, at: usize) -> Option<RowIndex> {
+    #[optimize(speed)] pub(super) fn index(&self, at: usize) -> Option<RowIndex> {
         self.row.index(at)
     }
 
     /// How many lie before `index`.
-    pub(super) fn before(&self, index: RowIndex) -> usize {
+    #[optimize(speed)] pub(super) fn before(&self, index: RowIndex) -> usize {
         self.row.before(index)
     }
 
-    pub(super) fn entry(&self, index: RowIndex) -> &P {
+    #[optimize(speed)] pub(super) fn entry(&self, index: RowIndex) -> &P {
         &self.row.entry(index).place
     }
 
-    pub(super) fn iter(&self) -> impl Iterator<Item = &P> {
+    #[optimize(speed)] pub(super) fn iter(&self) -> impl Iterator<Item = &P> {
         self.row.iter().map(|noted| &noted.place)
     }
 
-    pub(super) fn indexed(&self) -> impl Iterator<Item = (RowIndex, &P)> {
+    #[optimize(speed)] pub(super) fn indexed(&self) -> impl Iterator<Item = (RowIndex, &P)> {
         self.row.indexed().map(|(at, noted)| (at, &noted.place))
     }
 
     /// The first that `is` says.
-    pub(super) fn find(&self, mut is: impl FnMut(&P) -> bool) -> Option<RowIndex> {
+    #[optimize(speed)] pub(super) fn find(&self, mut is: impl FnMut(&P) -> bool) -> Option<RowIndex> {
         self.indexed()
             .find(|(_, place)| is(place))
             .map(|(at, _)| at)
     }
 
     /// Whether any has something.
-    pub(super) const fn any(&self) -> Has {
+    #[optimize(speed)] pub(super) const fn any(&self) -> Has {
         match self.something {
             0 => Has::Nothing,
             _ => Has::Something,
@@ -103,12 +103,12 @@ impl<'t, P: Sender> Places<'t, P> {
     }
 
     /// Whether the one at `index` has.
-    pub(super) fn has(&self, index: RowIndex) -> Has {
+    #[optimize(speed)] pub(super) fn has(&self, index: RowIndex) -> Has {
         self.row.entry(index).note
     }
 
     /// The place at `index`, to change.
-    pub(super) fn slot(&mut self, index: RowIndex) -> Changed<'_, P> {
+    #[optimize(speed)] pub(super) fn slot(&mut self, index: RowIndex) -> Changed<'_, P> {
         Changed {
             noted: self.row.slot(index),
             something: &mut self.something,
@@ -116,7 +116,7 @@ impl<'t, P: Sender> Places<'t, P> {
     }
 
     /// Change each that `is` says, in order.
-    pub(super) fn each(&mut self, is: impl Fn(&P) -> bool, mut change: impl FnMut(&mut P)) {
+    #[optimize(speed)] pub(super) fn each(&mut self, is: impl Fn(&P) -> bool, mut change: impl FnMut(&mut P)) {
         for noted in self.row.iter_mut().filter(|noted| is(&noted.place)) {
             change(&mut Changed {
                 noted,
@@ -147,7 +147,7 @@ impl<P: Sender> DerefMut for Changed<'_, P> {
 }
 
 impl<P: Sender> Drop for Changed<'_, P> {
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         let has = self.noted.place.has();
         match (self.noted.note, has) {
             (Has::Nothing, Has::Something) => *self.something = self.something.saturating_add(1),

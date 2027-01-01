@@ -244,7 +244,7 @@ pub use instructions::*;
 /// Order every device-memory access before this call against every one
 /// after it: the fence a driver places at a hardware ownership boundary.
 #[inline]
-pub fn fence() {
+#[optimize(speed)] pub fn fence() {
     #[cfg(target_arch = "riscv32")]
     #[expect(unsafe_code, reason = "an ordering instruction")]
     // SAFETY: the instruction only orders memory and device accesses; it

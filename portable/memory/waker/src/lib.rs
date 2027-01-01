@@ -76,7 +76,7 @@ impl AtomicWaker {
     /// A wake in progress, or one that comes during this call, wakes `waker`
     /// at once: the caller then checks its input and may look again.
     #[expect(unsafe_code, reason = "the winning exchange holds the waker")]
-    pub fn register(&self, waker: &Waker) {
+    #[optimize(speed)] pub fn register(&self, waker: &Waker) {
         // ORDERING: Acquire on success: the last holder of the cell gave it back with a Release
         // store of `WAITING`, so its use of the waker is over before this one. Acquire on
         // failure: `WAKING` was set by an AcqRel operation, so the caller, who is woken at once,
@@ -119,7 +119,7 @@ impl AtomicWaker {
     }
 
     /// Wake the registered task and empty the cell, if a task is registered.
-    pub fn wake(&self) {
+    #[optimize(speed)] pub fn wake(&self) {
         if let Some(waker) = self.take() {
             waker.wake();
         }
@@ -128,7 +128,7 @@ impl AtomicWaker {
     /// Empty the cell and return its waker. While a registration is in
     /// progress this takes nothing and that registration wakes its task.
     #[expect(unsafe_code, reason = "the winning fetch holds the waker")]
-    pub fn take(&self) -> Option<Waker> {
+    #[optimize(speed)] pub fn take(&self) -> Option<Waker> {
         // ORDERING: AcqRel: Acquire: the waker that a registration stored before its Release of
         // `WAITING`. Release: a registration that finds `WAKING` sees what the caller did before.
         match self.state.fetch_or(WAKING, AcqRel) {
@@ -149,7 +149,7 @@ impl AtomicWaker {
     /// # Safety
     /// The caller holds the cell.
     #[expect(unsafe_code, reason = "the caller holds the cell")]
-    unsafe fn store(&self, waker: &Waker) {
+    #[optimize(speed)] unsafe fn store(&self, waker: &Waker) {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.
             let stored: &mut Option<Waker> = unsafe { &mut *stored };
@@ -169,7 +169,7 @@ impl AtomicWaker {
         clippy::disallowed_methods,
         reason = "the cell is a store of one waker, and this empties it"
     )]
-    unsafe fn take_stored(&self) -> Option<Waker> {
+    #[optimize(speed)] unsafe fn take_stored(&self) -> Option<Waker> {
         self.waker.with_mut(|stored| {
             // SAFETY: the caller holds the cell, by this function's contract.
             let stored: &mut Option<Waker> = unsafe { &mut *stored };

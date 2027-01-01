@@ -253,7 +253,7 @@ impl Line {
     pub(crate) const EMPTY: Self = Self(Holds::Nothing);
 
     /// Whether the line has room for a frame.
-    pub(crate) const fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub(crate) const fn is_empty(&self) -> bool {
         matches!(self.0, Holds::Nothing)
     }
 
@@ -270,7 +270,7 @@ impl Line {
     }
 
     /// The frame that lies in the port.
-    pub(crate) const fn lies(&self) -> Option<&Lying> {
+    #[optimize(speed)] pub(crate) const fn lies(&self) -> Option<&Lying> {
         match &self.0 {
             Holds::Lies(lying) => Some(lying),
             Holds::Nothing | Holds::Ended(..) => None,
@@ -283,7 +283,7 @@ impl Line {
     }
 
     /// Where the frame waits; none that is over or on the air.
-    pub(crate) fn waits(&self) -> Option<Lane> {
+    #[optimize(speed)] pub(crate) fn waits(&self) -> Option<Lane> {
         self.lies()
             .filter(|lying| lying.waits())
             .map(|lying| lying.lane)
@@ -295,7 +295,7 @@ impl Line {
     }
 
     /// `came` of a frame of the line.
-    pub(crate) fn came(&mut self, came: Came) {
+    #[optimize(speed)] pub(crate) fn came(&mut self, came: Came) {
         let Holds::Lies(lying) = &mut self.0 else {
             return;
         };
@@ -313,7 +313,7 @@ impl Line {
     }
 
     /// What the last frame came to, with the link that it went by, while nobody has read it.
-    pub(crate) const fn ended(&self) -> Option<(OwnId, LinkSerial, Fate)> {
+    #[optimize(speed)] pub(crate) const fn ended(&self) -> Option<(OwnId, LinkSerial, Fate)> {
         match self.0 {
             Holds::Ended(id, link, fate) => Some((id, link, fate)),
             Holds::Nothing | Holds::Lies(_) => None,
@@ -336,7 +336,7 @@ impl Line {
     }
 
     /// A chain of `category`'s data went: the frame that missed there has its turn.
-    pub(crate) fn passed(&mut self, category: WmmAccessCategory) {
+    #[optimize(speed)] pub(crate) fn passed(&mut self, category: WmmAccessCategory) {
         if let Holds::Lies(lying) = &mut self.0
             && lying.is == Is::Missed
             && let Lane::Own(list) = lying.lane
@@ -347,7 +347,7 @@ impl Line {
     }
 
     /// When the frame that waits is over.
-    pub(crate) fn until(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) fn until(&self) -> Option<Instant> {
         self.lies()
             .filter(|lying| lying.waits())
             .and_then(|lying| lying.manner.until)

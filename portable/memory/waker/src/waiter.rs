@@ -57,7 +57,7 @@ impl Waiter {
     }
 
     /// Something was given back, which `tell`'s caller did before: who waits is woken.
-    pub fn tell(&self) {
+    #[optimize(speed)] pub fn tell(&self) {
         // ORDERING: as in `wait`.
         fence(core::sync::atomic::Ordering::SeqCst);
         // ORDERING: Relaxed: the exchange below has the order, where somebody waits.

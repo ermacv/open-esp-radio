@@ -78,7 +78,7 @@ const TURN_PROMPT: u8 = 8;
 /// Whether a frame of `priority` is of video or voice.
 ///
 /// SOURCE: IEEE Std 802.11-2024, Table 10-1: the user priorities of AC_VI are 4 and 5, of AC_VO 6 and 7.
-const fn is_prompt(priority: Priority) -> bool {
+#[optimize(speed)] const fn is_prompt(priority: Priority) -> bool {
     priority.number().get() >= 4
 }
 /// The most received frames, each of the interface's MTU at the most, that a service reads and may
@@ -98,7 +98,7 @@ struct Heard {
 
 impl Heard {
     /// What the port is to be told of now, behind these `writes`: from here on it has heard of it.
-    fn tells(&mut self, writes: NeighborWrites) -> Tells {
+    #[optimize(speed)] fn tells(&mut self, writes: NeighborWrites) -> Tells {
         let as_before = writes.none_since(self.writes);
         self.writes = writes;
         match core::mem::replace(&mut self.tells, Tells::Firsts) {
@@ -123,7 +123,7 @@ enum Turned {
 }
 
 /// Whether a work may go: after a declining fill, the producer's `flow` sits out the turn.
-fn sits_in<B>(flow: Option<Flow>) -> impl Fn(&Demand<B>) -> bool {
+#[optimize(speed)] fn sits_in<B>(flow: Option<Flow>) -> impl Fn(&Demand<B>) -> bool {
     move |demand| flow.is_none_or(|flow| demand.ready().flow != Some(flow))
 }
 
@@ -240,14 +240,14 @@ enum Standing<B, const CREDITS: usize> {
 }
 
 impl<B, const CREDITS: usize> Standing<B, CREDITS> {
-    const fn open(&self) -> Option<&Open<B, CREDITS>> {
+    #[optimize(speed)] const fn open(&self) -> Option<&Open<B, CREDITS>> {
         match self {
             Self::Open(open) => Some(open),
             Self::Closing | Self::Closed => None,
         }
     }
 
-    const fn open_mut(&mut self) -> Option<&mut Open<B, CREDITS>> {
+    #[optimize(speed)] const fn open_mut(&mut self) -> Option<&mut Open<B, CREDITS>> {
         match self {
             Self::Open(open) => Some(open),
             Self::Closing | Self::Closed => None,
@@ -716,7 +716,7 @@ impl<
     }
 
     /// Say the address if the turn changed it.
-    fn publish_configuration(&mut self) {
+    #[optimize(speed)] fn publish_configuration(&mut self) {
         let changes = Some(self.owner.configuration_changes());
         if let Some(Watching { says, seen }) = &mut self.watch
             && *seen != changes
@@ -727,7 +727,7 @@ impl<
     }
 
     /// Take home what was let go, as one batch.
-    fn take_returns(&mut self, tally: &mut Tally<D>) -> Returned {
+    #[optimize(speed)] fn take_returns(&mut self, tally: &mut Tally<D>) -> Returned {
         Self::returns_of(self.owner.pool(), &self.bound, tally)
     }
 
@@ -897,7 +897,7 @@ impl<
     /// or a cancellation, leaves all as a wait left it: `run` may start again, over the same port or
     /// another, or [`Self::end`] ends what is open. Between two runs nobody reads the port.
     /// `events` hears the core's drops and the service's turns ([`ServiceEvent`]).
-    pub async fn run<C: Timer>(
+    #[optimize(speed)] pub async fn run<C: Timer>(
         &mut self,
         port: &mut P,
         clock: &C,
@@ -941,7 +941,7 @@ impl<
     /// One bounded pass over everything: whether it left work for the next turn that no wake names. Every exit goes
     /// through its one epilogue, which hands every known result to its
     /// client, so at an await each open work truly was not published.
-    fn turn(
+    #[optimize(speed)] fn turn(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -1036,7 +1036,7 @@ impl<
     /// socket owed a block (its grant, or with none free its eviction) and
     /// a configuration not yet published. Read from each source's own head,
     /// once a turn.
-    fn control_pending(&self, now: Instant) -> bool {
+    #[optimize(speed)] fn control_pending(&self, now: Instant) -> bool {
         let due = [
             self.owner.poll_deadline(),
             self.pressure_at,
@@ -1065,7 +1065,7 @@ impl<
 
     /// Hand a lent datagram to its socket, or say why not: its buffer then
     /// goes back to the port, and its loan to the account.
-    fn lend(
+    #[optimize(speed)] fn lend(
         &mut self,
         datagram: LentDatagram<'m, B, P::Held>,
         events: &mut impl EventSink<NetEvent>,
@@ -1102,7 +1102,7 @@ impl<
 
     /// The turn's epilogue: hand every result the core knows to its client,
     /// the channel sockets' places and the producer alike.
-    fn deliver(&mut self, events: &mut impl EventSink<ServiceEvent>, tally: &Tally<D>) {
+    #[optimize(speed)] fn deliver(&mut self, events: &mut impl EventSink<ServiceEvent>, tally: &Tally<D>) {
         for bound in self.bound.iter_mut().filter_map(|place| place.as_mut()) {
             bound.hand_back(&mut self.owner, tally.steps());
         }
@@ -1140,7 +1140,7 @@ impl<
     /// With none free and a socket waiting, evict the oldest queued datagram
     /// old enough, counted to the group holding the most, and more than the
     /// waiter's.
-    fn relieve(&mut self, now: Instant) -> Relief {
+    #[optimize(speed)] fn relieve(&mut self, now: Instant) -> Relief {
         self.pressure_at = None;
         let Some(after) = self.memory.evict_after else {
             return Relief::None;
@@ -1198,7 +1198,7 @@ impl<
     // Each socket's commands, rare beside the frames: apart from the turn's
     // own path.
     #[inline(never)]
-    fn commands(
+    #[optimize(speed)] fn commands(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -1273,7 +1273,7 @@ impl<
     /// Each block is chosen anew, so how many a socket asked for gives it no
     /// place ahead of another. It goes on by the
     /// blocks given, so it ends whatever the pool's counts promise.
-    fn give_blocks(&mut self) {
+    #[optimize(speed)] fn give_blocks(&mut self) {
         while self.owner.pool().free() != 0 {
             // Each block from the cursor the last grant moved: sockets of
             // one group take turns within a pass too, however much one asks.
@@ -1299,7 +1299,7 @@ impl<
 
     /// Look for received frames, and read as many as a look takes. What came for the seats goes to them, so that the
     /// window it opens is told by this turn's frames.
-    fn take_in(
+    #[optimize(speed)] fn take_in(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -1335,7 +1335,7 @@ impl<
     /// Behind each [`TURN_FRAMES`] it looks for received frames, once or twice ([`FrameSource::BRINGER`]), which `took`
     /// says of; where some came, all that may go is raised anew, since what is owed for them goes first.
     #[inline(never)]
-    fn publish(
+    #[optimize(speed)] fn publish(
         &mut self,
         (port, took, heard): (&mut P, &mut Took, &mut Heard),
         now: Instant,
@@ -1467,7 +1467,7 @@ impl<
     }
 
     /// Tell the port of what may go and it has not heard of, and give the first of all that may.
-    fn raise(
+    #[optimize(speed)] fn raise(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -1490,7 +1490,7 @@ impl<
     /// [`Produce::register`](crate::Produce::register)), so what comes between
     /// is missed by neither, and ordinary work is known apart from returns. A
     /// pass with nothing ready waits on, whatever woke it.
-    async fn wait<C: Timer>(
+    #[optimize(speed)] async fn wait<C: Timer>(
         &mut self,
         port: &mut P,
         clock: &C,
@@ -1674,7 +1674,7 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     Owed<'_, 'm, B, SIZE, RECEIVED, CREDITS>
 {
     /// Give it `block`, one of those.
-    fn give(self, block: Block<'m, B, SIZE>) {
+    #[optimize(speed)] fn give(self, block: Block<'m, B, SIZE>) {
         *self.reserving = self.reserving.decrement();
         self.ending.0.told.grants(block);
     }
@@ -1712,19 +1712,19 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
     }
 
     /// How many sends lie in its lane.
-    fn lies(&self) -> usize {
+    #[optimize(speed)] fn lies(&self) -> usize {
         self.ending.0.sends.len()
     }
 
     /// Whether the open socket is owed a block.
-    fn waiting(&self) -> bool {
+    #[optimize(speed)] fn waiting(&self) -> bool {
         self.stands
             .open()
             .is_some_and(|open| open.reserving != Length::ZERO)
     }
 
     /// What the open socket is owed; none where that is nothing.
-    fn owed(&mut self) -> Option<Owed<'_, 'm, B, SIZE, RECEIVED, CREDITS>> {
+    #[optimize(speed)] fn owed(&mut self) -> Option<Owed<'_, 'm, B, SIZE, RECEIVED, CREDITS>> {
         let reserving = &mut self.stands.open_mut()?.reserving;
         (*reserving != Length::ZERO).then_some(Owed {
             group: self.group,
@@ -1744,7 +1744,7 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
     }
 
     /// The command of `tag` ended.
-    fn ended(&self, tag: Index<CREDITS>, sent: Sent) {
+    #[optimize(speed)] fn ended(&self, tag: Index<CREDITS>, sent: Sent) {
         self.ending.0.credits.tell(tag, sent);
     }
 
@@ -1778,7 +1778,7 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
     }
 
     /// Hand results and arrivals back.
-    fn hand_back<
+    #[optimize(speed)] fn hand_back<
         const SOCKETS: usize,
         const NEIGHBORS: usize,
         T: Copy,
@@ -1823,7 +1823,7 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
     }
 
     /// Ready if a lane has something for the turn; `cx` hears the next.
-    fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] fn poll_lanes(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         let ears = self.ending.0;
         let mut ready = ears.sends.poll_ready(cx).is_ready();
         ready |= ears.asks.poll(cx).is_ready();

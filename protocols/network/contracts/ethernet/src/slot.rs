@@ -34,7 +34,7 @@ impl<'s> Slot<'s> {
     /// The room's first `octets` as a frame that was written there; `None` if the room is
     /// shorter.
     #[must_use]
-    pub const fn filled(&self, octets: usize) -> Option<Filled> {
+    #[optimize(speed)] pub const fn filled(&self, octets: usize) -> Option<Filled> {
         if octets <= self.bytes.len() {
             Some(Filled(octets))
         } else {

@@ -484,7 +484,7 @@ pub mod __private {
         clippy::cast_possible_truncation,
         reason = "the octet of the value is what is asked for"
     )]
-    const fn cut<const START: usize>(value: u64, part: usize) -> u8 {
+    #[optimize(speed)] const fn cut<const START: usize>(value: u64, part: usize) -> u8 {
         let first = const { START % 8 };
         if part == 0 {
             (value << first) as u8
@@ -587,14 +587,14 @@ pub mod __private {
 /// machine's byte order, and what follows them. A reader that takes whole
 /// words on a target without unaligned access needs no byte loads this way.
 #[must_use]
-pub fn aligned_words(bytes: &[u8]) -> (&[u8], &[u32], &[u8]) {
+#[optimize(speed)] pub fn aligned_words(bytes: &[u8]) -> (&[u8], &[u32], &[u8]) {
     bytemuck::pod_align_to(bytes)
 }
 
 /// [`aligned_words`] of octets to write: a writer that stores whole words
 /// on a target without unaligned access needs no byte stores this way.
 #[must_use]
-pub fn aligned_words_mut(bytes: &mut [u8]) -> (&mut [u8], &mut [u32], &mut [u8]) {
+#[optimize(speed)] pub fn aligned_words_mut(bytes: &mut [u8]) -> (&mut [u8], &mut [u32], &mut [u8]) {
     bytemuck::pod_align_to_mut(bytes)
 }
 

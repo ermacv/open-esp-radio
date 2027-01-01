@@ -50,7 +50,7 @@ impl UdpHeader {
     /// # Errors
     /// [`TransportError`]: fewer octets than the header, or a Length below it
     /// or past the octets given.
-    pub fn parse(datagram: &[u8]) -> Result<(Self, &[u8]), TransportError> {
+    #[optimize(speed)] pub fn parse(datagram: &[u8]) -> Result<(Self, &[u8]), TransportError> {
         let mut reader = Reader::new(datagram);
         let ports = reader.read().map_err(|_| TransportError::Truncated)?;
         let numbers = UdpNumbers::from_bytes(reader.read().map_err(|_| TransportError::Truncated)?);

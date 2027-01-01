@@ -90,17 +90,17 @@ impl Priorities {
 
     /// This set with `priority`.
     #[must_use]
-    pub const fn with(self, priority: Priority) -> Self {
+    #[optimize(speed)] pub const fn with(self, priority: Priority) -> Self {
         Self(self.0 | Self::bit(priority))
     }
 
     #[must_use]
-    pub const fn has(self, priority: Priority) -> bool {
+    #[optimize(speed)] pub const fn has(self, priority: Priority) -> bool {
         self.0 & Self::bit(priority) != 0
     }
 
     /// Below eight by the priority's making.
-    const fn bit(priority: Priority) -> u8 {
+    #[optimize(speed)] const fn bit(priority: Priority) -> u8 {
         1_u8.wrapping_shl(priority.0.get() as u32)
     }
 }
@@ -119,7 +119,7 @@ pub enum Reaches {
 impl Reaches {
     /// Whether a frame to `destination` goes this way.
     #[must_use]
-    pub fn has(self, destination: Eui48) -> bool {
+    #[optimize(speed)] pub fn has(self, destination: Eui48) -> bool {
         match self {
             Self::Everyone => true,
             Self::Station(station) => station == destination,
@@ -150,7 +150,7 @@ impl Asked {
 
     /// Whether a frame to `destination` of `priority` may go in the buffer.
     #[must_use]
-    pub fn has(self, destination: Eui48, priority: Priority) -> bool {
+    #[optimize(speed)] pub fn has(self, destination: Eui48, priority: Priority) -> bool {
         self.priorities.has(priority) && self.reaches.has(destination)
     }
 }
@@ -271,15 +271,15 @@ pub trait FrameSource: PortWakes {
 impl<P: FramePort> FramePort for &mut P {
     const STATIONS: usize = P::STATIONS;
 
-    fn priority(dscp: Dscp) -> Priority {
+    #[optimize(speed)] fn priority(dscp: Dscp) -> Priority {
         P::priority(dscp)
     }
 
-    fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
+    #[optimize(speed)] fn raise(&mut self, destination: Eui48, priority: Priority) -> Way {
         P::raise(self, destination, priority)
     }
 
-    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
+    #[optimize(speed)] fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
         P::lend(self, write)
     }
 
@@ -287,13 +287,13 @@ impl<P: FramePort> FramePort for &mut P {
         P::sleeps(self, station)
     }
 
-    fn flush(&mut self) {
+    #[optimize(speed)] fn flush(&mut self) {
         P::flush(self);
     }
 }
 
 impl<P: PortWakes> PortWakes for &mut P {
-    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         P::register(self, cx)
     }
 }
@@ -303,7 +303,7 @@ impl<P: FrameSource> FrameSource for &mut P {
     type Held = P::Held;
     type CopyPlace = P::CopyPlace;
 
-    fn take_places(&mut self, next: impl FnMut() -> Option<Self::CopyPlace>) {
+    #[optimize(speed)] fn take_places(&mut self, next: impl FnMut() -> Option<Self::CopyPlace>) {
         P::take_places(self, next);
     }
 
@@ -311,14 +311,14 @@ impl<P: FrameSource> FrameSource for &mut P {
         P::poll_home(self, cx, home)
     }
 
-    fn take_frame(
+    #[optimize(speed)] fn take_frame(
         &mut self,
         read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
     ) -> Taken<Self::Held, Self::CopyPlace> {
         P::take_frame(self, read)
     }
 
-    fn link(&self) -> LinkSnapshot {
+    #[optimize(speed)] fn link(&self) -> LinkSnapshot {
         P::link(self)
     }
 }

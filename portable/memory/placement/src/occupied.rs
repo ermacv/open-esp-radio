@@ -57,7 +57,7 @@ impl<'p, T> Occupied<'p, T> {
 impl<T> Deref for Occupied<'_, T> {
     type Target = T;
 
-    fn deref(&self) -> &T {
+    #[optimize(speed)] fn deref(&self) -> &T {
         // SAFETY: `fill` wrote the place, and the handle's unique borrow
         // keeps it so until `vacate` consumes the handle.
         unsafe { self.place.assume_init_ref() }
@@ -65,7 +65,7 @@ impl<T> Deref for Occupied<'_, T> {
 }
 
 impl<T> DerefMut for Occupied<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
+    #[optimize(speed)] fn deref_mut(&mut self) -> &mut T {
         // SAFETY: as `deref`, with the handle borrowed uniquely.
         unsafe { self.place.assume_init_mut() }
     }

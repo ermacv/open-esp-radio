@@ -869,7 +869,7 @@ macro_rules! of_one_part {
             )
         }
 
-        fn link_of(&self, peer: Peer<$peers>) -> Option<&PeerLink> {
+        #[optimize(speed)] fn link_of(&self, peer: Peer<$peers>) -> Option<&PeerLink> {
             $at!(
                 self,
                 peer,
@@ -878,7 +878,7 @@ macro_rules! of_one_part {
             )
         }
 
-        fn goes(&self, peer: Peer<$peers>) -> Goes {
+        #[optimize(speed)] fn goes(&self, peer: Peer<$peers>) -> Goes {
             $at!(
                 self,
                 peer,
@@ -917,7 +917,7 @@ macro_rules! of_one_part {
             )
         }
 
-        fn tid(&self, peer: Peer<$peers>, asked: WmmUserPriority) -> Option<WmmUserPriority> {
+        #[optimize(speed)] fn tid(&self, peer: Peer<$peers>, asked: WmmUserPriority) -> Option<WmmUserPriority> {
             $at!(
                 self,
                 peer,
@@ -926,7 +926,7 @@ macro_rules! of_one_part {
             )
         }
 
-        fn grantee(&self, queue: QueueId<$peers>) -> Option<QueueId<$peers>> {
+        #[optimize(speed)] fn grantee(&self, queue: QueueId<$peers>) -> Option<QueueId<$peers>> {
             let takes = $at!(
                 self,
                 queue.peer(),
@@ -936,7 +936,7 @@ macro_rules! of_one_part {
             takes.then_some(queue)
         }
 
-        fn may_lend(&self, port: &P, queue: QueueId<$peers>) -> Option<FrontLength> {
+        #[optimize(speed)] fn may_lend(&self, port: &P, queue: QueueId<$peers>) -> Option<FrontLength> {
             // A client that sleeps is sent one frame, so it is lent one buffer; one frame of the
             // group lies ahead.
             if self.goes(queue.peer()) != Goes::All && here(port, queue) != 0 {
@@ -953,7 +953,7 @@ macro_rules! of_one_part {
             )
         }
 
-        fn lay<const MSDU: usize>(
+        #[optimize(speed)] fn lay<const MSDU: usize>(
             &mut self,
             port: &mut P,
             peer: Peer<$peers>,
@@ -994,7 +994,7 @@ macro_rules! of_one_part {
             );
         }
 
-        fn attempt<E, D>(
+        #[optimize(speed)] fn attempt<E, D>(
             &mut self,
             port: &mut P,
             gate: &OpenGate<'_, 'id>,
@@ -1571,23 +1571,23 @@ where
         self.0.links_now()
     }
 
-    fn looks_now(&self) -> PeerSet<1> {
+    #[optimize(speed)] fn looks_now(&self) -> PeerSet<1> {
         self.0.looks_now()
     }
 
-    fn plain_go(&self) -> PeerSet<1> {
+    #[optimize(speed)] fn plain_go(&self) -> PeerSet<1> {
         self.0.plain_go()
     }
 
-    fn finds_plain(&mut self) {
+    #[optimize(speed)] fn finds_plain(&mut self) {
         self.0.finds_plain();
     }
 
-    fn key_writes(&self) -> PeerSet<1> {
+    #[optimize(speed)] fn key_writes(&self) -> PeerSet<1> {
         self.0.key_writes()
     }
 
-    fn gives(&self, into: &mut QueueSet<1>) {
+    #[optimize(speed)] fn gives(&self, into: &mut QueueSet<1>) {
         self.0.gives(into);
     }
 
@@ -1600,15 +1600,15 @@ where
         None
     }
 
-    fn write_own(&mut self, port: &mut P, now: Instant) {
+    #[optimize(speed)] fn write_own(&mut self, port: &mut P, now: Instant) {
         self.0.write_own(port, now);
     }
 
-    fn quiet_passes(&mut self, now: Instant) {
+    #[optimize(speed)] fn quiet_passes(&mut self, now: Instant) {
         self.0.plane.quiet_passes(now);
     }
 
-    fn own_frames(&self, port: &P) -> OwnFrames {
+    #[optimize(speed)] fn own_frames(&self, port: &P) -> OwnFrames {
         self.0.own_frames(port)
     }
 
@@ -1626,7 +1626,7 @@ where
         self.0.publish_own(port, gate, starting, (turn, None), more)
     }
 
-    fn data_went(&mut self, category: WmmAccessCategory) {
+    #[optimize(speed)] fn data_went(&mut self, category: WmmAccessCategory) {
         self.0.data_went(category);
     }
 
@@ -1638,7 +1638,7 @@ where
         self.0.own_manner(record)
     }
 
-    fn kept_back(&self) -> usize {
+    #[optimize(speed)] fn kept_back(&self) -> usize {
         self.0.kept_back()
     }
 
@@ -1652,11 +1652,11 @@ where
         self.0.own = own;
     }
 
-    fn drained(&mut self, port: &P) {
+    #[optimize(speed)] fn drained(&mut self, port: &P) {
         self.0.drained(port);
     }
 
-    fn tick<N, C: Told<'id, P::Lent, P::Meta, 1>>(
+    #[optimize(speed)] fn tick<N, C: Told<'id, P::Lent, P::Meta, 1>>(
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
     ) {
@@ -1667,11 +1667,11 @@ where
         self.0.sender(receiver, transmitter)
     }
 
-    fn own(&self) -> OwnAddresses {
+    #[optimize(speed)] fn own(&self) -> OwnAddresses {
         OwnAddresses::One(VifRole::Station, self.0.own)
     }
 
-    fn staged<N: Receives<P::Lent, 1>, C: Told<'id, P::Lent, P::Meta, 1>>(
+    #[optimize(speed)] fn staged<N: Receives<P::Lent, 1>, C: Told<'id, P::Lent, P::Meta, 1>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
@@ -1687,7 +1687,7 @@ where
         }
     }
 
-    fn ready<N: Receives<P::Lent, 1>, C: Told<'id, P::Lent, P::Meta, 1>>(
+    #[optimize(speed)] fn ready<N: Receives<P::Lent, 1>, C: Told<'id, P::Lent, P::Meta, 1>>(
         &mut self,
         receive: &mut Receive<'_, 'id, P::Held, STAGING>,
         section: &mut Section<'_, '_, 'id, P, N, C, 1>,
@@ -1699,11 +1699,11 @@ where
         self.0.hole_gives_way(now);
     }
 
-    fn retained(&self) -> Length<STAGING> {
+    #[optimize(speed)] fn retained(&self) -> Length<STAGING> {
         self.0.agreements.retained()
     }
 
-    fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] fn deadline(&self) -> Option<Instant> {
         self.0.deadline()
     }
 }
@@ -2435,7 +2435,7 @@ impl<
         &self.0
     }
 
-    fn part_mut(
+    #[optimize(speed)] fn part_mut(
         &mut self,
     ) -> &mut Part<'r, 'id, P, Station, Pace, 1, GROUPS, AGREEMENTS, STAGING, WINDOW> {
         &mut self.0
@@ -2555,7 +2555,7 @@ impl<
     }
 
     /// Who sends to the interface.
-    pub(super) fn links(
+    #[optimize(speed)] pub(super) fn links(
         &mut self,
     ) -> Links<'_, 'r, 'id, I, Pace, P::Caps, P::Held, COUNT, GROUPS, AGREEMENTS, STAGING, WINDOW>
     {
@@ -2612,7 +2612,7 @@ impl<
     }
 
     /// The first deadline of what waits by the clock.
-    fn deadline(&self) -> Option<Instant> {
+    #[optimize(speed)] fn deadline(&self) -> Option<Instant> {
         let says = match self.says {
             Says::Yet(_, SaysHow { until, .. }) => Some(until),
             Says::Nothing | Says::Written | Says::Ended(_) => None,
@@ -2655,7 +2655,7 @@ impl<
     }
 
     /// A round began: its agreements' waits.
-    fn tick<N, C, const PEERS: usize>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>)
+    #[optimize(speed)] fn tick<N, C, const PEERS: usize>(&mut self, section: &mut Section<'_, '_, 'id, P, N, C, PEERS>)
     where
         P: DataPlanePort<'id>,
         C: Told<'id, P::Lent, P::Meta, PEERS>,
@@ -2736,7 +2736,7 @@ impl<
 
     /// The peers at whom a pass looks: of each other peer [`Self::finds_plain`] says what is so, and a walk
     /// that asks for anything else leaves it out. It decides nothing ([`PeerTable`]).
-    pub(super) fn looks(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub(super) fn looks(&self) -> PeerSet<COUNT> {
         if self.says != Says::Nothing {
             return PeerSet::ALL;
         }
@@ -2745,7 +2745,7 @@ impl<
     }
 
     /// Those who may have a time, or whose watch may have something to say: [`Self::looks`], and who has a time alone.
-    pub(super) fn times(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub(super) fn times(&self) -> PeerSet<COUNT> {
         self.looks().or(self.plane.timed())
     }
 
@@ -2759,7 +2759,7 @@ impl<
     }
 
     /// Those of `peers` that are linked, in their order.
-    fn linked_of(
+    #[optimize(speed)] fn linked_of(
         &self,
         peers: PeerSet<COUNT>,
     ) -> impl Iterator<Item = (PeerOf<I, COUNT>, &Linked<Kept<Pace>>)> {
@@ -2773,7 +2773,7 @@ impl<
     ///   nothing, no number of it is waited for, and its watch has neither a time nor anything to say. No walk asks it.
     /// - **Timed**: the same, but that its watch has a time. The first deadline and the watch ask it ([`Self::times`]).
     /// - **Other**: every walk asks it ([`Self::looks`]).
-    fn finds_plain(&mut self) {
+    #[optimize(speed)] fn finds_plain(&mut self) {
         self.plane.find(|linked| {
             let kept = &linked.kept;
             let plain = kept.carriage == Carriage::Carrying
@@ -2800,12 +2800,12 @@ impl<
     }
 
     /// [`Self::looks`] by the names over the radio.
-    fn looks_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
+    #[optimize(speed)] fn looks_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
         PeerOf::<I, COUNT>::names(self.looks())
     }
 
     /// The names over the radio of the plain peers whose data goes ([`Self::goes`]).
-    fn plain_go<const PEERS: usize>(&self) -> PeerSet<PEERS> {
+    #[optimize(speed)] fn plain_go<const PEERS: usize>(&self) -> PeerSet<PEERS> {
         if self.radio.air != Air::Here || self.plane.is_quiet() {
             return PeerSet::EMPTY;
         }
@@ -2818,7 +2818,7 @@ impl<
     }
 
     /// Whether `peer` listens; a peer without a link does.
-    pub(super) fn sleep(&self, peer: PeerOf<I, COUNT>) -> Sleep {
+    #[optimize(speed)] pub(super) fn sleep(&self, peer: PeerOf<I, COUNT>) -> Sleep {
         self.plane
             .linked(peer)
             .map_or(Sleep::Awake, |linked| linked.kept.sleep)
@@ -2858,7 +2858,7 @@ impl<
     }
 
     /// The poll of `peer`; `None` of one that listens.
-    fn poll(&self, peer: PeerOf<I, COUNT>) -> Option<Retrieval> {
+    #[optimize(speed)] fn poll(&self, peer: PeerOf<I, COUNT>) -> Option<Retrieval> {
         match self.plane.linked(peer)?.kept.sleep {
             Sleep::Asleep { poll, .. } => Some(poll),
             Sleep::Awake => None,
@@ -2875,7 +2875,7 @@ impl<
     /// What a settlement of `queue` reads of its link, when `record` is of it
     /// ([`DataPlane::current`]). A client that sleeps was sent the answer to its poll, which it
     /// listens for, or a chain that it fell asleep under.
-    fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
+    #[optimize(speed)] fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
         let holds = self.plane.current(queue, record)?;
         let miss = match self.sleep(queue.peer()) {
             Sleep::Asleep { poll, .. } if poll != Retrieval::Sent(queue.tid()) => Miss::Excused,
@@ -2894,7 +2894,7 @@ impl<
 
     /// Whether the station is silent on its BSS's channel ([`HeldFor::Silence`]). An access point never
     /// is so by a link.
-    fn is_silent(&self) -> bool {
+    #[optimize(speed)] fn is_silent(&self) -> bool {
         I::ROLE == VifRole::Station
             && self
                 .plane
@@ -2940,7 +2940,7 @@ impl<
 
     /// What of `peer`'s data goes: nothing without a link, of one that is held, or while a
     /// write of its key waits for the air; nothing while the radio is elsewhere or its network silent.
-    fn goes(&self, peer: PeerOf<I, COUNT>) -> Goes {
+    #[optimize(speed)] fn goes(&self, peer: PeerOf<I, COUNT>) -> Goes {
         if self.plane.is_quiet() {
             return Goes::Nothing;
         }
@@ -2969,7 +2969,7 @@ impl<
     }
 
     /// Where the question to `peer` stands.
-    pub(super) fn query(&self, peer: PeerOf<I, COUNT>) -> Query {
+    #[optimize(speed)] pub(super) fn query(&self, peer: PeerOf<I, COUNT>) -> Query {
         self.plane
             .linked(peer)
             .map_or(Query::Nothing, |linked| linked.kept.query)
@@ -3029,7 +3029,7 @@ impl<
     }
 
     /// A chain of `category`'s data went.
-    fn data_went(&mut self, category: WmmAccessCategory) {
+    #[optimize(speed)] fn data_went(&mut self, category: WmmAccessCategory) {
         self.written.passed(category);
         for given in self.given.lines_mut() {
             given.passed(category);
@@ -3038,7 +3038,7 @@ impl<
 
     /// Whether `queue`'s intake waits for a number the controller names, or for the request that is
     /// written next.
-    fn named(&self, queue: QueueOf<I, COUNT>) -> bool {
+    #[optimize(speed)] fn named(&self, queue: QueueOf<I, COUNT>) -> bool {
         let linked = self.plane.linked(queue.peer());
         linked.is_some_and(|linked| linked.numbers.hold().tid() == Some(queue.tid()))
             || self
@@ -3048,7 +3048,7 @@ impl<
 
     /// The request to `peer` that may go now, and whose TID empties for it. Before that, as of a client
     /// that sleeps, the TID's data goes.
-    fn empties(&self, peer: PeerOf<I, COUNT>) -> Option<AgreementAsk> {
+    #[optimize(speed)] fn empties(&self, peer: PeerOf<I, COUNT>) -> Option<AgreementAsk> {
         match self.query(peer) {
             Query::Waits(Question::Agreement(ask), _)
                 if self.goes(peer) == Goes::All && self.sealed(peer) =>
@@ -3064,7 +3064,7 @@ impl<
     ///
     /// Once a pass: the sets are compared, and the agreements are read only as the first of them may
     /// have been idle for too long.
-    pub(super) fn watched(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
+    #[optimize(speed)] pub(super) fn watched(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
         // To change it is to have it looked at again: it is read first.
         if let Some(next) = self.watch_next(peer, now)
             && let Some(linked) = self.plane.linked_mut(peer)
@@ -3074,7 +3074,7 @@ impl<
     }
 
     /// What the watch of `peer` is at `now`, where it is another than it was.
-    fn watch_next(&self, peer: PeerOf<I, COUNT>, now: Instant) -> Option<Watch> {
+    #[optimize(speed)] fn watch_next(&self, peer: PeerOf<I, COUNT>, now: Instant) -> Option<Watch> {
         let linked = self.plane.linked(peer)?;
         let goes = || self.goes(peer) == Goes::All && self.sealed(peer);
         let Watch::Out { of, idle } = linked.kept.watch else {
@@ -3110,7 +3110,7 @@ impl<
     }
 
     /// What the question to `peer` came to, where `data` is so; `None` while it is under way.
-    pub(super) fn question_end(&self, peer: PeerOf<I, COUNT>, data: Data) -> Option<FrameEnd> {
+    #[optimize(speed)] pub(super) fn question_end(&self, peer: PeerOf<I, COUNT>, data: Data) -> Option<FrameEnd> {
         match (self.query(peer), data) {
             (Query::Ended(fate), _) => Some(fate.into()),
             (Query::Waits(..) | Query::Written(..), _) => None,
@@ -3131,7 +3131,7 @@ impl<
     }
 
     /// What the watch of `peer` says, where `data` is so: nothing yet, or its end.
-    pub(super) fn says_watched(&self, peer: PeerOf<I, COUNT>, data: Data) -> Option<Watched> {
+    #[optimize(speed)] pub(super) fn says_watched(&self, peer: PeerOf<I, COUNT>, data: Data) -> Option<Watched> {
         match (
             self.plane.linked(peer).map(|linked| linked.kept.watch),
             data,
@@ -3146,7 +3146,7 @@ impl<
 
     /// Whether `queue` is one that buffers are granted for: its TID is not named, the interface has
     /// its receive rule, a protected link has its key, and no answer to its client's poll is on its way.
-    fn takes_grants(&self, queue: QueueOf<I, COUNT>) -> bool {
+    #[optimize(speed)] fn takes_grants(&self, queue: QueueOf<I, COUNT>) -> bool {
         let peer = queue.peer();
         // A TID that is named is lent nothing: its list empties.
         let keyed = self.plane.link_of(peer).is_some()
@@ -3171,7 +3171,7 @@ impl<
     /// sleeps behind everything that left before, since a frame behind it would say that it does
     /// not (IEEE Std 802.11-2024, 11.2.3.2). Then the request for an agreement whose TID has
     /// nothing in the port. `emptied` says it of a TID, and `air` what is on the air.
-    fn owes(
+    #[optimize(speed)] fn owes(
         &self,
         peer: PeerOf<I, COUNT>,
         emptied: impl Fn(QueueOf<I, COUNT>) -> bool,
@@ -3241,7 +3241,7 @@ impl<
 
     /// Write what a peer is owed, when nothing that was written before is in the port: the peers
     /// take turns behind the last that had one.
-    fn write_own<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] fn write_own<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -3374,7 +3374,7 @@ impl<
     }
 
     /// The interface's lines.
-    fn lines(&self) -> impl Iterator<Item = &Line> + Clone {
+    #[optimize(speed)] fn lines(&self) -> impl Iterator<Item = &Line> + Clone {
         core::iter::once(&self.written).chain(self.given.lines())
     }
 
@@ -3386,7 +3386,7 @@ impl<
     /// Look at the lines: a frame that is over, that is needed no more or whose link ended or
     /// rests, leaves the port, behind a shut gate too. The controller's goes on a link that rests,
     /// and ends by its time whatever the engine's own before it waits for.
-    pub(super) fn look<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] pub(super) fn look<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &mut self,
         port: &mut P,
         now: Instant,
@@ -3529,7 +3529,7 @@ impl<
 
     /// The queues behind whose data a frame of the controller's waits, but while a key of their
     /// peer is being written.
-    fn gives<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
+    #[optimize(speed)] fn gives<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
         if self.radio.air != Air::Here || self.is_silent() || self.plane.is_quiet() {
             return;
         }
@@ -3544,7 +3544,7 @@ impl<
     }
 
     /// The controller's frame behind the data of `queue`, as it goes on the channel of `on`.
-    fn goes_behind<'c>(
+    #[optimize(speed)] fn goes_behind<'c>(
         &self,
         on: &OnChannel<'c, P::Caps>,
         queue: QueueOf<I, COUNT>,
@@ -3564,12 +3564,12 @@ impl<
     }
 
     /// The blocks that the port owes the controller: one for each frame that ended.
-    fn owed_blocks(&self) -> usize {
+    #[optimize(speed)] fn owed_blocks(&self) -> usize {
         let given = self.given.lines().iter().take(I::CONTROLLERS);
         given.filter(|line| line.ended().is_some()).count()
     }
 
-    fn kept_back(&self) -> usize {
+    #[optimize(speed)] fn kept_back(&self) -> usize {
         // Of each line that the engine writes itself one, while nothing of it is out.
         let given = self.given.lines().iter().skip(I::CONTROLLERS);
         let own = core::iter::once(&self.written).chain(given);
@@ -3634,7 +3634,7 @@ impl<
 
     /// Whether a frame of the interface's own lies in the port: one of a line, or one in a list that lost
     /// its line ([`Line::given_up`]) and leaves as it comes to the head.
-    fn own_frames<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] fn own_frames<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
     ) -> OwnFrames
@@ -3797,7 +3797,7 @@ impl<
     }
 
     /// What became of a frame of a line.
-    fn own_came(&mut self, came: Came) {
+    #[optimize(speed)] fn own_came(&mut self, came: Came) {
         // A client that sleeps was sent its answer.
         if let Came::Went(OwnId {
             kind:
@@ -3833,7 +3833,7 @@ impl<
     /// Read what the frame that the interface wrote itself came to, when it ended. What left with
     /// attempts to make is owed again while its link holds; a request for an agreement while the
     /// link rests alone, for its controller waits for an end.
-    fn wrote(&mut self) {
+    #[optimize(speed)] fn wrote(&mut self) {
         let Some((id, link, fate)) = self.written.ended() else {
             return;
         };
@@ -4054,7 +4054,7 @@ impl<
 
     /// The number of each draining TID whose list in the port is empty is named
     /// ([`super::NamePlace::Named`]).
-    fn drained<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(&mut self, port: &P)
+    #[optimize(speed)] fn drained<const PEERS: usize, const BYTES: usize, const FRAMES: usize>(&mut self, port: &P)
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {

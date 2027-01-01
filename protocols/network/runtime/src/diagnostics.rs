@@ -221,7 +221,7 @@ pub(crate) struct Tally<D> {
 }
 
 impl<D: Diagnostics> Tally<D> {
-    const fn new(counting: Counting, last: Reading) -> Self {
+    #[optimize(speed)] const fn new(counting: Counting, last: Reading) -> Self {
         Self {
             steps: Steps {
                 on: matches!(counting, Counting::On),
@@ -238,14 +238,14 @@ impl<D: Diagnostics> Tally<D> {
     }
 
     /// A tally that counts nothing, where no turn or pass counts.
-    pub(crate) const fn off() -> Self {
+    #[optimize(speed)] pub(crate) const fn off() -> Self {
         Self::new(Counting::Off, Reading::new(0))
     }
 
     /// The tally of a pass that may count, as `diagnostics` say now: a
     /// turn's or a wait's pass's.
     #[inline(always)]
-    pub(crate) fn begin(diagnostics: &mut D) -> Self {
+    #[optimize(speed)] pub(crate) fn begin(diagnostics: &mut D) -> Self {
         if D::ENABLED && diagnostics.on() {
             Self::new(Counting::On, diagnostics.clock())
         } else {
@@ -255,7 +255,7 @@ impl<D: Diagnostics> Tally<D> {
 
     /// The tally of a turn, which counts the turn itself.
     #[inline(always)]
-    pub(crate) fn turn(diagnostics: &mut D) -> Self {
+    #[optimize(speed)] pub(crate) fn turn(diagnostics: &mut D) -> Self {
         let mut tally = Self::begin(diagnostics);
         tally.note(|counts| counts.turns = 1);
         tally
@@ -269,7 +269,7 @@ impl<D: Diagnostics> Tally<D> {
 
     /// What the core counts into.
     #[inline(always)]
-    pub(crate) const fn steps(&self) -> &Steps<D> {
+    #[optimize(speed)] pub(crate) const fn steps(&self) -> &Steps<D> {
         &self.steps
     }
 

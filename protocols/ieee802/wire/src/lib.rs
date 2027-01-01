@@ -57,7 +57,7 @@ impl Eui48 {
     ///
     /// # Errors
     /// [`Error`]: fewer octets are left, and none is taken.
-    pub fn read(reader: &mut Reader<'_>) -> Result<Self, Error> {
+    #[optimize(speed)] pub fn read(reader: &mut Reader<'_>) -> Result<Self, Error> {
         reader.read().map(Self)
     }
 
@@ -95,7 +95,7 @@ pub struct IndividualAddress(Eui48);
 
 impl IndividualAddress {
     /// `address`, when it is individual.
-    pub const fn new(address: Eui48) -> Option<Self> {
+    #[optimize(speed)] pub const fn new(address: Eui48) -> Option<Self> {
         match address.kind() {
             Eui48Kind::Individual(address) => Some(address),
             Eui48Kind::Group(_) => None,
@@ -107,7 +107,7 @@ impl IndividualAddress {
     ///
     /// # Errors
     /// [`IndividualAddressError`].
-    pub const fn for_interface(address: Eui48) -> Result<Self, IndividualAddressError> {
+    #[optimize(speed)] pub const fn for_interface(address: Eui48) -> Result<Self, IndividualAddressError> {
         if matches!(address.octets(), [0, 0, 0, 0, 0, 0]) {
             return Err(IndividualAddressError::Unspecified);
         }

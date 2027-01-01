@@ -52,21 +52,21 @@ impl Word for AtomicUsize {
     const ZERO: Self = Self::new(0);
 
     #[inline]
-    fn own(&self) -> usize {
+    #[optimize(speed)] fn own(&self) -> usize {
         // ORDERING: Relaxed: a side reads its own cursor, which only it writes. The one cursor that
         // changes its side, that of an exchange's questions, does so behind a word of the exchange,
         // which orders the two.
         self.load(Ordering::Relaxed)
     }
     #[inline]
-    fn theirs(&self) -> usize {
+    #[optimize(speed)] fn theirs(&self) -> usize {
         // ORDERING: Acquire: pairs with the other side's `Release` in `publish`,
         // so the slot its cursor passed is written, or read, before this side
         // reaches it.
         self.load(Ordering::Acquire)
     }
     #[inline]
-    fn publish(&self, value: usize) {
+    #[optimize(speed)] fn publish(&self, value: usize) {
         // ORDERING: Release: the write or the read of the slot comes before the
         // cursor that tells of it.
         self.store(value, Ordering::Release);
@@ -77,7 +77,7 @@ impl Word for AtomicUsize {
         fence(Ordering::SeqCst);
     }
     #[inline]
-    fn was_raised(&self) -> bool {
+    #[optimize(speed)] fn was_raised(&self) -> bool {
         fence(Ordering::SeqCst);
         // Read before it is cleared: a word that nobody raised is not written, so what the raiser
         // orders behind its word is never a zero of this side.
@@ -89,15 +89,15 @@ impl Word for Cell<usize> {
     const ZERO: Self = Self::new(0);
 
     #[inline]
-    fn own(&self) -> usize {
+    #[optimize(speed)] fn own(&self) -> usize {
         self.get()
     }
     #[inline]
-    fn theirs(&self) -> usize {
+    #[optimize(speed)] fn theirs(&self) -> usize {
         self.get()
     }
     #[inline]
-    fn publish(&self, value: usize) {
+    #[optimize(speed)] fn publish(&self, value: usize) {
         self.set(value);
     }
     #[inline]
@@ -105,7 +105,7 @@ impl Word for Cell<usize> {
         self.set(1);
     }
     #[inline]
-    fn was_raised(&self) -> bool {
+    #[optimize(speed)] fn was_raised(&self) -> bool {
         self.replace(0) != 0
     }
 }

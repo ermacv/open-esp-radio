@@ -216,7 +216,7 @@ impl<M: DmaWindow, P: Reaches<M> + ShowsItsBus> Held<M> for ReceiveWalker<P> {
 }
 
 impl<M: DmaWindow, P: Reaches<M>> Operations<M> for Walking<P> {
-    fn cursor(&mut self) -> CursorWords {
+    #[optimize(speed)] fn cursor(&mut self) -> CursorWords {
         let last = self.mac_rx_last_descriptor_low();
         self.order_device_accesses();
         let next = self.mac_rx_next_descriptor_low();
@@ -240,11 +240,11 @@ impl<M: DmaWindow, P: Reaches<M>> Operations<M> for Walking<P> {
         self.clear_mac_rx_walker_enable();
     }
 
-    fn ring(&mut self) {
+    #[optimize(speed)] fn ring(&mut self) {
         self.request_mac_rx_descriptor_reload();
     }
 
-    fn reload(&mut self) -> Reload {
+    #[optimize(speed)] fn reload(&mut self) -> Reload {
         if self.mac_rx_reload_pending() {
             Reload::Pending
         } else {
@@ -252,7 +252,7 @@ impl<M: DmaWindow, P: Reaches<M>> Operations<M> for Walking<P> {
         }
     }
 
-    fn fence(&mut self) {
+    #[optimize(speed)] fn fence(&mut self) {
         self.order_device_accesses();
     }
 }

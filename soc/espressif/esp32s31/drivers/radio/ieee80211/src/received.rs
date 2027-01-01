@@ -179,7 +179,7 @@ impl Frame<'_> {
     /// rate, and how it was carried, with what the port says of its key, `crypto`. Its time is the port's
     /// alone ([`Self::began`]).
     #[must_use]
-    pub fn meta(
+    #[optimize(speed)] pub fn meta(
         &self,
         channel: Channel,
         noise: Dbm,
@@ -272,7 +272,7 @@ enum Members {
 /// whether it is an aggregate (IEEE Std 802.11-2024, 19.3.9.4.3); every MPDU of
 /// an HE one is in an A-MPDU, whose sole one the MAC tells by `members`. Of another
 /// format neither means anything.
-const fn carried(
+#[optimize(speed)] const fn carried(
     format: Option<BbFormat>,
     signal: HtSig,
     members: Members,

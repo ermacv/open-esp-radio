@@ -17,7 +17,7 @@ pub(crate) struct Span {
 
 impl Span {
     /// `length` octets from `at`; `None` past what a unit has.
-    pub(crate) fn new(at: usize, length: usize) -> Option<Self> {
+    #[optimize(speed)] pub(crate) fn new(at: usize, length: usize) -> Option<Self> {
         Some(Self {
             at: u16::try_from(at).ok()?,
             length: u16::try_from(length).ok()?,
@@ -25,7 +25,7 @@ impl Span {
     }
 
     /// Those of `unit`.
-    fn of(self, unit: &[u8]) -> Option<&[u8]> {
+    #[optimize(speed)] fn of(self, unit: &[u8]) -> Option<&[u8]> {
         let begins = usize::from(self.at);
         unit.get(begins..begins.saturating_add(usize::from(self.length)))
     }
@@ -61,7 +61,7 @@ impl Msdus {
     }
 
     /// The MSDU of `unit` at `next`, and the one behind it.
-    fn at<'u>(&self, unit: &'u [u8], next: NextMsdu) -> Option<(MsduParts<'u>, NextMsdu)> {
+    #[optimize(speed)] fn at<'u>(&self, unit: &'u [u8], next: NextMsdu) -> Option<(MsduParts<'u>, NextMsdu)> {
         match *self {
             Self::One {
                 destination,
@@ -145,7 +145,7 @@ impl<L: AsRef<[u8]>, const PEERS: usize> LentData<L, PEERS> {
     ///
     /// A `next` is of one unit: with another's the answer is `None`, or octets that are no frame of
     /// anybody's.
-    pub fn msdu(&self, next: NextMsdu) -> Option<(MsduParts<'_>, NextMsdu)> {
+    #[optimize(speed)] pub fn msdu(&self, next: NextMsdu) -> Option<(MsduParts<'_>, NextMsdu)> {
         self.msdus.at(self.unit.as_ref(), next)
     }
 

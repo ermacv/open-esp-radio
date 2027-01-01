@@ -351,7 +351,7 @@ pub enum Left<const N: usize> {
 
 impl<const N: usize> Cursor<N> {
     /// What blocks a rebind or a re-arm in place at `at`, if anything.
-    fn blocks(&self, at: Index<N>) -> Option<RebindBlocked> {
+    #[optimize(speed)] fn blocks(&self, at: Index<N>) -> Option<RebindBlocked> {
         match (self.next, self.last) {
             (Pointer::At(next), _) if next == at => Some(RebindBlocked::AtNext),
             (Pointer::Zero, Pointer::At(last)) if last == at => {
@@ -432,7 +432,7 @@ enum Failed {
 
 impl Walker {
     /// The anomaly the walker stands in, if any.
-    const fn anomaly<C>(self) -> Option<Anomaly<C>> {
+    #[optimize(speed)] const fn anomaly<C>(self) -> Option<Anomaly<C>> {
         match self {
             Self::Fresh | Self::Walks => None,
             Self::Failed(Failed::Doorbell) => Some(Anomaly::DoorbellPending),
@@ -506,7 +506,7 @@ impl<const N: usize> ReceiveList<N> {
     }
 
     /// A service over `port`: the cursor read once.
-    pub fn walk<'w, P: Port<N>>(&'w mut self, port: &'w mut P) -> Walk<'w, N, P> {
+    #[optimize(speed)] pub fn walk<'w, P: Port<N>>(&'w mut self, port: &'w mut P) -> Walk<'w, N, P> {
         let cursor = port.cursor();
         let at_last = if cursor.next == Pointer::Zero {
             AtLast::Withheld
@@ -533,7 +533,7 @@ impl<const N: usize> ReceiveList<N> {
 
     /// The descriptor `LAST` names, or none: it has named none yet, or the
     /// walker stands in an anomaly, which the list keeps.
-    fn last(&mut self, cursor: Cursor<N>) -> Option<Index<N>> {
+    #[optimize(speed)] fn last(&mut self, cursor: Cursor<N>) -> Option<Index<N>> {
         let failed = match (self.walker, cursor.last, cursor.next) {
             (Walker::Failed(_), _, _) => return None,
             (_, Pointer::Elsewhere(stray), _) => Failed::Last(LastLost::Elsewhere(stray)),
@@ -557,7 +557,7 @@ impl<const N: usize> ReceiveList<N> {
     /// no state of it: the two words are of two moments. A chain over that whole
     /// list ended between the reads, and its completion pends the next service,
     /// which reads them of one.
-    fn completed(&self, last: Index<N>, at_last: AtLast) -> usize {
+    #[optimize(speed)] fn completed(&self, last: Index<N>, at_last: AtLast) -> usize {
         let holding = self.start == self.tail.advance(2);
         let distance = self.start.distance_to(last).saturating_add(1);
         match (distance == N, at_last, holding) {
@@ -614,7 +614,7 @@ enum Going<C> {
 
 impl Walker {
     /// A walk of a list whose walker this is.
-    fn going<C>(self) -> Going<C> {
+    #[optimize(speed)] fn going<C>(self) -> Going<C> {
         match self.anomaly() {
             Some(anomaly) => Going::Stopped(anomaly),
             None => Going::Offers,
@@ -676,7 +676,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// The next completed unit, or `None`: none is left up to `LAST`, the
     /// unit at `LAST` waits for the walker to leave it, a unit before was let
     /// go and stays, or the walk stopped at an [`Anomaly`].
-    pub fn next_unit(&mut self) -> Option<Offered<'_, 'w, N, P>> {
+    #[optimize(speed)] pub fn next_unit(&mut self) -> Option<Offered<'_, 'w, N, P>> {
         if matches!(self.going, Going::Stopped(_)) || self.yielded != self.rearmed {
             return None;
         }
@@ -737,7 +737,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
 
     /// The unit from `head` to `last`, of `count` descriptors, offered by its
     /// last word's length.
-    fn offer(
+    #[optimize(speed)] fn offer(
         &mut self,
         head: Index<N>,
         last: Index<N>,
@@ -796,7 +796,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// length at which the walk stopped. What was re-armed is linked and, but
     /// for the doorbell not taken, rung. Of two the first seen is answered: it
     /// is the cause.
-    pub fn end(mut self) -> Result<(), Anomaly<P::Control>> {
+    #[optimize(speed)] pub fn end(mut self) -> Result<(), Anomaly<P::Control>> {
         self.close();
         // The walk's own came first: the doorbell for what it re-armed came after.
         let ended = match self.going {
@@ -814,7 +814,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// the tail; after it nothing is left to ring. A doorbell not taken and a
     /// `LAST` lost are kept by the list, for this walk's end or, when the walk
     /// is let go, the next one's.
-    fn close(&mut self) {
+    #[optimize(speed)] fn close(&mut self) {
         if self.appended == self.rung {
             return;
         }
@@ -837,7 +837,7 @@ impl<'w, const N: usize, P: Port<N>> Walk<'w, N, P> {
     /// behind the tail in ring order, the held descriptor first when there
     /// is one; `last` is then held. The tail's link is written last: it
     /// publishes what lies behind it.
-    fn linked(&mut self, unit: Completed<N>) {
+    #[optimize(speed)] fn linked(&mut self, unit: Completed<N>) {
         let tail = self.list.tail;
         let held = tail.advance(1);
         let holding = self.list.start == tail.advance(2);
@@ -868,7 +868,7 @@ impl<const N: usize, P: Port<N>> Drop for Walk<'_, N, P> {
     /// The last resort of a walk let go without its end: the doorbell for
     /// what it re-armed and did not ring. A doorbell not taken is kept by the
     /// list, and the next walk's end answers it.
-    fn drop(&mut self) {
+    #[optimize(speed)] fn drop(&mut self) {
         self.close();
     }
 }
@@ -899,7 +899,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
     /// # Errors
     ///
     /// [`RebindBlocked`] with the unit, unchanged.
-    pub fn exchange(self) -> Result<Exchange<'v, 'w, N, P>, (RebindBlocked, Self)> {
+    #[optimize(speed)] pub fn exchange(self) -> Result<Exchange<'v, 'w, N, P>, (RebindBlocked, Self)> {
         match self.walk.cursor.blocks(self.unit.first) {
             Some(blocked) => Err((blocked, self)),
             None => Ok(Exchange {
@@ -916,7 +916,7 @@ impl<'v, 'w, const N: usize, P: Port<N>> SingleUnit<'v, 'w, N, P> {
 impl<'v, 'w, const N: usize, P: Port<N>> Exchange<'v, 'w, N, P> {
     /// The unit's buffer out for `spare`, linked behind the tail: the unit's
     /// buffer, CPU-held.
-    pub fn rebind(self, spare: P::Buffer) -> P::Buffer {
+    #[optimize(speed)] pub fn rebind(self, spare: P::Buffer) -> P::Buffer {
         let unit = self.exchangeable.unit;
         let buffer = self.walk.port.rebind(self.exchangeable, spare);
         self.walk.linked(unit);

@@ -165,7 +165,7 @@ impl Rack {
     }
 
     /// `segment` is with the peer (6.2, steps 1 to 3).
-    pub(crate) fn delivered(&mut self, now: Instant, segment: &Delivered) {
+    #[optimize(speed)] pub(crate) fn delivered(&mut self, now: Instant, segment: &Delivered) {
         let trip = now.saturating_duration_since(segment.sent);
         let highest = later(self.forward, segment.end);
         if segment.times == Times::Once && highest != segment.end {
@@ -217,7 +217,7 @@ impl Rack {
 
     /// A round trip was measured: a probe may go again, once the last is
     /// answered.
-    pub(crate) fn measured(&mut self) {
+    #[optimize(speed)] pub(crate) fn measured(&mut self) {
         match &mut self.probe {
             Probe::Ready => {}
             Probe::Out { since, .. } => *since = Measured::Yes,
@@ -235,7 +235,7 @@ impl Rack {
     }
 
     /// What `answer` says of duplicates (6.2, step 4) and of a probe (7.4.2).
-    pub(crate) fn answered(&mut self, answer: &Answer<'_>, high: SequenceNumber) -> Mended {
+    #[optimize(speed)] pub(crate) fn answered(&mut self, answer: &Answer<'_>, high: SequenceNumber) -> Mended {
         let first_with_peer = answer.number;
         if let Round::Told(end) = self.round
             && end.to(first_with_peer) != Way::Behind
@@ -279,7 +279,7 @@ impl Rack {
     }
 
     /// RACK.reo_wnd (6.2, step 4).
-    fn window(&self, mood: Mood, kept: u16, rto: &Rto) -> Duration {
+    #[optimize(speed)] fn window(&self, mood: Mood, kept: u16, rto: &Rto) -> Duration {
         if self.order == Order::Kept && (mood == Mood::Recovering || kept >= COPIES) {
             return Duration::ZERO;
         }
@@ -295,7 +295,7 @@ impl Rack {
     }
 
     /// Take for lost what is (6.2, step 5).
-    pub(crate) fn detect(
+    #[optimize(speed)] pub(crate) fn detect(
         &self,
         now: Instant,
         mood: Mood,
@@ -347,7 +347,7 @@ impl Rack {
 
     /// How long an acknowledgement of `flight` is awaited before a probe
     /// goes, if one may (7.2 and 7.3).
-    pub(crate) fn awaits(&self, mood: Mood, rto: &Rto, flight: &FlightView) -> Option<Duration> {
+    #[optimize(speed)] pub(crate) fn awaits(&self, mood: Mood, rto: &Rto, flight: &FlightView) -> Option<Duration> {
         let quiet = flight.kept() == 0 && flight.lost() == 0 && flight.segments() != 0;
         if mood != Mood::Open || !quiet || self.probe != Probe::Ready {
             return None;
@@ -376,12 +376,12 @@ impl Rack {
 }
 
 /// One wait and another behind it.
-fn both(one: Duration, other: Duration) -> Duration {
+#[optimize(speed)] fn both(one: Duration, other: Duration) -> Duration {
     one.checked_add(other).unwrap_or(one)
 }
 
 /// RACK_sent_after: the later in time, and of one time the higher in number.
-fn sent_after(
+#[optimize(speed)] fn sent_after(
     one: Instant,
     one_end: SequenceNumber,
     other: Instant,
@@ -392,7 +392,7 @@ fn sent_after(
 
 /// The octets that arrived twice, if `answer` says so: its first block then
 /// lies before what it acknowledges, or within the second (RFC 2883, 4).
-fn duplicate(answer: &Answer<'_>) -> Option<SackBlock> {
+#[optimize(speed)] fn duplicate(answer: &Answer<'_>) -> Option<SackBlock> {
     let (first, rest) = answer.blocks.split_first()?;
     let old = first.right.to(answer.number) != Way::Behind;
     let within = rest.first().is_some_and(|second| {

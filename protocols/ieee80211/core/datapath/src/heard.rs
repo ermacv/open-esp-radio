@@ -151,7 +151,7 @@ impl<T, const UNITS: usize> UnitDesk<T, UNITS> {
         self.unheard
     }
 
-    fn out(&self) -> impl Iterator<Item = Whose> {
+    #[optimize(speed)] fn out(&self) -> impl Iterator<Item = Whose> {
         self.places.iter().filter_map(|place| match place {
             Place::Home(_) => None,
             Place::Out(whose) => Some(*whose),
@@ -205,7 +205,7 @@ pub trait Units {
 impl<T, const UNITS: usize> Units for UnitDesk<T, UNITS> {
     type Ticket = UnitTicket<T, UNITS>;
 
-    fn home(&self) -> usize {
+    #[optimize(speed)] fn home(&self) -> usize {
         UNITS.saturating_sub(self.out().count())
     }
 

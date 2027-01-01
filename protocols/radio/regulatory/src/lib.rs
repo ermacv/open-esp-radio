@@ -346,7 +346,7 @@ pub struct Permitted<C> {
 
 impl<C: Copy> Permitted<C> {
     /// The channel.
-    pub const fn channel(&self) -> C {
+    #[optimize(speed)] pub const fn channel(&self) -> C {
         self.channel
     }
 

@@ -32,7 +32,7 @@ impl ErpProtection {
         )
     }
 
-    pub const fn use_protection(self) -> bool {
+    #[optimize(speed)] pub const fn use_protection(self) -> bool {
         self.0.use_protection()
     }
 

@@ -97,7 +97,7 @@ where
     // Of its own beside the entry, which is as hot: its place in SRAM does not hang
     // on whether it is inlined there.
     #[oer_portable_memory_hot::uncached]
-    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
+    #[optimize(speed)] fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
     ) -> Service<WifiRxDmaDescriptorControl> {
@@ -188,7 +188,7 @@ where
 
     // As hot as the service that it passes on.
     #[oer_portable_memory_hot::uncached]
-    fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
+    #[optimize(speed)] fn serve<const L: usize, const LONGEST: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut Ends<'static, 'static, HandleSet<B>, L, LONGEST, DOWN, PLACES>,
     ) -> Service<WifiRxDmaDescriptorControl> {

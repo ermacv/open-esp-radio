@@ -402,7 +402,7 @@ impl<B: FrameRoom, const PEERS: usize, const MSDU: usize> Grant<B, PEERS, MSDU> 
     /// Where the frame is written: its Ethernet header, then `MSDU` octets of payload.
     /// The payload lies where it is sent from. The header the engine reads and writes the
     /// frame's front over.
-    pub fn frame(&mut self) -> &mut [u8] {
+    #[optimize(speed)] pub fn frame(&mut self) -> &mut [u8] {
         // A front is longer than an Ethernet header: LLC/SNAP and a MAC header.
         let front = self.buffer.front().get();
         let mut octets = self.buffer.octets().iter_mut();

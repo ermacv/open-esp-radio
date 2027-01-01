@@ -286,11 +286,11 @@ pub struct Room<M, const N: usize> {
 }
 
 impl<M: AsMut<[u8]>, const N: usize> FrameRoom for Room<M, N> {
-    fn front(&self) -> BeforePayload {
+    #[optimize(speed)] fn front(&self) -> BeforePayload {
         self.front.length()
     }
 
-    fn octets(&mut self) -> &mut [u8] {
+    #[optimize(speed)] fn octets(&mut self) -> &mut [u8] {
         self.memory.as_mut()
     }
 }
@@ -401,7 +401,7 @@ impl<Q: TxQueue, R: Copy, M, L: Copy, const N: usize, const H: usize, const QUEU
     }
 
     /// The buffers lent for a queue's frames and not come back, the disowned among them.
-    pub fn rooms_out(&self) -> Length<N> {
+    #[optimize(speed)] pub fn rooms_out(&self) -> Length<N> {
         self.buffers.rooms_out()
     }
 
@@ -469,7 +469,7 @@ impl<
 {
     /// Link the frames of `queue` behind the chain `ahead` of it, which is out, or from its first, by `links`, as
     /// many as `publication` takes. `None`: nothing waits there, or it chose none for the first.
-    fn link<'c, K, F: Links<N, K, Laid = L, Memory = M>>(
+    #[optimize(speed)] fn link<'c, K, F: Links<N, K, Laid = L, Memory = M>>(
         &mut self,
         links: F,
         queue: Q,
@@ -529,7 +529,7 @@ impl<
 
     /// The frame at `at` with its buffer's memory. `None` is not a case: a frame is given that was
     /// seen to lie there, and nothing takes it meanwhile.
-    fn frame(&mut self, at: Index<N>) -> Option<Laid<'_, M, L, N>> {
+    #[optimize(speed)] fn frame(&mut self, at: Index<N>) -> Option<Laid<'_, M, L, N>> {
         let Lying { frame: lies, .. } = self.buffers.frame_mut(at)?;
         Some(Laid {
             at,
@@ -572,7 +572,7 @@ impl<
     }
 
     /// The oldest frame of `queue` that waits: the one behind the chain `out` of it, or its first.
-    fn waits(&self, queue: Q, out: Option<Chain<Q, N>>) -> Option<Index<N>> {
+    #[optimize(speed)] fn waits(&self, queue: Q, out: Option<Chain<Q, N>>) -> Option<Index<N>> {
         match out {
             Some(chain) => self.buffers.frame(chain.last())?.behind,
             None => self.buffers.first(queue),
@@ -586,12 +586,12 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     Book<Q, R, M, L, N, H, QUEUES>
 {
     /// [`TxPort::held`].
-    pub const fn held(&self) -> &Q::Set {
+    #[optimize(speed)] pub const fn held(&self) -> &Q::Set {
         self.buffers.held()
     }
 
     /// [`TxPort::queue`], `air` what [`Device::air_is`] answers.
-    pub fn queue(&self, queue: Q, air: impl FnOnce(Index<H>) -> AirIs<Chain<Q, N>>) -> QueueNow<N> {
+    #[optimize(speed)] pub fn queue(&self, queue: Q, air: impl FnOnce(Index<H>) -> AirIs<Chain<Q, N>>) -> QueueNow<N> {
         let (laid, lent) = self.buffers.counts(queue);
         // The chain out counts for its own queue alone: another one of the
         // same hardware queue has no frame in it, nor has an empty one.
@@ -610,7 +610,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     }
 
     /// [`TxPort::ready`], `ready` what [`Device::ready_is`] answers.
-    pub fn ready(
+    #[optimize(speed)] pub fn ready(
         &self,
         contender: TxContender,
         ready: impl FnOnce(Index<H>) -> Option<Chain<Q, N>>,
@@ -619,7 +619,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     }
 
     /// [`TxPort::air`], `air` what [`Device::air_is`] answers.
-    pub fn air(
+    #[optimize(speed)] pub fn air(
         &self,
         contender: TxContender,
         air: impl FnOnce(Index<H>) -> AirIs<Chain<Q, N>>,
@@ -631,7 +631,7 @@ impl<Q: TxQueuePlace<QUEUES>, R, M, L, const N: usize, const H: usize, const QUE
     }
 
     /// [`TxPort::buffers_free`].
-    pub const fn buffers_free(&self) -> Length<N> {
+    #[optimize(speed)] pub const fn buffers_free(&self) -> Length<N> {
         self.buffers.free()
     }
 }
@@ -755,7 +755,7 @@ where
     K: Ieee80211Capabilities,
     D: Device<N, BYTES, H, Chain<Q, N>, K>,
 {
-    fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer> {
+    #[optimize(speed)] fn lend(&mut self, queue: Q::Lent, front: FrontLength) -> Result<Self::Room, NoBuffer> {
         let taken = self.book.buffers.take(Out::For(queue));
         let (memory, at) = taken.ok_or(NoBuffer)?;
         Ok(Room { memory, at, front })
@@ -793,7 +793,7 @@ where
         self.book.give(at.at(), memory);
     }
 
-    fn lay<I: InterfaceRole, T>(
+    #[optimize(speed)] fn lay<I: InterfaceRole, T>(
         &mut self,
         room: Self::Room,
         write: impl FnOnce(Q::Lent, Front<'_>) -> Result<Laying<R, BYTES>, T>,
@@ -848,7 +848,7 @@ where
         self.book.buffers.disown(queue);
     }
 
-    fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published {
+    #[optimize(speed)] fn publish<'c>(&mut self, queue: Q, publication: &mut impl Publish<'c, R, K>) -> Published {
         let book = &mut *self.book;
         let Some(free) = self.device.free(*book.hardware.at(queue.contender())) else {
             return Published::Busy;
@@ -909,7 +909,7 @@ where
         self.device.unready(*self.book.hardware.at(contender));
     }
 
-    fn settle<T: Settlement<R>>(
+    #[optimize(speed)] fn settle<T: Settlement<R>>(
         &mut self,
         next: impl FnOnce(Behind<'_, Q, R, SentOf<Self>>) -> Option<Start<K>>,
         ended: impl FnOnce(Q, SentOf<Self>) -> T,

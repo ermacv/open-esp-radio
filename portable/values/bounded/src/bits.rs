@@ -49,7 +49,7 @@ macro_rules! number {
             pub const ONES: Self = Self(Self::MAX);
 
             /// The value `value`, if it fits `WIDTH` bits.
-            pub const fn new(value: $raw) -> Result<Self, ValueError<$raw>> {
+            #[optimize(speed)] pub const fn new(value: $raw) -> Result<Self, ValueError<$raw>> {
                 if value <= Self::MAX {
                     Ok(Self(value))
                 } else {
@@ -88,7 +88,7 @@ macro_rules! number {
             /// The field of `WIDTH` bits at `START` of `word`: shifted down,
             /// then masked, as a register's literal accessor reads it.
             #[inline]
-            pub const fn field<const START: u32>(word: $raw) -> Self {
+            #[optimize(speed)] pub const fn field<const START: u32>(word: $raw) -> Self {
                 const {
                     if !(START as u64 + WIDTH as u64 <= <$raw>::BITS as u64) {
                         panic!("the field lies in the word");
@@ -100,7 +100,7 @@ macro_rules! number {
             /// `word` with this value at `START`: the field's bits cleared
             /// by its mask, then the value placed, every other bit kept.
             #[inline]
-            pub const fn place<const START: u32>(self, word: $raw) -> $raw {
+            #[optimize(speed)] pub const fn place<const START: u32>(self, word: $raw) -> $raw {
                 const {
                     if !(START as u64 + WIDTH as u64 <= <$raw>::BITS as u64) {
                         panic!("the field lies in the word");
@@ -203,7 +203,7 @@ impl<const WIDTH: u32> U32<WIDTH> {
     /// The value in 16 bits. It is lossless: a width of at most 16 bits is
     /// checked where it is monomorphized.
     #[inline]
-    pub const fn to_u16(self) -> u16 {
+    #[optimize(speed)] pub const fn to_u16(self) -> u16 {
         U16::<WIDTH>::field_u32::<0>(self.0).get()
     }
 
@@ -269,7 +269,7 @@ impl<const WIDTH: u32> U32<WIDTH> {
 /// A byte into a number of at least eight bits: every value fits, so the
 /// conversion loses nothing. A narrower width refuses to build.
 impl<const WIDTH: u32> From<u8> for U32<WIDTH> {
-    fn from(value: u8) -> Self {
+    #[optimize(speed)] fn from(value: u8) -> Self {
         const {
             if !(WIDTH >= 8 && WIDTH <= 32) {
                 panic!("a byte fits a width of 8 to 32 bits");

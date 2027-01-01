@@ -15,7 +15,7 @@ use crate::registers::layouts::{
 /// ring of `N` descriptors at `ring_base`; `None` between
 /// descriptors or outside the ring.
 #[inline]
-pub(super) fn cursor_ring_index<M: DmaWindow, const N: usize>(
+#[optimize(speed)] pub(super) fn cursor_ring_index<M: DmaWindow, const N: usize>(
     low: AddressLow,
     ring_base: DmaWindowAddress<M>,
 ) -> Option<Index<N>> {
@@ -52,13 +52,13 @@ impl<'d, M: DmaWindow> RxDescriptor<'d, M> {
 
     /// The control word (word 0).
     #[inline]
-    pub(super) fn word0(self) -> WifiRxDmaDescriptorControl {
+    #[optimize(speed)] pub(super) fn word0(self) -> WifiRxDmaDescriptorControl {
         self.0.control().read()
     }
 
     /// Writes address/link first and publishes the ownership word last.
     #[inline]
-    pub(super) fn publish_owned(
+    #[optimize(speed)] pub(super) fn publish_owned(
         self,
         word0: WifiRxDmaDescriptorControl,
         buffer: DmaWindowAddress<M>,
@@ -90,7 +90,7 @@ impl<'d, M: DmaWindow> RxDescriptor<'d, M> {
     /// it has validated the accepted tail and prepared an unreachable append
     /// chain. Publication is completed by the MAC append-reload doorbell.
     #[inline]
-    pub(super) fn publish_next(self, next: Option<DmaRef<WifiRxDmaDescriptor<M>>>) {
+    #[optimize(speed)] pub(super) fn publish_next(self, next: Option<DmaRef<WifiRxDmaDescriptor<M>>>) {
         self.0
             .next()
             .write(WifiRxDmaDescriptorNext::ZERO.with_address(next));

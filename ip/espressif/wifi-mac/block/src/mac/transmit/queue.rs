@@ -20,7 +20,7 @@ use crate::registers::{AcknowledgeMacTxCompletionConsumed, MacWords, dictionarie
 /// The vendor's start leaves the CTS request as it is: none of his chains asks
 /// for one. Ours do, so each chain takes the last one's request off.
 #[inline(always)]
-pub(super) fn configure_protection<P: Placement>(
+#[optimize(speed)] pub(super) fn configure_protection<P: Placement>(
     control: &mut MacWords<P>,
     queue: MacTxQueueIndex,
     protection: MacTxProtection,
@@ -37,7 +37,7 @@ pub(super) fn configure_protection<P: Placement>(
 /// Complete `hal_he_set_tx_protection` with its enable argument zero: one
 /// fresh-read update of the request bit.
 #[inline(always)]
-pub(super) fn clear_software_rts<P: Placement>(
+#[optimize(speed)] pub(super) fn clear_software_rts<P: Placement>(
     registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
@@ -58,7 +58,7 @@ pub(super) fn set_cca_force<P: Placement>(
 
 /// The queues whose completion rose, all of one read.
 #[inline(always)]
-pub(super) fn completed<P: Placement>(registers: &MacWords<P>) -> Set<MacTxQueueIndex> {
+#[optimize(speed)] pub(super) fn completed<P: Placement>(registers: &MacWords<P>) -> Set<MacTxQueueIndex> {
     let state = registers.read_complete_state();
     Set::of_present([
         (state.queue_0(), MacTxQueueIndex::Zero),
@@ -137,7 +137,7 @@ pub(super) fn timeout_pending<P: Placement>(
 }
 
 #[inline(always)]
-pub(super) fn queue_in_trigger_flow<P: Placement>(
+#[optimize(speed)] pub(super) fn queue_in_trigger_flow<P: Placement>(
     registers: &MacWords<P>,
     queue: MacTxQueueIndex,
 ) -> bool {
@@ -153,7 +153,7 @@ pub(super) fn queue_in_trigger_flow<P: Placement>(
 }
 
 /// The completion event of ordinary logical queue `queue`.
-const fn completion_event(queue: MacTxQueueIndex) -> AcknowledgeMacTxCompletionConsumed {
+#[optimize(speed)] const fn completion_event(queue: MacTxQueueIndex) -> AcknowledgeMacTxCompletionConsumed {
     match queue {
         MacTxQueueIndex::Zero => AcknowledgeMacTxCompletionConsumed::Queue0,
         MacTxQueueIndex::One => AcknowledgeMacTxCompletionConsumed::Queue1,
@@ -169,7 +169,7 @@ const fn completion_event(queue: MacTxQueueIndex) -> AcknowledgeMacTxCompletionC
 /// SOURCE(esp32s31): BLOB_LIBPP_HAL_MAC_TX, PROMOTED_LMAC_TX: the vendor reads
 /// `COMPLETE_CLEAR` and writes it back with the completed queue's bit set.
 #[inline(always)]
-pub(super) fn acknowledge_completion<P: Placement>(
+#[optimize(speed)] pub(super) fn acknowledge_completion<P: Placement>(
     registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {
@@ -236,7 +236,7 @@ pub(super) fn disable_queue<M: DmaWindow, P: Reaches<M>>(
 /// SOURCE(esp32s31): complete `libpp[hal_mac_tx.o]::hal_mac_txq_enable`, its one change of a register, run
 /// against this (`BLOB_LIBPP_TX_START_RUN_20261228`).
 #[inline(always)]
-pub(super) fn publish_queue<M: DmaWindow, P: Reaches<M>>(
+#[optimize(speed)] pub(super) fn publish_queue<M: DmaWindow, P: Reaches<M>>(
     registers: &mut MacWords<P>,
     queue: MacTxQueueIndex,
 ) {

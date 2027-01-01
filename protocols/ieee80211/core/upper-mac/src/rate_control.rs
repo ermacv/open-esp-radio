@@ -250,14 +250,14 @@ impl RateControl for OneRate {
         Self(rate)
     }
 
-    fn alone(&self, _: Width) -> RetryPlan<PhyRate> {
+    #[optimize(speed)] fn alone(&self, _: Width) -> RetryPlan<PhyRate> {
         RetryPlan::new(RetryStage {
             rate: self.0,
             transmissions: core::num::NonZeroU8::MIN,
         })
     }
 
-    fn aggregate(&self, _: Width) -> PhyRate {
+    #[optimize(speed)] fn aggregate(&self, _: Width) -> PhyRate {
         self.0
     }
 

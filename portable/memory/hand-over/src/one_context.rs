@@ -59,7 +59,7 @@ pub struct TaskWaker {
 }
 
 impl TaskWaker {
-    fn forget(&self) {
+    #[optimize(speed)] fn forget(&self) {
         drop(self.waker.take());
     }
 }
@@ -71,7 +71,7 @@ impl NotifyCell for TaskWaker {
 }
 
 impl QueueNotify for TaskWaker {
-    fn register(&self, cx: &mut Context<'_>) {
+    #[optimize(speed)] fn register(&self, cx: &mut Context<'_>) {
         let waker = match self.waker.take() {
             Some(waker) if waker.will_wake(cx.waker()) => waker,
             _ => cx.waker().clone(),
@@ -79,7 +79,7 @@ impl QueueNotify for TaskWaker {
         self.waker.set(Some(waker));
     }
 
-    fn notify(&self) {
+    #[optimize(speed)] fn notify(&self) {
         if let Some(waker) = self.waker.take() {
             waker.wake();
         }
@@ -104,30 +104,30 @@ impl Bell {
     }
 
     /// Once more, and tell who waits.
-    pub fn ring(&self) {
+    #[optimize(speed)] pub fn ring(&self) {
         self.rung.set(self.rung.get().saturating_add(1));
         self.waker.notify();
     }
 
     /// How often it rang since the count was last [taken](Self::take).
     #[must_use]
-    pub const fn count(&self) -> u32 {
+    #[optimize(speed)] pub const fn count(&self) -> u32 {
         self.rung.get()
     }
 
     /// That count, which begins anew.
-    pub fn take(&self) -> u32 {
+    #[optimize(speed)] pub fn take(&self) -> u32 {
         self.rung.replace(0)
     }
 
     /// Nobody waits for it any more: until the next [`Self::poll`] a ring is counted and wakes
     /// nobody.
-    pub fn hush(&self) {
+    #[optimize(speed)] pub fn hush(&self) {
         self.waker.forget();
     }
 
     /// Whether it rang since then; if not, `cx` hears the next.
-    pub fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
+    #[optimize(speed)] pub fn poll(&self, cx: &mut Context<'_>) -> Poll<()> {
         self.waker.register(cx);
         if self.count() == 0 {
             Poll::Pending

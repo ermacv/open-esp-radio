@@ -459,13 +459,13 @@ struct Place<'t, 'm, B, const SIZE: usize> {
 
 impl<B, const SIZE: usize> Place<'_, '_, B, SIZE> {
     /// Whether a connection has it.
-    const fn runs(&self) -> bool {
+    #[optimize(speed)] const fn runs(&self) -> bool {
         matches!(self.standing, Standing::Running(_))
     }
 }
 
 impl<B, const SIZE: usize> Sender for Place<'_, '_, B, SIZE> {
-    fn has(&self) -> Has {
+    #[optimize(speed)] fn has(&self) -> Has {
         match &self.standing {
             Standing::Running(running) => running.state.has(&self.stores),
             Standing::Ended { .. } => Has::Nothing,
@@ -977,7 +977,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
         })
     }
 
-    fn arrives(
+    #[optimize(speed)] fn arrives(
         &mut self,
         reached: &Reached<'_>,
         pool: &mut Pool<'m, B, SIZE>,
@@ -1218,7 +1218,7 @@ impl<'t, 'm, B, const SIZE: usize> Connections<'t, 'm, B, SIZE> {
     /// A segment of a pair in its handshake with a listener. If it ends the
     /// handshake, the connection has its place from here on, and the segment
     /// goes on to it.
-    fn completes(
+    #[optimize(speed)] fn completes(
         &mut self,
         reached: &Reached<'_>,
         pair: Pair,
@@ -1432,12 +1432,12 @@ impl<'t, 'm, B, const SIZE: usize> Place<'t, 'm, B, SIZE> {
 }
 
 impl<B, const SIZE: usize> SegmentText for SegmentFrame<'_, '_, '_, B, SIZE> {
-    fn length(&self) -> SegmentLength {
+    #[optimize(speed)] fn length(&self) -> SegmentLength {
         let text = self.text.map_or(Span::ZERO, |(_, length, _)| length);
         segment_length(&self.header, text)
     }
 
-    fn write(&self, room: &mut [u8]) -> Result<(), SegmentShort> {
+    #[optimize(speed)] fn write(&self, room: &mut [u8]) -> Result<(), SegmentShort> {
         let length = self.length();
         let room = room.get_mut(..length.get()).ok_or(SegmentShort)?;
         let (head, text) = room
@@ -1475,7 +1475,7 @@ pub type SegmentLength = Length<{ u16::MAX as usize - IPV4_HEADER_LEN }>;
 
 /// `header` with `text` behind it. The text is a segment's, so the MTU that gave its size holds
 /// both.
-fn segment_length(header: &Header, text: Span) -> SegmentLength {
+#[optimize(speed)] fn segment_length(header: &Header, text: Span) -> SegmentLength {
     SegmentLength::clamped(header.length().get().saturating_add(text.octets()))
 }
 
@@ -1772,19 +1772,19 @@ pub(crate) mod sealed {
         where
             Self: 'a;
 
-        fn places(&self) -> usize {
+        #[optimize(speed)] fn places(&self) -> usize {
             self.places.len().get()
         }
 
-        fn place(&self, nth: usize) -> Option<RowIndex> {
+        #[optimize(speed)] fn place(&self, nth: usize) -> Option<RowIndex> {
             self.places.index(nth)
         }
 
-        fn before(&self, place: RowIndex) -> usize {
+        #[optimize(speed)] fn before(&self, place: RowIndex) -> usize {
             self.places.before(place)
         }
 
-        fn input(
+        #[optimize(speed)] fn input(
             &mut self,
             reached: &Reached<'_>,
             pool: &mut Pool<'m, B, SIZE>,
@@ -1793,7 +1793,7 @@ pub(crate) mod sealed {
             self.arrives(reached, pool, serials)
         }
 
-        fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress)> {
+        #[optimize(speed)] fn answer(&self, nth: usize) -> Option<(Which, IndividualAddress)> {
             let answers = self
                 .answers
                 .iter()
@@ -1806,7 +1806,7 @@ pub(crate) mod sealed {
             answers.chain(halves).nth(nth)
         }
 
-        fn segments(&self, which: Which) -> u8 {
+        #[optimize(speed)] fn segments(&self, which: Which) -> u8 {
             let Which::Of { place, cut, .. } = which else {
                 return 1;
             };
@@ -1819,15 +1819,15 @@ pub(crate) mod sealed {
             }
         }
 
-        fn any(&self) -> Has {
+        #[optimize(speed)] fn any(&self) -> Has {
             self.places.any()
         }
 
-        fn has(&self, place: RowIndex) -> Has {
+        #[optimize(speed)] fn has(&self, place: RowIndex) -> Has {
             self.places.has(place)
         }
 
-        fn due(&self, place: RowIndex) -> Option<DueSegment> {
+        #[optimize(speed)] fn due(&self, place: RowIndex) -> Option<DueSegment> {
             let place_of = self.places.entry(place);
             let Standing::Running(running) = &place_of.standing else {
                 return None;
@@ -1850,7 +1850,7 @@ pub(crate) mod sealed {
             })
         }
 
-        fn segment(
+        #[optimize(speed)] fn segment(
             &self,
             which: Which,
             segment_size: SegmentSize,
@@ -1912,7 +1912,7 @@ pub(crate) mod sealed {
             }
         }
 
-        fn went(&mut self, now: Instant, which: Which) {
+        #[optimize(speed)] fn went(&mut self, now: Instant, which: Which) {
             match which {
                 Which::Answer(serial) => self.answers.retain(|answer| answer.serial != serial),
                 Which::Half(serial) => {
@@ -1939,7 +1939,7 @@ pub(crate) mod sealed {
             self.went(now, which);
         }
 
-        fn hop(&self, place: RowIndex) -> Option<(Ipv4Address, Works)> {
+        #[optimize(speed)] fn hop(&self, place: RowIndex) -> Option<(Ipv4Address, Works)> {
             let place = self.places.entry(place);
             let Standing::Running(running) = &place.standing else {
                 return None;
@@ -1948,7 +1948,7 @@ pub(crate) mod sealed {
             Some((running.through, works))
         }
 
-        fn tick(&mut self, now: Instant, segment_size: SegmentSize, pool: &mut Pool<'m, B, SIZE>) {
+        #[optimize(speed)] fn tick(&mut self, now: Instant, segment_size: SegmentSize, pool: &mut Pool<'m, B, SIZE>) {
             self.waits.retain(|wait| now < wait.until);
             self.halves
                 .retain_mut(|half| half.opening.tick(now, HANDSHAKE).is_ok());
@@ -1970,7 +1970,7 @@ pub(crate) mod sealed {
             });
         }
 
-        fn deadline(&self) -> Option<Instant> {
+        #[optimize(speed)] fn deadline(&self) -> Option<Instant> {
             let waits = self.waits.first().map(|wait| wait.until);
             let running = self.places.iter().filter_map(|place| {
                 let Standing::Running(running) = &place.standing else {
@@ -1985,11 +1985,11 @@ pub(crate) mod sealed {
             waits.into_iter().chain(running).chain(halves).min()
         }
 
-        fn ends(&self) -> u32 {
+        #[optimize(speed)] fn ends(&self) -> u32 {
             self.ends
         }
 
-        fn opens(&self) -> u32 {
+        #[optimize(speed)] fn opens(&self) -> u32 {
             self.opens
         }
 
@@ -2187,7 +2187,7 @@ pub(crate) mod sealed {
             }
         }
 
-        fn write(
+        #[optimize(speed)] fn write(
             &mut self,
             now: Instant,
             id: &ConnectionId<B>,
@@ -2222,7 +2222,7 @@ pub(crate) mod sealed {
             }
         }
 
-        fn read(
+        #[optimize(speed)] fn read(
             &mut self,
             id: &ConnectionId<B>,
             segment_size: SegmentSize,
@@ -2314,7 +2314,7 @@ pub(crate) mod sealed {
             self.places.slot(id.place).leave(pool)
         }
 
-        fn stored(&self, id: &ConnectionId<B>) -> Stored {
+        #[optimize(speed)] fn stored(&self, id: &ConnectionId<B>) -> Stored {
             let stores = &self.places.entry(id.place).stores;
             Stored {
                 given: stores.send.blocks(),
@@ -2322,7 +2322,7 @@ pub(crate) mod sealed {
             }
         }
 
-        fn progress(&self, id: &ConnectionId<B>) -> Progress {
+        #[optimize(speed)] fn progress(&self, id: &ConnectionId<B>) -> Progress {
             let place = self.places.entry(id.place);
             let acknowledged = place.stores.acknowledged;
             match &place.standing {
@@ -2340,7 +2340,7 @@ pub(crate) mod sealed {
             }
         }
 
-        fn take_end(
+        #[optimize(speed)] fn take_end(
             &mut self,
             id: ConnectionId<B>,
             pool: &mut Pool<'m, B, SIZE>,

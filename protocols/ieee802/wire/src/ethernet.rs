@@ -64,7 +64,7 @@ impl EthernetHeader {
     }
 
     /// Write the header at the writer's position; a refusal writes nothing.
-    pub fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error> {
+    #[optimize(speed)] pub fn write(&self, writer: &mut Writer<'_>) -> Result<(), Error> {
         writer.write(&self.to_bytes())
     }
 }

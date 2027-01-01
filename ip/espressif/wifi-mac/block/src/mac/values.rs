@@ -64,7 +64,7 @@ impl MacTxQueueIndex {
     }
 
     /// The queue's element of each array of a queue's words: the banks lie in reverse.
-    pub const fn bank(self) -> Index<{ control_n::COUNT }> {
+    #[optimize(speed)] pub const fn bank(self) -> Index<{ control_n::COUNT }> {
         match self {
             Self::Zero => Index::constant::<7>(),
             Self::One => Index::constant::<6>(),

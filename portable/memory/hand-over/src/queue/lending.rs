@@ -118,7 +118,7 @@ impl<'a, T, const N: usize> HandedIn<'a, T, N> {
     }
 
     /// Whether none is, as this end sees them now.
-    pub fn is_empty(&self) -> bool {
+    #[optimize(speed)] pub fn is_empty(&self) -> bool {
         self.cells.iter().all(|ways| ways.handed_in.is_empty())
     }
 }

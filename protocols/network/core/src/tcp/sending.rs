@@ -277,7 +277,7 @@ impl Finds {
     }
 
     /// What is in the network.
-    fn under_way(&self, flight: &FlightView) -> Span {
+    #[optimize(speed)] fn under_way(&self, flight: &FlightView) -> Span {
         match self {
             Self::Selective(_) => flight.under_way(),
             Self::Copies(copies) => flight.under_way().less(copies.left),
@@ -306,7 +306,7 @@ impl Sending {
         }
     }
 
-    pub(crate) const fn widest(&self) -> Window {
+    #[optimize(speed)] pub(crate) const fn widest(&self) -> Window {
         self.widest
     }
 
@@ -320,7 +320,7 @@ impl Sending {
     }
 
     /// Whether nothing of our half waits for the peer.
-    pub(crate) const fn waits(&self) -> Waits {
+    #[optimize(speed)] pub(crate) const fn waits(&self) -> Waits {
         match self.awaits {
             Awaits::Nothing => Waits::ForNothing,
             Awaits::Answer(_) | Awaits::Window { .. } => Waits::ForPeer,
@@ -338,7 +338,7 @@ impl Sending {
 
     /// Past the last number there is to send, for a stream whose text ends at
     /// `end`: the FIN's is behind it.
-    const fn last(&self, end: SequenceNumber) -> SequenceNumber {
+    #[optimize(speed)] const fn last(&self, end: SequenceNumber) -> SequenceNumber {
         match self.fin {
             Fin::NotAsked => end,
             Fin::Asked(_) => end.plus(Span::ONE),
@@ -347,7 +347,7 @@ impl Sending {
 
     /// The numbers to cut the next segment from: what is lost first, else what
     /// never went. A probe takes them the other way about (RFC 8985, 7.3).
-    fn next(&self, stream: Stream<'_>, whole: Span) -> Range {
+    #[optimize(speed)] fn next(&self, stream: Stream<'_>, whole: Span) -> Range {
         let flight = stream.flight;
         let last = self.last(stream.end);
         let new = Range {
@@ -375,7 +375,7 @@ impl Sending {
 
     /// How many segments of new text could go one behind another now, one at the least: a hint, by
     /// what [`Self::piece`] goes by, and of a repeat no more is said.
-    pub(crate) fn segments(&self, finds: &Finds, stream: Stream<'_>, beside: OptionsLength) -> u8 {
+    #[optimize(speed)] pub(crate) fn segments(&self, finds: &Finds, stream: Stream<'_>, beside: OptionsLength) -> u8 {
         let flight = stream.flight;
         if self.timer == Timer::Probes || flight.first_lost().is_some() {
             return 1;
@@ -397,7 +397,7 @@ impl Sending {
 
     /// Whether [`Self::piece`] may find something: a number that never went, one that is lost, or a timer that sends one
     /// again whatever there is.
-    pub(crate) fn has(&self, stream: Stream<'_>) -> Has {
+    #[optimize(speed)] pub(crate) fn has(&self, stream: Stream<'_>) -> Has {
         let flight = stream.flight;
         if flight.high() == self.last(stream.end)
             && !flight.has_lost()
@@ -411,7 +411,7 @@ impl Sending {
 
     /// What may go now, if anything, with `beside` octets of options in its
     /// header (RFC 9293, 3.7.1: they come out of the segment's text).
-    pub(crate) fn piece(
+    #[optimize(speed)] pub(crate) fn piece(
         &self,
         finds: &Finds,
         stream: Stream<'_>,
@@ -480,7 +480,7 @@ impl Sending {
     /// wait for more: RFC 9293, 3.8.6.2.1, rules (1) to (3), with Nagle's
     /// condition where it is asked for: nothing is in the `network`. What
     /// goes again waits for nothing. `segment` is as much as one may have.
-    fn worth(
+    #[optimize(speed)] fn worth(
         &self,
         numbers: Span,
         left: Span,
@@ -497,7 +497,7 @@ impl Sending {
     }
 
     /// The port took `piece`.
-    pub(crate) fn went(
+    #[optimize(speed)] pub(crate) fn went(
         &mut self,
         now: Instant,
         piece: Piece,
@@ -552,7 +552,7 @@ impl Sending {
 
     /// Await an acknowledgement until `answer`, and ask for it before that if
     /// a probe may go (RFC 8985, 7.2).
-    fn probe_later(&mut self, now: Instant, answer: Instant, finds: &Finds, flight: &FlightView) {
+    #[optimize(speed)] fn probe_later(&mut self, now: Instant, answer: Instant, finds: &Finds, flight: &FlightView) {
         let awaits = match finds {
             Finds::Selective(rack) if self.window != Window::CLOSED => {
                 rack.awaits(self.mood(), &self.rto, flight)
@@ -570,7 +570,7 @@ impl Sending {
 
     /// The peer has everything before `heard`'s number, and what its blocks
     /// name. `end` is past our text's last octet.
-    pub(crate) fn acknowledged(
+    #[optimize(speed)] pub(crate) fn acknowledged(
         &mut self,
         heard: &Acknowledgement<'_>,
         end: SequenceNumber,
@@ -713,7 +713,7 @@ impl Sending {
 
     /// Set the timer after an acknowledgement: anew if SND.UNA moved (RFC
     /// 6298, 5.2 and 5.3), and for what is lost if it does not come.
-    fn awaited(
+    #[optimize(speed)] fn awaited(
         &mut self,
         now: Instant,
         una: Una,
@@ -749,7 +749,7 @@ impl Sending {
 
     /// A segment that acknowledges `said`'s number gives `window`, unless a
     /// later one spoke before it.
-    pub(crate) fn window(&mut self, said: Said, window: Window, flight: &mut FlightView) {
+    #[optimize(speed)] pub(crate) fn window(&mut self, said: Said, window: Window, flight: &mut FlightView) {
         let current = flight.first().to(said.acknowledgement) != Way::Behind;
         let newer = self.from.sequence.to(said.sequence) != Way::Behind
             && (self.from.sequence != said.sequence
@@ -773,7 +773,7 @@ impl Sending {
 
     /// Bring the timer and the wait up to what the last change left. Every
     /// change of our half ends here.
-    pub(crate) fn settle(
+    #[optimize(speed)] pub(crate) fn settle(
         &mut self,
         now: Instant,
         finds: &Finds,
@@ -810,7 +810,7 @@ impl Sending {
     ///
     /// # Errors
     /// The peer kept us waiting for longer than `options` allow.
-    pub(crate) fn tick(
+    #[optimize(speed)] pub(crate) fn tick(
         &mut self,
         now: Instant,
         finds: &mut Finds,
@@ -941,7 +941,7 @@ impl Sending {
     }
 
     /// When this half is given up, and as what.
-    fn patience(&self, options: &ConnectionOptions) -> Option<(Instant, Ending)> {
+    #[optimize(speed)] fn patience(&self, options: &ConnectionOptions) -> Option<(Instant, Ending)> {
         let unanswered = |since: Instant| {
             (
                 since.saturating_add(options.user_timeout),
@@ -970,7 +970,7 @@ impl Sending {
     }
 
     /// When [`Self::tick`] has something.
-    pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) fn deadline(&self, options: &ConnectionOptions) -> Option<Instant> {
         let timer = match self.timer {
             Timer::Answer(at)
             | Timer::Held(at)
@@ -1033,6 +1033,6 @@ impl Copies {
 
 /// Whether a round trip is measured of a segment: one that went once (Karn's
 /// algorithm, RFC 6298, 3), and is told of by the number itself.
-fn measures(times: Times, how: How, timed: SequenceNumber, end: SequenceNumber) -> bool {
+#[optimize(speed)] fn measures(times: Times, how: How, timed: SequenceNumber, end: SequenceNumber) -> bool {
     times == Times::Once && how == How::Acknowledged && span(timed, end) != Span::ZERO
 }

@@ -137,7 +137,7 @@ impl<K> Backoff<K> {
 impl<K: Ieee80211Capabilities> Backoff<K> {
     /// The count as a field of `WIDTH` bits holds it. A field narrower
     /// than `K`'s largest window does not build: every count fits.
-    pub const fn field<const WIDTH: u32>(self) -> U16<WIDTH> {
+    #[optimize(speed)] pub const fn field<const WIDTH: u32>(self) -> U16<WIDTH> {
         const {
             if K::CAPS.edca_max_cw_exponent.get() as u32 > WIDTH {
                 panic!("the backoff field is narrower than the capabilities' largest window");
@@ -196,7 +196,7 @@ impl<K> core::fmt::Debug for Contention<K> {
 impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// The window of `category` after a success: its
     /// ECWmin (IEEE Std 802.11-2024, 10.23.2.2).
-    pub const fn least(&self, category: WmmAccessCategory) -> ContentionWindow<K> {
+    #[optimize(speed)] pub const fn least(&self, category: WmmAccessCategory) -> ContentionWindow<K> {
         ContentionWindow::of(
             self.get().access_category(category).wmm.ecw_min,
             CountsFrom::Idle,
@@ -251,7 +251,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
 
     /// The contention of `category` for one start: its AIFSN, with a
     /// backoff drawn from `word` in the window of `exponent`.
-    pub const fn contention(
+    #[optimize(speed)] pub const fn contention(
         &self,
         category: WmmAccessCategory,
         exponent: ContentionWindow<K>,
@@ -326,7 +326,7 @@ impl RemainingLifetime {
     }
 
     /// The sooner of `self` and `other`.
-    pub const fn min(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn min(self, other: Self) -> Self {
         if other.time_units.get() < self.time_units.get() {
             other
         } else {
@@ -335,7 +335,7 @@ impl RemainingLifetime {
     }
 
     /// The later of `self` and `other`.
-    pub const fn max(self, other: Self) -> Self {
+    #[optimize(speed)] pub const fn max(self, other: Self) -> Self {
         if other.time_units.get() > self.time_units.get() {
             other
         } else {
@@ -348,7 +348,7 @@ impl<K: Ieee80211Capabilities> SupportedEdca<K> {
     /// The remaining lifetime of an MSDU of `category` whose age is `age`:
     /// its lifetime less `age`, rounded up to a whole TU; less than one TU,
     /// an expired MSDU's included, is one TU.
-    pub const fn remaining(
+    #[optimize(speed)] pub const fn remaining(
         &self,
         category: WmmAccessCategory,
         age: oer_portable_time_values::Duration,

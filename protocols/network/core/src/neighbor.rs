@@ -62,7 +62,7 @@ pub(crate) struct Owed<const N: usize> {
 
 impl<const N: usize> Owed<N> {
     /// What the `entry` at `index` owes.
-    const fn of(index: Index<N>, entry: &Entry) -> Option<Self> {
+    #[optimize(speed)] const fn of(index: Index<N>, entry: &Entry) -> Option<Self> {
         match *entry {
             Entry::Asking {
                 address,
@@ -98,7 +98,7 @@ pub struct NeighborWrites(u32);
 impl NeighborWrites {
     /// Whether none was written from `then` until this: every datagram that waited for its neighbor waits still.
     /// Past the last write that is counted it says so of no two moments.
-    pub const fn none_since(self, then: Self) -> bool {
+    #[optimize(speed)] pub const fn none_since(self, then: Self) -> bool {
         self.0 != EXHAUSTED && self.0 == then.0
     }
 }
@@ -214,7 +214,7 @@ impl<const N: usize> Neighbors<N> {
     }
 
     /// The entry of `address`: known, alive or expired, or asked for.
-    pub(crate) fn place_of(&self, address: Ipv4Address) -> Option<Index<N>> {
+    #[optimize(speed)] pub(crate) fn place_of(&self, address: Ipv4Address) -> Option<Index<N>> {
         Index::every().find(|at| match at.read(&self.entries) {
             Entry::Known { address: held, .. } | Entry::Asking { address: held, .. } => {
                 held == address
@@ -237,7 +237,7 @@ impl<const N: usize> Neighbors<N> {
     }
 
     /// Where `address` is, while that is known, and while that holds.
-    pub(crate) fn find(&self, now: Instant, address: Ipv4Address) -> Option<Found> {
+    #[optimize(speed)] pub(crate) fn find(&self, now: Instant, address: Ipv4Address) -> Option<Found> {
         self.entries.iter().find_map(|entry| match *entry {
             Entry::Known {
                 address: known,
@@ -253,7 +253,7 @@ impl<const N: usize> Neighbors<N> {
     }
 
     /// The writes of known entries until now.
-    pub(crate) const fn writes(&self) -> NeighborWrites {
+    #[optimize(speed)] pub(crate) const fn writes(&self) -> NeighborWrites {
         NeighborWrites(self.known)
     }
 
@@ -261,7 +261,7 @@ impl<const N: usize> Neighbors<N> {
     /// entry changed since, and its entry has not expired. A look then would
     /// find the same. Once
     /// the count is exhausted nothing holds.
-    pub(crate) fn holds_still(&self, holds: &Holds, now: Instant) -> bool {
+    #[optimize(speed)] pub(crate) fn holds_still(&self, holds: &Holds, now: Instant) -> bool {
         self.known != EXHAUSTED && holds.known == self.known && now < holds.expires
     }
 
@@ -374,7 +374,7 @@ impl<const N: usize> Neighbors<N> {
 
     /// Whether `address` has an entry of its own: known, alive or expired
     /// (which [`Self::resolve`] asks for again in place), or asked for.
-    pub(crate) fn holds(&self, address: Ipv4Address) -> bool {
+    #[optimize(speed)] pub(crate) fn holds(&self, address: Ipv4Address) -> bool {
         self.place_of(address).is_some()
     }
 
@@ -393,7 +393,7 @@ impl<const N: usize> Neighbors<N> {
 
     /// Forget requests nothing needs any more. An entry is asked for only
     /// while something does, so a refused port holds no entry for a closed socket.
-    pub(crate) fn forget_unneeded(&mut self, needed: impl Fn(Index<N>, Ipv4Address) -> bool) {
+    #[optimize(speed)] pub(crate) fn forget_unneeded(&mut self, needed: impl Fn(Index<N>, Ipv4Address) -> bool) {
         for (at, entry) in Index::every().zip(&mut self.entries) {
             if let Entry::Asking { address, .. } = *entry
                 && !needed(at, address)
@@ -404,7 +404,7 @@ impl<const N: usize> Neighbors<N> {
     }
 
     /// Whether an entry expired by `now`, or the time of a question came: [`Self::expired`] or [`Self::tick`] has work.
-    pub(crate) fn is_due(&self, now: Instant) -> bool {
+    #[optimize(speed)] pub(crate) fn is_due(&self, now: Instant) -> bool {
         self.entries.iter().any(|entry| match *entry {
             Entry::Known { expires, .. } => now >= expires,
             Entry::Asking { next, owed, .. } => !owed && now >= next,
@@ -469,7 +469,7 @@ impl<const N: usize> Neighbors<N> {
     }
 
     /// The first request owed from `from` on, in the table's order.
-    pub(crate) fn owed_request_from(&self, from: Index<N>) -> Option<Owed<N>> {
+    #[optimize(speed)] pub(crate) fn owed_request_from(&self, from: Index<N>) -> Option<Owed<N>> {
         core::iter::successors(Some(from), |index| index.next())
             .find_map(|index| Owed::of(index, index.entry(&self.entries)))
     }
@@ -484,7 +484,7 @@ impl<const N: usize> Neighbors<N> {
 
     /// Whether any request is owed: a look at each entry, as
     /// [`Self::owed_requests`] makes.
-    pub(crate) fn owes_request(&self) -> bool {
+    #[optimize(speed)] pub(crate) fn owes_request(&self) -> bool {
         self.entries
             .iter()
             .any(|entry| matches!(entry, Entry::Asking { owed: true, .. }))
@@ -552,7 +552,7 @@ impl<const N: usize> Neighbors<N> {
 
     /// When the next request, end, or expiry of a neighbor `needed` falls
     /// due.
-    pub(crate) fn deadline(
+    #[optimize(speed)] pub(crate) fn deadline(
         &self,
         needed: impl Fn(Index<N>, Ipv4Address) -> bool,
     ) -> Option<Instant> {

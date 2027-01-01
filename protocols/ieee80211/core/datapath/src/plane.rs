@@ -210,7 +210,7 @@ impl TxWindow {
     }
 
     /// The newest number that was on the air where a chain was whose last is `last`.
-    fn newest_with(self, last: SequenceNumber) -> SequenceNumber {
+    #[optimize(speed)] fn newest_with(self, last: SequenceNumber) -> SequenceNumber {
         if self.newest.precedes(last) {
             last
         } else {
@@ -219,12 +219,12 @@ impl TxWindow {
     }
 
     /// Whether a BlockAck would not be believed of `sequence`: it goes alone.
-    fn doubts(self, sequence: SequenceNumber) -> bool {
+    #[optimize(speed)] fn doubts(self, sequence: SequenceNumber) -> bool {
         sequence.precedes(self.believed)
     }
 
     /// The window begins at `head` now, never back.
-    fn moves_to(&mut self, head: SequenceNumber) {
+    #[optimize(speed)] fn moves_to(&mut self, head: SequenceNumber) {
         if self.head.precedes(head) {
             self.head = head;
         }
@@ -253,7 +253,7 @@ impl TxWindow {
     /// are modulo 4096). Where ahead turns into behind the standard says of
     /// the recipient, half the space from its window's start (10.25.6.6.2,
     /// b) and c)); the originator takes the same border.
-    fn ahead(self, sequence: SequenceNumber) -> bool {
+    #[optimize(speed)] fn ahead(self, sequence: SequenceNumber) -> bool {
         let distance = self.head.forward_distance(sequence);
         distance >= self.size.get() && distance < SequenceNumber::HALF_SPACE
     }
@@ -572,7 +572,7 @@ impl<X> Linked<X> {
     }
 
     /// What a settlement reads of the link, when `record` is of it and it still holds.
-    pub(crate) fn current(&self, tid: WmmUserPriority, record: &Frame) -> Option<Holds> {
+    #[optimize(speed)] pub(crate) fn current(&self, tid: WmmUserPriority, record: &Frame) -> Option<Holds> {
         (self.generation == record.link).then_some(Holds {
             retry: self.link.retry,
             let_go: self.let_go,
@@ -598,7 +598,7 @@ impl<X> Linked<X> {
     /// and no more than the last aggregate's bound held, under an agreement on an HT link, one without. The time an aggregate
     /// lasts at the rate it goes at may cut it shorter: what it leaves waits
     /// in the list.
-    fn publication_size<K: Ieee80211Capabilities>(&self, tid: WmmUserPriority) -> usize {
+    #[optimize(speed)] fn publication_size<K: Ieee80211Capabilities>(&self, tid: WmmUserPriority) -> usize {
         match tid.select(&self.link.windows) {
             Some(window) if self.link.ht.is_some() => {
                 let subframes = K::CAPS.ampdu.max_subframes.get();
@@ -613,7 +613,7 @@ impl<X> Linked<X> {
 
     /// Whether a buffer may be lent for the next frame of `queue`, which is the link's
     /// ([`DataPlane::may_lend`]).
-    pub(crate) fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] pub(crate) fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
         queue: QueueId<PEERS>,
@@ -642,7 +642,7 @@ impl<X> Linked<X> {
     }
 
     /// Whether as many frames of `queue` wait as its next publication takes.
-    fn lies_whole<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] fn lies_whole<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
         queue: QueueId<PEERS>,
@@ -661,7 +661,7 @@ impl<X> Linked<X> {
     /// # Errors
     ///
     /// [`NotTaken`]: the frame is lost.
-    pub(crate) fn lay<
+    #[optimize(speed)] pub(crate) fn lay<
         'id,
         I: InterfaceRole,
         P,
@@ -845,7 +845,7 @@ impl<X> Linked<X> {
 
     /// The last aggregate of `category` is the one that `head` began: what its bound held, and what it
     /// costs.
-    fn bounded(&mut self, category: WmmAccessCategory, head: &Head) {
+    #[optimize(speed)] fn bounded(&mut self, category: WmmAccessCategory, head: &Head) {
         if let Head::Joining(joining) = head {
             *self.held.at_mut(category) = joining.held();
             *self.costs.at_mut(category) = joining.cost();
@@ -973,7 +973,7 @@ impl<X> Linked<X> {
     }
 
     /// Move `tid`'s window to `head`, never back, when `tid` has a window.
-    fn advance(&mut self, tid: WmmUserPriority, head: SequenceNumber) -> Option<&mut TxWindow> {
+    #[optimize(speed)] fn advance(&mut self, tid: WmmUserPriority, head: SequenceNumber) -> Option<&mut TxWindow> {
         let window = tid.select_mut(&mut self.link.windows).as_mut()?;
         window.moves_to(head);
         Some(window)
@@ -1167,7 +1167,7 @@ impl<X> Linked<X> {
     /// A BlockAck of `tid` came at `now`.
     ///
     /// SOURCE: IEEE Std 802.11-2024, 11.5.4 (what resets the inactivity timer at the originator).
-    pub(crate) fn block_ack_came(&mut self, tid: WmmUserPriority, now: Instant) {
+    #[optimize(speed)] pub(crate) fn block_ack_came(&mut self, tid: WmmUserPriority, now: Instant) {
         if let Idle::After { since, .. } = tid.select_mut(&mut self.idle) {
             *since = now;
         }
@@ -1191,7 +1191,7 @@ impl<X> Linked<X> {
     }
 
     /// The first TID of which a BlockAckReq is owed, and its window's start.
-    pub(crate) fn bar_owed(&self) -> Option<(WmmUserPriority, SequenceNumber)> {
+    #[optimize(speed)] pub(crate) fn bar_owed(&self) -> Option<(WmmUserPriority, SequenceNumber)> {
         let windows = WmmUserPriority::ALL.into_iter().zip(&self.link.windows);
         windows
             .filter_map(|(tid, window)| Some((tid, window.as_ref()?)))
@@ -1200,7 +1200,7 @@ impl<X> Linked<X> {
     }
 
     /// The peer answered: a BlockAckReq that it had not is owed again.
-    pub(crate) fn answers(&mut self) {
+    #[optimize(speed)] pub(crate) fn answers(&mut self) {
         let _: AsksAgain = is_here(&mut self.link.windows);
     }
 
@@ -1254,7 +1254,7 @@ pub enum Seals<'k> {
 impl<'k> Seals<'k> {
     /// By the interface's `rule`, with the link's `key` where it has one installed: `None` where nobody said how, or a
     /// protected link has no key.
-    pub fn of(rule: RuleIs, key: impl FnOnce() -> Option<&'k mut KeyNumbers>) -> Option<Self> {
+    #[optimize(speed)] pub fn of(rule: RuleIs, key: impl FnOnce() -> Option<&'k mut KeyNumbers>) -> Option<Self> {
         match (rule, rule.protection()) {
             (RuleIs::Off, _) => None,
             (RuleIs::Set(_), LinkProtection::Open) => Some(Self::Open),
@@ -1359,8 +1359,8 @@ impl<'c, K> DataPlan<'c, K> {
     /// attempts are counted against the plan. The stage goes by those alone in which the frame
     /// was on the air: an RTS that found no answer, or a slot that another queue took, says nothing
     /// of the rate.
-    fn next(&self, tries: Tries) -> Option<SingleAt<'c, K>> {
-        fn rate<R: Copy>(plan: &RetryPlan<R>, tries: Tries) -> Option<R> {
+    #[optimize(speed)] fn next(&self, tries: Tries) -> Option<SingleAt<'c, K>> {
+        #[optimize(speed)] fn rate<R: Copy>(plan: &RetryPlan<R>, tries: Tries) -> Option<R> {
             plan.rate_at(tries.sent())
                 .filter(|_| u16::from(tries.singles()) < plan.transmissions())
         }
@@ -1470,7 +1470,7 @@ pub enum Publishing {
 
 impl Publishing {
     /// What the two did together.
-    pub(crate) const fn and(self, other: Self) -> Self {
+    #[optimize(speed)] pub(crate) const fn and(self, other: Self) -> Self {
         match (self, other) {
             (Self::Nothing, did) | (did, Self::Nothing) => did,
             (Self::Dropped, Self::Dropped) => Self::Dropped,
@@ -1562,17 +1562,17 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// It is `now`: an interval that is over binds nothing any more.
-    pub(crate) fn quiet_passes(&mut self, now: Instant) {
+    #[optimize(speed)] pub(crate) fn quiet_passes(&mut self, now: Instant) {
         self.quiet.passes(now);
     }
 
     /// Whether the network is silent, as of the last [`Self::quiet_passes`].
-    pub(crate) fn is_quiet(&self) -> bool {
+    #[optimize(speed)] pub(crate) fn is_quiet(&self) -> bool {
         self.its_quiet().runs()
     }
 
     /// The network's intervals: an access point's own has none that it is told of, and is not asked.
-    fn its_quiet(&self) -> NetworkQuiet {
+    #[optimize(speed)] fn its_quiet(&self) -> NetworkQuiet {
         match I::ROLE {
             VifRole::Station => self.quiet,
             VifRole::AccessPoint => NetworkQuiet::No,
@@ -1580,7 +1580,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// When the interval is over that binds what waits, or will.
-    pub(crate) fn quiet_until(&self) -> Option<Instant> {
+    #[optimize(speed)] pub(crate) fn quiet_until(&self) -> Option<Instant> {
         self.its_quiet().until()
     }
 
@@ -1590,7 +1590,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The places of the peers that are linked.
-    pub(crate) const fn linked_peers(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub(crate) const fn linked_peers(&self) -> PeerSet<COUNT> {
         self.links
     }
 
@@ -1600,17 +1600,17 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// At whom a pass looks ([`PeerTable`]).
-    pub(crate) fn looks(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub(crate) fn looks(&self) -> PeerSet<COUNT> {
         self.peers.looks()
     }
 
     /// Who has nothing but a time.
-    pub(crate) fn timed(&self) -> PeerSet<COUNT> {
+    #[optimize(speed)] pub(crate) fn timed(&self) -> PeerSet<COUNT> {
         self.peers.timed()
     }
 
     /// Look at whoever changed: a place without a link is plain, and a linked peer is as `found` says.
-    pub(crate) fn find(&mut self, found: impl Fn(&Linked<X>) -> Found) {
+    #[optimize(speed)] pub(crate) fn find(&mut self, found: impl Fn(&Linked<X>) -> Found) {
         self.peers.find(|place| match place {
             Linkage::Linked(linked) => found(linked),
             Linkage::Unlinked => Found::Plain,
@@ -1624,7 +1624,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// `peer`, when it is linked.
-    pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<X>> {
+    #[optimize(speed)] pub(crate) fn linked(&self, peer: PeerOf<I, COUNT>) -> Option<&Linked<X>> {
         match self.peers.place(peer.index()) {
             Linkage::Linked(linked) => Some(linked),
             Linkage::Unlinked => None,
@@ -1632,7 +1632,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The same, lent.
-    pub(crate) fn linked_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Linked<X>> {
+    #[optimize(speed)] pub(crate) fn linked_mut(&mut self, peer: PeerOf<I, COUNT>) -> Option<&mut Linked<X>> {
         match self.peers.change(peer.index()) {
             Linkage::Linked(linked) => Some(linked),
             Linkage::Unlinked => None,
@@ -1651,12 +1651,12 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// `peer`'s link, when it has one.
-    pub fn link_of(&self, peer: PeerOf<I, COUNT>) -> Option<&PeerLink> {
+    #[optimize(speed)] pub fn link_of(&self, peer: PeerOf<I, COUNT>) -> Option<&PeerLink> {
         self.linked(peer).map(|linked| &linked.link)
     }
 
     /// The first linked peer of which `is` says so, lent.
-    fn first_mut(
+    #[optimize(speed)] fn first_mut(
         &mut self,
         is: impl Fn(&Linked<X>) -> bool,
     ) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
@@ -1677,7 +1677,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The same peer, lent.
-    pub(crate) fn at_mut(&mut self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
+    #[optimize(speed)] pub(crate) fn at_mut(&mut self, address: Eui48) -> Option<(PeerOf<I, COUNT>, &mut Linked<X>)> {
         self.first_mut(|linked| linked.link.ends.receiver() == address)
     }
 
@@ -1716,7 +1716,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// The TID an MSDU of user priority `priority` goes in to `peer`: its
     /// admitted user priority on a QoS link, UP0 otherwise; `None` without a
     /// link or an admitted access category.
-    pub fn tid(
+    #[optimize(speed)] pub fn tid(
         &self,
         peer: PeerOf<I, COUNT>,
         priority: WmmUserPriority,
@@ -1736,7 +1736,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// The first TID of `peer` whose recipient is owed a BlockAckReq, and the head of its window,
     /// which the request goes to.
-    pub fn bar_owed(&self, peer: PeerOf<I, COUNT>) -> Option<(WmmUserPriority, SequenceNumber)> {
+    #[optimize(speed)] pub fn bar_owed(&self, peer: PeerOf<I, COUNT>) -> Option<(WmmUserPriority, SequenceNumber)> {
         self.linked(peer)?.bar_owed()
     }
 
@@ -1829,7 +1829,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// The window of `category` after a chain of it ended as `next` says.
-    pub(crate) fn contended(&mut self, category: WmmAccessCategory, next: NextWindow) {
+    #[optimize(speed)] pub(crate) fn contended(&mut self, category: WmmAccessCategory, next: NextWindow) {
         let window = self.windows.at_mut(category);
         *window = match next {
             NextWindow::Least => self.bss.edca.least(category),
@@ -1894,7 +1894,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// # Errors
     ///
     /// What the queue waits for.
-    pub fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
+    #[optimize(speed)] pub fn may_lend<'id, P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
         queue: QueueOf<I, COUNT>,
@@ -1918,7 +1918,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     ///
     /// [`NotTaken`]: the frame is lost. No number was drawn but the packet number of a
     /// frame that finds none left.
-    pub fn lay<
+    #[optimize(speed)] pub fn lay<
         'id,
         P,
         const MSDU: usize,
@@ -1965,7 +1965,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     /// Publish the frames at the head of `queue` as `order` says, behind the open gate, or
     /// withdraw a head that is not to go any more. A frame to a client that polled says
     /// first whether more waits.
-    pub(crate) fn attempt<
+    #[optimize(speed)] pub(crate) fn attempt<
         'id,
         'c,
         P,
@@ -2105,7 +2105,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     }
 
     /// How a chain of the interface that ended is settled at `now`.
-    pub(crate) const fn settling(&self, now: Instant) -> Settling<'_, K> {
+    #[optimize(speed)] pub(crate) const fn settling(&self, now: Instant) -> Settling<'_, K> {
         Settling::Running {
             now,
             edca: &self.bss.edca,
@@ -2114,7 +2114,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 
     /// What a settlement reads of `peer`'s link, when `record` is of it and it still holds.
     /// Its misses count: whether the peer slept its holder says.
-    pub(crate) fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
+    #[optimize(speed)] pub(crate) fn current(&self, queue: QueueOf<I, COUNT>, record: &Frame) -> Option<Holds> {
         self.linked(queue.peer())?.current(queue.tid(), record)
     }
 
@@ -2123,7 +2123,7 @@ impl<'r, K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
     ///
     /// A recipient whose window went past all that was sent takes none of the TID's numbers before
     /// its start: what waits in the port, the chain's own frames with it, goes on from that number.
-    pub(crate) fn settled<
+    #[optimize(speed)] pub(crate) fn settled<
         'id,
         P,
         A,
@@ -2367,7 +2367,7 @@ enum Head {
 
 impl Head {
     /// The last number of the chain; none where the head does not go.
-    const fn last(&self) -> Option<SequenceNumber> {
+    #[optimize(speed)] const fn last(&self) -> Option<SequenceNumber> {
         match self {
             Self::Given(_, sequence, _) | Self::Alone(sequence, _) => Some(*sequence),
             Self::Joining(joining) => Some(joining.last),
@@ -2427,7 +2427,7 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
     }
 
     /// The contention of one start, its backoff drawn of `draws`.
-    pub(crate) fn start(self, draws: &mut impl BackoffSource) -> Contention<K> {
+    #[optimize(speed)] pub(crate) fn start(self, draws: &mut impl BackoffSource) -> Contention<K> {
         self.edca
             .contention(self.category, self.window, draws.draw())
     }
@@ -2437,7 +2437,7 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
     /// a port's cut of a chain waiting on its queue takes no frame before
     /// its own lifetime; a frame of a shorter one is dropped at the
     /// settlement.
-    pub(crate) fn lifetime<'r>(
+    #[optimize(speed)] pub(crate) fn lifetime<'r>(
         self,
         now: Instant,
         let_go: Instant,
@@ -2454,7 +2454,7 @@ impl<K: Ieee80211Capabilities> Contending<'_, K> {
 
 /// What goes ahead of a frame of `psdu` that goes alone at `stage`: as `policy` selects it, and as
 /// the frame's own time settles it.
-pub(crate) fn alone<K>(
+#[optimize(speed)] pub(crate) fn alone<K>(
     policy: ProtectionPolicy,
     stage: SingleAt<'_, K>,
     psdu: PsduOctets,
@@ -2483,7 +2483,7 @@ pub(crate) fn alone_air<K>(
 /// What `ask` answers of a PPDU as wide as `widest`, or of one of 20 MHz where nothing wider may
 /// go behind what goes ahead of it. The second is asked anew: at 20 MHz the network may ask for
 /// less.
-fn no_wider_than_behind<T>(
+#[optimize(speed)] fn no_wider_than_behind<T>(
     widest: Widest,
     mut ask: impl FnMut(Widest) -> Option<(T, Ahead)>,
 ) -> Option<(T, Ahead)> {
@@ -2516,7 +2516,7 @@ struct Joining {
 impl Joining {
     /// The aggregate's length with `record`, when it joins: under the head's key, inside the
     /// window, within the bound.
-    fn with(&self, record: &Frame) -> Option<AmpduLength> {
+    #[optimize(speed)] fn with(&self, record: &Frame) -> Option<AmpduLength> {
         // EAPOL goes by a plan of its own, so alone.
         if !matches!(record.what, What::Msdu(_))
             || record.number != self.number
@@ -2532,7 +2532,7 @@ impl Joining {
     }
 
     /// How many frames of the length of these the bound holds.
-    fn held(&self) -> u8 {
+    #[optimize(speed)] fn held(&self) -> u8 {
         let frames = u32::try_from(self.count).unwrap_or(u32::MAX);
         let octets = u64::from(self.limit.octets().get()).saturating_mul(frames.into());
         let held = octets.checked_div(self.length.octets().get().into());
@@ -2541,18 +2541,18 @@ impl Joining {
     }
 
     /// What one attempt of it costs the air; none where that cannot be told.
-    fn cost(&self) -> Option<AirTime> {
+    #[optimize(speed)] fn cost(&self) -> Option<AirTime> {
         self.exchange().and_then(AirTime::of)
     }
 
     /// How long its exchange lasts.
-    fn exchange(&self) -> Option<Duration> {
+    #[optimize(speed)] fn exchange(&self) -> Option<Duration> {
         let phy = (self.rate, self.protection());
         cost::exchange(phy, self.length.octets(), TxResponse::BlockAck)
     }
 
     /// What goes ahead of the aggregate as long as it is now.
-    fn protection(&self) -> Protection {
+    #[optimize(speed)] fn protection(&self) -> Protection {
         let psdu = self.length.octets();
         self.ahead.protection(psdu, |threshold, answered| {
             let answer = (TxResponse::BlockAck, answered);
@@ -2561,7 +2561,7 @@ impl Joining {
     }
 
     /// `record` joins when it fits: counted.
-    fn join(&mut self, record: &Frame) -> Joins {
+    #[optimize(speed)] fn join(&mut self, record: &Frame) -> Joins {
         let Some(length) = self.with(record) else {
             return Joins::No;
         };
@@ -2575,7 +2575,7 @@ impl Joining {
 impl<K, X, R, D, const PEERS: usize> Publication<'_, '_, '_, K, X, R, D, PEERS> {
     /// How long a frame of `psdu` that goes alone at `stage` behind `protection` may wait, when it may
     /// begin now.
-    fn ends_in_time(
+    #[optimize(speed)] fn ends_in_time(
         &self,
         stage: SingleAt<'_, K>,
         protection: Protection,
@@ -2593,11 +2593,11 @@ where
     R: PlanRates<'c, K, X, PEERS>,
     D: BackoffSource,
 {
-    fn contention(&mut self) -> Contention<K> {
+    #[optimize(speed)] fn contention(&mut self) -> Contention<K> {
         self.contention.start(self.draws)
     }
 
-    fn lifetime<'f>(
+    #[optimize(speed)] fn lifetime<'f>(
         &mut self,
         head: &'f Frame,
         rest: impl Iterator<Item = &'f Frame>,
@@ -2619,7 +2619,7 @@ where
         left.min(waits)
     }
 
-    fn first(
+    #[optimize(speed)] fn first(
         &mut self,
         head: &Frame,
         next: Option<&Frame>,
@@ -2756,7 +2756,7 @@ where
         Some(Ppdu::Single(stage.in_bss(bss.color)))
     }
 
-    fn protection(&mut self) -> Protection {
+    #[optimize(speed)] fn protection(&mut self) -> Protection {
         match &self.head {
             Head::Alone(_, protection) | Head::Given(_, _, protection) => *protection,
             Head::Joining(joining) => joining.protection(),
@@ -2767,7 +2767,7 @@ where
         }
     }
 
-    fn joins(&mut self, next: &Frame) -> Joins {
+    #[optimize(speed)] fn joins(&mut self, next: &Frame) -> Joins {
         match &mut self.head {
             Head::Joining(joining) => joining.join(next),
             Head::Asked

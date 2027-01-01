@@ -100,7 +100,7 @@ pub(crate) struct TidNumbers {
 
 impl TidNumbers {
     /// The next number of `tid`.
-    pub(crate) fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
+    #[optimize(speed)] pub(crate) fn next(&self, tid: WmmUserPriority) -> SequenceNumber {
         tid.select(&self.spaces).peek()
     }
 }
@@ -119,7 +119,7 @@ pub(crate) enum Hold {
 
 impl Hold {
     /// The TID whose intake waits.
-    pub(crate) const fn tid(self) -> Option<WmmUserPriority> {
+    #[optimize(speed)] pub(crate) const fn tid(self) -> Option<WmmUserPriority> {
         match self {
             Self::Nothing => None,
             Self::Draining(tid) | Self::Named(tid, _) => Some(tid),
@@ -161,7 +161,7 @@ impl LinkNumbers {
     }
 
     /// The hold of the link's TID.
-    pub(crate) const fn hold(&self) -> Hold {
+    #[optimize(speed)] pub(crate) const fn hold(&self) -> Hold {
         match self {
             Self::Tids(tids) => tids.hold,
             Self::Interface => Hold::Nothing,
@@ -177,7 +177,7 @@ impl LinkNumbers {
 
     /// The counter that data of `tid` takes its numbers from: its TID's, or the interface's
     /// `own`.
-    pub(crate) fn counter<'a>(
+    #[optimize(speed)] pub(crate) fn counter<'a>(
         &'a mut self,
         tid: WmmUserPriority,
         own: &'a mut SequenceCounter,

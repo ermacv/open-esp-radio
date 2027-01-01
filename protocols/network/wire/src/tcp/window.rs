@@ -40,7 +40,7 @@ impl Window {
 
     /// `octets`, or the largest window if that is less.
     #[must_use]
-    pub fn at_most(octets: usize) -> Self {
+    #[optimize(speed)] pub fn at_most(octets: usize) -> Self {
         const MOST: u32 = (u16::MAX as u32) << WindowScale::MAX.0;
         Self(u32::try_from(octets).map_or(MOST, |octets| octets.min(MOST)))
     }
@@ -54,7 +54,7 @@ impl Window {
     /// The numbers it spans: less than half of the circle, as the largest
     /// window is.
     #[must_use]
-    pub const fn span(self) -> Span {
+    #[optimize(speed)] pub const fn span(self) -> Span {
         match Span::new(self.0) {
             Ok(span) => span,
             Err(_) => Span::MAX,
@@ -64,7 +64,7 @@ impl Window {
     /// The field that says this window under `scale`, and never more than
     /// it: what the scale cannot say is left off.
     #[must_use]
-    pub fn field(self, scale: WindowScale) -> WindowField {
+    #[optimize(speed)] pub fn field(self, scale: WindowScale) -> WindowField {
         WindowField(u16::try_from(self.0 >> scale.0).unwrap_or(u16::MAX))
     }
 }

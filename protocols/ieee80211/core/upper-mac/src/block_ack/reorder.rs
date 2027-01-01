@@ -205,11 +205,11 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     }
 
     /// The sequence the window waits for (WinStartB).
-    pub const fn next_sequence(&self) -> SequenceNumber {
+    #[optimize(speed)] pub const fn next_sequence(&self) -> SequenceNumber {
         self.next_sequence
     }
 
-    pub const fn window(&self) -> BlockAckWindow {
+    #[optimize(speed)] pub const fn window(&self) -> BlockAckWindow {
         self.window.window()
     }
 
@@ -238,7 +238,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
     /// With a buffered successor the MPDU at the window's start releases the run
     /// behind it, and one that is ahead of the start or behind it is judged by
     /// [`Self::admit`].
-    pub fn pass(&mut self, sequence: SequenceNumber) -> Passage {
+    #[optimize(speed)] pub fn pass(&mut self, sequence: SequenceNumber) -> Passage {
         let successor = self.next_sequence.wrapping_add(1);
         if sequence != self.next_sequence || self.has_sequence(successor) {
             return Passage::Admission;
@@ -431,7 +431,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         })
     }
 
-    fn has_sequence(&self, sequence: SequenceNumber) -> bool {
+    #[optimize(speed)] fn has_sequence(&self, sequence: SequenceNumber) -> bool {
         let distance = self.next_sequence.forward_distance(sequence);
         distance < self.window().get() && self.position(distance).entry(&self.slots).is_some()
     }

@@ -38,7 +38,7 @@ impl FrameControl {
         self.0
     }
     /// `field`, when it is a data or management frame of version 0.
-    pub const fn new(fields: FrameControlFields) -> Option<Self> {
+    #[optimize(speed)] pub const fn new(fields: FrameControlFields) -> Option<Self> {
         if fields.version() == 0 && matches!(fields.kind(), FrameType::Data | FrameType::Management)
         {
             Some(Self(fields))
@@ -73,11 +73,11 @@ impl FrameControl {
         self.fields().retry()
     }
     /// A data frame.
-    pub const fn is_data(self) -> bool {
+    #[optimize(speed)] pub const fn is_data(self) -> bool {
         matches!(self.fields().kind(), FrameType::Data)
     }
     /// A management frame.
-    pub const fn is_management_frame(self) -> bool {
+    #[optimize(speed)] pub const fn is_management_frame(self) -> bool {
         matches!(self.fields().kind(), FrameType::Management)
     }
     /// Payload has CCMP protection.
@@ -108,7 +108,7 @@ impl FrameControl {
         self.fields().data_subtype()
     }
     /// Another fragment follows.
-    pub const fn more_fragments(self) -> bool {
+    #[optimize(speed)] pub const fn more_fragments(self) -> bool {
         self.fields().more_fragments()
     }
 
@@ -121,7 +121,7 @@ impl FrameControl {
     /// not laid out so, and the rest are reserved or have none.
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.2.4.1.3, Table 9-1.
-    pub const fn carries_msdu(self) -> bool {
+    #[optimize(speed)] pub const fn carries_msdu(self) -> bool {
         self.is_data()
             && matches!(
                 self.data_subtype(),
@@ -427,7 +427,7 @@ pub struct DecodedHeader<'a> {
 }
 impl<'a> DecodedHeader<'a> {
     /// Decode the complete MAC/QoS/HT-Control header.
-    pub fn decode(frame: &'a [u8]) -> Option<Self> {
+    #[optimize(speed)] pub fn decode(frame: &'a [u8]) -> Option<Self> {
         let mut reader = oer_portable_values_wire::Reader::new(frame);
         let control = FrameControl::new(FrameControlFields::from_bytes(reader.read().ok()?))?;
         let fields = control.fields();
@@ -489,7 +489,7 @@ impl<'a> DecodedHeader<'a> {
         self.header
     }
     /// The decoded `control` field.
-    pub const fn control(&self) -> FrameControl {
+    #[optimize(speed)] pub const fn control(&self) -> FrameControl {
         self.header.control()
     }
     /// The decoded `duration` field.
@@ -517,7 +517,7 @@ impl<'a> DecodedHeader<'a> {
         self.header.address4()
     }
     /// The decoded `qos` field.
-    pub const fn qos(&self) -> Option<QosControl> {
+    #[optimize(speed)] pub const fn qos(&self) -> Option<QosControl> {
         self.header.qos()
     }
     /// The decoded `ht_control` field.
@@ -646,8 +646,8 @@ impl MacHeader {
 
     /// The Frame Control field: the header's other bits and those its
     /// layout decides.
-    pub const fn control(&self) -> FrameControl {
-        const fn directed(
+    #[optimize(speed)] pub const fn control(&self) -> FrameControl {
+        #[optimize(speed)] const fn directed(
             fields: FrameControlFields,
             direction: DataDirection,
         ) -> FrameControlFields {
@@ -712,7 +712,7 @@ impl MacHeader {
         }
     }
     /// The QoS Control field of a QoS data frame.
-    pub const fn qos(&self) -> Option<QosControl> {
+    #[optimize(speed)] pub const fn qos(&self) -> Option<QosControl> {
         match self.layout {
             HeaderLayout::QosData { qos, .. } => Some(qos),
             _ => None,

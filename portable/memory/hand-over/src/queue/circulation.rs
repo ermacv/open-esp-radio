@@ -356,7 +356,7 @@ pub struct CirculationReceive<'place, G, T, E, const DEPTH: usize> {
 impl<G, T, E, const DEPTH: usize> CirculationReceive<'_, G, T, E, DEPTH> {
     /// The next buffer sent down, its ticket with it; `None` while none
     /// waits.
-    pub fn receive(&mut self) -> Option<(Ticket<G, DEPTH>, T)> {
+    #[optimize(speed)] pub fn receive(&mut self) -> Option<(Ticket<G, DEPTH>, T)> {
         self.place
             .down
             .try_receive(Leaves::Octets)
@@ -392,7 +392,7 @@ impl<G, T, E, const DEPTH: usize> CirculationTake<'_, G, T, E, DEPTH> {
     /// The next ticket given up, with its end, in the order they were; `None` while
     /// none is.
     #[must_use = "a ticket taken and dropped is lost until the next split"]
-    pub fn take(&mut self) -> Option<(Ticket<G, DEPTH>, E)> {
+    #[optimize(speed)] pub fn take(&mut self) -> Option<(Ticket<G, DEPTH>, E)> {
         self.place
             .up
             .try_receive(Leaves::Octets)

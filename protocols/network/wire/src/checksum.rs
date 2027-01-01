@@ -37,7 +37,7 @@ oer_portable_values_wire::bitfield! {
 }
 
 /// `sum` as a 16-bit word, its carries come back in.
-fn fold(mut sum: u64) -> u16 {
+#[optimize(speed)] fn fold(mut sum: u64) -> u16 {
     loop {
         match u16::try_from(sum) {
             Ok(word) => return word,
@@ -47,13 +47,13 @@ fn fold(mut sum: u64) -> u16 {
 }
 
 /// One's complement addition of 32-bit words: a carry comes back in.
-const fn add_carrying(sum: u32, word: u32) -> u32 {
+#[optimize(speed)] const fn add_carrying(sum: u32, word: u32) -> u32 {
     let (added, carried) = sum.overflowing_add(word);
     added.wrapping_add(carried as u32)
 }
 
 impl Checksum {
-    pub const fn new() -> Self {
+    #[optimize(speed)] pub const fn new() -> Self {
         Self {
             sum: 0,
             at: At::Word,
@@ -63,7 +63,7 @@ impl Checksum {
     /// Add the next octets of the sequence. This runs on every octet of every
     /// datagram, so what lies aligned goes as whole words, RFC 1071, 2 (B).
     #[must_use]
-    pub fn with(mut self, bytes: &[u8]) -> Self {
+    #[optimize(speed)] pub fn with(mut self, bytes: &[u8]) -> Self {
         let (head, words, tail) = oer_portable_values_wire::aligned_words(bytes);
         self.octets(head);
         self.words(words);
@@ -103,7 +103,7 @@ impl Checksum {
     /// # Errors
     /// [`CopyShort`]: `destination` is shorter than `source`, and nothing
     /// was written.
-    pub fn copied(mut self, source: &[u8], destination: &mut [u8]) -> Result<Self, CopyShort> {
+    #[optimize(speed)] pub fn copied(mut self, source: &[u8], destination: &mut [u8]) -> Result<Self, CopyShort> {
         let destination = destination.get_mut(..source.len()).ok_or(CopyShort)?;
         let (head, words, tail) = oer_portable_values_wire::aligned_words(source);
         let (head_out, rest) = destination
@@ -124,7 +124,7 @@ impl Checksum {
         Ok(self)
     }
 
-    fn octets(&mut self, bytes: &[u8]) {
+    #[optimize(speed)] fn octets(&mut self, bytes: &[u8]) {
         for byte in bytes {
             self.at = match self.at {
                 At::Octet(high) => {
@@ -140,7 +140,7 @@ impl Checksum {
     /// carry stay apart. An octet waiting for its pair leaves the words one
     /// octet off the sequence's own: the sum is that of swapped words, and it
     /// meets the waiting octet at the end, as the sum commutes.
-    fn words(&mut self, words: &[u32]) {
+    #[optimize(speed)] fn words(&mut self, words: &[u32]) {
         let (mut first, mut second, mut third, mut fourth) = (0, 0, 0, 0);
         let mut rest = words;
         while let Some(([a, b, c, d], next)) = rest.split_first_chunk::<4>() {
@@ -159,7 +159,7 @@ impl Checksum {
 
     /// [`Self::words`], each word also stored to the word of `destination`
     /// at its place: eight a step, by one length for both sides, and one sum.
-    fn store_words(&mut self, words: &[u32], destination: &mut [u32]) {
+    #[optimize(speed)] fn store_words(&mut self, words: &[u32], destination: &mut [u32]) {
         let (steps, rest) = oer_portable_values_wire::word_steps::<8>(words);
         let (into, into_rest) = oer_portable_values_wire::word_steps_mut::<8>(destination);
         let mut sum = 0;
@@ -218,7 +218,7 @@ impl Checksum {
 
     /// Add `sum`, the one's complement sum of words loaded in the machine's
     /// order.
-    fn add_words(&mut self, sum: u32) {
+    #[optimize(speed)] fn add_words(&mut self, sum: u32) {
         let ordered = u16::from_be(fold(u64::from(sum)));
         let word = match self.at {
             At::Octet(_) => ordered.swap_bytes(),
@@ -227,7 +227,7 @@ impl Checksum {
         self.sum = self.sum.wrapping_add(u64::from(word));
     }
 
-    fn add_word(&mut self, high: u8, low: u8) {
+    #[optimize(speed)] fn add_word(&mut self, high: u8, low: u8) {
         self.sum = self
             .sum
             .wrapping_add(u64::from(u16::from_be_bytes([high, low])));
@@ -235,7 +235,7 @@ impl Checksum {
 
     /// The checksum field: the complement of the folded sum. A sequence ending
     /// on an odd octet counts it as the high octet of a last word.
-    pub fn finish(mut self) -> u16 {
+    #[optimize(speed)] pub fn finish(mut self) -> u16 {
         if let At::Octet(high) = self.at {
             self.add_word(high, 0);
         }
@@ -243,7 +243,7 @@ impl Checksum {
     }
 
     /// Whether a sequence that holds its own checksum field sums to all ones.
-    pub fn verifies(self) -> bool {
+    #[optimize(speed)] pub fn verifies(self) -> bool {
         self.finish() == 0
     }
 }
@@ -253,7 +253,7 @@ impl Checksum {
 pub struct CopyShort;
 
 /// `source` into `destination`, of the same length, octet by octet.
-fn copy(source: &[u8], destination: &mut [u8]) {
+#[optimize(speed)] fn copy(source: &[u8], destination: &mut [u8]) {
     for (to, from) in destination.iter_mut().zip(source) {
         *to = *from;
     }
@@ -261,7 +261,7 @@ fn copy(source: &[u8], destination: &mut [u8]) {
 
 /// UDP's field for `computed`: an all-zero result is sent as all ones, as
 /// zero says that no checksum was computed.
-pub const fn udp_field(computed: u16) -> u16 {
+#[optimize(speed)] pub const fn udp_field(computed: u16) -> u16 {
     if computed == 0 { 0xFFFF } else { computed }
 }
 
@@ -269,7 +269,7 @@ pub const fn udp_field(computed: u16) -> u16 {
 /// whole words of the sequence: both addresses, a zero and the protocol in one, the length.
 ///
 /// SOURCE: RFC 768 (the pseudo header); RFC 9293, 3.1 (Checksum), Figure 2.
-pub fn ipv4_pseudo_header(
+#[optimize(speed)] pub fn ipv4_pseudo_header(
     source: Ipv4Address,
     destination: Ipv4Address,
     protocol: IpProtocol,

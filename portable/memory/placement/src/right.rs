@@ -242,7 +242,7 @@ impl<T> Sole<T> {
 impl<T> core::ops::Deref for Sole<T> {
     type Target = T;
 
-    fn deref(&self) -> &T {
+    #[optimize(speed)] fn deref(&self) -> &T {
         self.0
     }
 }

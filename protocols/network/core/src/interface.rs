@@ -168,7 +168,7 @@ impl Ipv4 {
 
     /// The network's mask: the prefix's leading ones. A prefix of zero has
     /// none, as a shift by the whole width gives no bits.
-    pub(crate) const fn mask(&self) -> Ipv4Address {
+    #[optimize(speed)] pub(crate) const fn mask(&self) -> Ipv4Address {
         let hosts = 32_u32.wrapping_sub(self.prefix.to_u32());
         Ipv4Address::from_bits(match u32::MAX.checked_shl(hosts) {
             Some(mask) => mask,
@@ -177,22 +177,22 @@ impl Ipv4 {
     }
 
     /// The bits of `address` that name a host of the network.
-    const fn host_of(&self, address: Ipv4Address) -> u32 {
+    #[optimize(speed)] const fn host_of(&self, address: Ipv4Address) -> u32 {
         address.bits() & self.most_host()
     }
 
     /// The host's bits, each one: the last of the network's numbers.
-    const fn most_host(&self) -> u32 {
+    #[optimize(speed)] const fn most_host(&self) -> u32 {
         !self.mask().bits()
     }
 
-    pub(crate) const fn on_link(&self, address: Ipv4Address) -> bool {
+    #[optimize(speed)] pub(crate) const fn on_link(&self, address: Ipv4Address) -> bool {
         (address.bits() ^ self.address.bits()) & self.mask().bits() == 0
     }
 
     /// The network's own broadcast address. Prefixes of 31 and 32 bits have
     /// none, RFC 3021.
-    pub(crate) const fn is_directed_broadcast(&self, address: Ipv4Address) -> bool {
+    #[optimize(speed)] pub(crate) const fn is_directed_broadcast(&self, address: Ipv4Address) -> bool {
         self.most_host() > 1 && self.on_link(address) && self.host_of(address) == self.most_host()
     }
 
@@ -248,7 +248,7 @@ impl<'m> Interface<Server<'m>> {
 /// Whether `address` may be a host's own: not this network's zero address,
 /// not a broadcast, loopback, multicast or reserved one, RFC 1122, 3.2.1.3,
 /// and RFC 5771 for multicast.
-pub(crate) const fn is_unicast(address: Ipv4Address) -> bool {
+#[optimize(speed)] pub(crate) const fn is_unicast(address: Ipv4Address) -> bool {
     let [first, ..] = address.octets();
     first != 0 && first != 127 && first < 224
 }

@@ -10,7 +10,7 @@
 /// slices is one only as far as the optimizer sees them apart: inlined, it
 /// may stay a loop of octets, so a copy of a frame's length is written with
 /// this function.
-pub fn copy(to: &mut [u8], from: &[u8]) -> usize {
+#[optimize(speed)] pub fn copy(to: &mut [u8], from: &[u8]) -> usize {
     let count = to.len().min(from.len());
     match (to.get_mut(..count), from.get(..count)) {
         (Some(to), Some(from)) => {

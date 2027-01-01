@@ -229,7 +229,7 @@ impl<T, G> ClaimCell<T, G> {
     /// The loan of a cell whose exchange from FREE to LENT succeeded for the caller,
     /// this module's [`Self::lend`] and [`Self::visit`].
     #[inline(always)]
-    fn lent<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+    #[optimize(speed)] fn lent<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         // SAFETY: the exchange from FREE to LENT succeeded for this call
         // alone, and no other exchange admits a caller until LENT returns to
         // FREE below, after the borrow of `f` ended: this reference is the
@@ -254,7 +254,7 @@ impl<T, G> ClaimCell<T, G> {
 
     /// As [`Self::visit`], and `empty` where the cell has held no value yet.
     #[inline(always)]
-    pub fn visit_or(&self, f: impl FnOnce(&mut T), empty: impl FnOnce()) {
+    #[optimize(speed)] pub fn visit_or(&self, f: impl FnOnce(&mut T), empty: impl FnOnce()) {
         match self.claim(Next::Lent) {
             Ok(()) => self.lent(f),
             Err(Claim::Empty) => empty(),
@@ -354,7 +354,7 @@ impl<T, G> ClaimCell<T, G> {
 
     /// Move the cell from FREE to `next`, or say why not.
     #[inline(always)]
-    fn claim(&self, next: Next) -> Result<(), Claim> {
+    #[optimize(speed)] fn claim(&self, next: Next) -> Result<(), Claim> {
         // ORDERING: Acquire on success: pairs with the `Release` store of FREE,
         // so the value written before it is seen. Acquire on failure, stronger
         // than it needs: the state found names the refusal and nothing is read.

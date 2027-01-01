@@ -270,7 +270,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// Whether a place is free for the next unit.
-    pub fn has_room(&self) -> Signal {
+    #[optimize(speed)] pub fn has_room(&self) -> Signal {
         match self.free() {
             Some(_) => Signal::Raised,
             None => Signal::Quiet,
@@ -291,7 +291,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     /// is free for each that has one; how many were freed. A buffer without one is of a unit whose
     /// owner was dropped: its place stays taken until [`Self::stop`].
     /// So does every long place, which goes to the ring's server: that is told of it.
-    pub fn open<const DOWN: usize, const PLACES: usize>(
+    #[optimize(speed)] pub fn open<const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut PortEnds<HandleSet<H::Brand>, L, DOWN, PLACES>,
     ) -> (usize, Up) {
@@ -336,7 +336,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// The units that are down taken into the free places, in the ring's order, which `staged` says; what the port cannot
     /// give goes back at once, counted.
-    pub fn stage<const BYTES: usize, const DOWN: usize, const PLACES: usize>(
+    #[optimize(speed)] pub fn stage<const BYTES: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         ends: &PortEnds<HandleSet<H::Brand>, L, DOWN, PLACES>,
@@ -422,7 +422,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// Take the unit staged at `place`; `None`: none is staged there. Of the `PLACES` long places all but
     /// one may be with the network.
-    pub fn take<const BYTES: usize, const PLACES: usize>(
+    #[optimize(speed)] pub fn take<const BYTES: usize, const PLACES: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         place: Index<PLACES_OF_ROUND>,
@@ -470,12 +470,12 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// What the unit at `place` is, and the evidence of it.
-    pub fn unit(&self, place: Index<PLACES_OF_ROUND>) -> &Staged<UnitMeta> {
+    #[optimize(speed)] pub fn unit(&self, place: Index<PLACES_OF_ROUND>) -> &Staged<UnitMeta> {
         &Self::own(place).entry(&self.stages).unit
     }
 
     /// The frame of the unit of `held`, which was taken from `place`.
-    pub fn held<'s, const BYTES: usize>(
+    #[optimize(speed)] pub fn held<'s, const BYTES: usize>(
         &self,
         arena: &Arena<H::Brand, BYTES>,
         place: Index<PLACES_OF_ROUND>,
@@ -488,7 +488,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// The unit of `held`, taken from `place`, on loan: a place is taken until one comes home.
-    pub fn lend<const BYTES: usize>(
+    #[optimize(speed)] pub fn lend<const BYTES: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
         place: Index<PLACES_OF_ROUND>,
@@ -509,7 +509,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// The round closes: the places of `back` are free, and what lies in one goes back to the ring.
-    pub fn close<const DOWN: usize, const PLACES: usize>(
+    #[optimize(speed)] pub fn close<const DOWN: usize, const PLACES: usize>(
         &mut self,
         ends: &mut PortEnds<HandleSet<H::Brand>, L, DOWN, PLACES>,
         back: PlaceSet,
@@ -567,13 +567,13 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
     }
 
     /// The port's own place of the round's.
-    fn own(place: Index<PLACES_OF_ROUND>) -> Index<STAGING> {
+    #[optimize(speed)] fn own(place: Index<PLACES_OF_ROUND>) -> Index<STAGING> {
         // The round names the places that `stage` gave it, widened: no residue changes one.
         Index::residue(place.get())
     }
 
     /// The first free place.
-    fn free(&self) -> Option<Index<STAGING>> {
+    #[optimize(speed)] fn free(&self) -> Option<Index<STAGING>> {
         let free = self
             .taken
             .first_out()

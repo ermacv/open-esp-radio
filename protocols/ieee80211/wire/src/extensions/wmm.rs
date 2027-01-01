@@ -89,7 +89,7 @@ impl WmmParameterSet {
         }
     }
 
-    pub const fn access_category(self, category: WmmAccessCategory) -> WmmAcParameters {
+    #[optimize(speed)] pub const fn access_category(self, category: WmmAccessCategory) -> WmmAcParameters {
         *category.select(&self.access_categories)
     }
 
