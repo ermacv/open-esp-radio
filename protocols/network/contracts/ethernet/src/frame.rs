@@ -180,6 +180,10 @@ pub enum Way {
 /// The links are the port's, and so is their table: the network names a station by its address and
 /// hears whether there is a way.
 pub trait FramePort {
+    /// The stations that it reaches by a link of their own, at the most: the clients of an access point. Each may be a
+    /// neighbor of the network at once, which has a place for it. None for a port whose one link leads to everybody.
+    const STATIONS: usize;
+
     /// How much a frame matters whose IP header has `dscp`; one that is not IP is
     /// [`Priority::BEST_EFFORT`].
     fn priority(dscp: Dscp) -> Priority;
@@ -265,6 +269,8 @@ pub trait FrameSource: PortWakes {
 
 /// A port stays where it was made, and its network has the reference.
 impl<P: FramePort> FramePort for &mut P {
+    const STATIONS: usize = P::STATIONS;
+
     fn priority(dscp: Dscp) -> Priority {
         P::priority(dscp)
     }

@@ -170,7 +170,7 @@ impl<
 {
     /// The owner of `brand`'s core, which carries no connections.
     pub fn new(
-        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
@@ -195,7 +195,7 @@ impl<
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
     pub fn with_tcp(
-        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
@@ -213,7 +213,7 @@ impl<
     /// port is the caller's to know ([`Serves::PORT`]).
     #[inline(always)]
     pub fn with_first(
-        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
         brand: CoreBrand<B>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
@@ -684,7 +684,7 @@ impl<
     }
 
     /// The writes of the neighbors until now.
-    pub const fn neighbor_writes(&self) -> NeighborWrites {
+    pub fn neighbor_writes(&self) -> NeighborWrites {
         self.core.neighbor_writes()
     }
 

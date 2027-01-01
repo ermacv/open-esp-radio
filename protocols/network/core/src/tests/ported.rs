@@ -128,7 +128,7 @@ impl<
         port: P,
         tcp: X,
     ) -> Self {
-        let room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T> =
+        let room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T> =
             Box::leak(Box::default());
         Self {
             net: crate::NetworkOwner::with_tcp(room, brand, interface, pool, tcp),

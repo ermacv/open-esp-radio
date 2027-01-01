@@ -98,7 +98,7 @@ type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
     2,
     4,
     4,
-    2,
+    4,
     Port<'n, Away<'n, B, SIZE>, PEERS, LANE>,
     NoTcp,
     (),

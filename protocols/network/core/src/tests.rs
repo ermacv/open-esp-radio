@@ -195,6 +195,7 @@ impl oer_protocols_network_contracts_ethernet::FrameSource for Port {
 const BUFFER: usize = 2048;
 
 impl FramePort for Port {
+    const STATIONS: usize = 0;
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
     }

@@ -1,5 +1,5 @@
 //! What a radio's level does for a datagram on one hart, where a program sends to one client of an access point or to
-//! two at once: the product's engine, bridge and network, the order of an image on one hart, and an air that is played.
+//! several at once: the product's engine, bridge and network, the order of an image on one hart, and an air that is played.
 
 use core::cell::{Cell, RefCell};
 use core::future::{Future, poll_fn};
@@ -67,8 +67,10 @@ use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::ip::Dscp;
 use oer_protocols_radio_contracts_installation::Mint;
 
-const CLIENTS: usize = 2;
+const CLIENTS: usize = 5;
 const PEERS: usize = CLIENTS + 1;
+/// One for each client and one more; a network with fewer does not build.
+const NEIGHBORS: usize = CLIENTS + 1;
 /// The numbers of an image: a chain on the air and one that is gathered, and a few of the engine's own; what the network
 /// fills at once; what it has of received units and of places; its socket.
 const CHAIN: usize = 32;
@@ -158,7 +160,7 @@ type Port<'p, C> = bridge::Port<
     AtomicWaker,
     BelowTheLevel,
 >;
-type Net<'n, B, P> = Service<'n, B, SIZE, 1, CREDITS, DATAGRAMS, 4, P>;
+type Net<'n, B, P> = Service<'n, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P>;
 
 const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const OUR_IP: [u8; 4] = [192, 0, 2, 1];
@@ -268,6 +270,7 @@ struct Cut<'a, P> {
 }
 
 impl<P: FramePort> FramePort for Cut<'_, P> {
+    const STATIONS: usize = P::STATIONS;
     fn priority(dscp: Dscp) -> Priority {
         P::priority(dscp)
     }
@@ -331,6 +334,8 @@ enum To {
     OneByHalves,
     /// Two clients, by a half each.
     Two,
+    /// Each of them, by its share.
+    All,
 }
 
 /// What the level did, and what went.
@@ -341,6 +346,8 @@ struct Shown {
     /// How often the level ran, and its turns over the data.
     entries: usize,
     turns: usize,
+    /// The requests for an address.
+    asked: usize,
     /// The chains by their length.
     chains: BTreeMap<usize, usize>,
 }
@@ -574,6 +581,7 @@ fn sends(to: To, chains: usize) -> Shown {
                     To::One => &[0],
                     To::OneByHalves => &[0, 0],
                     To::Two => &[0, 1],
+                    To::All => &[0, 1, 2, 3, 4],
                 };
                 let most = CREDITS / hosts.len() / EACH as usize;
                 let mut application = pin!(async {
@@ -629,7 +637,12 @@ fn sends(to: To, chains: usize) -> Shown {
                 // The requests for an address go first, and the first chains are of a start.
                 const WARM: usize = 20;
                 let mut counts = (0, 0);
-                loop {
+                for step in 0.. {
+                    assert!(
+                        step < 100_000,
+                        "no end: {} chains went",
+                        went.borrow().len()
+                    );
                     runs();
                     if network_woken.take() {
                         let mut cx = Context::from_waker(&network_waker);
@@ -670,6 +683,11 @@ fn sends(to: To, chains: usize) -> Shown {
                     datagrams: went[WARM..].iter().map(Vec::len).sum(),
                     entries: entries.get() - counts.0,
                     turns: turns.get() - counts.1,
+                    asked: went[WARM..]
+                        .iter()
+                        .flatten()
+                        .filter(|frame| is_arp(frame))
+                        .count(),
                     chains: by_length,
                 }));
             }
@@ -678,6 +696,12 @@ fn sends(to: To, chains: usize) -> Shown {
         assert!(Future::poll(test, &mut cx).is_ready());
     });
     shown.take().unwrap()
+}
+
+/// Whether `frame` is ARP's, behind a header with QoS or without.
+fn is_arp(frame: &[u8]) -> bool {
+    const SNAP: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 8, 6];
+    frame[24..].starts_with(&SNAP) || frame[26..].starts_with(&SNAP)
 }
 
 /// `client` asks for our address, and tells its own by that.
@@ -708,4 +732,13 @@ fn two_clients_wake_the_level_twice_as_often_as_one_at_the_most() {
         assert!(of_a_thousand(shown) <= 2 * of_a_thousand(&one), "{shown:?}");
     }
     assert!(two.turns <= 2 * one.turns, "{two:?} for {one:?}");
+}
+
+/// With more clients than a small network has neighbors each goes on being sent to, and none is asked for its address
+/// again: the network has a place for each.
+#[test]
+fn five_clients_are_sent_to_and_none_is_asked_for_again() {
+    let shown = sends(To::All, 100);
+    assert_eq!(shown.asked, 0, "{shown:?}");
+    assert_eq!(shown.datagrams, 100 * CHAIN, "{shown:?}");
 }

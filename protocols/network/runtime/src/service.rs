@@ -330,11 +330,12 @@ pub struct ServiceRoom<
     const SOCKETS: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
+    const NEIGHBORS: usize,
     T,
     H,
     N,
 > {
-    core: CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
+    core: CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
     bound: [MaybeUninit<Seated<'m, B, SIZE, RECEIVED, CREDITS, H>>; SOCKETS],
     service: MaybeUninit<N>,
 }
@@ -345,10 +346,11 @@ impl<
     const SOCKETS: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
+    const NEIGHBORS: usize,
     T,
     H,
     N,
-> ServiceRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, T, H, N>
+> ServiceRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, H, N>
 {
     /// With nobody in it.
     #[must_use]
@@ -367,10 +369,11 @@ impl<
     const SOCKETS: usize,
     const CREDITS: usize,
     const RECEIVED: usize,
+    const NEIGHBORS: usize,
     T,
     H,
     N,
-> Default for ServiceRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, T, H, N>
+> Default for ServiceRoom<'_, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, H, N>
 {
     fn default() -> Self {
         Self::uninit()
@@ -400,7 +403,8 @@ impl<
     S,
 > Roomed for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
 {
-    type Room = ServiceRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, L::Tag, P::Held, Self>;
+    type Room =
+        ServiceRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, P::Held, Self>;
 }
 
 /// What a service is made of, for [`Service::place`].
@@ -630,7 +634,7 @@ impl<
         room: &'m mut RoomOf<Self>,
         opening: Opening<'m, B, SIZE, T, D, L, S>,
         owner: impl FnOnce(
-            &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, L::Tag>,
+            &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag>,
             CoreBrand<B>,
             Interface<S>,
             Pool<'m, B, SIZE>,
@@ -649,6 +653,14 @@ impl<
         >,
         first: Option<Woken<'m, B, SIZE, RECEIVED, CREDITS>>,
     ) -> Occupied<'m, Self> {
+        const {
+            if NEIGHBORS <= P::STATIONS {
+                panic!(
+                    "a network has a place for each station that its port reaches by a link of its own, and one more: \
+                     NEIGHBORS of its Service is too small"
+                );
+            }
+        }
         let ServiceRoom {
             core,
             bound,

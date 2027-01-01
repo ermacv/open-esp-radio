@@ -34,6 +34,13 @@ const WINDOW: usize = if CHAIN > 8 { 32 } else { 4 };
 /// 13 Mbit/s.
 const READ: usize = if CHAIN > 8 { 8 } else { 2 };
 
+/// Of an access point one for each client, and one more: with fewer a client that is sent to would wait for another's place.
+/// Of a station its access point, and a few behind it.
+const NEIGHBORS: usize = match CLIENTS {
+    Some(clients) => clients + 1,
+    None => 4,
+};
+
 const PLACES: CopyPlaces<SIZE> = match CopyPlaces::new(Mtu::ETHERNET) {
     Some(right) => right,
     None => panic!("a block holds a packet"),
@@ -73,13 +80,14 @@ pub type Places<B, P, S = NoServer> = place::Places<
     SIZE,
     CREDITS,
     DATAGRAMS,
+    NEIGHBORS,
     { Shares::POOL },
     { Shares::GIVEN },
     { Shares::WINDOW },
     { Shares::SEGMENTS },
 >;
 /// The network, made.
-pub type Made<B, P, S = NoServer> = place::Made<B, P, (), S, SIZE, CREDITS, DATAGRAMS>;
+pub type Made<B, P, S = NoServer> = place::Made<B, P, (), S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = place::Tcp<B, SIZE>;
@@ -96,7 +104,7 @@ pub fn network<
     interface: Interface<S>,
     seed: u64,
 ) -> Made<B, P, S> {
-    let mut made = place::network::<Shares, B, P, (), S, SIZE, CREDITS, DATAGRAMS, _, _, _, _>(
+    let mut made = place::network::<Shares, B, P, (), S, SIZE, CREDITS, DATAGRAMS, _, _, _, _, _>(
         right,
         places,
         interface,

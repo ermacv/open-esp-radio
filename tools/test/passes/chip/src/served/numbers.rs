@@ -1,5 +1,5 @@
 //! The numbers of an access point's port and of its network: those of its image (`hil/images/access-point/Cargo.toml`,
-//! `soc/espressif/esp32s31/ieee80211/src/access_point.rs` and `memory.rs`), but for the network's neighbors.
+//! `soc/espressif/esp32s31/ieee80211/src/access_point.rs` and `memory.rs`).
 
 use oer_protocols_ieee80211_contracts_lower_mac::ChannelWidth;
 use oer_protocols_ieee80211_core_datapath::engine::AccessPointLayout;
@@ -26,8 +26,7 @@ pub(crate) const LENT: usize = CHAIN + 4;
 pub(crate) const LONG: usize = 4;
 pub(crate) const LONG_OCTETS: usize = 4_992;
 pub(crate) const GROUPS: usize = 1;
-/// The neighbors of the network: one for each client and one more. The image has four, with which fifteen clients that are
-/// sent to by turns would be asked for anew all the while.
+/// The neighbors of the network: one for each client and one more.
 pub(crate) const NEIGHBORS: usize = CLIENTS + 1;
 pub(crate) const AGREEMENTS: usize = 8;
 /// Those of them that go to a client's TID 0 alone.

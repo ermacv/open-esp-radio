@@ -146,6 +146,16 @@ pub fn longest_chain(variable: Option<&str>) -> Result<u16, String> {
     Numbers::carried(variable).map(|numbers| numbers.longest_chain)
 }
 
+/// The places for the clients of an access point, of the numbers that `variable` carries, for an image's network, which has
+/// a neighbor for each; none of an image without an access point.
+///
+/// # Errors
+///
+/// As [`rendered`].
+pub fn clients(variable: Option<&str>) -> Result<Option<u8>, String> {
+    Numbers::carried(variable).map(|numbers| numbers.clients)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +187,8 @@ mod tests {
             "{constants}"
         );
         assert_eq!(longest_chain(Some(TABLE)), Ok(7));
+        assert_eq!(clients(Some(TABLE)), Ok(None));
+        assert_eq!(clients(Some(&with_clients)), Ok(Some(15)));
     }
 
     #[test]
