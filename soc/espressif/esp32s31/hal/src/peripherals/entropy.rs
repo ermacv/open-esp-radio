@@ -441,6 +441,41 @@ impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: 
         ]
     }
 
+    /// MEASURE: the conditioner off in a running generator.
+    pub fn bare(&mut self) {
+        if let State::Running { open, .. } = &self.state {
+            self.generator.words.opened(open).modify_conf(|w| {
+                w.clear_noise_crc_en();
+            });
+        }
+    }
+
+    /// MEASURE: a settle of so many microseconds.
+    pub fn pause(&self, micros: u32) {
+        for _ in 0..micros {
+            let _ = settle(
+                Settle::new(SettleLimit::constant::<1>(), &self.counter),
+                || None::<()>,
+            );
+        }
+    }
+
+    /// MEASURE: four words, two microseconds apart.
+    pub fn four(&mut self) -> [u32; 4] {
+        let mut words = [0; 4];
+        if let State::Running { open, .. } = &self.state {
+            for word in &mut words {
+                *word = self
+                    .trng
+                    .opened(open)
+                    .read_crc_sync_data()
+                    .sw_crc_random_data_sync();
+                let _ = settle(Settle::new(READ_GAP_SETTLE, &self.counter), || None::<()>);
+            }
+        }
+        words
+    }
+
     /// MEASURE: the stop and the one set-up, by these cutoffs.
     pub fn again(&mut self, repetition: u32, adaptive: u32) {
         if let State::Running { open, .. } = core::mem::replace(&mut self.state, State::Stopped) {

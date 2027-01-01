@@ -16,6 +16,18 @@ impl Entropy {
         self.0.status().is_healthy()
     }
     /// MEASURE
+    pub fn bare(&mut self) {
+        self.0.bare();
+    }
+    /// MEASURE
+    pub fn pause(&self, micros: u32) {
+        self.0.pause(micros);
+    }
+    /// MEASURE
+    pub fn four(&mut self) -> [u32; 4] {
+        self.0.four()
+    }
+    /// MEASURE
     pub fn look(&mut self) -> [u32; 2] {
         self.0.look()
     }
