@@ -23,7 +23,7 @@ use oer_protocols_ieee80211_core_datapath::queues::{QueueId, QueueSet};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 
-use crate::both::RadioEnd;
+use crate::both::{RadioEnd, Raises};
 use crate::lanes::{Down, Marked, PRIORITIES, Peers, Said, Station, Unheard, at};
 
 /// The writing ends of what goes to the network: the words in their order, the units, and the places that come
@@ -212,6 +212,8 @@ pub struct Radio<
     /// held while a change of the peer's link is not read.
     waits: [Peers; PRIORITIES],
     links: &'p mut [Told; PEERS],
+    /// Of them those that are [`Told::Here`], so that a pass looks at no peer's link for it: there is seldom one.
+    untold: Peers,
     lacked: Cell<Lacked>,
     stands: PhantomData<fn() -> H>,
 }
@@ -253,6 +255,7 @@ impl<
             marked,
             waits: [Peers::NONE; PRIORITIES],
             links,
+            untold: Peers::NONE,
             lacked: Cell::new(Lacked::Nothing),
             stands: PhantomData,
         })
@@ -295,13 +298,8 @@ impl<
     /// with one of the new: a bit too many, for which the engine lends a buffer that comes back
     /// unused.
     fn look(&mut self) {
-        for (waits, marks) in self.waits.iter_mut().zip(&mut self.marks.waits) {
-            *waits = waits.and(marks.take());
-        }
-        // What it gave before it said so is in the lane.
-        if self.marks.closed.take() == Said::It {
-            self.network = Network::Closed;
-            self.hold_places();
+        if self.marks.any.take() == Said::It {
+            self.take_marks();
         }
         if self.network == Network::Closed {
             while let Some(cell) = self.empty.try_reserve()
@@ -310,6 +308,17 @@ impl<
                 cell.send(place);
             }
         }
+    }
+
+    fn take_marks(&mut self) {
+        for (waits, marks) in self.waits.iter_mut().zip(&mut self.marks.waits) {
+            *waits = waits.and(marks.take());
+        }
+        // What it gave before it said so is in the lane.
+        if self.marks.closed.take() == Said::It {
+            self.network = Network::Closed;
+            self.hold_places();
+        }
         for peer in self.marks.read.take().each() {
             match peer.index().read(self.links) {
                 Told::Behind(station) => self.tell(peer, station),
@@ -317,6 +326,12 @@ impl<
                 Told::Here(_) => {}
             }
         }
+    }
+
+    /// Whether nothing waits for any peer.
+    fn rests(&self) -> bool {
+        let all = self.waits.iter().copied();
+        all.fold(Peers::NONE, Peers::and).is_none()
     }
 
     /// Whether the network has read the last change of `peer`'s link.
@@ -368,9 +383,13 @@ impl<
         *peer.index().slot(self.links) = match self.lane.try_reserve() {
             Some(cell) => {
                 cell.send(Down::Link { peer, to: station });
+                self.untold = self.untold.without(Peers::one(peer));
                 Told::InLane
             }
-            None => Told::Here(station),
+            None => {
+                self.untold = self.untold.and(Peers::one(peer));
+                Told::Here(station)
+            }
         };
     }
 }
@@ -546,22 +565,8 @@ impl<
     }
 
     fn raised(&mut self) -> QueueSet<PEERS> {
-        self.look();
-        for peer in Peer::every() {
-            if let Told::Here(station) = peer.index().read(self.links) {
-                self.tell(peer, station);
-            }
-        }
         let mut raised = QueueSet::EMPTY;
-        for priority in WmmUserPriority::ALL {
-            let waits = at(priority).read(&self.waits);
-            let mut goes = Peers::NONE;
-            for peer in waits.each().filter(|peer| self.is_read(*peer)) {
-                raised.insert(QueueId::new(peer, priority));
-                goes = goes.and(Peers::one(peer));
-            }
-            *at(priority).slot(&mut self.waits) = waits.without(goes);
-        }
+        self.raises(&mut raised);
         raised
     }
 
@@ -590,6 +595,47 @@ impl<
     N: QueueNotify,
     M: QueueNotify,
     H: Stands,
+> Raises<PEERS> for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
+{
+    fn raises(&mut self, raised: &mut QueueSet<PEERS>) {
+        self.look();
+        for peer in self.untold.each() {
+            if let Told::Here(station) = peer.index().read(self.links) {
+                self.tell(peer, station);
+            }
+        }
+        if self.rests() {
+            return;
+        }
+        for priority in WmmUserPriority::ALL {
+            let waits = at(priority).read(&self.waits);
+            // Of eight priorities seldom more than one has something.
+            if waits.is_none() {
+                continue;
+            }
+            let mut goes = Peers::NONE;
+            for peer in waits.each().filter(|peer| self.is_read(*peer)) {
+                raised.insert(QueueId::new(peer, priority));
+                goes = goes.and(Peers::one(peer));
+            }
+            *at(priority).slot(&mut self.waits) = waits.without(goes);
+        }
+    }
+}
+
+impl<
+    B,
+    L,
+    C: CopyPlace,
+    const PEERS: usize,
+    const MSDU: usize,
+    const BUFFERS: usize,
+    const UNITS: usize,
+    const COPIES: usize,
+    const LANE: usize,
+    N: QueueNotify,
+    M: QueueNotify,
+    H: Stands,
 > RadioEnd<B, L, PEERS, MSDU>
     for Radio<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
@@ -598,7 +644,7 @@ impl<
         self.marked.register(cx);
         self.look();
         let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
-        if self.waits.iter().any(goes) {
+        if !self.rests() && self.waits.iter().any(goes) {
             Poll::Ready(())
         } else {
             answered

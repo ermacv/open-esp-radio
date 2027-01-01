@@ -261,12 +261,15 @@ macro_rules! turn {
 /// The data's level works until nothing is left, and hears of what comes by `$cx`.
 macro_rules! pass {
     ($engine:expr, $both:expr, $port:expr, $cx:expr) => {{
-        let mut owed = Rest::Event;
+        let (mut owed, mut passes) = (Rest::Event, 0);
         loop {
             let came = Came::poll(&mut $port, &mut Wakes(&mut $both), $cx, NOW);
             if came.is_empty() && owed == Rest::Event {
                 break;
             }
+            // What is told and never taken would hold the level for good.
+            passes += 1;
+            assert!(passes < 100, "the level does not rest: {came:?}");
             let mut turn = turn!($both, $port);
             owed = data::turn(&mut $engine, owed, came, &mut turn);
         }
