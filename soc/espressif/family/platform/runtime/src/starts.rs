@@ -87,6 +87,11 @@ pub fn spoken() -> Option<words::Spoken> {
     held().spoken()
 }
 
+/// MEASURE: what the bootstrap of this start saw.
+pub fn seen() -> [Option<u32>; 2] {
+    held().seen()
+}
+
 /// The slow clock's rate as the bootstrap of this start measured it; none where it left
 /// none.
 pub fn slow_clock() -> Option<Hertz> {

@@ -173,6 +173,14 @@ fn switches<P: Placement>(
     .fold(0, |switches, (_, flag)| switches | flag)
 }
 
+/// What comes behind the off.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum Then {
+    Back,
+    /// MEASURE: nothing, and the watchdog ends the program.
+    StaysOff,
+}
+
 impl Owners {
     fn baseband(&mut self) -> u8 {
         let harts = self.clocks.harts(&mut self.parts);
@@ -194,6 +202,7 @@ impl Owners {
     pub async fn turn_baseband(
         self,
         console: impl Future<Output = ConsoleClock>,
+        then: Then,
         told: &Told,
         timer: &Timer<'_>,
     ) -> (Self, ConsoleClock) {
@@ -231,6 +240,9 @@ impl Owners {
         let off = switches(&tree.clocks, &tree.gates, &active);
         write_volatile(&mut kept.0.off, off.into());
         kept.reached(Reached::Off);
+        if then == Then::StaysOff {
+            starve(timer);
+        }
         if let Some(until) = timer.now().checked_add(OFF_FOR) {
             timer.wait_until(until).await;
         }

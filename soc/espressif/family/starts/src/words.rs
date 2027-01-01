@@ -116,6 +116,8 @@ pub struct StartWords {
     slow_clock: [u32; 2],
     /// The word of a [`PsramRead`], [`checked`].
     psram_read: [u32; 2],
+    /// MEASURE: what the start found and did, [`checked`] each.
+    seen: [[u32; 2]; 2],
     said: Said,
     refused: RefusedWords,
 }
@@ -207,6 +209,7 @@ impl StartWords {
         stood: [0; 2],
         slow_clock: [0; 2],
         psram_read: [0; 2],
+        seen: [[0; 2]; 2],
         said: Said {
             texts: 0,
             next: 0,
@@ -250,6 +253,30 @@ impl StartWords {
             psram_read: checked(found.word()),
             ..self
         }
+    }
+
+    /// MEASURE: these with the word `at` of what the start saw.
+    pub const fn seeing(self, [first, second]: [Option<u32>; 2]) -> Self {
+        let [was_first, was_second] = self.seen;
+        Self {
+            seen: [
+                match first {
+                    Some(word) => checked(word),
+                    None => was_first,
+                },
+                match second {
+                    Some(word) => checked(word),
+                    None => was_second,
+                },
+            ],
+            ..self
+        }
+    }
+
+    /// MEASURE: what the start saw.
+    pub const fn seen(self) -> [Option<u32>; 2] {
+        let [first, second] = self.seen;
+        [read(first), read(second)]
     }
 
     /// These with why this start refused; without a number of it, as they are.

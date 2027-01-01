@@ -94,6 +94,11 @@ const CASES: &[Case] = &[
         run: harts::go_to_the_crystal_and_back,
     },
     Case {
+        name: "measure-a-start-finds-the-baseband-pll-off",
+        within: Duration::from_secs(180),
+        run: baseband::is_found_off,
+    },
+    Case {
         name: "the-baseband-pll-is-on-behind-every-start",
         within: Duration::from_secs(180),
         run: baseband::is_on_behind_every_start,

@@ -19,6 +19,8 @@ oer_protocols_host_link_wire::messages! {
     endpoint AskHarts = "last-boot/harts" => HartsClock;
     endpoint TurnBaseband = "last-boot/baseband" => Turning;
     endpoint ReadBaseband = "last-boot/baseband-read" => Turning;
+    endpoint LeaveBasebandOff = "last-boot/baseband-stays-off" => Turning;
+    endpoint AskSeen = "last-boot/seen" => Seen;
     endpoint AskBaseband = "last-boot/baseband-record" => BasebandRecord;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
@@ -29,6 +31,7 @@ oer_protocols_host_link_wire::messages! {
     topic Shutting = "last-boot/shutting";
     topic Gates = "last-boot/gates-are";
     topic HartsClock = "last-boot/harts-clock";
+    topic Seen = "last-boot/seen-is";
     topic Turning = "last-boot/turning";
     topic BasebandRecord = "last-boot/baseband-was";
 }
@@ -303,6 +306,23 @@ pub struct ReadBaseband;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Turning;
 
+/// MEASURE: take the PLL down as [`TurnBaseband`] and leave it so: the program stops feeding its watchdog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct LeaveBasebandOff;
+
+/// MEASURE: ask what the bootstrap of this start saw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskSeen;
+
+/// MEASURE: how it found the PLL, and the flash's timing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Seen {
+    /// The switches as [`Baseband::switches`], and from the third octet on the microseconds of the bring-up.
+    pub pll: Option<u32>,
+    /// The timing that the sweep chose, and from the third octet on the cached reads that passed.
+    pub flash: Option<u32>,
+}
+
 /// How long the PLL is off, in milliseconds.
 pub const OFF_FOR_MS: u32 = 3_000;
 
@@ -385,5 +405,7 @@ oer_protocols_host_link_device::service! {
         TurnBaseband(TurnBaseband) => command turn_baseband,
         ReadBaseband(ReadBaseband) => command read_baseband,
         AskBaseband(AskBaseband) => command ask_baseband,
+        LeaveBasebandOff(LeaveBasebandOff) => command leave_baseband_off,
+        AskSeen(AskSeen) => command ask_seen,
     }
 }

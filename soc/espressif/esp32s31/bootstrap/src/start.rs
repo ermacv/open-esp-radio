@@ -272,6 +272,11 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
         ),
     );
     staged::flash_tuned(console, timing);
+    // MEASURE: the timing and the cached reads' window.
+    staged::stage_word::saw([
+        None,
+        Some(u32::from(timing.chosen.to_u8()) | timing.cached.shown() << 16),
+    ]);
     staged::reached(console, BootStage::FlashTuned, Line::FlashTuned);
     let image = staged::stage(
         resources.layout,

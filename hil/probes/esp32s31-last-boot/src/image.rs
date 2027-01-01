@@ -7,10 +7,10 @@ use core::convert::Infallible;
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_last_boot::{
-    self as service, AskBaseband, AskBrownout, AskConsole, AskGates, AskHarts, AskStart,
+    self as service, AskBaseband, AskBrownout, AskConsole, AskGates, AskHarts, AskSeen, AskStart,
     BasebandRecord, CAUSES, End, Ending, FAULT, Failure, Gate, Gates, HartsClock, LOAD_ANSWERED,
-    LeaveUsb, Leaving, REFUSED, ReadBaseband, Request, SayWell, Shut, Shutting, Started,
-    TurnBaseband, Turning, Way,
+    LeaveBasebandOff, LeaveUsb, Leaving, REFUSED, ReadBaseband, Request, SayWell, Shut, Shutting,
+    Started, TurnBaseband, Turning, Way,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -41,6 +41,7 @@ use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{Handoff, name};
 use oer_soc_espressif_family_starts::words::{checked, read};
 
+use crate::baseband::Then;
 use crate::gates::{Owners, TOLD, Told};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
@@ -98,8 +99,8 @@ static GIVEN_BACK: Place<Next<Next<OfTold>>, Lends> = Place::new(WakingSpscQueue
 #[derive(Clone, Copy)]
 enum Turn {
     Shut(Gate),
-    /// The 480 MHz PLL off and back.
-    Baseband,
+    /// The 480 MHz PLL off and back, or off.
+    Baseband(Then),
     /// Its words read alone.
     ReadBaseband,
 }
@@ -208,10 +209,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                         owners = owners.shut(gate, told, &gates_timer).await;
                     }
                     Turn::ReadBaseband => owners.read_baseband(&gates_timer),
-                    Turn::Baseband => {
+                    Turn::Baseband(then) => {
                         let console;
                         (owners, console) = owners
-                            .turn_baseband(received(&mut lent), told, &gates_timer)
+                            .turn_baseband(received(&mut lent), then, told, &gates_timer)
                             .await;
                         give_back.ready().await.send(console);
                         crate::gates::alone(told, &gates_timer).await;
@@ -477,9 +478,20 @@ impl service::Commander for Asking {
     }
 
     async fn turn_baseband(&mut self, _: TurnBaseband) -> Turning {
-        self.shut.ready().await.send(Turn::Baseband);
+        self.shut.ready().await.send(Turn::Baseband(Then::Back));
         self.leave.ready().await.send(Leave::WithThePll);
         Turning
+    }
+
+    async fn leave_baseband_off(&mut self, _: LeaveBasebandOff) -> Turning {
+        self.shut.ready().await.send(Turn::Baseband(Then::StaysOff));
+        self.leave.ready().await.send(Leave::WithThePll);
+        Turning
+    }
+
+    async fn ask_seen(&mut self, _: AskSeen) -> service::Seen {
+        let [pll, flash] = oer_soc_espressif_family_platform_runtime::starts::seen();
+        service::Seen { pll, flash }
     }
 
     async fn read_baseband(&mut self, _: ReadBaseband) -> Turning {

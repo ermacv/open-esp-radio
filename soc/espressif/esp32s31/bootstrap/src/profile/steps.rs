@@ -206,6 +206,21 @@ pub(crate) fn shared_pll(
     active: &mut Active,
     deadline: &Deadline<'_>,
 ) -> Result<(boot::SharedClockTree, VoltagesPll), BootFailure> {
+    // MEASURE: how the start found the PLL, before it writes a word of it.
+    let [power, power_i2c] = active.keeps_baseband_pll();
+    let found = [
+        clock.gates.bbpll_480m_is_open(),
+        power,
+        power_i2c,
+        clock.clocks.observe_reference_160m()
+            == oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ClockGate::Enabled,
+        clock.clocks.baseband_pll_calibrated(),
+        clock.clocks.baseband_pll_calibration_is_stopped(),
+    ]
+    .into_iter()
+    .rev()
+    .fold(0_u32, |bits, is_set| bits << 1 | u32::from(is_set));
+    let before = deadline.remaining();
     let devices = baseband_pll::Devices {
         clocks: &mut clock.clocks,
         gates: &mut clock.gates,
@@ -213,6 +228,11 @@ pub(crate) fn shared_pll(
         active,
     };
     let last = baseband_pll::bring_up(devices, deadline)?;
+    let took = before
+        .saturating_sub(deadline.remaining())
+        .as_micros()
+        .min(0xff) as u32;
+    oer_soc_espressif_family_platform_bootstrap::stage_word::saw([Some(found | took << 16), None]);
     // The other holders are the next program's: it gives the same shares out anew.
     let (shared, Shares { voltage, .. }) = clock.share_out(last);
     Ok((shared, voltage))

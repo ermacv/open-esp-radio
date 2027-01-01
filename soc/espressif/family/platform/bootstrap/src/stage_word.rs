@@ -159,6 +159,14 @@ fn told(starts: &RetainedCell<words::StartWords>, found: words::PsramRead) {
     }
 }
 
+/// MEASURE: leave the program what this start saw.
+pub fn saw(seen: [Option<u32>; 2]) {
+    if let Some(mut held) = STARTS.try_lock() {
+        let words = oer_portable_machine_mmio::read_volatile(&*held).seeing(seen);
+        oer_portable_machine_mmio::write_volatile(&mut *held, words);
+    }
+}
+
 /// Leave the program what this bootstrap said: the name of its `texts`, and what the start's
 /// sequence of frames goes on from.
 pub fn said(texts: Table, before: Before) {

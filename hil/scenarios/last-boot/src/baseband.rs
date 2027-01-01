@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cx, Failure};
 use oer_hil_services_last_boot::{
-    ANALOG, ANALOG_FLAGS, AskBaseband, AskConsole, AskGates, BasebandRecord, CALIBRATED,
-    CALIBRATION_STOPPED, Found, GATE_480M, LOCKED, POWER, POWER_I2C, REFERENCE_160M, Reached,
-    ReadBaseband, Stands, TurnBaseband, Way,
+    ANALOG, ANALOG_FLAGS, AskBaseband, AskConsole, AskGates, AskSeen, BasebandRecord, CALIBRATED,
+    CALIBRATION_STOPPED, Found, GATE_480M, LOCKED, LeaveBasebandOff, POWER, POWER_I2C,
+    REFERENCE_160M, Reached, ReadBaseband, Stands, TurnBaseband, Way,
 };
 use oer_protocols_hil_protocol::GetBootStatus;
 
@@ -206,6 +206,96 @@ pub fn is_on_behind_every_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Err(Failure::Fail(differ.join("; ")))
     }
 }
+
+/// MEASURE: one start that finds the PLL off. The watchdog's narrow reset ends a program that took the PLL down. Where the board
+/// stays silent for forty seconds its port goes off and on. Everything is measured before it is judged.
+pub fn is_found_off(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    // The watchdog's reset is narrow as the first failure of a row, which a cut of the power begins.
+    cx.power_cycle()?;
+    let usual = cx.call(AskSeen, ANSWER)?;
+    cx.measure(
+        "a-usual-start",
+        serde_json::to_value(usual).unwrap_or_default(),
+    );
+    let before = cx.heard()?.len();
+    cx.call(LeaveBasebandOff, ANSWER)?;
+    cx.leaves_its_boot(ANSWER)?;
+    let lost = Instant::now();
+    // The watchdog's hold, and then the board is sought until forty seconds are over.
+    let mut silent = None;
+    while let Err(why) = cx
+        .follow_restart_unread(Duration::from_secs(5))
+        .map(|_boot| ())
+    {
+        if lost.elapsed() > SILENT {
+            silent = Some(why);
+            break;
+        }
+    }
+    let back = lost.elapsed();
+    if let Some(why) = silent {
+        let cut = match cx.power_cycle() {
+            Ok(_) => "the board answers behind a cut of its power".into(),
+            Err(dark) => format!("nor behind a cut of its power: {dark:?}"),
+        };
+        return Err(Failure::Fail(format!(
+            "silent for {back:?}: {why:?}; {cut}"
+        )));
+    }
+    let told = cx.call(GetBootStatus, ANSWER)?;
+    let seen = cx.call(AskSeen, ANSWER)?;
+    let turn = cx.call(AskBaseband, ANSWER)?;
+    let console = cx.call(AskConsole, ANSWER)?;
+    cx.call(ReadBaseband, ANSWER)?;
+    let words = cx.call(AskBaseband, ANSWER)?.before;
+    let lines: Vec<String> = crate::console::said_since(cx, before)?
+        .map(|said| said.format.clone())
+        .collect();
+    cx.measure(
+        "a-start-that-finds-it-off",
+        serde_json::json!({
+            "back_after_ms": back.as_millis(),
+            "cause": told.raw_reset_reason,
+            "end": format!("{:?}", told.end),
+            "seen": seen,
+            "turn": turn,
+            "console": console,
+            "words": words,
+            "lines": lines,
+        }),
+    );
+    let mut differ = Vec::new();
+    if told.raw_reset_reason != crate::WATCHDOG_OF_THE_SYSTEM {
+        differ.push(format!("the cause is {:#04x}", told.raw_reset_reason));
+    }
+    if turn.reached != Some(Reached::Off) || turn.off & ON != 0 {
+        differ.push(format!(
+            "the program left it {:?}, {:#04x}",
+            turn.reached, turn.off
+        ));
+    }
+    match seen.pll {
+        Some(pll) if pll as u8 & CALIBRATED == 0 => {}
+        other => differ.push(format!("the start found the PLL {other:x?}")),
+    }
+    if seen.flash.map(|flash| flash as u8) != Some(3) {
+        differ.push(format!("the flash's timing is {:x?}", seen.flash));
+    }
+    if words.switches != ALL_ON {
+        differ.push(format!("the switches read {:#04x}", words.switches));
+    }
+    if words.analog.and_then(|values| byte(values, CHARGE_PUMP)) != Some(CHARGE_PUMP_S_OWN) {
+        differ.push(format!("the analog block reads {:x?}", words.analog));
+    }
+    if differ.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Fail(differ.join("; ")))
+    }
+}
+
+/// How long a board may stay silent before its port is cut.
+const SILENT: Duration = Duration::from_secs(40);
 
 /// What of a start is not as it should be: its cause, read and expected; the PLL's switches; its console; and the
 /// line of the flash's timing, heard or not, and whether it had to be.
