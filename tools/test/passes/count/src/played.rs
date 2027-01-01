@@ -37,6 +37,11 @@ enum Act {
     Judge,
 }
 
+/// What passes between what we sent and what the other side answers, in microseconds. With none of it the network measures a round
+/// trip of nothing, and sends the last segment again at once, for it waits two of them for a word of it.
+///
+/// SOURCE: RFC 8985, 7.2 (the time of a probe).
+const ROUND_TRIP: u32 = 1_000;
 /// So many rounds of answers may a step have: more than a whole window takes, of one segment a round.
 const ROUNDS: u32 = 64;
 
@@ -258,6 +263,7 @@ impl Played {
                 self.ends(station).data(number, packet)
             })
             .collect();
+        self.tell(line, [told::LATER, ROUND_TRIP, 0, 0, 0]);
         self.lands(line, frames, Turn::Each);
         self.tell(line, [told::AIR, 0, 0, 0, 0]);
         self.left.push_back((line, Act::Answers(rounds)));
@@ -612,13 +618,15 @@ mod tests {
         let opens = [
             (told::INTERRUPTED, 1),
             (told::AIR, 0),
+            // Its answer has its way to go.
+            (told::LATER, 0),
             (told::INTERRUPTED, 1),
             (told::AIR, 0),
             (told::ACCEPTS, 0),
             (told::LATER, 0),
             (told::WRITES, 0),
         ];
-        assert_eq!(things[..7], opens);
+        assert_eq!(things[..8], opens);
         let why = "a.pass:7: 0 octets of the stream came to the other side of 1460";
         assert_eq!(played.failure.as_deref(), Some(why));
     }

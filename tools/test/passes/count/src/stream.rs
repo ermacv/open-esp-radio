@@ -159,6 +159,10 @@ impl Stream {
             }
         }
         let octets = u32::try_from(segment.text.len()).map_err(|_| "a segment has its end")?;
+        let to = sequence.wrapping_add(octets);
+        if octets != 0 && self.got.is_some_and(|got| !is_before(got, to)) {
+            return Err("a segment came twice");
+        }
         if octets != 0 && core::mem::replace(&mut self.fate, Fate::Comes) == Fate::Comes {
             answers.extend(self.takes(ends, sequence, octets));
         }
@@ -190,10 +194,6 @@ impl Stream {
     fn takes(&mut self, ends: &Ends, sequence: u32, octets: u32) -> Option<Vec<u8>> {
         let got = self.got?;
         let to = sequence.wrapping_add(octets);
-        if !is_before(got, to) {
-            // It has them: the acknowledgement was lost, for all that it knows.
-            return self.acknowledges(ends);
-        }
         if is_before(got, sequence) {
             self.holds((sequence, to));
             return self.acknowledges(ends);
@@ -414,6 +414,15 @@ mod tests {
                 .is_empty()
         );
         assert!(stream.under_way.is_empty());
+    }
+
+    /// What it has and acknowledged never comes again where nothing was lost: a probe that nobody needed is no part of a price.
+    #[test]
+    fn a_segment_that_comes_twice_is_refused() {
+        let mut stream = open();
+        assert!(stream.hears(&ENDS, &text_of_ours(0)).is_ok());
+        let again = stream.hears(&ENDS, &text_of_ours(0));
+        assert_eq!(again.unwrap_err(), "a segment came twice");
     }
 
     #[test]
