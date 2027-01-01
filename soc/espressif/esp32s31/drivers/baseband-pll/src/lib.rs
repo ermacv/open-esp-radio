@@ -48,8 +48,8 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement> Devices<'_, P, Q, R
 }
 
 /// The wait for the calibration's end. The vendor waits for it without a limit; the bound is that of the CPU
-/// PLL's, which ends within 12 us (HW_S31_CPU_PLL_CALIBRATION_20261230). How long this one takes is
-/// not known.
+/// PLL's, which ends within 12 us (HW_S31_CPU_PLL_CALIBRATION_20261230). This one's came 11 us behind the
+/// first tie, once (HW_S31_BBPLL_OFF_AND_BACK_20270101).
 pub const CALIBRATION: BootWait = const {
     match BootWait::new("bbpll-calibration", Duration::from_millis(1)) {
         Ok(wait) => wait,
@@ -96,7 +96,10 @@ pub fn take_down<P: Placement, Q: Placement, R: Placement, S: Placement>(
 /// it behind a sleep runs one, and this is that order. The clock of the LP system's analog-I2C master,
 /// which that code opens too, stands open from the reset on and nobody shuts it.
 ///
-/// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION.
+/// A byte of the analog block that was 0x70 before came back as 0x50: what somebody wrote there is
+/// not kept through the off.
+///
+/// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION; HW_S31_BBPLL_OFF_AND_BACK_20270101.
 ///
 /// # Errors
 /// The calibration did not end within [`CALIBRATION`] or `deadline`: the PLL is on and not calibrated, the
