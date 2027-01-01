@@ -1417,10 +1417,9 @@ impl Place {
                     self.client = match core::mem::replace(&mut client.start, Start::Open) {
                         // Its data goes since the delivery of the response.
                         Start::Open => Client::Authorized(Authorized::new(
-                            peer,
-                            facts,
+                            (peer, facts),
                             Announced::Engine,
-                            (None, Management::Open, None),
+                            (None, Management::Open),
                             now,
                             policy,
                         )),
@@ -1436,6 +1435,9 @@ impl Place {
                             key: Pairwise::Ours,
                         }),
                     };
+                    if let Client::Authorized(client) = &mut self.client {
+                        client.begins(None, policy);
+                    }
                 } else {
                     client.step = Accepting::Unheard;
                 }
@@ -1639,30 +1641,29 @@ impl Place {
             }
             // Its Message 4 verified: the controlled port opens.
             Ok(RsnApEapol::Authorized) => {
+                let management = if client.shielded() {
+                    Management::Ccmp(Protection::new())
+                } else {
+                    Management::Open
+                };
+                let told = match client.key {
+                    Pairwise::Given(Names::Newest) => ToldOfGroup::Knows,
+                    Pairwise::Given(Names::Older | Names::Either) | Pairwise::Ours => {
+                        ToldOfGroup::BEGINS
+                    }
+                };
+                let connected = client.handshake.connected();
                 self.client = Client::Authorized(Authorized::new(
-                    client.peer,
-                    client.facts,
+                    (client.peer, client.facts),
                     Announced::Nobody,
-                    (
-                        Some(client.handshake.akm()),
-                        if client.shielded() {
-                            Management::Ccmp(Protection::new())
-                        } else {
-                            Management::Open
-                        },
-                        client.handshake.connected().map(|connected| OfGroup {
-                            connected,
-                            told: match client.key {
-                                Pairwise::Given(Names::Newest) => ToldOfGroup::Knows,
-                                Pairwise::Given(Names::Older | Names::Either) | Pairwise::Ours => {
-                                    ToldOfGroup::BEGINS
-                                }
-                            },
-                        }),
-                    ),
+                    (Some(client.handshake.akm()), management),
                     now,
                     policy,
                 ));
+                if let Client::Authorized(client) = &mut self.client {
+                    let group = connected.map(|connected| OfGroup { connected, told });
+                    client.begins(group, policy);
+                }
             }
             Ok(RsnApEapol::SecurityIesMismatch) => self.leave(ApLeaveCause::SecurityMismatch),
             Ok(RsnApEapol::None) | Err(RsnApError::Rejected(_) | RsnApError::Engine(_)) => {
@@ -1861,20 +1862,15 @@ impl OfGroup {
 }
 
 impl Authorized {
+    /// The state without what fills most of it, which [`Self::begins`] lays: one value of all that would be made elsewhere
+    /// and moved here.
     fn new(
-        peer: Peer,
-        facts: ClientFacts,
+        (peer, facts): (Peer, ClientFacts),
         announced: Announced,
-        (akm, management, group): (Option<Akm>, Management, Option<OfGroup>),
+        (akm, management): (Option<Akm>, Management),
         now: Instant,
         policy: &ApPolicyValues,
     ) -> Self {
-        let admission = match (facts.qos, facts.format) {
-            (PeerQos::Qos, ClientFormat::Ht(_) | ClientFormat::He(..)) => {
-                BlockAckAdmission::Admitted
-            }
-            (PeerQos::NonQos, _) | (_, ClientFormat::NonHt) => BlockAckAdmission::Refused,
-        };
         Self {
             peer,
             facts,
@@ -1882,16 +1878,26 @@ impl Authorized {
             watch: Watch::Until(now.saturating_add(policy.inactivity.get())),
             reading: Reading::Idle,
             akm,
-            group,
+            group: None,
             management,
-            agreements: match policy.agreements {
-                ClientAgreements::Nothing => Agreements::Nothing,
-                ClientAgreements::By(policy) => {
-                    let mut agreements = Negotiator::new(policy);
-                    agreements.associate(admission);
-                    Agreements::Negotiated(agreements)
+            agreements: Agreements::Nothing,
+        }
+    }
+
+    /// Lay what it knows of the group's keys, and its agreements, of which there is none yet.
+    fn begins(&mut self, group: Option<OfGroup>, policy: &ApPolicyValues) {
+        self.group = group;
+        if let ClientAgreements::By(policy) = policy.agreements {
+            let admission = match (self.facts.qos, self.facts.format) {
+                (PeerQos::Qos, ClientFormat::Ht(_) | ClientFormat::He(..)) => {
+                    BlockAckAdmission::Admitted
                 }
-            },
+                (PeerQos::NonQos, _) | (_, ClientFormat::NonHt) => BlockAckAdmission::Refused,
+            };
+            self.agreements = Agreements::Negotiated(Negotiator::new(policy));
+            if let Some(agreements) = self.agreements.get_mut() {
+                agreements.associate(admission);
+            }
         }
     }
 
