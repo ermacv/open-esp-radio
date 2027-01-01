@@ -2,7 +2,9 @@
 //! the application in the interpreter, the other side and the air.
 
 use crate::Result;
+use crate::frames::Way;
 use crate::scenario::{Line, Scenario};
+use crate::stream::{Fate, TEXT};
 
 /// Whom a scenario is of, as it says it.
 pub(crate) const BOTH: &str = "both";
@@ -21,6 +23,8 @@ pub(crate) enum What {
     Datagram,
     /// A request of ICMP that is echoed.
     Echo,
+    /// A whole segment of the one stream.
+    Segment,
 }
 
 /// When the network has its turn of frames that land.
@@ -35,9 +39,11 @@ pub(crate) enum Turn {
 /// Which goes first of frames that land.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Order {
-    InOrder,
-    /// The first was lost, and comes behind the others.
+    AsSent,
+    /// The air lost the first, and it comes behind the others.
     FirstLast,
+    /// The first is lost on its way to the air, and its sender has to find that out.
+    FirstLost,
 }
 
 /// A step: a line in the subject's own terms. A station is told by its place, from nought.
@@ -58,6 +64,13 @@ pub(crate) enum Step {
         first: u8,
         among: u8,
     },
+    /// It opens the one stream, and the program takes it.
+    Connects(u8),
+    /// The program writes so many whole segments to its stream, of which the first `is` lost behind the air or comes.
+    Writes {
+        count: u32,
+        first: Fate,
+    },
     Reads,
     AirEnds,
     /// The air had nothing to take.
@@ -70,11 +83,13 @@ pub(crate) enum Step {
 }
 
 /// A scenario in the subject's terms, with the line of each step.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Play {
     pub(crate) file: String,
     /// The stations that are linked.
     pub(crate) linked: u8,
+    /// Which way a frame of the other side goes.
+    pub(crate) way: Way,
     pub(crate) before: Vec<(usize, Step)>,
     pub(crate) go: Vec<(usize, Step)>,
 }
@@ -84,7 +99,9 @@ impl Play {
     /// neither.
     pub(crate) fn together(&self) -> u32 {
         let counts = self.go.iter().map(|(_, step)| match step {
-            Step::Lands { count, .. } | Step::Gives { count, .. } => *count,
+            Step::Lands { count, .. } | Step::Gives { count, .. } | Step::Writes { count, .. } => {
+                *count
+            }
             _ => 0,
         });
         counts.sum::<u32>().max(1)
@@ -136,6 +153,27 @@ fn how_many<'w>(words: &'w [&'w str], whole: u32) -> Option<(u32, u32, &'w [&'w 
     }
 }
 
+/// The words behind `<n> segments of stream 1`, and the number: the image has a seat for one stream.
+fn segments<'w>(
+    words: &'w [&'w str],
+) -> std::result::Result<Option<(u32, &'w [&'w str])>, &'static str> {
+    match words {
+        [
+            count,
+            "segment" | "segments",
+            "of",
+            "stream",
+            "1",
+            rest @ ..,
+        ] => {
+            let count = number(count).ok_or("it is no number of segments")?;
+            Ok(Some((count, rest)))
+        }
+        [_, "segment" | "segments", "of", "stream", ..] => Err("the image has one stream"),
+        _ => Ok(None),
+    }
+}
+
 /// What the line says, for a program that plays `plays` with so many `linked`.
 fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'static str> {
     const UNKNOWN: &str = "it is no step of a radio with its network";
@@ -163,6 +201,14 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
             return micros.map(Step::Passes).ok_or("it is no time that passes");
         }
         ["program", "sends", what @ ..] => {
+            if let Some((count, rest)) = segments(what)? {
+                let first = match rest {
+                    [] => Fate::Comes,
+                    [",", "the", "first", "lost"] => Fate::IsLost,
+                    _ => return Err(UNKNOWN),
+                };
+                return Ok(Step::Writes { count, first });
+            }
             let is = what.get(1).copied();
             if !matches!(is, Some("datagram" | "datagrams")) {
                 return Err(UNKNOWN);
@@ -194,7 +240,24 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
     match does {
         ["sleeps"] if plays == ACCESS_POINT => Ok(Step::Sleeps(from)),
         ["wakes"] if plays == ACCESS_POINT => Ok(Step::Wakes(from)),
+        ["connects", "stream", "1"] => Ok(Step::Connects(from)),
+        ["connects", "stream", _] => Err("the image has one stream"),
         ["sends", what @ ..] => {
+            if let Some((count, rest)) = segments(what)? {
+                let order = match rest {
+                    [] => Order::AsSent,
+                    [",", "the", "first", "lost"] => Order::FirstLost,
+                    _ => return Err(UNKNOWN),
+                };
+                return Ok(Step::Lands {
+                    from,
+                    what: What::Segment,
+                    count,
+                    octets: TEXT,
+                    turn: Turn::Each,
+                    order,
+                });
+            }
             let (what, whole) = match what.get(1).copied() {
                 Some("datagram" | "datagrams") => (What::Datagram, WHOLE),
                 Some("echo" | "echoes") => (What::Echo, ECHOED),
@@ -202,7 +265,7 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
             };
             let (count, octets, rest) =
                 how_many(does.get(1..).unwrap_or_default(), whole).ok_or(UNKNOWN)?;
-            let (mut turn, mut order) = (Turn::Each, Order::InOrder);
+            let (mut turn, mut order) = (Turn::Each, Order::AsSent);
             for said in rest
                 .split(|word| *word == ",")
                 .filter(|said| !said.is_empty())
@@ -224,6 +287,34 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
         }
         _ => Err(UNKNOWN),
     }
+}
+
+/// Whose the stream is behind `step`, where it was `whose` before it.
+fn of_the_stream(
+    scenario: &Scenario,
+    (at, step): (usize, &Step),
+    whose: Option<u8>,
+) -> Result<Option<u8>> {
+    let from = match step {
+        Step::Connects(_) if whose.is_some() => {
+            return scenario.refuse(at, "the image has one stream");
+        }
+        Step::Connects(from) => return Ok(Some(*from)),
+        Step::Lands {
+            what: What::Segment,
+            from,
+            ..
+        } => Some(*from),
+        Step::Writes { .. } => None,
+        _ => return Ok(whose),
+    };
+    if whose.is_none() {
+        return scenario.refuse(at, "nobody connected the stream");
+    }
+    if from.is_some() && from != whose {
+        return scenario.refuse(at, "the stream is another's");
+    }
+    Ok(whose)
 }
 
 /// `scenario`, with one number for each, for a program that plays `plays`.
@@ -253,12 +344,29 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
         });
         steps.collect()
     };
-    Ok(Play {
+    let play = Play {
         file: scenario.file.clone(),
         linked,
+        way: if plays == ACCESS_POINT {
+            Way::ToTheSystem
+        } else {
+            Way::FromTheSystem
+        },
         before: steps(&scenario.before)?,
         go: steps(&scenario.go)?,
-    })
+    };
+    // Whose the stream is, once it is open.
+    let mut whose = None;
+    for (at, step) in &play.before {
+        whose = of_the_stream(scenario, (*at, step), whose)?;
+    }
+    for (at, step) in &play.go {
+        if matches!(step, Step::Connects(_)) {
+            return scenario.refuse(*at, "a stream is opened once, before the goes");
+        }
+        whose = of_the_stream(scenario, (*at, step), whose)?;
+    }
+    Ok(play)
 }
 
 #[cfg(test)]
@@ -294,7 +402,7 @@ mod tests {
                     count: 1,
                     octets: 1_400,
                     turn: Turn::Each,
-                    order: Order::InOrder,
+                    order: Order::AsSent,
                 },
             ),
             (
@@ -335,6 +443,24 @@ mod tests {
     #[test]
     fn a_word_that_is_none_of_the_role_s_is_refused() {
         for (role, there, go, says) in [
+            (
+                STATION,
+                "# none",
+                "peer 1 sends 8 segments of stream 1",
+                "a.pass:6: nobody connected the stream",
+            ),
+            (
+                STATION,
+                "# none",
+                "program sends 8 segments of stream 2",
+                "a.pass:6: the image has one stream",
+            ),
+            (
+                STATION,
+                "# none",
+                "peer 1 connects stream 1",
+                "a.pass:6: a stream is opened once, before the goes",
+            ),
             (STATION, "# none", "9000 s pass", "a.pass:6: it is no time"),
             (
                 STATION,
@@ -378,10 +504,61 @@ mod tests {
         }
     }
 
+    /// The stream is of the one who connected it, and its frames go the way of the role.
+    #[test]
+    fn a_stream_is_of_who_connected_it() {
+        let text = |who: &str| {
+            format!(
+                "scenario a\nof access point\nthere\n  clients 2\nbefore\n  client 2 connects stream 1\ngo\n  \
+                 {who} sends 8 segments of stream 1, the first lost\n"
+            )
+        };
+        let read = |who: &str| play(&Scenario::read("a.pass", &text(who)).unwrap(), ACCESS_POINT);
+        let of_it = read("client 2").unwrap();
+        assert_eq!((of_it.way, of_it.together()), (Way::ToTheSystem, 8));
+        assert!(matches!(
+            of_it.go[0].1,
+            Step::Lands {
+                from: 1,
+                what: What::Segment,
+                order: Order::FirstLost,
+                ..
+            }
+        ));
+        let why = read("client 1").unwrap_err().to_string();
+        assert_eq!(why, "a.pass:8: the stream is another's");
+        let of_a_station = play(&of(STATION, "# none", "air ends"), STATION).unwrap();
+        assert_eq!(of_a_station.way, Way::FromTheSystem);
+    }
+
     /// The scenarios of the tree, which are the subject here.
-    const TREE: [(&str, &str); 6] = [
+    const TREE: [(&str, &str); 12] = [
         ("an-echo.pass", include_str!("../../scenarios/an-echo.pass")),
         ("echoes.pass", include_str!("../../scenarios/echoes.pass")),
+        (
+            "received-as-a-stream.pass",
+            include_str!("../../scenarios/received-as-a-stream.pass"),
+        ),
+        (
+            "received-as-datagrams.pass",
+            include_str!("../../scenarios/received-as-datagrams.pass"),
+        ),
+        (
+            "received-with-a-loss.pass",
+            include_str!("../../scenarios/received-with-a-loss.pass"),
+        ),
+        (
+            "sent-as-a-stream.pass",
+            include_str!("../../scenarios/sent-as-a-stream.pass"),
+        ),
+        (
+            "sent-as-datagrams.pass",
+            include_str!("../../scenarios/sent-as-datagrams.pass"),
+        ),
+        (
+            "sent-with-a-loss.pass",
+            include_str!("../../scenarios/sent-with-a-loss.pass"),
+        ),
         ("nothing.pass", include_str!("../../scenarios/nothing.pass")),
         (
             "received-behind-a-hole.pass",
@@ -451,6 +628,43 @@ mod tests {
         });
         used(|step| matches!(step, Step::Gives { among: 1, .. }));
         used(|step| matches!(step, Step::Gives { among: 2.., .. }));
+        used(|step| {
+            matches!(
+                step,
+                Step::Lands {
+                    what: What::Segment,
+                    ..
+                }
+            )
+        });
+        used(|step| {
+            matches!(
+                step,
+                Step::Lands {
+                    order: Order::FirstLost,
+                    ..
+                }
+            )
+        });
+        used(|step| matches!(step, Step::Connects(_)));
+        used(|step| {
+            matches!(
+                step,
+                Step::Writes {
+                    first: Fate::Comes,
+                    ..
+                }
+            )
+        });
+        used(|step| {
+            matches!(
+                step,
+                Step::Writes {
+                    first: Fate::IsLost,
+                    ..
+                }
+            )
+        });
         used(|step| matches!(step, Step::Reads));
         used(|step| matches!(step, Step::AirEnds));
         used(|step| matches!(step, Step::AirIsEmpty));

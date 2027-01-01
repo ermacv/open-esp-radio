@@ -1,0 +1,7 @@
+scenario sent-as-datagrams
+of both
+
+# Beside sent-as-a-stream: the same octets, twelve a datagram short of its most.
+go
+  program sends 1 8 32 datagrams of 1460 octets to peer 1
+  air ends

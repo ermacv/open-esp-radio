@@ -78,7 +78,9 @@ both`:
 | `clients <n>` (there) | so many are linked; one where nothing is said |
 | `peer 1 sends`, `client <k> sends` `<n> datagrams`, `<n> echoes`, `of <n> octets` | frames land, as many at an interrupt as the image has told of at once. Behind a comma: `the first last`; `before the network has its turn` |
 | `program sends <n> datagrams to client <k>`, `to peer 1`, `to each client by turns` | the program gives them at once, as far as it has the credit |
-| `program reads` | all that came |
+| `peer 1 connects stream 1` (before) | it opens the one connection that the image has a seat for, and the program takes it |
+| `program sends <n> segments of stream 1`, `peer 1 sends …` | whole segments, of 1460 octets. Behind a comma: `the first lost`, which its sender has to find out |
+| `program reads` | all that came, datagrams and the stream |
 | `air ends` | what is published goes and is acknowledged, until nothing more comes of it |
 | `expect the air is empty` | and nothing of ours went |
 | `client <k> sleeps`, `wakes` | |
@@ -87,8 +89,15 @@ both`:
 
 `peer 1` is the other side: a station's access point, an access point's first client. **The hart rests behind every step**, until
 nobody is due, unless the step says otherwise. **All that goes in has to come out**: what a go gave and landed is read or on the air at
-its end, or the case fails by the scenario's line. A word that the subject or the role has not is refused by its line before anything
+its end, and of a stream the other side has it in order, or the case fails by the scenario's line. A word that the subject or the role has not is refused by its line before anything
 runs, and a test holds that each word has a scenario that uses it.
+
+**The other side of a stream answers by itself** ([`stream.rs`](count/src/stream.rs)), as the air ends: it acknowledges every other
+segment, and the last of them as nothing more comes; it keeps what comes past a gap and tells of it at once by selective
+acknowledgements; and a segment of its own that they show to be lost it sends once more. It has no time: what waits for a timer of
+its own never comes, and the case fails.
+
+Two scenarios whose names differ behind `as`, `sent-as-datagrams` and `sent-as-a-stream`, stand side by side in the report.
 
 The frames are made on the computer, and the application in the interpreter does one thing after the other as it is told
 ([`told`](told/src/lib.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both

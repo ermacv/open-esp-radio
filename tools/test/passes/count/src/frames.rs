@@ -3,13 +3,14 @@
 use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::checksum::{Checksum, ipv4_pseudo_header};
 use oer_protocols_network_wire::icmp::{Echo, IcmpCode, MessageType};
-use oer_protocols_network_wire::ip::{DsField, IpProtocol, Ipv4Fields};
+use oer_protocols_network_wire::ip::{DsField, IpProtocol, Ipv4Fields, Ipv4Header};
 use oer_protocols_network_wire::transport::Ports;
 use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate};
 
 /// The port of the other side.
-const ITS_PORT: u16 = 9;
+pub(crate) const ITS_PORT: u16 = 9;
 /// The octets of an Ethernet header.
 const ETHERNET: usize = 14;
 /// Those of the header of an echo.
@@ -88,6 +89,19 @@ impl Ends {
         Some([&fields.to_bytes()[..], &header, &data].concat())
     }
 
+    /// What the sum of a segment of TCP of so many octets begins with.
+    pub(crate) fn pseudo_header(&self, octets: u16) -> Checksum {
+        let fields = self.fields(IpProtocol::TCP, 0);
+        ipv4_pseudo_header(fields.source, fields.destination, fields.protocol, octets)
+    }
+
+    /// `segment` of TCP as a packet of IPv4; none that is longer than one may be.
+    pub(crate) fn segment(&self, segment: &[u8]) -> Option<Vec<u8>> {
+        let total = u16::try_from(segment.len().checked_add(20)?).ok()?;
+        let fields = self.fields(IpProtocol::TCP, total);
+        Some([&fields.to_bytes()[..], segment].concat())
+    }
+
     /// The header of a frame of the station's for us, whose first octets are `control`.
     fn header(&self, control: [u8; 2], number: u16) -> Vec<u8> {
         let mut frame = vec![control[0], control[1], 0, 0];
@@ -125,6 +139,40 @@ impl Ends {
         frame.extend([0, 0]);
         frame
     }
+}
+
+/// What a frame of ours carries, as far as a scenario asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Carries<'f> {
+    /// A datagram of UDP or a message of ICMP.
+    Datagram,
+    /// A packet with a segment of TCP.
+    Segment(&'f [u8]),
+    /// What no step is about: a request for an address.
+    Other,
+}
+
+/// What `frame`, one of QoS Data that we put on the air, carries: none where it is not of one packet in the open.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.2.4.1 (Protected Frame), 9.2.4.5 (A-MSDU Present, bit 7) and 9.3.2.1.
+pub(crate) fn carries(frame: &[u8]) -> Option<Carries<'_>> {
+    const QOS_DATA: usize = 26;
+    const SNAP: usize = 8;
+    let is_plain = frame.get(1)? & 0x40 == 0 && frame.get(24)? & 0x80 == 0;
+    let (snap, packet) = frame.get(QOS_DATA..)?.split_at_checked(SNAP)?;
+    if !is_plain || snap.get(..6)? != [0xaa, 0xaa, 3, 0, 0, 0] {
+        return None;
+    }
+    if snap.get(6..)? != EtherType::IPV4.octets() {
+        return Some(Carries::Other);
+    }
+    // A buffer is longer than what goes, whose length the packet says.
+    let total = usize::from(u16::from_be_bytes([*packet.get(2)?, *packet.get(3)?]));
+    let packet = packet.get(..total)?;
+    Some(match Ipv4Header::parse(packet).ok()?.protocol() {
+        IpProtocol::TCP => Carries::Segment(packet),
+        _ => Carries::Datagram,
+    })
 }
 
 #[cfg(test)]
@@ -169,6 +217,20 @@ mod tests {
         let down = of(Way::FromTheSystem);
         assert_eq!((down[1], &down[16..22]), (0x02, &ENDS.station[..]));
         assert_eq!(*down.last().unwrap(), 9);
+    }
+
+    /// By the packet alone, whatever lies behind it in its buffer; one that is protected is not read.
+    #[test]
+    fn a_frame_of_ours_is_told_by_its_packet() {
+        let datagram = [ENDS.data(5, &ENDS.datagram(8).unwrap()), vec![9; 40]].concat();
+        assert_eq!(carries(&datagram), Some(Carries::Datagram));
+        let packet = ENDS.segment(&[1, 2, 3]).unwrap();
+        let segment = [ENDS.data(6, &packet), vec![9; 40]].concat();
+        assert_eq!(carries(&segment), Some(Carries::Segment(&packet)));
+        let mut protected = datagram;
+        protected[1] |= 0x40;
+        assert_eq!(carries(&protected), None);
+        assert_eq!(carries(&segment[..40]), None);
     }
 
     #[test]
