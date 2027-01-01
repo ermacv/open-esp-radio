@@ -5,8 +5,8 @@ one network of the router's: whether an access point sends both in one HE MU PPD
 not ours. Two boards of ours are [`station-he-two`](../station-he-two/README.md). Its library is that of
 [`station`](../station/README.md).
 
-**It judges nothing but the board's link**, which never falls. It is run by hand, and only where the phone is there with its
-screen unlocked: it is a person's, who is asked for the time.
+**It judges nothing but the board's link**, which never falls. It is run by hand, and only where the phone is there
+([its terms](../../../lab/phone/README.md)).
 
 In one join of each, for ten seconds a row, this host sends to the board alone, to the phone alone, and to both, more to
 each than the air carries, and then the same in the other order. Beside each row stands the router's own count of its HE

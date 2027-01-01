@@ -9,8 +9,8 @@
 //! either repeats what it read.
 //!
 //! **What is ours is written down before it is done** ([`owed`]), and taken back
-//! at a lease's end ([`phone::Phone::settle`]); nothing else of the phone is
-//! touched.
+//! at a lease's end ([`phone::Phone::settle`]). Beside that only windows of the
+//! settings are closed.
 #![forbid(unsafe_code)]
 
 pub mod adb;

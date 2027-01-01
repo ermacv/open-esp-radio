@@ -1,6 +1,6 @@
 # HIL scenario: an access point of ours and a phone on it
 
-The stand's [phone](../../../lab/phone/README.md), a person's, on the network of
+The stand's [phone](../../../lab/phone/README.md) on the network of
 [`hil-access-point`](../../images/access-point/README.md). Its library is that of [`access-point`](../access-point/README.md).
 It is run by hand, and only where the phone is there with its screen unlocked. The phone does what its operations do and nothing
 else: it joins by its settings, pings and forgets the network. So what came to it is told by the router, which listens, and by

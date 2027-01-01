@@ -23,6 +23,12 @@ struct Played {
     anothers: bool,
     /// A dialog lies over the list, and what the look finds of it.
     over: Option<&'static str>,
+    /// The settings that begin anew do not take it with them, nor does a word to go back.
+    stays: bool,
+    /// The row comes in sight under the settings' title, where a tap meets the title.
+    under_the_title: bool,
+    /// The dialog of a tap comes so late that no look of the joining sees it.
+    late: bool,
     /// The network refuses the phone, which says so.
     refuses: bool,
     /// Our network was saved before.
@@ -72,6 +78,8 @@ impl Shell for Fake {
             } else if played.asks {
                 "settings\nnamed [40,900][1000,960]\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n"
                     .to_owned()
+            } else if played.below == 0 && played.under_the_title {
+                "settings\nrow [40,320][1000,380]\nlist [0,300][1080,2300]\n".to_owned()
             } else if played.below == 0 {
                 "settings\nrow [40,1000][1000,1100]\nlist [0,300][1080,2300]\n".to_owned()
             } else {
@@ -79,10 +87,15 @@ impl Shell for Fake {
             }
         } else if first("input swipe") {
             played.below = played.below.saturating_sub(1);
+            if script.starts_with("input swipe 540 800 540 1300") {
+                played.under_the_title = false;
+            }
             String::new()
         } else if first("input tap 520 1050") {
             if played.refuses {
                 played.over = Some(REFUSAL);
+            } else if played.late {
+                // Nobody sees it.
             } else if played.strays > 0 {
                 played.strays -= 1;
                 played.anothers = true;
@@ -97,11 +110,11 @@ impl Shell for Fake {
                 // The dialog is there already.
             }
             String::new()
-        } else if first("input tap 540 1296") {
-            assert!(played.over.take().is_some(), "a tap on nothing");
-            String::new()
         } else if first("input keyevent KEYCODE_BACK") {
-            played.anothers = false;
+            (played.anothers, played.asks) = (false, false);
+            if !played.stays {
+                played.over = None;
+            }
             String::new()
         } else if first("input text ") {
             assert!(!played.anothers, "a passphrase of ours in another's dialog");
@@ -123,7 +136,12 @@ impl Shell for Fake {
             played.saved.clear();
             played.joined = None;
             String::new()
-        } else if first("input keyevent KEYCODE_WAKEUP") {
+        } else if script == script::SETTINGS {
+            // A dialog belongs to the settings that had it.
+            (played.anothers, played.asks) = (false, false);
+            if !played.stays {
+                played.over = None;
+            }
             String::new()
         } else {
             panic!("the phone knows no {script}")
@@ -344,40 +362,93 @@ fn a_network_that_never_shows_ends_the_search() {
     assert!(bench.joins().unwrap_err().contains("does not show"));
 }
 
-/// What an earlier lease left over the list goes, and the phone joins.
+/// Whatever was left over the list goes before the work begins, and the phone joins.
 #[test]
-fn the_word_of_an_earlier_refusal_is_closed() {
-    let bench = Bench::new(Played {
-        over: Some(REFUSAL),
-        ..takes_our_key()
-    });
-    bench.joins().unwrap();
-    assert_eq!(bench.fake.0.borrow().over, None);
-}
-
-#[test]
-fn a_dialog_that_is_not_ours_is_named_and_left_to_a_person() {
-    // Another dialog, and the same one of a network that is not the stand's, or with other words on ours.
+fn what_was_left_over_the_list_is_closed_before_the_work() {
     for over in [
         "",
-        "refusal [48,900][1032,980]\n",
+        REFUSAL,
+        "key [40,1000][1000,1100]\n",
         "ours [48,1000][1032,1100]\n",
     ] {
         let bench = Bench::new(Played {
             over: Some(over),
             ..takes_our_key()
         });
-        let why = bench.joins().unwrap_err();
-        assert!(why.contains("a dialog that is not ours lies over"), "{why}");
-        let played = bench.fake.0.borrow();
-        assert_eq!(played.over, Some(over));
-        let touched = |script: &String| {
-            ["input tap", "input swipe", "input text", script::BACK]
-                .iter()
-                .any(|what| script.starts_with(what))
-        };
-        assert!(!played.ran.iter().any(touched));
+        bench.joins().unwrap();
+        assert_eq!(bench.fake.0.borrow().over, None);
     }
+}
+
+/// One that does not close is said at the grant, and by a joining before anything of it is done.
+#[test]
+fn a_window_that_does_not_close_ends_the_work_at_once() {
+    let bench = Bench::new(Played {
+        over: Some("key [40,1000][1000,1100]\n"),
+        stays: true,
+        ..takes_our_key()
+    });
+    let does_not_close = |why: String| assert!(why.contains("does not close"), "{why}");
+    does_not_close(bench.phone().is_ready().unwrap_err());
+    does_not_close(bench.joins().unwrap_err());
+    let played = bench.fake.0.borrow();
+    let touched = |script: &String| {
+        ["input tap", "input swipe", "input text"]
+            .iter()
+            .any(|what| script.starts_with(what))
+    };
+    assert!(!played.ran.iter().any(touched));
+    assert!(played.now < Duration::from_secs(60));
+}
+
+/// A joining that failed leaves no window: the last thing that it asks is whether the list is in front.
+#[test]
+fn a_joining_ends_with_the_list_in_front_whatever_came_of_it() {
+    for played in [
+        takes_our_key(),
+        Played {
+            late: true,
+            ..takes_our_key()
+        },
+        Played {
+            takes: Some("another-key"),
+            ..Played::default()
+        },
+        Played {
+            refuses: true,
+            ..takes_our_key()
+        },
+    ] {
+        let bench = Bench::new(played);
+        let _joined = bench.joins();
+        let played = bench.fake.0.borrow();
+        assert!(!played.asks && !played.anothers && played.over.is_none());
+        let last = played
+            .ran
+            .iter()
+            .rev()
+            .take(2)
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        assert!(last[0].contains("uiautomator dump") && last[1] == script::SETTINGS);
+    }
+}
+
+/// The title of the settings lies over the top of the list and takes a tap there: the row is drawn down first.
+#[test]
+fn a_row_under_the_title_is_not_tapped_there() {
+    let bench = Bench::new(Played {
+        under_the_title: true,
+        ..takes_our_key()
+    });
+    bench.joins().unwrap();
+    let played = bench.fake.0.borrow();
+    assert!(
+        !played
+            .ran
+            .iter()
+            .any(|script| script.starts_with("input tap 520 350"))
+    );
 }
 
 /// A network that refuses the phone is said to, and nothing is left over the list.

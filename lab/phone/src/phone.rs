@@ -46,10 +46,30 @@ impl<S: Shell> Phone<S> {
     /// # Errors
     /// What its owner has to do.
     pub fn is_ready(&mut self) -> Result<()> {
-        self.does("its Wi-Fi settings", script::SETTINGS, SHORT)?;
-        // Any name does: what is asked is whether the settings are in front.
+        self.clears()
+    }
+
+    /// The list of networks is in front, and no window lies over it: what was left there is closed.
+    ///
+    /// # Errors
+    /// One does not close, or the settings do not come.
+    fn clears(&mut self) -> Result<()> {
+        // Any name does: what is asked is what lies over the list.
         let nobody = Name::new("-")?;
-        self.settings(&nobody).map(drop)
+        let mut shown = Sought::default();
+        for _ in 0..LOOKS {
+            self.does("its Wi-Fi settings", script::SETTINGS, SHORT)?;
+            self.shell.pause(BETWEEN)?;
+            shown = self.settings(&nobody)?;
+            if shown.over() == Over::Nothing {
+                return Ok(());
+            }
+            self.does("to close a window over the list", script::BACK, SHORT)?;
+            self.shell.pause(BETWEEN)?;
+        }
+        Err(format!(
+            "a window lies over the phone's list of networks and does not close; the last look found {shown:?}"
+        ))
     }
 
     /// Where its Wi-Fi is.
@@ -104,7 +124,28 @@ impl<S: Shell> Phone<S> {
             owed.networks.push(name.as_str().to_owned());
             self.ledger.write(&owed)?;
         }
-        self.does("its Wi-Fi settings", script::SETTINGS, SHORT)?;
+        let joined = self.joins(name, passphrase, &owed);
+        // Its dialog may have come behind the last look, and would lie there for whoever comes next.
+        match (joined, self.ends_clear()) {
+            (Ok(joined), Ok(())) => Ok(joined),
+            (Err(why), Ok(())) | (Ok(_), Err(why)) => Err(why),
+            (Err(why), Err(left)) => Err(format!("{why}; {left}")),
+        }
+    }
+
+    /// The same as [`Self::clears`], by the word of the one that ends.
+    fn ends_clear(&mut self) -> Result<()> {
+        self.clears()
+            .map_err(|why| format!("behind the joining: {why}"))
+    }
+
+    fn joins(
+        &mut self,
+        name: &Name,
+        passphrase: Option<&Passphrase>,
+        owed: &Owed,
+    ) -> Result<PhoneJoined> {
+        self.clears()?;
         let began = self.shell.now();
         let mut left = TAPS;
         let mut typed = false;
@@ -112,7 +153,7 @@ impl<S: Shell> Phone<S> {
         let mut tapped: Option<Duration> = None;
         let (mut taps, mut shown) = (Vec::new(), Sought::default());
         while self.shell.now().saturating_sub(began) < JOINS {
-            if let PhoneWifi::Ours(link) = self.asks(&owed)?
+            if let PhoneWifi::Ours(link) = self.asks(owed)?
                 && link.ssid == name.as_str()
                 && link.address.is_some()
             {
@@ -129,9 +170,8 @@ impl<S: Shell> Phone<S> {
                 self.settings(name)?
             };
             shown = sought;
-            // One that was there before the first tap is of an earlier network, and the search closes it.
             if tapped.is_some() {
-                self.is_not_refused(sought)?;
+                is_not_refused(sought)?;
             }
             match (sought.key, passphrase) {
                 // The list moves as networks come and go, and a tap may have met another's row: nothing is typed
@@ -166,7 +206,7 @@ impl<S: Shell> Phone<S> {
         }
         if typed {
             let sought = self.settings(name)?;
-            self.is_not_refused(sought)?;
+            is_not_refused(sought)?;
         }
         Err(format!(
             "the phone has no address of our network in {} s ({}; dialogs closed that did not name it: \
@@ -212,13 +252,17 @@ impl<S: Shell> Phone<S> {
     /// What is left.
     pub fn settle(&mut self) -> Result<()> {
         let mut owed = self.ledger.read()?;
+        if owed.is_nothing() {
+            return Ok(());
+        }
+        let cleared = self.clears();
         while let Some(name) = owed.networks.last() {
             self.forgets(&Name::new(name)?)
                 .map_err(|why| format!("the phone may still have our network `{name}`: {why}"))?;
             owed.networks.pop();
             self.ledger.write(&owed)?;
         }
-        Ok(())
+        cleared
     }
 
     /// Run `script`, by which the phone is asked for `what`.
@@ -273,51 +317,40 @@ impl<S: Shell> Phone<S> {
         )
     }
 
-    /// A dialog that says that our network refused the phone is closed, and is the error.
-    fn is_not_refused(&mut self, sought: Sought) -> Result<()> {
-        let Over::Refusal(button) = sought.over() else {
-            return Ok(());
-        };
-        self.closes(button)?;
-        Err("the phone says that our network refused it".to_owned())
-    }
-
-    fn closes(&mut self, button: answer::Bounds) -> Result<()> {
-        let script = script::tap(button.middle());
-        self.does("to close the word of a refusal", &script, SHORT)?;
-        Ok(())
-    }
-
-    /// The row of the network `name`, down the list and up again. The phone's word that a network of the stand's refused
-    /// it, which an earlier lease may have left over the list, is closed; any other dialog there is a person's.
+    /// The row of the network `name`, down the list and up again, once it rests where a tap meets it.
     fn finds(&mut self, name: &Name) -> Result<answer::Bounds> {
         let (mut shown, mut covered) = (Sought::default(), 0_u32);
+        let mut before = None;
         for draw in 0..DRAWS {
             let sought = self.settings(name)?;
             shown = sought;
-            match sought.over() {
-                Over::Nothing => covered = 0,
-                Over::Refusal(button) => self.closes(button)?,
-                Over::Another => covered = covered.saturating_add(1),
+            if sought.over() == Over::Nothing {
+                covered = 0;
+            } else {
+                // One that is on its way in or out is none yet.
+                covered = covered.saturating_add(1);
+                if covered == LOOKS {
+                    self.clears()?;
+                }
             }
-            // One that is on its way in or out is none yet.
-            if covered == LOOKS {
-                return Err(
-                    "a dialog that is not ours lies over the phone's list of networks: a person \
-                     answers it"
-                        .to_owned(),
-                );
-            }
-            if let Some(row) = sought.row {
+            // A list that was drawn rolls on for a while.
+            let row = sought.open();
+            if let Some(row) = row
+                && before == Some(row)
+            {
                 return Ok(row);
             }
-            if let Some(list) = sought.list {
+            before = row;
+            if let (None, Some(list)) = (row, sought.list) {
                 let (low, high) = (list.at(3, 4), list.at(1, 4));
-                // Five down, five up.
-                let (from, to) = if draw % 10 < 5 {
-                    (low, high)
-                } else {
-                    (high, low)
+                let middle = list.at(1, 2);
+                let (from, to) = match sought.row {
+                    // In sight, and under the title or at the lower edge.
+                    Some(row) if row.middle().y < middle.y => (high, middle),
+                    Some(_) => (low, middle),
+                    // Five down, five up.
+                    None if draw % 10 < 5 => (low, high),
+                    None => (high, low),
                 };
                 self.does("to draw the list", &script::draw(from, to), SHORT)?;
             }
@@ -342,6 +375,14 @@ impl<S: Shell> Phone<S> {
             None => self.does("an answer to the dialog", script::ENTER, SHORT),
         }
         .map(drop)
+    }
+}
+
+/// The phone's word that our network refused it is the error.
+fn is_not_refused(sought: Sought) -> Result<()> {
+    match sought.over() {
+        Over::Refusal => Err("the phone says that our network refused it".to_owned()),
+        Over::Nothing | Over::Key | Over::Another => Ok(()),
     }
 }
 

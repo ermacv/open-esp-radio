@@ -197,26 +197,36 @@ pub struct Sought {
     pub ours: Option<Bounds>,
 }
 
-/// What lies over the list of networks, if it is not the dialog that asks for a passphrase.
+/// What lies over the list of networks.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Over {
-    /// None that we know of.
+    /// None that we know of: the list itself is in front.
     Nothing,
-    /// The phone says that a network of the stand's refused it: by this button that is closed.
-    Refusal(Bounds),
-    /// Another dialog, which is a person's to answer.
+    /// The dialog that asks for a passphrase.
+    Key,
+    /// The phone says that a network of the stand's refused it.
+    Refusal,
+    /// Another window of the settings.
     Another,
 }
 
 impl Sought {
     pub fn over(&self) -> Over {
         match (self.key, self.list, self.join) {
-            (None, None, Some(button)) if self.refusal.is_some() && self.ours.is_some() => {
-                Over::Refusal(button)
-            }
-            (None, None, Some(_)) => Over::Another,
-            _ => Over::Nothing,
+            (Some(_), _, _) => Over::Key,
+            (None, Some(_), None) => Over::Nothing,
+            (None, _, _) if self.refusal.is_some() && self.ours.is_some() => Over::Refusal,
+            (None, _, _) => Over::Another,
         }
+    }
+
+    /// Our network's row, where a tap meets it: in the list's upper part the settings' title lies over it, and takes the tap.
+    pub fn open(&self) -> Option<Bounds> {
+        let (row, list) = (self.row?, self.list?);
+        let middle = row.middle().y;
+        (list.at(1, 5).y..=list.at(9, 10).y)
+            .contains(&middle)
+            .then_some(row)
     }
 }
 

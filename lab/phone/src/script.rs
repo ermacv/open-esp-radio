@@ -110,9 +110,10 @@ pub const WIFI_OFF: &str =
 pub const WIFI_ON: &str =
     "cmd wifi set-wifi-enabled enabled </dev/null >/dev/null 2>&1 || exit 3\n";
 
-/// Bring the Wi-Fi settings to the front of the lit screen.
+/// Bring the Wi-Fi settings to the front of the lit screen, anew: a page of theirs that somebody opened, and a window over them, go
+/// with the activities that had them.
 pub const SETTINGS: &str = "input keyevent KEYCODE_WAKEUP </dev/null\n\
-     am start -a android.settings.WIFI_SETTINGS </dev/null >/dev/null 2>&1 || exit 3\n";
+     am start -f 0x10008000 -a android.settings.WIFI_SETTINGS </dev/null >/dev/null 2>&1 || exit 3\n";
 
 /// The packages that the Wi-Fi settings and their dialogs are of.
 const PACKAGES: &str = "com\\.android\\.settings|com\\.oplus\\.wirelesssettings";
