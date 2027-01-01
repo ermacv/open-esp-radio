@@ -5,12 +5,11 @@ use oer::station::{
     SaePassword, SaePasswordIdentifier, StaPhyRequest, StaProfile, StationRefusal,
 };
 use oer::time::Clock;
-use oer_hil_echo::link::End;
 use oer_hil_services_station::{
     Commander, Connect, Connected, Disconnect, Disconnected, EndRadio, NameNetwork, Named,
     RadioEnded, Security,
 };
-use oer_portable_memory_hand_over::exchange::Asking;
+use oer_portable_memory_hand_over::exchange::{Asking, Line};
 
 use oer::radio::RadioStop;
 
@@ -20,10 +19,10 @@ type Wakes = oer_portable_memory_hand_over::AtomicWaker;
 
 /// The station's ends that the host's commands need.
 pub struct Commands<'d, K, C> {
-    network: End<'d, StaProfile<K>, Taken<K>, Wakes, Wakes>,
-    connect: End<'d, (), ConnectEnd, Wakes, Wakes>,
-    disconnect: End<'d, (), (), Wakes, Wakes>,
-    stop: End<'d, (), (), Wakes, Wakes>,
+    network: Line<'d, StaProfile<K>, Taken<K>, Wakes, Wakes>,
+    connect: Line<'d, (), ConnectEnd, Wakes, Wakes>,
+    disconnect: Line<'d, (), (), Wakes, Wakes>,
+    stop: Line<'d, (), (), Wakes, Wakes>,
     secrets: Asker<'d>,
     phy: StaPhyRequest<K>,
     clock: C,
@@ -42,10 +41,10 @@ impl<'d, K, C> Commands<'d, K, C> {
         clock: C,
     ) -> (Self, AsksStanding<'d>) {
         let commands = Self {
-            network: End::Here(asks.network),
-            connect: End::Here(asks.connect),
-            disconnect: End::Here(asks.disconnect),
-            stop: End::Here(stop),
+            network: Line::new(asks.network),
+            connect: Line::new(asks.connect),
+            disconnect: Line::new(asks.disconnect),
+            stop: Line::new(stop),
             secrets,
             phy,
             clock,
@@ -85,7 +84,7 @@ impl<K, C: Clock> Commander for Commands<'_, K, C> {
             security: secret.into(),
             phy: self.phy,
         };
-        match self.network.ask(profile).await {
+        match self.network.call(profile).await.ok() {
             Some(Ok(())) => Named::Taken {
                 secret_us: took.map_or(0, |took| {
                     u32::try_from(took.as_micros()).unwrap_or(u32::MAX)
@@ -96,7 +95,7 @@ impl<K, C: Clock> Commander for Commands<'_, K, C> {
     }
 
     async fn connect(&mut self, Connect: Connect) -> Connected {
-        match self.connect.ask(()).await {
+        match self.connect.call(()).await.ok() {
             Some(Ok(station::Connected::Linked(link))) => Connected::Linked(linked(&link)),
             Some(Ok(station::Connected::GivenUp(reason))) => Connected::GivenUp(why(reason)),
             Some(Ok(station::Connected::Replaced)) => Connected::Replaced,
@@ -106,14 +105,14 @@ impl<K, C: Clock> Commander for Commands<'_, K, C> {
     }
 
     async fn disconnect(&mut self, Disconnect: Disconnect) -> Disconnected {
-        match self.disconnect.ask(()).await {
+        match self.disconnect.call(()).await.ok() {
             Some(()) => Disconnected::Done,
             None => Disconnected::Unserved,
         }
     }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {
-        match self.stop.ask(()).await {
+        match self.stop.call(()).await.ok() {
             Some(()) => RadioEnded::Done,
             None => RadioEnded::Unserved,
         }

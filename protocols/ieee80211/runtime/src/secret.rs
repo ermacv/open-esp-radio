@@ -21,7 +21,7 @@ use core::task::{Context, Poll};
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question as Computes};
 use oer_portable_crypto_contracts_engine::engines::Engines;
-use oer_portable_memory_hand_over::exchange::{Answering, Asked, Asking, Exchange, LetGo};
+use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange, LetGo, Line};
 use oer_portable_memory_placement::pinned;
 use oer_protocols_ieee80211_contracts_lower_mac::Signal;
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApSecurity, Shown};
@@ -185,8 +185,8 @@ impl Desk {
         let (let_go, answer_let_go) = self.let_go.split();
         (
             Asker {
-                network: End::Here(network),
-                let_go: End::Here(let_go),
+                network: Line::new(network),
+                let_go: Line::new(let_go),
             },
             Answers {
                 network: answer_network,
@@ -202,61 +202,10 @@ impl Default for Desk {
     }
 }
 
-/// An asking end in its owner's place.
-enum End<'e, Q, A> {
-    Here(Asking<'e, Q, A>),
-    Out(Asked<'e, Q, A>),
-    /// It is on its way from one to the other, inside a call.
-    Passes,
-}
-
-/// What came of a question, and the end that asked it.
-type Answered<'e, Q, A> = (Result<A, LetGo<Q>>, Asking<'e, Q, A>);
-
-impl<'e, Q, A> End<'e, Q, A> {
-    const fn is_here(&self) -> bool {
-        matches!(self, Self::Here(_))
-    }
-
-    /// Whether no question is in work. What came of one is dropped.
-    fn rests(&mut self, cx: &mut Context<'_>) -> bool {
-        self.came(cx).is_some() || self.is_here()
-    }
-
-    /// Ask `question`, if none is in work; else it is dropped.
-    fn ask(&mut self, question: Q) {
-        *self = match core::mem::replace(self, Self::Passes) {
-            Self::Here(end) => Self::Out(end.ask(question)),
-            other @ (Self::Out(_) | Self::Passes) => other,
-        };
-    }
-
-    /// What came of the question in work, whose end is here then; else `cx` is woken by it.
-    fn came(&mut self, cx: &mut Context<'_>) -> Option<Result<A, LetGo<Q>>> {
-        self.after(|asked| asked.poll(cx))
-    }
-
-    /// The same as `looks` finds it.
-    fn after(
-        &mut self,
-        looks: impl FnOnce(Asked<'e, Q, A>) -> Result<Answered<'e, Q, A>, Asked<'e, Q, A>>,
-    ) -> Option<Result<A, LetGo<Q>>> {
-        let (end, came) = match core::mem::replace(self, Self::Passes) {
-            Self::Out(asked) => match looks(asked) {
-                Ok((came, end)) => (Self::Here(end), Some(came)),
-                Err(asked) => (Self::Out(asked), None),
-            },
-            other @ (Self::Here(_) | Self::Passes) => (other, None),
-        };
-        *self = end;
-        came
-    }
-}
-
 /// The application's end: it asks for one secret at a time.
 pub struct Asker<'d> {
-    network: End<'d, Network, Answer>,
-    let_go: End<'d, (), ()>,
+    network: Line<'d, Network, Answer>,
+    let_go: Line<'d, (), ()>,
 }
 
 impl Asker<'_> {
@@ -271,21 +220,11 @@ impl Asker<'_> {
         let asker = self;
         async move {
             // What an earlier call let go is erased by the task, or here if it was answered meanwhile.
-            poll_fn(|cx| {
-                // Both are looked at, for each wakes this task.
-                match [asker.network.rests(cx), asker.let_go.rests(cx)] {
-                    [true, true] => Poll::Ready(()),
-                    [true | false, true | false] => Poll::Pending,
-                }
-            })
-            .await;
-            asker.network.ask(network);
+            asker.network.rests().await;
+            asker.let_go.rests().await;
             let waits = Waits(asker);
-            poll_fn(|cx| match waits.0.network.came(cx) {
-                Some(came) => Poll::Ready(came.unwrap_or(Err(NoSecret::Unserved))),
-                None => Poll::Pending,
-            })
-            .await
+            let came = waits.0.network.call(network).await;
+            came.unwrap_or(Err(NoSecret::Unserved))
         }
     }
 }
@@ -297,9 +236,10 @@ impl Drop for Waits<'_, '_> {
     fn drop(&mut self) {
         let Asker { network, let_go } = &mut *self.0;
         // An answer that lies there is taken, and erases itself.
-        let answered = network.after(Asked::try_answered).is_some();
-        if !answered && !network.is_here() {
-            let_go.ask(());
+        drop(network.try_came());
+        if !network.is_free() {
+            // None of its own is in work: the call that asked waited for that.
+            let_go.ask(()).unwrap_or(());
         }
     }
 }
@@ -342,7 +282,7 @@ enum Made {
 /// The maker of secrets, in its task's place for good.
 pub struct Making<'d> {
     answers: Answers<'d>,
-    curve: End<'d, Computes<TokenAsker>, Completion<TokenAsker>>,
+    curve: Line<'d, Computes<TokenAsker>, Completion<TokenAsker>>,
     rounds: RoundsATurn,
     work: Work,
 }
@@ -352,7 +292,7 @@ impl<'d> Making<'d> {
     pub const fn new(answers: Answers<'d>, curve: Curve<'d>, rounds: RoundsATurn) -> Self {
         Self {
             answers,
-            curve: End::Here(curve),
+            curve: Line::new(curve),
             rounds,
             work: Work::Nothing,
         }
@@ -363,10 +303,12 @@ impl<'d> Making<'d> {
     /// Longest run: the rounds of a turn, or the hashes of a token's two values, whichever is longer.
     pub fn turn<E: Engines>(&mut self, engines: &mut E, cx: &mut Context<'_>) -> Signal {
         // Of a question that was let go it meets a work that awaits none, which it does not change.
-        let came = self
-            .curve
-            .came(cx)
-            .map(|came| came.unwrap_or_else(|LetGo(question)| question.stopped()));
+        let came = match self.curve.poll_came(cx) {
+            Poll::Ready(came) => {
+                came.map(|came| came.unwrap_or_else(|LetGo(question)| question.stopped()))
+            }
+            Poll::Pending => None,
+        };
         if self.answers.let_go.poll_arrived(cx).is_ready() {
             self.work = Work::Nothing;
             answer(&mut self.answers.network, |_| Err(NoSecret::Unserved));
@@ -398,9 +340,10 @@ impl<'d> Making<'d> {
                 Some(Err(why)) => Step::Made(Made::Nothing(why)),
                 Some(Ok(SaeTokenProgress::Going)) | None => {
                     // The right first: an operation that is taken goes out.
-                    match self.curve.is_here().then(|| derivation.operation()) {
+                    match self.curve.is_free().then(|| derivation.operation()) {
                         Some(Some(operation)) => {
-                            self.curve.ask(Computes::of(operation));
+                            // The line is free: it was asked for that above.
+                            drop(self.curve.ask(Computes::of(operation)));
                             // The next turn waits for it.
                             Step::Going
                         }
