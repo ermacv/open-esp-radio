@@ -7074,7 +7074,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let format = &association.peer.associated.format;
                     let (he, held) = match format.he() {
                         Some(he) => (
-                            StationHe::He(he.association.in_set(join.access_point.network.set())),
+                            StationHe::He {
+                                association: he.association,
+                                set: join.access_point.network.set(),
+                            },
                             HeldHe::Of(he.association.color()),
                         ),
                         None => (StationHe::Off, HeldHe::None),

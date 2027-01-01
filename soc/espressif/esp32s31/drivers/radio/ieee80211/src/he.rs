@@ -30,9 +30,9 @@ pub fn set<M: MacPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
                 mac.mac_mut().join_bssid_set(in_set(set));
             }
         }
-        StationHe::He(association) => {
+        StationHe::He { association, set } => {
             mac.mac_mut()
-                .install_he_association(associated(&association));
+                .install_he_association(associated(&association, set));
         }
         StationHe::Color(color) => {
             let (color, enabled, partial) = colored(color);
@@ -96,7 +96,7 @@ const fn in_set(set: BssidSet) -> MacBssidSet {
 }
 
 /// The association in the MAC's words.
-fn associated(association: &HeAssociation) -> MacHeAssociation {
+fn associated(association: &HeAssociation, set: Option<BssidSet>) -> MacHeAssociation {
     let (bss_color, bss_color_enabled, partial_bss_color) = colored(association.color());
     let spacing = U32::field::<0>(u32::from(association.minimum_mpdu_start_spacing() as u8));
     MacHeAssociation {
@@ -122,7 +122,7 @@ fn associated(association: &HeAssociation) -> MacHeAssociation {
                 AutoAckAllowErsu::Allowed
             },
         },
-        network: match association.set() {
+        network: match set {
             Some(set) => MacHeNetwork::Within(in_set(set)),
             // An indicator is eight at the most, as the contract's association is made.
             None => MacHeNetwork::Outside(

@@ -1067,7 +1067,13 @@ fn another_color_leaves_the_association_and_its_report() {
     on_open(|engine, mut around| {
         let _ = engine.command(StationCommand::Unlink(tickets().unlink), &mut around.turn());
         assert_eq!(ends(engine, &mut around).0, [End::Unlinked]);
-        let he = StationCommand::He(tickets().he, StationHe::He(association));
+        let he = StationCommand::He(
+            tickets().he,
+            StationHe::He {
+                association,
+                set: None,
+            },
+        );
         let _ = engine.command(he, &mut around.turn());
         let facts = LinkFacts::Made(data_link());
         let made = StationCommand::Link(tickets().link, Occupied::fill(leaked(), facts));
@@ -1082,8 +1088,20 @@ fn another_color_leaves_the_association_and_its_report() {
         let _ = engine.command(he, &mut around.turn());
         assert_eq!(ends(engine, &mut around).0, [End::He(Done::Done)]);
         let held = around.port.state().values;
-        assert_eq!(held.he, Some(StationHe::He(association.in_color(color))));
-        assert_ne!(held.he, Some(StationHe::He(association)));
+        assert_eq!(
+            held.he,
+            Some(StationHe::He {
+                association: association.in_color(color),
+                set: None
+            })
+        );
+        assert_ne!(
+            held.he,
+            Some(StationHe::He {
+                association,
+                set: None
+            })
+        );
         assert_eq!(held.report, report);
     });
 }
