@@ -34,10 +34,16 @@ const WINDOW: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
     (true, false) => 32,
     (false, _) => 4,
 };
-/// The texts that its reader has at once: as many as a turn of the network reads. The window that a reading frees is told
-/// each turn, and that is a frame of its own: with two for the reader two of three segments had one, and one hart received
-/// 13 Mbit/s.
-const READ: usize = if CHAIN > 8 { 8 } else { 2 };
+/// The texts that its reader has at once. The room that it gives back is told its peer as it comes back, and each such word is
+/// a frame that a hart makes, sends and hears the end of. With two, two of three segments had one, and one hart received
+/// 13 Mbit/s; with 8 one of eight and 49 Mbit/s, and with 16, 12 KiB more, one of fifteen and 61. 32 bring 62.
+///
+/// A network that has a long window for it reads as fast as what comes keeps 8: it was measured with no other number.
+const READ: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
+    (true, false) => 16,
+    (true, true) => 8,
+    (false, _) => 2,
+};
 
 /// Of an access point one for each client, and one more: with fewer a client that is sent to would wait for another's place.
 /// Of a station its access point, and a few behind it.
