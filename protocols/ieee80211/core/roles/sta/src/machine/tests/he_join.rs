@@ -22,12 +22,12 @@ fn ht_capability() -> [u8; 28] {
 }
 
 /// An HE Capabilities element with HE-MCS 0..9 both ways on one stream.
-const HE_CAPABILITY: [u8; 24] = [
+pub(super) const HE_CAPABILITY: [u8; 24] = [
     255, 22, 35, 0x01, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x00, 0x00, 0x00,
     0x00, 0x02, 0x80, 0x01, 0xfd, 0xff, 0xfd, 0xff,
 ];
 /// An HE Operation element: BSS color 27, default PE 4, ER-SU disabled.
-const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
+pub(super) const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
 
 /// The station's own elements.
 pub(super) static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
@@ -63,7 +63,9 @@ fn power() -> StaHePower {
 }
 
 /// The beacon of channel 6 with HT, and with HE when `he`.
-fn access_point_beacon(format: oer_protocols_ieee80211_contracts_lower_mac::PhyFormat) -> Vec<u8> {
+pub(super) fn access_point_beacon(
+    format: oer_protocols_ieee80211_contracts_lower_mac::PhyFormat,
+) -> Vec<u8> {
     use oer_protocols_ieee80211_wire::ht::ht_operation_ie;
     let mut frame = with_element(&beacon(), &ht_capability());
     frame = with_element(
@@ -82,7 +84,7 @@ fn access_point_beacon(format: oer_protocols_ieee80211_contracts_lower_mac::PhyF
 
 /// The open network's successful Association Response, with HT
 /// Capabilities, and with `he`'s HE elements.
-fn response(he: &[&[u8]]) -> Vec<u8> {
+pub(super) fn response(he: &[&[u8]]) -> Vec<u8> {
     let mut frame = with_element(&open_association_response(), &ht_capability());
     for element in he {
         frame = with_element(&frame, element);
@@ -92,7 +94,7 @@ fn response(he: &[&[u8]]) -> Vec<u8> {
 
 /// Each element of an Association Request: its ID, and for an extension
 /// element its Element ID Extension.
-fn request_elements(frame: &[u8]) -> Vec<(u8, Option<u8>)> {
+pub(super) fn request_elements(frame: &[u8]) -> Vec<(u8, Option<u8>)> {
     let mut elements = Vec::new();
     let mut rest = &frame[28..];
     while let [id, length, tail @ ..] = rest {
@@ -292,7 +294,14 @@ fn a_probe_says_what_the_station_is() {
                 assert_eq!(of(59), Some(&std::vec![81, 81]));
                 // Its reports of overlapping networks are of a station that is able of 40 MHz.
                 let reports = ht.map_or(0, |ht| (ht[0] >> 1) & 1);
-                assert_eq!(of(127), Some(&std::vec![0x04 | reports]));
+                // An HE station finds a network by another's beacon.
+                let first = 0x04 | reports;
+                let says = if he {
+                    std::vec![first, 0, 0x40]
+                } else {
+                    std::vec![first]
+                };
+                assert_eq!(of(127), Some(&says));
             };
             check(&world, scanning, formats.contains(PhyFormat::He));
             world.station.config.policy = waits(crate::link_monitor::tests::POLICY);
@@ -572,7 +581,9 @@ fn he_without_ht_is_nothing_to_a_request_without_he() {
 }
 
 /// The HE states the station set, in order of the actions it took.
-fn he_settings(seen: &[Seen]) -> Vec<oer_protocols_ieee80211_contracts_lower_mac::StationHe> {
+pub(super) fn he_settings(
+    seen: &[Seen],
+) -> Vec<oer_protocols_ieee80211_contracts_lower_mac::StationHe> {
     seen.iter()
         .filter_map(|seen| match seen {
             Seen::He(he) => Some(*he),
@@ -588,11 +599,12 @@ fn position(seen: &[Seen], pick: impl Fn(&Seen) -> bool) -> Option<usize> {
 
 /// The HE BSS the beacon's HE Operation names: color 27, enabled.
 fn scanned_bss() -> oer_protocols_ieee80211_contracts_lower_mac::StationHe {
-    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Bss(
-        oer_protocols_ieee80211_contracts_lower_mac::HeBssColor::of(
+    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Bss {
+        color: oer_protocols_ieee80211_contracts_lower_mac::HeBssColor::of(
             &oer_protocols_ieee80211_wire::he::parse_he_operation(&HE_OPERATION).unwrap(),
         ),
-    )
+        set: None,
+    }
 }
 
 /// The HE request the joins below ask for.
@@ -737,7 +749,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
         assert!(
             matches!(
                 first[..],
-                [StationHe::Bss(_), StationHe::He(_), StationHe::Off]
+                [StationHe::Bss { .. }, StationHe::He(_), StationHe::Off]
             ),
             "{first:?}"
         );
@@ -777,7 +789,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
         );
         let again = he_settings(&world.take());
         assert!(
-            matches!(again[..], [StationHe::Bss(_), StationHe::He(_)]),
+            matches!(again[..], [StationHe::Bss { .. }, StationHe::He(_)]),
             "{again:?}"
         );
     });
@@ -869,7 +881,14 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
         operation[6] = 5;
         world.receive(at(31), &response(&[&HE_CAPABILITY, &operation]));
         let settings = he_settings(&world.take());
-        let [StationHe::Bss(scanned), StationHe::He(association)] = settings[..] else {
+        let [
+            StationHe::Bss {
+                color: scanned,
+                set: None,
+            },
+            StationHe::He(association),
+        ] = settings[..]
+        else {
             panic!("the BSS and the association: {settings:?}");
         };
         assert_eq!(scanned.get().0, BssColor::new(27).unwrap());

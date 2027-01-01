@@ -823,7 +823,11 @@ fn the_receive_rule_is_a_right() {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
             StationReceive::OtherBssManagement,
-            StationReceive::Bss { bssid: bss, filter },
+            StationReceive::Bss {
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(bss)
+                    .unwrap(),
+                filter,
+            },
         );
     });
 }
@@ -852,7 +856,8 @@ fn two_interfaces() -> suite::TwoInterfaces<ModelCaps> {
     suite::TwoInterfaces {
         station: address(1),
         station_rule: StationReceive::Bss {
-            bssid: address(9),
+            network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(address(9))
+                .unwrap(),
             filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
         },
         access_point: address(9),
@@ -948,7 +953,11 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
             StationReceive::OtherBssManagement,
-            StationReceive::Bss { bssid: bss, filter },
+            StationReceive::Bss {
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(bss)
+                    .unwrap(),
+                filter,
+            },
         );
     });
 }
@@ -1601,16 +1610,16 @@ fails! { life:
         "the hardware holds the protection given at the setting",
         |model, rights| suite::the_receive_rule_is_a_right(
             model, rights, station_address(), StationReceive::OtherBssManagement, StationReceive::Bss {
-                bssid: oer_protocols_ieee802_wire::IndividualAddress::new(
-                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap(),
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(oer_protocols_ieee802_wire::IndividualAddress::new(
+                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap()).unwrap(),
                 filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
             });
     the_receive_rule_fails_when_a_change_is_not_written: ChangeUnwritten,
         "the hardware holds the other rule",
         |model, rights| suite::the_receive_rule_is_a_right(
             model, rights, station_address(), StationReceive::OtherBssManagement, StationReceive::Bss {
-                bssid: oer_protocols_ieee802_wire::IndividualAddress::new(
-                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap(),
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(oer_protocols_ieee802_wire::IndividualAddress::new(
+                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap()).unwrap(),
                 filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
             });
     a_round_fails_when_it_is_handed_the_unasked: HandsTheUnasked,

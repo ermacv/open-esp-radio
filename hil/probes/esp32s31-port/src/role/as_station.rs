@@ -31,6 +31,7 @@ use oer_protocols_ieee80211_wire::{
     frame::FrameProtection,
     he::{BssColor, HeTxopDurationRtsThreshold},
     management::ProbeRequest,
+    multiple_bssid::NamedBss,
     phy::LegacyRate,
     rates::{AdvertisedRate, SupportedRate},
 };
@@ -68,10 +69,9 @@ fn peer<'a, 'r, 'e, 'p, 'id>(
 
 /// What is received: the BSS of `peer`.
 fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
-    SupportedFilter::new(AdmissionRule::BSS_MEMBER).map(|filter| StationReceive::Bss {
-        bssid: peer,
-        filter,
-    })
+    let filter = SupportedFilter::new(AdmissionRule::BSS_MEMBER)?;
+    let network = NamedBss::alone(peer)?;
+    Some(StationReceive::Bss { network, filter })
 }
 
 /// Link the peer.
@@ -134,7 +134,7 @@ pub(crate) fn listens(on: On<'_, '_, '_, '_, '_>, to: Hears) -> Result<(), Refus
         Hears::Others => StationReceive::OtherBssManagement,
         Hears::Network => rule(network()?).ok_or(Refusal::StepFailed)?,
         Hears::Both => StationReceive::Bss {
-            bssid: network()?,
+            network: NamedBss::alone(network()?).ok_or(Refusal::Address)?,
             filter: SupportedFilter::new(
                 AdmissionRule::BSS_MEMBER.union(AdmissionRule::OtherBssManagement.set()),
             )

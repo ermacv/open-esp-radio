@@ -4,7 +4,6 @@ use std::vec::Vec;
 
 use super::*;
 use crate::fuzz;
-use crate::station_beacon::Among;
 
 const TRANSMITTING: [u8; 6] = [0x8c, 0xfd, 0x0f, 0x7f, 0x1e, 0xf5];
 
@@ -271,7 +270,6 @@ fn elements_that_say_other_sizes_are_no_set() {
         element(71, &[]),
     ] {
         assert!(told(&frame).is_empty());
-        assert_eq!(Among::of(&frame), Among::Nobody);
     }
 }
 

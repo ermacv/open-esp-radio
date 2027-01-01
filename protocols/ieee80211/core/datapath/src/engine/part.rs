@@ -106,7 +106,7 @@ pub struct Part<
     /// Where the radio is for this interface.
     pub(super) radio: Radio,
     /// The BSS that a station's rule names.
-    pub(super) names_bss: NamedBss,
+    pub(super) names_bss: Option<NamedBss>,
     /// The place of its own TSF, when it has one.
     pub(super) clock: I::Clock<'id>,
     /// Whom the last frame that it wrote itself was for.
@@ -251,7 +251,7 @@ impl<
                 agreements: RxBlockAckStorage::new(banks, agreements, gap, share),
                 rule: RulePlace::new(rule),
                 radio: Radio::HOME,
-                names_bss: NamedBss::None,
+                names_bss: None,
                 clock: I::Clock::from(tsf),
                 served: PeerOf::of_index(Index::residue(0)),
                 names: Names::NONE,
@@ -2524,9 +2524,9 @@ impl<
             senders: Senders {
                 at: At {
                     own: *own,
-                    bss: *names_bss,
                     rule: rule.is(),
                 },
+                bss: names_bss.as_ref(),
                 plane,
                 keys,
                 groups,
@@ -2539,7 +2539,6 @@ impl<
     pub(super) const fn at(&self) -> At {
         At {
             own: self.own,
-            bss: self.names_bss,
             rule: self.rule.is(),
         }
     }
@@ -2661,7 +2660,7 @@ impl<
         self.rule.rest(stopped);
         // It starts on its channel, for everybody.
         self.radio.air = Air::Here;
-        self.names_bss = NamedBss::None;
+        self.names_bss = None;
         I::rests(&mut self.clock, stopped);
         self.rest_lines();
         self.plane.rest();

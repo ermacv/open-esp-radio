@@ -4295,7 +4295,7 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
                     panic!("the rule is set");
                 };
                 let rule = StationReceive::Bss {
-                    bssid: access_point_address(),
+                    network: access_point_network(),
                     filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
                         oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
                     )
@@ -4309,6 +4309,87 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
             }
             let _ = engine.received(&mut around.turn());
             assert_eq!(around.told.classes, expected, "{linked} {named}");
+        }
+    });
+}
+
+/// The hardware passes what each network of a set sends, and answers for the station (`HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101`): whose
+/// it is, is said here alone. The network's beacons come from another address than its access point's. Of the rest what its own access
+/// point sent goes up, and nothing of a neighbour's or of the one that sends the beacons.
+#[test]
+fn of_a_set_the_station_s_own_network_alone_is_heard() {
+    use oer_protocols_ieee80211_wire::multiple_bssid::{BssidSet, BssidSetSize, NamedBss};
+    on_open(|engine, mut around| {
+        around.port.narrow();
+        let transmitting = [2, 0, 0, 0, 0, 7];
+        let neighbour = [2, 0, 0, 0, 0, 6];
+        let set = BssidSet::new(
+            BssidSetSize::of_indicator(3).unwrap(),
+            3,
+            Bssid::new(IndividualAddress::new(Eui48::new(transmitting)).unwrap()).unwrap(),
+        );
+        let set = NamedBss::OfSet(set.unwrap());
+        assert_eq!(set.bssid(), access_point_network().bssid());
+        let mut flowing = station_flowing(engine);
+        let ReceiveRule::Set(mut rule) = flowing.rule() else {
+            panic!("the rule is set");
+        };
+        let of_the_set = StationReceive::Bss {
+            network: set,
+            filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
+                oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
+            )
+            .unwrap(),
+        };
+        rule.change(&of_the_set, InterfaceProtection::Open, &mut around.port);
+
+        let from = |mut frame: Vec<u8>, sender: [u8; 6]| {
+            frame[10..16].copy_from_slice(&sender);
+            frame
+        };
+        let managed = |frame: Vec<u8>, sender: [u8; 6]| {
+            let mut frame = from(frame, sender);
+            frame[16..22].copy_from_slice(&sender);
+            frame
+        };
+        let to_all = |mut frame: Vec<u8>| {
+            frame[4..10].fill(0xff);
+            frame
+        };
+        let farewell = {
+            let mut frame = beacon(5);
+            frame[0] = 0xc0;
+            frame[4..10].copy_from_slice(&STATION);
+            frame
+        };
+        let eapol = data(4, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7);
+        for (sender, beacons, of_the_network) in [
+            (transmitting, true, false),
+            (ACCESS_POINT_ADDRESS, false, true),
+            (neighbour, false, false),
+        ] {
+            around.told.classes.clear();
+            around.net.received.clear();
+            for frame in [
+                managed(beacon(1), sender),
+                from(data(2, IPV4, 2), sender),
+                from(to_all(data(3, IPV4, 3)), sender),
+                from(eapol.clone(), sender),
+                managed(farewell.clone(), sender),
+            ] {
+                around.port.land(&frame, meta());
+                let _ = engine.received(&mut around.turn());
+            }
+            // To the station alone a farewell comes from anybody; the station holds it against its network.
+            let expected = match (beacons, of_the_network) {
+                (true, _) => &[Class::Beacon, Class::Stranger][..],
+                // EAPOL of an open link, and the farewell.
+                (_, true) => &[Class::Open, Class::Open],
+                _ => &[Class::Stranger],
+            };
+            assert_eq!(around.told.classes, expected, "{sender:?}");
+            let data = if of_the_network { 2 } else { 0 };
+            assert_eq!(around.net.received.len(), data, "{sender:?}");
         }
     });
 }
@@ -4359,7 +4440,7 @@ fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
             panic!("the rule is set");
         };
         let rule = StationReceive::Bss {
-            bssid: access_point_address(),
+            network: access_point_network(),
             filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
                 oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
             )

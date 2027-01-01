@@ -279,19 +279,26 @@ fn a_bss_without_a_color_or_the_extended_range_is_installed_without_them() {
 
 /// The set of eight BSSIDs of which the station's network is number five.
 fn set() -> MacBssidSet {
-    MacBssidSet::new(Index::constant::<2>(), 5, 0x68).expect("one of eight")
+    MacBssidSet::new(Index::constant::<2>(), 0x6d, 0x68)
 }
 
-/// Of a set each index below its size, and none from it on.
+/// The index is counted around within the bits that the set differs in, from the one that sends the beacon.
 #[test]
-fn a_set_has_as_many_networks_as_its_indicator_says() {
+fn a_network_s_index_follows_from_the_two_octets() {
+    let index =
+        |indicator, network, transmitted| MacBssidSet::new(indicator, network, transmitted).index;
     for indicator in Index::<8>::every() {
         let members = 2_u32 << indicator.to_u32();
-        for index in 0..=u8::MAX {
-            let made = MacBssidSet::new(indicator, index, 0).is_some();
-            assert_eq!(made, u32::from(index) < members, "{indicator:?} {index}");
+        for network in 0..=u8::MAX {
+            assert!(u32::from(index(indicator, network, 0x6b)) < members);
         }
+        assert_eq!(index(indicator, 0x6b, 0x6b), 0);
     }
+    let four = Index::constant::<1>();
+    assert_eq!(
+        [0x68, 0x69, 0x6a].map(|network| index(four, network, 0x6b)),
+        [1, 2, 3]
+    );
 }
 
 /// A network of a set has the units of its index and of the whole set, and the mask that the set wrote

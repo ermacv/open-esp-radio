@@ -354,10 +354,11 @@ oer_portable_values_wire::bitfield! {
     /// The first octet of the Extended Capabilities field.
     ///
     /// SOURCE: IEEE Std 802.11-2024, 9.4.2.25, Table 9-192 (Extended Capabilities field).
-    pub(crate) struct ExtendedCapabilities[1] (little) {
+    pub(crate) struct ExtendedCapabilities[3] (little) {
         /// 20/40 BSS Coexistence Management Support.
         pub coexistence_management, with_coexistence_management: bool = 0..1;
         pub extended_channel_switching, with_extended_channel_switching: bool = 2..3;
+        pub multiple_bssid, with_multiple_bssid: bool = 22..23;
     }
 }
 
@@ -370,26 +371,53 @@ oer_portable_values_wire::bitfield! {
 pub(crate) const EXTENDED_CHANNEL_SWITCHING: [u8; 3] = [
     ElementId::EXTENDED_CAPABILITIES.value(),
     1,
-    ExtendedCapabilities::from_bytes([0])
+    ExtendedCapabilities::from_bytes([0; 3])
         .with_extended_channel_switching(true)
         .to_bytes()[0],
 ];
 
-/// The Extended Capabilities element of a station whose request has the HT Capabilities element `ht`,
-/// where it has one: that it follows an extended channel switch, and that it takes and sends 20/40 BSS
-/// Coexistence Management frames where it is able of 40 MHz (IEEE Std 802.11-2024, 11.16).
-pub(crate) const fn station_extended_capabilities(
-    ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>,
-) -> [u8; 3] {
-    let wide = match ht {
-        Some(&[_, _, first, second, ..]) => HtCapabilityInfo::from_bytes([first, second]).width40(),
-        None => false,
-    };
-    let [first] = ExtendedCapabilities::from_bytes([0])
-        .with_extended_channel_switching(true)
-        .with_coexistence_management(wide)
-        .to_bytes();
-    [ElementId::EXTENDED_CAPABILITIES.value(), 1, first]
+/// The Extended Capabilities element of a station's request.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum StationExtendedCapabilities {
+    /// The octets behind the last bit that is set are left out.
+    OfOneOctet([u8; 3]),
+    OfThreeOctets([u8; 5]),
+}
+
+impl StationExtendedCapabilities {
+    pub(crate) const LONGEST: usize = 5;
+
+    /// Of a request with the HT Capabilities element `ht` and the HE Capabilities element `he`, where it has them: that the
+    /// station follows an extended channel switch; that it takes and sends 20/40 BSS
+    /// Coexistence Management frames where it is able of 40 MHz (IEEE Std 802.11-2024, 11.16); and, of an HE station,
+    /// that it finds a network by another's beacon and reads the traffic map of a set (11.1.3.8.1).
+    ///
+    /// The access point may shorten its set's map by that ([`crate::station_beacon::Tim::says`]).
+    pub(crate) const fn of(ht: Option<&[u8; HT_CAPABILITY_IE_LEN]>, he: Option<&[u8; 24]>) -> Self {
+        let wide = match ht {
+            Some(&[_, _, first, second, ..]) => {
+                HtCapabilityInfo::from_bytes([first, second]).width40()
+            }
+            None => false,
+        };
+        let id = ElementId::EXTENDED_CAPABILITIES.value();
+        let [first, second, third] = ExtendedCapabilities::from_bytes([0; 3])
+            .with_extended_channel_switching(true)
+            .with_coexistence_management(wide)
+            .with_multiple_bssid(he.is_some())
+            .to_bytes();
+        match he {
+            Some(_) => Self::OfThreeOctets([id, 3, first, second, third]),
+            None => Self::OfOneOctet([id, 1, first]),
+        }
+    }
+
+    pub(crate) const fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::OfOneOctet(element) => element,
+            Self::OfThreeOctets(element) => element,
+        }
+    }
 }
 
 /// The global operating classes that [`Channel`]s are of: four of 2.4 GHz, and three of each of the

@@ -40,6 +40,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpKeyId, GroupKeyId};
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -551,8 +552,8 @@ fn member<K: Ieee80211Capabilities>() -> (IndividualAddress, StationReceive<K>) 
     let one = |address| IndividualAddress::new(address).expect("one station's address");
     let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER)
         .expect("every port receives by the rules of a BSS's member");
-    let bssid = one(PEER);
-    (one(OWN), StationReceive::Bss { bssid, filter })
+    let network = NamedBss::alone(one(PEER)).expect("an access point's address");
+    (one(OWN), StationReceive::Bss { network, filter })
 }
 
 /// The station's rights while its rule is set: the rule's place, and the others.

@@ -109,6 +109,48 @@ impl BssidSet {
     }
 }
 
+/// The BSS of a network, and whose beacons tell of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NamedBss {
+    /// Its access point sends its own.
+    Alone(Bssid),
+    /// It is in a set of BSSIDs, whose transmitting one sends them for all. The transmitting one is of the set too.
+    OfSet(BssidSet),
+}
+
+impl NamedBss {
+    /// The BSS of the access point at `address`, which sends its own beacons; `None` for an address that is no BSSID.
+    pub const fn alone(address: IndividualAddress) -> Option<Self> {
+        match Bssid::new(address) {
+            Some(bssid) => Some(Self::Alone(bssid)),
+            None => None,
+        }
+    }
+
+    /// The network's own BSSID: that of its data, of its group's frames and of what its access point says to one station.
+    pub const fn bssid(&self) -> Bssid {
+        match self {
+            Self::Alone(bssid) => *bssid,
+            Self::OfSet(set) => set.network(),
+        }
+    }
+
+    /// Whose beacons are the network's.
+    pub const fn told_by(&self) -> Bssid {
+        match self {
+            Self::Alone(bssid) => *bssid,
+            Self::OfSet(set) => set.transmitting(),
+        }
+    }
+
+    pub const fn set(&self) -> Option<BssidSet> {
+        match self {
+            Self::Alone(_) => None,
+            Self::OfSet(set) => Some(*set),
+        }
+    }
+}
+
 /// When a network's group is served, as its profile in a beacon says.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProfileDtim {
@@ -219,7 +261,7 @@ impl<'a> Pieces<'a> {
 }
 
 /// The elements of one profile, over the pieces that it was cut into.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 struct ProfileElements<'a> {
     piece: Elements<'a>,
     /// What stands in the frame behind the element that has the piece; empty where the profile ends with it.
@@ -370,7 +412,7 @@ fn is_of_the_form(element: &Element<'_>) -> bool {
 }
 
 /// A network that another one's frame tells of.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Profile<'a> {
     set: BssidSet,
     capability: CapabilityInformation,

@@ -68,10 +68,12 @@ fn run_ours<'c>(
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
     let individual = |octets| IndividualAddress::new(Eui48::new(octets)).ok_or("a station");
-    let (own, bssid) = (individual([2, 0, 0, 0, 0, 1])?, individual(BSSID)?);
+    let own = individual([2, 0, 0, 0, 0, 1])?;
+    let network = oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(individual(BSSID)?)
+        .ok_or("a BSSID")?;
     let member = |filter| {
         SupportedFilter::new(filter)
-            .map(|filter| Receives::Station(StationReceive::Bss { bssid, filter }))
+            .map(|filter| Receives::Station(StationReceive::Bss { network, filter }))
             .ok_or("the rule of a BSS")
     };
     let rule = match case {

@@ -88,6 +88,7 @@ use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::sequence_control;
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, MacHeader, QosAckPolicy};
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -607,7 +608,7 @@ pub struct HeldRule {
     /// The interface's own address.
     pub address: IndividualAddress,
     /// The BSS it is in, when it is in one.
-    pub bssid: Option<IndividualAddress>,
+    pub bss: Option<NamedBss>,
     /// What it receives.
     pub filter: ReceiveFilter,
     /// What is done with its protected frames.
@@ -621,16 +622,18 @@ impl HeldRule {
         rule: &I::Receive<ModelCaps>,
         protection: InterfaceProtection,
     ) -> Self {
-        let (bssid, filter) = match I::receives(rule) {
+        let (bss, filter) = match I::receives(rule) {
             Receives::Station(StationReceive::OtherBssManagement) => {
                 (None, ReceiveRule::OtherBssManagement.set())
             }
-            Receives::Station(StationReceive::Bss { bssid, filter }) => (Some(bssid), filter.get()),
-            Receives::AccessPoint(rule) => (Some(address), rule.filter.get()),
+            Receives::Station(StationReceive::Bss { network, filter }) => {
+                (Some(network), filter.get())
+            }
+            Receives::AccessPoint(rule) => (NamedBss::alone(address), rule.filter.get()),
         };
         Self {
             address,
-            bssid,
+            bss,
             filter,
             protection,
         }
@@ -638,8 +641,7 @@ impl HeldRule {
 
     /// Whether it admits a frame of `head`.
     fn admits(&self, head: &RxHead) -> bool {
-        let bssid = self.bssid.map(IndividualAddress::get);
-        let by = ReceiveRule::admitting(head, self.address.get(), bssid);
+        let by = ReceiveRule::admitting(head, self.address.get(), self.bss.as_ref());
         !self.filter.intersection(by).is_empty()
     }
 }
@@ -3380,7 +3382,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
                 if let StationHe::Color(color) = he {
                     // The rest of what the MAC holds of the BSS stands, and the report with it.
                     self.values.he = self.values.he.map(|held| match held {
-                        StationHe::Bss(_) => StationHe::Bss(color),
+                        StationHe::Bss { set, .. } => StationHe::Bss { color, set },
                         StationHe::He(association) => StationHe::He(association.in_color(color)),
                         StationHe::Off | StationHe::Color(_) => held,
                     });

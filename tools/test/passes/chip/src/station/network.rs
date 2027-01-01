@@ -771,11 +771,13 @@ fn station<'id, B: Brand, R, S, U>(
     let ReceiveRule::Off(off) = data.rule() else {
         panic!("no rule is set");
     };
+    let Some(network) =
+        oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(address(ACCESS_POINT))
+    else {
+        panic!("the access point has a BSSID");
+    };
     off.set(
-        &StationReceive::Bss {
-            bssid: address(ACCESS_POINT),
-            filter,
-        },
+        &StationReceive::Bss { network, filter },
         InterfaceProtection::Open,
         &mut *port,
     );

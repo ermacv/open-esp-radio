@@ -208,7 +208,9 @@ one, and where it does not the join ends with `HtNotGranted`. The connection not
 mode the station associated in. The port's HE state follows the pinned
 vendor station's two stages (`StationCommand::He`): before authentication
 (and before the BSS's receive configuration) an HE20 join sets the HE BSS
-with the color the scan heard and any other join sets `StationHe::Off`;
+with the color the scan heard and any other join sets `StationHe::Off`. A join of any format to a
+network in a set of BSSIDs sets the HE BSS and its set, for the MAC passes the set's beacons beside the
+words of HE alone;
 after the Association Response, its EDCA parameters and before the link
 starts (the 4-way handshake's frames included) an HE20 association sets
 `StationHe::He`. The leave of an HE BSS sets `Off` before it leaves the
@@ -332,6 +334,13 @@ Module map:
   there are at most 255, that the channel was not measured, that the time of it has passed, or that it cannot (11.8.7).
   What is owed lies in one place of the station's room (`MeasurementReports`); a later request takes the place of what
   was not answered yet.
+  **The beacons of a network may come from another** (a set of BSSIDs; 11.1.3.8): the scan has each network that a frame
+  tells of, and a link knows both addresses (`NamedBss`). What is always the set's (the channel, the color, the time, a
+  switch) is read of the beacon, and the name, the capability, the EDCA set, the power and the group's time of the
+  network's profile in it. A beacon without that profile changes none of these, and holds the link all the same. One that
+  says another size of the set, or has another name in the network's place, is none of the network's: the station does not
+  follow a set that changes, the link falls as of an access point that is gone, and the scan finds the network where it is.
+  An HE request says that the station is able of this (bit 22 of the Extended Capabilities).
   Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
   arenas), the numbers of every frame and the MAC's transmit queues

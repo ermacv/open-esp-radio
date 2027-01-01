@@ -143,28 +143,18 @@ pub struct MacBssidSet {
 
 impl MacBssidSet {
     /// The set of `2^n` BSSIDs, `n` the Max BSSID Indicator, 1 to 8, which is `indicator` and one, whose
-    /// beacon comes from a BSSID that ends in `transmitted`; the station's network is number `index`.
-    /// `None` where the set has no such number.
+    /// beacon comes from a BSSID that ends in `transmitted`, for the station's network, whose BSSID ends in `network`.
     ///
-    /// ```
-    /// use oer_ip_espressif_wifi_mac_block::MacBssidSet;
-    /// use oer_portable_values_bounded::Index;
-    /// let four = Index::constant::<1>();
-    /// assert!(MacBssidSet::new(four, 3, 0x50).is_some());
-    /// assert!(MacBssidSet::new(four, 4, 0x50).is_none());
-    /// ```
-    pub const fn new(indicator: Index<8>, index: u8, transmitted: u8) -> Option<Self> {
+    /// The network's index follows from the two octets, and so every set has it.
+    pub const fn new(indicator: Index<8>, network: u8, transmitted: u8) -> Self {
         // The indicator and one is eight at the most.
         let members = 2_u32.wrapping_shl(indicator.to_u32());
         let [differ, ..] = members.wrapping_sub(1).to_le_bytes();
-        if index > differ {
-            return None;
-        }
-        Some(Self {
+        Self {
             differ,
-            index,
+            index: network.wrapping_sub(transmitted) & differ,
             transmitted,
-        })
+        }
     }
 }
 

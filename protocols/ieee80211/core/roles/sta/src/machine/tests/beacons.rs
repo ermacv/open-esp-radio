@@ -16,8 +16,8 @@ use super::*;
 use crate::link_monitor::tests::POLICY as WATCH;
 
 /// A key of beacons: its number, and the octet that it is of.
-type Key = (BigtkKeyId, u8);
-const OLD: Key = (BigtkKeyId::Six, 0x31);
+pub(super) type Key = (BigtkKeyId, u8);
+pub(super) const OLD: Key = (BigtkKeyId::Six, 0x31);
 const NEW: Key = (BigtkKeyId::Seven, 0x32);
 /// One that the access point never gave.
 const WRONG: Key = (BigtkKeyId::Six, 0x33);
@@ -40,14 +40,14 @@ fn key_data(rsn: Option<&[u8]>, gtk: u8, bigtk: Key, number: u8) -> Vec<u8> {
     plain
 }
 
-fn message3(ptk: &Ptk, counter: u64, bigtk: Key, number: u8) -> Vec<u8> {
+pub(super) fn message3(ptk: &Ptk, counter: u64, bigtk: Key, number: u8) -> Vec<u8> {
     let mut rsn = RSN;
     rsn[20] |= 0x80;
     message3_of(ptk, counter, &key_data(Some(&rsn), 0x99, bigtk, number))
 }
 
 /// `beacon` protected under `key` as the access point's one numbered `number`.
-fn protected(beacon: &[u8], key: Key, number: u8) -> Vec<u8> {
+pub(super) fn protected(beacon: &[u8], key: Key, number: u8) -> Vec<u8> {
     let mut frame = Vec::from(beacon);
     frame.resize(frame.len() + MANAGEMENT_MIC_ELEMENT_LEN, 0);
     let number = oer_portable_values_bounded::bits::U64::new(number.into()).unwrap();
@@ -435,7 +435,10 @@ fn a_network_that_narrowed_is_no_other() {
         let mut beacons = Beacons::Open;
         beacons.install(&RsnBigtk::new(OLD.0, BipPacketNumber::ZERO, &[OLD.1; 16]));
         let aid = AidField::from_bytes([1, 0xc0]);
-        let beacon = parse_sta_beacon(frame, Eui48::new(BSSID), aid, Band::Ghz2_4).unwrap();
+        let address = IndividualAddress::new(Eui48::new(BSSID)).unwrap();
+        let network =
+            oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(address).unwrap();
+        let beacon = parse_sta_beacon(frame, network, aid, Band::Ghz2_4).unwrap();
         assert_ne!(beacon.observation.operation.ht, HtOperationSaid::Nothing);
         assert_eq!(
             beacons.contradicts(&beacon, ours(stands), SSID),

@@ -81,7 +81,7 @@ use core::mem::MaybeUninit;
 use core::num::NonZeroUsize;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::Index;
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee802_wire::IndividualAddress;
 
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
@@ -107,6 +107,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::management_protection::SaQueryTransaction;
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 #[cfg(test)]
 use oer_protocols_ieee80211_wire::qos::Tid;
@@ -2784,39 +2785,21 @@ pub enum ReceiveRule<'a, 'id, I> {
 pub struct NoRule<'a, 'id, I> {
     off: RuleOff<'a, 'id, I>,
     own: IndividualAddress,
-    bss: &'a mut NamedBss,
+    bss: &'a mut Option<NamedBss>,
 }
 
 /// The place of a set rule.
 pub struct SetRule<'a, 'id, I> {
     set: RuleSet<'a, 'id, I>,
-    bss: &'a mut NamedBss,
+    bss: &'a mut Option<NamedBss>,
 }
 
-/// The BSS that a station's receive rule names, whose access point it is linked to or joins.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum NamedBss {
-    None,
-    /// The one of this access point.
-    Of(IndividualAddress),
-}
-
-impl NamedBss {
-    /// Whether it is that of the access point at `address`.
-    fn is_of(self, address: Eui48) -> bool {
-        match self {
-            Self::None => false,
-            Self::Of(bss) => bss.get() == address,
-        }
-    }
-}
-
-/// The BSS that `rule` names.
-fn bss_of<I: InterfaceRole, K>(rule: &I::Receive<K>) -> NamedBss {
+/// The BSS that a station's `rule` names, whose access point it is linked to or joins; `None` where it names none.
+fn bss_of<I: InterfaceRole, K>(rule: &I::Receive<K>) -> Option<NamedBss> {
     match I::receives(rule) {
-        ReceivesOf::Station(StationReceive::Bss { bssid, .. }) => NamedBss::Of(bssid),
+        ReceivesOf::Station(StationReceive::Bss { network, .. }) => Some(network),
         ReceivesOf::Station(StationReceive::OtherBssManagement) | ReceivesOf::AccessPoint(_) => {
-            NamedBss::None
+            None
         }
     }
 }
@@ -2849,7 +2832,7 @@ impl<'id, I: InterfaceRole> SetRule<'_, 'id, I> {
 
     /// End the rule: the address and the rule leave the hardware.
     pub fn end<P: ControlCommands<'id>>(self, port: &mut P) {
-        *self.bss = NamedBss::None;
+        *self.bss = None;
         let _: RuleOff<'_, 'id, I> = self.set.end(port);
     }
 }

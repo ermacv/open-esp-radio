@@ -216,8 +216,7 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     /// network's empty-SSID beacon refreshes the record its probe response
     /// made.
     ///
-    /// A BSS that another one's frame tells of is not taken: a link to it takes its beacons of that other one, and the
-    /// station's link knows its access point's alone.
+    /// A BSS that another one's frame tells of is taken by its own name.
     ///
     /// # Errors
     ///
@@ -251,11 +250,9 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             return Ok(ScanObservation::Ignored);
         };
         let mut most = self.hears(&frame, None, heard, policy, admit, engines)?;
-        if let For::Every = admit {
-            for profile in frame.profiles() {
-                let one = self.hears(&frame, Some(&profile), heard, policy, admit, engines)?;
-                most = most.max(one);
-            }
+        for profile in frame.profiles() {
+            let one = self.hears(&frame, Some(&profile), heard, policy, admit, engines)?;
+            most = most.max(one);
         }
         Ok(most)
     }

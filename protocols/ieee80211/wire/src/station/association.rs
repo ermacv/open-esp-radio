@@ -10,7 +10,7 @@ use super::{
 };
 use crate::address::OwnAddress;
 use crate::channel_switch::{
-    OperatingClass, OperatingClassSaid, SupportedOperatingClasses, station_extended_capabilities,
+    OperatingClass, OperatingClassSaid, StationExtendedCapabilities, SupportedOperatingClasses,
 };
 use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{
@@ -136,9 +136,6 @@ pub struct AssociationCapabilities {
     pub wmm: [u8; 9],
 }
 
-/// The Extended Capabilities element of each request.
-const EXTENDED_CAPABILITIES_LEN: usize = station_extended_capabilities(None).len();
-
 /// The PHY elements a request carries, chosen with its access point
 /// before the request is built: an HE request carries its power elements
 /// by type, and a request of another format carries none.
@@ -210,7 +207,7 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
         + he.len()
         + super::HE_UL_MU_POWER_CAPABILITY_IE_LEN
         + wmm.len()
-        + EXTENDED_CAPABILITIES_LEN
+        + StationExtendedCapabilities::LONGEST
         + RSN_SELECTION_LEN
 };
 
@@ -265,9 +262,9 @@ impl AssociationRequest<'_> {
             &mut fixed,
             &management_header(
                 ASSOCIATION_REQUEST_FRAME_CONTROL,
-                self.access_point.bssid.get(),
+                self.access_point.bssid().get(),
                 self.source.get(),
-                self.access_point.bssid.get(),
+                self.access_point.bssid().get(),
                 self.sequence_number,
             ),
         );
@@ -316,7 +313,7 @@ impl AssociationRequest<'_> {
         let he_ul_mu_power = he_ul_mu_power.map(|value| value.encode());
         // The Extended Capabilities stand before the WMM element, a vendor-specific one, which is the last
         // (IEEE Std 802.11-2024, Table 9-64). The vendor's HE request has them behind it.
-        let extended = station_extended_capabilities(ht_capability);
+        let extended = StationExtendedCapabilities::of(ht_capability, he_capability);
         // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::
         // ieee80211_assoc_req_construct` appends Extended Supported Rates
         // only after the selected RSN and the HE Power Capability.
@@ -347,7 +344,7 @@ impl AssociationRequest<'_> {
             he_ul_mu_power
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
-            &extended,
+            extended.as_slice(),
             if ht_capability.is_some() {
                 &capabilities.wmm
             } else {

@@ -187,7 +187,7 @@ impl<'a> Element<'a> {
 }
 
 /// The complete elements at the front of its octets, one after another, up to one that is cut short.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Elements<'a>(&'a [u8]);
 
 impl<'a> Elements<'a> {

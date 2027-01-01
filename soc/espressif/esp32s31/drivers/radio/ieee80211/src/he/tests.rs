@@ -115,14 +115,59 @@ fn the_mac_holds_what_an_association_says() {
     for (at, one) in given.iter().enumerate() {
         assert!(given[..at].iter().all(|other| other != one), "{at}");
     }
-    let bss = StationHe::Bss(
-        match associated_as(5, 1, HePacketPaddings::all(HePacketPadding::None)) {
+    let bss = StationHe::Bss {
+        color: match associated_as(5, 1, HePacketPaddings::all(HePacketPadding::None)) {
             StationHe::He(association) => association.color(),
             _ => unreachable!(),
         },
-    );
+        set: None,
+    };
     let states = held(&[StationHe::Off, bss]);
     assert_ne!(states[1], states[0], "a BSS is matched");
+
+    // And what it was told of a set of BSSIDs, whether an association came of it or not.
+    let StationHe::Bss { color, .. } = bss else {
+        unreachable!();
+    };
+    let address = |last| {
+        let address = oer_protocols_ieee802_wire::Eui48::new([2, 0, 0, 0, 0, last]);
+        let address = oer_protocols_ieee802_wire::IndividualAddress::new(address).unwrap();
+        oer_protocols_ieee80211_wire::address::Bssid::new(address).unwrap()
+    };
+    let size = oer_protocols_ieee80211_wire::multiple_bssid::BssidSetSize::of_indicator(3);
+    let of_set = |index| BssidSet::new(size.unwrap(), index, address(0x68));
+    let within = |index| StationHe::Bss {
+        color,
+        set: of_set(index),
+    };
+    let association = |index| {
+        let padding = HePacketPaddings::all(HePacketPadding::Us8);
+        match associated_as(5, 1, padding) {
+            StationHe::He(association) => StationHe::He(association.in_set(of_set(index))),
+            _ => unreachable!(),
+        }
+    };
+    let states = held(&[
+        // An association without a set, ended: what the start sets and an association writes again stands from here on.
+        bss,
+        associated_as(5, 1, HePacketPaddings::all(HePacketPadding::Us8)),
+        StationHe::Off,
+        within(5),
+        StationHe::Off,
+        within(5),
+        association(5),
+        StationHe::Off,
+        within(0),
+        association(0),
+        StationHe::Off,
+    ]);
+    for ended in [4, 7, 10] {
+        assert_eq!(states[ended], states[2], "{ended}");
+    }
+    let told = [0, 1, 2, 3, 6, 8, 9].map(|at| &states[at]);
+    for (at, one) in told.iter().enumerate() {
+        assert!(told[..at].iter().all(|other| other != one), "{at}");
+    }
 
     // Whatever the MAC was told of an association, it holds the same once that has ended.
     let states = held(&[

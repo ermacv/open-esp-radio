@@ -13,7 +13,7 @@ use crate::ht::{
     HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_peer_capabilities,
 };
 use crate::management::{BeaconIntervalField, CapabilityInformation};
-use crate::multiple_bssid::{BssidSet, BssidSetSize, MultipleBssid, Profile};
+use crate::multiple_bssid::{BssidSet, BssidSetSize, MultipleBssid, NamedBss, Profile};
 use crate::network_power::NetworkPower;
 use crate::protection::{ErpElements, ErpElementsError};
 use crate::tsf::BeaconInterval;
@@ -167,7 +167,7 @@ pub struct KeptRsn(Stored<RSN_IE_CAPACITY>);
 /// name is the profile's, and the HT and HE Capabilities were read as the format was negotiated.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct JoinRecord {
-    pub bssid: Bssid,
+    pub network: NamedBss,
     pub capability_info: crate::management::CapabilityInformation,
     pub beacon_interval: BeaconInterval,
     pub power: NetworkPower,
@@ -185,7 +185,7 @@ impl JoinRecord {
     /// Of the access point that `record` is of.
     pub fn of(record: &ScanRecord) -> Self {
         Self {
-            bssid: record.bssid,
+            network: record.network(),
             capability_info: record.capability_info,
             beacon_interval: record.beacon_interval,
             power: record.power,
@@ -197,6 +197,11 @@ impl JoinRecord {
             rsn_ie: record.rsn_ie,
             rsnxe: record.rsnxe,
         }
+    }
+
+    /// The network's own BSSID.
+    pub const fn bssid(&self) -> Bssid {
+        self.network.bssid()
     }
 
     pub fn supported_rates_bytes(&self) -> &[u8] {
@@ -281,6 +286,12 @@ impl ScanRecord {
             Beacons::Own => None,
             Beacons::OfSet(size, transmitting) => BssidSet::of(size, transmitting, self.bssid),
         }
+    }
+
+    /// The BSS, and whose beacons tell of it.
+    pub fn network(&self) -> NamedBss {
+        self.set()
+            .map_or(NamedBss::Alone(self.bssid), NamedBss::OfSet)
     }
 
     /// Whether another BSS's beacons tell of this one.

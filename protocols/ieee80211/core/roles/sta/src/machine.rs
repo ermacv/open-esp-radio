@@ -150,6 +150,7 @@ use {
     oer_protocols_ieee80211_wire::{
         data::DataLinkEnds,
         management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, ProbeRequest},
+        multiple_bssid::NamedBss,
         rates::MembershipSelector,
         scan::JoinRecord,
         security::{AssociationAkm, AssociationSecurity, LinkSecurity, RsnAssociation, SaePwe},
@@ -1096,7 +1097,7 @@ enum Change<C: InstanceChannel> {
 }
 
 impl<C: InstanceChannel> State<C> {
-    /// The access point `bssid` on `channel` took the station, as its `association` says: its own frames go at `rate`. The
+    /// The access point of `network` on `channel` took the station, as its `association` says: its own frames go at `rate`. The
     /// link is open: what a protected one is, is written behind it into its field ([`Link::begins`]).
     ///
     /// Of its own, over a state that has nothing to let go: so the membership is made where it stays, field by field, and
@@ -1104,7 +1105,7 @@ impl<C: InstanceChannel> State<C> {
     #[inline(never)]
     fn associated(
         &mut self,
-        (bssid, channel, rate, qos): (Bssid, C, LegacyRate, PeerQos),
+        (network, channel, rate, qos): (NamedBss, C, LegacyRate, PeerQos),
         association_id: AidField,
         peer: &Peer,
         edca: SupportedEdca<C::Caps>,
@@ -1113,7 +1114,7 @@ impl<C: InstanceChannel> State<C> {
         *self = Self::Idle;
         *self = Self::Associated(Associated {
             member: Membership {
-                bssid,
+                network,
                 channel,
                 rate,
                 association_id,
@@ -1131,8 +1132,8 @@ impl<C: InstanceChannel> State<C> {
     /// The access point that the station is in or on its way into.
     const fn joined(&self) -> Option<Bssid> {
         match self {
-            Self::Join(join) => Some(join.access_point.bssid),
-            Self::Associated(associated) => Some(associated.member.bssid),
+            Self::Join(join) => Some(join.access_point.bssid()),
+            Self::Associated(associated) => Some(associated.member.network.bssid()),
             Self::Idle | Self::Scan(_) | Self::Leave(_) | Self::Report(_) | Self::Finished(_) => {
                 None
             }
@@ -1479,7 +1480,8 @@ struct Associated<C: InstanceChannel> {
 
 /// What the association made.
 struct Membership<C: InstanceChannel> {
-    bssid: Bssid,
+    /// The network, and whose beacons tell of it.
+    network: NamedBss,
     channel: C,
     /// The rate of the station's own frames, which every station of the BSS receives.
     rate: LegacyRate,
@@ -2118,9 +2120,9 @@ fn link_made<C: InstanceChannel>(
     // How its data is protected is the interface's to say, by the receive rule that the join set before
     // its Authentication: open data has no way through a protected one before its key.
     let ends = if associated.format.he().is_some() {
-        DataLinkEnds::to_he_access_point(own, member.bssid, member.qos)
+        DataLinkEnds::to_he_access_point(own, member.network.bssid(), member.qos)
     } else {
-        DataLinkEnds::to_access_point(own, member.bssid, member.qos)
+        DataLinkEnds::to_access_point(own, member.network.bssid(), member.qos)
     };
     let made = LinkFacts::Made(oer_protocols_ieee80211_core_datapath::plane::DataLink {
         bss: member.bss,
@@ -3196,7 +3198,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             {
                 if let Some(connect) = self.commands.awaited(StaCommand::Connect) {
                     connect.ends(StaCommandOutcome::Connected {
-                        bssid: member.bssid,
+                        bssid: member.network.bssid(),
                         channel: member.channel.channel(),
                         phy: member.peer.associated.format.mode(),
                         demand: member.peer.associated.demand,
@@ -3971,7 +3973,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         None => leave_keyed(
                             StaDisconnectReason::Arbiter(reason),
                             reason_code.map(|reason_code| Deauthentication {
-                                bssid: member.bssid,
+                                bssid: member.network.bssid(),
                                 rate: member.rate,
                                 reason_code,
                                 // It has no key yet to go under.
@@ -4614,7 +4616,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// The join's authentication, which is made in the join's place: a cached key's by the Open System, else an SAE
     /// exchange.
     fn begin_authentication(&mut self, join: &mut Join<C>) -> Change<C> {
-        let bssid = join.access_point.bssid;
+        let bssid = join.access_point.bssid();
         let profile = self.profile;
         let sae = match join.rsn.security() {
             AssociationSecurity::Rsn(RsnAssociation {
@@ -4680,7 +4682,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
     /// none, so a refusal behind that exchange ends the join.
     fn exchanges_anew(&mut self, join: &mut Join<C>) -> Option<Change<C>> {
         join.rsn = join.rsn.without_pmkid()?;
-        self.pmksa.remove(join.access_point.bssid);
+        self.pmksa.remove(join.access_point.bssid());
         Some(self.begin_authentication(join))
     }
 
@@ -4688,7 +4690,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         match event {
             StaSaeEvent::Going => Change::Keep,
             StaSaeEvent::Authenticated(keys) => {
-                let bssid = join.access_point.bssid;
+                let bssid = join.access_point.bssid();
                 self.pmksa.insert(Pmksa::new(
                     bssid,
                     self.profile.ssid.clone(),
@@ -4709,7 +4711,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 oer_protocols_ieee80211_wire::security::LinkProtection::Ccmp
             }
         };
-        let bssid = join.access_point.bssid;
+        let bssid = join.access_point.bssid();
         let runtime = StaAssociationRuntime::new(
             self.config.address,
             bssid,
@@ -4802,7 +4804,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Received::Data(header) => header,
         };
         let bssid = match &*state {
-            State::Associated(associated) => associated.member.bssid,
+            State::Associated(associated) => associated.member.network.bssid(),
             State::Idle
             | State::Scan(_)
             | State::Join(_)
@@ -4927,7 +4929,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
             State::Join(join) => {
                 // Each step changes where it lies.
-                let bssid = join.access_point.bssid;
+                let bssid = join.access_point.bssid();
                 match &mut join.step {
                     JoinStep::Sae(authentication) => {
                         let event =
@@ -4993,7 +4995,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 // handshake's deadline alone.
                 let disconnect = match kept.association.group_management() {
                     Some(_) => None,
-                    None => peer_disconnect(frame, self.config.address, member.bssid),
+                    None => peer_disconnect(frame, self.config.address, member.network.bssid()),
                 };
                 match disconnect {
                     Some(reason_code) => {
@@ -5043,9 +5045,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     management: ManagementFrames::Protected(protection),
                     ..
                 },
-            ) => protection
-                .beacons
-                .believes(lent.engines.aes(), management, member.bssid)?,
+            ) => protection.beacons.believes(
+                lent.engines.aes(),
+                management,
+                member.network.told_by(),
+            )?,
             Protected::Rsn(..) | Protected::Open => Believed::Whole,
         };
         match believed {
@@ -5064,7 +5068,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     Integrity::of(meta.common().crypto),
                     management,
                     self.config.address,
-                    member.bssid,
+                    member.network.bssid(),
                 ) {
                     Some(ManagementEvent::Disconnect(reason)) => Some(reason),
                     Some(ManagementEvent::Query(query)) => {
@@ -5100,7 +5104,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                         // at once (IEEE Std 802.11-2024, 11.13).
                         if to_one(frame)
                             && matches!(
-                                peer_disconnect(frame, self.config.address, member.bssid),
+                                peer_disconnect(frame, self.config.address, member.network.bssid()),
                                 Some(
                                     ReasonCode::INVALID_CLASS2_FRAME
                                         | ReasonCode::INVALID_CLASS3_FRAME
@@ -5120,13 +5124,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 }
             }
             None => {
-                if let Some(action) =
-                    block_ack::unprotected_action(management, self.config.address, member.bssid)
-                    && let Some(tx) = self.tx_agreements.as_deref_mut()
+                if let Some(action) = block_ack::unprotected_action(
+                    management,
+                    self.config.address,
+                    member.network.bssid(),
+                ) && let Some(tx) = self.tx_agreements.as_deref_mut()
                 {
                     tx.heard(action);
                 }
-                peer_disconnect(frame, self.config.address, member.bssid)
+                peer_disconnect(frame, self.config.address, member.network.bssid())
             }
         };
         if let Some(reason_code) = disconnect {
@@ -5188,7 +5194,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             Some(protection) if protection.beacons.are_protected() => None,
             _ => open_action(
                 management,
-                member.bssid,
+                member.network.bssid(),
                 management_frame_protection(connected.seen()),
             ),
         };
@@ -5203,12 +5209,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         {
             self.spectrum_asked((member, connected), request, meta, now);
         }
-        let beacon = parse_sta_beacon(
-            frame,
-            member.bssid.get(),
-            member.association_id,
-            stands.band(),
-        );
+        let beacon = parse_sta_beacon(frame, member.network, member.association_id, stands.band());
         // Behind the news of a move a beacon names the channel that it goes to.
         if let (Ok(beacon), Moves::Stays | Moves::Arrived | Moves::Widens { .. }) =
             (&beacon, &connected.connected.moves)
@@ -5227,6 +5228,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 Some(ReasonCode::UNSPECIFIED),
             ));
         }
+        // A set whose indices have moved has another network in the place of ours: it tells nothing of ours, and the link
+        // falls as of an access point that is gone (11.1.3.8.6).
+        if beacon.as_ref().is_ok_and(|beacon| {
+            member.network.told_by() != member.network.bssid()
+                && names_another(beacon, &self.profile.ssid)
+        }) {
+            return Ok(Change::Keep);
+        }
         // One that names another channel was sent there: the network went, and nobody is here to be
         // heard. It is gone after as it had said so.
         if let Ok(StaBeaconFrame { observation, .. }) = &beacon
@@ -5239,9 +5248,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             }
             return Ok(Change::Keep);
         }
-        // A Probe Response of its own says as much of it as a beacon.
+        // A Probe Response of its own says as much of it as a beacon. One of a set is the transmitting network's, and does
+        // not say that the others are there.
         let answers = management.subtype() == ManagementSubtype::ProbeResponse
-            && management.is_of(member.bssid);
+            && management.is_of(member.network.bssid());
         if (beacon.is_ok() || answers)
             && let Standing::Stands(watch) = &mut connected.standing
         {
@@ -5258,7 +5268,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
         if let Ok(beacon) = beacon {
             member.peer.associated.beacons = beacon.observation.interval;
-            member.power = beacon.power(stands.primary());
+            // A beacon of a set may leave the network out: what it said last stands.
+            if let Some(power) = beacon.power(stands.primary()) {
+                member.power = power;
+            }
             member.spectrum.clock = Some((beacon.observation.timestamp, now));
             if let Some(Ok(switch)) = beacon.observation.channel_switch {
                 self.switches(member, connected, switch, now);
@@ -5318,7 +5331,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 let to_us = management.header().receiver() == self.config.address.get()
                     || !to_one(management.frame());
                 if to_us && let Some(says) = coexistence_action(management) {
-                    let from = match management.is_of(member.bssid) {
+                    let from = match management.is_of(member.network.bssid()) {
                         true => overlap::From::AccessPoint,
                         false => overlap::From::Another,
                     };
@@ -5329,7 +5342,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             _ => return None,
         }
         let says = BssCoexistence::of_beacon(management.frame())?;
-        if management.header().address3() == member.bssid.get() {
+        if management.header().address3() == member.network.told_by().get() {
             return Some(says);
         }
         let configured = self
@@ -5658,7 +5671,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             return (Change::Keep, ActionProgress::Wait);
         };
         let sent = self.encode_eapol(
-            (member.bssid, member.qos),
+            (member.network.bssid(), member.qos),
             AcAdmission::from_edca(member.bss.edca.get().wmm()),
             (EapolProtection::Open, &owed.message()),
             (member.rate, handshake.deadline.deadline()),
@@ -5731,7 +5744,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             protection,
         };
         let brings = Brings {
-            link_key: Some(new_key(member.bssid, pairwise.into_key())),
+            link_key: Some(new_key(member.network.bssid(), pairwise.into_key())),
             group_word,
         };
         step.connects(
@@ -5839,7 +5852,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Standing::Tells = connected.standing {
             connected.standing = Standing::Reports;
             let notice = StaNotice::Connected {
-                bssid: member.bssid,
+                bssid: member.network.bssid(),
                 channel: member.channel.channel(),
                 phy: member.peer.associated.format.mode(),
                 security: connected.seen().security(),
@@ -6055,7 +6068,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let asks = match to {
             _ if silent => None,
             ProbeTo::AccessPoint => Some(Asks::Bss(
-                member.bssid,
+                member.network.bssid(),
                 member.rate,
                 member.channel.channel(),
             )),
@@ -6101,7 +6114,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let query = management.turn(now, &self.config.policy.sa_query)?;
         match self.encode_management(
             StaManagementSubtype::Action,
-            member.bssid,
+            member.network.bssid(),
             &query.encode(),
             (member.rate, self.lasts(now)),
             TxPurpose::Connected(Sending::SaQuery),
@@ -6174,7 +6187,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let given = |this: &mut Self, body: &[u8]| {
             this.encode_management(
                 StaManagementSubtype::Action,
-                member.bssid,
+                member.network.bssid(),
                 body,
                 going,
                 TxPurpose::Connected(Sending::Spectrum),
@@ -6233,7 +6246,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let protection = management_frame_protection(connected.seen());
         let made = self.encode_management(
             StaManagementSubtype::Action,
-            member.bssid,
+            member.network.bssid(),
             &delba.body(),
             (member.rate, self.lasts(now)),
             TxPurpose::Connected(Sending::Delba),
@@ -6285,7 +6298,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let admission = AcAdmission::from_edca(member.bss.edca.get().wmm());
         match self.encode_eapol(
-            (member.bssid, member.qos),
+            (member.network.bssid(), member.qos),
             admission,
             (protection, &message),
             (member.rate, until),
@@ -6404,7 +6417,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let admission = AcAdmission::from_edca(member.bss.edca.get().wmm());
         match self.encode_eapol(
-            (member.bssid, member.qos),
+            (member.network.bssid(), member.qos),
             admission,
             (response.protection, &message),
             (member.rate, until),
@@ -6458,7 +6471,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         };
         let message = rsn.supplicant.answer(keys.group.response());
         let message = self.encode_eapol(
-            (member.bssid, member.qos),
+            (member.network.bssid(), member.qos),
             AcAdmission::from_edca(member.bss.edca.get().wmm()),
             (EapolProtection::Pairwise, &message),
             (member.rate, until),
@@ -6471,7 +6484,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 connected.transmission = Transmission::Busy;
                 let key = Ccmp128Key::new(keys.pairwise.key().as_bytes());
                 let brings = Brings {
-                    link_key: Some(new_key(member.bssid, key)),
+                    link_key: Some(new_key(member.network.bssid(), key)),
                     group_word: group,
                 };
                 let message = self.courier.with(message, With::Delivered(brings));
@@ -6505,7 +6518,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 // A Public Action frame is not robust: it goes open on a protected link too.
                 self.encode_management(
                     StaManagementSubtype::Action,
-                    member.bssid,
+                    member.network.bssid(),
                     body,
                     (member.rate, self.lasts(now)),
                     TxPurpose::Connected(Sending::Overlaps),
@@ -6560,7 +6573,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             progress => return Ok(progress),
         }
         let link = member.peer.associated.format;
-        let bssid = member.bssid;
+        let network = member.network;
         let home = member.channel;
         let protection = match &connected.protected {
             Protected::Open => InterfaceProtection::Open,
@@ -6575,7 +6588,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             background.step = match step {
                 // The network's own channel: no absence.
                 BackgroundStep::NeedAbsence if background.visit.channel == home => {
-                    owed = self.configure(bss_rules(bssid, Rules::<C::Caps>::WIDENED, protection));
+                    owed =
+                        self.configure(bss_rules(network, Rules::<C::Caps>::WIDENED, protection));
                     behind(&owed, step, BackgroundStep::AwaitWidened)
                 }
                 BackgroundStep::NeedAbsence => {
@@ -6619,7 +6633,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                 }
                 BackgroundStep::NeedHome => {
-                    owed = self.configure(bss_rules(bssid, Rules::<C::Caps>::MEMBER, protection));
+                    owed = self.configure(bss_rules(network, Rules::<C::Caps>::MEMBER, protection));
                     behind(&owed, step, BackgroundStep::AwaitHome)
                 }
                 BackgroundStep::NeedWake if (connected.transmission == Transmission::Free) => {
@@ -6643,7 +6657,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                 }
                 BackgroundStep::Narrow => {
-                    owed = self.configure(bss_rules(bssid, Rules::<C::Caps>::MEMBER, protection));
+                    owed = self.configure(bss_rules(network, Rules::<C::Caps>::MEMBER, protection));
                     behind(&owed, step, BackgroundStep::AwaitNarrowed)
                 }
                 step => step,
@@ -6765,7 +6779,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         // Each is made where it is given: a step held here would be copied out.
         let wait = || (Change::Keep, ActionProgress::Wait);
         let leave = |reason| (leave_unkeyed(reason), ActionProgress::Transition);
-        let bssid = join.access_point.bssid;
+        let bssid = join.access_point.bssid();
         let JoinStep::Sae(authentication) = &mut join.step else {
             return wait();
         };
@@ -6869,31 +6883,34 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let owed = match &mut join.step {
             // Before authentication, as the vendor station's connect does
             // (`libnet80211.a[wl_cnx.o]::cnx_connect_to_bss`): an HE20 join's
-            // HE BSS with the color the scan heard, `Off` for any other.
+            // HE BSS with the color the scan heard, `Off` for any other. The beacons of a set of BSSIDs come beside the
+            // words of HE alone, so a join of any format has them there.
             JoinStep::NeedHe => {
-                let he = if matches!(join.phy, NegotiatedPhy::He { .. }) {
-                    match oer_protocols_ieee80211_wire::he::parse_he_operation(
-                        join.access_point.he_operation_ie_bytes(),
-                    )
-                    .ok()
-                    .as_ref()
-                    .map(HeBssColor::of)
-                    {
-                        Some(color) => StationHe::Bss(color),
-                        None => {
-                            return (
-                                leave_unkeyed(StaDisconnectReason::HeNotGranted),
-                                ActionProgress::Transition,
-                            );
-                        }
+                let set = join.access_point.network.set();
+                let color = oer_protocols_ieee80211_wire::he::parse_he_operation(
+                    join.access_point.he_operation_ie_bytes(),
+                )
+                .ok()
+                .as_ref()
+                .map(HeBssColor::of);
+                let he = match (join.phy, color, set) {
+                    (NegotiatedPhy::He { .. }, None, _) => {
+                        return (
+                            leave_unkeyed(StaDisconnectReason::HeNotGranted),
+                            ActionProgress::Transition,
+                        );
                     }
-                } else {
-                    StationHe::Off
+                    (NegotiatedPhy::He { .. }, Some(color), set) => StationHe::Bss { color, set },
+                    (_, color, Some(set)) => StationHe::Bss {
+                        color: color.unwrap_or(HeBssColor::UNUSED),
+                        set: Some(set),
+                    },
+                    (_, _, None) => StationHe::Off,
                 };
                 let command = self.courier.he(he);
                 if command.is_some() {
                     *self.he = match he {
-                        StationHe::Bss(color) => HeldHe::Of(color),
+                        StationHe::Bss { color, .. } => HeldHe::Of(color),
                         _ => HeldHe::None,
                     };
                     join.step = JoinStep::NeedPower;
@@ -6919,7 +6936,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     AssociationSecurity::Rsn(rsn) => InterfaceProtection::Ccmp128(rsn.spp),
                 };
                 let receive = bss_rules(
-                    join.access_point.bssid,
+                    join.access_point.network,
                     Rules::<C::Caps>::MEMBER,
                     protection,
                 );
@@ -6932,7 +6949,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             JoinStep::Authenticate(authentication, _)
                 if authentication.owes_request() && self.courier.has_block() =>
             {
-                let bssid = join.access_point.bssid;
+                let bssid = join.access_point.bssid();
                 let source = self.config.address;
                 let Some(rate) = before_link(join.channel.channel()) else {
                     return (
@@ -7057,7 +7074,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let format = &association.peer.associated.format;
                     let (he, held) = match format.he() {
                         Some(he) => (
-                            StationHe::He(he.association),
+                            StationHe::He(he.association.in_set(join.access_point.network.set())),
                             HeldHe::Of(he.association.color()),
                         ),
                         None => (StationHe::Off, HeldHe::None),
@@ -7105,7 +7122,8 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             edca,
             ref key,
         } = association;
-        let bssid = join.access_point.bssid;
+        let network = join.access_point.network;
+        let bssid = network.bssid();
         let channel = join.channel;
         // Its management frames and the engine's go at a rate that every station of the BSS has.
         let basic = &peer.associated.protection.basic_rates;
@@ -7117,7 +7135,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         } else {
             PeerQos::Qos
         };
-        let own = (bssid, channel, rate, qos);
+        let own = (network, channel, rate, qos);
         let spectrum = Spectrum {
             managed: join.access_point.capability_info.spectrum_management(),
             power: join.power,
@@ -7439,18 +7457,21 @@ fn agreements_room<T: StaTypes, C: InstanceChannel>(
     }
 }
 
-/// The network's receive rules of `filter` for `bssid`, its protected frames treated as
+/// The receive rules of `filter` for `network`, its protected frames treated as
 /// `protection` says.
 fn bss_rules<K>(
-    bssid: Bssid,
+    network: NamedBss,
     filter: SupportedFilter<K, StationRole>,
     protection: InterfaceProtection,
 ) -> (StationReceive<K>, InterfaceProtection) {
-    let rule = StationReceive::Bss {
-        bssid: bssid.individual(),
-        filter,
-    };
-    (rule, protection)
+    (StationReceive::Bss { network, filter }, protection)
+}
+
+/// Whether `beacon` tells of its network by another name than `ssid`. A hidden one, empty or of zeroes, says nothing.
+fn names_another(beacon: &StaBeaconFrame<'_>, ssid: &[u8]) -> bool {
+    beacon
+        .ssid()
+        .is_some_and(|name| name.iter().any(|octet| *octet != 0) && name != ssid)
 }
 
 /// Why a station whose association failed is not connected.
@@ -7553,7 +7574,7 @@ fn leave_handshake_because<C: InstanceChannel>(
     leave_keyed(
         reason,
         Some(Deauthentication {
-            bssid: member.bssid,
+            bssid: member.network.bssid(),
             rate: member.rate,
             reason_code,
             // It has no key yet to go under.
@@ -7567,7 +7588,7 @@ fn leave_connected<C: InstanceChannel>(
     reason: StaDisconnectReason,
     reason_code: Option<ReasonCode>,
 ) -> Change<C> {
-    let bssid = member.bssid;
+    let bssid = member.network.bssid();
     let protection = management_frame_protection(link);
     Change::Leave {
         reason,
