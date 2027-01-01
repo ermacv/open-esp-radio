@@ -636,7 +636,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
     fn probed<M>(&mut self, view: &Received<'_, M>, own: IndividualAddress) {
         if let BssIs::Runs(bss) = &mut self.bss
             && let Some(ApManagementRequest::Probe { peer, ssid }) =
-                parse_ap_management_request(&bss.facts.says.advertisement, view.bytes, own.get())
+                parse_ap_management_request(bss.facts.says.advertisement, view.bytes, own.get())
         {
             bss.looked_for(peer, ssid);
         }

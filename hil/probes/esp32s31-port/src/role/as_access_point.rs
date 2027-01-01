@@ -139,7 +139,7 @@ static COUNTRY: BssCountry = {
 fn says() -> Option<BssSays> {
     Some(BssSays {
         he: None,
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
         channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT)?,
         country: &COUNTRY,

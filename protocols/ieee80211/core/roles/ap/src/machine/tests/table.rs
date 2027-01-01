@@ -243,17 +243,16 @@ const HE: HeAdvertisement = HeAdvertisement::new(
     HeMcsNssSupport::Mcs0To7,
 );
 
-/// An access point of `he` whose network of `width` is on its way, and the color that its data goes by.
+const WITH_HE: Advertisement = ADVERTISEMENT.with_he(HE);
+
+/// An access point of `advertisement` whose network of `width` is on its way, and the color that its data goes by.
 fn of_he<'p>(
     place: &'p mut MaybeUninit<ApRoom<'p>>,
-    he: Option<HeAdvertisement>,
+    advertisement: &'static Advertisement,
     width: ChannelWidth,
 ) -> (Bench<'p>, Option<u8>) {
     let config = ApConfig {
-        advertisement: match he {
-            Some(he) => ADVERTISEMENT.with_he(he),
-            None => ADVERTISEMENT,
-        },
+        advertisement,
         ..config()
     };
     let mut bench = Bench::by(place, config, permits(AP_FRAME_CAPACITY));
@@ -279,9 +278,9 @@ fn of_he<'p>(
 fn a_network_of_20_mhz_has_the_access_point_s_he_and_a_color() {
     use ChannelWidth::{Mhz20, Mhz40Above};
     for (he, width, colored) in [
-        (Some(HE), Mhz20, true),
-        (Some(HE), Mhz40Above, false),
-        (None, Mhz20, false),
+        (&WITH_HE, Mhz20, true),
+        (&WITH_HE, Mhz40Above, false),
+        (&ADVERTISEMENT, Mhz20, false),
     ] {
         let mut slot = MaybeUninit::uninit();
         let (_, color) = of_he(&mut slot, he, width);
@@ -302,11 +301,11 @@ fn a_client_is_served_by_he_where_both_have_it() {
     // It receives no HE-MCS of one stream.
     deaf[20] = 0xff;
     for (access_point, ht, he, expected) in [
-        (Some(HE), &ht[..], &whole[..], PhyFormat::He),
-        (Some(HE), &ht, &[], PhyFormat::Ht),
-        (Some(HE), &ht, &deaf, PhyFormat::Ht),
-        (Some(HE), &[], &whole, PhyFormat::NonHt),
-        (None, &ht, &whole, PhyFormat::Ht),
+        (&WITH_HE, &ht[..], &whole[..], PhyFormat::He),
+        (&WITH_HE, &ht, &[], PhyFormat::Ht),
+        (&WITH_HE, &ht, &deaf, PhyFormat::Ht),
+        (&WITH_HE, &[], &whole, PhyFormat::NonHt),
+        (&ADVERTISEMENT, &ht, &whole, PhyFormat::Ht),
     ] {
         let mut slot = MaybeUninit::uninit();
         let (mut bench, _) = of_he(&mut slot, access_point, ChannelWidth::Mhz20);
