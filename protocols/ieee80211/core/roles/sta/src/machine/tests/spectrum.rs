@@ -14,7 +14,7 @@ fn managed(constraint: u8, time: u64) -> Vec<u8> {
 }
 
 /// A link without keys to the network of `beacon`.
-fn linked<'id>(mint: Mint<'id, TestPools>, beacon: &[u8]) -> World<'id> {
+pub(super) fn linked<'id>(mint: Mint<'id, TestPools>, beacon: &[u8]) -> World<'id> {
     let mut world = World::new(mint, 3);
     super::he_join::join(&mut world, 0, 1, beacon);
     world.receive(at(31), &open_association_response());
@@ -23,7 +23,7 @@ fn linked<'id>(mint: Mint<'id, TestPools>, beacon: &[u8]) -> World<'id> {
 }
 
 /// An Action frame of the access point's to the station.
-fn asks(body: &[u8]) -> Vec<u8> {
+pub(super) fn asks(body: &[u8]) -> Vec<u8> {
     let mut frame = super::switch::action(body);
     frame[4..10].copy_from_slice(&LOCAL);
     frame
