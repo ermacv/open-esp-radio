@@ -1,0 +1,12 @@
+scenario a-lease-taken-back
+of station
+
+there
+  address leased for 7200 s
+
+# The server refuses the renewal, and the station begins anew: it asks everyone, takes the offer and has its address again.
+go
+  peer 1 takes the address back
+  3600 s pass
+  air ends
+  expect the address is leased

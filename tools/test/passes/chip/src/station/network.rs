@@ -43,6 +43,8 @@ use oer_soc_espressif_esp32s31_ieee80211::{
     STAGING, WINDOW,
 };
 
+use oer_tools_test_passes_told::IS_LEASED;
+
 use crate::link;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
@@ -303,7 +305,11 @@ fn station<'id, B: Brand, R, S, U>(
         level: &level,
         meanwhile: &meanwhile,
     };
-    let interface = link::joins();
+    let interface = if way == Way::Told && crate::says::told(IS_LEASED) != 0 {
+        link::asks()
+    } else {
+        link::joins()
+    };
     plays::<link::OfAStation, _, _, _>(
         (right, interface),
         &mut cut,

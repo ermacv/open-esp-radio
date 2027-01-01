@@ -80,6 +80,17 @@ pub(crate) enum Step {
     /// So many microseconds pass.
     Passes(u32),
     Nothing,
+    /// So many clients ask for an address each, from the first on.
+    Asks {
+        first: u8,
+        among: u8,
+    },
+    /// A client renews the address that it has.
+    Renews(u8),
+    /// The server of the station's lease refuses the next that it is asked.
+    TakesBack,
+    /// An address was given in this go.
+    IsLeased,
 }
 
 /// A scenario in the subject's terms, with the line of each step.
@@ -90,6 +101,8 @@ pub(crate) struct Play {
     pub(crate) linked: u8,
     /// Which way a frame of the other side goes.
     pub(crate) way: Way,
+    /// The seconds of a station's lease, if its address is leased.
+    pub(crate) lease: Option<u32>,
     pub(crate) before: Vec<(usize, Step)>,
     pub(crate) go: Vec<(usize, Step)>,
 }
@@ -102,6 +115,7 @@ impl Play {
             Step::Lands { count, .. } | Step::Gives { count, .. } | Step::Writes { count, .. } => {
                 *count
             }
+            Step::Asks { among, .. } => (*among).into(),
             _ => 0,
         });
         counts.sum::<u32>().max(1)
@@ -189,6 +203,15 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
         ["program", "reads"] => return Ok(Step::Reads),
         ["air", "ends"] => return Ok(Step::AirEnds),
         ["expect", "the", "air", "is", "empty"] => return Ok(Step::AirIsEmpty),
+        ["expect", "the", "address", "is", "leased"] if plays == STATION => {
+            return Ok(Step::IsLeased);
+        }
+        ["each", "client", "asks", "for", "an", "address"] if plays == ACCESS_POINT => {
+            return Ok(Step::Asks {
+                first: 0,
+                among: linked,
+            });
+        }
         ["nobody", "has", "anything"] => return Ok(Step::Nothing),
         [many, unit, "pass"] => {
             let unit = match *unit {
@@ -240,6 +263,12 @@ fn step(line: &Line, plays: &str, linked: u8) -> std::result::Result<Step, &'sta
     match does {
         ["sleeps"] if plays == ACCESS_POINT => Ok(Step::Sleeps(from)),
         ["wakes"] if plays == ACCESS_POINT => Ok(Step::Wakes(from)),
+        ["asks", "for", "an", "address"] if plays == ACCESS_POINT => Ok(Step::Asks {
+            first: from,
+            among: 1,
+        }),
+        ["renews", "its", "address"] if plays == ACCESS_POINT => Ok(Step::Renews(from)),
+        ["takes", "the", "address", "back"] if plays == STATION => Ok(Step::TakesBack),
         ["connects", "stream", "1"] => Ok(Step::Connects(from)),
         ["connects", "stream", _] => Err("the image has one stream"),
         ["sends", what @ ..] => {
@@ -325,6 +354,7 @@ fn of_the_stream(
 pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
     debug_assert!([ACCESS_POINT, STATION].contains(&plays));
     let mut linked = 1;
+    let mut lease = None;
     for line in &scenario.there {
         match line.words().as_slice() {
             ["clients", _] if plays != ACCESS_POINT => {
@@ -333,6 +363,13 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
             ["clients", many] => match number(many) {
                 Some(many) if many != 0 => linked = many,
                 _ => return scenario.refuse(line.at, "there is a client at the least"),
+            },
+            ["address", "leased", "for", _, "s"] if plays != STATION => {
+                return scenario.refuse(line.at, "an access point has its own address");
+            }
+            ["address", "leased", "for", seconds, "s"] => match number(seconds) {
+                Some(seconds) if seconds != 0 => lease = Some(seconds),
+                _ => return scenario.refuse(line.at, "a lease lasts for some seconds"),
             },
             _ => return scenario.refuse(line.at, "it is nothing that is there with a radio"),
         }
@@ -352,9 +389,15 @@ pub(crate) fn play(scenario: &Scenario, plays: &str) -> Result<Play> {
         } else {
             Way::FromTheSystem
         },
+        lease,
         before: steps(&scenario.before)?,
         go: steps(&scenario.go)?,
     };
+    for (at, step) in play.before.iter().chain(&play.go) {
+        if lease.is_none() && matches!(step, Step::TakesBack | Step::IsLeased) {
+            return scenario.refuse(*at, "the station has its own address");
+        }
+    }
     // Whose the stream is, once it is open.
     let mut whose = None;
     for (at, step) in &play.before {
@@ -446,6 +489,18 @@ mod tests {
             (
                 STATION,
                 "# none",
+                "expect the address is leased",
+                "a.pass:6: the station has its own address",
+            ),
+            (
+                ACCESS_POINT,
+                "address leased for 120 s",
+                "air ends",
+                "a.pass:4: an access point has its own address",
+            ),
+            (
+                STATION,
+                "# none",
                 "peer 1 sends 8 segments of stream 1",
                 "a.pass:6: nobody connected the stream",
             ),
@@ -532,7 +587,7 @@ mod tests {
     }
 
     /// The scenarios of the tree, which are the subject here.
-    const TREE: [(&str, &str); 12] = [
+    const TREE: [(&str, &str); 16] = [
         ("an-echo.pass", include_str!("../../scenarios/an-echo.pass")),
         ("echoes.pass", include_str!("../../scenarios/echoes.pass")),
         (
@@ -558,6 +613,22 @@ mod tests {
         (
             "sent-with-a-loss.pass",
             include_str!("../../scenarios/sent-with-a-loss.pass"),
+        ),
+        (
+            "a-lease-given.pass",
+            include_str!("../../scenarios/a-lease-given.pass"),
+        ),
+        (
+            "a-lease-kept.pass",
+            include_str!("../../scenarios/a-lease-kept.pass"),
+        ),
+        (
+            "a-lease-renewed.pass",
+            include_str!("../../scenarios/a-lease-renewed.pass"),
+        ),
+        (
+            "a-lease-taken-back.pass",
+            include_str!("../../scenarios/a-lease-taken-back.pass"),
         ),
         ("nothing.pass", include_str!("../../scenarios/nothing.pass")),
         (
@@ -672,5 +743,10 @@ mod tests {
         used(|step| matches!(step, Step::Wakes(_)));
         used(|step| matches!(step, Step::Passes(_)));
         used(|step| matches!(step, Step::Nothing));
+        used(|step| matches!(step, Step::Asks { among: 1, .. }));
+        used(|step| matches!(step, Step::Asks { among: 2.., .. }));
+        used(|step| matches!(step, Step::Renews(_)));
+        used(|step| matches!(step, Step::TakesBack));
+        used(|step| matches!(step, Step::IsLeased));
     }
 }

@@ -1,0 +1,11 @@
+scenario a-lease-given
+of access point
+
+there
+  clients 1 4 8
+
+# Clients that join at once: each asks, takes what it is offered and has it. From the second go on the server knows them. It owes
+# eight answers at the most, and a client past them asks again.
+go
+  each client asks for an address
+  air ends
