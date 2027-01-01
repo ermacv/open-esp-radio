@@ -49,7 +49,17 @@ pub fn steady(address: Ipv4Addr, count: u32) -> Result<Vec<u32>, Failure> {
 
 /// The same, one each `period`.
 pub fn each(address: Ipv4Addr, count: u32, period: Duration) -> Result<Vec<u32>, Failure> {
-    let trips = series(address, count, period, NUMBER)?;
+    each_from(Ipv4Addr::UNSPECIFIED, address, count, period)
+}
+
+/// The same from `own`, one of this host's addresses, which chooses the way.
+pub fn each_from(
+    own: Ipv4Addr,
+    address: Ipv4Addr,
+    count: u32,
+    period: Duration,
+) -> Result<Vec<u32>, Failure> {
+    let trips = series((own, address), count, period, NUMBER)?;
     Ok((0..count)
         .filter(|number| !trips.contains_key(number))
         .collect())
@@ -57,7 +67,12 @@ pub fn each(address: Ipv4Addr, count: u32, period: Duration) -> Result<Vec<u32>,
 
 /// [`QUICK`] datagrams, one each 20 ms: the round trips of those that came back, in microseconds.
 pub fn quick(address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
-    let trips = series(address, QUICK.into(), QUICK_PERIOD, QUICK_OCTETS)?;
+    quick_from(Ipv4Addr::UNSPECIFIED, address)
+}
+
+/// The same from `own`, one of this host's addresses, which chooses the way.
+pub fn quick_from(own: Ipv4Addr, address: Ipv4Addr) -> Result<Vec<u64>, Failure> {
+    let trips = series((own, address), QUICK.into(), QUICK_PERIOD, QUICK_OCTETS)?;
     Ok(trips
         .into_values()
         .map(|trip| u64::try_from(trip.as_micros()).unwrap_or(u64::MAX))
@@ -87,12 +102,12 @@ const NUMBER: usize = size_of::<u32>();
 /// `count` datagrams of `octets`, one each `period`: the round trips of those that came back while the series went, or
 /// within a second of it, by their numbers.
 fn series(
-    address: Ipv4Addr,
+    (own, address): (Ipv4Addr, Ipv4Addr),
     count: u32,
     period: Duration,
     octets: usize,
 ) -> Result<BTreeMap<u32, Duration>, Failure> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    let socket = UdpSocket::bind((own, 0)).map_err(io("a socket"))?;
     series_over(&socket, address, (count, period), octets)
 }
 

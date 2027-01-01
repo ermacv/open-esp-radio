@@ -106,7 +106,7 @@ pub mod station {
     /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
     pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
     pub use oer_soc_espressif_esp32s31_ieee80211::station::{
-        ControllerEnds, Handles, On, Scan, ScanRefused, Scanning, Settings, scanned, wide,
+        ControllerEnds, Handles, Numbers, On, Scan, ScanRefused, Scanning, Settings, scanned, wide,
     };
     pub use oer_soc_espressif_esp32s31_ieee80211::{
         COPIES, Caps, FORMATS, Identity, OnBusy, Random, RfPolicy, Thresholds,
@@ -136,7 +136,7 @@ pub mod access_point {
     /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
     pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
     pub use oer_soc_espressif_esp32s31_ieee80211::access_point::{
-        CLIENTS, Clients, ControllerEnds, Handles, On, Profile, Serving, Settings, serving,
+        CLIENTS, Clients, ControllerEnds, Handles, Numbers, On, Profile, Serving, Settings, serving,
     };
     pub use oer_soc_espressif_esp32s31_ieee80211::{
         COPIES, Caps, FORMATS, Identity, OnBusy, Random, RfPolicy, Thresholds,
@@ -153,4 +153,31 @@ pub mod access_point {
     pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
     /// The port that the network behind the access point has.
     pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::access_point::NetPort<Table>;
+}
+
+/// A station and an access point of Wi-Fi on one radio: its start, and the parts of it, each for a task of the program's. What
+/// is a role's own stands in [`station`] and [`access_point`].
+#[cfg(feature = "station-and-access-point")]
+pub mod station_and_access_point {
+    pub use oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::{
+        ControllerEnds, Each, Handles, Settings, scanned,
+    };
+    pub use oer_soc_espressif_esp32s31_interrupt_table::radio::{
+        BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, OursNetworkBrand, Parts, Rows,
+        Table, start,
+    };
+    /// The radio's session and its controllers, each for its task.
+    pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
+    pub type Controller =
+        oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::Controller<Table>;
+    /// How its question tells the data's level.
+    pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
+    /// The end that asks what the data's level counted.
+    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
+    /// The port that the network behind the station has.
+    pub type NetPort =
+        oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::NetPort<Table>;
+    /// The port that the network behind our access point has.
+    pub type OursNetPort =
+        oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::OursNetPort<Table>;
 }

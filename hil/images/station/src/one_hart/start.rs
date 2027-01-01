@@ -190,7 +190,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let made = radio::network(
         network,
         NETWORK.take(memory),
-        Interface::dhcp(addresses.station.get(), Mtu::ETHERNET, AGE, seed),
+        Interface::dhcp(addresses.station().get(), Mtu::ETHERNET, AGE, seed),
         seed,
     );
 
@@ -258,7 +258,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
                     irq: lines.irq0,
                 },
                 random_failures: &random_failures,
-                own: addresses.station.get(),
+                own: addresses.station().get(),
                 clock: time.clock,
                 console,
                 boot,

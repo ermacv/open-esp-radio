@@ -4,10 +4,8 @@
 //! its line and the timer's registers, and a rate control of one rate stands for the family's.
 
 use alloc::boxed::Box;
-use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
-use core::future::Future;
 use core::mem::MaybeUninit;
 use core::pin::pin;
 use core::task::{Context, Waker};
@@ -17,21 +15,18 @@ use oer_hil_plan::radio::DATAGRAMS;
 use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::{Duration, Instant};
-use oer_portable_values_power::Dbm;
 use oer_protocols_bridges_ieee80211_ethernet::{Interface as Between, Lanes, Marks};
-use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    InterfaceProtection, InterfaceRights, LinkMetric, PhyRate, ReceiveRule as Rule, Station,
-    StationReceive, SupportedFilter, TransmitGate,
+    InterfaceProtection, InterfaceRights, PhyRate, ReceiveRule as Rule, Station, StationReceive,
+    SupportedFilter, TransmitGate,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
-use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, EngineOfStation, FragmentContext, InterfacePolicy, NamePlace, NewLink, Part,
-    PeerPlace, ReceiveRule, StationLink, Turn,
+    Carrying, EngineOfStation, FragmentContext, InterfacePolicy, NamePlace, Part, PeerPlace,
+    ReceiveRule, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
-use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, LinkRates, PeerLink};
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
@@ -40,34 +35,22 @@ use oer_protocols_ieee80211_runtime::heard::RadioUnits;
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Up};
 use oer_protocols_ieee80211_runtime::{radio, station};
-use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
-use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
-use oer_protocols_ieee80211_wire::block_ack::frame::{
-    AmsduSupport, BlockAckTimeout, BlockAckWindow, encode_addba_request,
-};
-use oer_protocols_ieee80211_wire::data::{DataLinkEnds, PeerQos};
-use oer_protocols_ieee80211_wire::frame::FrameProtection;
-use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
-use oer_protocols_ieee80211_wire::management::DialogToken;
-use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
-use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
-use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_network_core::{
-    Age, Brand, Interface, Ipv4, Mtu, NetworkClaim, PrefixLength, with_local_network,
-};
-use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow;
+use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
+use oer_protocols_network_core::{Brand, NetworkClaim, with_local_network};
 use oer_soc_espressif_esp32s31_ieee80211::{
     CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
     STAGING, WINDOW,
 };
 
+use crate::link;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
-use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, STATION};
+use crate::role::{AGREED, AGREEMENTS, BUFFERS, GROUPS, PEERS, ROUTER, STATION};
 use crate::says::{Axis, asked, cases, frames, grows, over};
 use crate::whole::{
-    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OUR_IP, OfNetwork, OfRadio, Power,
-    Rounds, Way, Whose, address, plays,
+    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds, Way,
+    address, plays,
 };
 
 type Engine<'r, 'p, 'id, T> = EngineOfStation<
@@ -87,70 +70,6 @@ type Engine<'r, 'p, 'id, T> = EngineOfStation<
 >;
 type OfStation<'r, 'p, 'id> =
     Part<'r, 'id, ChipPort<'p, 'id>, Station, OneRate, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>;
-/// A frame of the access point's, numbered `sequence` of TID 0, with `msdu` of `ether_type`.
-fn from_access_point(sequence: u16, ether_type: EtherType, msdu: &[u8]) -> Vec<u8> {
-    // QoS Data from the distribution system.
-    let mut frame = vec![0x88, 0x02, 0, 0];
-    for address in [STATION, ACCESS_POINT, ACCESS_POINT] {
-        frame.extend(address);
-    }
-    frame.extend((sequence << 4).to_le_bytes());
-    frame.extend([0, 0]);
-    frame.extend([0xaa, 0xaa, 3, 0, 0, 0]);
-    frame.extend(ether_type.octets());
-    frame.extend(msdu);
-    frame
-}
-
-/// Its request for an agreement of TID 0 from the number 1 on.
-fn addba() -> Vec<u8> {
-    let mut frame = vec![0xd0, 0x00, 0, 0];
-    for address in [STATION, ACCESS_POINT, ACCESS_POINT] {
-        frame.extend(address);
-    }
-    frame.extend([0, 0]);
-    let Some(first) = SequenceNumber::new(1) else {
-        panic!("a sequence number");
-    };
-    frame.extend(encode_addba_request(
-        DialogToken::new(5),
-        Tid::constant::<0>(),
-        BlockAckWindow::constant::<{ WINDOW as u16 }>(),
-        BlockAckTimeout::NEVER,
-        AmsduSupport::NotSupported,
-        first,
-    ));
-    frame
-}
-
-/// An HT rate at which a whole chain of whole frames lasts 3 ms.
-const HT: HtRate = {
-    let Some(mcs) = HtMcs::new(7) else {
-        panic!("MCS 7");
-    };
-    match HtRate::new(mcs, PpduBandwidth::Mhz40, HtGuardInterval::Short) {
-        Some(rate) => rate,
-        None => panic!("HT has 40 MHz"),
-    }
-};
-
-/// The station's radio, whose one station is the access point.
-struct OfAStation;
-impl Whose for OfAStation {
-    const OWN: [u8; 6] = STATION;
-    fn station(_: u8) -> ([u8; 6], [u8; 4]) {
-        (ACCESS_POINT, [192, 0, 2, 2])
-    }
-    fn frame(_: u8, _: [u8; 6], sequence: u16, ether_type: EtherType, msdu: &[u8]) -> Vec<u8> {
-        from_access_point(sequence, ether_type, msdu)
-    }
-    fn addba(_: u8) -> Vec<u8> {
-        addba()
-    }
-    fn power(_: u8, _: Power, _: u16) -> Vec<u8> {
-        panic!("an access point does not sleep")
-    }
-}
 
 type OfTheLife<'id> = (
     Stopped<'id>,
@@ -229,7 +148,7 @@ fn station<'id, B: Brand, R, S, U>(
                 bss: BssData::unknown(),
                 rts: RtsThreshold::Off,
                 agreements: AGREED,
-                rates: PhyRate::Ht(HT),
+                rates: PhyRate::Ht(link::HT),
             },
         ),
         rights,
@@ -316,7 +235,12 @@ fn station<'id, B: Brand, R, S, U>(
         () => {
             Turn::<
                 ChipPort<'_, 'id>,
-                (Joined<'_, '_, B>, (), Up<'_, U, _, _, PEERS, HEARD>, NoDraw),
+                (
+                    Joined<'_, NetRadio<'_, B>>,
+                    (),
+                    Up<'_, U, _, _, PEERS, HEARD>,
+                    NoDraw,
+                ),
             > {
                 port: &mut *port,
                 network: &mut net_radio,
@@ -327,11 +251,8 @@ fn station<'id, B: Brand, R, S, U>(
             }
         };
     }
-    let (Some(bssid), Some(filter)) = (
-        Bssid::new(address(ACCESS_POINT)),
-        SupportedFilter::new(Rule::BSS_MEMBER),
-    ) else {
-        panic!("the access point has an address, and the model filters so");
+    let Some(filter) = SupportedFilter::new(Rule::BSS_MEMBER) else {
+        panic!("the model filters so");
     };
     let Some(mut data) = engine.interface::<OfStation<'_, '_, '_>>() else {
         panic!("the data flows");
@@ -340,7 +261,7 @@ fn station<'id, B: Brand, R, S, U>(
         panic!("no rule is set");
     };
     let Some(network) =
-        oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(address(ACCESS_POINT))
+        oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(address(ROUTER))
     else {
         panic!("the access point has a BSSID");
     };
@@ -352,34 +273,7 @@ fn station<'id, B: Brand, R, S, U>(
     let PeerPlace::Free(place) = data.access_point() else {
         panic!("no link is there");
     };
-    let Some(peer) = OneRate::peer() else {
-        panic!("a rate");
-    };
-    let link = StationLink {
-        bss: BssData::unknown(),
-        rates: LinkRates {
-            peer,
-            metric: LinkMetric::new(Dbm::new(-40), Dbm::new(-95)),
-        },
-        link: NewLink {
-            data: PeerLink {
-                ends: DataLinkEnds::to_access_point(
-                    OwnAddress::new(address(STATION)),
-                    bssid,
-                    PeerQos::Qos,
-                ),
-                retry: Some(AggregateRetry { attempts: 2 }),
-                ht: Some(HtLimits {
-                    spacing: MinimumMpduStartSpacing::NoRestriction,
-                    max_length: PsduOctets::new(65_535),
-                }),
-                windows: [None; 8],
-                management: FrameProtection::Unprotected,
-                sleeps: Duration::ZERO,
-            },
-            first: SequenceNumber::ZERO,
-        },
-    };
+    let link = link::to_the_router();
     let _ = place.link(link, Carrying::Carrying, &mut turn!());
     let PeerPlace::Linked(mut linked) = data.access_point() else {
         panic!("the access point is linked");
@@ -409,18 +303,8 @@ fn station<'id, B: Brand, R, S, U>(
         level: &level,
         meanwhile: &meanwhile,
     };
-    let (Ok(ipv4), Some(age)) = (
-        Ipv4::new(
-            Ipv4Address::new(OUR_IP),
-            PrefixLength::constant::<24>(),
-            None,
-        ),
-        Age::new(Duration::from_secs(5)),
-    ) else {
-        panic!("the network's numbers fit");
-    };
-    let interface: Interface = Interface::new(Eui48::new(STATION), ipv4, Mtu::ETHERNET, age);
-    plays::<OfAStation, _, _, _>(
+    let interface = link::joins();
+    plays::<link::OfAStation, _, _, _>(
         (right, interface),
         &mut cut,
         (&level, &meanwhile),

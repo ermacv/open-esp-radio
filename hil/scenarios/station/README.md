@@ -7,6 +7,7 @@ router.
 
 | Case | What is checked |
 | --- | --- |
+| `echoed` | What the station echoes of 20 and of 40 Mbit/s, and a lone datagram's time. Told: the scenario [`station-and-access-point`](../station-and-access-point/README.md) has the same of an image with both roles |
 | `wpa2` | A wrong password ends as one: a failed handshake, or the access point's farewell with reason 2 or 15. The right one links, by a pre-shared key, with management frames protected. The ear heard an open handshake |
 | `wpa3` | The same by SAE, whose wrong password ends the SAE exchange |
 | `a-password-with-an-identifier` | The network's password has an identifier in SAE. A station that names another is refused with status 123, and its host is told so; one that names it joins by SAE, and 9 of 10 pings come back |

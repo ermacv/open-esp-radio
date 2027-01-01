@@ -221,7 +221,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let _running = hart1.run(ERRAND.take(errand).write(Errand::Network(Parts {
         network,
         memory,
-        own: (addresses.station.get(), u64::from(seed)),
+        own: (addresses.station().get(), u64::from(seed)),
         port: net,
         address,
         speed,
@@ -268,7 +268,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 irq: lines.irq0,
             },
             random_failures: &random_failures,
-            own: addresses.station.get(),
+            own: addresses.station().get(),
             clock: time.clock,
             console,
             boot,

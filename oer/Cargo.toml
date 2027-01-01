@@ -69,7 +69,7 @@ station = [
     "oer-soc-espressif-esp32s31-interrupt-table?/station",
 ]
 
-## An access point of Wi-Fi, with a network behind it. An image has one of the two.
+## An access point of Wi-Fi, with a network behind it. With a station too it is `station-and-access-point`.
 access-point = [
     "network",
     "radio",
@@ -84,6 +84,13 @@ access-point = [
     "dep:oer-portable-values-bounded",
     "dep:oer-portable-crypto-contracts-engine",
     "oer-soc-espressif-esp32s31-interrupt-table?/access-point",
+]
+
+## A station and an access point on one radio, each with a network of its own behind it.
+station-and-access-point = [
+    "station",
+    "access-point",
+    "oer-soc-espressif-esp32s31-interrupt-table?/station-and-access-point",
 ]
 
 [dependencies]

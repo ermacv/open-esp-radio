@@ -57,8 +57,8 @@ its images. A failure of a start that said so is no failure of a row. At the sec
 its own record behind another, the fourth, the eighth and so on, the whole chip is reset and
 leaves USB for a moment.
 
-Ten images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md), [`station`](../examples/README.md),
-[`hil-access-point`](../hil/images/access-point/README.md), [`hil-access-point-two-harts`](../hil/images/access-point-two-harts/README.md), [`hil-aes`](../hil/images/aes/README.md), [`hil-station`](../hil/images/station/README.md), [`hil-station-two-harts`](../hil/images/station-two-harts/README.md), [`hil-network`](../hil/images/network/README.md) and
+Eleven images begin so: [`formatted-text`](../examples/README.md), [`log`](../examples/README.md), [`station`](../examples/README.md),
+[`hil-access-point`](../hil/images/access-point/README.md), [`hil-access-point-two-harts`](../hil/images/access-point-two-harts/README.md), [`hil-aes`](../hil/images/aes/README.md), [`hil-station`](../hil/images/station/README.md), [`hil-station-two-harts`](../hil/images/station-two-harts/README.md), [`hil-station-and-access-point`](../hil/images/station-and-access-point/README.md), [`hil-network`](../hil/images/network/README.md) and
 [`hil-network-two-harts`](../hil/images/network-two-harts/README.md).
 
 ## A second hart
@@ -89,7 +89,8 @@ A buffer handed over lies where its owner chose.
 | `station` (`station`) | a Wi-Fi station as an application names it: its network and secrets, the application's numbers, its handle (`Station`) and its watch (`StationWatch`, of `Standing`), and the secret of a network made of its password (`Asker`) | an application with a station |
 | `esp32s31::station` (`station`) | the station's start and its parts, each for a root: the radio's session, the controller and the engines it is lent (`engines`), the curve's engine, the network's port ([what it is made of](../soc/espressif/esp32s31/ieee80211/README.md)) | `start.rs` |
 | `access_point` (`access-point`) | an access point as an application names it: its network and secrets, the application's numbers, its handle (`AccessPoint`) and its watches: where it stands (`NetworkWatch`, of `NetworkStands`) and who is on it (`ClientsWatch`, of `Clients`) | an application with an access point |
-| `esp32s31::access_point` (`access-point`) | its start and its parts, as the station's. An image has one of the two | `start.rs` |
+| `esp32s31::access_point` (`access-point`) | its start and its parts, as the station's | `start.rs` |
+| `esp32s31::station_and_access_point` (`station-and-access-point`) | the start of a radio of both, and its parts: a network and a port of each, one session and one task of both controllers. An image has one of the three | `start.rs` |
 | `esp32s31::sampler` (the class `profile`) | the sampler of the program counter, at rest, and where its memory lies | `start.rs` of an image that a run profiles |
 | `esp32s31::Cycles` (`network`) | the hart's cycles, by which a network counts its work | `start.rs` |
 

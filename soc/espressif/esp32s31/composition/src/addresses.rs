@@ -3,17 +3,16 @@
 //! The eFuse holds one address. Which of them the station has and which the access point is the
 //! vendor's custom, and no fact of the eFuse.
 
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress, IndividualAddressError};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress, IndividualAddressError, TwoAddresses};
 use oer_soc_espressif_esp32s31_hal::peripherals::efuse::AddressFuseRegisters;
 
-/// The addresses of the two interfaces.
+/// The addresses of the two interfaces: the station has the factory's own, and the access point the local one made of it.
+///
+/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/mac_addr.c:303-321`
+/// (`esp_derive_local_mac`), which esp-hal 1f646c5
+/// `esp-hal/src/efuse/mod.rs:468-480` reproduces for the access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Addresses {
-    /// The factory address itself.
-    pub station: IndividualAddress,
-    /// The [`local`] one made of it.
-    pub access_point: IndividualAddress,
-}
+pub struct Addresses(TwoAddresses);
 
 impl Addresses {
     /// The addresses by what the chip's eFuse holds. The words stand from the reset on, and
@@ -26,30 +25,24 @@ impl Addresses {
     }
 
     fn of(factory: [u8; Eui48::LEN]) -> Result<Self, IndividualAddressError> {
-        Ok(Self {
-            station: IndividualAddress::for_interface(Eui48::new(factory))?,
-            access_point: IndividualAddress::for_interface(Eui48::new(local(factory)))?,
-        })
+        let factory = IndividualAddress::for_interface(Eui48::new(factory))?;
+        Ok(Self(TwoAddresses::of(factory)))
     }
-}
 
-/// The locally administered address made of `universal`: the first
-/// octet gains the U/L bit (0x02); when that bit is already set, bit 0x04 of
-/// the first octet flips instead. The other five octets are unchanged.
-///
-/// SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/mac_addr.c:303-321`
-/// (`esp_derive_local_mac`), which esp-hal 1f646c5
-/// `esp-hal/src/efuse/mod.rs:468-480` reproduces for the access point.
-const fn local(universal: [u8; Eui48::LEN]) -> [u8; Eui48::LEN] {
-    const UNIVERSAL_LOCAL: u8 = 0x02;
-    const FLIP_WHEN_LOCAL: u8 = 0x04;
-    let [first, b, c, d, e, f] = universal;
-    let first = if first & UNIVERSAL_LOCAL == 0 {
-        first | UNIVERSAL_LOCAL
-    } else {
-        first ^ FLIP_WHEN_LOCAL
-    };
-    [first, b, c, d, e, f]
+    /// The station's.
+    pub const fn station(self) -> IndividualAddress {
+        self.0.first()
+    }
+
+    /// The access point's.
+    pub const fn access_point(self) -> IndividualAddress {
+        self.0.local()
+    }
+
+    /// Both, which differ.
+    pub const fn both(self) -> TwoAddresses {
+        self.0
+    }
 }
 
 #[cfg(test)]
@@ -78,10 +71,8 @@ mod tests {
                 assert_eq!(made, Err(IndividualAddressError::Multicast), "{first:#04x}");
                 continue;
             }
-            let Addresses {
-                station,
-                access_point,
-            } = made.expect("an individual address");
+            let made = made.expect("an individual address");
+            let (station, access_point) = (made.station(), made.access_point());
             assert_eq!(station.get().octets(), factory);
             assert_eq!(access_point.get().octets(), idf_derive_local_mac(factory));
             assert_ne!(access_point, station, "{first:#04x}");

@@ -11,7 +11,9 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities, VifRole};
-use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, MoveOrder};
+use oer_protocols_ieee80211_core_arbiter::{
+    Arbiter, ArbiterAction, ArbiterEnd, MoveDone, MoveOrder,
+};
 use oer_protocols_ieee80211_core_datapath::engine::Readers;
 use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPointTypes, ApDrop};
@@ -279,6 +281,10 @@ impl<
             .into_iter()
             .flatten()
             .min()
+    }
+
+    fn moved(&mut self, done: MoveDone) {
+        self.access_point.moved(done);
     }
 
     fn not_started(&mut self, now: Instant, on: On, why: Unreached) {

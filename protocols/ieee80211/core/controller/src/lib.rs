@@ -178,6 +178,9 @@ pub trait Roles<'id>: Sealed {
     fn due(&mut self, now: Instant, events: &mut impl EventSink<Self::Event>);
     #[doc(hidden)]
     fn deadline(&self) -> Option<Instant>;
+    /// The radio's last move ended so.
+    #[doc(hidden)]
+    fn moved(&mut self, done: MoveDone);
     #[doc(hidden)]
     fn not_started(&mut self, now: Instant, on: On, why: Unreached);
     /// The radio failed for the last time: each role that is wanted is given up, before it hears of that failure.
@@ -399,8 +402,8 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
                 let on = self.radio_failed(now, RadioFailure::Start(why));
                 self.roles.not_started(now, on, why);
             }
-            Heard::Moved => self.arbiter.moved(MoveDone::Moved),
-            Heard::NotBegun => self.arbiter.moved(MoveDone::NotBegun),
+            Heard::Moved => self.moved(MoveDone::Moved),
+            Heard::NotBegun => self.moved(MoveDone::NotBegun),
         }
     }
 
@@ -558,8 +561,13 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     where
         R: 's,
     {
-        self.arbiter.moved(MoveDone::NotBegun);
+        self.moved(MoveDone::NotBegun);
         Action::Again
+    }
+
+    fn moved(&mut self, done: MoveDone) {
+        self.arbiter.moved(done);
+        self.roles.moved(done);
     }
 
     /// What the radio is asked for the roles: to run for one that is tried, and to stop when no one of

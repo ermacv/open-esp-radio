@@ -48,7 +48,7 @@ use crate::record::{
 use core::mem::MaybeUninit;
 use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
-use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress, TwoAddresses};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, Behind, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan,
     OnChannel, OpenGate, PairwiseSlot, PortBase, Prepared, QueueNow, ReceivePort, SentOf, Single,
@@ -399,6 +399,14 @@ impl BothAddresses {
 
     pub(super) const fn access_point(self) -> IndividualAddress {
         self.access_point
+    }
+
+    /// Those that differ by their making: the station's is the first.
+    pub const fn of(two: TwoAddresses) -> Self {
+        Self {
+            station: two.first(),
+            access_point: two.local(),
+        }
     }
 
     /// The two; `None` when they are one.

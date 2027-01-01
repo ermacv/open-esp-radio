@@ -204,7 +204,14 @@ DHCP server in the network, and the numbers of the access point's image. The cli
 | relayed by a program | A client's datagram that a program reads, and one of the program's to another client |
 | received for another client | A client's frame for another, which the network drops: the product passes nothing on |
 
-What the two whole radios have in common lies in `chip/src/whole.rs`.
+### A radio of both roles whole, on one hart
+
+The names of these begin with `both`: one engine of a station and of an access point, with a bridge to a network of each. One role
+works, which the name says, and the other is linked and silent. So each stands beside the same case of a radio with that role alone, and what
+differs is the cost of the other. The numbers are those of the image of both.
+
+What the whole radios have in common lies in `chip/src/whole.rs`, the link of a station in `chip/src/station/link.rs` and the clients of an
+access point in `chip/src/served/clients.rs`.
 
 ## What is counted
 

@@ -302,7 +302,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."RX_DESCRIPTOR_BASE"]
-sources = ["HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227", "HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
+sources = ["BLOB_LIBPP_ONE_RECEIVE_RING_20270101", "HW_WIFIMAC_WORDS_OF_THREE_RUNS_20261227", "HW_WIFIMAC_RESET_SETS_WALKER_ENABLE_20261116", "HW_WIFIMAC_RESET_RING_MEMORY_UNTOUCHED_20261223", "ROM_REV0_WDEV_APPEND_RX_BLOCKS", "BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX", "HIL_OPEN_RX_LIVE_APPEND_2026_07_27"]
 accuracy = "exact"
 completeness = "complete"
 
@@ -6768,7 +6768,7 @@ name = "RX_DESCRIPTOR_BASE"
 offset = 0x84
 store-without-read = { sources = ["BLOB_LIBPP_MAC_RXBUF_INIT_PREFIX"] }
 reset = { value = 0x800000 }
-description = "Complete first-descriptor address. The ROM and blob leaves publish the unmasked 32-bit pointer when installing a cold or repaired frontier; the selected high-address window separately completes the hardware last/next descriptor observations. A read gave the low twenty bits alone."
+description = "Complete first-descriptor address. The ROM and blob leaves publish the unmasked 32-bit pointer when installing a cold or repaired frontier; the selected high-address window separately completes the hardware last/next descriptor observations. A read gave the low twenty bits alone. The only ring's: no second one is known, nor one by TID or access category (BLOB_LIBPP_ONE_RECEIVE_RING_20270101)."
 
 [[registers.fields]]
 name = "ADDRESS"

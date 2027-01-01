@@ -167,6 +167,7 @@ const fn lowest_basic(
 pub struct Advertisement {
     pub legacy_rates: LegacyRates,
     pub ht: HtLocalCapabilities,
+    /// What the clients contend by.
     pub wmm: WmmParameterSet,
     capability_information: crate::management::CapabilityInformation,
 }

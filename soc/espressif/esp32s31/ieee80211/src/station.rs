@@ -4,7 +4,7 @@
 use crate::memory::{Caps, HEARD, LENT, MPDU, MSDU, STAGING};
 use crate::numbers::WINDOW;
 use crate::port::{CountedAsks, Laid, Laying, Meta, laid};
-use crate::session::{Found, RfPolicy, Session};
+use crate::session::{self, Found, Session};
 use oer_portable_crypto_contracts_engine::curve::{Completion, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
@@ -15,9 +15,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Set;
 use oer_portable_values_power::Decibels;
 use oer_protocols_bridges_ieee80211_ethernet::Interface;
-use oer_protocols_ieee80211_contracts_lower_mac::StationChannel;
-use oer_protocols_ieee80211_core_arbiter::CheckedArbiterPolicy;
-use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
+use oer_protocols_ieee80211_contracts_lower_mac::{InstanceChannel, StationChannel};
 use oer_protocols_ieee80211_core_controller::station::StationPolicy;
 use oer_protocols_ieee80211_core_datapath::engine::{
     EndWord, EngineOfStation, GroupWord, LinkFacts, NewKey, RoomOf, STATION_COMMANDS,
@@ -49,6 +47,8 @@ use crate::port::radio_of_a_role;
 use crate::session::{self as shared, ROUNDS_A_TURN};
 
 mod channels;
+#[cfg(feature = "station-and-access-point")]
+pub(crate) use channels::scan_of;
 pub use channels::{Scan, ScanRefused, Scanning, scanned, wide};
 
 /// The channels of the station.
@@ -83,15 +83,21 @@ pub(crate) type OfUnits = oer_portable_memory_placement::Right<Next<Next<OfImage
 /// The program's rights behind the radio's lanes.
 pub type OfPlaces = Next<Next<Next<OfImage>>>;
 
+/// What the network behind the radio and the data's level write between them.
+pub type Bridge<T> = OneBridge<T>;
+
 radio_of_a_role! {
+    table: Table,
     layout: StationLayout<GROUPS, AGREEMENTS>,
     peers: 1,
     engine_s_own: 1,
     given: 1,
     engine: Engine,
     lanes: station::RadioEnd<'static, OfStation, OwnFrame, Caps>,
-    address: station,
-    agreements: AGREED,
+    bridge: Bridge,
+    network: NetRadio,
+    interfaces: |identity| (identity.addresses.station(), of_an_interface(AGREED)),
+    counted: |engine| engine.interface(),
 }
 
 /// Those of them that a link may have.
@@ -145,6 +151,7 @@ const CONTROLLER: usize = size_of::<ControllerOf<'static, 'static, 'static, 'sta
 /// [`engine_octets`].
 pub struct Places<T: Table, const ENGINE: usize> {
     radio: RadioPlaces<T>,
+    net: NetPlaces<T>,
     engine: Ground<ENGINE>,
     key: MaybeUninit<NewKey>,
     group: MaybeUninit<GroupWord>,
@@ -163,6 +170,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
     pub const fn new() -> Self {
         Self {
             radio: RadioPlaces::new(),
+            net: NetPlaces::new(),
             engine: zeroed(),
             key: MaybeUninit::uninit(),
             group: MaybeUninit::uninit(),
@@ -189,19 +197,14 @@ pub const ASSOCIATION: AssociationCapabilities =
     association::<Caps, RECEIVE_BUFFERS, LONGEST_RECEIVED>();
 
 /// The application's numbers of the radio and of the station.
-pub struct Settings {
+pub struct Numbers<C: InstanceChannel = On> {
     /// The channels that the scan visits, of the network's domain, with the most that is sent at beside what the
     /// domain, the board and the PHY allow; and the 40 MHz channels that a join of that width may tune.
-    pub scan: Scanning,
-    pub wide_channels: &'static [On],
+    pub scan: Scanning<C>,
+    pub wide_channels: &'static [C],
     /// What the port is made for before its first run is asked: any channel of the domain.
-    pub first: On,
-    /// When the PHY is tracked and what a pass does, and how long RF stays open for nobody.
-    pub rf: RfPolicy,
-    pub failing: &'static RadioPolicy,
+    pub first: C,
     pub station: StationPolicy,
-    /// How visits of other channels lie beside the link.
-    pub arbiter: CheckedArbiterPolicy<On>,
     /// How long the scan listens on a channel, and where it ends.
     pub dwell: Duration,
     pub scan_ends: ScanEnds,
@@ -212,9 +215,12 @@ pub struct Settings {
     pub joins: StaPolicy,
 }
 
-impl Settings {
+/// Those of a radio with a station alone.
+pub type Settings = session::Settings<On, Numbers>;
+
+impl<C: InstanceChannel> Numbers<C> {
     /// What each station is built of.
-    fn config(&self, address: OwnAddress) -> StaConfig<On> {
+    pub(crate) fn config(&self, address: OwnAddress) -> StaConfig<C> {
         StaConfig {
             address,
             channels: self.scan.channels,
@@ -269,6 +275,9 @@ pub type Handles = application::Handles<'static, Caps>;
 /// The ends of the curve engine's owner.
 pub type CurveAnswers = shared::CurveAnswers<StationAsker>;
 
+/// The port of the one network behind it.
+pub type Nets<T> = &'static mut NetPort<T>;
+
 /// The radio, put together: each part for its task.
 pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     /// For [`data_level`].
@@ -287,7 +296,7 @@ pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     /// The application's handle of the radio, whatever its role does.
     pub radio: Radio<'static>,
     /// The port of the network behind the station.
-    pub net: &'static mut NetPort<T>,
+    pub net: Nets<T>,
 }
 
 /// What the controller hears by and answers. It stays where its task has it: the controller's future borrows it.
@@ -326,6 +335,8 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     notify: impl Fn() -> T::Notify,
 ) -> Made<T, ENGINE, PORT> {
     let identity = found.identity;
+    let (between, uncached) = uncached.parts();
+    let (networks, net) = places.net.bridged(between, Interface::Station, &notify);
     let lane = places.radio_lane.split(Grant::of(of_radio));
     let of_the_station = places.station_lane.split(Grant::of(of_station));
     let Laid {
@@ -343,7 +354,6 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         counted,
         stop,
         stops,
-        net,
     } = laid(
         &mut places.radio,
         Laying {
@@ -360,10 +370,10 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
                 commands: of_the_station.receive,
                 ends: of_the_station.raise,
             },
-            network: Interface::Station,
+            net: Net::<T>::new(networks),
             rf: settings.rf,
-            cap: settings.scan.cap,
-            first: settings.first.supported(),
+            cap: settings.role.scan.cap,
+            first: settings.role.first.supported(),
         },
         &notify,
     );
@@ -408,7 +418,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             told,
             level: notify(),
             settings,
-            address: OwnAddress::new(identity.addresses.station),
+            address: OwnAddress::new(identity.addresses.station()),
         },
         curve: (curve, (token, ())),
         handles,
@@ -446,7 +456,7 @@ impl<T: Table> Controller<T> {
         async move {
             let policies = Policies {
                 arbiter: settings.arbiter,
-                station: settings.station,
+                station: settings.role.station,
                 radio: settings.failing,
             };
             let (events, drops) = (&mut (), &mut ());
@@ -463,7 +473,7 @@ impl<T: Table> Controller<T> {
                         down: Release,
                     },
                     grounds,
-                    (|| settings.config(address), &policies),
+                    (|| settings.role.config(address), &policies),
                     ControllerLent {
                         engines,
                         random,

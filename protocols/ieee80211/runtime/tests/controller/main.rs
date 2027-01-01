@@ -708,7 +708,15 @@ fn our_own_network_does_not_wait_for_one_that_is_gone() {
         Do::Waits(15_000),
     ];
     let shown = both_show(&SLOWLY, &script);
-    assert_eq!(shown.told, [Told::Own(Own::Serves(OWN_ON)), Told::Linked]);
+    // The application hears where its network is from then on.
+    assert_eq!(
+        shown.told,
+        [
+            Told::Own(Own::Serves(OWN_ON)),
+            Told::Own(Own::ServesAgain(NETWORK_ON)),
+            Told::Linked
+        ]
+    );
     assert!(shown.serves && shown.linked);
 }
 

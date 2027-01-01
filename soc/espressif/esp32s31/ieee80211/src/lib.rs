@@ -17,6 +17,8 @@ mod parts;
 mod port;
 mod session;
 pub mod station;
+#[cfg(feature = "station-and-access-point")]
+pub mod station_and_access_point;
 
 pub use memory::*;
 pub use numbers::*;
