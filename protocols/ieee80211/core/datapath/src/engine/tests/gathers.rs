@@ -24,8 +24,8 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU>
     fn left(&mut self, peer: Peer<PEERS>) {
         self.0.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.0.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.0.raised(into);
     }
     type Way<'n>
         = <Net<Grant<ModelRoom, PEERS, MSDU>> as Sends<ModelRoom, PEERS, MSDU>>::Way<'n>

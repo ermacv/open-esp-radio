@@ -219,13 +219,11 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
 
     fn linked(&mut self, _peer: Peer<1>, _station: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _peer: Peer<1>) {}
-    fn raised(&mut self) -> QueueSet<1> {
+    fn raised(&mut self, into: &mut QueueSet<1>) {
         self.asked += 1;
-        let mut raised = QueueSet::EMPTY;
         if core::mem::take(&mut self.raised) {
-            raised.insert(QueueId::of_tid(WmmUserPriority::UP0));
+            into.insert(QueueId::of_tid(WmmUserPriority::UP0));
         }
-        raised
     }
     type Way<'n>
         = &'n mut Self
@@ -833,6 +831,40 @@ fn a_wake_that_stands_is_not_lost_by_a_later_section() {
         let _ = radio.pass(port, owed);
         assert_eq!(radio.engine.deadline(), None, "it is refused late");
         assert_eq!((radio.net.received, port.places_held()), (0, 0));
+    });
+}
+
+/// A unit waits for the network, and something comes before every wait for its time: the pass over what came ends its wait all
+/// the same, as its time has come.
+#[test]
+fn a_deadline_is_met_though_no_wait_was_for_it() {
+    running(|_, port, radio| {
+        radio.net.copy_room = 0;
+        port.land(&frame(1), RxMeta::unavailable(channel()));
+        let _ = radio.pass(port, Rest::Event);
+        let late = radio.now.checked_add(LATE).unwrap();
+        let half = Duration::from_micros(LATE.as_micros() / 2);
+        for left in [1, 0] {
+            radio.now = radio.now.checked_add(half).unwrap();
+            radio.net.offer();
+            let clock = VirtualClock::<4>::starting_at(radio.now);
+            let came = {
+                let mut wait = pin!(data::wait(
+                    &radio.engine,
+                    port,
+                    &mut radio.net,
+                    Rest::Event,
+                    &clock
+                ));
+                let Poll::Ready(came) = wait.as_mut().poll(&mut cx()) else {
+                    panic!("the network sends");
+                };
+                came
+            };
+            let _ = data::turn(&mut radio.engine, Rest::Event, came, lent!(radio, port));
+            let waits = radio.engine.deadline();
+            assert_eq!(waits, (left == 1).then_some(late));
+        }
     });
 }
 

@@ -371,32 +371,6 @@ fn the_accounts_are_as_if_each_were_written_at_every_levelling() {
     }
 }
 
-/// What two sets have in common, and what of it is of a category, is each queue that both have, once.
-#[test]
-fn what_two_sets_have_in_common_is_what_each_has() {
-    let every = || (0..4).flat_map(|peer| WmmUserPriority::ALL.map(|tid| of::<4>(peer, tid)));
-    let (mut one, mut other) = (QueueSet::EMPTY, QueueSet::EMPTY);
-    for (count, queue) in every().enumerate() {
-        if count % 2 == 0 {
-            one.insert(queue);
-        }
-        if count % 3 == 0 {
-            other.insert(queue);
-        }
-    }
-    let common = every().filter(|queue| one.has(*queue) && other.has(*queue));
-    assert_eq!(one.each_both(&other).count(), common.clone().count());
-    let mut both = one.each_both(&other);
-    assert!(both.all(|queue| one.has(queue) && other.has(queue)));
-    for category in WmmAccessCategory::ALL {
-        let both: Vec<_> = one.each_of_both(&other, category).collect();
-        let common = common.clone().filter(|queue| queue.category() == category);
-        assert_eq!(both.len(), common.clone().count());
-        assert!(common.clone().all(|queue| both.contains(&queue)));
-        assert!(!both.is_empty());
-    }
-}
-
 /// What a set says is what its queues say, asked one by one, in their order: of every number of peers that a last word may
 /// have, and of sets with few and with many.
 fn a_set_says_its_queues<const PEERS: usize>(draw: &mut impl FnMut() -> u32) {
@@ -421,13 +395,6 @@ fn a_set_says_its_queues<const PEERS: usize>(draw: &mut impl FnMut() -> u32) {
         assert_eq!(one.each().collect::<Vec<_>>(), those(&|q| one.has(q)));
         assert_eq!(one.first(), those(&|q| one.has(q)).first().copied());
         assert_eq!(one.is_empty(), those(&|q| one.has(q)).is_empty());
-        let both = one.each_both(&other).collect::<Vec<_>>();
-        assert_eq!(both, those(&|q| one.has(q) && other.has(q)));
-        let less = one.clone().less(&other);
-        assert_eq!(
-            less.each().collect::<Vec<_>>(),
-            those(&|q| one.has(q) && !other.has(q))
-        );
         let any = WmmUserPriority::ALL
             .into_iter()
             .filter(|tid| one.each().any(|q| q.tid() == *tid));
@@ -442,8 +409,6 @@ fn a_set_says_its_queues<const PEERS: usize>(draw: &mut impl FnMut() -> u32) {
                 one.each_of(category).collect::<Vec<_>>(),
                 those(&|q| one.has(q) && of_it(q))
             );
-            let both = one.each_of_both(&other, category).collect::<Vec<_>>();
-            assert_eq!(both, those(&|q| one.has(q) && other.has(q) && of_it(q)));
             let peers = category.select(&by_category).each().map(Peer::of_index);
             let named = Index::every().map(Peer::of_index);
             let named = named.filter(|peer| one.each().any(|q| q.peer() == *peer && of_it(q)));

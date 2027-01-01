@@ -18,7 +18,7 @@ mod port;
 pub mod qos;
 mod radio;
 
-pub use both::{Both, RadioEnd, Raises};
+pub use both::{Both, RadioEnd};
 pub use lanes::{Ends, Interface, Lanes, Marks, Places};
 pub use port::{Kept, Port};
 pub use radio::{Counted, Radio};

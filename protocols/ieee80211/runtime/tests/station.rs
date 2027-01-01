@@ -96,9 +96,7 @@ impl Sends<ModelRoom, 1, MSDU> for Nobody {
 
     fn linked(&mut self, _: Peer<1>, _: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _: Peer<1>) {}
-    fn raised(&mut self) -> QueueSet<1> {
-        QueueSet::EMPTY
-    }
+    fn raised(&mut self, _into: &mut QueueSet<1>) {}
     type Way<'n>
         = NoWay
     where

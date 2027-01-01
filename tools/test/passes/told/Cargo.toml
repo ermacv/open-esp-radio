@@ -1,0 +1,12 @@
+[package]
+name = "oer-tools-test-passes-told"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "What the application of a scenario of the passes is told and what it says, by the numbers that it and the counter agree on"
+
+[lints]
+workspace = true
