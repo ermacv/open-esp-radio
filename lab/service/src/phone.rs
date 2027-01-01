@@ -53,6 +53,9 @@ pub(crate) fn run(
     let mut phone = phone(parent, stand, ledger, stop)?;
     match operation {
         PhoneOperation::State => serde_json::to_value(phone.state()?),
+        PhoneOperation::Country => serde_json::to_value(phone.country()?),
+        PhoneOperation::Hears { ssid } => serde_json::to_value(phone.hears(&Name::new(ssid)?)?),
+        PhoneOperation::RestartWifi => serde_json::to_value(phone.restart_wifi()?),
         PhoneOperation::Join { ssid, passphrase } => {
             let passphrase = passphrase.as_deref().map(Passphrase::new).transpose()?;
             serde_json::to_value(phone.join(&Name::new(ssid)?, passphrase.as_ref())?)

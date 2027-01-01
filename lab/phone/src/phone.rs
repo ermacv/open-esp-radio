@@ -3,7 +3,7 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneWifi};
+use oer_lab_records::phone::{PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneWifi};
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
@@ -59,6 +59,39 @@ impl<S: Shell> Phone<S> {
     pub fn state(&mut self) -> Result<PhoneWifi> {
         let owed = self.ledger.read()?;
         self.asks(&owed)
+    }
+
+    /// The country whose rules its Wi-Fi goes by.
+    ///
+    /// # Errors
+    /// The phone does not say it.
+    pub fn country(&mut self) -> Result<PhoneCountry> {
+        answer::country(&self.does("its country", script::COUNTRY, SHORT)?)
+    }
+
+    /// Whether its radio hears the network `name`, by a scan that it makes now.
+    ///
+    /// # Errors
+    /// It made none, or did not tell of it.
+    pub fn hears(&mut self, name: &Name) -> Result<PhoneHears> {
+        answer::hears(&self.does("what its radio hears", &script::hears(name), SCREEN)?)
+    }
+
+    /// Its Wi-Fi goes off and on again.
+    ///
+    /// # Errors
+    /// The phone refused, or its Wi-Fi was not on again in time: then it may be off.
+    pub fn restart_wifi(&mut self) -> Result<()> {
+        self.does("to switch its Wi-Fi off", script::WIFI_OFF, SHORT)?;
+        self.shell.pause(BETWEEN)?;
+        self.does("to switch its Wi-Fi on", script::WIFI_ON, SHORT)?;
+        for _ in 0..LOOKS {
+            self.shell.pause(BETWEEN)?;
+            if self.state()? != PhoneWifi::Off {
+                return Ok(());
+            }
+        }
+        Err("the phone's Wi-Fi was switched on and does not say so: it may be off".to_owned())
     }
 
     /// Join the network `name` by the settings, as a person does, and wait for an address.
@@ -234,8 +267,10 @@ impl<S: Shell> Phone<S> {
 
     /// The row of the network `name`, down the list and up again.
     fn finds(&mut self, name: &Name) -> Result<answer::Bounds> {
+        let mut shown = Sought::default();
         for draw in 0..DRAWS {
             let sought = self.settings(name)?;
+            shown = sought;
             if let Some(row) = sought.row {
                 return Ok(row);
             }
@@ -251,7 +286,9 @@ impl<S: Shell> Phone<S> {
             }
             self.shell.pause(BETWEEN)?;
         }
-        Err("the phone's list does not show our network".to_owned())
+        Err(format!(
+            "the phone's list does not show our network; the last look found {shown:?}"
+        ))
     }
 
     /// The passphrase goes into the dialog of our network, and the dialog is answered.

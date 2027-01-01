@@ -106,6 +106,29 @@ fn echoes_have_the_time_of_each_answer() {
 }
 
 #[test]
+fn a_country_is_two_letters_or_digits() {
+    for code in ["DE", "00"] {
+        assert_eq!(country(&format!("{code}\n")).unwrap().code, code);
+    }
+    for text in ["", "D\n", "DEU\n", "D \n"] {
+        assert!(country(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_network_is_heard_at_its_nearest_access_point_or_not() {
+    assert_eq!(hears(""), Ok(PhoneHears::Nothing));
+    let nearest = PhoneHears::It {
+        frequency_mhz: 2_472,
+        dbm: -45,
+    };
+    assert_eq!(hears("2412 -70\n2472 -45\n"), Ok(nearest));
+    for text in ["2472\n", "a name -45\n", "2472 x\n"] {
+        assert!(hears(text).is_err(), "{text}");
+    }
+}
+
+#[test]
 fn a_saved_network_has_one_number() {
     assert_eq!(saved(""), Ok(None));
     assert_eq!(saved("12\n"), Ok(Some(12)));

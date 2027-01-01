@@ -3,7 +3,9 @@
 
 use std::net::Ipv4Addr;
 
-use oer_lab_records::phone::{PhoneEchoes, PhoneLink, PhoneSecurity, PhoneWifi};
+use oer_lab_records::phone::{
+    PhoneCountry, PhoneEchoes, PhoneHears, PhoneLink, PhoneSecurity, PhoneWifi,
+};
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
@@ -84,6 +86,45 @@ pub fn saved(text: &str) -> Result<Option<u32>> {
             .map(Some)
             .map_err(|_| unread("list of networks", text)),
     }
+}
+
+/// What [`crate::script::COUNTRY`] answered.
+///
+/// # Errors
+/// It is no code of two letters or digits.
+pub fn country(text: &str) -> Result<PhoneCountry> {
+    let code = text.trim_end();
+    if code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        Ok(PhoneCountry {
+            code: code.to_owned(),
+        })
+    } else {
+        Err(unread("country", text))
+    }
+}
+
+/// What [`crate::script::hears`] answered: the nearest of its access points.
+///
+/// # Errors
+/// It is of another form.
+pub fn hears(text: &str) -> Result<PhoneHears> {
+    let refused = || unread("scan", text);
+    let heard = text
+        .lines()
+        .map(|line| {
+            let (frequency, level) = line.trim_end().split_once(' ').ok_or_else(refused)?;
+            let frequency = frequency.parse::<u16>().map_err(|_| refused())?;
+            let level = level.parse::<i16>().map_err(|_| refused())?;
+            Ok((level, frequency))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(heard
+        .into_iter()
+        .max()
+        .map_or(PhoneHears::Nothing, |(dbm, frequency_mhz)| PhoneHears::It {
+            frequency_mhz,
+            dbm,
+        }))
 }
 
 /// A rectangle of the screen.

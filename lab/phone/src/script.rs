@@ -87,6 +87,29 @@ pub fn state(ours: &[Name]) -> String {
     )
 }
 
+/// The code of the country whose rules its Wi-Fi goes by, and nothing else of what the command prints.
+pub const COUNTRY: &str = "s=$(cmd wifi get-country-code </dev/null 2>/dev/null) || exit 3\n\
+     printf '%s\\n' \"$s\" | sed -n -E 's/^.*[^A-Za-z0-9]([A-Z0-9]{2})[^A-Za-z0-9]*$/\\1/p' | head -n 1\n\
+     exit 0\n";
+
+/// Where the phone's radio hears the network `name`: its megahertz and its level, a line for each of its access points. The
+/// scan names every network around, and stays in the phone's shell. It exits with 5 where the scan was refused, and with 3
+/// where its results were.
+pub fn hears(Name(name): &Name) -> String {
+    format!(
+        "cmd wifi start-scan </dev/null >/dev/null 2>&1 || exit 5\n\
+         sleep 6\n\
+         s=$(cmd wifi list-scan-results </dev/null 2>/dev/null) || exit 3\n\
+         printf '%s\\n' \"$s\" | sed -n -E 's/^ *[0-9A-Fa-f:]{{17}} +([0-9]+) +(-[0-9]+)[^ ]* +[^ ]+ +{name} +\\[.*$/\\1 \\2/p'\n\
+         exit 0\n"
+    )
+}
+
+pub const WIFI_OFF: &str =
+    "cmd wifi set-wifi-enabled disabled </dev/null >/dev/null 2>&1 || exit 3\n";
+pub const WIFI_ON: &str =
+    "cmd wifi set-wifi-enabled enabled </dev/null >/dev/null 2>&1 || exit 3\n";
+
 /// Bring the Wi-Fi settings to the front of the lit screen.
 pub const SETTINGS: &str = "input keyevent KEYCODE_WAKEUP </dev/null\n\
      am start -a android.settings.WIFI_SETTINGS </dev/null >/dev/null 2>&1 || exit 3\n";
@@ -226,6 +249,12 @@ mod tests {
             saved.contains("\"$s\" | sed -n -E 's/^([0-9]+) +ours +[^ ]+ *$/\\1/p'"),
             "{saved}"
         );
+        let hears = hears(&Name::new("ours").unwrap());
+        assert_eq!(hears.matches("\"$s\"").count(), 1);
+        assert!(
+            hears.contains("\"$s\" | sed -n -E ") && hears.contains(" +ours +\\["),
+            "{hears}"
+        );
         assert_eq!(state.matches("printf '%s\\n' \"$l\"").count(), 1);
         assert!(state.contains("'WifiInfo: SSID: \"ours\", '*)"), "{state}");
     }
@@ -245,6 +274,10 @@ mod tests {
             BACK.to_owned(),
             saved(&name),
             forget(7),
+            hears(&name),
+            WIFI_OFF.to_owned(),
+            WIFI_ON.to_owned(),
+            COUNTRY.to_owned(),
             ping(Ipv4Addr::LOCALHOST, EchoCount::Ten),
         ] {
             let commands = ["cmd ", "am ", "input ", "uiautomator ", "ping "];

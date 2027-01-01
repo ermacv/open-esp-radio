@@ -320,10 +320,26 @@ fn a_laptop_operation_keeps_its_form() {
 #[test]
 fn a_phone_operation_and_its_results_keep_their_forms() {
     use oer_lab_records::phone::{
-        PhoneEchoes, PhoneJoined, PhoneLink, PhoneOperation, PhoneSecurity, PhoneWifi,
+        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneLink, PhoneOperation,
+        PhoneSecurity, PhoneWifi,
     };
     let address = Ipv4Addr::new(10, 0, 0, 1);
     form(&PhoneOperation::State, r#"{"phone":"state"}"#);
+    form(&PhoneOperation::Country, r#"{"phone":"country"}"#);
+    form(&PhoneCountry { code: "DE".into() }, r#"{"code":"DE"}"#);
+    form(
+        &PhoneOperation::Hears { ssid: "s".into() },
+        r#"{"phone":"hears","ssid":"s"}"#,
+    );
+    form(&PhoneOperation::RestartWifi, r#"{"phone":"restart-wifi"}"#);
+    form(&PhoneHears::Nothing, r#"{"hears":"nothing"}"#);
+    form(
+        &PhoneHears::It {
+            frequency_mhz: 2_472,
+            dbm: -45,
+        },
+        r#"{"hears":"it","frequency_mhz":2472,"dbm":-45}"#,
+    );
     let join = PhoneOperation::Join {
         ssid: "s".to_owned(),
         passphrase: Some("a-secret".to_owned()),
