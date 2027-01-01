@@ -992,7 +992,8 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     assert_eq!(ht[4].1, [0x04]);
     let he = carried(with_he, &elements);
     assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 127, 221]);
-    assert_eq!(he[7].1, [0x04]);
+    // It finds a network of a set by another's beacon.
+    assert_eq!(he[7].1, [0x04, 0, 0x40]);
     // A network that manages the spectrum is told the powers by each station, which sets the bit too.
     let mut managed = record;
     managed.capability_info = managed.capability_info.with_spectrum_management(true);

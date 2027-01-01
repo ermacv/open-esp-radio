@@ -8,8 +8,10 @@
 //! the Association Response ([`StationHe::He`],
 //! `ieee80211_parse_hecap`, `ieee80211_parse_heopr` and `ic_set_sta`).
 
+use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee80211_wire::he::{HeOperation, HePeerState};
 use oer_protocols_ieee80211_wire::management::{AidField, AssociationId};
+use oer_protocols_ieee80211_wire::multiple_bssid::BssidSet;
 
 use oer_protocols_ieee80211_wire::he::{BssColor, BssColorInformation, MaxCoHostedBssidIndicator};
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
@@ -23,10 +25,20 @@ pub enum StationHe {
     /// the MAC's start. A join of a BSS without HE starts with it, as one
     /// HE association ends with it.
     Off,
-    /// Before authentication with an HE BSS: HE BSSID matching on, the
+    /// Before authentication with an HE BSS, or with any BSS of a set of BSSIDs, whose beacons come from another
+    /// address: HE BSSID matching on, the
     /// color bitmap cleared and the BSS color the scan heard, which the
-    /// station's HE transmissions carry.
-    Bss(HeBssColor),
+    /// station's HE transmissions carry ([`HeBssColor::UNUSED`] where it heard none).
+    ///
+    /// SOURCE(esp32s31): HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101: its MAC passes the beacons of a set beside the
+    /// words of HE alone; a station that joins by HT is answered as before beside them
+    /// (HW_WIFIMAC_ANSWERS_OF_HT_BESIDE_THE_WORDS_OF_HE_20270101).
+    Bss {
+        /// The color that the scan heard.
+        color: HeBssColor,
+        /// The BSS's place in its set, where it is in one.
+        set: Option<BssidSet>,
+    },
     /// After the HE BSS's Association Response: its HE parameters (its BSS
     /// color included, which replaces the scan's for the MAC and the
     /// station's HE transmissions), the AID and the minimum MPDU start
@@ -79,6 +91,13 @@ pub struct HeBssColor {
 }
 
 impl HeBssColor {
+    /// Of a BSS that has none: it is without HE.
+    pub const UNUSED: Self = Self {
+        color: BssColor::from_field(U8::ZERO),
+        used: BssColorUse::Disabled,
+        scope: BssColorScope::Full,
+    };
+
     /// The color that `operation` names.
     pub const fn of(operation: &HeOperation) -> Self {
         Self::named(operation.fields.color_information())
@@ -141,6 +160,7 @@ pub struct HeAssociation {
     default_packet_extension: oer_protocols_ieee80211_wire::he::DefaultPeDuration,
     max_co_hosted_bssid_indicator: Option<MaxCoHostedBssidIndicator>,
     extended_range_single_user_disabled: bool,
+    set: Option<BssidSet>,
 }
 
 /// Why an HE20 association's values are none.
@@ -181,6 +201,7 @@ impl HeAssociation {
             default_packet_extension: peer.default_packet_extension_duration(),
             max_co_hosted_bssid_indicator: peer.max_co_hosted_bssid_indicator,
             extended_range_single_user_disabled: peer.extended_range_single_user_disabled(),
+            set: None,
         })
     }
 
@@ -193,6 +214,17 @@ impl HeAssociation {
     #[must_use]
     pub const fn in_color(self, color: HeBssColor) -> Self {
         Self { color, ..self }
+    }
+
+    /// The same association with a BSS that has this place in a set of BSSIDs, or is in none.
+    #[must_use]
+    pub const fn in_set(self, set: Option<BssidSet>) -> Self {
+        Self { set, ..self }
+    }
+
+    /// The BSS's place in its set of BSSIDs, where it is in one.
+    pub const fn set(&self) -> Option<BssidSet> {
+        self.set
     }
 
     /// The station's AID.

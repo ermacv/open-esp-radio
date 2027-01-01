@@ -177,7 +177,7 @@ fn a_handshake_ends_with_its_association_or_leaves_it_in_its_place() {
 /// What tells one association from another.
 fn facts(member: &Membership<Ours>) -> impl PartialEq + core::fmt::Debug + use<> {
     (
-        (member.bssid, member.channel, member.rate),
+        (member.network.bssid(), member.channel, member.rate),
         (member.association_id, member.qos, member.bss),
     )
 }

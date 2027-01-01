@@ -44,6 +44,8 @@ pub(super) struct Senders<
     const GROUPS: usize,
 > {
     pub(super) at: At,
+    /// The BSS that a station's receive rule names. Lent: a copy of it a round is some 500 instructions.
+    pub(super) bss: Option<&'a NamedBss>,
     pub(super) plane: &'a mut DataPlane<'r, K, Kept<Pace>, I, COUNT>,
     pub(super) keys: &'a mut [Occupied<'r, PeerKey<'id, I>>; COUNT],
     pub(super) groups: &'a mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
@@ -350,8 +352,6 @@ fn is_public(header: &RxHeader, octets: &[u8]) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct At {
     pub(super) own: IndividualAddress,
-    /// The BSS that a station's receive rule names.
-    pub(super) bss: NamedBss,
     /// What that rule is, which says how the interface's links are protected.
     pub(super) rule: RuleIs,
 }

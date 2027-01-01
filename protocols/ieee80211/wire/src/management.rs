@@ -1,6 +1,6 @@
 //! Allocation-free IEEE 802.11 management-frame construction.
 
-use crate::channel_switch::{SupportedOperatingClasses, station_extended_capabilities};
+use crate::channel_switch::{StationExtendedCapabilities, SupportedOperatingClasses};
 use crate::element::ElementId;
 use crate::he::HE_CAPABILITIES_IE_MIN_LEN;
 use crate::ht::HT_CAPABILITY_IE_LEN;
@@ -111,7 +111,7 @@ impl ProbeRequest<'_> {
             extended_rates,
             self.operates.as_bytes(),
             self.ht_capability.map_or(&[], |element| element.as_slice()),
-            &station_extended_capabilities(self.ht_capability),
+            StationExtendedCapabilities::of(self.ht_capability, self.he_capability).as_slice(),
             self.he_capability.map_or(&[], |element| element.as_slice()),
         ])
         .write(output)

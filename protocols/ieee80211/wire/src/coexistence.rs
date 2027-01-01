@@ -197,7 +197,7 @@ impl BssCoexistence {
                 }
                 (ElementId::EXTENDED_CAPABILITIES, [first, ..]) => {
                     takes_reports =
-                        ExtendedCapabilities::from_bytes([*first]).coexistence_management();
+                        ExtendedCapabilities::from_bytes([*first, 0, 0]).coexistence_management();
                 }
                 (ElementId::OVERLAPPING_BSS_SCAN_PARAMETERS, body) => {
                     parameters = OverlapScanParameters::read(body);

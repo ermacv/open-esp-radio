@@ -1426,19 +1426,24 @@ fn the_most_that_one_of_a_frame_s_networks_came_to_is_told() {
     assert_eq!(table.records().count(), 2);
 }
 
-/// The station's link takes the beacons of its access point alone yet.
 #[test]
-fn a_connects_scan_passes_a_network_over_that_another_tells_of() {
+fn a_connects_scan_takes_its_network_by_whichever_frame_tells_of_it() {
     let frame = of_a_set(&[&element(0, b"home"), &profiles(&[(1, b"guest", &[])])]);
-    for (wanted, came) in [
-        (&b"guest"[..], ScanObservation::Ignored),
+    for (name, came) in [
+        (&b"guest"[..], ScanObservation::Inserted),
         (b"home", ScanObservation::Inserted),
+        (b"things", ScanObservation::Ignored),
     ] {
         let mut table = empty::<2>();
-        let wanted = (wanted, POLICY);
+        let wanted = (name, POLICY);
         let observed = table.observe_network(&frame, twenty(1), None, wanted, &mut software());
         assert_eq!(observed.done(), came);
-        assert!(!holds(&table, b"guest"));
+        // And no other of the frame's.
+        assert_eq!(
+            table.records().count(),
+            usize::from(came == ScanObservation::Inserted)
+        );
+        assert!(table.records().all(|record| record.ssid_bytes() == name));
     }
 }
 

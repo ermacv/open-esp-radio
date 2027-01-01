@@ -577,6 +577,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     protection: Option<InterfaceProtection>,
     /// Each receive rule that was set, with its protection.
     rules: Vec<(&'static str, InterfaceProtection)>,
+    /// The network that the last of them names.
+    network: Option<oer_protocols_ieee80211_wire::multiple_bssid::NamedBss>,
     /// The rule that stood as each link was made.
     ruled_at_link: Vec<(&'static str, InterfaceProtection)>,
     /// What the station told the link's holder, in order.
@@ -855,6 +857,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             awaits_opening: None,
             protection: None,
             rules: Vec::new(),
+            network: None,
             ruled_at_link: Vec::new(),
             link_actions: Vec::new(),
             packet_numbers: Vec::new(),
@@ -1187,6 +1190,10 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
 
     /// Set the receive rule: the world confirms it, or the test.
     fn configures(&mut self, rule: StationReceive<Caps>, protection: InterfaceProtection) {
+        self.network = match rule {
+            StationReceive::OtherBssManagement => None,
+            StationReceive::Bss { network, .. } => Some(network),
+        };
         let seen = match rule {
             StationReceive::OtherBssManagement => "scan",
             StationReceive::Bss { filter, .. } if filter.get() == ReceiveRule::BSS_MEMBER => "bss",
@@ -5323,6 +5330,7 @@ mod link;
 mod listens;
 mod lost;
 mod management;
+mod of_a_set;
 mod overlap;
 mod profile;
 mod renewal;

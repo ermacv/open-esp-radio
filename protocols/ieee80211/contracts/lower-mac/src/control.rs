@@ -2,7 +2,9 @@
 
 use oer_portable_values_bounded::Set;
 use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
+use oer_protocols_ieee80211_wire::address::Bssid;
 use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 
 use crate::RxHead;
 
@@ -46,18 +48,22 @@ impl ReceiveRule {
         .union(Self::OwnBssBeacons.set())
         .union(Self::OwnControl.set());
 
-    /// The rules that admit a frame of `head` for the interface at `address`, of the BSS
-    /// `bssid` when it is in one: what a port narrows by, whatever superset its hardware passes.
-    pub fn admitting(head: &RxHead, address: Eui48, bssid: Option<Eui48>) -> ReceiveFilter {
+    /// The rules that admit a frame of `head` for the interface at `address`, of `bss` when it is in one: what a port
+    /// narrows by, whatever superset its hardware passes.
+    ///
+    /// A beacon is the BSS's from whoever sends the beacons of its set (IEEE Std 802.11-2024, 11.1.3.8), and a group's
+    /// frame from its own access point alone. The hardware may pass those of the set's other networks too.
+    pub fn admitting(head: &RxHead, address: Eui48, bss: Option<&NamedBss>) -> ReceiveFilter {
         let header = match head {
             RxHead::Control(_) => return Self::OwnControl.set(),
             RxHead::Frame(header) => header,
         };
         let own = header.receiver == address;
-        let of_our_bss = bssid.is_some_and(|bssid| {
-            // Of a data frame from its access point the BSSID is Address 2, of every other Address 3.
+        // Of a data frame from its access point the BSSID is Address 2, of every other Address 3.
+        let names = |bssid: Bssid| {
+            let bssid = bssid.get();
             header.address3 == bssid || header.transmitter == bssid
-        });
+        };
         let mut rules = ReceiveFilter::EMPTY;
         if own {
             rules = rules.union(Self::OwnUnicast.set());
@@ -69,7 +75,7 @@ impl ReceiveRule {
         match subtype {
             Some(ManagementSubtype::Beacon) => {
                 rules = rules.union(Self::OtherBssManagement.set());
-                if of_our_bss {
+                if bss.is_some_and(|bss| names(bss.told_by())) {
                     rules = rules.union(Self::OwnBssBeacons.set());
                 }
             }
@@ -84,7 +90,9 @@ impl ReceiveRule {
                 }
             }
             _ => {
-                if of_our_bss && matches!(header.receiver.kind(), Eui48Kind::Group(_)) {
+                if matches!(header.receiver.kind(), Eui48Kind::Group(_))
+                    && bss.is_some_and(|bss| names(bss.bssid()))
+                {
                     rules = rules.union(Self::OwnBssGroup.set());
                 }
             }

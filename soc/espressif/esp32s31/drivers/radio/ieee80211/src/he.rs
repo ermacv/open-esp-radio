@@ -8,7 +8,7 @@ use oer_ip_espressif_wifi_mac_block::registers::{
     multi_bssid_control::{BssColorEnable, PartialBssColorEnable},
 };
 use oer_ip_espressif_wifi_mac_block::{
-    MacAssociationId, MacBeamformingReportRate, MacHeAssociation, MacHeBssColor,
+    MacAssociationId, MacBeamformingReportRate, MacBssidSet, MacHeAssociation, MacHeBssColor,
     MacHeDefaultPacketExtension, MacHeNetwork, MacHePacketPadding, MacHePacketPaddings,
     MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
@@ -17,14 +17,18 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssColorScope, BssColorUse, HeAssociation, HeBssColor, SoundingReport, StationHe,
 };
 use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding, HePacketPaddings};
+use oer_protocols_ieee80211_wire::multiple_bssid::BssidSet;
 
 /// Write the HE state `he` of the station's interface.
 pub fn set<M: MacPlaces>(mac: &mut OpenMac<M>, he: StationHe) {
     match he {
         StationHe::Off => mac.mac_mut().clear_he_association(),
-        StationHe::Bss(color) => {
+        StationHe::Bss { color, set } => {
             let (color, enabled, partial) = colored(color);
             mac.mac_mut().connect_he_bss(color, enabled, partial);
+            if let Some(set) = set {
+                mac.mac_mut().join_bssid_set(in_set(set));
+            }
         }
         StationHe::He(association) => {
             mac.mac_mut()
@@ -84,6 +88,13 @@ const fn padded(asked: HePacketPaddings) -> MacHePacketPaddings {
     }
 }
 
+/// The set in the MAC's words.
+const fn in_set(set: BssidSet) -> MacBssidSet {
+    let [.., transmitted] = set.transmitting().get().octets();
+    let [.., network] = set.network().get().octets();
+    MacBssidSet::new(set.size().exponent_less_one(), network, transmitted)
+}
+
 /// The association in the MAC's words.
 fn associated(association: &HeAssociation) -> MacHeAssociation {
     let (bss_color, bss_color_enabled, partial_bss_color) = colored(association.color());
@@ -111,13 +122,15 @@ fn associated(association: &HeAssociation) -> MacHeAssociation {
                 AutoAckAllowErsu::Allowed
             },
         },
-        // The station finds no network of a set. An indicator is eight at the most, as the contract's
-        // association is made.
-        network: MacHeNetwork::Outside(
-            association
-                .max_co_hosted_bssid_indicator()
-                .map(|indicator| Index::residue(usize::from(indicator.get()))),
-        ),
+        network: match association.set() {
+            Some(set) => MacHeNetwork::Within(in_set(set)),
+            // An indicator is eight at the most, as the contract's association is made.
+            None => MacHeNetwork::Outside(
+                association
+                    .max_co_hosted_bssid_indicator()
+                    .map(|indicator| Index::residue(usize::from(indicator.get()))),
+            ),
+        },
         association_id: MacAssociationId::at(association.association_id().index()),
         minimum_mpdu_start_spacing: MacMinimumMpduStartSpacing::code(spacing),
     }

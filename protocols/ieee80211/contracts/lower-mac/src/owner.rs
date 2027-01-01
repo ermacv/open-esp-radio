@@ -142,6 +142,7 @@ use oer_portable_values_bounded::bits::U8;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_wire::block_ack::frame::WindowWithin;
 use oer_protocols_ieee80211_wire::extensions::wmm::{WmmAcParameters, WmmParameterSet};
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 
@@ -324,8 +325,8 @@ pub enum StationReceive<K> {
     OtherBssManagement,
     /// Apply the station's receive rules within the named BSS.
     Bss {
-        /// The BSS whose group traffic and beacons the station recognizes.
-        bssid: IndividualAddress,
+        /// The BSS whose group traffic the station takes, and whose beacons are its.
+        network: NamedBss,
         /// Receive rules supported for this station interface.
         filter: SupportedFilter<K, Station>,
     },

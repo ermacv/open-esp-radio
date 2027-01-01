@@ -511,8 +511,8 @@ impl DataEngine for Meeting<'_, '_> {
         // The same rule at the model's capabilities.
         let rule: StationReceive<ModelCaps> = match rule {
             StationReceive::OtherBssManagement => StationReceive::OtherBssManagement,
-            StationReceive::Bss { bssid, filter } => StationReceive::Bss {
-                bssid: *bssid,
+            StationReceive::Bss { network, filter } => StationReceive::Bss {
+                network: *network,
                 filter: SupportedFilter::new(filter.get()).expect("the model receives it"),
             },
         };

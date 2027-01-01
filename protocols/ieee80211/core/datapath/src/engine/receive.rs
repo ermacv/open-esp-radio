@@ -881,7 +881,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             RxHead::Frame(_) => None,
             RxHead::Control(_) => window(&view, &mut senders),
         };
-        let named = (senders.at.bss, senders.at.own());
+        let named = (senders.bss, senders.at.own());
         let mut sender = view
             .head
             .header()
@@ -1528,7 +1528,7 @@ fn route<'a, 's, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUPS: us
     (view, header): (&Received<'_, M>, &RxHeader),
     stay: Stay,
     sender: Option<&'a mut Sender<'s, 'r, 'id, I, COUNT, GROUPS>>,
-    (bss, own): (NamedBss, Eui48),
+    (bss, own): (Option<&NamedBss>, Eui48),
     now: Instant,
 ) -> Route<'a, 's, 'r, 'id, I, COUNT, GROUPS>
 where
@@ -1601,8 +1601,8 @@ where
 /// farewell of the old link before that.
 #[cold]
 #[inline(never)]
-fn joins<M>(view: &Received<'_, M>, header: &RxHeader, bss: NamedBss, own: Eui48) -> bool {
-    bss.is_of(header.transmitter)
+fn joins<M>(view: &Received<'_, M>, header: &RxHeader, bss: Option<&NamedBss>, own: Eui48) -> bool {
+    bss.is_some_and(|bss| bss.bssid().get() == header.transmitter)
         && header.receiver == own
         && header.control.carries_msdu()
         && !header.control.protected()
@@ -1621,7 +1621,7 @@ fn management<'a, 's, 'r, 'id, M: RxMetadata, I, const COUNT: usize, const GROUP
     view: &Received<'_, M>,
     header: &RxHeader,
     now: Instant,
-    bss: NamedBss,
+    bss: Option<&NamedBss>,
     sender: Option<&'a mut Sender<'s, 'r, 'id, I, COUNT, GROUPS>>,
 ) -> Route<'a, 's, 'r, 'id, I, COUNT, GROUPS>
 where
@@ -1631,8 +1631,13 @@ where
         == oer_protocols_ieee80211_wire::frame::ManagementSubtype::Beacon;
     let open = if beacon { Class::Beacon } else { Class::Open };
     let Some(sender) = sender else {
-        let joins = bss.is_of(header.transmitter);
-        return Route::Controller(None, if joins { open } else { Class::Stranger });
+        // The beacons of a network in a set of BSSIDs come from another address than its access point's, which is no
+        // peer's (IEEE Std 802.11-2024, 11.1.3.8).
+        let ours = bss.is_some_and(|bss| {
+            let sends = if beacon { bss.told_by() } else { bss.bssid() };
+            sends.get() == header.transmitter
+        });
+        return Route::Controller(None, if ours { open } else { Class::Stranger });
     };
     let from = sender.from;
     let genuine = match numbered(view, header) {

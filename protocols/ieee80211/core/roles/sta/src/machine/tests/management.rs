@@ -112,9 +112,14 @@ pub(super) fn associated<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk, V
     rsn[20] |= 0x80;
     let mut beacon = wpa2_beacon();
     beacon[55..].copy_from_slice(&rsn);
-    let (world, ptk) = wpa2_associated_by::<2>(mint, &beacon);
+    let (world, ptk) = associated_by(mint, &beacon);
     let m3 = message3(&ptk, 2);
     (world, ptk, m3)
+}
+
+/// The same by this `beacon` of the access point, up to its Message 3.
+pub(super) fn associated_by<'id>(mint: Mint<'id, TestPools>, beacon: &[u8]) -> (World<'id>, Ptk) {
+    wpa2_associated_by::<2>(mint, beacon)
 }
 
 /// The access point's Message 3 under `counter`.

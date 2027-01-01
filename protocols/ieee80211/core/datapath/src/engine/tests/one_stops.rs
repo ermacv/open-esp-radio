@@ -39,7 +39,7 @@ fn begins<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout
                 oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
             );
             let rule = StationReceive::Bss {
-                bssid: access_point_address(),
+                network: access_point_network(),
                 filter: filter.unwrap(),
             };
             let sealed = InterfaceProtection::Ccmp128(Spp::NotNegotiated);

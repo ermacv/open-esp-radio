@@ -1048,7 +1048,7 @@ fn station(last: u8) -> IndividualAddress {
 /// The rule of a member of the BSS at another address.
 fn bss() -> StationReceive<Caps> {
     StationReceive::Bss {
-        bssid: station(9),
+        network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(station(9)).unwrap(),
         filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER).unwrap(),
     }
 }

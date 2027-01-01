@@ -903,6 +903,10 @@ pub(super) fn access_point_address() -> IndividualAddress {
     IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()
 }
 
+pub(super) fn access_point_network() -> NamedBss {
+    NamedBss::alone(access_point_address()).unwrap()
+}
+
 /// It reads a unit as it comes, and lets it go before the engine's next turn: one ticket is enough.
 type Desk = UnitDesk<(), 1>;
 
@@ -1285,7 +1289,7 @@ pub(super) mod rules {
     /// Of a station that joins the tests' access point.
     pub fn joins() -> StationReceive<ModelCaps> {
         StationReceive::Bss {
-            bssid: super::access_point_address(),
+            network: super::access_point_network(),
             filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER)
                 .expect("the model receives its members"),
         }
