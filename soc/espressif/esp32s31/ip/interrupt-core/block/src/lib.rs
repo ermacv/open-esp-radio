@@ -101,7 +101,7 @@ macro_rules! route_bank {
             }
 
             fn silence_all(&mut self) {
-                for source in SOURCES {
+                for &source in &SOURCES {
                     self.silence(source);
                 }
                 self.0.order(Fence::All);
