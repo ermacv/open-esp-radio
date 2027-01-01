@@ -119,7 +119,7 @@ where
         };
         // A frame that is not sealed has the place of a key that nothing of it asks.
         let place = peer.unwrap_or(PeerOf::of_index(Index::residue(0)));
-        let key = place.index().slot(&mut self.keys);
+        let key = self.keys.change(place.index());
         let place = key.at();
         let numbered = peer.and_then(|peer| self.plane.numbered(peer));
         let (link, sequence, drawn) = match (numbered, sealed, lane) {
@@ -191,12 +191,12 @@ where
 
     /// Whether `peer` has no link, and none of a link's keys is installed or being written.
     pub(super) fn unlinked(&self, peer: PeerOf<I, COUNT>) -> bool {
-        self.plane.linked(peer).is_none() && peer.index().entry(&self.keys).is() == KeyIs::Empty
+        self.plane.linked(peer).is_none() && self.keys.place(peer.index()).is() == KeyIs::Empty
     }
 
     /// Whether the pairwise key of `peer` is being written, or removed.
     pub(super) fn writes(&self, peer: PeerOf<I, COUNT>) -> bool {
-        peer.index().entry(&self.keys).is() == KeyIs::Writing
+        self.keys.place(peer.index()).is() == KeyIs::Writing
     }
 
     /// The controller has `question` for `peer`. Without a link there is nobody to ask, and no agreement is

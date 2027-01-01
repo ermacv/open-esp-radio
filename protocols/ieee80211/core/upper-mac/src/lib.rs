@@ -12,6 +12,7 @@
 //! - [`management`]: the transmission budget of a management frame, and its rate;
 //! - [`phy_mode`]: the PHY mode of one association and the elements its
 //!   request carries;
+//! - [`peers`]: a table of peers that says at whom a pass has to look;
 //! - [`rate_control`]: the seam of a peer's data rates, which learns from
 //!   its exchanges.
 //!
@@ -30,6 +31,7 @@
 extern crate std;
 
 pub mod management;
+pub mod peers;
 pub mod phy_mode;
 pub mod protection;
 pub mod qos;

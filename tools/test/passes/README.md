@@ -145,6 +145,8 @@ DHCP server in the network, and the numbers of the access point's image. The cli
 | received 8 of two, of 15 | Of so many clients by turns, one interrupt for all |
 | sent 1, 4, 32 at once; 32 with 15 clients | To one client, and with fourteen that nothing goes to |
 | sent 32 to two, to 15 by turns | So many that a program gives at once, each to the next client |
+| sent 32 to 15 watched | The same to fifteen, whose TIDs the controller watches, as it does for their agreements |
+| sent 32 to 8 beside 7 asleep | To eight by turns, with seven that sleep and that nothing waits for |
 | sent 32 more | As a station's |
 | sent 8 to a sleeper | So many for a client that sleeps, which says then that it is awake, until it has them |
 | relayed by a program | A client's datagram that a program reads, and one of the program's to another client |
