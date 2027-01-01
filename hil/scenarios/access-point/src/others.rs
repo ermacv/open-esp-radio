@@ -5,28 +5,24 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining, open_ends};
+use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining};
 use oer_hil_host_echo::link::{Beside, Goes, LASTS, from_the_device, from_the_device_at, moved};
 use oer_hil_host_echo::traffic::{ECHO, datagrams_from, stream_from};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
-use oer_hil_services_access_point::{
-    Akm, Client, Clients, Management, Protection, Restart, Security,
-};
+use oer_hil_services_access_point::{Akm, Client, Clients, Management, Protection, Security};
 use oer_hil_services_link::{MoveDatagrams, Way};
 use oer_lab_records::station::{ACCESS_POINT_OVER_THE_ROUTER, StationPower, StationSecurity};
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
 use crate::network::{
-    ACCESS_POINT, KEPT, KEPT_OF_A_STREAM, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop,
-    the_laptop_s, the_router_listens,
+    ACCESS_POINT, KEPT, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop, the_laptop_s,
+    the_router_listens,
 };
-use crate::{
-    ANSWER, DUT, STREAM, awaits, awaits_within, clients, ends, halts, none_lost, refused, stands,
-    the_one,
-};
+use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
+use crate::{restart, waits};
 
-pub const CASES: [Case; 7] = [
+pub const CASES: [Case; 8] = [
     Case {
         name: "the-laptop",
         within: Duration::from_secs(600),
@@ -50,12 +46,17 @@ pub const CASES: [Case; 7] = [
     Case {
         name: "another-start",
         within: Duration::from_secs(420),
-        run: another_start,
+        run: restart::under_the_laptop,
     },
     Case {
         name: "a-sleeper",
         within: Duration::from_secs(600),
         run: a_sleeper,
+    },
+    Case {
+        name: "what-waits",
+        within: Duration::from_secs(300),
+        run: waits::for_the_laptop,
     },
     Case {
         name: "a-farewell",
@@ -146,7 +147,8 @@ fn joins_and_leaves(
     // Of a network that overrides its RSN element, that element has the pre-shared key and no management frame protection
     // (Wi-Fi Alliance, WPA3 Specification 4.0, 2.4).
     let management = match (network.security, by) {
-        (Security::Wpa3Overriding, StationSecurity::Wpa2) => Management::Unprotected,
+        (Security::Wpa3Overriding, StationSecurity::Wpa2)
+        | (_, StationSecurity::Wpa2Unprotected) => Management::Unprotected,
         _ => Management::Protected,
     };
     is_by(&client, by, management)?;
@@ -184,74 +186,8 @@ fn joins_and_leaves(
     Ok(client)
 }
 
-/// The board starts anew under the laptop, which sends on, and serves the same network: the laptop is told that it has lost its
-/// association and joins again. How long it was without one is told, and what of the access point's the router heard.
-fn another_start(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    /// A client that nobody tells anything finds it out by itself behind half a minute and more.
-    const BACK: Duration = Duration::from_secs(120);
-    const TOLD_SOON: Duration = Duration::from_secs(10);
-    const EACH: Duration = Duration::from_millis(50);
-    let mut all = Vec::new();
-    for (by, security) in [
-        (StationSecurity::Wpa2, Security::Wpa2),
-        (StationSecurity::Wpa3, Security::Wpa3),
-    ] {
-        let (network, _) = Network::named(cx, security)?;
-        network.serves(cx)?;
-        let name = format!("{by:?}");
-        let joined = network.joined_by_the_laptop(cx, &name, (by, StationPower::Awake))?;
-        awaits(cx, |now| now.iter().count() == 1)?;
-        let socket = connected(the_laptop_s()?, ACCESS_POINT)?;
-        let own = Eui48::new(stands(cx)?.own);
-        let over = AtomicBool::new(false);
-        let (listens, without) = std::thread::scope(|scope| {
-            scope.spawn(|| {
-                while !over.load(Ordering::Relaxed) {
-                    // Nobody is there to take it for a while.
-                    let _lost = socket.send(&[0; 64]);
-                    std::thread::sleep(EACH);
-                }
-            });
-            let ran = (|| {
-                let listens = the_router_listens(cx, &format!("{name}.pcap"), KEPT_OF_A_STREAM)?;
-                // At once, for a client that heard no beacon for some two seconds has left by itself.
-                cx.device(DUT)?.call(Restart, ANSWER)?;
-                cx.device(DUT)?.follow_restart()?;
-                network.names(cx)?;
-                network.serves(cx)?;
-                let begun = Instant::now();
-                awaits_within(cx, BACK, |now| now.iter().count() == 1)?;
-                Ok::<_, Failure>((listens, begun.elapsed()))
-            })();
-            over.store(true, Ordering::Relaxed);
-            ran
-        })?;
-        let told = open_ends(&heard(listens)?, own).map_err(unread)?;
-        let reasons = told.iter().map(|end| end.reason).collect::<Vec<_>>();
-        let (_, left) = joined.leaves()?;
-        cx.measure(
-            &name,
-            json!({
-                "without_a_link_ms": without.as_millis(),
-                "told_by_reasons": reasons,
-                "joins": left.joins,
-            }),
-        );
-        all.push((name, without, left.joins));
-        halts(cx)?;
-        ends(cx)?;
-    }
-    for (name, without, joins) in all {
-        check(
-            without < TOLD_SOON && joins == 2,
-            format!("{name}: {without:?} without a link, and {joins} joins"),
-        )?;
-    }
-    Ok(())
-}
-
 /// The access point says of `client` what `by` is, and that its management frames are so.
-fn is_by(client: &Client, by: StationSecurity, expected: Management) -> Result<(), Failure> {
+pub fn is_by(client: &Client, by: StationSecurity, expected: Management) -> Result<(), Failure> {
     let Protection::Rsn { akm, management } = client.protection else {
         return Err(Failure::Fail(format!(
             "the client is protected so: {:?}",
@@ -259,7 +195,9 @@ fn is_by(client: &Client, by: StationSecurity, expected: Management) -> Result<(
         )));
     };
     let fits = match by {
-        StationSecurity::Wpa2 => matches!(akm, Akm::Psk | Akm::PskSha256),
+        StationSecurity::Wpa2 | StationSecurity::Wpa2Unprotected => {
+            matches!(akm, Akm::Psk | Akm::PskSha256)
+        }
         StationSecurity::Wpa3 | StationSecurity::Wpa3Overriding => akm == Akm::Sae,
     };
     check(
@@ -487,7 +425,7 @@ const WHOLE: Duration = Duration::from_secs(30);
 const PULSE: u16 = 500;
 /// A datagram later than this behind the others' time was kept for a client that slept: awake, the air takes one within a
 /// few milliseconds.
-const KEPT_A_WHILE: u64 = 20_000;
+pub const KEPT_A_WHILE: u64 = 20_000;
 
 /// The laptop awake, asleep between its frames, and asleep while the router's streams go: the device sends it a datagram
 /// each half second, and each comes.
@@ -549,21 +487,21 @@ fn a_sleeper(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The datagrams of a series that came: how late each was behind the quickest of them, in microseconds.
-struct Pulses {
-    sent: usize,
-    late: Vec<u64>,
+pub struct Pulses {
+    pub sent: usize,
+    pub late: Vec<u64>,
 }
 
 impl Pulses {
     /// How many waited for the client.
-    fn kept(&self) -> usize {
+    pub fn kept(&self) -> usize {
         self.late
             .iter()
             .filter(|late| **late > KEPT_A_WHILE)
             .count()
     }
 
-    fn told(&self) -> Value {
+    pub fn told(&self) -> Value {
         json!({ "sent": self.sent, "came": self.late.len(), "kept": self.kept(), "late_us": self.late })
     }
 }
@@ -575,7 +513,7 @@ pub fn rate_of(octets: u16, period: Duration) -> Option<u32> {
 }
 
 /// The device sends to the laptop at `own` while `beside` goes.
-fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Result<Pulses, Failure> {
+pub fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Result<Pulses, Failure> {
     let socket = connected(own, ACCESS_POINT)?;
     let to = oer_hil_host_echo::link::opens(&socket)?;
     let posted = cx.device(DUT)?.post(MoveDatagrams {
