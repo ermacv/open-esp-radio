@@ -189,7 +189,7 @@ fn back_within(echoes: &[u64], most: Duration) -> Result<(), Failure> {
 }
 
 /// This host and the device offer 65 Mbit/s each.
-const NEARLY_FULL: (u64, Option<u32>) = (65_000_000, Some(65_000));
+pub const NEARLY_FULL: (u64, Option<u32>) = (65_000_000, Some(65_000));
 /// This host offers 100 Mbit/s, and the device all that it can.
 const FULL: (u64, Option<u32>) = (100_000_000, None);
 
@@ -270,14 +270,14 @@ fn ht40_stream_told_of(cx: &mut Cx<'_>) -> Result<f64, Failure> {
 pub fn ht40_stream_sends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let ms = u32::try_from(LASTS.as_millis()).unwrap_or(u32::MAX);
     one_way(cx, StreamWay::ToTheHost { ms }, |address| {
-        traffic::read_stream(address)
+        traffic::read_stream((address, traffic::ECHO))
     })
 }
 
 /// One that this host gives for as long.
 pub fn ht40_stream_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
     one_way(cx, StreamWay::FromTheHost, |address| {
-        traffic::write_stream(address, LASTS)
+        traffic::write_stream((address, traffic::ECHO), LASTS)
     })
 }
 
@@ -459,11 +459,19 @@ impl Joined {
         self.busy_permille
     }
 
-    /// What the channel and the router's radio did since then is told.
-    pub fn ends(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
-        let behind = Network::link(cx, "ends", self.own)?;
-        cx.measure("channel-meanwhile", channel(&self.quiet, &behind));
-        cx.measure("the-routers-chains", radio(&self.quiet, &behind));
+    /// What the channel and the router's radio did since then is told. `row` begins the names, and is another for each that
+    /// a case has.
+    pub fn ends(&mut self, cx: &mut Cx<'_>, row: &str) -> Result<(), Failure> {
+        let behind = Network::link(cx, &format!("{row}-ends"), self.own)?;
+        cx.measure(
+            format!("{row}-channel-meanwhile"),
+            channel(&self.quiet, &behind),
+        );
+        cx.measure(
+            format!("{row}-the-routers-chains"),
+            radio(&self.quiet, &behind),
+        );
+        self.quiet = behind;
         Ok(())
     }
 }

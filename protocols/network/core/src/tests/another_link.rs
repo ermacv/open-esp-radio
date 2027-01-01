@@ -88,9 +88,16 @@ fn what_waits_for_a_neighbor_asks_on_the_other_link() {
                     assert_eq!(finished(stack.take_result(command)), Outcome::Accepted);
                     return;
                 }
-                assert_eq!(turn(stack, at(2500)), [ASKS]);
-                assert_eq!(turn(stack, at(3500)), [ASKS]);
-                assert_eq!(turn(stack, at(4500)), []);
+                // The one at the door takes none of the three.
+                assert_eq!(turn(stack, at(1750)), [ASKS]);
+                assert_eq!(turn(stack, at(2750)), [ASKS]);
+                assert_eq!(turn(stack, at(3750)), [ASKS]);
+                assert_eq!(turn(stack, at(4749)), []);
+                assert!(matches!(
+                    stack.take_result(command),
+                    CommandState::Running(_)
+                ));
+                assert_eq!(turn(stack, at(4750)), []);
                 assert_eq!(finished(stack.take_result(command)), Outcome::Unreachable);
             });
         }
@@ -105,5 +112,63 @@ fn a_reply_owed_on_the_link_before_does_not_go() {
         stack.input(at(1), &request, &mut ());
         stack.port_mut().up = Some(2);
         assert_eq!(turn(stack, at(2)), []);
+    });
+}
+
+/// An access point lets a station's data pass some time behind the link, here 119 ms. What waits as the link comes up asks
+/// before that, and the question is lost. It is repeated behind the door, and all that waited goes: well before a second.
+/// It is so on each link anew.
+#[test]
+fn a_question_lost_at_the_door_is_repeated_soon() {
+    linked(|stack, socket| {
+        for (begins, epoch) in [(1000, 2), (1400, 3)] {
+            stack.port_mut().up = None;
+            turn(stack, at(begins - 1));
+            let waits = filled(stack.pool(), b"waits");
+            stack.send(at(begins - 1), &socket, peer(), waits).unwrap();
+            stack.port_mut().up = Some(epoch);
+            let mut sent = Vec::new();
+            for now in begins..begins + 1500 {
+                for frame in turn(stack, at(now)) {
+                    sent.push((now - begins, frame));
+                    if frame == ASKS && now - begins >= 119 {
+                        let answer = arp_frame(Operation::Reply, (PEER, PEER_IP), OUR_IP);
+                        stack.input(at(now), &answer, &mut ());
+                    }
+                }
+                if now == begins + 300 {
+                    break;
+                }
+            }
+            let goes = (PEER, EtherType::IPV4);
+            assert_eq!(sent, [(0, ASKS), (250, ASKS), (251, goes)]);
+        }
+    });
+}
+
+/// A neighbor that answers at once is asked once. One that is asked for later on the link has no shut door before it, and
+/// the question waits its second.
+#[test]
+fn only_a_question_at_the_door_is_repeated_soon() {
+    linked(|stack, socket| {
+        stack.port_mut().up = Some(2);
+        turn(stack, at(1000));
+        let to = |last| Remote {
+            address: Ipv4Address::new([192, 0, 2, last]),
+            port: 7,
+        };
+        let first = filled(stack.pool(), b"first");
+        stack.send(at(1249), &socket, peer(), first).unwrap();
+        assert_eq!(turn(stack, at(1249)), [ASKS]);
+        let answer = arp_frame(Operation::Reply, (PEER, PEER_IP), OUR_IP);
+        stack.input(at(1250), &answer, &mut ());
+        assert_eq!(turn(stack, at(1250)), [(PEER, EtherType::IPV4)]);
+        let later = filled(stack.pool(), b"later");
+        stack.send(at(1250), &socket, to(9), later).unwrap();
+        assert_eq!(turn(stack, at(1250)), [ASKS]);
+        for now in 1251..2250 {
+            assert_eq!(turn(stack, at(now)), [], "{now}");
+        }
+        assert_eq!(turn(stack, at(2250)), [ASKS]);
     });
 }

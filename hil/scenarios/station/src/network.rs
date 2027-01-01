@@ -6,8 +6,8 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_air::{
-    Joining, Levels, Overlap, Rates, Sent, Told, Way, Widening, block_acks, joining, levels,
-    sent_by, told,
+    Heard, Joining, Levels, Overlap, Rates, Sent, Told, Way, Widening, between, block_acks,
+    joining, levels, sent_by, told,
 };
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
@@ -675,6 +675,11 @@ impl Listens {
     /// It ends: how the network widened under the link of `station`, by a capture whose beacons are whole.
     pub fn ends_with_widening(self, station: Eui48) -> Result<Widening, Failure> {
         Widening::of(&self.octets()?, station).map_err(cut)
+    }
+
+    /// It ends: each frame of `station` and to it.
+    pub fn ends_with_frames(self, station: Eui48) -> Result<Vec<Heard>, Failure> {
+        between(&self.octets()?, station).map_err(cut)
     }
 
     /// It ends: what `station` did for the networks that overlap its own.

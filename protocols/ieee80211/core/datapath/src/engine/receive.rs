@@ -87,9 +87,7 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ccmp::{
     CCMP_HEADER_LEN, CcmpHeader, CcmpKeyId, CcmpPacketNumber, GroupKeyId,
 };
-use oer_protocols_ieee80211_wire::data::{
-    DataInterfaceRole, LLC_SNAP_HEADER_LEN, amsdu_of_body, msdu_of_body,
-};
+use oer_protocols_ieee80211_wire::data::{DataInterfaceRole, amsdu_of_body, msdu_of_body};
 use oer_protocols_ieee80211_wire::security::LinkProtection;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -781,7 +779,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                             .head
                             .header()
                             .and_then(|header| parts.sender(header.receiver, header.transmitter));
-                        (need(&view, own), link(sender))
+                        (need_of(&view, own), link(sender))
                     },
                     |msdu| {
                         let lane = msdu.lane();
@@ -815,7 +813,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             let own = parts.own().of(line).map(IndividualAddress::get);
             let decision: Decided<'_, '_, _, TakesNone, TakesNone, PEERS> =
                 self.delivery.pressure.gives_way(line, |unit| {
-                    match need(&section.round.unit(unit), own) {
+                    match need_of(&section.round.unit(unit), own) {
                         Need::Data(_, count) => count,
                         // Its bytes stay as they were offered.
                         Need::Unread(_) => 1,
@@ -943,7 +941,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             Route::Data(..) if unknown.is_some() => {
                 self.delivery.refusals.count(RxRefusal::NoAgreement);
             }
-            Route::Data(sender, ordered) => {
+            Route::Data(sender, ordered, carries) => {
                 // The places taken outside the core before the frame
                 // joins.
                 let outside = both(others, agreements.retained());
@@ -957,7 +955,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                 match disposition {
                     // The unit that was given: what the reorder let go is popped ([`Self::ready`]).
                     RxDisposition::Deliver(handle) => {
-                        self.next_in_order(section, sender, handle, outside);
+                        self.next_in_order(section, sender, (handle, carries), outside);
                     }
                     RxDisposition::Retained | RxDisposition::Released => {}
                     RxDisposition::PastHoles => {
@@ -1137,7 +1135,13 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             let mut of_it = handle;
             next = loop {
                 let outside = both(others, agreements.retained());
-                self.next_in_order(section, &mut sender, of_it, outside);
+                // What its arrival read of it did not wait with it.
+                let view = section.round.unit(&of_it);
+                let carries = match view.head {
+                    RxHead::Frame(header) => Carries::of(header, view.bytes),
+                    RxHead::Control(_) | RxHead::Keyless(_) => Carries::Unread,
+                };
+                self.next_in_order(section, &mut sender, (of_it, carries), outside);
                 let Some(unit) = agreements.pop_ready() else {
                     break None;
                 };
@@ -1150,7 +1154,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         }
     }
 
-    /// A unit of `sender` that is next in order: its packet number and its
+    /// A unit of `sender` that is next in order, and what it carries: its packet number and its
     /// Sequence Control are taken, or it is refused; then EAPOL goes to the
     /// controller, read in place and back; data is offered to the pressure
     /// rule with its need and link, and what it decides carried out.
@@ -1161,7 +1165,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
         &mut self,
         section: &mut Section<'_, '_, 'id, P, N, C, PEERS>,
         sender: &mut Sender<'_, '_, 'id, I, COUNT, GROUPS>,
-        handle: UnitHandle<'id, H>,
+        (handle, carries): (UnitHandle<'id, H>, Carries),
         outside: Length<STAGING>,
     ) where
         P: DataPlanePort<'id, Held = H>,
@@ -1190,8 +1194,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
                 return;
             }
         }
-        let view = section.round.unit(&handle);
-        if eapol(&view) {
+        if carries.eapol() {
             sender.eapol_came(section.now);
             let of = FrameOf::Peer(sender.from.peer.peer::<PEERS>());
             let class = match sender.from.protection {
@@ -1207,7 +1210,7 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Receive<'r, 'id, H, STAGING> {
             HeldData::Refused | HeldData::Opens => link(Some(from)),
         };
         let places = section.places(outside);
-        let need = need(&section.round.unit(&handle), Some(sender.from.own));
+        let need = need(&section.round.unit(&handle), Some(sender.from.own), carries);
         let asks = of(&mut *section.network);
         let decision =
             self.delivery
@@ -1309,13 +1312,25 @@ fn copy<M>(unit: Received<'_, M>, msdus: Msdus, skip: u16, mut places: impl Copi
     }
 }
 
-/// What the unit of `view` needs of the network, from its bytes. `own` is the
+/// What the unit of `view`, which `carries` that, needs of the network. `own` is the
 /// address of the interface that it is for.
-fn need<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Need<Msdus> {
-    match msdus(view, own) {
+fn need<M>(view: &Received<'_, M>, own: Option<Eui48>, carries: Carries) -> Need<Msdus> {
+    let RxHead::Frame(header) = view.head else {
+        return Need::Unread(RxRefusal::Undecapsulable);
+    };
+    match msdus((header, view.bytes), own, carries) {
         Ok(msdus) => Need::Data(msdus, msdus.count()),
         Err(reason) => Need::Unread(reason),
     }
+}
+
+/// The same of a unit that waited for the network, read anew.
+fn need_of<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Need<Msdus> {
+    let carries = match view.head {
+        RxHead::Frame(header) => Carries::of(header, view.bytes),
+        RxHead::Control(_) | RxHead::Keyless(_) => Carries::Unread,
+    };
+    need(view, own, carries)
 }
 
 /// The places two reorders' frames take, each frame in one of its own.
@@ -1339,6 +1354,7 @@ enum Route<'a, 's, 'r, 'id, I, const COUNT: usize, const GROUPS: usize> {
     Data(
         &'a mut Sender<'s, 'r, 'id, I, COUNT, GROUPS>,
         Option<RxArrival<COUNT>>,
+        Carries,
     ),
     /// A fragment of an MSDU of the linked peer: copied into its context.
     Fragment(&'a mut Sender<'s, 'r, 'id, I, COUNT, GROUPS>),
@@ -1361,7 +1377,7 @@ impl<I, const COUNT: usize, const GROUPS: usize> Route<'_, '_, '_, '_, I, COUNT,
     /// The lane of the agreement that the unit is of, when there is one.
     fn lane(&self) -> Option<RxLane<COUNT>> {
         match self {
-            Self::Data(_, arrival) => arrival.as_ref().map(|arrival| arrival.lane),
+            Self::Data(_, arrival, _) => arrival.as_ref().map(|arrival| arrival.lane),
             Self::Window(lane, _) => Some(*lane),
             Self::Repeats(lane, _) => *lane,
             Self::Back
@@ -1378,11 +1394,11 @@ impl<I, const COUNT: usize, const GROUPS: usize> Route<'_, '_, '_, '_, I, COUNT,
     fn uses_agreement<M>(&self, view: &Received<'_, M>) -> Option<RxLane<COUNT>> {
         match self {
             Self::Window(lane, _) => Some(*lane),
-            Self::Data(_, Some(arrival)) => {
+            Self::Data(_, Some(arrival), _) => {
                 let qos = view.head.header()?.qos?;
                 qos.is_under_block_ack().then_some(arrival.lane)
             }
-            Self::Data(_, None)
+            Self::Data(_, None, _)
             | Self::Back
             | Self::Controller(..)
             | Self::Fragment(_)
@@ -1557,7 +1573,8 @@ where
     if protected && let Err(reason) = verified(view.meta.common().crypto) {
         return Route::Refuse(reason);
     }
-    let eapol = eapol(view);
+    let carries = Carries::of(header, view.bytes);
+    let eapol = carries.eapol();
     if !protected && from.protection == LinkProtection::Ccmp {
         // Anybody can have sent it: EAPOL is the controller's to judge, and
         // reaches it beside the window and the filter, which it would move.
@@ -1588,7 +1605,7 @@ where
         Ok(_) if fragment(header) => Route::Fragment(sender),
         Ok(age) => {
             let arrival = ordered(view, header, from.peer, (age, stay));
-            Route::Data(sender, arrival)
+            Route::Data(sender, arrival, carries)
         }
         Err(reason @ (RxRefusal::Duplicate | RxRefusal::Replayed)) => {
             Route::Repeats(agreement_lane(header, from.peer), reason)
@@ -1609,7 +1626,7 @@ fn joins<M>(view: &Received<'_, M>, header: &RxHeader, bss: Option<&NamedBss>, o
         && header.control.carries_msdu()
         && !header.control.protected()
         && !fragment(header)
-        && eapol(view)
+        && Carries::of(header, view.bytes).eapol()
 }
 
 /// The route of a management frame of `sender`, when it is a linked peer's.
@@ -1876,12 +1893,6 @@ fn accept<M, I: InterfaceRole, const COUNT: usize, const GROUPS: usize>(
     Ok(under)
 }
 
-/// Whether a data frame is EAPOL: one MSDU of its EtherType. Inside an
-/// A-MSDU it is refused with the unit ([`RxRefusal::AggregatedEapol`]).
-fn eapol<M>(view: &Received<'_, M>) -> bool {
-    matches!(only_ether_type(view), Some(EtherType::EAPOL))
-}
-
 /// Whether the port's evidence says that a protected frame was decrypted and its
 /// integrity checked, under the key that is installed now.
 ///
@@ -1933,16 +1944,37 @@ const fn role_of(header: &RxHeader) -> DataInterfaceRole {
     }
 }
 
-/// The EtherType of a data frame of one MSDU, when it decapsulates.
-fn only_ether_type<M>(view: &Received<'_, M>) -> Option<EtherType> {
-    let RxHead::Frame(header) = view.head else {
-        return None;
-    };
-    if header.qos.is_some_and(|qos| qos.amsdu()) {
-        return None;
+/// What a data frame carries, as its LLC and SNAP say: read once, and handed on with the frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Carries {
+    /// One MSDU of this EtherType, whose payload lies there.
+    One(EtherType, Span),
+    /// An A-MSDU, whose MSDUs are read as the network is asked for their places.
+    Several,
+    /// None that decapsulates, or a part of one.
+    Unread,
+}
+
+impl Carries {
+    fn of(header: &RxHeader, bytes: &[u8]) -> Self {
+        if header.qos.is_some_and(|qos| qos.amsdu()) {
+            return Self::Several;
+        }
+        let one = || {
+            let octets = whole_body(header, bytes)?;
+            let (ether_type, payload) = msdu_of_body(octets).ok()?;
+            // It lies at the end of the frame's bytes.
+            let at = bytes.len().saturating_sub(payload.len());
+            Some(Self::One(ether_type, Span::new(at, payload.len())?))
+        };
+        one().unwrap_or(Self::Unread)
     }
-    let (ether_type, _) = msdu_of_body(whole_body(header, view.bytes)?).ok()?;
-    Some(ether_type)
+
+    /// Whether the frame is EAPOL: one MSDU of its EtherType. Inside an
+    /// A-MSDU it is refused with the unit ([`RxRefusal::AggregatedEapol`]).
+    const fn eapol(self) -> bool {
+        matches!(self, Self::One(EtherType::EAPOL, _))
+    }
 }
 
 /// Whether an MSDU of an A-MSDU is the network's.
@@ -1990,27 +2022,30 @@ fn subframe(
 /// Where the MSDUs of a data unit lie, read whole. A group's that the interface at `own` sent
 /// itself is left out of an A-MSDU, whose others go on (IEEE Std 802.11-2024, 10.2.8); alone it was
 /// refused before the reorder ([`returned`]).
-fn msdus<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Result<Msdus, RxRefusal> {
-    let RxHead::Frame(header) = view.head else {
-        return Err(RxRefusal::Undecapsulable);
-    };
-    let octets = whole_body(header, view.bytes).ok_or(RxRefusal::Undecapsulable)?;
-    // It lies at the end of the frame's bytes.
-    let body = view.bytes.len().saturating_sub(octets.len());
-    let span = |at, length| Span::new(at, length).ok_or(RxRefusal::Undecapsulable);
-    if !header.qos.is_some_and(|qos| qos.amsdu()) {
-        let (ether_type, payload) = msdu_of_body(octets).map_err(|_| RxRefusal::Undecapsulable)?;
-        let (destination, source) = match role_of(header) {
-            DataInterfaceRole::Station => (header.receiver, header.address3),
-            DataInterfaceRole::AccessPoint => (header.address3, header.transmitter),
-        };
-        return Ok(Msdus::One {
-            destination,
-            source,
-            ether_type,
-            payload: span(body.saturating_add(LLC_SNAP_HEADER_LEN), payload.len())?,
-        });
+fn msdus(
+    (header, bytes): (&RxHeader, &[u8]),
+    own: Option<Eui48>,
+    carries: Carries,
+) -> Result<Msdus, RxRefusal> {
+    match carries {
+        Carries::One(ether_type, payload) => {
+            let (destination, source) = match role_of(header) {
+                DataInterfaceRole::Station => (header.receiver, header.address3),
+                DataInterfaceRole::AccessPoint => (header.address3, header.transmitter),
+            };
+            return Ok(Msdus::One {
+                destination,
+                source,
+                ether_type,
+                payload,
+            });
+        }
+        Carries::Several => {}
+        Carries::Unread => return Err(RxRefusal::Undecapsulable),
     }
+    let octets = whole_body(header, bytes).ok_or(RxRefusal::Undecapsulable)?;
+    // It lies at the end of the frame's bytes.
+    let body = bytes.len().saturating_sub(octets.len());
     let frames = amsdu_of_body(octets).map_err(|_| RxRefusal::Undecapsulable)?;
     let (mut count, mut ours) = (0_u16, 0_u16);
     for frame in frames {
@@ -2028,7 +2063,7 @@ fn msdus<M>(view: &Received<'_, M>, own: Option<Eui48>) -> Result<Msdus, RxRefus
         (0, 0) => Err(RxRefusal::Undecapsulable),
         (0, _) => Err(RxRefusal::Own),
         (count, ours) => Ok(Msdus::Aggregate {
-            subframes: span(body, view.bytes.len().saturating_sub(body))?,
+            subframes: Span::new(body, octets.len()).ok_or(RxRefusal::Undecapsulable)?,
             count,
             returned: own.filter(|_| ours > 0),
         }),

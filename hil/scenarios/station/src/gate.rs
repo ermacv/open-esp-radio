@@ -150,7 +150,7 @@ fn joined(cx: &mut Cx<'_>, format: RouterFormat) -> Result<Joined, Failure> {
 }
 
 fn received(cx: &mut Cx<'_>, format: RouterFormat, gate: Gate) -> Result<(), Failure> {
-    let joined = joined(cx, format)?;
+    let mut joined = joined(cx, format)?;
     let offered = match format {
         RouterFormat::He { .. } => FLOOD,
         RouterFormat::NonHt | RouterFormat::Ht(_) => measured::Wide::Mhz40.offered(),
@@ -159,32 +159,32 @@ fn received(cx: &mut Cx<'_>, format: RouterFormat, gate: Gate) -> Result<(), Fai
     let held = Carried::of(&taken.told);
     cx.measure("received", taken.told);
     cx.measure("carried", json!(format!("{held:?}")));
-    joined.ends(cx)?;
+    joined.ends(cx, "traffic")?;
     leaves(cx)?;
     none_lost(&told_of(taken.refused)?)?;
     held.holds(gate)
 }
 
 fn sent(cx: &mut Cx<'_>, format: RouterFormat, gate: Gate) -> Result<(), Failure> {
-    let joined = joined(cx, format)?;
+    let mut joined = joined(cx, format)?;
     let (sent, _) = from_the_device(cx, &joined.socket, Goes::One, &mut ())?;
     let held = Carried::of(&sent);
     cx.measure("sent", sent);
     cx.measure("carried", json!(format!("{held:?}")));
-    joined.ends(cx)?;
+    joined.ends(cx, "traffic")?;
     leaves(cx)?;
     held.holds(gate)
 }
 
 fn stream(cx: &mut Cx<'_>, way: StreamWay, mbit_per_s: f64) -> Result<(), Failure> {
-    let joined = joined(cx, WIDE)?;
+    let mut joined = joined(cx, WIDE)?;
     let streamed = streams(cx, joined.address, way, |address| match way {
-        StreamWay::ToTheHost { .. } => traffic::read_stream(address),
-        StreamWay::FromTheHost => traffic::write_stream(address, LASTS),
+        StreamWay::ToTheHost { .. } => traffic::read_stream((address, traffic::ECHO)),
+        StreamWay::FromTheHost => traffic::write_stream((address, traffic::ECHO), LASTS),
     })?;
     let held = Carried::of(&streamed.told);
     cx.measure("stream", streamed.told);
-    joined.ends(cx)?;
+    joined.ends(cx, "traffic")?;
     leaves(cx)?;
     streamed.whole?;
     held.holds(Gate {
@@ -195,22 +195,22 @@ fn stream(cx: &mut Cx<'_>, way: StreamWay, mbit_per_s: f64) -> Result<(), Failur
 
 /// None that the MAC had acknowledged is lost where the frames are small and the rate is one that the image carries.
 fn small(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let joined = joined(cx, WIDE)?;
+    let mut joined = joined(cx, WIDE)?;
     let taken = to_the_device(cx, &joined.socket, SMALL, &mut ())?;
     cx.measure("received", taken.told);
-    joined.ends(cx)?;
+    joined.ends(cx, "traffic")?;
     leaves(cx)?;
     none_lost(&told_of(taken.refused)?)
 }
 
 /// A hundred lone echoes, 20 ms apart, with nothing beside them.
 fn echoes(cx: &mut Cx<'_>, format: RouterFormat) -> Result<(), Failure> {
-    let joined = joined(cx, format)?;
+    let mut joined = joined(cx, format)?;
     // The router keeps the first frames of a link until it has asked for an agreement.
     let first = traffic::datagrams(joined.address)?;
     let came = traffic::quick(joined.address)?;
     cx.measure("echoes", json!({ "first": first, "then": spread(&came) }));
-    joined.ends(cx)?;
+    joined.ends(cx, "traffic")?;
     leaves(cx)?;
     soon(&came)
 }
@@ -223,7 +223,7 @@ enum Ways {
 
 /// As many beside all that the air carries one way: none is lost.
 fn beside(cx: &mut Cx<'_>, ways: Ways) -> Result<(), Failure> {
-    let joined = joined(cx, WIDE)?;
+    let mut joined = joined(cx, WIDE)?;
     let echoes = traffic::Echoes::begin(joined.address)?;
     let told = match ways {
         Ways::Received => {
@@ -235,7 +235,7 @@ fn beside(cx: &mut Cx<'_>, ways: Ways) -> Result<(), Failure> {
     let came = echoes.ended()?;
     cx.measure("beside", told);
     cx.measure("echoes", spread(&came));
-    joined.ends(cx)?;
+    joined.ends(cx, "traffic")?;
     leaves(cx)?;
     check(
         came.len() == ECHOES,

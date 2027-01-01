@@ -17,9 +17,11 @@ mod pings;
 pub mod station;
 mod turns;
 mod two;
+mod vendors;
 
 use std::time::{Duration, Instant};
 
+use oer_hil_host_echo::link::{OCTETS, first_echo, paced, socket_to};
 use oer_hil_host_echo::traffic;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_link::{Counts, ReadRefused, Refused};
@@ -45,8 +47,9 @@ use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::{main as he_two, of_the_vendors as he_two_vendors, with_a_phone as he_phone};
+pub use crate::vendors::main as gate_of_the_vendors;
 
-const CASES: [Case; 12] = [
+const CASES: [Case; 13] = [
     Case {
         name: "echoed",
         within: Duration::from_secs(240),
@@ -91,6 +94,11 @@ const CASES: [Case; 12] = [
         name: "again",
         within: Duration::from_secs(240),
         run: again,
+    },
+    Case {
+        name: "answers-as-it-comes-back",
+        within: Duration::from_secs(300),
+        run: answers_as_it_comes_back,
     },
     Case {
         name: "five-minutes",
@@ -388,6 +396,47 @@ fn overriding(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("the ear missed the requests of {missed:?}"),
         ))
     }
+}
+
+/// The station goes while it echoes, by its leave and by its radio's end, four times each in one boot, and comes back. It
+/// has its address yet, and answers of it wait as it is linked: it asks for its neighbor in its first moment, which the
+/// access point may not let pass yet. It answers all the same within half a second.
+fn answers_as_it_comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// The lab's own look and a lone echo among it.
+    const SOON: Duration = Duration::from_millis(500);
+    /// How long it echoes until it goes, and how long this host goes on behind that.
+    const ECHOES: Duration = Duration::from_secs(1);
+    const ON: Duration = Duration::from_millis(500);
+    let network = Network::served(cx, RouterSecurity::Wpa3)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    joins(cx, LINK)?;
+    let address = leases(cx, LINK)?;
+    let first = first_echo(address, LINK)?;
+    let socket = socket_to(address)?;
+    let mut took = Vec::new();
+    for radio_ends in [false, false, false, false, true, true, true, true] {
+        std::thread::scope(|scope| {
+            scope.spawn(|| paced(&socket, (20_000_000, OCTETS), ECHOES.saturating_add(ON)));
+            std::thread::sleep(ECHOES);
+            if radio_ends { ends(cx) } else { leaves(cx) }
+        })?;
+        if radio_ends {
+            // The radio's end forgot the network too.
+            names(cx, &network, Security::Wpa3, network.passphrase())?;
+        }
+        joins(cx, LINK)?;
+        took.push(first_echo(address, LINK)?);
+    }
+    let ms: Vec<_> = took.iter().map(Duration::as_millis).collect();
+    cx.measure(
+        "ms-from-the-link-to-an-echo",
+        json!({ "first": first.as_millis(), "again": ms }),
+    );
+    leaves(cx)?;
+    check(
+        took.iter().all(|took| *took <= SOON),
+        format!("it answers so many ms behind its link: {ms:?}"),
+    )
 }
 
 /// A network of WPA2 and WPA3 says that its transition is over: the station, whose profile takes both, comes by the

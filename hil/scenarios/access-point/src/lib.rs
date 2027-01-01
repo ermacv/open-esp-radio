@@ -130,7 +130,7 @@ fn a_stream_comes(cx: &mut Cx<'_>) -> Result<(), Failure> {
         cx,
         ACCESS_POINT_OVER_THE_ROUTER,
         StreamWay::FromTheHost,
-        |address| traffic::write_stream(address, LASTS),
+        |address| traffic::write_stream((address, traffic::ECHO), LASTS),
     )?;
     cx.measure("stream", streamed.told);
     joined.leaves()?;
