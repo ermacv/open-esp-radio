@@ -2,8 +2,8 @@
 
 use super::{BssColorScope, BssColorUse, HeAssociation, HeAssociationError, HeBssColor};
 use oer_protocols_ieee80211_wire::he::{
-    BssColor, DefaultPeDuration, HeOperation, HeOperationFields, HePacketPadding, HePacketPaddings,
-    HePeerState, MaxCoHostedBssidIndicator,
+    BssColor, DefaultPeDuration, HeOperation, HeOperationFields, HePeerState,
+    MaxCoHostedBssidIndicator,
 };
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 
@@ -23,8 +23,6 @@ fn operation_fields() -> HeOperationFields {
 
 fn peer() -> HePeerState {
     HePeerState {
-        capability_prefix: [0; 24],
-        packet_padding: HePacketPaddings::all(HePacketPadding::Us16),
         operation: operation_fields().with_er_su_disabled(true),
         max_co_hosted_bssid_indicator: Some(MaxCoHostedBssidIndicator::new(3)),
     }
