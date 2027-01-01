@@ -38,6 +38,13 @@ image's numbers so:
 cargo passes --program oer-tools-test-passes-station --image oer-hil-images-station-small
 ```
 
+An ELF of a program that was built before is counted in the place of a new one, by the words and the bus that the program
+declares; so one that a run of CI kept, or that was built with an option of its own, is counted as it is:
+
+```
+cargo passes --program oer-tools-test-passes-station --elf <file>
+```
+
 A case that does not come to its end, as where a ring has fewer descriptors than it has frames land at once, is named with what
 stopped it. The others are in the report, and the command fails.
 
