@@ -34,6 +34,12 @@ make it, and what crosses is its handle: an access point has it from its making 
   (`ClientWord::Reads`): the standard asks for the current one (IEEE Std 802.11-2024,
   12.7.2). It is asked while a block is here; when another frame took the block meanwhile,
   it is asked again.
+- **A lost client is told so** (`stranger`): a Deauthentication to an address that has no place here, a Disassociation to one
+  that is authenticated and no more (IEEE Std 802.11-2024, 11.3.3, 11.3.5.1). It goes in the clear, for the client's key is
+  gone. One who protects its management frames asks by an SA Query, has no answer, and leaves by itself (11.13).
+  What calls for it anybody can send from any address, so the answers are bounded: an address is told once in
+  `AccessPointPolicy::stranger`, and no more than `STRANGERS` addresses in that time. A frame of a client that has its
+  place is no stranger's.
 - **A frame is encoded in the block that it goes from.** One that is not made ends as one that
   did not go.
 

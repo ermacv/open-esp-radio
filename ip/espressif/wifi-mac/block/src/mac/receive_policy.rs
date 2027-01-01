@@ -9,7 +9,7 @@ use oer_portable_values_bounded::Index;
 use super::{Mac, MacAddress, MacBssid, interface_index};
 use crate::registers::{
     address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, bssid_low,
-    dictionaries::Interface, policy,
+    dictionaries::Interface, policy, rx_error_dump_control::InterfaceSelection,
 };
 
 /// The interface of each receive policy at the cold start; the fourth has none.
@@ -46,6 +46,15 @@ pub enum StationPolicyMode {
     Mode2,
 }
 
+/// What becomes of a protected frame to the access point whose key the MAC lacks. It acknowledges each either way.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Keyless {
+    /// The MAC drops it.
+    Dropped,
+    /// Its first octets come, with a receive state of its own.
+    Told,
+}
+
 /// What one interface receives.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReceivePolicy {
@@ -55,7 +64,10 @@ pub enum ReceivePolicy {
         mode: StationPolicyMode,
     },
     /// The access point's, whose address is its BSSID.
-    AccessPoint { address: MacAddress },
+    AccessPoint {
+        address: MacAddress,
+        keyless: Keyless,
+    },
     /// The station receives nothing and has no BSSID. The access point's policy and
     /// both addresses stay.
     StationDisabled,
@@ -228,7 +240,10 @@ impl<P: Placement> Mac<P> {
     pub fn set_receive_policy(&mut self, policy: ReceivePolicy) {
         match policy {
             ReceivePolicy::Station { bssid, mode } => self.set_station_policy(bssid, mode),
-            ReceivePolicy::AccessPoint { address } => self.set_access_point_policy(address),
+            ReceivePolicy::AccessPoint { address, keyless } => {
+                self.set_access_point_policy(address);
+                self.set_keyless(keyless);
+            }
             ReceivePolicy::StationDisabled => {
                 self.close_receive_context(Interface::Station);
                 self.check_station_unicast_bssid(UnicastBssidCheck::Off);
@@ -237,8 +252,31 @@ impl<P: Placement> Mac<P> {
             ReceivePolicy::AccessPointDisabled => {
                 self.close_receive_context(Interface::AccessPoint);
                 self.end_bssid(Interface::AccessPoint);
+                self.set_keyless(Keyless::Dropped);
             }
         }
+    }
+
+    /// Say what becomes of the access point's protected frames without a key: the access point's half of the MAC's
+    /// dump of errors, its enable and then who it is for. The station's half stays off.
+    ///
+    /// **A departure from the vendor**, whose access point never sets it: he is deaf to a client that he has lost and that
+    /// sends under its key alone. The owner's word, 2026-12-24. With it some ten damaged units a second come too, on channel 13.
+    ///
+    /// SOURCE(esp32s31): `HW_WIFIMAC_ERROR_DUMP_OF_A_STRANGER_20261224`; the two words as the complete
+    /// `libpp.a[hal_debug.o]::dbg_dump_rx_errors` writes them, which nothing in the two libraries calls.
+    fn set_keyless(&mut self, keyless: Keyless) {
+        let told = keyless == Keyless::Told;
+        self.words
+            .modify_rx_error_dump(Index::constant::<1>(), |w| {
+                w.assign_bb_error_code_enable(told);
+            });
+        self.words.modify_rx_error_dump_control(|w| {
+            w.set_interface_selection(match keyless {
+                Keyless::Told => InterfaceSelection::SoftAp,
+                Keyless::Dropped => InterfaceSelection::None,
+            });
+        });
     }
 
     /// The BSSID of `interface` is none again, as the cold start leaves it. Its match is off already.

@@ -53,6 +53,8 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
   that names more does not build, and the error names the first such thing. A form that no run has shown
   over the MAC's queues is not in it.
+- **Sealed Data without a key** comes up where an access point's rule asks for it: the MAC writes its first 28 octets in a
+  state of their own, of which the port takes the header. Any other rule leaves the MAC to drop it.
 - **The HE state** (`he`) goes to the MAC in the vendor's order, but for a padding of each constellation's
   own and a leave that writes the start's values (the pairs `he-packet-padding` and `he-leave`). An
   association's color is always its response's; the vendor's own rule is read and was not run.

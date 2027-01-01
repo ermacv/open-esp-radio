@@ -245,7 +245,10 @@ pub fn prepare(remote: &mut dyn Remote) -> Result<String> {
     fingerprint(remote)
 }
 
-fn verify_script(interface: &str, host: Option<Ipv4Addr>) -> Result<String> {
+fn verify_script(
+    (interface, beside): (&str, Option<&str>),
+    host: Option<Ipv4Addr>,
+) -> Result<String> {
     let mut script = String::from("set -e\n");
     // Check each scalar and list as committed, not only the rendered script.
     let mut expected = std::collections::BTreeMap::<String, String>::new();
@@ -267,6 +270,9 @@ fn verify_script(interface: &str, host: Option<Ipv4Addr>) -> Result<String> {
             quote(&value)?
         ));
     }
+    // Its ports and no other, in the order of `ls`.
+    let mut ports = Vec::from_iter([interface].into_iter().chain(beside));
+    ports.sort_unstable();
     script.push_str(&format!(
         "test \"$(readlink -f /sys/class/net/{}/master)\" = /sys/devices/virtual/net/{}\n\
          test \"$(ls /sys/class/net/{}/brif)\" = {}\n\
@@ -276,7 +282,7 @@ fn verify_script(interface: &str, host: Option<Ipv4Addr>) -> Result<String> {
         quote(interface)?,
         BRIDGE,
         BRIDGE,
-        quote(interface)?,
+        quote(&ports.join("\n"))?,
         BRIDGE
     ));
     if host.is_some() {
@@ -289,12 +295,13 @@ fn verify_script(interface: &str, host: Option<Ipv4Addr>) -> Result<String> {
     Ok(script)
 }
 
-/// Verify the applied network, the forwarding for `host` included. It
+/// Verify the applied network of the access point `interface`, and of the one `beside` it where there is one, the forwarding
+/// for `host` included. It
 /// checks the network as [`render`] made it, its DHCP server serving: a
 /// network whose DHCP [`serve_dhcp`] stopped fails it.
 pub fn verify(
     remote: &mut dyn Remote,
-    interface: &str,
+    interfaces: (&str, Option<&str>),
     before: &str,
     host: Option<Ipv4Addr>,
 ) -> Result<()> {
@@ -303,7 +310,7 @@ pub fn verify(
     remote
         .run("/etc/init.d/firewall reload >/dev/null")
         .map_err(|_| "cannot reload firewall for the active station device")?;
-    let script = verify_script(interface, host)?;
+    let script = verify_script(interfaces, host)?;
     let mut verified = false;
     for attempt in 0..10 {
         if remote
@@ -486,7 +493,7 @@ mod tests {
     }
     #[test]
     fn runtime_verification_quotes_the_interface_and_checks_isolation() {
-        let script = verify_script("made-up'interface", None).unwrap();
+        let script = verify_script(("made-up'interface", None), None).unwrap();
         assert!(script.contains(&quote("made-up'interface").unwrap()));
         assert!(script.contains("forward_oer_station | grep -qF oer-station-no-forward-out"));
         assert!(script.contains("fw4 forward | grep -qF oer-station-no-forward-in"));
@@ -514,7 +521,12 @@ mod tests {
                     .find("reorder firewall.oer_station_host_in=0")
                     .unwrap()
         );
-        let verify = verify_script("phy0-ap0", Some(host)).unwrap();
+        let verify = verify_script(("phy0-ap0", Some("oer-told")), Some(host)).unwrap();
+        // The bridge has the two networks of a set, and nothing else.
+        assert!(
+            verify.contains("/brif)\" = 'oer-told\nphy0-ap0'\n"),
+            "{verify}"
+        );
         assert!(verify.contains("grep -qF oer-station-host-out"));
         assert!(verify.contains("uci get firewall.oer_station_host_in.src_ip"));
         assert!(verify.contains("= 'tcp udp icmp'"));
@@ -575,7 +587,7 @@ mod tests {
             .into(),
             scripts: vec![],
         };
-        verify(&mut remote, "made-up-interface", &hash, None).unwrap();
+        verify(&mut remote, ("made-up-interface", None), &hash, None).unwrap();
         assert!(remote.scripts.first().unwrap().contains("firewall reload"));
         assert!(remote.scripts.iter().any(|s| s.contains("/master")));
         assert!(
@@ -594,7 +606,7 @@ mod tests {
             replies: ["".into(), "verified\n".into(), "b".repeat(64)].into(),
             scripts: vec![],
         };
-        assert!(verify(&mut remote, "made-up-interface", &hash, None).is_err());
+        assert!(verify(&mut remote, ("made-up-interface", None), &hash, None).is_err());
         assert!(!remote.scripts.iter().any(|s| s.contains("dnsmasq reload")));
     }
 

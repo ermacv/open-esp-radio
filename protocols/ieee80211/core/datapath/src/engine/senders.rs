@@ -290,6 +290,12 @@ impl OwnAddresses {
         };
         let header = match view.head {
             RxHead::Frame(header) => header,
+            // An access point's alone, and nobody's who says that he is we.
+            RxHead::Keyless(header) => {
+                let to_ours = access_point(header.receiver) && header.control.ds() == 1;
+                return (to_ours && ours(header.transmitter).is_none())
+                    .then_some(Readers::One(VifRole::AccessPoint));
+            }
             RxHead::Control(_) => {
                 let polled =
                     PsPoll::parse(view.bytes).map(|poll| (poll.receiver, poll.transmitter));
@@ -428,6 +434,14 @@ where
         })
     }
 
+    /// Nothing, or that `address` has no link.
+    fn stranger(&mut self, address: Eui48) -> Option<Hears> {
+        match self.plane.at_mut(address) {
+            Some(_) => None,
+            None => IndividualAddress::new(address).map(Hears::Stranger),
+        }
+    }
+
     /// What a frame says of its sender, beside its own way: of a client where it is, and of a station's
     /// access point that it is on the channel `on`, where the port stands.
     pub(super) fn heard<M: RxMetadata>(
@@ -445,8 +459,16 @@ where
         let own = self.at.own();
         let header = match view.head {
             RxHead::Frame(header) => header,
+            // In the name of one that has a link it says nothing: it may be forged, or the first under a key that is
+            // not installed yet.
+            RxHead::Keyless(header) => return self.stranger(header.transmitter),
             RxHead::Control(_) => {
-                let poll = PsPoll::parse(view.bytes).filter(|poll| poll.receiver == own)?;
+                let Some(poll) = PsPoll::parse(view.bytes).filter(|poll| poll.receiver == own)
+                else {
+                    return parse_compressed_block_ack_request(view.bytes)
+                        .filter(|request| request.receiver == own)
+                        .and_then(|request| self.stranger(request.transmitter));
+                };
                 return match self.plane.at_mut(poll.transmitter) {
                     Some((peer, linked)) => {
                         linked.kept.heard = now;
@@ -507,7 +529,7 @@ where
 pub(super) enum Hears {
     /// It woke, or polled, or our access point is where the station went: something may go.
     Goes,
-    /// Data or a PS-Poll came from an address that has no link.
+    /// Data, a PS-Poll or a BlockAckReq came from an address that has no link.
     Stranger(IndividualAddress),
 }
 

@@ -53,6 +53,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `what_lands_is_handed_as_it_landed` | A data frame, a management frame and a BlockAckReq of three lengths are handed in the ring's order, each with its own octets and head; a unit that is taken keeps its octets while the ring goes round behind it |
 | `a_buffer_being_written_keeps_the_memory_out` | A transmit buffer lent in a run stays its writer's past the radio's stop, which waits for none; the memory is home once it came back. A block keeps nothing out: it is its holder's |
 | `a_sealed_frame_is_not_said_to_be_verified` | A protected frame that the port did not open, of data or of management, has no evidence of a key, also while another peer's key is there |
+| `a_frame_without_a_key_is_its_header_alone` | Sealed Data to an access point's own address whose key the port lacks is handed as its header without an octet where the rule asks for it, never so by another rule, and not at all to another address |
 | `a_unit_says_whether_its_key_is_still_there` | A frame that began before its key was replaced, or lay in the ring meanwhile, is told as verified under an earlier key; one that began after the write under the present one; after a removal alone, an earlier key's; a group key put in under the ID it had is the same |
 | `a_dropped_unit_keeps_its_place_until_the_stop` | A taken unit whose owner is dropped brings its buffer home by itself; its place is the stop's to free |
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |

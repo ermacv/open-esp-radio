@@ -77,6 +77,10 @@ pub enum RxHead {
     /// A control frame, with its Frame Control field: its reader parses
     /// its body (a BlockAckReq).
     Control(FrameControlFields),
+    /// A data frame sealed under a key that the port lacks, to the interface whose rule asks for these
+    /// ([`ReceiveRule::Keyless`](crate::ReceiveRule::Keyless)): its header alone. Its unit has no octets, and nothing of the
+    /// header is vouched for: it may be forged, and a client's own.
+    Keyless(RxHeader),
 }
 
 impl RxHead {
@@ -110,11 +114,24 @@ impl RxHead {
         Some(())
     }
 
-    /// The decoded header of a data or a management frame.
+    /// What was read is the first octets of a frame whose key the port lacks: `None` for one that is no protected data frame.
+    /// It is a step behind [`Self::read`], so that the header is decoded at one place.
+    #[cold]
+    pub fn without_key(&mut self) -> Option<()> {
+        match *self {
+            Self::Frame(header) if header.control.is_data() && header.control.protected() => {
+                *self = Self::Keyless(header);
+                Some(())
+            }
+            Self::Frame(_) | Self::Control(_) | Self::Keyless(_) => None,
+        }
+    }
+
+    /// The decoded header of a data or a management frame that came whole.
     pub const fn header(&self) -> Option<&RxHeader> {
         match self {
             Self::Frame(header) => Some(header),
-            Self::Control(_) => None,
+            Self::Control(_) | Self::Keyless(_) => None,
         }
     }
 }

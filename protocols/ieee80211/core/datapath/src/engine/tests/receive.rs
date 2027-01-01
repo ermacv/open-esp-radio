@@ -3767,6 +3767,8 @@ fn data_without_a_link_is_a_strangers() {
     ];
     let expected = [STRANGER; 3];
     assert_eq!(heard_of(&frames).0, expected);
+    let of_an_agreement = [bar_to_us(STRANGER), bar_to_us(CLIENT_A)];
+    assert_eq!(heard_of(&of_an_agreement).0, [STRANGER]);
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
@@ -3783,6 +3785,47 @@ fn data_without_a_link_is_a_strangers() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.told.strangers, expected);
         assert!(around.net.received.is_empty());
+    });
+}
+
+/// A BlockAckReq of `transmitter` to the access point.
+fn bar_to_us(transmitter: [u8; 6]) -> Vec<u8> {
+    oer_protocols_ieee80211_wire::block_ack::frame::encode_block_ack_request(
+        Eui48::new(ACCESS_POINT_ADDRESS),
+        Eui48::new(transmitter),
+        Tid::constant::<0>(),
+        SequenceNumber::new(100).unwrap(),
+    )
+    .to_vec()
+}
+
+/// Data sealed under a key that the port lacks is a stranger's where its address has no link, and of a client that has one it says
+/// nothing at all: not that it was heard, nor that it sleeps, and the network and the controller have nothing of it. One that
+/// says that we sent it is nobody's.
+#[test]
+fn a_sealed_frame_without_a_key_tells_of_a_stranger_and_nothing_of_a_client() {
+    const STRANGER: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
+    let mut sealed = meta();
+    sealed.crypto = RxEvidence::Unavailable;
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let first = Client::new(0).unwrap();
+        let before = engine.parts.0.last_heard(first).unwrap();
+        for sender in [STRANGER, CLIENT_A, ACCESS_POINT_ADDRESS] {
+            around.pass(1_000);
+            around
+                .port
+                .land(&ciphered(&uplink(NULL | PM, sender), 1), sealed);
+            around
+                .port
+                .land(&ciphered(&uplink(DATA, sender), 2), sealed);
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(around.told.strangers, [STRANGER; 2]);
+        assert_eq!(engine.parts.0.last_heard(first).unwrap(), before);
+        assert_eq!(power(engine, 0), StaPowerManagement::Active);
+        assert!(around.net.received.is_empty() && around.told.frames.is_empty());
     });
 }
 

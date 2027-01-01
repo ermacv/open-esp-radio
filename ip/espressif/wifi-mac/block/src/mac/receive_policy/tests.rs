@@ -4,11 +4,11 @@
 use crate::{MacAddress, MacBssid};
 use oer_portable_values_bounded::Index;
 
-use super::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
+use super::{Keyless, ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
 use crate::mac::tests::{Registers, same};
 use crate::registers::{
     address_high::RxPolicyEnable, bssid_high::AddressCheckEnable, bssid_low,
-    dictionaries::Interface,
+    dictionaries::Interface, rx_error_dump_control::InterfaceSelection,
 };
 
 const STATION: Index<4> = Index::constant::<0>();
@@ -112,6 +112,20 @@ fn policy_eight(mac: &mut Registers<'_>) {
     );
     bssid(mac, ACCESS_POINT, 0xa3a2_a10a, 0xa5a4);
     access_point_context(mac, true);
+}
+
+/// The access point's half of the dump of errors, `told` or off: its enable, then whose it is. Nothing of the station's.
+fn keyless_is(mac: &mut Registers<'_>, told: bool) {
+    mac.words.modify_rx_error_dump(Index::constant::<1>(), |w| {
+        w.assign_bb_error_code_enable(told);
+    });
+    mac.words.modify_rx_error_dump_control(|w| {
+        w.set_interface_selection(if told {
+            InterfaceSelection::SoftAp
+        } else {
+            InterfaceSelection::None
+        });
+    });
 }
 
 #[test]
@@ -221,15 +235,21 @@ fn a_scan_takes_the_second_mode_and_drops_the_unicast_check() {
 }
 
 #[test]
-fn an_access_point_s_policy_is_its_address_twice_and_its_context() {
-    same(
-        |mac| {
-            mac.set_receive_policy(ReceivePolicy::AccessPoint {
-                address: MacAddress::new(ACCESS_POINT_ADDRESS),
-            });
-        },
-        policy_eight,
-    );
+fn an_access_point_s_policy_is_its_address_twice_and_its_context_and_then_what_has_no_key() {
+    for (keyless, told) in [(Keyless::Told, true), (Keyless::Dropped, false)] {
+        same(
+            |mac| {
+                mac.set_receive_policy(ReceivePolicy::AccessPoint {
+                    address: MacAddress::new(ACCESS_POINT_ADDRESS),
+                    keyless,
+                });
+            },
+            |mac| {
+                policy_eight(mac);
+                keyless_is(mac, told);
+            },
+        );
+    }
 }
 
 /// Neither end touches the other's context or an address's octets, and each leaves its interface no
@@ -249,6 +269,7 @@ fn each_interface_s_end_is_its_own() {
         |mac| {
             access_point_context(mac, false);
             no_bssid(mac, ACCESS_POINT);
+            keyless_is(mac, false);
         },
     );
 }

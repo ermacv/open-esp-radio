@@ -13,21 +13,22 @@
 //! with its boot word zero, and opened the instruction bus of every hart the image
 //! declares. No other hart has an entry.
 
-use oer_portable_machine_mmio::{At, Fence, Placement};
+use oer_ip_riscv_clic_block::{
+    Parts,
+    registers::{Enables, Pending},
+};
+use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_memory_placement::ClaimCell;
-use oer_portable_values_bounded::Index;
+use oer_soc_espressif_esp32s31_ip_interrupt_core_block::{Hart1Routes, RouteBank as _};
 use oer_soc_espressif_esp32s31_pac::{
-    clic::{Clic, ClicEnables, ClicObserver, ClicPending},
-    instances, interrupt_core,
-    lp_system_reg::LpWakeStub,
-    ownership::SecondaryLaunchPeripherals,
+    instances, lp_system_reg::LpWakeStub, ownership::SecondaryLaunchPeripherals,
 };
 use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 use super::{CoresError, Hart, STALL_POLLS, SecondaryHart, Unconfirmed, operate};
 use crate::peripherals::bus_monitor::BusMonitor;
 use crate::system::platform::{
-    Hart1Controller, Hart1Grant, Hart1Routes, HartLines, InterruptGrant, LineStores, RouteBank,
+    Hart1Controller, Hart1Grant, HartLines, InterruptGrant, LineStores,
     core_control::CoreControlRegisters,
 };
 
@@ -51,10 +52,9 @@ impl LaunchPermit {
     /// 1's CLIC parts and pending bytes.
     pub(crate) fn new(
         peripherals: SecondaryLaunchPeripherals,
-        clic: Clic<1>,
-        clic_observer: ClicObserver<1>,
-        clic_pending: &'static ClicPending<1>,
-        clic_enables: &'static ClicEnables<1>,
+        clic: Parts<1, At<instances::Clic>>,
+        clic_pending: &'static Pending<1, At<instances::Clic>>,
+        clic_enables: &'static Enables<1, At<instances::Clic>>,
         monitor: BusMonitor,
     ) -> Self {
         let SecondaryLaunchPeripherals {
@@ -65,7 +65,6 @@ impl LaunchPermit {
             interrupts: InterruptGrant::new(
                 Hart1Routes::new(interrupt_core1),
                 clic,
-                Some(clic_observer),
                 HartLines::new(clic_pending, clic_enables),
             ),
             wake_stub: lp_wake_stub,
@@ -127,15 +126,7 @@ pub(super) fn start_with<
         word.set_lp_scratch8(0);
     });
     // (2) No source reaches the hart before its own start routes it.
-    let routes = interrupts.bank();
-    for source in 0..interrupt_core::route::COUNT {
-        if let Ok(index) = Index::new(source) {
-            routes.modify_route(index, |route| {
-                route.set_map(interrupt_core::route::Map::Disconnected.into());
-            });
-        }
-    }
-    routes.order(Fence::All);
+    interrupts.bank().silence_all();
     // (3) Release, the boot word last. Between the hart's reset and its first instruction of
     // ours its recorder goes on, which that reset took down and nothing takes down again.
     operate(cell, |words| {
@@ -178,16 +169,21 @@ impl<'a>
         routes: &'a mut [u32],
         lp_sys: &'a mut [u32],
         clic: &'a mut [u32],
+        config: &'a mut [u32],
         pending: &'a mut [u32],
         enables: &'a mut [u32],
         monitor: &'a mut [u32],
     ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
-        let (lines, config) = oer_soc_espressif_esp32s31_pac::clic::clic_host(clic)?;
+        let (lines, config) = (
+            oer_ip_riscv_clic_block::registers::Lines::host(clic)?,
+            oer_ip_riscv_clic_block::registers::Config::host(config)?,
+        );
         Ok(Self {
             interrupts: InterruptGrant::new(
-                Hart1Routes::new(interrupt_core::InterruptCore1::host(routes)?),
-                lines,
-                Some(config),
+                Hart1Routes::new(
+                    oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1::host(routes)?,
+                ),
+                Parts::new(lines, Some(config)),
                 crate::system::platform::interrupt_controller::HostLines::host(pending, enables)?,
             ),
             wake_stub: LpWakeStub::host(lp_sys)?,

@@ -796,3 +796,31 @@ fn the_wifi_mac_s_facts_render_its_accesses() {
         assert!(rust.contains(item), "{item}");
     }
 }
+
+/// The unit of the CLIC says what its controller reports of itself, and the chip's facts what the images are made by:
+/// each has its source, and they name one number of lines and of control bits.
+#[test]
+fn the_clic_s_unit_and_the_chip_s_facts_name_one_geometry() {
+    let model = model();
+    let facts = model.hart_geometry.expect("the chip has its facts");
+    let clic = &model.types()["CLIC"];
+    let value = clic.templates["INT_INFO"]
+        .reset
+        .as_ref()
+        .expect("the header gives the word's reset")
+        .value;
+    let field = |name: &str| {
+        let register = &clic.templates["INT_INFO"];
+        let field = register
+            .fields
+            .iter()
+            .find(|field| field.name == name)
+            .expect("the word has the field");
+        let (low, width) = oer_build_registers_shape::mmio::parse_bits(&field.bits).expect("bits");
+        value >> low.to_u32() & ((1 << width.to_u32()) - 1)
+    };
+    assert_eq!(
+        (field("NUM_INT"), field("CTLBITS")),
+        (facts.lines, facts.control_bits)
+    );
+}

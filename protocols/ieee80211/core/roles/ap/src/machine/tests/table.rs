@@ -541,7 +541,7 @@ fn a_data_frame_without_a_link_is_answered_by_the_sender_s_state() {
             "=",
         ],
         |bench, client| {
-            bench.ap.stranger(client.individual());
+            bench.ap.stranger(at(bench.now), client.individual());
             bench.steps()
         },
     );

@@ -2192,6 +2192,7 @@ dependencies = [
  "oer-hil-services-hart-1",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-systimer-access-order",
+ "oer-ip-riscv-clic-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
@@ -3336,6 +3337,17 @@ dependencies = [
  "oer-build-registers-shape",
  "oer-portable-bus-byte-registers",
  "oer-portable-bus-contracts-command-port",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-riscv-clic-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-machine-riscv",
  "oer-portable-values-bounded",
 ]
 
@@ -4817,6 +4829,7 @@ dependencies = [
  "oer-ip-espressif-tsens-block",
  "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-riscv-clic-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
@@ -4835,6 +4848,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
+ "oer-soc-espressif-esp32s31-ip-interrupt-core-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
@@ -4991,6 +5005,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-ip-interrupt-core-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block"
 version = "0.1.0"
 dependencies = [
@@ -5111,6 +5135,7 @@ dependencies = [
  "oer-ip-espressif-usb-serial-jtag-block",
  "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
+ "oer-ip-riscv-clic-block",
  "oer-portable-bus-byte-registers",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",

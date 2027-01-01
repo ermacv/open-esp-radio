@@ -171,12 +171,41 @@ struct Rules<K>(core::marker::PhantomData<fn() -> K>);
 
 impl<K: Ieee80211Capabilities> Rules<K> {
     const BSS: SupportedFilter<K, AccessPointRole> = {
-        match SupportedFilter::new(ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()))
-        {
+        match SupportedFilter::new(
+            ReceiveRule::BSS_MEMBER
+                .union(ReceiveRule::ProbeRequests.set())
+                .union(ReceiveRule::Keyless.set()),
+        ) {
             Some(filter) => filter,
             None => panic!("an access point's port receives its clients and who looks for it"),
         }
     };
+}
+
+/// How many addresses are told in a time of [`ApPolicyValues::stranger`](crate::policy::ApPolicyValues::stranger) that they have
+/// no link.
+///
+/// Anybody can write any address. So an answer takes a place of these for that time, its address is not told
+/// again in it, and while none is free nobody is told: the clauses let an access point be silent where it suspects an attack
+/// (IEEE Std 802.11-2024, 11.3.4.1 and 11.3.5.1, the notes). One that hears nothing asks again with its next frame.
+pub const STRANGERS: usize = 4;
+
+/// A place for an address that was told that it has no link.
+#[derive(Clone, Copy, Debug)]
+enum Stranger {
+    Nobody,
+    /// Until then.
+    Told(Eui48, Instant),
+}
+
+impl Stranger {
+    /// Whom it still holds at `now`.
+    fn holds(self, now: Instant) -> Option<Eui48> {
+        match self {
+            Self::Told(address, until) if now < until => Some(address),
+            Self::Told(..) | Self::Nobody => None,
+        }
+    }
 }
 
 /// What the access point is, for every run.
@@ -302,6 +331,8 @@ pub struct AccessPoint<
     switched: Switched,
     places: [Occupied<'r, Place>; CLIENTS],
     reply: Reply<Say>,
+    /// Whom it told that they have no link.
+    strangers: [Stranger; STRANGERS],
     /// The SAE exchanges of a WPA3 network, none for another. They lie beside
     /// the network and not in it: a run's end gives them up.
     exchanges: SaeResponder<'r, EXCHANGES>,
@@ -408,6 +439,10 @@ pub enum ApReceived {
 pub enum ApDrop {
     /// The access point admits nobody now.
     NotServing,
+    /// Its sender was told a moment ago that it has no link.
+    ToldBefore,
+    /// So many were told that it is not ([`STRANGERS`]).
+    ToldEnough,
     /// It is no frame to this access point it acts on: malformed, another
     /// BSS's, or of a kind it does not serve.
     NotServed,
@@ -801,6 +836,7 @@ impl<
                     .each_mut()
                     .map(|place| Occupied::fill(place, Place::new())),
                 reply: Reply::None,
+                strangers: [Stranger::Nobody; STRANGERS],
                 pmksa: Occupied::fill(pmksa, PmksaCache::new()),
             },
         )
@@ -1048,6 +1084,7 @@ impl<
         self.pmksa.clear();
         self.moves = Moves::Nothing;
         self.switched = Switched::Nothing;
+        self.strangers = [Stranger::Nobody; STRANGERS];
         if let Reply::Owed(..) = self.reply {
             self.reply = Reply::None;
         }
@@ -1196,8 +1233,8 @@ impl<
         })
     }
 
-    /// A data frame came from `address`, which has no link: a client that
-    /// does not know that it is none.
+    /// At `now` a frame came from `address` as of a client, and it has no link: it does not know that it is none. It is
+    /// told, as far as a place for that is free ([`STRANGERS`]).
     ///
     /// SOURCE(esp32s31): reasons 6 and 7, pinned
     /// `libnet80211.a[ieee80211_hostap.o]::hostap_input` +0x1f0..0x20a and
@@ -1206,7 +1243,24 @@ impl<
     /// DEPARTURE: one that is authenticated and not associated is told a Disassociation, by the
     /// owner's word of 2026-12-25, where the vendor sends a Deauthentication: it stays
     /// authenticated and associates at once. SOURCE: IEEE Std 802.11-2024, 11.3.5.1.
-    pub fn stranger(&mut self, address: IndividualAddress) -> ApReceived {
+    pub fn stranger(&mut self, now: Instant, address: IndividualAddress) -> ApReceived {
+        let held = |place: &Stranger| place.holds(now);
+        if self
+            .strangers
+            .iter()
+            .filter_map(held)
+            .any(|told| told == address.get())
+        {
+            return ApReceived::Dropped(ApDrop::ToldBefore);
+        }
+        let Some(at) = self
+            .strangers
+            .iter()
+            .position(|place| held(place).is_none())
+        else {
+            return ApReceived::Dropped(ApDrop::ToldEnough);
+        };
+        let until = now.saturating_add(self.config.policy.values().stranger.get());
         let Some(mut door) = self.door() else {
             return ApReceived::Dropped(ApDrop::NotServing);
         };
@@ -1222,7 +1276,13 @@ impl<
                 | Client::Left(..) => return ApReceived::Dropped(ApDrop::State),
             },
         };
-        door.say(address, says)
+        let said = door.say(address, says);
+        if said == ApReceived::Taken
+            && let Some(place) = self.strangers.get_mut(at)
+        {
+            *place = Stranger::Told(address.get(), until);
+        }
+        said
     }
 
     /// Take one received frame: a management frame to the access point, or
@@ -1419,6 +1479,7 @@ impl<
             places,
             reply,
             exchanges,
+            strangers: _,
             pmksa: _,
         } = self;
         let config = &*config;
