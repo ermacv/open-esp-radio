@@ -26,7 +26,8 @@ struct Played {
     asks_its_owner: bool,
     /// How many withdrawals it misses.
     deaf: u32,
-    offered: Option<Option<String>>,
+    /// By what it is offered our network, in the words of the command: `open`, or a passphrase.
+    offered: Option<String>,
     joined: bool,
     /// Every script that it ran.
     ran: Vec<String>,
@@ -43,7 +44,7 @@ impl Played {
     fn looks(&mut self) {
         self.scans += 1;
         let fits = match &self.offered {
-            Some(key) => key.as_deref() == self.takes,
+            Some(key) => key == self.takes.unwrap_or("open"),
             None => false,
         };
         self.joined |= fits && !self.asks_its_owner && self.scans > self.heard_from;
@@ -77,7 +78,7 @@ impl Shell for Fake {
         } else if first("cmd wifi add-suggestion ") {
             let words = script.split_whitespace().collect::<Vec<_>>();
             assert_eq!(words[3], NAME);
-            played.offered = Some((words[4] != "open").then(|| words[5].to_owned()));
+            played.offered = Some(words[if words[4] == "open" { 4 } else { 5 }].to_owned());
             played.looks();
             String::new()
         } else if first("cmd wifi start-scan") {
