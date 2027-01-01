@@ -11,7 +11,7 @@ result, and once a day on `main` beside the images' sizes.
 
 Beside what it prints it writes the same as a page, `target/fw/passes.html`. It begins with
 the dearest frames, and under `--against` with the cases that grew most; it has a bar of each
-case's instructions by whose they are, and sixty functions of each list. The page of the images,
+case's instructions by whose they are, with each subject's owners, and sixty functions of each list. The page of the images,
 `target/fw/index.html`, links it.
 
 | Package | |
@@ -21,8 +21,12 @@ case's instructions by whose they are, and sixty functions of each list. The pag
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
 **A package declares its programs itself**, in `[[package.metadata.passes]]` of its manifest: the binary, the chip whose
-processor runs it, what lies behind its bus, and the image whose radio's numbers it is built with. The counter names none of
-them, so a part of another subject is counted by a package with such a table.
+processor runs it, what lies behind its bus, the image whose radio's numbers it is built with, and the file of its words. The
+counter names none of them, so a part of another subject is counted by a package with such a table.
+
+**The words are the subject's** ([`radio.toml`](radio.toml), by [`words.rs`](count/src/words.rs)): whose its functions are, the
+steps that are told apart, what its marks tell of, the entry of its device's interrupt, and what a case may cost. Cases of two
+subjects have a table each. A program without words is counted whole, by its functions alone.
 
 **The numbers are the image's.** The build is handed the radio's numbers of the image's manifest, as the image's own build is;
 what follows from them comes of the [composition](../../../soc/espressif/esp32s31/ieee80211/src/memory.rs), and what the network
@@ -150,23 +154,24 @@ What the two whole radios have in common lies in `chip/src/whole.rs`.
 
 ## What is counted
 
-An instruction is the engine's, or in its cases the network's, if the innermost
-function around it that is no library's is of it or of what it stands on. The model of the port and
-the network of the case are apart: their numbers say nothing of the chip's.
+An instruction is counted if the innermost function around it that is no library's is of this repository. What stands around
+it in a case, the case's own code and the packages that the words name `around` (the model of the port, an allocator), is
+apart: its numbers say nothing of the chip's.
 
-Over the chip's port a second table parts the engine from the driver, from the bridge, whose
-network's end stands apart, for it runs on the network's hart where there are two, and in the cases of
-a station and of an access point whole from the network. What several use, a queue or a number's type, is of whoever called
-it. Beside them stand the rounds of the level, and the loads and stores of registers: **they are a
-number and no time**, for each waits for a bus.
+Over a chip's devices a second table parts the instructions by their owners, as the words have them. Of a radio these are the
+engine, the driver, the bridge, whose network's end stands apart, for it runs on the network's hart where there are two, and the
+network. What several use, a queue or a number's type, is of whoever called it. Beside them stand what the program told of by
+its marks, and the loads and stores of registers: **they are a number and no time**, for each waits for a bus.
 
 - **Steps**: everything under the function of that name. One step lies in
-  another, so they do not add up. A renamed function leaves the list
-  (`STEPS` in `count/src/count.rs`).
-- **Functions as they were written**: each instruction of the engine's once,
+  another, so they do not add up. The words name each by its whole path, so a
+  namesake in another package is none. **A step that is no function of the
+  program refuses the run**: renamed, it would be read as one that costs
+  nothing. A step that no case runs has no row.
+- **Functions as they were written**: each instruction once,
   wherever the compiler inlined it. This list shows what is run needlessly.
 - **Functions of the image**: each instruction once too, by the function that
-  holds it, with its size. `#[hot]` moves these. The engine's largest ones have
+  holds it, with its size. `#[hot]` moves these. The largest ones have
   most of a pass in them, and what lies in them is told by the list above.
 - **Copies**: what a frame moves by calls of `memcpy` and `memmove`, who asked
   for each, how many octets and how often, the largest first. The program's

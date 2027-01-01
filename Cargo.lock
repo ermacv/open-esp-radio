@@ -5554,7 +5554,6 @@ dependencies = [
  "oer-build-image-build",
  "oer-build-image-report",
  "oer-build-repository-checkout",
- "oer-build-repository-owners",
  "oer-build-repository-toolchain",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-wifi-mac-block",
@@ -5570,6 +5569,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-testing-models",
  "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@
 //! (return types, variable declarations).
 
 use crate::{Contents, Error, Executable, Result};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -33,6 +34,28 @@ pub fn load(elf: &Contents<'_>) -> Result<Dwarf> {
             Ok(gimli::EndianArcSlice::new(Arc::from(&*data), endian))
         },
     )
+}
+
+/// The names of the functions that `dwarf` describes, demangled without hashes: of one that is inlined everywhere too, which
+/// no symbol has.
+pub fn functions<R: gimli::Reader>(dwarf: &gimli::Dwarf<R>) -> Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    let mut units = dwarf.units();
+    while let Some(header) = units.next()? {
+        let unit = dwarf.unit(header)?;
+        let mut entries = unit.entries();
+        while let Some(entry) = entries.next_dfs()? {
+            if entry.tag() != gimli::DW_TAG_subprogram {
+                continue;
+            }
+            let Some(name) = entry.attr_value(gimli::DW_AT_linkage_name) else {
+                continue;
+            };
+            let name = dwarf.attr_string(&unit, name)?;
+            names.insert(crate::demangle(&name.to_string_lossy()?));
+        }
+    }
+    Ok(names)
 }
 
 /// The reader of the DWARF a [`DebugSections`] lends: slices of the ELF's
@@ -214,5 +237,40 @@ impl Symbolizer {
 impl From<gimli::Error> for Error {
     fn from(error: gimli::Error) -> Self {
         Error::new(format!("DWARF: {error}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function is named by its linkage name, demangled, whether it has an address or not; what is no function is not.
+    #[test]
+    fn a_function_without_an_address_is_named_too() {
+        // One unit with children; a function and a variable of it, each with a linkage name in place.
+        let abbreviations = [
+            1, 0x11, 1, 0, 0, // DW_TAG_compile_unit
+            2, 0x2e, 0, 0x6e, 0x08, 0,
+            0, // DW_TAG_subprogram, DW_AT_linkage_name, DW_FORM_string
+            3, 0x34, 0, 0x6e, 0x08, 0, 0, // DW_TAG_variable
+            0,
+        ];
+        let mut entries = vec![4, 0, 0, 0, 0, 0, 4, 1];
+        for (kind, name) in [(2, "_RNvC4demo6intake\0"), (3, "_RNvC4demo5OTHER\0")] {
+            entries.push(kind);
+            entries.extend_from_slice(name.as_bytes());
+        }
+        entries.push(0);
+        let mut info = u32::try_from(entries.len()).unwrap().to_le_bytes().to_vec();
+        info.append(&mut entries);
+        let sections = DebugSections {
+            endian: gimli::RunTimeEndian::Little,
+            sections: vec![
+                (gimli::SectionId::DebugAbbrev, &abbreviations[..]),
+                (gimli::SectionId::DebugInfo, &info[..]),
+            ],
+        };
+        let names = functions(&sections.dwarf().unwrap()).unwrap();
+        assert_eq!(names, BTreeSet::from(["demo::intake".to_owned()]));
     }
 }

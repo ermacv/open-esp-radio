@@ -41,6 +41,7 @@ oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulator
 program = "oer-tools-test-passes-program"
 chip = "esp32s31"
 bus = "nothing"
+words = "tools/test/passes/radio.toml"
 
 [lints]
 workspace = true

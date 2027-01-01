@@ -87,24 +87,28 @@ oer-soc-espressif-family-platform-runtime = { path = "../../../../soc/espressif/
 program = "oer-tools-test-passes-chip"
 chip = "esp32s31"
 bus = "devices"
+words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-access-point"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-bridge"
 chip = "esp32s31"
 bus = "devices"
+words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-access-point"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-station"
 chip = "esp32s31"
 bus = "devices"
+words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-station"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-access-point"
 chip = "esp32s31"
 bus = "devices"
+words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-access-point"
 
 [lints]
