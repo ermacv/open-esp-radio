@@ -19,6 +19,12 @@ pub(crate) enum InWork<'e, Q, A> {
 pub(crate) type Answered<'e, Q, A> = (Result<A, LetGo<Q>>, Asking<'e, Q, A>);
 
 impl<'e, Q, A> InWork<'e, Q, A> {
+    /// Ask `question` by `end`, whose holder has none in work: `cx` is woken by what comes of it, for a turn looks
+    /// for that before it asks.
+    pub(crate) fn ask(&mut self, end: Asking<'e, Q, A>, question: Q, cx: &mut Context<'_>) {
+        *self = Self::Out(end.ask_woken(question, cx));
+    }
+
     /// What came of the question, if one is in work; else `cx` is woken by it.
     pub(crate) fn answer(&mut self, cx: &mut Context<'_>) -> Option<Answered<'e, Q, A>> {
         match core::mem::replace(self, Self::Nothing) {
@@ -75,4 +81,46 @@ pub(crate) async fn woken_or(time: impl Future<Output = ()>) {
         Poll::Pending
     })
     .await;
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use core::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+    use std::task::Wake;
+
+    use oer_portable_memory_hand_over::exchange::Exchange;
+
+    use super::*;
+
+    struct Woken(AtomicU32);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// The order of a controller's turn: it looks for what came, asks, and sleeps. The answer wakes it, the first of all
+    /// as the next.
+    #[test]
+    fn what_comes_of_a_question_wakes_a_turn_that_looked_before_it_asked() {
+        let woken = Arc::new(Woken(AtomicU32::new(0)));
+        let waker = woken.clone().into();
+        let cx = &mut Context::from_waker(&waker);
+        let mut exchange = Exchange::<u8, u8>::new();
+        let (asking, mut answering) = exchange.split();
+        let (mut work, mut end) = (InWork::Nothing, Some(asking));
+        for turn in 1..=3 {
+            if let Some((came, back)) = work.answer(cx) {
+                assert!(matches!(came, Ok(1)));
+                end = Some(back);
+            }
+            work.ask(end.take().unwrap(), 0, cx);
+            give(&mut answering, 1);
+            assert_eq!(woken.0.load(Ordering::SeqCst), turn);
+        }
+    }
 }

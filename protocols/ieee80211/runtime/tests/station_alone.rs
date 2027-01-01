@@ -20,7 +20,7 @@ use oer_portable_memory_hand_over::{AtomicWaker, Circulating, Circulation, Grant
 use oer_portable_memory_placement::{Ground, Next, Once, Own, Right, Rights, own_series};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_model::VirtualClock;
-use oer_portable_time_values::{Duration, NonZeroDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     Install, PhyRate, PortPools, RxMeta, Signal, StationChannel,
@@ -72,7 +72,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; }
+own_series! { Keeping; Linked; Alone; Stopped; Secrets; Asking; Grown; Secured; Felled; }
 type OfRadio<T> = Right<Own<T>>;
 type OfStation<T> = Right<Next<Own<T>>>;
 type OfUnits<T> = Right<Next<Next<Own<T>>>>;
@@ -252,6 +252,8 @@ struct World {
     grows: Cell<bool>,
     gate: Gate,
     asked: Asked,
+    /// When the first octet of each frame went.
+    went: RefCell<Vec<(u8, Instant)>>,
 }
 
 /// A question to the level of its engine.
@@ -466,6 +468,7 @@ async fn data_level<T: Once>(
                     let went = core::mem::take(port.published_mut());
                     for frame in went.iter().flat_map(|publication| &publication.frames) {
                         has.went.push(frame[0]);
+                        world.went.borrow_mut().push((frame[0], clock.now()));
                         let on = on.expect("a frame goes on a channel");
                         if let Some(answer) = world.air.borrow_mut().hears(clock.now(), on, frame) {
                             port.land(&answer, RxMeta::unavailable(on));
@@ -538,6 +541,10 @@ enum Does {
     LetsGo,
     /// The data's level and what is under the port rest where they are, or go on.
     Holds,
+    /// The network on the air is one of WPA3.
+    SpeaksWpa3,
+    /// These went, by their first octets, so long behind the first.
+    HasSent(&'static [(u8, Duration)]),
     GoesOn,
     /// The level is asked of its engine, and has answered this often.
     Asks,
@@ -644,7 +651,7 @@ fn with_secrets<T: Once>(
     let (mut secrets, mut token) = (secret::Desk::new(), Exchange::new());
     let (secrets, token) = (&mut secrets, &mut token);
     let (asks, mut answers) = desk.split();
-    let (ask_curve, _nobody_asks) = curve.split();
+    let (ask_curve, asked_curve) = curve.split();
     let (ask_down, asked_down) = down.split();
     let (asker, secret_answers) = secrets.split();
     let (ask_token, token) = token.split();
@@ -662,6 +669,7 @@ fn with_secrets<T: Once>(
             waits: [const { AtomicWaker::new() }; 2],
         },
         asked: Asked::default(),
+        went: RefCell::default(),
     };
     let (shown, downs) = (RefCell::default(), Cell::new(0));
     {
@@ -762,6 +770,15 @@ fn with_secrets<T: Once>(
                 assert!(!kept.is_empty(), "it keeps a unit");
             }
             Does::Holds => world.gate.set(false),
+            Does::SpeaksWpa3 => world.air.borrow_mut().is = Network::Wpa3,
+            Does::HasSent(expected) => {
+                let went = world.went.borrow();
+                let first = went.first().expect("something went").1;
+                let went = went
+                    .iter()
+                    .map(|(what, at)| (*what, at.saturating_duration_since(first)));
+                assert_eq!(went.collect::<Vec<_>>(), expected);
+            }
             Does::GoesOn => world.gate.set(true),
             Does::Asks => {
                 world.asked.lies.set(true);
@@ -779,7 +796,7 @@ fn with_secrets<T: Once>(
             }
         };
         let owner = pin!(async {
-            curve::serve(&mut Software, &mut (token, ())).await;
+            curve::serve(&mut Software, &mut (asked_curve, (token, ()))).await;
         });
         let script = pin!(script(asks, asker, &clock, &does));
         runs(&clock, &mut [script, level, controller, under, owner]);
@@ -1006,4 +1023,33 @@ fn a_secret_is_made_whatever_the_radio_does() {
         stops(asks).await;
     });
     assert_eq!((shown.len(), downs), (2, 2));
+}
+
+/// The first Commit of the program's life goes as soon as it is computed: nothing else wakes the controller, for the
+/// network says nothing more.
+#[test]
+fn the_first_commit_goes_as_the_scan_ends() {
+    station_of::<Secured>(By::Test, async |asks, clock, does| {
+        does(Does::SpeaksWpa3);
+        let network = profile(true, Network::Wpa3, 0);
+        let (named, _network) = asks.network.ask(network).answered().await;
+        assert!(matches!(named, Ok(Ok(()))));
+        let _connect = asks.connect.ask(());
+        clock.wait_until(clock.now().saturating_add(ms(900))).await;
+        // A Probe Request on each of the two channels, 10 ms apart.
+        const SENT: [(u8, Duration); 3] = [(0x40, ms(0)), (0x40, ms(10)), (0xb0, ms(20))];
+        does(Does::HasSent(&SENT));
+    });
+}
+
+/// What is under the port goes down in the moment in which the stop is asked.
+#[test]
+fn a_stop_ends_with_no_time_between() {
+    station_of::<Felled>(By::Test, async |asks, clock, _| {
+        let (came, asks) = connects(asks, true).await;
+        assert!(matches!(came, Ok(Connected::Linked(_))), "{came:?}");
+        let then = clock.now();
+        stops(asks).await;
+        assert_eq!(clock.now(), then);
+    });
 }

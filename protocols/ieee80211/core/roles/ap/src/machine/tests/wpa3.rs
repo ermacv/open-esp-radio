@@ -227,13 +227,13 @@ fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
             bench.steps()
         },
     );
-    let open = "0: disassociation 2, then more -> leaving";
-    let protected = "0: protected disassociation 2, then more -> leaving";
+    let open = "0: disassociation 8, then more -> leaving";
+    let protected = "0: protected disassociation 8, then more -> leaving";
     check(
         "stop",
         [
             "bss stops",
-            "0: deauthentication 2 -> leaving",
+            "0: deauthentication 3 -> leaving",
             "-> leaving",
             open,
             "-> leaving",
@@ -278,10 +278,10 @@ fn a_protected_leave_keeps_its_link_until_the_last_frame_is_out() {
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: protected disassociation 2, then more");
+    assert_eq!(bench.steps(), "0: protected disassociation 8, then more");
     assert_eq!(
         bench.ended(NOT_SENT),
-        "0: protected deauthentication 2, then its link's end"
+        "0: protected deauthentication 3, then its link's end"
     );
     assert_eq!(bench.steps(), "");
     assert_eq!(bench.ended(NotAcknowledged), "0: left Stopped, bss stops");

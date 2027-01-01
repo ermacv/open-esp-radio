@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_air::{Joining, Refusal, block_acks, joining};
+use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining};
 use oer_hil_host_echo::link::{Beside, Goes, LASTS, from_the_device, from_the_device_at, moved};
 use oer_hil_host_echo::traffic::{ECHO, datagrams_from, stream_from};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
@@ -21,7 +21,7 @@ use crate::network::{
 };
 use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
 
-pub const CASES: [Case; 5] = [
+pub const CASES: [Case; 6] = [
     Case {
         name: "the-laptop",
         within: Duration::from_secs(600),
@@ -46,6 +46,11 @@ pub const CASES: [Case; 5] = [
         name: "a-sleeper",
         within: Duration::from_secs(600),
         run: a_sleeper,
+    },
+    Case {
+        name: "a-farewell",
+        within: Duration::from_secs(300),
+        run: a_farewell,
     },
 ];
 
@@ -185,6 +190,38 @@ fn is_by(client: &Client, by: StationSecurity, expected: Management) -> Result<(
         fits && management == expected,
         format!("a client by {by:?} has keys of {akm:?}, its management frames {management:?}"),
     )
+}
+
+/// The network ends with the laptop on it, awake and then asleep, its management frames in the open: it is told that the
+/// access point leaves, by each of the two frames in its own reason.
+fn a_farewell(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// Until a laptop that may sleep does.
+    const QUIET: Duration = Duration::from_secs(8);
+    for (name, power) in [
+        ("awake", StationPower::Awake),
+        ("asleep", StationPower::Saves),
+    ] {
+        let (network, _) = Network::named(cx, Security::Wpa3Overriding)?;
+        network.serves(cx)?;
+        let joined = network.joined_by_the_laptop(cx, name, (StationSecurity::Wpa2, power))?;
+        let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
+        std::thread::sleep(QUIET);
+        let own = stands(cx)?.own;
+        let listens = the_router_listens(cx, &format!("{name}.pcap"), KEPT)?;
+        std::thread::sleep(Duration::from_secs(1));
+        halts(cx)?;
+        std::thread::sleep(Duration::from_secs(1));
+        let file = heard(listens)?;
+        let _left = joined.leaves()?;
+        let told = farewells(&file, Eui48::new(own), Eui48::new(client.address)).map_err(unread)?;
+        cx.measure(format!("told-{name}"), json!(told));
+        // IEEE Std 802.11-2024, Table 9-79: each of them has a reason for a station that leaves its BSS.
+        check(
+            told == [Farewell::Disassociation(8), Farewell::Deauthentication(3)],
+            format!("the laptop, {name}, was told {told:?}"),
+        )?;
+    }
+    ends(cx)
 }
 
 /// Who has another password is no client, by either way, and who has the network's is one behind it.

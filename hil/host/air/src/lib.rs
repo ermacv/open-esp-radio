@@ -13,6 +13,7 @@
 
 mod beacons;
 mod block_ack;
+mod farewells;
 mod joining;
 mod levels;
 mod overlap;
@@ -25,6 +26,7 @@ mod widening;
 
 pub use beacons::beacons_late;
 pub use block_ack::block_acks;
+pub use farewells::{Farewell, farewells};
 pub use joining::{Joining, Request, Response, Ways, joining};
 pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};
 pub use overlap::{Overlap, Report};

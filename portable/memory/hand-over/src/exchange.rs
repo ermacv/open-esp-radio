@@ -176,6 +176,16 @@ impl<'a, Q, A, N: QueueNotify, M: QueueNotify> Asking<'a, Q, A, N, M> {
         self.asked.notify();
         Asked { end: self }
     }
+
+    /// Asks `question`, with `cx` woken by what comes of it: for a task that looks for the answer as it is
+    /// woken and not behind this call. [`Self::ask`] leaves that to the next look.
+    pub fn ask_woken(self, question: Q, cx: &mut Context<'_>) -> Asked<'a, Q, A, N, M> {
+        // ORDERING: nothing comes of a question before it lies there, so what does finds this waker: the
+        // question's publication is behind the registration, and the other side's notify is behind its
+        // look at the question.
+        self.side.answered.register(cx);
+        self.ask(question)
+    }
 }
 
 /// An answer, or the question that nobody answers, with the asking end that it gives back.
