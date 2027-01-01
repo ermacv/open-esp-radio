@@ -17,6 +17,7 @@ use crate::programs::Program;
 use crate::words::Words;
 
 mod build;
+mod calls;
 mod chip;
 mod copies;
 mod count;
@@ -230,7 +231,10 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
     // What is not asked for is not said to be run by no case.
     let whole = cli.program.is_none() && cli.case.is_empty();
     let all = whole.then_some(&now.functions);
-    print!("{}", report::text(&now.cases, was, all, cli.functions));
+    print!(
+        "{}",
+        report::text(&now.cases, was, all, (cli.functions, !cli.case.is_empty()))
+    );
     let of = match &cli.elf {
         Some(elf) => elf.display().to_string(),
         None => revision(parent, &root)?,

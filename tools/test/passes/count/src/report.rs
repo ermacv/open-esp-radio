@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use oer_build_image_report::attention::{Kind, Row, State};
 use oer_build_image_report::page;
 
+use crate::calls::Branch;
 use crate::copies::{Copies, Moved, largest, total};
 use crate::count::{Case, Of};
 use crate::document::{Block, Column, Table, anchor, html, markdown};
@@ -291,9 +292,157 @@ fn named<'c>(before: Option<&'c [Case]>, name: &str) -> Option<&'c Case> {
     before.and_then(|before| before.iter().find(|case| case.name == name))
 }
 
+/// Of so many parts of a case one is the least that a branch of its own is drawn for.
+const LEAST: u64 = 100;
+
+/// The colours of the owners, in their order.
+const COLOURS: [&str; MOST_OWNERS] = ["s1", "s2", "s3", "s4", "s5"];
+
+/// What a branch is compared with.
+#[derive(Clone, Copy)]
+enum Before<'c> {
+    /// Nothing is compared.
+    Alone,
+    /// The other revision has not these calls.
+    New,
+    /// The branch of the same calls in the other revision's case.
+    Same(&'c Case, &'c Branch),
+}
+
+impl<'c> Before<'c> {
+    /// The same for the function of `branch`, which this one called.
+    fn under(self, branch: &Branch) -> Self {
+        let Self::Same(was, parent) = self else {
+            return self;
+        };
+        let mut under = parent.under.iter().filter_map(|at| was.tree.get(*at));
+        let same = under.find(|under| under.name == branch.name);
+        same.map_or(Self::New, |same| Self::Same(was, same))
+    }
+
+    /// Its instructions, and the frames that they are of.
+    const fn whole(self) -> (u64, u64) {
+        match self {
+            Self::Alone | Self::New => (0, 1),
+            Self::Same(was, branch) => (branch.whole, was.frames),
+        }
+    }
+
+    /// `whole` of `frames` by the frame, if something is compared.
+    fn told(self, (whole, frames): (u64, u64)) -> Option<u64> {
+        match self {
+            Self::Alone => None,
+            Self::New | Self::Same(..) => Some(each(whole, frames)),
+        }
+    }
+}
+
+/// The tree of the calls of `case`, beside that `before`; the small ones of each branch are one.
+fn branches(case: &Case, before: Before<'_>) -> Vec<page::Branch> {
+    let (Some(mut top), mut before) = (case.tree.get(0), before) else {
+        return Vec::new();
+    };
+    // What set the case up and waits for its end has no more than a thousandth of it beside the one that it called.
+    while let Some(next) = top.under.first().and_then(|at| case.tree.get(*at))
+        && top.whole.saturating_sub(next.whole) <= case.whole.instructions / 1_000
+        && !next.under.is_empty()
+        && next.own <= case.whole.instructions / 1_000
+    {
+        before = before.under(next);
+        top = next;
+    }
+    let mut drawn = under(case, top, before);
+    let above = case.tree.get(0).map_or(0, |all| all.whole);
+    let above = each(above.saturating_sub(top.whole), case.frames);
+    if above != 0 {
+        drawn.push(small("what called them".to_owned(), above, None));
+    }
+    drawn
+}
+
+/// A branch of what has no colour.
+fn small(name: String, whole: u64, before: Option<u64>) -> page::Branch {
+    page::Branch {
+        full: name.clone(),
+        name,
+        class: "free",
+        whole,
+        own: whole,
+        before,
+        ..page::Branch::default()
+    }
+}
+
+/// The branches that `of` has under it.
+fn under(case: &Case, of: &Branch, before: Before<'_>) -> Vec<page::Branch> {
+    let least = (case.whole.instructions / LEAST).max(1);
+    let (_, frames_before) = before.whole();
+    let mut drawn = Vec::new();
+    let (mut rest, mut rest_before, mut others) = (0_u64, 0_u64, 0_u64);
+    let mut named = BTreeSet::new();
+    for branch in of.under.iter().filter_map(|at| case.tree.get(*at)) {
+        named.insert(branch.name.as_str());
+        let was = before.under(branch);
+        if branch.whole < least {
+            rest = rest.saturating_add(branch.whole);
+            rest_before = rest_before.saturating_add(was.whole().0);
+            others = others.saturating_add(1);
+            continue;
+        }
+        drawn.push(page::Branch {
+            name: last_two(&branch.name),
+            full: branch.name.clone(),
+            class: COLOURS.get(branch.owner).copied().unwrap_or("s1"),
+            whole: each(branch.whole, case.frames),
+            own: each(branch.own, case.frames),
+            says: match branch.calls {
+                0 => "inlined".to_owned(),
+                calls => format!("{} calls", hundredths(calls, case.frames)),
+            },
+            before: was.told(was.whole()),
+            under: under(case, branch, was),
+        });
+    }
+    let rest = each(rest, case.frames);
+    let rest_before = before.told((rest_before, frames_before));
+    // Of less than half an instruction a frame nothing is said.
+    if others != 0 && (rest, rest_before.unwrap_or(0)) != (0, 0) {
+        let name = match others {
+            1 => "a small one".to_owned(),
+            _ => format!("{others} small ones"),
+        };
+        drawn.push(small(name, rest, rest_before));
+    }
+    // One that is called no more is a branch of nothing now.
+    if let Before::Same(was, parent) = before {
+        let gone = parent.under.iter().filter_map(|at| was.tree.get(*at));
+        let least = (was.whole.instructions / LEAST).max(1);
+        for branch in gone {
+            if !named.contains(branch.name.as_str()) && branch.whole >= least {
+                drawn.push(page::Branch {
+                    says: "gone".to_owned(),
+                    full: branch.name.clone(),
+                    ..small(
+                        last_two(&branch.name),
+                        0,
+                        Some(each(branch.whole, was.frames)),
+                    )
+                });
+            }
+        }
+    }
+    drawn
+}
+
+/// The last two names of a path: the type and its function.
+fn last_two(path: &str) -> String {
+    let names: Vec<_> = path.rsplitn(3, "::").take(2).collect();
+    names.into_iter().rev().collect::<Vec<_>>().join("::")
+}
+
 /// The steps, the functions and the copies of `case`, beside those of its namesake among `before`,
 /// `most` functions of each list. One that `before` has not is counted there as nothing.
-fn of_case(case: &Case, before: Option<&[Case]>, most: usize) -> Block {
+fn of_case(case: &Case, before: Option<&[Case]>, most: usize, trees: bool) -> Block {
     let was = named(before, &case.name);
     let mut steps = Table {
         heads: heads([("step", Column::Text)]),
@@ -316,6 +465,22 @@ fn of_case(case: &Case, before: Option<&[Case]>, most: usize) -> Block {
         }
     }
     let mut blocks = Vec::new();
+    if trees {
+        let was = match (before, was) {
+            (None, _) => Before::Alone,
+            (Some(_), None) => Before::New,
+            (Some(_), Some(was)) => was
+                .tree
+                .get(0)
+                .map_or(Before::New, |top| Before::Same(was, top)),
+        };
+        blocks.push(Block::Says(
+            "Who called whom, by the frame: a function's instructions with those of all under it, those of its own dark, and how \
+             often it was called. What is inlined stands where it was written."
+                .to_owned(),
+        ));
+        blocks.push(Block::Tree(branches(case, was), cost(case)));
+    }
     if !steps.rows.is_empty() {
         blocks.push(Block::Says("Steps; one lies in another.".to_owned()));
         blocks.push(Block::Table(steps));
@@ -349,7 +514,7 @@ fn blocks(
     now: &[Case],
     before: Option<&[Case]>,
     all: Option<&Functions>,
-    most: usize,
+    (most, trees): (usize, bool),
 ) -> Vec<Block> {
     let growth = growth::blocks(now, before);
     let now: &Vec<_> = &alone(now);
@@ -401,7 +566,7 @@ fn blocks(
     blocks.extend(subjects.iter().flat_map(over_devices));
     blocks.extend(copied(now, before));
     blocks.extend(subjects.iter().flat_map(conditions));
-    blocks.extend(now.iter().map(|case| of_case(case, before, most)));
+    blocks.extend(now.iter().map(|case| of_case(case, before, most, trees)));
     blocks
 }
 
@@ -411,14 +576,14 @@ fn alone(cases: &[Case]) -> Vec<Case> {
     alone.cloned().collect()
 }
 
-/// The report as Markdown, `most` functions of each list.
+/// The report as Markdown, `most` functions of each list, with the trees of the calls where `trees`.
 pub(crate) fn text(
     now: &[Case],
     before: Option<&[Case]>,
     all: Option<&Functions>,
-    most: usize,
+    wanted: (usize, bool),
 ) -> String {
-    markdown(&blocks(now, before, all, most))
+    markdown(&blocks(now, before, all, wanted))
 }
 
 /// So many cases stand among what calls for attention, of each kind.
@@ -493,13 +658,11 @@ pub(crate) fn page(
     all: Option<&Functions>,
     of: &str,
 ) -> String {
-    let tables = blocks(now, before, all, PAGE_FUNCTIONS);
+    let tables = blocks(now, before, all, (PAGE_FUNCTIONS, true));
     let steepest = growth::calls(now);
     let now: &Vec<_> = &alone(now);
     let before = before.map(alone);
     let before = before.as_deref();
-    /// The colours of the owners, in their order.
-    const COLOURS: [&str; MOST_OWNERS] = ["s1", "s2", "s3", "s4", "s5"];
     let most = now
         .iter()
         .map(|case| each(case.whole.instructions, case.frames))
@@ -628,14 +791,14 @@ mod tests {
             copies: Copies::from([copy(Moved::State, "`b`", 64, 8)]),
             ..case(&[("one", 4)])
         };
-        let alone = text(std::slice::from_ref(&now), None, None, 9);
+        let alone = text(std::slice::from_ref(&now), None, None, (9, false));
         assert!(
             alone.contains("| sent | 68 | 1.50 | 34 | 1.00 |"),
             "{alone}"
         );
         let rows = "| `b` | 64 | 1.00 | 64 | 10 |\n| `a` | 8 | 0.50 | 4 | 5 |\n";
         assert!(alone.contains(rows), "{alone}");
-        let of_both = text(&[now], Some(&[before]), None, 9);
+        let of_both = text(&[now], Some(&[before]), None, (9, false));
         let row = "| sent | 128 | 68 | -60 (-46 %) | 1.50 | 34 | 1.00 |";
         assert!(of_both.contains(row), "{of_both}");
     }
@@ -658,7 +821,7 @@ mod tests {
             accesses: [2, 0],
             ..model.clone()
         };
-        let text = text(&[model, port], None, None, 1);
+        let text = text(&[model, port], None, None, (1, false));
         for row in [
             "| case | the engine | the driver | rounds | wakes | loads | stores |",
             "| port sent | 75 | 25 | 1.50 | 1.00 | 0.50 | 0.00 |",
@@ -684,7 +847,7 @@ mod tests {
             steps: vec![800],
             ..case(&[("a", 800)])
         };
-        let text = text(&[now], Some(&[before]), None, 1);
+        let text = text(&[now], Some(&[before]), None, (1, false));
         let row = "| `intake` | 200 | 100 | -100 (-50 %) |";
         assert!(text.contains(row), "{text}");
     }
@@ -726,12 +889,12 @@ mod tests {
             words: words(),
             ..case(&[("one", 4)])
         };
-        let of_both = text(&[together, other()], None, None, 9);
+        let of_both = text(&[together, other()], None, None, (9, false));
         assert!(
             of_both.contains("| received together with 1 client | 21000 | 37000 | 26900 |"),
             "{of_both}"
         );
-        assert!(!text(&[other()], None, None, 9).contains("may cost"));
+        assert!(!text(&[other()], None, None, (9, false)).contains("may cost"));
     }
 
     #[test]
@@ -740,7 +903,7 @@ mod tests {
             &[case(&[("stays", 400), ("comes", 200)])],
             Some(&[case(&[("stays", 800), ("goes", 1_200)])]),
             None,
-            9,
+            (9, false),
         );
         for row in [
             "| sent | 500 | 150 | -350 (-70 %) | 5 | 0 (before 0) |",
@@ -835,5 +998,34 @@ mod tests {
         }
         assert!(!page.contains("<script"));
         assert!(!page.contains("the driver: 0"));
+    }
+
+    /// A branch has its difference to the same calls before, what is small is one, and what is called no more is there.
+    #[test]
+    fn the_calls_stand_beside_those_before() {
+        let of = |chains: &[(&[&str], u64, u64)]| {
+            let tree = crate::calls::Tree::of(chains);
+            Case {
+                whole: of(tree.get(0).unwrap().whole, 1),
+                tree,
+                ..case(&[])
+            }
+        };
+        let now = of(&[
+            (&["oer_a::E::turn"], 4_000, 8),
+            (&["oer_a::E::turn", "oer_a::E::asks"], 8_000, 0),
+            (&["oer_a::E::turn", "oer_a::E::tiny"], 4, 0),
+        ]);
+        let before = of(&[
+            (&["oer_a::E::turn"], 4_000, 8),
+            (&["oer_a::E::turn", "oer_a::E::asks"], 4_000, 0),
+            (&["oer_a::E::turn", "oer_a::E::walks"], 800, 4),
+        ]);
+        let text = text(&[now], Some(&[before]), None, (1, true));
+        let list = "- 3001 `oer_a::E::turn`, 1000 of its own, 2.00 calls (before 2200)\n  \
+                    - 2000 `oer_a::E::asks`, inlined (before 1000)\n  \
+                    - 1 `a small one` (before 0)\n  \
+                    - 0 `oer_a::E::walks`, gone (before 200)\n";
+        assert!(text.contains(list), "{text}");
     }
 }

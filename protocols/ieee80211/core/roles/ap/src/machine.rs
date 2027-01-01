@@ -216,7 +216,8 @@ pub struct ApConfig<K> {
     pub advertisement: Advertisement,
     /// Where its network may be: of the instance's channels ([`BssChannel::country`]).
     pub country: &'static BssCountry,
-    /// What its own frames contend by, and how long an MSDU of each access category lives.
+    /// What its own frames contend by, and how long an MSDU of each access category lives. What the clients contend by is
+    /// another set, which the beacon tells them ([`Advertisement::wmm`]).
     pub edca: SupportedEdca<K>,
     /// The application's numbers.
     pub policy: ApPolicy,
