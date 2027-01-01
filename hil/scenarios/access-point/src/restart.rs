@@ -98,8 +98,10 @@ struct Restarted {
 }
 
 fn restarts(cx: &mut Cx<'_>, under: &Under) -> Result<Restarted, Failure> {
-    /// Left alone so long, a client that may sleep does.
-    const LEFT_ALONE: Duration = Duration::from_secs(10);
+    /// This host greets a network for some ten seconds by itself, and sleeps behind that.
+    const LEFT_ALONE: Duration = Duration::from_secs(30);
+    /// So long it was asleep at a stretch, which the restart ended.
+    const SLEEPS: Duration = Duration::from_secs(5);
     let (network, _) = Network::named(cx, under.security)?;
     network.serves(cx)?;
     let joined = network.joined_by_the_laptop(cx, under.name, (under.by, under.power))?;
@@ -134,8 +136,6 @@ fn restarts(cx: &mut Cx<'_>, under: &Under) -> Result<Restarted, Failure> {
             let listens =
                 the_router_listens(cx, &format!("{}.pcap", under.name), KEPT_OF_A_STREAM)?;
             if under.power == StationPower::Saves {
-                // It wakes for it, and says so as it sleeps again.
-                sends();
                 std::thread::sleep(LEFT_ALONE);
             }
             // At once, for a client that heard no beacon for some two seconds has left by itself.
@@ -168,7 +168,7 @@ fn restarts(cx: &mut Cx<'_>, under: &Under) -> Result<Restarted, Failure> {
         joins: left.joins,
         slept: match under.power {
             StationPower::Awake => None,
-            StationPower::Saves => Some(slept.longest.saturating_mul(2) > LEFT_ALONE),
+            StationPower::Saves => Some(slept.longest > SLEEPS),
         },
     })
 }

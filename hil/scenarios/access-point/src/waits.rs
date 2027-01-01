@@ -31,15 +31,9 @@ pub fn for_the_laptop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let association = identifier(&heard(listens)?, radio)?;
     let own = the_laptop_s()?;
 
-    let listens = the_router_listens(cx, "pulses.pcap", KEPT)?;
+    // One capture: who says nothing of a while sleeps or not as it said last.
+    let listens = the_router_listens(cx, "waits.pcap", KEPT)?;
     let came = pulses(cx, own, &mut ())?;
-    let to_it = Air::of(cx, &heard(listens)?, (radio, association))?;
-    cx.measure(
-        "to-it",
-        json!({ "came": came.told(), "sleep": to_it.slept, "waits": to_it.waits }),
-    );
-
-    let listens = the_router_listens(cx, "asks.pcap", KEPT)?;
     let posted = cx.device(DUT)?.post(MoveDatagrams {
         way: Way::ToTheHost {
             address: NOBODY.octets(),
@@ -51,10 +45,10 @@ pub fn for_the_laptop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     })?;
     std::thread::sleep(ASKS);
     let _sent = cx.device(DUT)?.wait(posted, ASKS)?;
-    let to_the_group = Air::of(cx, &heard(listens)?, (radio, association))?;
+    let air = Air::of(cx, &heard(listens)?, (radio, association))?;
     cx.measure(
-        "to-the-group",
-        json!({ "sleep": to_the_group.slept, "waits": to_the_group.waits }),
+        "waits",
+        json!({ "came": came.told(), "sleep": air.slept, "waits": air.waits }),
     );
 
     none_lost(&refused(cx)?)?;
@@ -62,10 +56,9 @@ pub fn for_the_laptop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     halts(cx)?;
     ends(cx)?;
     check(left.joins == 1, format!("it joined {} times", left.joins))?;
-    to_it.slept("the laptop")?;
-    to_the_group.slept("the laptop")?;
-    to_it.to_it_as_said(came.kept())?;
-    to_the_group.to_the_group_as_said()
+    air.slept("the laptop")?;
+    air.to_it_as_said(came.kept())?;
+    air.to_the_group_as_said()
 }
 
 /// The identifier that the access point gave `radio`, as the router heard it.
