@@ -181,7 +181,9 @@ use oer_protocols_ieee80211_core_datapath::engine::{
     Done as DataDone, EmptyLinkRoom, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo,
     LinkFacts, LinkRoom, NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent, Watched,
 };
+use oer_protocols_ieee80211_core_datapath::quiet::QuietInterval;
 use oer_protocols_ieee80211_core_security_rsn::pmksa::{Pmksa, PmksaCache};
+use quiet::{NetworkClock, Owes, Quiets, Said, Silence};
 
 /// The station's PMKSA cache: per access point and SSID.
 type StaPmksaCache = PmksaCache<Bssid, heapless::Vec<u8, MAX_SSID_LEN>>;
@@ -193,6 +195,7 @@ mod commands;
 mod courier;
 mod group_keys;
 mod management;
+mod quiet;
 mod rights;
 mod waiting_keys;
 use crate::power_save::{NullOutcome, PowerSaveDecision, PowerSaveView};
@@ -209,6 +212,7 @@ use courier::{Brings, Command, Courier, Ended, NotMade, With};
 pub use courier::{PermitsAt, StationPermits};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection, SaQueryUnanswered};
+pub use quiet::AirStands;
 use rights::{AbsenceRight, Asked, Gives, LeaseRight};
 use waiting_keys::{Arrived, Kind, Place, WaitingKeys};
 
@@ -444,6 +448,8 @@ pub enum StaNotice {
     /// ([`PersonalTransition::Over`]). The station takes its pre-shared key no more: from now on its
     /// profile is [`StaSecurity::Wpa3`], until the next is given.
     TransitionOver,
+    /// The network of the link has its channel so; until the first word of a link it is [`AirStands::Open`].
+    Air(AirStands),
     /// The beacons of the link are read so from now on; until the first word of a link they are
     /// [`BeaconsStand::Open`]. It is said once as a silence without a proven one has gone by, and once as one is
     /// proven again.
@@ -1509,18 +1515,14 @@ struct Spectrum {
     managed: bool,
     /// The least and the most power that the station said in its request.
     power: StaPowerCapability,
-    /// The network's time as a beacon said it, and when that came; `None` before the first beacon of the link.
-    clock: Option<(TsfInstant, Instant)>,
+    /// The network's clock beside ours; `None` before the first beacon of the link.
+    clock: Option<NetworkClock>,
 }
 
 impl Spectrum {
     /// The network's time at `now`.
     fn time(&self, now: Instant) -> Option<TsfInstant> {
-        let (said, came) = self.clock?;
-        let since = now.saturating_duration_since(came).as_micros();
-        Some(TsfInstant::from_micros(
-            said.as_micros().saturating_add(since),
-        ))
+        self.clock.as_ref().map(|clock| clock.time(now))
     }
 
     /// What the station radiates in a network that lets it send at `limit`. An answer may be 5 dB off (9.4.2.15): that covers
@@ -1775,6 +1777,8 @@ struct Connected<C: InstanceChannel> {
     moves: Moves<C>,
     /// The silence that the network asked for until it goes.
     rests: Rests,
+    /// The silences that the network asks for while it stays.
+    quiets: Quiets,
     /// What the access point knows of the station's power state.
     power: PowerSaveView,
     /// A Null with PM=0 the station owes its access point.
@@ -1799,6 +1803,7 @@ impl<C: InstanceChannel> Connected<C> {
             standing,
             moves: Moves::Stays,
             rests: Rests::No,
+            quiets: Quiets::NONE,
             power: PowerSaveView::Awake,
             wake: Owing::Clear,
             transmission: Transmission::Free,
@@ -1946,7 +1951,9 @@ impl<C: InstanceChannel> Connected<C> {
     /// Whether nothing of the station's may go: the engine sees to it, and what is given it meanwhile ends
     /// by its time, so nothing is.
     const fn is_silent(&self) -> bool {
-        !matches!(self.rests, Rests::No) || matches!(self.moves, Moves::Arrived)
+        !matches!(self.rests, Rests::No)
+            || matches!(self.moves, Moves::Arrived)
+            || self.quiets.runs()
     }
 
     /// Whether the station is connected: nothing of its handshake is awaited.
@@ -3341,7 +3348,11 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             if let Some(terminal) = self.commands.poll() {
                 return Some(StaAction::CommandCompleted(terminal));
             }
-            if let Some(notice) = self.takes_wpa3_alone().or_else(|| self.beacons_news()) {
+            if let Some(notice) = self
+                .takes_wpa3_alone()
+                .or_else(|| self.beacons_news())
+                .or_else(|| self.air_news(now))
+            {
                 return Some(StaAction::Notify(notice));
             }
             // The link's change comes first, also after a transition of
@@ -3394,6 +3405,25 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             Owed::Notify(notice) => StaAction::Notify(notice),
             Owed::Associated(peer) => StaAction::Associated(peer),
         })
+    }
+
+    /// A silence of the network begins or ends by `now`; told where the application would wait and not know
+    /// for what.
+    fn air_news(&mut self, now: Instant) -> Option<StaNotice> {
+        let State::Associated(associated) = &mut self.state else {
+            return None;
+        };
+        let Now::Up(_, Up { connected, .. }) = associated.now() else {
+            return None;
+        };
+        let Standing::Stands(watch) = &mut connected.standing else {
+            return None;
+        };
+        if let Some(lasted) = connected.quiets.passes(now) {
+            // The access point was silent too, and nothing could be asked of it.
+            watch.delayed(lasted);
+        }
+        connected.quiets.news().map(StaNotice::Air)
     }
 
     /// The beacons of the link that stands are read otherwise than the application was told last.
@@ -3551,12 +3581,13 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                             Moves::Widens { from, .. } => Some(from),
                             _ => None,
                         };
+                        let watch = match connected.quiets.runs() {
+                            true => None,
+                            false => watch.deadline(goes, &self.config.policy.link),
+                        };
                         crate::time::earliest(
-                            crate::time::earliest(
-                                watch.deadline(goes, &self.config.policy.link),
-                                connected.rests.until(),
-                            ),
-                            widens,
+                            crate::time::earliest(watch, connected.rests.until()),
+                            crate::time::earliest(widens, connected.quiets.deadline()),
                         )
                     }
                     Standing::Confirms(_) | Standing::Tells | Standing::Reports => None,
@@ -3945,6 +3976,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                             }
                             Now::Up(member, Up { connected, .. }) => {
                                 connected.moves.went(channel, from);
+                                if from.primary() != channel.channel().primary() {
+                                    connected.quiets.left();
+                                }
                                 if from.primary() == channel.channel().primary() {
                                     let associated = &member.peer.associated;
                                     member.bss.widest = associated.widest(channel.channel());
@@ -5295,7 +5329,27 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             if let Some(power) = beacon.power(stands.primary()) {
                 member.power = power;
             }
-            member.spectrum.clock = Some((beacon.observation.timestamp, now));
+            let rate = match meta.common().rate {
+                RxEvidence::HardwareObserved(rate) | RxEvidence::ProtocolValidated(rate) => {
+                    Some(rate)
+                }
+                RxEvidence::Unavailable => None,
+            };
+            member.spectrum.clock = Some(NetworkClock::heard(
+                member.spectrum.clock,
+                beacon.observation.timestamp,
+                quiet::behind_the_timestamp(rate, frame.len()),
+                now,
+            ));
+            // Another network's word of it binds nobody: its stations have not the bit that says they know it
+            // (IEEE Std 802.11-2024, 9.4.1.4, 11.7.1).
+            if member.spectrum.managed {
+                let said = match management_protection(connected.seen()) {
+                    Some(protection) if protection.beacons.are_protected() => Said::Proven,
+                    _ => Said::Openly,
+                };
+                connected.quiets.said(&beacon, said);
+            }
             if let Some(Ok(switch)) = beacon.observation.channel_switch {
                 self.switches(member, connected, switch, now);
             }
@@ -5927,6 +5981,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Some(command) = self.owe_rest(connected, now) {
             return (Change::Keep, ActionProgress::Action(Owed::Command(command)));
         }
+        if let Some(command) = self.owe_quiet(member, connected, now) {
+            return (Change::Keep, ActionProgress::Action(Owed::Command(command)));
+        }
         let silent = connected.is_silent();
         if let Some(management) = connected.protected.management_mut() {
             if silent {
@@ -5959,9 +6016,17 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             LinkWatched::Owes(action) => return owed(connected, action),
             LinkWatched::Nothing => {}
         }
-        // What is owed goes behind the silence.
-        if connected.is_silent() {
+        // What is owed goes behind the silence. A radio that is on another channel is bound by none of
+        // its network's: that visit goes on.
+        let visits = connected.quiets.runs() && matches!(connected.background, Absences::Of(_));
+        if connected.is_silent() && !visits {
             return (Change::Keep, ActionProgress::Wait);
+        }
+        if visits {
+            return match self.owe_background(member, connected, now, arbiter) {
+                Ok(progress) => (Change::Keep, progress),
+                Err(reason) => owed(connected, Err(reason)),
+            };
         }
         if let Some(action) = self.owe_sa_query(member, connected, now) {
             return owed(connected, action);
@@ -6015,6 +6080,30 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         }
     }
 
+    /// The engine's word of the next silence of a network that stays, or that there is none any more.
+    fn owe_quiet(
+        &mut self,
+        member: &Membership<C>,
+        connected: &mut Connected<C>,
+        now: Instant,
+    ) -> Option<Command<T, C::Caps>> {
+        if !matches!(connected.standing, Standing::Stands(_)) {
+            return None;
+        }
+        let next = match (connected.quiets).owes(member.spectrum.clock.as_ref(), now) {
+            Owes::Nothing => return None,
+            Owes::Next(silence) => Some(silence),
+            Owes::NoneAhead => None,
+        };
+        let interval = next.and_then(|Silence { from, until }| {
+            QuietInterval::new(from, until, member.channel.channel())
+        });
+        let command = self.courier.quiet(interval)?;
+        connected.quiets.knows(next);
+        connected.quiets.passes(now);
+        Some(command)
+    }
+
     /// The engine's word of a silence that the network asked for, at its beginning and at its end.
     fn owe_rest(
         &mut self,
@@ -6053,6 +6142,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         let Standing::Stands(watch) = &connected.standing else {
             return LinkWatched::Nothing;
         };
+        if connected.quiets.runs() {
+            return LinkWatched::Nothing;
+        }
         let silent = connected.is_silent();
         let to = match watch.due(now, &policy) {
             // A silence of the station's own holds the query too: what the watch outlasts is counted here.
@@ -6617,6 +6709,15 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             let step = background.step;
             background.step = match step {
                 // The network's own channel: no absence.
+                // What goes on the network's channel waits for the end of its silence.
+                BackgroundStep::NeedAbsence
+                | BackgroundStep::NeedSleep
+                | BackgroundStep::NeedWake
+                | BackgroundStep::HomeProbe { .. }
+                    if connected.quiets.runs() =>
+                {
+                    step
+                }
                 BackgroundStep::NeedAbsence if background.visit.channel == home => {
                     owed =
                         self.configure(bss_rules(network, Rules::<C::Caps>::WIDENED, protection));

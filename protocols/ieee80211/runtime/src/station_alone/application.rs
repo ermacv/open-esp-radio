@@ -38,8 +38,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    BeaconsStand, GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError, StaTypes,
-    Station, StationPermits, StationResources, StationRoom,
+    AirStands, BeaconsStand, GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError,
+    StaTypes, Station, StationPermits, StationResources, StationRoom,
 };
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -67,6 +67,9 @@ pub struct Standing {
     pub transition: Transition,
     /// How the station reads the beacons of its link: open without one.
     pub beacons: BeaconsStand,
+    /// Whether the network of its link has its stations silent: then what the application gives waits, and
+    /// the link stands. Open without one.
+    pub air: AirStands,
     pub failures: Failures,
 }
 
@@ -303,6 +306,7 @@ impl Book {
                 link: LinkStands::None,
                 transition: Transition::Unsaid,
                 beacons: BeaconsStand::Open,
+                air: AirStands::Open,
                 failures: Failures::None,
             },
             say: Say::Owed,
@@ -313,6 +317,7 @@ impl Book {
         self.stands(Standing {
             link,
             beacons: BeaconsStand::Open,
+            air: AirStands::Open,
             ..self.standing
         });
     }
@@ -328,6 +333,13 @@ impl Book {
     fn beacons(&mut self, beacons: BeaconsStand) {
         self.stands(Standing {
             beacons,
+            ..self.standing
+        });
+    }
+
+    fn air(&mut self, air: AirStands) {
+        self.stands(Standing {
+            air,
             ..self.standing
         });
     }
@@ -484,6 +496,7 @@ where
             }
             StationTold::TransitionOver => self.book.transition(Transition::Over),
             StationTold::Beacons(beacons) => self.book.beacons(beacons),
+            StationTold::Air(air) => self.book.air(air),
             // Nobody asks for one.
             StationTold::Scanned(..) => {}
         }
@@ -858,10 +871,11 @@ mod tests {
     use super::*;
     use oer_protocols_ieee80211_core_roles_sta::machine::{BeaconRefusals, StaDisconnectReason};
 
-    /// How the beacons are read is of the link that stands: another word of the link begins it anew. Each change is
+    /// How the beacons are read and the channel stands is of the link that stands: another word of the link
+    /// begins it anew. Each change is
     /// owed to the application, and a repetition is none.
     #[test]
-    fn the_word_of_the_beacons_ends_with_its_link() {
+    fn the_word_of_the_beacons_and_of_the_air_ends_with_its_link() {
         let mut book = Book::new();
         let refused = BeaconsStand::Refused(BeaconRefusals::NONE);
         book.beacons(refused);
@@ -869,12 +883,20 @@ mod tests {
         book.say = Say::Told;
         book.beacons(refused);
         assert!(book.say == Say::Told);
+        let silent = AirStands::SilentUntil(oer_portable_time_values::Instant::from_micros(9));
+        book.air(silent);
+        assert!(book.say == Say::Owed);
+        book.say = Say::Told;
+        book.air(silent);
+        assert!(book.say == Say::Told);
         book.transition(Transition::Over);
+        assert_eq!(book.standing.air, silent);
         assert_eq!(book.standing.beacons, refused);
         book.link(LinkStands::GivenUp(StationFailure::Station(
             StaDisconnectReason::Lost,
         )));
         assert_eq!(book.standing.beacons, BeaconsStand::Open);
+        assert_eq!(book.standing.air, AirStands::Open);
         assert!(book.say == Say::Owed);
     }
 

@@ -21,8 +21,8 @@ use oer_protocols_ieee80211_core_installation::mover::{Move, Window};
 use oer_protocols_ieee80211_core_roles_sta::association::HeDemand;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    BackgroundScanEnd, BeaconsStand, CommandRefusal, ConnectCommand, DisconnectCommand, PermitsAt,
-    ScanCommand, StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome,
+    AirStands, BackgroundScanEnd, BeaconsStand, CommandRefusal, ConnectCommand, DisconnectCommand,
+    PermitsAt, ScanCommand, StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome,
     StaCommandPermission, StaCommandTerminal, StaDisconnectReason, StaFinalOutput, StaInput,
     StaLent, StaNotice, StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station,
     StationPermits,
@@ -158,6 +158,8 @@ pub enum StationTold<'id> {
     TransitionOver,
     /// The beacons of the link are read so from now on ([`BeaconsStand`]); a new link's are open until it is said.
     Beacons(BeaconsStand),
+    /// The link's network has its channel so from now on ([`AirStands`]); a new link's is open until it is said.
+    Air(AirStands),
     /// The station is given up, and no command waited for it.
     Down { why: StationFailure },
 }
@@ -222,10 +224,20 @@ enum Transition {
     Told,
 }
 
-/// Whether the application is yet to be told how the link's beacons are read.
-enum BeaconsNews {
-    Owed(BeaconsStand),
+/// Whether the application is yet to be told how something of the link stands.
+enum NewsOf<T> {
+    Owed(T),
     Told,
+}
+
+impl<T> NewsOf<T> {
+    /// It is told now.
+    fn told(&mut self) -> Option<T> {
+        match core::mem::replace(self, Self::Told) {
+            Self::Owed(stands) => Some(stands),
+            Self::Told => None,
+        }
+    }
 }
 
 enum News {
@@ -289,7 +301,10 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
     scan: Asked<'id, kind::Scan, Option<BackgroundScanEnd>>,
     owes: Owes,
     transition: Transition,
-    beacons: BeaconsNews,
+    /// How its beacons are read.
+    beacons: NewsOf<BeaconsStand>,
+    /// How its network has the channel.
+    air: NewsOf<AirStands>,
 }
 
 impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
@@ -526,7 +541,11 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                 return;
             }
             StaNotice::Beacons(stand) => {
-                self.beacons = BeaconsNews::Owed(stand);
+                self.beacons = NewsOf::Owed(stand);
+                return;
+            }
+            StaNotice::Air(stands) => {
+                self.air = NewsOf::Owed(stands);
                 return;
             }
         };
@@ -545,7 +564,8 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             }
         };
         // What was not told yet of a link that is over is no news.
-        self.beacons = BeaconsNews::Told;
+        self.beacons = NewsOf::Told;
+        self.air = NewsOf::Told;
         // What the application asked for is no failure, though it may want another link by now.
         if why != StaDisconnectReason::Requested {
             self.failed(now, on, StationFailure::Station(why), was);
@@ -568,10 +588,8 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             Owes::Nothing => match core::mem::replace(&mut self.transition, Transition::Told) {
                 Transition::Owed => Some(StationTold::TransitionOver),
                 Transition::Told => {
-                    match core::mem::replace(&mut self.beacons, BeaconsNews::Told) {
-                        BeaconsNews::Owed(stand) => Some(StationTold::Beacons(stand)),
-                        BeaconsNews::Told => None,
-                    }
+                    let beacons = self.beacons.told().map(StationTold::Beacons);
+                    beacons.or_else(|| self.air.told().map(StationTold::Air))
                 }
             },
             Owes::Tells(News::Linked(link)) => Some(StationTold::Linked(link)),
@@ -626,7 +644,8 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 scan: Asked::Nothing,
                 owes: Owes::Nothing,
                 transition: Transition::Told,
-                beacons: BeaconsNews::Told,
+                beacons: NewsOf::Told,
+                air: NewsOf::Told,
             },
         }
     }

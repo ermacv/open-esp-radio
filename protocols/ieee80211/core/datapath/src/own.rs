@@ -46,9 +46,10 @@ use oer_protocols_ieee80211_wire::station_power_save::{
 use crate::engine::{FrameGoes, LiesFor, Turns};
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
-use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, alone};
+use crate::plane::{Contending, DataPlane, FCS_LEN, Linked, alone, alone_air};
 use crate::queues::OwnList;
 use crate::queues::TxList;
+use crate::quiet::Ends;
 use crate::record::{
     EngineTx, Frame, NextWindow, PacketNumberOf, Settling, Tried, Tries, What, moves_the_window,
     single_tried,
@@ -579,6 +580,10 @@ struct Publication<'p, 'r, 'c, K, D, Q, G> {
     head: Head,
     color: BssColor,
     now: Instant,
+    /// By when what goes has to end.
+    ends: Ends,
+    /// How long it may wait for the air for that.
+    waits: RemainingLifetime,
     contention: Contends<'p, K>,
     draws: &'r mut D,
     brand: PhantomData<fn(&'c ()) -> K>,
@@ -593,6 +598,8 @@ enum Head {
     Goes(OwnId, Protection),
     /// It is not to go any more, and is withdrawn.
     Over,
+    /// What may not begin now: it stays.
+    Rests,
 }
 
 impl<
@@ -613,6 +620,10 @@ impl<
         let going = (self.going)(head).filter(|_| (self.keyed)(head))?;
         let stage = going.stage(head.tries().singles(), self.now)?;
         let (_, protection) = alone(self.policy, stage, head.psdu);
+        self.head = Head::Rests;
+        self.waits = self
+            .ends
+            .waits(self.now, || alone_air(stage, protection, head.psdu))?;
         self.head = Head::Goes(going.id, protection);
         Some(Ppdu::Single(stage.in_bss(self.color)))
     }
@@ -625,7 +636,7 @@ impl<
         match self.head {
             Head::Goes(_, protection) => protection,
             // The port asks it of a chain that goes.
-            Head::Unasked | Head::Over => Protection::None,
+            Head::Unasked | Head::Over | Head::Rests => Protection::None,
         }
     }
 
@@ -645,14 +656,15 @@ impl<
         head: &'f Frame,
         _rest: impl Iterator<Item = &'f Frame>,
     ) -> RemainingLifetime {
-        match (self.going)(head) {
+        let left = match (self.going)(head) {
             Some(going) => match self.contention {
                 Contends::Draws(contending) => going.lifetime(contending, self.now),
                 Contends::AsABeacon => RemainingLifetime::covering(going.left(self.now)),
             },
             // The port asks it of a head that goes alone.
             None => RemainingLifetime::covering(Duration::ZERO),
-        }
+        };
+        left.min(self.waits)
     }
 }
 
@@ -661,7 +673,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
 {
     /// Publish the head of the interface's own list `own` behind the open gate, or withdraw
     /// it when it is not to go any more. `going` says how the frame of a record goes, one of the
-    /// interface's lines that may go; `installed` is the key that a peer has now.
+    /// interface's lines that may go, and ends by `ends`; `installed` is the key that a peer has now.
     pub(crate) fn attempt_own<
         'id,
         'c,
@@ -674,7 +686,7 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
         &self,
         port: &mut P,
         _gate: &OpenGate<'_, 'id>,
-        own: OwnList,
+        (own, ends): (OwnList, Ends),
         (going, installed): (
             impl Fn(&Frame) -> Option<Going<'c, K>>,
             impl Fn(PeerOf<I, COUNT>) -> Option<KeySerial>,
@@ -699,6 +711,8 @@ impl<K: Ieee80211Capabilities, X, I: InterfaceRole, const COUNT: usize>
             head: Head::Unasked,
             color: self.bss().color,
             now: starting.now,
+            ends,
+            waits: RemainingLifetime::ANY,
             contention: match own.contender() {
                 TxContender::Category(category) => Contends::Draws(self.contending(category)),
                 TxContender::Beacon => Contends::AsABeacon,

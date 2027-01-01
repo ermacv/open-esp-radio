@@ -47,6 +47,7 @@ use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
 use crate::plane::{BssData, DataLink, NewLink};
 use crate::queues::{MANAGEMENT, OwnList};
+use crate::quiet::QuietInterval;
 
 /// What a frame of a controller's is. Its access category, its answer and where its numbers come
 /// from follow.
@@ -521,6 +522,14 @@ station_commands! {
     /// The most that the station's network lets it send at. It outlasts [`Self::Stop`]: the station takes it back as it
     /// leaves.
     Power power (limit: NetworkPower) -> Power (done: Done);
+    /// The network is silent in this interval next, in none when there is none, and in nothing that was
+    /// said before (IEEE Std 802.11-2024, 11.8.3). Every exchange of the station's on the network's
+    /// channel ends by its beginning, and none begins within it; what was held back goes behind it,
+    /// its attempts and its window as they were. It ends by itself, and with the link. What comes is
+    /// taken and acknowledged within it too: no MAC of ours is silent of itself.
+    Quiet quiet (next: Option<QuietInterval>) ->
+        /// It is so; or there was no link.
+        Quiet (done: Done);
     /// The station leaves the access point's channel, or came back: the engine tells the access
     /// point so. From the word that it leaves on its link's data rests, and goes again from the
     /// word that it is back, whatever becomes of that word.
@@ -550,6 +559,7 @@ pub struct StationLane<T, B, K: 'static> {
     receive: Place<(TicketOf<kind::Receive, T>, Done)>,
     he: Place<(TicketOf<kind::He, T>, Done)>,
     power: Place<(TicketOf<kind::Power, T>, Done)>,
+    quiet: Place<(TicketOf<kind::Quiet, T>, Done)>,
     is: Place<TicketOf<kind::Is, T>>,
     stop: StopPlace<TicketOf<kind::Stop, T>>,
     /// The places of the frame's keys that are empty again.
@@ -659,6 +669,7 @@ impl<T, B, K> StationLane<T, B, K> {
             && free(&self.receive)
             && free(&self.he)
             && free(&self.power)
+            && free(&self.quiet)
             && free(&self.is)
     }
 
@@ -726,6 +737,7 @@ impl<T, B, K: 'static> StationLane<T, B, K> {
             receive: Place::Free,
             he: Place::Free,
             power: Place::Free,
+            quiet: Place::Free,
             is: Place::Free,
             stop: StopPlace::Free,
             rooms: EmptyRooms::NONE,
@@ -1039,6 +1051,18 @@ where
                 Data::Stopped | Data::Rested => Done::Stopped,
             };
             engine.parts.lane().power = Place::Taken((ticket, done));
+        }
+        StationCommand::Quiet(ticket, next) => {
+            let flows = engine.data == Data::Flowing;
+            let plane = &mut part(&mut engine.parts).plane;
+            let done = match plane.linked(PeerOf::ACCESS_POINT) {
+                Some(_) if flows => {
+                    plane.quiet_is(next);
+                    Done::Done
+                }
+                Some(_) | None => Done::Stopped,
+            };
+            engine.parts.lane().quiet = Place::Taken((ticket, done));
         }
         StationCommand::Stop(ticket) => {
             engine.parts.lane().stop = StopPlace::Waits(ticket);
@@ -1502,6 +1526,9 @@ pub(super) fn station_ends<
     if let Some((ticket, done)) = lane.power.give() {
         end(StationEnd::Power(ticket, done));
     }
+    if let Some((ticket, done)) = lane.quiet.give() {
+        end(StationEnd::Quiet(ticket, done));
+    }
     if let Some(ticket) = lane.agreement.give() {
         end(StationEnd::Agreed(ticket));
     }
@@ -1584,6 +1611,9 @@ where
     }
     if let Some((ticket, done)) = lane.power.give() {
         return Some(StationEnd::Power(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.quiet.give() {
+        return Some(StationEnd::Quiet(ticket, done));
     }
     if let Some(ticket) = lane.agreement.give() {
         return Some(StationEnd::Agreed(ticket));

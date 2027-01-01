@@ -431,6 +431,7 @@ impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
             Of::Station(StationTold::Linked(_)) => Told::LinkedAgain,
             Of::Station(StationTold::TransitionOver) => Told::TransitionOver,
             Of::Station(StationTold::Beacons(beacons)) => Told::Beacons(beacons),
+            Of::Station(StationTold::Air(air)) => Told::Air(air),
             Of::Station(StationTold::Interrupted { again, .. }) => Told::Interrupted {
                 after: after(again),
             },

@@ -177,7 +177,7 @@ fn an_aggregate_has_what_its_txop_leaves_of_the_exchange_around_it() {
         .unwrap(),
     );
     let air = |rate, protection, units| {
-        aggregate_air(rate, protection, TxopLimit::new(units)).map(Duration::as_micros)
+        aggregate_air(rate, protection, TxopLimit::new(units), None).map(Duration::as_micros)
     };
     let block_ack = 10 + BLOCK_ACK_AT_6M;
     let rts = 20 + 4 * (16 + 20 * 8 + 6_u64).div_ceil(24) + 6 + 10;
