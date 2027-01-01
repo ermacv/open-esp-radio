@@ -186,6 +186,12 @@ pub enum Way {
     ToTwo {
         hosts: [Host; 2],
     },
+    /// To so many `hosts` by turns, a datagram to each: the first is `first`, and the others are at the addresses behind it, by the
+    /// same port.
+    ToAll {
+        first: Host,
+        hosts: u8,
+    },
     /// What two hosts send at once, of which `second` is one.
     FromTwo {
         second: [u8; 4],

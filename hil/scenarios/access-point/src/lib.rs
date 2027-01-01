@@ -1,6 +1,7 @@
 //! An access point of ours, whose clients are the stand's router and its laptop. See the README.
 #![forbid(unsafe_code)]
 
+mod crowd;
 mod loads;
 pub mod network;
 mod others;
@@ -9,6 +10,7 @@ mod probed;
 mod restart;
 mod waits;
 
+pub use crowd::main as of_a_crowd;
 pub use loads::main as under_load;
 pub use phone::main as with_the_phone;
 pub use probed::main as asked_for;

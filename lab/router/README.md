@@ -272,6 +272,10 @@ With `forward_host` it carries that host's traffic: what the host sends to `10.2
 The rules are a table of their own (`oer_client`) and two rules in the forwarding chain of the router's firewall, known by
 their comment. `nft` takes all of them or none. A reload of the firewall drops the two; nothing reloads it meanwhile.
 
+`RouterOperation::JoinMany` does it with up to fifteen clients of the one radio, and `LeaveOne` has one of them leave. What the
+host sends to `10.231.0.2` and the addresses behind it goes by the first client and those behind it: each packet is marked as it
+comes, and goes by the table of routes of its client. Their rules are another table (`oer_clients`).
+
 ```console
 cargo stand router check --security wpa3 --format ht40
 ```
