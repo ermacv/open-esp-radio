@@ -947,7 +947,10 @@ impl<
             interval,
             goes: Goes::Stays,
         };
-        let he = match (self.config.advertisement.he, air.channel.get().width()) {
+        let measured =
+            oer_portable_values_bounded::MEASURE.load(core::sync::atomic::Ordering::SeqCst);
+        let offers = self.config.advertisement.he.filter(|_| measured != 1);
+        let he = match (offers, air.channel.get().width()) {
             (Some(he), ChannelWidth::Mhz20) => {
                 let [octet] = draw(random).map_err(|RandomRefused| ApStartRefused::NoRandom)?;
                 Some(he.network(BssColor::drawn(octet)))

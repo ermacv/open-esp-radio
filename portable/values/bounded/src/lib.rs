@@ -400,3 +400,6 @@ impl<const COUNT: usize> Index<COUNT> {
 
 #[cfg(test)]
 mod tests;
+
+/// MEASURE (tasks/766, 13): 0, as the product; 1, an access point without HE; 2, HE PPDUs without packet padding.
+pub static MEASURE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);

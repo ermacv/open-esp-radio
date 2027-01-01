@@ -122,6 +122,12 @@ impl<C: Clock> OfAccessPoint<'_, C> {
         let Ok(security) = secret.serves(shown) else {
             return Named::NoSecret;
         };
+        let measured = match asked.name.last() {
+            Some(b'H') => 1,
+            Some(b'Z') => 2,
+            _ => 0,
+        };
+        oer_portable_values_bounded::MEASURE.store(measured, core::sync::atomic::Ordering::SeqCst);
         *self.named = Some(ApProfile {
             ssid,
             security,

@@ -175,7 +175,13 @@ impl<P: Placement> Mac<P> {
     /// (size `0x70`) replaces the five five-bit durations of `0x2010_4c90`
     /// in five fresh-read RMWs, BPSK first.
     pub fn set_he_packet_padding(&mut self) {
-        let longest = U32::constant::<16>();
+        let measured =
+            oer_portable_values_bounded::MEASURE.load(core::sync::atomic::Ordering::SeqCst);
+        let longest: U32<5> = if measured == 2 {
+            U32::ZERO
+        } else {
+            U32::constant::<16>()
+        };
         let words = &mut self.words;
         words.modify_he_packet_padding(|w| {
             w.set_bpsk_duration(longest);

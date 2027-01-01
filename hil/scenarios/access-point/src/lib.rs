@@ -72,6 +72,7 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
         name,
         image,
         &[
+            Group::built(&[("dut", &[])], &loads::GAIN).leasing(&network::NEEDS_OF_BOTH),
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
         ],

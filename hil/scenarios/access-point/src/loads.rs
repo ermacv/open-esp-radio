@@ -345,3 +345,72 @@ fn stops(cx: &mut Cx<'_>) -> Result<(), Failure> {
     halts(cx)?;
     ends(cx)
 }
+
+/// MEASURE (tasks/766, 13).
+pub const GAIN: [Case; 3] = [
+    Case {
+        name: "gain",
+        within: Duration::from_secs(900),
+        run: |cx| turns(cx, ["H", "E", "H", "E", "H"]),
+    },
+    Case {
+        name: "padding",
+        within: Duration::from_secs(900),
+        run: |cx| turns(cx, ["E", "Z", "E", "Z", "E"]),
+    },
+    Case {
+        name: "air",
+        within: Duration::from_secs(600),
+        run: |cx| {
+            for mode in ["E", "H"] {
+                let (network, laptop) = of_mode(cx, mode, 0)?;
+                let over = Over::the_laptop()?;
+                let listens =
+                    the_router_listens(cx, &format!("air-{mode}.pcap"), KEPT_OF_A_STREAM)?;
+                over.both(cx, &format!("air-{mode}"))?;
+                heard(listens)?;
+                laptop.leaves()?;
+                halts(cx)?;
+                ends(cx)?;
+                drop(network);
+            }
+            Ok(())
+        },
+    },
+];
+
+fn of_mode(
+    cx: &mut Cx<'_>,
+    mode: &str,
+    turn: usize,
+) -> Result<(Network, crate::network::Joined), Failure> {
+    let name = format!("oer-hil-{}-{turn}{mode}", std::process::id());
+    let (network, _) = Network::called(cx, name, Security::Wpa3)?;
+    network.serves(cx)?;
+    let by = (StationSecurity::Wpa3, StationPower::Awake);
+    let laptop = network.joined_by_the_laptop(cx, &format!("laptop-{turn}{mode}"), by)?;
+    awaits(cx, |now| now.iter().count() == 1)?;
+    Ok((network, laptop))
+}
+
+fn turns(cx: &mut Cx<'_>, modes: [&str; 5]) -> Result<(), Failure> {
+    for (turn, mode) in modes.into_iter().enumerate() {
+        let (_network, laptop) = of_mode(cx, mode, turn)?;
+        Over::the_laptop()?.both(cx, &format!("{turn}-{mode}"))?;
+        laptop.leaves()?;
+        halts(cx)?;
+        ends(cx)?;
+    }
+    Ok(())
+}
+
+impl Over {
+    fn both(&self, cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
+        let (sent, _) = from_the_device_at(cx, &self.socket, self.there, Goes::One, &mut ())?;
+        cx.measure(format!("{name}-from-the-device"), sent);
+        let taken = to_the_device(cx, &self.socket, (130_000_000, OCTETS), &mut ())?;
+        cx.measure(format!("{name}-to-the-device"), taken.told);
+        std::thread::sleep(EMPTIES);
+        Ok(())
+    }
+}
