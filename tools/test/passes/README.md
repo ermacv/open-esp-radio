@@ -20,6 +20,22 @@ case's instructions by whose they are, and sixty functions of each list. The pag
 | `chip` | The cases over the ESP32-S31's own port, without the bridge and with it: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
+**A package declares its programs itself**, in `[[package.metadata.passes]]` of its manifest: the binary, the chip whose
+processor runs it, what lies behind its bus, and the image whose radio's numbers it is built with. The counter names none of
+them, so a part of another subject is counted by a package with such a table.
+
+**The numbers are the image's.** The build is handed the radio's numbers of the image's manifest, as the image's own build is;
+what follows from them comes of the [composition](../../../soc/espressif/esp32s31/ieee80211/src/memory.rs), and what the network
+behind it has of the [plan](../../../hil/plan/README.md). No number of theirs stands here. One program is counted with another
+image's numbers so:
+
+```
+cargo passes --program oer-tools-test-passes-station --image oer-hil-images-station-small
+```
+
+A case that does not come to its end, as where a ring has fewer descriptors than it has frames land at once, is named with what
+stopped it. The others are in the report, and the command fails.
+
 ## The cases
 
 Each runs eight times unseen and then sixteen times counted, with as few
@@ -72,12 +88,12 @@ radio's session is not in it, which answers at the start alone.
 ### Over the bridge
 
 The names of these begin with `bridge`. Between the engine and the network lie both ends of the
-[bridge](../../../protocols/bridges/ieee80211-ethernet/README.md), with the lanes of the station's image, and the
+[bridge](../../../protocols/bridges/ieee80211-ethernet/README.md), with the lanes of the access point's image, and the
 network's end is read and filled by hand.
 
 | Case | What one is |
 |---|---|
-| received 1, 4, 8 at once | So many frames that one interrupt tells of. The network has four units at once, so of eight four are copied |
+| received 1, 4, 8 at once | So many frames that one interrupt tells of. All of them find a cell of the network's |
 | sent 1, 4, 32 at once | So many frames that wait for one client, which the network writes into the buffers as they come |
 
 The radio goes until it has nothing left, and then the network has a turn, and so on. **On two harts they go beside

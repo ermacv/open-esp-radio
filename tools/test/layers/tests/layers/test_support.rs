@@ -143,6 +143,7 @@ fn no_product_package_takes_test_support() {
         Role::HilBinding,
         Role::HilChipAgent,
         Role::HilImage,
+        Role::HilPlan,
         Role::Bridge,
         Role::TestSupport,
     ] {

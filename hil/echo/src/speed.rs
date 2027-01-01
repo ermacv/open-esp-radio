@@ -19,7 +19,8 @@ use oer_hil_services_link::{
 use oer_portable_memory_placement::pinned;
 
 use crate::echo::{Gone, soon};
-use crate::radio::{AHEAD, CREDITS, SIZE, Udp};
+use crate::radio::Udp;
+use oer_hil_plan::radio::{AHEAD, CREDITS, SIZE};
 
 /// The headers of a datagram in a block: IPv4's without options and UDP's.
 const HEADERS: usize = 28;

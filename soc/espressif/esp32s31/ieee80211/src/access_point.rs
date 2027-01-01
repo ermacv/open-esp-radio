@@ -68,15 +68,15 @@ pub const CLIENTS: usize = match numbers::CLIENTS {
 /// The exchanges of SAE that are under way at once.
 const EXCHANGES: usize = 4;
 /// The key of its group: an access point receives nothing by one.
-const GROUPS: usize = 1;
+pub const GROUPS: usize = 1;
 /// The receive agreements of all its clients.
 ///
 /// SOURCE(esp32s31): `HW_WIFIMAC_RX_AGREEMENTS_IN_EIGHT_ENTRIES_20261225`: the MAC has eight in the bank of an access point.
-const AGREEMENTS: usize = 8;
+pub const AGREEMENTS: usize = 8;
 /// Of them those that go to a client's TID 0 alone.
 const FOR_BEST_EFFORT: u8 = 4;
 /// Which of them a client may have; none where each frame comes alone.
-const AGREED: BankShare = if WINDOW > 1 {
+pub const AGREED: BankShare = if WINDOW > 1 {
     BankShare::best_effort_first(FOR_BEST_EFFORT)
 } else {
     BankShare::new(0)

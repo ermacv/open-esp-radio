@@ -10,11 +10,12 @@ description = "What the HIL images with a network have in common: its storage an
 
 [features]
 default = ["radio"]
-## The network behind a radio: its numbers by the longest chain that the image's radio sends, and the link service.
-radio = ["oer/radio", "dep:heapless", "dep:oer-hil-services-link", "dep:oer-portable-memory-hand-over", "dep:oer-build-image-radio"]
+## The network behind a radio, by its plan, and the link service.
+radio = ["oer/radio", "dep:heapless", "dep:oer-hil-services-link", "dep:oer-portable-memory-hand-over", "oer-hil-plan/radio"]
 
 [dependencies]
 oer = { path = "../../oer", features = ["network"] }
+oer-hil-plan = { path = "../plan", default-features = false }
 oer-hil-services-link = { path = "../services/link", optional = true }
 oer-portable-memory-hand-over = { path = "../../portable/memory/hand-over", optional = true }
 oer-portable-memory-placement = { path = "../../portable/memory/placement" }
@@ -23,9 +24,6 @@ oer-portable-time-values = { path = "../../portable/time/values" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 embassy-futures = "0.1.2"
 heapless = { version = "0.9.3", optional = true }
-
-[build-dependencies]
-oer-build-image-radio = { path = "../../build/image/radio", optional = true }
 
 [lints]
 workspace = true

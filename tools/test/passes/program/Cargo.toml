@@ -36,5 +36,11 @@ oer-protocols-network-wire = { path = "../../../../protocols/network/wire" }
 oer-protocols-radio-contracts-installation = { path = "../../../../protocols/radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
 
+# What `cargo passes` builds of this package: its port is a model, so nothing lies behind its bus, and it has no image's numbers.
+[[package.metadata.passes]]
+program = "oer-tools-test-passes-program"
+chip = "esp32s31"
+bus = "nothing"
+
 [lints]
 workspace = true

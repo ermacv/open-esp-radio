@@ -45,8 +45,8 @@ use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
 use oer_soc_espressif_family_platform_runtime::Handoff;
 
-use crate::numbers::{self, WIDTH};
 use crate::port::{Air, Caps, Ceiling, ChipPort, Memory, Nobody, Parts, Sources, Stands, Types};
+use crate::role::{self, WIDTH};
 use crate::says;
 
 oer_soc_espressif_family_platform_runtime::entry!(entered, Port);
@@ -268,8 +268,8 @@ async fn runs<T>(
                 platform: Sources,
                 mac: MacColdStartConfig {
                     addresses: Addresses {
-                        station: MacAddress::new(numbers::STATION),
-                        access_point: MacAddress::new(numbers::ACCESS_POINT),
+                        station: MacAddress::new(role::STATION),
+                        access_point: MacAddress::new(role::ACCESS_POINT),
                     },
                     slow_clock,
                 },
