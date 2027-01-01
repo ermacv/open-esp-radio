@@ -40,6 +40,7 @@ mod last_buffer;
 pub mod life;
 pub mod link;
 mod mac;
+pub mod measure;
 #[cfg(test)]
 mod over_phy;
 pub mod places;

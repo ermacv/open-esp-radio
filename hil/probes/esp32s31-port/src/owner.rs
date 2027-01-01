@@ -386,7 +386,27 @@ impl Owner {
             Command::WatchChannel(asked) => {
                 self.whole(command, Ask::WatchChannel(asked.micros)).await?
             }
-            Command::AskLines(_) => self.whole(command, Ask::Lines).await?,
+            Command::AskLines(asked) => {
+                use core::sync::atomic::Ordering::SeqCst;
+                use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::measure as m;
+                let mut passed = [0; 5];
+                for (to, from) in passed.iter_mut().zip(&m::PASSED) {
+                    *to = from.swap(0, SeqCst);
+                }
+                if let Some(set) = asked.set {
+                    m::TELL.store(set.tell, SeqCst);
+                    m::TRANSMITTING.store(set.transmitting, SeqCst);
+                    m::INDEX.store(set.index, SeqCst);
+                    m::WATCHED.store(u32::from_le_bytes(set.watched), SeqCst);
+                }
+                match self.whole(command, Ask::Lines).await? {
+                    Answer::Lines(LinesTaken::Taken(mut lines)) => {
+                        lines.passed = passed;
+                        Answer::Lines(LinesTaken::Taken(lines))
+                    }
+                    other => other,
+                }
+            }
             Command::Send(asked) => Answer::Sent(self.send(asked).await?),
             Command::SendGroup(asked) => Answer::GroupSent(self.send_group(asked).await?),
             Command::Leave(asked) => Answer::Left(self.leave(asked).await?),

@@ -17,6 +17,7 @@ use oer_protocols_ieee80211_wire::{
     phy::{Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, PhyRate, PpduBandwidth, SpatialStreams},
 };
 
+use crate::a_set::a_set_of_two;
 use crate::{
     AP, FRAMES, STATIONS, STEP, aggregated, boot, check, ear, join, keep, renew, settled, start,
     start_bss, take,
@@ -33,6 +34,11 @@ pub(crate) const CHANNEL: Ghz2_4Channel = match Ghz2_4Channel::new(crate::HOME, 
 pub(crate) const CASES: Group = Group::built(
     &[(AP, &["access-point", "he"]), ("b", &["he"])],
     &[
+        Case {
+            name: "a-set-of-two",
+            within: Duration::from_secs(280),
+            run: a_set_of_two,
+        },
         Case {
             name: "every-he-rate",
             within: Duration::from_secs(300),

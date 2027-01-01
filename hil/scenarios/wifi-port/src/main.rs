@@ -3,6 +3,7 @@
 //! found, keys renewed under traffic, and a second start. See the README.
 #![forbid(unsafe_code)]
 
+mod a_set;
 mod behind_a_beacon;
 mod ear;
 mod he;
@@ -1094,7 +1095,7 @@ fn lines(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 fn ask_lines(cx: &mut Cx<'_>, role: &str) -> Result<Lines, Failure> {
-    match cx.device(role)?.call(AskLines {}, STEP)? {
+    match cx.device(role)?.call(AskLines { set: None }, STEP)? {
         LinesTaken::Taken(lines) => Ok(lines),
         other @ LinesTaken::Refused(_) => Err(Failure::Fail(format!("{role}: lines: {other:?}"))),
     }

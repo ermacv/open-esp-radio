@@ -225,6 +225,9 @@ impl LinkWrites {
     /// Whether an interface's rule asks for the frame `head`: the MAC passes more than the rules
     /// say.
     pub fn asks(&self, head: &RxHead) -> Asked {
+        if let Rule::Set { address, .. } = self.station.rule {
+            crate::measure::passed(head, address);
+        }
         match (self.station.asks(head), self.access_point.asks(head)) {
             (Asked::ByNone, Asked::ByNone) => Asked::ByNone,
             (Asked::For, _) | (_, Asked::For) => Asked::For,
@@ -439,6 +442,7 @@ impl LinkWrites {
                     mac.mac_mut()
                         .receive_as_station(MacBssid::new(bssid.octets()));
                 }
+                crate::measure::tell(mac);
                 (Some(bssid), filter)
             }
             Receives::AccessPoint(access_point) => {

@@ -760,7 +760,18 @@ pub enum Relayed {
 
 /// Take what the lines of the log cost the data's task, which begins anew.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct AskLines {}
+pub struct AskLines {
+    pub set: Option<ToldSet>,
+}
+
+/// MEASURE.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ToldSet {
+    pub tell: u8,
+    pub transmitting: u8,
+    pub index: u8,
+    pub watched: [u8; 4],
+}
 
 /// The cycles of some calls, each whole, with what interrupted it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
@@ -787,6 +798,7 @@ pub struct Lines {
     pub not_asked: Cost,
     /// A read of the clock that each line but the last kind makes, alone.
     pub clock: Cost,
+    pub passed: [u32; 5],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
