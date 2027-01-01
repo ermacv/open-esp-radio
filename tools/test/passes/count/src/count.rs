@@ -8,7 +8,6 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use oer_analysis_riscv_decode::Width;
@@ -94,13 +93,13 @@ pub(crate) struct Case {
 }
 
 /// What an address of the program is.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Place {
-    /// The function of the image that holds it.
-    placed: Rc<str>,
+    /// The function of the image that holds it, among [`Counting::placed`].
+    placed: usize,
     octets: u32,
-    /// The innermost function around it that is no library's, if one is inlined there.
-    written: Option<(Rc<str>, Writer)>,
+    /// The innermost function around it that is no library's, if one is inlined there, among [`Counting::written`].
+    written: Option<(usize, Writer)>,
     owner: Option<usize>,
     steps: InSteps,
     /// Whether the function that holds it copies memory.
@@ -112,7 +111,7 @@ struct Caller {
     /// Where its callee returns to.
     back: u32,
     steps: InSteps,
-    written: Option<(Rc<str>, Writer)>,
+    written: Option<(usize, Writer)>,
     owner: Option<usize>,
 }
 
@@ -201,28 +200,56 @@ impl Bus for Behind<'_> {
     }
 }
 
-/// The lines each function ran through in this go.
+/// Functions by their names, and what each had. Every instruction is laid to two, so they are known by their places.
 #[derive(Default)]
-struct Lines(BTreeMap<Rc<str>, BTreeSet<u32>>);
+struct Functions {
+    places: BTreeMap<String, usize>,
+    had: Vec<(String, Of)>,
+    /// The lines that each ran through in this go.
+    lines: Vec<BTreeSet<u32>>,
+    /// The function and the line that were told last in this go.
+    last: Option<(usize, u32)>,
+}
 
-impl Lines {
-    fn ran(&mut self, function: &Rc<str>, line: u32) {
-        match self.0.get_mut(function) {
-            Some(lines) => {
-                lines.insert(line);
-            }
-            None => {
-                self.0.insert(function.clone(), BTreeSet::from([line]));
-            }
+impl Functions {
+    /// The place of the function `name`.
+    fn of(&mut self, name: String) -> usize {
+        if let Some(at) = self.places.get(&name) {
+            return *at;
+        }
+        let at = self.had.len();
+        self.places.insert(name.clone(), at);
+        self.had.push((name, Of::default()));
+        self.lines.push(BTreeSet::new());
+        at
+    }
+
+    /// An instruction of the function at `at`, of so many octets, ran in `line`.
+    fn ran(&mut self, at: usize, octets: u64, line: u32) {
+        if let Some((_, of)) = self.had.get_mut(at) {
+            of.instructions = of.instructions.saturating_add(1);
+            of.octets = octets;
+        }
+        if self.last.replace((at, line)) != Some((at, line))
+            && let Some(lines) = self.lines.get_mut(at)
+        {
+            lines.insert(line);
         }
     }
 
-    /// The go is over: its lines are added to `to`.
-    fn over(&mut self, to: &mut BTreeMap<String, Of>) {
-        for (function, lines) in core::mem::take(&mut self.0) {
-            let of = to.entry(function.to_string()).or_default();
+    /// The go is over: its lines are added to what each had.
+    fn over(&mut self) {
+        self.last = None;
+        for ((_, of), lines) in self.had.iter_mut().zip(&mut self.lines) {
             of.lines = of.lines.saturating_add(lines.len() as u64);
+            lines.clear();
         }
+    }
+
+    /// Those that had an instruction counted.
+    fn counted(self) -> BTreeMap<String, Of> {
+        let had = self.had.into_iter();
+        had.filter(|(_, of)| of.instructions != 0).collect()
     }
 }
 
@@ -240,13 +267,22 @@ struct Counting<'a> {
     turn: Whose,
     case: Case,
     lines: BTreeSet<u32>,
-    placed: Lines,
-    written: Lines,
+    placed: Functions,
+    written: Functions,
     /// The copy whose instructions run.
     copying: Option<Copy>,
 }
 
 impl Counting<'_> {
+    /// The case at its end.
+    fn over(self) -> Case {
+        Case {
+            placed: self.placed.counted(),
+            written: self.written.counted(),
+            ..self.case
+        }
+    }
+
     /// Where the program stands: the calls that wait, the last first, so many of them.
     fn stands(&self, most: usize) -> String {
         let places = self
@@ -259,7 +295,7 @@ impl Counting<'_> {
 
     fn place(&mut self, pc: u32) -> Place {
         if let Some(place) = self.places.get(&pc) {
-            return place.clone();
+            return *place;
         }
         let function = self
             .image
@@ -279,7 +315,7 @@ impl Counting<'_> {
             around.push(path(name));
         }
         let mut place = Place {
-            placed: short(&path(name)).into(),
+            placed: self.placed.of(short(&path(name))),
             octets: function.map_or(0, |function| function.octets),
             written: None,
             owner: None,
@@ -294,13 +330,14 @@ impl Counting<'_> {
             if place.owner.is_none() {
                 place.owner = self.case.words.owner(path);
             }
-            let name = short(path);
             if by == Writer::Ours {
                 place.steps |= self.case.words.steps(path);
             }
-            place.written.get_or_insert_with(|| (name.into(), by));
+            if place.written.is_none() {
+                place.written = Some((self.written.of(short(path)), by));
+            }
         }
-        self.places.insert(pc, place.clone());
+        self.places.insert(pc, place);
         place
     }
 
@@ -340,7 +377,7 @@ impl Counting<'_> {
                 owner: from.owner.or_else(|| above.and_then(|caller| caller.owner)),
                 written: from
                     .written
-                    .or_else(|| above.and_then(|caller| caller.written.clone())),
+                    .or_else(|| above.and_then(|caller| caller.written)),
             };
             self.callers.push(caller);
         }
@@ -366,7 +403,7 @@ impl Watch for Counting<'_> {
             .or_else(|| above.and_then(|caller| caller.owner));
         let written = place
             .written
-            .or_else(|| above.and_then(|caller| caller.written.clone()));
+            .or_else(|| above.and_then(|caller| caller.written));
         let Some((written, Writer::Ours)) = written else {
             self.case.around = self.case.around.saturating_add(1);
             return;
@@ -390,22 +427,14 @@ impl Watch for Counting<'_> {
         }
         let line = pc / LINE;
         self.lines.insert(line);
-        self.placed.ran(&place.placed, line);
-        self.written.ran(&written, line);
-        let one = |of: &mut Of| of.instructions = of.instructions.saturating_add(1);
-        one(&mut self.case.whole);
+        self.placed.ran(place.placed, place.octets.into(), line);
+        self.written.ran(written, 0, line);
+        let whole = &mut self.case.whole;
+        whole.instructions = whole.instructions.saturating_add(1);
         let charged = self.case.words.charged(owner, self.turn);
         if let Some(of) = self.case.owners.get_mut(charged) {
             *of = of.saturating_add(1);
         }
-        let placed = self
-            .case
-            .placed
-            .entry(place.placed.to_string())
-            .or_default();
-        one(placed);
-        placed.octets = place.octets.into();
-        one(self.case.written.entry(written.to_string()).or_default());
         for (step, bit) in self.case.steps.iter_mut().zip(0_u32..) {
             if steps >> bit & 1 != 0 {
                 *step = step.saturating_add(1);
@@ -482,8 +511,8 @@ pub(crate) fn count(
             ..Case::default()
         },
         lines: BTreeSet::new(),
-        placed: Lines::default(),
-        written: Lines::default(),
+        placed: Functions::default(),
+        written: Functions::default(),
         copying: None,
     };
     for _ in 0..MOST {
@@ -491,7 +520,7 @@ pub(crate) fn count(
             End::Stopped {
                 stop: Stop::Budget, ..
             } => {}
-            End::Returned { .. } => return Ok(counting.case),
+            End::Returned { .. } => return Ok(counting.over()),
             End::Stopped { pc, stop, .. } => {
                 return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
             }
@@ -500,7 +529,7 @@ pub(crate) fn count(
             .enters
             .is_some_and(|enters| enters.over == machine.pc().get())
         {
-            return Ok(counting.case);
+            return Ok(counting.over());
         }
         if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
             && Some(machine.pc().get()) == enters.lands
@@ -559,8 +588,8 @@ pub(crate) fn count(
                 of.frames = of.frames.saturating_add(case.together.into());
                 let lines = core::mem::take(&mut counting.lines).len() as u64;
                 of.whole.lines = of.whole.lines.saturating_add(lines);
-                counting.placed.over(&mut of.placed);
-                counting.written.over(&mut of.written);
+                counting.placed.over();
+                counting.written.over();
             }
             None => {}
         }
@@ -572,4 +601,33 @@ pub(crate) fn count(
         counting.stands(12)
     )
     .into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function has each of its instructions, each line once a go however often the run comes back to it, and no row if
+    /// none was counted.
+    #[test]
+    fn a_function_has_its_lines_by_the_go() {
+        let mut functions = Functions::default();
+        let [a, b] = ["a", "b"].map(|name| functions.of(name.to_owned()));
+        functions.of("nobody ran it".to_owned());
+        assert_eq!(functions.of("a".to_owned()), a);
+        for (of, line) in [(a, 1), (a, 1), (b, 1), (a, 1), (a, 2)] {
+            functions.ran(of, 64, line);
+        }
+        functions.over();
+        // The next go begins in the line that the last one ended in.
+        functions.ran(a, 64, 2);
+        functions.over();
+        let of = |instructions, lines| Of {
+            instructions,
+            lines,
+            octets: 64,
+        };
+        let expected = [("a".to_owned(), of(5, 3)), ("b".to_owned(), of(1, 1))];
+        assert_eq!(functions.counted(), BTreeMap::from(expected));
+    }
 }

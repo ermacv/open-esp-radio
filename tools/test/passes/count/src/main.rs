@@ -23,6 +23,7 @@ mod image;
 mod names;
 mod programs;
 mod report;
+mod spread;
 mod words;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -57,34 +58,90 @@ struct Counted {
     failed: Vec<String>,
 }
 
-/// The cases of the checkout at `root` that `cli` asks for; none where no package of it has a program of the passes. A
-/// program none of whose cases is asked for is built all the same: it is what knows their names.
-fn counted(parent: Parent, root: &Path, cli: &Cli) -> Result<Option<Counted>> {
+/// A program that is built and read, and those of its cases that are counted.
+struct Ready {
+    built: build::Built,
+    bus: programs::Bus,
+    words: Arc<Words>,
+    /// The packages that stand around what is counted.
+    around: Vec<String>,
+    /// By their places in the program's table.
+    cases: Vec<u32>,
+}
+
+/// The programs of the checkout at `root` that `cli` asks for; none where no package of it has one. A program none of whose
+/// cases is asked for is built all the same: it is what knows their names.
+fn ready(parent: Parent, root: &Path, cli: &Cli) -> Result<Option<Vec<Ready>>> {
     let workspace = oer_build_image_build::manifest::workspace_metadata(parent, root)?;
     let programs = programs::of(&workspace)?;
     if programs.is_empty() {
         return Ok(None);
     }
-    let mut counted = Counted::default();
-    for of in programs::asked(programs, cli.program.as_deref(), cli.image.as_deref())? {
+    let asked = programs::asked(programs, cli.program.as_deref(), cli.image.as_deref())?;
+    let mut ready = Vec::new();
+    for of in asked {
         let built = build::program(parent, root, &workspace, &of)?;
         let words = Arc::new(match &of.words {
             Some(named) => Words::read(root, named)?,
             None => Words::default(),
         });
-        let image = image::Image::read(&built.elf, of.bus, &words)
-            .map_err(|error| format!("{}: {error}", of.name))?;
+        let read = || {
+            image::steps_are_there(&built.elf, &words)?;
+            image::Image::read(&built.elf, of.bus, &words)
+        };
+        let image = read().map_err(|error| format!("{}: {error}", of.name))?;
+        let wanted = (0..)
+            .zip(&image.cases)
+            .filter(|(_, case)| case.name.contains(&cli.case));
+        let cases = wanted.map(|(at, _)| at).collect();
         let mut around = words.around.clone();
         around.push(of.name.replace('-', "_"));
-        let wanted = |(_, case): &(u32, &image::Case)| case.name.contains(&cli.case);
-        for case in (0..).zip(&image.cases).filter(wanted) {
-            match count::count(&image, case, built.misaligned, (of.bus, &words, &around)) {
+        ready.push(Ready {
+            built,
+            bus: of.bus,
+            words,
+            around,
+            cases,
+        });
+    }
+    Ok(Some(ready))
+}
+
+/// The cases of `checkouts`, each run by itself, with all the cores for all of them.
+fn count(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
+    let mut work = Vec::new();
+    for (of, checkout) in checkouts.iter().enumerate() {
+        for program in *checkout {
+            work.extend(program.cases.iter().map(|case| (of, program, *case)));
+        }
+    }
+    // An image reads the program's lines as it is asked for them, so no two workers have one.
+    let begins = || None::<(&Ready, image::Image)>;
+    let results = spread::spread(&work, spread::cores(), begins, |kept, (_, program, at)| {
+        let image = match kept {
+            Some((of, image)) if core::ptr::eq(*of, *program) => image,
+            _ => {
+                let image = image::Image::read(&program.built.elf, program.bus, &program.words)
+                    .map_err(|error| error.to_string())?;
+                &kept.insert((program, image)).1
+            }
+        };
+        let case = usize::try_from(*at).ok().and_then(|at| image.cases.get(at));
+        let case = case.ok_or("the program has no such case")?;
+        let told = (program.bus, &program.words, program.around.as_slice());
+        count::count(image, (*at, case), program.built.misaligned, told)
+            .map_err(|error| format!("{}: {error}", case.name))
+    })?;
+    let mut counted: Vec<_> = checkouts.iter().map(|_| Counted::default()).collect();
+    for ((of, ..), result) in work.iter().zip(results) {
+        if let Some(counted) = counted.get_mut(*of) {
+            match result {
                 Ok(case) => counted.cases.push(case),
-                Err(error) => counted.failed.push(format!("{}: {error}", case.1.name)),
+                Err(error) => counted.failed.push(error),
             }
         }
     }
-    Ok(Some(counted))
+    Ok(counted)
 }
 
 fn run(parent: Parent, cli: &Cli) -> Result<()> {
@@ -92,18 +149,25 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
     // The two know nothing of each other, and each is one long link.
     let (now, before) = std::thread::scope(|scope| {
         let other = cli.against.as_ref().map(|checkout| {
-            scope.spawn(move || counted(parent, &std::path::absolute(checkout)?, cli))
+            scope.spawn(move || ready(parent, &std::path::absolute(checkout)?, cli))
         });
-        let now = counted(parent, &root, cli);
+        let now = ready(parent, &root, cli);
         let before = other.map(|other| {
             other
                 .join()
-                .unwrap_or_else(|_| Err("the count of the other checkout panicked".into()))
+                .unwrap_or_else(|_| Err("the build of the other checkout panicked".into()))
         });
         (now, before)
     });
     let now = now?.ok_or_else(|| format!("{} has no program of the passes", root.display()))?;
     let before = before.transpose()?.flatten();
+    let checkouts: Vec<_> = core::iter::once(&now)
+        .chain(&before)
+        .map(Vec::as_slice)
+        .collect();
+    let mut counted = count(&checkouts)?.into_iter();
+    let now = counted.next().unwrap_or_default();
+    let before = counted.next();
     let failed: Vec<_> = core::iter::once(&now)
         .chain(&before)
         .flat_map(|counted| &counted.failed)
