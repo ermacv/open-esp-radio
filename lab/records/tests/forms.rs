@@ -878,6 +878,21 @@ fn a_station_s_membership_keeps_its_form() {
         r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}},"power":"awake"},"forward_host":"192.0.2.8"}"#,
     );
     assert!(!format!("{router:?}").contains("a-secret"));
+    let many = RouterOperation::JoinMany {
+        profile: profile(StationSecurity::Wpa2, StationAddress::Dhcp),
+        clients: 15,
+        held: Some(HeldRate::Ht { mcs: 7 }),
+        forward_host: Some(address),
+    };
+    form(
+        &many,
+        r#"{"router":"join-many","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"awake"},"clients":15,"held":{"ht":{"mcs":7}},"forward_host":"192.0.2.8"}"#,
+    );
+    assert!(!format!("{many:?}").contains("a-secret"));
+    form(
+        &RouterOperation::LeaveOne { client: 3 },
+        r#"{"router":"leave-one","client":3}"#,
+    );
     form(
         &LaptopOperation::Ping {
             address,

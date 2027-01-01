@@ -2,6 +2,7 @@
 //! address there and the way to the access point.
 
 use core::net::Ipv4Addr;
+use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::process::ChildStdout;
 use std::thread::JoinHandle;
@@ -18,6 +19,8 @@ use oer_os_process::deadline::Deadline;
 use oer_os_process::owned::Child;
 
 use crate::Result;
+
+pub mod crowd;
 
 /// How long it may take to join: the network may have come up a moment ago.
 const JOINS: Duration = Duration::from_secs(30);
@@ -347,19 +350,19 @@ fn refusals(said: &[String]) -> Vec<String> {
 /// The program, and the reader of its lines, which ends with it.
 struct Program {
     child: Child,
-    said: JoinHandle<(u32, Vec<String>)>,
+    said: JoinHandle<Told>,
 }
 
-/// The joins among the program's lines, and its last lines.
-fn read(output: ChildStdout) -> (u32, Vec<String>) {
-    let (mut joins, mut said) = (0_u32, std::collections::VecDeque::new());
+/// The joins of each interface among the program's lines, and its last lines.
+type Told = (BTreeMap<String, u32>, Vec<String>);
+
+fn read(output: ChildStdout) -> Told {
+    let (mut joins, mut said) = (BTreeMap::new(), std::collections::VecDeque::new());
     for line in BufReader::new(output)
         .lines()
         .map_while(core::result::Result::ok)
     {
-        if line.contains("CTRL-EVENT-CONNECTED") {
-            joins = joins.saturating_add(1);
-        }
+        crowd::joined_by(&mut joins, &line);
         if said.len() >= SAID {
             said.pop_front();
         }
@@ -386,7 +389,7 @@ impl Program {
     }
 
     /// Behind [`Place::leave_script`]: what it said.
-    fn end(mut self) -> Result<(u32, Vec<String>)> {
+    fn end(mut self) -> Result<Told> {
         let ended = self
             .child
             .wait_until(Deadline::after(Instant::now(), ENDS))
@@ -403,6 +406,12 @@ impl Program {
             .map_err(|_| "the reader of the client's lines panicked".to_owned())?;
         ended.and(stopped).map(|()| said)
     }
+}
+
+fn of_all(joins: &BTreeMap<String, u32>) -> u32 {
+    joins
+        .values()
+        .fold(0, |all, joins| all.saturating_add(*joins))
 }
 
 /// What a client does for the whole of its membership, and asks meanwhile.
@@ -430,7 +439,7 @@ pub fn join<M: Machine>(
     let left = machine.run(&place.leave_script());
     let ended = program.end();
     let (joins, said) = match (&stayed, left, ended) {
-        (_, Ok(_), Ok(told)) => told,
+        (_, Ok(_), Ok((joins, said))) => (of_all(&joins), said),
         (stayed, left, ended) => {
             let whys = [
                 stayed.as_ref().err().cloned(),
@@ -479,7 +488,7 @@ pub fn tries<M: Machine>(
     let left = machine.run(&place.leave_script()).map(drop);
     let ended = program.end();
     ran.and(left).and(ended).map(|(joins, said)| StationTried {
-        joins,
+        joins: of_all(&joins),
         refusals: refusals(&said),
     })
 }

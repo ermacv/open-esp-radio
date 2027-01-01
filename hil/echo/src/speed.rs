@@ -182,6 +182,15 @@ pub async fn moves<B: Brand>(
             });
             sends_to_two(udp, (hosts, octets), lasts, timer, idles).await
         }
+        Way::ToAll { first, hosts } => {
+            let pace = Pace::of(asked.kbit_per_s, octets);
+            let all = All {
+                first: Ipv4Address::new(first.address),
+                port: first.port,
+                hosts,
+            };
+            sends(udp, (all, octets), (lasts, pace), timer, idles, None).await
+        }
         Way::FromTwo { second } => {
             let mut two = OfTwo {
                 second: Ipv4Address::new(second),
@@ -268,11 +277,40 @@ impl Pace {
     }
 }
 
-/// Send to `remote` for `lasts`, a datagram as soon as there is a credit for it, and count what comes meanwhile
+/// Whom a datagram of a number goes to.
+trait To {
+    fn of(&self, number: u32) -> Remote;
+}
+
+impl To for Remote {
+    fn of(&self, _: u32) -> Remote {
+        *self
+    }
+}
+
+/// So many hosts at addresses one behind the other, each in its turn.
+struct All {
+    first: Ipv4Address,
+    port: u16,
+    hosts: u8,
+}
+
+impl To for All {
+    fn of(&self, number: u32) -> Remote {
+        let turn = number.checked_rem(self.hosts.into()).unwrap_or(0);
+        let address = u32::from_be_bytes(self.first.octets()).wrapping_add(turn);
+        Remote {
+            address: Ipv4Address::new(address.to_be_bytes()),
+            port: self.port,
+        }
+    }
+}
+
+/// Send `to` its remotes for `lasts`, a datagram as soon as there is a credit for it, and count what comes meanwhile
 /// where `meanwhile` asks for it.
 async fn sends<B: Brand>(
     udp: &mut Udp<B>,
-    (remote, octets): (Remote, usize),
+    (to, octets): (impl To, usize),
     (lasts, pace): (Duration, Pace),
     timer: &impl Timer,
     idles: &impl Idles,
@@ -327,7 +365,7 @@ async fn sends<B: Brand>(
                 }
             }
         }
-        let Ok(ends) = numbered(udp, remote, (sent, octets)).await else {
+        let Ok(ends) = numbered(udp, to.of(sent), (sent, octets)).await else {
             return DatagramsMoved::Unserved;
         };
         if meanwhile.is_some() && sent.is_multiple_of(EACH) && under_way.push_back(ends).is_err() {
@@ -645,6 +683,27 @@ impl Came {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each has one in its turn, by one port, and the first again behind the last.
+    #[test]
+    fn so_many_hosts_have_a_datagram_each_by_turns() {
+        let all = All {
+            first: Ipv4Address::new([10, 234, 0, 254]),
+            port: 7,
+            hosts: 3,
+        };
+        let to = [0, 1, 2, 3].map(|number| all.of(number));
+        assert!(to.iter().all(|remote| remote.port == 7));
+        assert_eq!(
+            to.map(|remote| remote.address.octets()),
+            [
+                [10, 234, 0, 254],
+                [10, 234, 0, 255],
+                [10, 234, 1, 0],
+                [10, 234, 0, 254]
+            ]
+        );
+    }
 
     #[test]
     fn a_rate_is_a_time_between_two_datagrams() {
