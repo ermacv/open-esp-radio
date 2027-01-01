@@ -3,6 +3,7 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
+use oer_hil_host_air::Step;
 use oer_hil_host_echo::link::{
     Goes, OCTETS, difference, first_echo, from_the_device, own_chains, own_stops, paced, socket_to,
     speed,
@@ -11,13 +12,14 @@ use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
 use oer_hil_services_link::{ChainEnd, HandlerCause, OwnStops, RingSaw, TransmitSaw};
 use oer_hil_services_station::{Connect, Connected, LinkStands, Security, Why};
 use oer_hil_services_station_fails::{Cause, Provoke, Provoked};
-use oer_lab_records::router::{RouterChannelWidth, RouterFormat, RouterSecurity};
+use oer_lab_records::router::{CaptureWidth, RouterChannelWidth, RouterFormat, RouterSecurity};
 use oer_protocols_host_link_wire::Service as _;
+use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
-use crate::network::{self, Network};
+use crate::network::{self, Listens, Network};
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
-use crate::{LINK, leaves};
+use crate::{LINK, ends, leaves, refused};
 
 const CASES: [Case; 6] = [
     Case {
@@ -52,6 +54,12 @@ const CASES: [Case; 6] = [
     },
 ];
 const WITHIN: Duration = Duration::from_secs(480);
+/// What came back is looked at through an ear beside the router: a case of its own, for it takes an hour where nothing fails.
+const HEARD: [Case; 1] = [Case {
+    name: "comebacks",
+    within: Duration::from_secs(4_500),
+    run: comebacks,
+}];
 
 /// How often each cause is made.
 const TIMES: usize = 3;
@@ -78,7 +86,10 @@ pub fn main() -> Main {
     .using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&network::WIDE_NEEDS)],
+        &[
+            Group::built(&[("dut", &["speed"])], &CASES).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &["speed"])], &HEARD).leasing(&network::HEARD_NEEDS),
+        ],
     )
 }
 
@@ -373,4 +384,90 @@ fn five_in_a_row(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let sent = sends(cx, address)?;
     cx.measure("sends-behind-it", json!({ "mbit_per_s": sent }));
     leaves(cx)
+}
+
+/// The station comes back again and again, and each time it is told what went between it and the router, until three times
+/// its first attempt failed: twenty stops as soon as it is linked, then one a minute. Nothing is judged but that it comes back.
+fn comebacks(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const AT_ONCE: usize = 20;
+    const A_MINUTE: usize = 40;
+    const FAILED: usize = 3;
+    let format = RouterFormat::Ht(RouterChannelWidth::Mhz40Below);
+    let network = Network::of(cx, RouterSecurity::Wpa3, format)?;
+    let mut in_a_row = IN_A_ROW;
+    let mut failed = 0;
+    let mut address = Ipv4Addr::UNSPECIFIED;
+    for number in 0..AT_ONCE.saturating_add(A_MINUTE) {
+        // One more would leave the radio off: the host ends it, and asks for the network anew.
+        if in_a_row >= const { IN_A_ROW - 1 } {
+            if number != 0 {
+                ends(cx)?;
+            }
+            names(cx, &network, Security::Wpa3, network.passphrase())?;
+            joins(cx, LINK)?;
+            address = leases(cx, LINK)?;
+            first_echo(address, LINK)?;
+            in_a_row = 0;
+        }
+        failed = usize::from(one_comeback(cx, number, address)?).saturating_add(failed);
+        in_a_row = in_a_row.saturating_add(1);
+        if failed == FAILED {
+            break;
+        }
+        if number >= AT_ONCE {
+            std::thread::sleep(WELL);
+            in_a_row = 0;
+        }
+    }
+    cx.measure("failed-at-first", json!(failed));
+    leaves(cx)
+}
+
+/// One stop under an ear, and whether the first attempt behind it failed.
+fn one_comeback(cx: &mut Cx<'_>, number: usize, address: Ipv4Addr) -> Result<bool, Failure> {
+    /// Enough for two attempts and the first data.
+    const TOLD: usize = 160;
+    let own = Eui48::new(stands(cx)?.own);
+    let (refused_before, failures) = (refused(cx)?, stands(cx)?.failures);
+    let ear =
+        Listens::whole_by_the_observer(cx, &format!("{number}.pcap"), CaptureWidth::Ht40Below)?;
+    let linked = |link| matches!(link, LinkStands::Linked(_));
+    let came = fails(cx, address, Cause::Fatal, (linked, Why::PortFailed))?;
+    let to_the_echo = first_echo(address, LINK)?;
+    let heard = ear.ends_with_frames(own)?;
+    let behind = stands(cx)?;
+    let refusals = refused(cx)?.since(&refused_before);
+    let failed = behind.failures > failures.saturating_add(1);
+    // From the first word of the attempt: before it lie the data that the radio stopped amid.
+    let told: Vec<_> = heard
+        .iter()
+        .skip_while(|one| !matches!(one.step, Step::Authentication { .. }))
+        .take(TOLD)
+        .map(|one| {
+            format!(
+                "{:>9} {} {:?} seq {}{}{}",
+                one.at.as_micros(),
+                if one.from_station { "from" } else { "to" },
+                one.step,
+                one.sequence,
+                if one.retry { " retry" } else { "" },
+                if one.answered { " ack" } else { "" },
+            )
+        })
+        .collect();
+    cx.measure(
+        "comeback",
+        json!({
+            "number": number,
+            "failed_at_first": failed,
+            "last_failure": format!("{:?}", behind.last_failure),
+            "to_the_stop_ms": came.to_the_stop.as_millis(),
+            "to_the_echo_ms": to_the_echo.as_millis(),
+            "message_1": heard.iter().filter(|one| one.step.is_message_1()).count(),
+            "sa_queries": heard.iter().filter(|one| one.step.is_sa_query()).count(),
+            "refused": format!("{refusals:?}"),
+            "frames": told,
+        }),
+    );
+    Ok(failed)
 }
