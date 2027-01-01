@@ -154,17 +154,21 @@ fn protection_air(protection: Protection) -> Option<Duration> {
 /// SOURCE: IEEE Std 802.11-2024 10.23.2.9 (the TXOP limit covers the
 /// frame exchange sequence; a limit of 0 is one MSDU, A-MSDU or A-MPDU with
 /// its control exchange).
+///
+/// The exchange lasts no longer than `within` either, where something other than the TXOP ends it.
 pub(crate) fn aggregate_air(
     rate: PhyRate,
     protection: Protection,
     limit: TxopLimit,
+    within: Option<Duration>,
 ) -> Option<Duration> {
-    let txop = (limit != TxopLimit::ONE_FRAME).then(|| {
+    let txop = (limit != TxopLimit::ONE_FRAME).then(|| limit.span());
+    let txop = [txop, within].into_iter().flatten().min().map(|longest| {
         // What the model cannot time, or what the exchange alone fills,
         // leaves no time for the PPDU.
         protection_air(protection)
             .and_then(|protection| protection.checked_add(response_air(rate, TxResponse::BlockAck)))
-            .and_then(|around| limit.span().checked_sub(around))
+            .and_then(|around| longest.checked_sub(around))
             .unwrap_or(Duration::ZERO)
     });
     match (txop, rate.max_txtime()) {
@@ -197,14 +201,31 @@ fn unanswered(protection: Protection) -> TxEstimate {
 
 /// One transmission of `psdu` at `rate` behind `protection`, with its `response`.
 pub(crate) fn transmission(
-    (rate, protection): (PhyRate, Protection),
+    went: (PhyRate, Protection),
     psdu: PsduOctets,
     response: TxResponse,
 ) -> TxEstimate {
-    estimate(
-        protection_air(protection)
-            .and_then(|ahead| ahead.checked_add(transmission_air(rate, psdu, response)?)),
-    )
+    estimate(exchange(went, psdu, response))
+}
+
+/// The time of the same; none of one that the model cannot time.
+pub(crate) fn exchange(
+    (rate, protection): (PhyRate, Protection),
+    psdu: PsduOctets,
+    response: TxResponse,
+) -> Option<Duration> {
+    protection_air(protection)?.checked_add(transmission_air(rate, psdu, response)?)
+}
+
+/// The longest exchange of `psdu` that goes alone, whatever its rate and what goes ahead of it: at the
+/// slowest rate there is, behind an RTS at the same.
+pub(crate) fn longest_alone(psdu: PsduOctets) -> Option<Duration> {
+    const SLOWEST: LegacyRate = LegacyRate::Dsss1M;
+    protection_air(Protection::RtsCts { rate: SLOWEST })?.checked_add(transmission_air(
+        PhyRate::Legacy(SLOWEST),
+        psdu,
+        TxResponse::BlockAck,
+    )?)
 }
 
 /// What a single of `psdu` cost, by the `stage` it went at and

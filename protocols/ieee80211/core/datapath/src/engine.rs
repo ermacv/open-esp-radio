@@ -1946,6 +1946,7 @@ where
     fn intake<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let mut budget = self.lending.section.max(1);
         let mut again = Again::Anyway;
+        self.parts.quiet_passes(turn.now);
         let mut goers = self.goers(turn.port);
         let rest = loop {
             let mut answered = Answered::Nothing;

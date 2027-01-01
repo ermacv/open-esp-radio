@@ -22,6 +22,7 @@ fn beside_the_entry(from: Role, to: Role) -> bool {
     match to {
         Role::Application | Role::Portable => true,
         Role::HilBinding => matches!(from, Role::HilImage | Role::HilLibrary),
+        Role::HilPlan => from == Role::HilLibrary,
         Role::HilChipAgent | Role::HilAgent | Role::HilProtocol | Role::HilLibrary => {
             from == Role::HilImage
         }
@@ -63,6 +64,8 @@ fn an_image_on_oer_takes_nothing_else_that_knows_a_chip() {
         (Role::HilImage, Role::HilLibrary, true),
         (Role::Image, Role::HilLibrary, false),
         (Role::HilLibrary, Role::HilBinding, true),
+        (Role::HilLibrary, Role::HilPlan, true),
+        (Role::HilImage, Role::HilPlan, false),
         (Role::HilLibrary, Role::HilChipAgent, false),
         (Role::HilLibrary, Role::Composition, false),
         (Role::Image, Role::Application, true),

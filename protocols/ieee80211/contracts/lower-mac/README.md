@@ -229,7 +229,8 @@ answered yes is in the chain that starts, so the publication knows how long the 
 contention the chain's lifetime is asked once
 (`Publish::lifetime`, shown the chain's frames): the largest remaining
 MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
-`SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
+`SupportedEdca` admits (`RemainingLifetime`). Where something other than their age ends the chain's wait, a quiet
+interval of the network's, the lifetime is no longer than that, rounded down (`RemainingLifetime::within`). A device whose hardware
 cuts a chain that waits too long on its queue cuts it at that time; a port
 takes back what its hardware does not cut. Either ends as `Withdrawn`:
 nothing went, so its frames stay with their numbers, no attempt is spent and

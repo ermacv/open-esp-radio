@@ -234,8 +234,30 @@ impl Manifest {
     }
 }
 
+/// Hand `command`, which builds a program that is no image, the numbers that the image `package` of the `workspace`'s metadata
+/// declares of its radio; without an image, that there are none.
+///
+/// # Errors
+///
+/// The workspace has no such package, or as its own build refuses what it declares.
+pub fn hand_radio(
+    command: &mut oer_os_process::Program,
+    workspace: &Value,
+    package: Option<&str>,
+) -> Result<()> {
+    let numbers = match package {
+        Some(package) => Manifest::of(workspace.clone(), package)?.declared.radio,
+        None => None,
+    };
+    radio::hand(command, numbers)
+}
+
 /// The workspace's `cargo metadata --format-version 1`.
-fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
+///
+/// # Errors
+///
+/// `cargo metadata` fails.
+pub fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
     let output = crate::output(
         parent,
         crate::cargo::command(parent).current_dir(root).args([

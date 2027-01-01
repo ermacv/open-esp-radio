@@ -77,6 +77,7 @@ mod lists;
 mod moves;
 mod next;
 mod one_stops;
+mod quiet;
 mod rates;
 pub(super) mod receive;
 mod renewal;

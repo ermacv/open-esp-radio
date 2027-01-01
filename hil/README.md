@@ -21,6 +21,7 @@ layout, since the placement of the code alone moves it.
 | `probes/` | Images on the composition itself. A probe whose manifest declares `console = "hil"` serves its services through the same agent; the others still print console lines ending in `OER-RESULT:`. |
 | `services/` | Test-only service vocabularies: requests, responses and, where it is generic, the handler over a product contract. A product contract's vocabulary lives beside the contract. |
 | [`echo`](echo/README.md) | What the images with a network have in common: its making, the echoes, and behind a radio the measurements of the link. |
+| [`plan`](plan/README.md) | The numbers of that network: read by `echo` and by `cargo passes`. |
 | [`agent`](agent/README.md) | The HIL agent: what a probe or an image on `oer` serves besides its handlers. |
 | [`host/air`](host/air/README.md) | The judge of a monitor capture: what it heard of each transmitter, and what it did not hear. `host/air-count` is its program for a file by hand. |
 | `host/echo` | The host's end of `echo`: datagrams and streams there and back, the measurements of a radio's link, and what a hart did for a frame. |

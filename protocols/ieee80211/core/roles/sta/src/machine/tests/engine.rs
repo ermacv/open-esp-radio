@@ -424,7 +424,8 @@ impl Meeting<'_, '_> {
                 | StationEnd::Receives(..)
                 | StationEnd::Stopped(_)
                 | StationEnd::He(..)
-                | StationEnd::Power(..) => panic!("nobody asked for it"),
+                | StationEnd::Power(..)
+                | StationEnd::Quiet(..) => panic!("nobody asked for it"),
             };
             self.told.told.push_back(EngineTold::Ended(end));
         }
@@ -489,6 +490,7 @@ impl DataEngine for Meeting<'_, '_> {
             | StationCommand::Receive(..)
             | StationCommand::He(..)
             | StationCommand::Power(..)
+            | StationCommand::Quiet(..)
             | StationCommand::Stop(_) => panic!("the test's network has none"),
         };
         let _ = self.engine.command(command, &mut turn!(self, now));

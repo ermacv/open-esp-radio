@@ -6,8 +6,8 @@ use oer_analysis_riscv_execute::{Contents, Segment};
 use oer_portable_values_address_space::{Address, Image as Space};
 
 use crate::Result;
-use crate::build::Of;
 use crate::chip::Dma;
+use crate::programs::Bus;
 
 pub(crate) type At = Address<Space>;
 
@@ -78,7 +78,7 @@ fn address(of: u64) -> Result<u32> {
 }
 
 impl Image {
-    pub(crate) fn read(bytes: &[u8], of: Of) -> Result<Self> {
+    pub(crate) fn read(bytes: &[u8], bus: Bus) -> Result<Self> {
         let elf = Executable::read(bytes)?;
         let mut functions = Vec::new();
         for symbol in elf.symbols() {
@@ -106,9 +106,9 @@ impl Image {
         let mark = says("mark")?;
         // A program that cannot panic has none.
         let fails = begins("::rust_begin_unwind").ok();
-        let enters = match of {
-            Of::Model => None,
-            Of::Chip | Of::Bridge | Of::Station | Of::AccessPoint => Some(Enters {
+        let enters = match bus {
+            Bus::Nothing => None,
+            Bus::Devices => Some(Enters {
                 at: At::new(begins("runtime_main")?),
                 chosen: says("chosen")?,
                 over: says("over")?,

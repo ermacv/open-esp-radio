@@ -22,6 +22,7 @@ use crate::he::{BssColorInformation, HeOperationFields, TxopRtsSaid};
 use crate::ht::HtOperationInfo;
 use crate::network_power::NetworkPower;
 use crate::protection::{ErpElements, ErpElementsError, HtProtectionInformation, HtProtectionMode};
+use crate::quiet::Quiet;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StaBeaconError {
@@ -271,6 +272,14 @@ impl<'a> StaBeaconFrame<'a> {
             self.network_elements(),
             (channel.band(), Some(channel)),
         ))
+    }
+
+    /// The intervals in which the network is silent. They are the whole set's: no network of a set has the
+    /// element in its profile (IEEE Std 802.11-2024, 9.4.2.44), and one there says nothing.
+    pub fn quiets(&self) -> impl Iterator<Item = Quiet> + use<'a> {
+        Elements::new(self.elements)
+            .filter(|element| element.id == ElementId::QUIET)
+            .filter_map(|element| Quiet::of(element.body))
     }
 
     /// The octets of the network's SSID element; `None` where the beacon has none of it.

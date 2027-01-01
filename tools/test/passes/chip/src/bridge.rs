@@ -18,12 +18,12 @@ mod cases;
 #[path = "bridged.rs"]
 mod network;
 #[cfg(target_arch = "riscv32")]
-#[path = "access_point.rs"]
-mod numbers;
-#[cfg(target_arch = "riscv32")]
 mod port;
 #[cfg(target_arch = "riscv32")]
 mod radio;
+#[cfg(target_arch = "riscv32")]
+#[path = "access_point.rs"]
+mod role;
 #[cfg(target_arch = "riscv32")]
 mod says;
 

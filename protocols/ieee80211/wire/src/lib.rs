@@ -62,6 +62,7 @@ pub mod multiple_bssid;
 pub mod network_power;
 pub mod phy;
 pub mod protection;
+pub mod quiet;
 pub mod rates;
 pub mod sae;
 pub mod scan;

@@ -227,7 +227,9 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
 }
 
 /// Run `act` over both interfaces.
-fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
+pub(super) fn on_both(
+    act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>),
+) {
     running::<Layout, _>(|run| {
         let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, around, _) = both(run, &mut slot);
@@ -259,7 +261,7 @@ pub(super) fn ends<'id, const LENT: usize, const P: usize, const W: usize>(
 }
 
 /// The network offers the MSDUs `ids` of best effort to `destination`.
-fn offer<'id>(
+pub(super) fn offer<'id>(
     engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
     destination: [u8; 6],

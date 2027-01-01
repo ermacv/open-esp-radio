@@ -10,82 +10,10 @@ use oer_build_image_build::target_features::TargetFeatures;
 use oer_build_image_build::{Level, cargo, compiler};
 use oer_os_process::Parent;
 
+use serde_json::Value;
+
 use crate::Result;
-
-/// The chip whose processor the program is compiled for.
-const CHIP: &str = "esp32s31";
-
-/// A program of the passes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Of {
-    /// Over the model of a port, which knows no chip.
-    Model,
-    /// Over the chip's own port.
-    Chip,
-    /// The same with the bridge between the engine and the network.
-    Bridge,
-    /// A station whole, on one hart.
-    Station,
-    /// An access point whole, on one hart.
-    AccessPoint,
-}
-
-impl Of {
-    /// All, in the order of the report.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Model,
-        Self::Chip,
-        Self::Bridge,
-        Self::Station,
-        Self::AccessPoint,
-    ];
-
-    const fn package(self) -> &'static str {
-        match self {
-            Self::Model => "oer-tools-test-passes-program",
-            Self::Chip | Self::Bridge | Self::Station | Self::AccessPoint => {
-                "oer-tools-test-passes-chip"
-            }
-        }
-    }
-
-    /// Its binary, of the package's.
-    const fn binary(self) -> &'static str {
-        match self {
-            Self::Model | Self::Chip => self.package(),
-            Self::Bridge => "oer-tools-test-passes-bridge",
-            Self::Station => "oer-tools-test-passes-station",
-            Self::AccessPoint => "oer-tools-test-passes-access-point",
-        }
-    }
-
-    /// Whether it runs over the chip's own port.
-    pub(crate) const fn is_over_the_chip(self) -> bool {
-        matches!(
-            self,
-            Self::Chip | Self::Bridge | Self::Station | Self::AccessPoint
-        )
-    }
-
-    /// The file of the package that a checkout has it by.
-    const fn source(self) -> &'static str {
-        match self {
-            Self::Model | Self::Chip => "Cargo.toml",
-            Self::Bridge => "src/bridge.rs",
-            Self::Station => "src/station.rs",
-            Self::AccessPoint => "src/served.rs",
-        }
-    }
-
-    const fn folder(self) -> &'static str {
-        match self {
-            Self::Model => "tools/test/passes/program",
-            Self::Chip | Self::Bridge | Self::Station | Self::AccessPoint => {
-                "tools/test/passes/chip"
-            }
-        }
-    }
-}
+use crate::programs::{Bus, Program};
 
 /// What the link of a program over the chip's port adds to the linker's own layout: the memory that the MAC reaches lies where it
 /// lies on the chip, and what an image's layout names has a place. No case enters an interrupt's stack, and
@@ -114,21 +42,22 @@ const LAYOUT: &str = "SECTIONS {
 } INSERT AFTER .bss;
 ";
 
-/// The program of a checkout, and what the harts that it is compiled for do with a misaligned
-/// access.
-pub(crate) struct Program {
+/// A program built, and what the harts that it is compiled for do with a misaligned access.
+pub(crate) struct Built {
     pub(crate) elf: Vec<u8>,
     pub(crate) misaligned: MisalignedAccess,
 }
 
-/// The program `of` the checkout at `root`, built now; none where it has no such program.
-pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Program>> {
-    if !root.join(of.folder()).join(of.source()).is_file() {
-        return Ok(None);
-    }
+/// The program `of` the checkout at `root`, whose `cargo metadata` is `workspace`, built now.
+pub(crate) fn program(
+    parent: Parent,
+    root: &Path,
+    workspace: &Value,
+    of: &Program,
+) -> Result<Built> {
     let files = &oer_os_files::Host;
-    let profile = oer_build_image_build::profile(files, root, CHIP)?;
-    let target = oer_build_chip_profile::rust_target(files, root, CHIP)?;
+    let profile = oer_build_image_build::profile(files, root, &of.chip)?;
+    let target = oer_build_chip_profile::rust_target(files, root, &of.chip)?;
     let policy = oer_build_chip_profile::policy::StackPolicy::load(
         files,
         &root.join(profile.stack_policy()),
@@ -143,10 +72,10 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
         .join(format!("rust-lld{}", std::env::consts::EXE_SUFFIX));
     let cache: PathBuf = root.join("target/passes");
     let level = Level::Size.profile();
-    let elf = cache.join(&target).join(level).join(of.binary());
+    let elf = cache.join(&target).join(level).join(&of.name);
     let mut own = Vec::new();
-    if of.is_over_the_chip() {
-        let script = cache.join(of.binary()).with_extension("ld");
+    if of.bus == Bus::Devices {
+        let script = cache.join(&of.name).with_extension("ld");
         std::fs::create_dir_all(&cache)?;
         // Cargo reads no script of the link: behind another one the program is made anew, for it is not there.
         if std::fs::read_to_string(&script).ok().as_deref() != Some(LAYOUT) {
@@ -173,8 +102,9 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
     let mut command = cargo::command(parent);
     command
         .current_dir(root)
-        .args(["build", "--quiet", "--locked", "-p", of.package()])
-        .args(["--bin", of.binary()])
+        .args(["build", "--quiet", "--locked", "-p", &of.package])
+        .args(["--bin", &of.name])
+        .args(["--features", &of.features.join(",")])
         .args(["--profile", level, "--target", &target])
         .env("CARGO_TARGET_DIR", &cache)
         .env("CARGO_INCREMENTAL", "0")
@@ -182,10 +112,11 @@ pub(crate) fn program(parent: Parent, root: &Path, of: Of) -> Result<Option<Prog
         .env("RUSTC_BOOTSTRAP", "1")
         .env_remove("RUSTFLAGS")
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
+    oer_build_image_build::manifest::hand_radio(&mut command, workspace, of.image.as_deref())?;
     oer_os_process::run(parent, &mut command)?;
     let elf = std::fs::read(&elf).map_err(|error| format!("{}: {error}", elf.display()))?;
-    Ok(Some(Program {
+    Ok(Built {
         elf,
         misaligned: profile.facts.misaligned_access,
-    }))
+    })
 }

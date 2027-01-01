@@ -1899,7 +1899,7 @@ dependencies = [
  "embassy-futures",
  "heapless",
  "oer",
- "oer-build-image-radio",
+ "oer-hil-plan",
  "oer-hil-services-link",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
@@ -2115,6 +2115,17 @@ dependencies = [
  "oer-portable-crypto-contracts-engine",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+]
+
+[[package]]
+name = "oer-hil-plan"
+version = "0.1.0"
+dependencies = [
+ "oer-build-image-radio",
+ "oer-portable-time-values",
+ "oer-protocols-network-core",
+ "oer-protocols-network-runtime",
+ "oer-protocols-network-wire",
 ]
 
 [[package]]
@@ -5488,6 +5499,7 @@ name = "oer-tools-test-passes-chip"
 version = "0.1.0"
 dependencies = [
  "emballoc",
+ "oer-hil-plan",
  "oer-ip-espressif-wifi-bb-block",
  "oer-ip-espressif-wifi-mac-block",
  "oer-portable-machine-mmio",
@@ -5520,6 +5532,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ieee80211",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
@@ -5555,6 +5568,8 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-testing-models",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
