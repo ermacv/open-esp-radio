@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use oer_lab_capture::Machine;
-use oer_lab_records::station::{StationAddress, StationJoined, StationLeft, address_of_many};
+use oer_lab_records::station::{
+    StationAddress, StationJoined, StationLeft, StationTells, address_of_many,
+};
 
 use super::{Client, Look, POLL, Place, Program, lease, look, network, refusals};
 use crate::Result;
@@ -161,16 +163,19 @@ pub fn join<M: Machine>(
     (client, size): (&Client, u8),
     members: &mut impl Members,
 ) -> Result<Vec<StationLeft>> {
-    if !(1..=MOST).contains(&size) || client.address != StationAddress::Dhcp {
+    if !(1..=MOST).contains(&size)
+        || client.address != StationAddress::Dhcp
+        || client.tells != StationTells::Events
+    {
         return Err(format!(
-            "a crowd is of 1 to {MOST} clients, and each asks for its address"
+            "a crowd is of 1 to {MOST} clients, each asks for its address and tells no key"
         ));
     }
     let mut program = Program::start(machine, &crowd.start_script(client, size))?;
     let stayed = stays(machine, crowd, size, &mut program, members);
     let left = machine.run(&crowd.leave_script());
     let ended = program.end();
-    let (joins, said) = match (&stayed, left, ended) {
+    let told = match (&stayed, left, ended) {
         (_, Ok(_), Ok(told)) => told,
         (stayed, left, ended) => {
             let whys = [
@@ -186,12 +191,18 @@ pub fn join<M: Machine>(
         Ok(counts) => Ok((0..size)
             .zip(counts)
             .map(|(number, (sent, received))| StationLeft {
-                joins: joins.get(&crowd.interface(number)).copied().unwrap_or(0),
+                joins: told
+                    .joins
+                    .get(&crowd.interface(number))
+                    .copied()
+                    .unwrap_or(0),
                 sent,
                 received,
+                // Their one program does not say whose a key is.
+                igtk: None,
             })
             .collect()),
-        Err(why) => match refusals(&said) {
+        Err(why) => match refusals(&told.said) {
             told if told.is_empty() => Err(why),
             told => Err(format!("{why}; the clients told of {}", told.join(", "))),
         },

@@ -7,7 +7,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::phy::PhyRate;
 use oer_protocols_ieee80211_wire::station_beacon::StaBeaconFrame;
-use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, Tbtt, TimeUnits, TsfDuration, TsfInstant};
+use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, Tbtt, TimeUnits, TsfInstant};
 
 /// How many elements of a beacon are kept: a fifth says nothing.
 const ELEMENTS: usize = 4;
@@ -162,7 +162,6 @@ impl Intervals {
             return Some((self.first, over));
         }
         let every = beacons.span().checked_mul(self.every?.get().into())?;
-        let every: TsfDuration = every;
         let gone = at.checked_duration_since(over)?.as_micros();
         let begun = gone.checked_div(every.as_micros())?.saturating_add(1);
         let from = self.first.checked_add(every.checked_mul(begun)?)?;
