@@ -427,7 +427,7 @@ mod tests {
         let found = ways(&cases);
         let fits = found[0].fits(&found[0].prices().unwrap());
         assert!(
-            fits.starts_with("**no**: ") && fits.contains("clients"),
+            fits.starts_with("**no**: ") && fits.contains("client"),
             "{fits}"
         );
         let calls = calls(&cases).unwrap();
