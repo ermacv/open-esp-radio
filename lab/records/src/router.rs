@@ -323,6 +323,26 @@ pub enum RouterOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
     },
+    /// The same by so many `clients` of the radio at once, 1 to 15, each with an address of its own on the air
+    /// ([`address_of_many`](crate::station::address_of_many)) and one from the access point's DHCP server. The output is a list of their [`StationJoined`]s. What `forward_host` sends to the address that is so many
+    /// behind [`ACCESS_POINT_OVER_THE_ROUTER`] as the client is in that list goes by that client. Result: a list of their
+    /// [`StationLeft`]s.
+    ///
+    /// [`StationJoined`]: crate::station::StationJoined
+    /// [`StationLeft`]: crate::station::StationLeft
+    /// [`ACCESS_POINT_OVER_THE_ROUTER`]: crate::station::ACCESS_POINT_OVER_THE_ROUTER
+    JoinMany {
+        profile: crate::station::StationProfile,
+        clients: u8,
+        /// Their aggregates go by this rate alone, in place of the firmware's choice, and a lone frame by the fastest basic rate of the
+        /// network.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<HeldRate>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward_host: Option<Ipv4Addr>,
+    },
+    /// Of those of a [`Self::JoinMany`] that runs, `client` leaves, counted from zero, and tells the access point. Result: null.
+    LeaveOne { client: u8 },
     /// Take the applied network off the air, as a router that is switched off by its owner: its
     /// stations are told. Its settings stay. Result: null, once the radio has no interface.
     StopAccessPoint,

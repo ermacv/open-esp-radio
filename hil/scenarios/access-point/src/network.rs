@@ -11,7 +11,7 @@ use oer_lab_records::claims::spectrum::{self, Emits};
 use oer_lab_records::laptop::LaptopOperation;
 use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneKey, PhoneOperation, PhoneWifi};
 use oer_lab_records::readiness::{LAPTOP, PHONE, ROUTER};
-use oer_lab_records::router::{CaptureWidth, EchoCount, RouterOperation};
+use oer_lab_records::router::{CaptureWidth, EchoCount, HeldRate, RouterOperation};
 use oer_lab_records::station::{
     StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
     StationTried,
@@ -171,6 +171,31 @@ impl Network {
         Ok(Joined(joins))
     }
 
+    /// So many clients of the router's radio join it and send at the rate `held`, or at the router's choice, each of which carries what this host sends to its address there.
+    pub fn joined_by_many(
+        &self,
+        clients: u8,
+        held: Option<HeldRate>,
+    ) -> Result<Operation, Failure> {
+        let request = RouterOperation::JoinMany {
+            profile: self.profile(self.of_the_router()),
+            clients,
+            held,
+            forward_host: Some(this_host()?),
+        };
+        Ok(Operation::Router { request })
+    }
+
+    /// The laptop tries to join it with its own password.
+    pub fn tried_by_the_laptop(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        security: StationSecurity,
+    ) -> Result<StationTried, Failure> {
+        tried(cx, name, self.profile(security))
+    }
+
     /// The laptop tries to join it with a password that is not its own.
     pub fn tried_with_another_password(
         &self,
@@ -178,18 +203,11 @@ impl Network {
         name: &str,
         security: StationSecurity,
     ) -> Result<StationTried, Failure> {
-        let request = LaptopOperation::Try {
-            profile: StationProfile {
-                passphrase: random(16)?,
-                ..self.profile(security)
-            },
-            seconds: TRIES,
+        let profile = StationProfile {
+            passphrase: random(16)?,
+            ..self.profile(security)
         };
-        let given = cx
-            .operate(name, Operation::Laptop { request })?
-            .finished(Duration::from_secs(TRIES.into()).saturating_add(LEAVES))?;
-        serde_json::from_value(given.result)
-            .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the laptop: {error}")))
+        tried(cx, name, profile)
     }
 
     /// The stand's phone is offered it, joins it by itself and has an address: by SAE where its RSN element has that.
@@ -219,21 +237,25 @@ impl Network {
         Ok(())
     }
 
+    /// By which way the router joins it.
+    const fn of_the_router(&self) -> StationSecurity {
+        match self.security {
+            Security::Wpa2 => StationSecurity::Wpa2,
+            Security::Wpa3 | Security::Wpa2AndWpa3 => StationSecurity::Wpa3,
+            Security::Wpa3Overriding => StationSecurity::Wpa3Overriding,
+        }
+    }
+
     fn router_joins(
         &self,
         cx: &mut Cx<'_>,
         name: &str,
         address: StationAddress,
     ) -> Result<Joined, Failure> {
-        let security = match self.security {
-            Security::Wpa2 => StationSecurity::Wpa2,
-            Security::Wpa3 | Security::Wpa2AndWpa3 => StationSecurity::Wpa3,
-            Security::Wpa3Overriding => StationSecurity::Wpa3Overriding,
-        };
         let request = RouterOperation::Join {
             profile: StationProfile {
                 address,
-                ..self.profile(security)
+                ..self.profile(self.of_the_router())
             },
             forward_host: Some(this_host()?),
         };
@@ -241,6 +263,19 @@ impl Network {
         joins.ready(JOINS)?;
         Ok(Joined(joins))
     }
+}
+
+/// The laptop tries to join by `profile` for a while.
+fn tried(cx: &mut Cx<'_>, name: &str, profile: StationProfile) -> Result<StationTried, Failure> {
+    let request = LaptopOperation::Try {
+        profile,
+        seconds: TRIES,
+    };
+    let given = cx
+        .operate(name, Operation::Laptop { request })?
+        .finished(Duration::from_secs(TRIES.into()).saturating_add(LEAVES))?;
+    serde_json::from_value(given.result)
+        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the laptop: {error}")))
 }
 
 /// The router or the laptop, joined.
@@ -332,6 +367,18 @@ pub fn the_router_listens(cx: &mut Cx<'_>, file: &str, octets: u16) -> Result<Op
         octets,
     };
     let listening = cx.operate(file, Operation::Router { request })?;
+    listening.ready(JOINS)?;
+    Ok(listening)
+}
+
+/// The laptop listens, and keeps the headers.
+pub fn the_laptop_listens(cx: &mut Cx<'_>, file: &str) -> Result<Operating, Failure> {
+    let request = LaptopOperation::Listen {
+        channel: CHANNEL,
+        width: CaptureWidth::Ht20,
+        octets: KEPT_OF_A_STREAM,
+    };
+    let listening = cx.operate(file, Operation::Laptop { request })?;
     listening.ready(JOINS)?;
     Ok(listening)
 }

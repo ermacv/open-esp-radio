@@ -47,7 +47,7 @@ fn step(what: &str) -> impl FnOnce(String) -> String + '_ {
     move |error| format!("the router, {what}: {error}")
 }
 
-/// The access point on `interface` sends every station of `rate`'s format by `rate` alone.
+/// What `interface` sends of `rate`'s format goes by `rate` alone: an access point's to every station, or a client's.
 ///
 /// # Errors
 /// There is no such rate, or the router refused it.
