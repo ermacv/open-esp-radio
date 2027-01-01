@@ -2,63 +2,43 @@
 //! station and the chip's port, whole. The data's level is the product's own ([`level::serve`]): the wait, what came, the
 //! commands, the installation's machine and the ends stand in the count with the data's turn. Not in it are the entry of
 //! its line and the timer's registers, and a rate control of one rate stands for the family's.
-//!
-//! **The order is one hart's.** The data's level lies above the network and is due as something wakes it: the MAC's
-//! interrupt, or the network's end of the bridge. The network calls its port through [`Cut`], which runs the level
-//! behind each call that made it due, in the middle of the network's turn, as the hart's software line would. What the
-//! entry of the level costs is the executor's and not in it. The network's service runs as something woke it, and its
-//! program behind it.
 
 use alloc::boxed::Box;
-use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
-use core::future::{Future, pending};
+use core::future::Future;
 use core::mem::MaybeUninit;
 use core::pin::pin;
-use core::sync::atomic::{AtomicBool, Ordering};
-use core::task::{Context, Poll, Waker};
+use core::task::{Context, Waker};
 
 use crate::port::Nobody;
-use core::num::NonZeroU16;
-use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, QueueNotify, generation};
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_contracts_clock::{Clock, Timer};
 use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_portable_values_power::Dbm;
-use oer_protocols_bridges_ieee80211_ethernet::{
-    Interface as Between, Lanes, Marks, Port, Radio, RadioEnd as _,
-};
-use oer_protocols_ieee802_wire::ethernet::EthernetHeader;
-use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
+use oer_protocols_bridges_ieee80211_ethernet::{Interface as Between, Lanes, Marks};
+use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    BackoffDraw, BackoffSource, InterfaceProtection, InterfaceRights, LinkMetric, PhyRate,
-    ReceiveRule as Rule, Signal, Station, StationReceive, SupportedFilter, TransmitGate,
+    InterfaceProtection, InterfaceRights, LinkMetric, PhyRate, ReceiveRule as Rule, Station,
+    StationReceive, SupportedFilter, TransmitGate,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
-use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::engine::{
     Carrying, EngineOfStation, FragmentContext, InterfacePolicy, Lending, NamePlace, NewLink,
     OneShare, Part, PeerPlace, ReceivePolicy, ReceiveRule, StationLink, Turn,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
-use oer_protocols_ieee80211_core_datapath::network::BelowTheLevel;
-use oer_protocols_ieee80211_core_datapath::network::{
-    Answer as GrantAnswer, First, Gives, GivesPlaces, GrantWay, Receives, Room, Sends,
-};
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, HtLimits, LinkRates, PeerLink};
-use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
-use oer_protocols_ieee80211_runtime::data::{NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::heard::RadioUnits;
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
-use oer_protocols_ieee80211_runtime::level::{self, Around, Reads, Up};
+use oer_protocols_ieee80211_runtime::level::{self, Around, Up};
 use oer_protocols_ieee80211_runtime::{radio, station};
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
@@ -72,133 +52,23 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, Bringer, EthernetFrameView, FramePort, FrameSource, Holding, Keep, Lent,
-    LinkSnapshot, PortWakes, Priority, Slot, Taken, Way as Raises,
-};
 use oer_protocols_network_core::{
-    Age, Arrival, Away, BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions,
-    ConnectionStorage, CopyPlaces, Group, Interface, Ipv4, KeepAlive, Mtu, NetworkClaim,
-    PrefixLength, Remote, Secret, TcpTerms, with_local_network,
-};
-use oer_protocols_network_runtime::{
-    Birth, Born, Datagrams, Listen, LongestTurn, MemoryPolicy, Opening, Plan, RoomOf, SeatStorage,
-    Service, Share, Sizes, Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
+    Age, Brand, Interface, Ipv4, Mtu, NetworkClaim, PrefixLength, with_local_network,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::arp::{self, Arp, Operation};
-use oer_protocols_network_wire::ip::{DsField, Dscp, IpProtocol, Ipv4Fields};
-use oer_protocols_network_wire::transport::Ports;
-use oer_protocols_network_wire::udp_frame::{UDP_FRAME_HEADERS, UdpFrameTemplate};
 
 use crate::cases::{MSDU, PEERS};
 use crate::numbers::{
-    ACCESS_POINT, AGREEMENTS, BUFFERS, CHAIN, COPIES, GROUPS, LENT, STAGING, STATION, UNITS, WINDOW,
+    ACCESS_POINT, AGREEMENTS, BUFFERS, CHAIN, GROUPS, LENT, STAGING, STATION, WINDOW,
 };
-use crate::port::{Caps, ChipPort, MPDU, PortLent, PortRoom};
+use crate::port::{Caps, ChipPort, MPDU};
 use crate::radio::Session;
-use crate::says::{Air, airs, asked, cases, interrupts, lands, mark, over};
+use crate::says::{asked, cases, over};
+use crate::whole::{
+    Cut, Joined, Moves, NetLanes, NetPort, NetRadio, NoDraw, OUR_IP, OfNetwork, OfRadio, Power,
+    Rounds, Way, Whose, address, plays,
+};
 
-const SIZE: usize = 1500;
-/// The station image's: a socket's datagrams, those of them whose blocks it holds ready, and its commands.
-const DATAGRAMS: usize = 2 * CHAIN;
-const AHEAD: usize = DATAGRAMS / 8 * 3;
-const CREDITS: usize = DATAGRAMS - AHEAD;
-const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
-const OUR_IP: [u8; 4] = [192, 0, 2, 1];
-const PEER_IP: [u8; 4] = [192, 0, 2, 2];
-const SERVED: u16 = 7;
-/// The octets of a datagram that fills an Ethernet's packet.
-const WHOLE: usize = 1472;
-/// The goes before the count begins, and those that are counted.
-const WARM: u16 = 24;
-const COUNTED: u16 = 16;
-
-/// The plan of the station's image.
-struct Shape;
-impl Plan<1> for Shape {
-    const SEATS: [Share; 1] = [Share::new(32, 32, 8).unwrap()];
-    const WAITING: Waiting = Waiting::new(1, 1).unwrap();
-    const DATAGRAMS: usize = DATAGRAMS + CHAIN + COPIES;
-}
-const NONE: Dscp = Dscp::new(0).unwrap();
-impl Birth<1> for Shape {
-    const LISTEN: Listen = Listen {
-        port: SERVED,
-        waiting: 1,
-        options: ConnectionOptions {
-            dscp: NONE,
-            coalesce: Coalesce::Never,
-            user_timeout: Duration::from_secs(60),
-            closed_window: ClosedWindow::Forever,
-            keep_alive: KeepAlive::Never,
-        },
-    };
-    const SOCKET: Datagrams = Datagrams {
-        port: SERVED,
-        dscp: NONE,
-    };
-}
-
-type Storage<'t, B> = ConnectionStorage<
-    't,
-    't,
-    B,
-    SIZE,
-    { Shape::PLACES },
-    { Shape::GIVEN },
-    { Shape::WINDOW },
-    { Shape::SEGMENTS },
-    2,
-    1,
->;
-type Net<'t, B, P> = Service<'t, B, SIZE, 1, CREDITS, DATAGRAMS, 4, P, WithTcp>;
-type Udp<'t, B> = Socket<'t, 't, B, SIZE, DATAGRAMS, CREDITS>;
-
-type NetLanes<'t, B> = Lanes<
-    PortRoom,
-    PortLent,
-    Away<'t, B, SIZE>,
-    PEERS,
-    MSDU,
-    LENT,
-    UNITS,
-    COPIES,
-    LANE,
-    OfRadio,
-    OfNetwork,
-    BelowTheLevel,
->;
-type NetRadio<'t, B> = Radio<
-    't,
-    PortRoom,
-    PortLent,
-    Away<'t, B, SIZE>,
-    PEERS,
-    MSDU,
-    LENT,
-    UNITS,
-    COPIES,
-    LANE,
-    OfRadio,
-    OfNetwork,
-    BelowTheLevel,
->;
-type NetPort<'t, B> = Port<
-    't,
-    PortRoom,
-    PortLent,
-    Away<'t, B, SIZE>,
-    PEERS,
-    MSDU,
-    LENT,
-    UNITS,
-    COPIES,
-    LANE,
-    OfRadio,
-    OfNetwork,
-    BelowTheLevel,
->;
 type Engine<'r, 'p, 'id, T> = EngineOfStation<
     'r,
     'id,
@@ -216,270 +86,6 @@ type Engine<'r, 'p, 'id, T> = EngineOfStation<
 >;
 type OfStation<'r, 'p, 'id> =
     Part<'r, 'id, ChipPort<'p, 'id>, Station, OneRate, 1, GROUPS, AGREEMENTS, STAGING, WINDOW>;
-/// The data's level is due.
-static DUE: AtomicBool = AtomicBool::new(false);
-
-/// What wakes the data's level.
-struct OfRadio;
-impl QueueNotify for OfRadio {
-    fn register(&self, _: &mut Context<'_>) {}
-    fn notify(&self) {
-        mark(4);
-        DUE.store(true, Ordering::SeqCst);
-    }
-}
-
-/// What wakes the network's task.
-struct OfNetwork(AtomicWaker);
-impl QueueNotify for OfNetwork {
-    fn register(&self, cx: &mut Context<'_>) {
-        QueueNotify::register(&self.0, cx);
-    }
-    fn notify(&self) {
-        mark(5);
-        QueueNotify::notify(&self.0);
-    }
-}
-
-/// The network's port, whose calls the data's level cuts into.
-struct Cut<'a, P, L> {
-    port: P,
-    level: &'a RefCell<L>,
-    /// Frames that land behind the first that the network takes.
-    meanwhile: &'a RefCell<Vec<Vec<u8>>>,
-}
-
-/// The level runs, if it is due, whoever has the hart.
-fn runs<L: FnMut()>(level: &RefCell<L>) {
-    if DUE.swap(false, Ordering::SeqCst) {
-        (level.borrow_mut())();
-    }
-}
-
-/// `frames` land, and the MAC tells of them once.
-fn arrive(frames: &[Vec<u8>]) {
-    for frame in frames {
-        lands(frame);
-    }
-    interrupts();
-    DUE.store(true, Ordering::SeqCst);
-}
-
-impl<P, L: FnMut()> Cut<'_, P, L> {
-    fn cut(&self) {
-        if DUE.load(Ordering::SeqCst) {
-            mark(7);
-            runs(self.level);
-            mark(6);
-        }
-    }
-}
-
-impl<P: FramePort, L: FnMut()> FramePort for Cut<'_, P, L> {
-    fn priority(dscp: Dscp) -> Priority {
-        P::priority(dscp)
-    }
-    fn sleeps(&self, station: Eui48) -> Duration {
-        self.port.sleeps(station)
-    }
-    fn raise(&mut self, destination: Eui48, priority: Priority) -> Raises {
-        let way = self.port.raise(destination, priority);
-        self.cut();
-        way
-    }
-    fn lend(&mut self, write: impl FnOnce(Asked, &mut Slot<'_>) -> Answer) -> Lent {
-        let lent = self.port.lend(write);
-        self.cut();
-        lent
-    }
-    fn flush(&mut self) {
-        self.port.flush();
-        self.cut();
-    }
-}
-
-impl<P: PortWakes, L: FnMut()> PortWakes for Cut<'_, P, L> {
-    fn register(&mut self, cx: &mut Context<'_>) -> Poll<()> {
-        let came = self.port.register(cx);
-        self.cut();
-        came
-    }
-}
-
-impl<P: FrameSource, L: FnMut()> FrameSource for Cut<'_, P, L> {
-    const BRINGER: Bringer = P::BRINGER;
-    type Held = P::Held;
-    type CopyPlace = P::CopyPlace;
-    fn take_places(&mut self, places: impl FnMut() -> Option<P::CopyPlace>) {
-        self.port.take_places(places);
-        self.cut();
-    }
-    fn poll_home(&mut self, cx: &mut Context<'_>, home: impl FnMut(P::CopyPlace)) -> Poll<()> {
-        self.port.poll_home(cx, home)
-    }
-    fn take_frame(
-        &mut self,
-        read: impl FnOnce(EthernetFrameView<'_>, Holding) -> Keep,
-    ) -> Taken<P::Held, P::CopyPlace> {
-        let taken = self.port.take_frame(read);
-        let meanwhile = self.meanwhile.take();
-        if !meanwhile.is_empty() {
-            arrive(&meanwhile);
-        }
-        self.cut();
-        taken
-    }
-    fn link(&self) -> LinkSnapshot {
-        self.port.link()
-    }
-}
-
-/// What wakes the data's level for its network, as a composition joins the two.
-struct NoDraw;
-impl BackoffSource for NoDraw {
-    fn draw(&mut self) -> BackoffDraw {
-        BackoffDraw(0)
-    }
-}
-
-/// The time of a case, as the level reads it.
-struct Moves<'a>(&'a Cell<Instant>);
-impl Clock for Moves<'_> {
-    fn now(&self) -> Instant {
-        self.0.get()
-    }
-}
-impl Timer for Moves<'_> {
-    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
-        pending()
-    }
-}
-
-/// Tells of each pass.
-struct Rounds;
-impl<P, E, V> Reads<P, E, V> for Rounds {
-    fn read(&mut self, _: &P, _: &mut E, _: &mut V, _: &mut Context<'_>) {
-        mark(3);
-    }
-}
-
-/// The bridge's end with its wakes, as the composition joins them.
-struct Joined<'a, 't, B>(&'a mut NetRadio<'t, B>);
-impl<'t, B: Brand + 't> NetworkWake for Joined<'_, 't, B> {
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> NetworkReady {
-        let signal = |polled: Poll<()>| match polled {
-            Poll::Ready(()) => Signal::Raised,
-            Poll::Pending => Signal::Quiet,
-        };
-        NetworkReady {
-            sends: signal(self.0.poll_sends(cx)),
-            receives: signal(self.0.poll_receives(cx)),
-        }
-    }
-}
-impl<'t, B: Brand + 't> Receives<PortLent, PEERS> for Joined<'_, 't, B> {
-    fn round_begins(&mut self) {
-        self.0.round_begins();
-    }
-    type Cell<'n>
-        = <NetRadio<'t, B> as Receives<PortLent, PEERS>>::Cell<'n>
-    where
-        Self: 'n;
-    type Places<'n>
-        = <NetRadio<'t, B> as Receives<PortLent, PEERS>>::Places<'n>
-    where
-        Self: 'n;
-    fn room(&self, peer: Peer<PEERS>) -> Room {
-        Receives::<PortLent, PEERS>::room(&*self.0, peer)
-    }
-    fn give(
-        &mut self,
-        peer: Peer<PEERS>,
-        first: First,
-        most: NonZeroU16,
-    ) -> Gives<Self::Cell<'_>, Self::Places<'_>> {
-        Receives::<PortLent, PEERS>::give(&mut *self.0, peer, first, most)
-    }
-    fn places(&mut self, peer: Peer<PEERS>, most: NonZeroU16) -> GivesPlaces<Self::Places<'_>> {
-        Receives::<PortLent, PEERS>::places(&mut *self.0, peer, most)
-    }
-}
-impl<'t, B: Brand + 't> Sends<PortRoom, PEERS, MSDU> for Joined<'_, 't, B> {
-    const BUFFERS: usize = LENT;
-    type Stands = BelowTheLevel;
-    fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, sleeps: Duration) {
-        self.0.linked(peer, station, sleeps);
-    }
-    fn left(&mut self, peer: Peer<PEERS>) {
-        self.0.left(peer);
-    }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.0.raised()
-    }
-    type Way<'n>
-        = <NetRadio<'t, B> as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
-    where
-        Self: 'n;
-    fn way(&mut self, peer: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
-        Sends::<PortRoom, PEERS, MSDU>::way(&mut *self.0, peer)
-    }
-    fn answer(&mut self) -> Option<GrantAnswer<PortRoom, PEERS, MSDU>> {
-        self.0.answer()
-    }
-}
-
-/// The time of the network, which stands.
-struct Still;
-impl Clock for Still {
-    fn now(&self) -> Instant {
-        Instant::from_micros(1_000_000)
-    }
-}
-impl Timer for Still {
-    fn wait_until(&self, _: Instant) -> impl Future<Output = ()> {
-        pending()
-    }
-}
-
-/// Whether a task was woken.
-struct Flag(AtomicBool);
-impl alloc::task::Wake for Flag {
-    fn wake(self: Arc<Self>) {
-        self.0.store(true, Ordering::SeqCst);
-    }
-}
-
-/// The units that one interrupt tells of, at the most.
-const TOLD: usize = 8;
-
-/// What one go of a case is.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Way {
-    /// So many datagrams of the access point's, which one interrupt tells of, until a program read them.
-    Received(u16),
-    /// As many, and as many again that land as the network takes the first of them.
-    Meanwhile(u16),
-    /// So many datagrams, [`TOLD`] an interrupt, that all land before the network has its turn, and more than there
-    /// are places: until a program read them.
-    Behind(u16),
-    /// As [`Self::Behind`], but the first is lost and comes as the last.
-    Hole(u16),
-    /// So many datagrams that a program gives at once, until the air has ended each of them.
-    Sent(u16),
-    /// So many datagrams more of a program that gives all that it has a credit for: the air ends a chain only as
-    /// nothing more can be given, so the network waits for room all the while.
-    Kept(u16),
-    /// The level is woken, and nobody has anything.
-    Nothing,
-}
-
-fn address(octets: [u8; 6]) -> IndividualAddress {
-    match IndividualAddress::new(Eui48::new(octets)) {
-        Some(address) => address,
-        None => panic!("an individual address"),
-    }
-}
-
 /// A frame of the access point's, numbered `sequence` of TID 0, with `msdu` of `ether_type`.
 fn from_access_point(sequence: u16, ether_type: EtherType, msdu: &[u8]) -> Vec<u8> {
     // QoS Data from the distribution system.
@@ -516,55 +122,6 @@ fn addba() -> Vec<u8> {
     frame
 }
 
-/// The peer's address, told.
-fn arp_answer() -> Vec<u8> {
-    let mut packet = vec![0; arp::PACKET_LEN];
-    let arp = Arp {
-        operation: Operation::Reply,
-        sender_hardware: Eui48::new(ACCESS_POINT),
-        sender_protocol: Ipv4Address::new(PEER_IP),
-        target_hardware: Eui48::new(STATION),
-        target_protocol: Ipv4Address::new(OUR_IP),
-    };
-    if arp.write(&mut packet).is_err() {
-        panic!("the packet has its room");
-    }
-    packet
-}
-
-/// A whole datagram of the peer's for the socket, behind its Ethernet header.
-fn datagram() -> Vec<u8> {
-    let template = UdpFrameTemplate::new(
-        &EthernetHeader {
-            destination: Eui48::new(STATION),
-            source: Eui48::new(ACCESS_POINT),
-            ether_type: EtherType::IPV4,
-        },
-        &Ipv4Fields {
-            services: DsField::from_bytes([0]),
-            total_length: 0,
-            identification: 0,
-            time_to_live: 64,
-            protocol: IpProtocol::UDP,
-            source: Ipv4Address::new(PEER_IP),
-            destination: Ipv4Address::new(OUR_IP),
-        },
-        Ports {
-            source: 9,
-            destination: SERVED,
-        },
-    );
-    let mut frame = vec![5; UDP_FRAME_HEADERS + WHOLE];
-    let Some((head, text)) = frame.split_first_chunk_mut::<UDP_FRAME_HEADERS>() else {
-        panic!("the headers are there");
-    };
-    let Ok(sum) = template.write(head, WHOLE, 1) else {
-        panic!("the lengths fit");
-    };
-    UdpFrameTemplate::close(head, sum.with(text));
-    frame.split_off(14)
-}
-
 /// An HT rate at which a whole chain of whole frames lasts 3 ms.
 const HT: HtRate = {
     let Some(mcs) = HtMcs::new(7) else {
@@ -575,6 +132,24 @@ const HT: HtRate = {
         None => panic!("HT has 40 MHz"),
     }
 };
+
+/// The station's radio, whose one station is the access point.
+struct OfAStation;
+impl Whose for OfAStation {
+    const OWN: [u8; 6] = STATION;
+    fn station(_: u8) -> ([u8; 6], [u8; 4]) {
+        (ACCESS_POINT, [192, 0, 2, 2])
+    }
+    fn frame(_: u8, _: [u8; 6], sequence: u16, ether_type: EtherType, msdu: &[u8]) -> Vec<u8> {
+        from_access_point(sequence, ether_type, msdu)
+    }
+    fn addba(_: u8) -> Vec<u8> {
+        addba()
+    }
+    fn power(_: u8, _: Power, _: u16) -> Vec<u8> {
+        panic!("an access point does not sleep")
+    }
+}
 
 type OfTheLife<'id> = (
     Stopped<'id>,
@@ -841,255 +416,37 @@ fn station<'id, B: Brand, R, S, U>(
         level: &level,
         meanwhile: &meanwhile,
     };
-    plays(right, &mut cut, (&level, &meanwhile), &now, way);
-}
-
-/// The network of a station over `port`, its program, and the case.
-fn plays<'t, 'p: 't, B: Brand + 't, L: FnMut() + 't>(
-    right: NetworkClaim<B>,
-    port: &mut Cut<'p, &'t mut NetPort<'t, B>, L>,
-    (level, meanwhile): (&RefCell<L>, &RefCell<Vec<Vec<u8>>>),
-    now: &Cell<Instant>,
-    way: Way,
-) {
-    let table = Box::leak(Box::new(Storage::<'t, B>::uninit()));
-    let Ok(terms) = TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)) else {
-        panic!("an acknowledgement waits less than half a second");
-    };
-    let blocks = Box::leak(Box::new(BlockStorage::<'t, SIZE, { Shape::POOL }>::uninit()));
-    let Born {
-        brand,
-        pool,
-        tcp,
-        seats,
-    }: Born<'_, '_, _, Shape, SIZE, 1> = born(right, blocks, table, terms, Secret::new([1, 2]));
-    let (Ok(ipv4), Some(age), Some(places)) = (
+    let (Ok(ipv4), Some(age)) = (
         Ipv4::new(
             Ipv4Address::new(OUR_IP),
             PrefixLength::constant::<24>(),
             None,
         ),
         Age::new(Duration::from_secs(5)),
-        CopyPlaces::<SIZE>::new(Mtu::ETHERNET),
     ) else {
         panic!("the network's numbers fit");
     };
-    let (_stop, stop) = Box::leak(Box::new(StopLane::empty())).split();
-    let (seats, _server) = seats.open(SeatStorage::<'t, 't, B, SIZE, 1>::place(Box::leak(
-        Box::new_uninit(),
-    )));
-    let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
-    let room: &mut RoomOf<Net<'t, B, Cut<'p, &'t mut NetPort<'t, B>, L>>> =
-        Box::leak(Box::default());
-    let (mut service, mut udp): (_, Udp<'t, B>) = Service::place_with::<Shape, 1>(
-        room,
-        Opening {
-            brand,
-            pool,
-            interface: Interface::new(Eui48::new(STATION), ipv4, Mtu::ETHERNET, age),
-            tcp,
-            memory: MemoryPolicy::KEEP,
-            turn: LongestTurn::CHAIN,
-            stop,
-            producer: (),
-            diagnostics: (),
-            seats,
-        },
-        Group::shared(),
-        lanes,
+    let interface: Interface = Interface::new(Eui48::new(STATION), ipv4, Mtu::ETHERNET, age);
+    plays::<OfAStation, _, _, _>(
+        (right, interface),
+        &mut cut,
+        (&level, &meanwhile),
+        &now,
+        (way, 1),
     );
-    service.copy_into(Group::shared(), places);
-
-    let flag = Arc::new(Flag(AtomicBool::new(true)));
-    let waker = Waker::from(flag.clone());
-    let mut cx = Context::from_waker(&waker);
-    let mut events = ();
-    let mut serves = pin!(service.run(port, &Still, &mut events));
-    // What is due goes first, and then what was woken, until nothing is left: a hart's order.
-    macro_rules! rests {
-        () => {
-            loop {
-                runs(level);
-                if !flag.0.swap(false, Ordering::SeqCst) {
-                    break;
-                }
-                mark(6);
-                let _ = serves.as_mut().poll(&mut cx);
-                mark(7);
-            }
-        };
-    }
-    // The air takes what is published and ends it, until nothing more comes of it.
-    macro_rules! airs {
-        () => {
-            loop {
-                if airs() == Air::Nothing {
-                    break;
-                }
-                interrupts();
-                DUE.store(true, Ordering::SeqCst);
-                rests!();
-            }
-        };
-    }
-    let mut sequence = 0;
-    let mut next = |ether_type, msdu: &[u8]| {
-        sequence += 1;
-        from_access_point(sequence, ether_type, msdu)
-    };
-    DUE.store(true, Ordering::SeqCst);
-    rests!();
-    arrive(&[addba()]);
-    rests!();
-    airs!();
-    // The peer's address is asked for by the first datagram, and told.
-    let to = Remote {
-        address: Ipv4Address::new(PEER_IP),
-        port: 9,
-    };
-    let sends = |udp: &mut Udp<'t, B>| {
-        let credit = pin!(udp.credit()).poll(&mut Context::from_waker(Waker::noop()));
-        if credit.is_pending() {
-            return false;
-        }
-        let Ok(Some(mut block)) = udp.try_reserve() else {
-            return false;
-        };
-        if block.set_length(WHOLE).is_err() || udp.send(to, block).is_err() {
-            panic!("it has a credit");
-        }
-        true
-    };
-    while !sends(&mut udp) {
-        flag.0.store(true, Ordering::SeqCst);
-        rests!();
-    }
-    rests!();
-    airs!();
-    arrive(&[next(EtherType::ARP, &arp_answer())]);
-    rests!();
-    airs!();
-    let text = datagram();
-    if let Way::Sent(_) | Way::Kept(_) = way {
-        udp.reserve_ahead(AHEAD);
-        rests!();
-    }
-    for go in 1..=WARM + COUNTED {
-        now.set(now.get().saturating_add(Duration::from_millis(1)));
-        match way {
-            Way::Received(at_once)
-            | Way::Meanwhile(at_once)
-            | Way::Behind(at_once)
-            | Way::Hole(at_once) => {
-                let mut frames = |count| -> Vec<_> {
-                    (0..count).map(|_| next(EtherType::IPV4, &text)).collect()
-                };
-                let mut first = frames(at_once);
-                if let Way::Hole(_) = way {
-                    first.rotate_left(1);
-                }
-                let mut left = at_once;
-                if let Way::Meanwhile(_) = way {
-                    meanwhile.replace(frames(at_once));
-                    left += at_once;
-                }
-                if go > WARM {
-                    mark(1);
-                }
-                match way {
-                    Way::Behind(_) | Way::Hole(_) => {
-                        for told in first.chunks(TOLD) {
-                            arrive(told);
-                            runs(level);
-                        }
-                    }
-                    Way::Received(_)
-                    | Way::Meanwhile(_)
-                    | Way::Sent(_)
-                    | Way::Kept(_)
-                    | Way::Nothing => {
-                        arrive(&first);
-                    }
-                }
-                rests!();
-                while let Some(arrival) = udp.try_receive() {
-                    let Arrival::Datagram(datagram) = arrival else {
-                        panic!("each of ours arrived");
-                    };
-                    if datagram.block.octets().len() != WHOLE {
-                        panic!("a datagram is whole");
-                    }
-                    left -= 1;
-                    drop(datagram);
-                    rests!();
-                }
-                if left != 0 {
-                    panic!("a program reads all that came");
-                }
-            }
-            Way::Nothing => {
-                if go > WARM {
-                    mark(1);
-                }
-                DUE.store(true, Ordering::SeqCst);
-                rests!();
-            }
-            Way::Sent(at_once) => {
-                if go > WARM {
-                    mark(1);
-                }
-                let mut left = at_once;
-                while left != 0 {
-                    if sends(&mut udp) {
-                        left -= 1;
-                    } else {
-                        rests!();
-                    }
-                }
-                rests!();
-                airs!();
-            }
-            Way::Kept(more) => {
-                if go > WARM {
-                    mark(1);
-                }
-                let mut left = more;
-                while left != 0 {
-                    if sends(&mut udp) {
-                        left -= 1;
-                        continue;
-                    }
-                    rests!();
-                    if sends(&mut udp) {
-                        left -= 1;
-                        continue;
-                    }
-                    if airs() == Air::Nothing {
-                        panic!("a chain is published");
-                    }
-                    interrupts();
-                    DUE.store(true, Ordering::SeqCst);
-                    rests!();
-                }
-            }
-        }
-        if go > WARM {
-            mark(2);
-        }
-    }
 }
 
 cases! {
     station_nothing: Way::Nothing, 1, 1_u16;
-    station_received_1: Way::Received(1), 1, 1_u16;
-    station_received_4_at_once: Way::Received(4), 1, 4_u16;
-    station_received_8_at_once: Way::Received(8), 1, 8_u16;
+    station_received_1: Way::Received(1, 1), 1, 1_u16;
+    station_received_4_at_once: Way::Received(4, 1), 1, 4_u16;
+    station_received_8_at_once: Way::Received(8, 1), 1, 8_u16;
     station_received_8_and_8_meanwhile: Way::Meanwhile(8), 1, 16_u16;
     station_received_48_behind: Way::Behind(48), 1, 48_u16;
     station_received_24_behind: Way::Behind(24), 1, 24_u16;
     station_received_24_behind_a_hole: Way::Hole(24), 1, 24_u16;
-    station_sent_1: Way::Sent(1), 1, 1_u16;
-    station_sent_4_at_once: Way::Sent(4), 1, 4_u16;
-    station_sent_32_at_once: Way::Sent(32), 1, 32_u16;
+    station_sent_1: Way::Sent(1, 1), 1, 1_u16;
+    station_sent_4_at_once: Way::Sent(4, 1), 1, 4_u16;
+    station_sent_32_at_once: Way::Sent(32, 1), 1, 32_u16;
     station_sent_32_more: Way::Kept(32), 1, 32_u16;
 }

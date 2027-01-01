@@ -26,6 +26,12 @@ path = "src/station.rs"
 test = false
 bench = false
 
+[[bin]]
+name = "oer-tools-test-passes-access-point"
+path = "src/served.rs"
+test = false
+bench = false
+
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-soc-espressif-esp32s31-composition = { path = "../../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../soc/espressif/family/interrupt-table" }

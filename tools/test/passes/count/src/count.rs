@@ -42,8 +42,8 @@ const RUNS: Runs = Runs::base()
 
 /// Where a case returns to: no segment holds it.
 const SENTINEL: u32 = 0xffff_fff0;
-/// Far above what any case runs: the program stays in a loop.
-const MOST: u64 = 100_000_000;
+/// Far above what any case runs, 250 million of an access point that sends to fifteen clients: the program stays in a loop.
+const MOST: u64 = 400_000_000;
 /// The octets of a line of the code's cache.
 use oer_ip_espressif_cache_block::LINE_BYTES as LINE;
 
