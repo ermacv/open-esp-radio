@@ -48,6 +48,7 @@ use oer_soc_espressif_esp32s31_ieee80211::{
 };
 use oer_tools_test_passes_told::BEACONS;
 
+use crate::bss;
 use crate::clients;
 use crate::port::{Caps, ChipPort};
 use crate::radio::Session;
@@ -283,7 +284,7 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         0
     };
     if dtim != 0 {
-        let facts = clients::says(dtim);
+        let facts = bss::says(dtim);
         let start = BssCommand::Start(BssTickets::of(bss.tickets).start, facts, BssKeys::Open);
         let (ticket, word) = start.part();
         begins.send(ticket, word);

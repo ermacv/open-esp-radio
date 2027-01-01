@@ -13,6 +13,9 @@ extern crate alloc;
 static HEAP: emballoc::Allocator<0x20_0000> = emballoc::Allocator::new();
 
 #[cfg(target_arch = "riscv32")]
+#[path = "served/bss.rs"]
+mod bss;
+#[cfg(target_arch = "riscv32")]
 #[path = "served/clients.rs"]
 mod clients;
 #[cfg(target_arch = "riscv32")]
