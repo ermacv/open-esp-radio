@@ -434,8 +434,8 @@ pub struct Router {
     pub lan_address: Option<std::net::Ipv4Addr>,
 }
 
-/// `[phone]`: a person's phone on this host's USB, worked over ADB in its
-/// Wi-Fi settings alone.
+/// `[phone]`: a person's phone on this host's USB, worked over ADB by the
+/// commands of its Wi-Fi.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Phone {

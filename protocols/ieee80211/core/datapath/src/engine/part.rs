@@ -55,7 +55,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Station, Stopped, TxContender, TxTypes, UnitHandle,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
-use oer_protocols_ieee80211_core_upper_mac::peers::{PeerSet, PeerTable};
+use oer_protocols_ieee80211_core_upper_mac::peers::{Found, PeerSet, PeerTable};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
@@ -2642,8 +2642,11 @@ impl<
             query.into_iter().chain(idle)
         };
         #[cfg(test)]
-        assert!(self.looked().flat_map(of_link).min() == self.plane.each().flat_map(of_link).min());
-        let peers = self.looked().flat_map(of_link);
+        assert!(
+            self.linked_of(self.times()).flat_map(of_link).min()
+                == self.plane.each().flat_map(of_link).min()
+        );
+        let peers = self.linked_of(self.times()).flat_map(of_link);
         let quiet = self.plane.quiet_until();
         [
             self.agreements.deadline(),
@@ -2753,6 +2756,11 @@ impl<
         self.plane.looks().or(self.keys.looks()).or(owed)
     }
 
+    /// Those who may have a time, or whose watch may have something to say: [`Self::looks`], and who has a time alone.
+    pub(super) fn times(&self) -> PeerSet<COUNT> {
+        self.looks().or(self.plane.timed())
+    }
+
     /// The linked peers that a pass does not look at: the tests ask them what it does not.
     #[cfg(test)]
     fn left_out(&self) -> impl Iterator<Item = PeerOf<I, COUNT>> {
@@ -2762,34 +2770,45 @@ impl<
             .filter(move |peer| !looks.has(peer.index()))
     }
 
-    /// The same that are linked, in their order.
-    fn looked(&self) -> impl Iterator<Item = (PeerOf<I, COUNT>, &Linked<Kept<Pace>>)> {
-        let peers = self.looks().each().map(PeerOf::of_index);
+    /// Those of `peers` that are linked, in their order.
+    fn linked_of(
+        &self,
+        peers: PeerSet<COUNT>,
+    ) -> impl Iterator<Item = (PeerOf<I, COUNT>, &Linked<Kept<Pace>>)> {
+        let peers = peers.each().map(PeerOf::of_index);
         peers.filter_map(|peer| Some((peer, self.plane.linked(peer)?)))
     }
 
-    /// Of those that were changed a pass looks at the plain no more. Such a peer has no link, or it carries
-    /// and listens, no write of its key waits, it is owed nothing and asked nothing, no number of it is
-    /// waited for, and its watch has neither a time nor anything to say.
+    /// Look at those that were changed: one of three is so of each ([`Found`]).
+    ///
+    /// - **Plain**: it has no link, or it carries and listens, no write of its key waits, it is owed nothing and asked
+    ///   nothing, no number of it is waited for, and its watch has neither a time nor anything to say. No walk asks it.
+    /// - **Timed**: the same, but that its watch has a time. The first deadline and the watch ask it ([`Self::times`]).
+    /// - **Other**: every walk asks it ([`Self::looks`]).
     fn finds_plain(&mut self) {
-        self.plane.plain(|linked| {
+        self.plane.find(|linked| {
             let kept = &linked.kept;
-            let watch = match kept.watch {
-                Watch::Nothing => true,
-                Watch::Out { of, idle } => {
-                    idle.is_none() && linked.wants().both(of) == Priorities::EMPTY
-                }
-                Watch::Says(_) => false,
-            };
-            watch
-                && kept.carriage == Carriage::Carrying
+            let plain = kept.carriage == Carriage::Carrying
                 && kept.sleep == Sleep::Awake
                 && kept.query == Query::Nothing
                 && !matches!(linked.numbers.hold(), Hold::Draining(_))
-                && linked.bar_owed().is_none()
+                && linked.bar_owed().is_none();
+            match kept.watch {
+                _ if !plain => Found::Other,
+                Watch::Nothing => Found::Plain,
+                Watch::Out { of, .. } if linked.wants().both(of) != Priorities::EMPTY => {
+                    Found::Other
+                }
+                Watch::Out { idle: None, .. } => Found::Plain,
+                Watch::Out { idle: Some(_), .. } => Found::Timed,
+                Watch::Says(_) => Found::Other,
+            }
         });
-        self.keys.plain(|key| key.is() != KeyIs::Writing);
-        self.agreements.plain();
+        self.keys.find(|key| match key.is() {
+            KeyIs::Writing => Found::Other,
+            KeyIs::Empty | KeyIs::Installed => Found::Plain,
+        });
+        self.agreements.finds_plain();
     }
 
     /// [`Self::looks`] by the names over the radio.
@@ -2843,8 +2862,11 @@ impl<
             linked.kept.carriage == Carriage::Carrying && linked.kept.sleep != Sleep::Awake
         };
         #[cfg(test)]
-        assert_eq!(self.looked().any(sleeps), self.plane.each().any(sleeps));
-        let sleeps = self.looked().any(sleeps);
+        assert_eq!(
+            self.linked_of(self.looks()).any(sleeps),
+            self.plane.each().any(sleeps)
+        );
+        let sleeps = self.linked_of(self.looks()).any(sleeps);
         if sleeps { Sleeper::One } else { Sleeper::None }
     }
 
@@ -3056,31 +3078,47 @@ impl<
     /// Once a pass: the sets are compared, and the agreements are read only as the first of them may
     /// have been idle for too long.
     pub(super) fn watched(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
-        let goes = self.goes(peer) == Goes::All && self.sealed(peer);
         // To change it is to have it looked at again: it is read first.
-        let Some(linked) = self.plane.linked(peer) else {
-            return;
-        };
+        if let Some(next) = self.watch_next(peer, now)
+            && let Some(linked) = self.plane.linked_mut(peer)
+        {
+            linked.kept.watch = next;
+        }
+    }
+
+    /// What the watch of `peer` is at `now`, where it is another than it was.
+    fn watch_next(&self, peer: PeerOf<I, COUNT>, now: Instant) -> Option<Watch> {
+        let goes = self.goes(peer) == Goes::All && self.sealed(peer);
+        let linked = self.plane.linked(peer)?;
         let Watch::Out { of, idle } = linked.kept.watch else {
-            return;
+            return None;
         };
         let over = match idle {
             Some(until) if until <= now => linked.idle(of, now),
             Some(_) | None => Priorities::EMPTY,
         };
         let wants = linked.wants().both(of);
-        let next = if over != Priorities::EMPTY {
-            Watch::Says(Watched::Idle(over))
+        if over != Priorities::EMPTY {
+            Some(Watch::Says(Watched::Idle(over)))
         } else if goes && wants != Priorities::EMPTY {
-            Watch::Says(Watched::Wants(wants))
+            Some(Watch::Says(Watched::Wants(wants)))
         } else if idle.is_some_and(|until| until <= now) {
             let idle = linked.idle_until(of);
-            Watch::Out { of, idle }
+            Some(Watch::Out { of, idle })
         } else {
-            return;
-        };
-        if let Some(linked) = self.plane.linked_mut(peer) {
-            linked.kept.watch = next;
+            None
+        }
+    }
+
+    /// Whoever is not among [`Self::times`] has nothing to say at `now`.
+    #[cfg(test)]
+    pub(super) fn watched_all(&self, now: Instant) {
+        let times = self.times();
+        for peer in self.plane.links().filter(|peer| !times.has(peer.index())) {
+            assert!(
+                self.watch_next(peer, now).is_none(),
+                "{peer:?} was not looked at"
+            );
         }
     }
 
@@ -3228,7 +3266,7 @@ impl<
             return;
         }
         let last = self.served.index().get();
-        let peers = || self.looked().map(|(peer, _)| peer);
+        let peers = || self.linked_of(self.looks()).map(|(peer, _)| peer);
         let behind = peers().filter(|peer| peer.index().get() > last);
         let before = peers().filter(|peer| peer.index().get() <= last);
         #[cfg(test)]

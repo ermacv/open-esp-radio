@@ -320,7 +320,7 @@ fn a_laptop_operation_keeps_its_form() {
 #[test]
 fn a_phone_operation_and_its_results_keep_their_forms() {
     use oer_lab_records::phone::{
-        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneLink, PhoneOperation,
+        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneKey, PhoneLink, PhoneOperation,
         PhoneSecurity, PhoneWifi,
     };
     let address = Ipv4Addr::new(10, 0, 0, 1);
@@ -342,12 +342,13 @@ fn a_phone_operation_and_its_results_keep_their_forms() {
     );
     let join = PhoneOperation::Join {
         ssid: "s".to_owned(),
-        passphrase: Some("a-secret".to_owned()),
+        by: PhoneKey::Wpa3("a-secret".to_owned()),
     };
     form(
         &join,
-        r#"{"phone":"join","ssid":"s","passphrase":"a-secret"}"#,
+        r#"{"phone":"join","ssid":"s","by":{"wpa3":"a-secret"}}"#,
     );
+    form(&PhoneKey::Open, r#""open""#);
     assert!(!format!("{join:?}").contains("a-secret"));
     form(
         &PhoneOperation::Ping {
