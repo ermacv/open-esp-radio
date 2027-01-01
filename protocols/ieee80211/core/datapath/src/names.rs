@@ -186,12 +186,17 @@ impl<const COUNT: usize> PeerSet<COUNT> {
     };
 
     /// Every place of the table.
-    #[cfg(test)]
     pub(crate) const ALL: Self = {
         let Self(none) = Self::EMPTY;
         // The table has a place, or no index of it is made.
         Self(!none >> (u32::BITS as usize - COUNT))
     };
+
+    /// Those whose bit of `bits` is set, of the places of the table alone.
+    pub(crate) const fn from_bits(bits: u32) -> Self {
+        let Self(every) = Self::ALL;
+        Self(bits & every)
+    }
 
     fn bit(place: Index<COUNT>) -> u32 {
         1_u32.wrapping_shl(u32::from(place.to_u8()))
