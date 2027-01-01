@@ -129,6 +129,10 @@ point.**
   (`sae::responder`). They compute on a curve engine outside the machine:
   `ApAction::Compute` is started with the right to ask (`AccessPointTypes::Curve`), and `computed` brings its
   completion and the right again.
+- The RSNXE does not say SSID protection (bit 21, IEEE Std 802.11-2024, Table 9-373), and Message 3 does not name the
+  network: the standard makes it a capability and asks nobody for it. It would save nobody here, for the name is in a
+  pre-shared key and in an element made by hash to element, a client that is able to hash to element and comes by the loop
+  is refused, and one from which the RSNXE was hidden finds it in Message 3.
 - A station whose Confirm verified has a place, or is refused by its Confirm
   with status 17. Its PMK stays in the PMKSA cache of the run, ten of them.
   With more clients than that proving themselves at once, one whose PMK was

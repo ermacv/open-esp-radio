@@ -11,6 +11,7 @@ fn profile(security: StationSecurity) -> StationProfile {
         security,
         address: StationAddress::Dhcp,
         power: StationPower::Awake,
+        tells: StationTells::Events,
     }
 }
 
@@ -229,4 +230,29 @@ fn a_failure_names_the_refusals_and_nobody() {
             "SSID-TEMP-DISABLED reason=WRONG_KEY"
         ]
     );
+}
+
+/// Only who is asked for it runs at the level that names the keys, and a key is told by its identifier alone.
+#[test]
+fn a_client_tells_of_the_igtk_that_it_was_given_where_it_is_asked_for_it() {
+    for (tells, runs) in [
+        (StationTells::Events, "exec wpa_supplicant -i sta7 "),
+        (StationTells::Keys, "exec wpa_supplicant -d -i sta7 "),
+    ] {
+        let client = Client::new(&StationProfile {
+            tells,
+            ..profile(StationSecurity::Wpa2)
+        });
+        let script = place(Routing::Shared).start_script(&client.unwrap());
+        assert!(script.contains(runs), "{script}");
+    }
+    for (line, id) in [
+        ("sta7: WPA: IGTK keyid 4 pn 000000000000", Some(4)),
+        ("WPA: IGTK keyid 5 pn 010000000000", Some(5)),
+        ("sta7: WPA: BIGTK keyid 6 pn 000000000000", None),
+        ("sta7: WPA: Failed to configure IGTK to the driver", None),
+        ("IGTK in EAPOL-Key - hexdump(len=28): [REMOVED]", None),
+    ] {
+        assert_eq!(igtk_of(line), id, "{line}");
+    }
 }

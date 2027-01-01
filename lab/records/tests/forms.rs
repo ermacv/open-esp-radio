@@ -840,7 +840,7 @@ fn a_station_s_membership_keeps_its_form() {
         router::{EchoCount, RouterChannelWidth, RouterOperation},
         station::{
             StationAddress, StationJoined, StationLeft, StationPower, StationProfile,
-            StationSecurity, StationTried,
+            StationSecurity, StationTells, StationTried,
         },
     };
     let address = core::net::Ipv4Addr::new(192, 0, 2, 8);
@@ -853,13 +853,14 @@ fn a_station_s_membership_keeps_its_form() {
         security,
         address,
         power: StationPower::Awake,
+        tells: StationTells::Events,
     };
     let laptop = LaptopOperation::Join {
         profile: profile(StationSecurity::Wpa3, StationAddress::Dhcp),
     };
     form(
         &laptop,
-        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp","power":"awake"}}"#,
+        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp","power":"awake","tells":"events"}}"#,
     );
     assert!(!format!("{laptop:?}").contains("a-secret"));
     let router = RouterOperation::Join {
@@ -875,7 +876,7 @@ fn a_station_s_membership_keeps_its_form() {
     };
     form(
         &router,
-        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}},"power":"awake"},"forward_host":"192.0.2.8"}"#,
+        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}},"power":"awake","tells":"events"},"forward_host":"192.0.2.8"}"#,
     );
     assert!(!format!("{router:?}").contains("a-secret"));
     let many = RouterOperation::JoinMany {
@@ -886,7 +887,7 @@ fn a_station_s_membership_keeps_its_form() {
     };
     form(
         &many,
-        r#"{"router":"join-many","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"awake"},"clients":15,"held":{"ht":{"mcs":7}},"forward_host":"192.0.2.8"}"#,
+        r#"{"router":"join-many","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"awake","tells":"events"},"clients":15,"held":{"ht":{"mcs":7}},"forward_host":"192.0.2.8"}"#,
     );
     assert!(!format!("{many:?}").contains("a-secret"));
     form(
@@ -918,7 +919,7 @@ fn a_station_s_membership_keeps_its_form() {
     };
     form(
         &tries,
-        r#"{"laptop":"try","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"saves"},"seconds":15}"#,
+        r#"{"laptop":"try","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"saves","tells":"events"},"seconds":15}"#,
     );
     assert!(!format!("{tries:?}").contains("a-secret"));
     form(&StationSecurity::Wpa2Unprotected, r#""wpa2-unprotected""#);
@@ -934,7 +935,18 @@ fn a_station_s_membership_keeps_its_form() {
             joins: 1,
             sent: 2,
             received: 3,
+            igtk: None,
         },
         r#"{"joins":1,"sent":2,"received":3}"#,
     );
+    form(
+        &StationLeft {
+            joins: 1,
+            sent: 2,
+            received: 3,
+            igtk: Some(4),
+        },
+        r#"{"joins":1,"sent":2,"received":3,"igtk":4}"#,
+    );
+    form(&StationTells::Keys, r#""keys""#);
 }
