@@ -87,6 +87,31 @@ pub struct Came {
     /// the installation machine.
     pub port: Facts,
     pub network: NetworkReady,
+    pub clock: Clock,
+}
+
+/// What is known of the engine's deadline ([`Engine::deadline`]) as a pass begins. What the pass does before it reads this
+/// may move the deadline: a later one costs a section that finds nothing due, and a nearer one is the next [`wait`]'s.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Clock {
+    /// Nobody asked: something had come before a wait for it.
+    #[default]
+    NotAsked,
+    /// The wait was for it, or for no time, and it had not come as the sources were asked.
+    Ahead,
+    /// It had come.
+    Came,
+}
+
+impl Clock {
+    /// What `deadline` is at `now`.
+    fn of(deadline: Option<Instant>, now: Instant) -> Self {
+        if deadline.is_some_and(|at| at <= now) {
+            Self::Came
+        } else {
+            Self::Ahead
+        }
+    }
 }
 
 impl Came {
@@ -100,6 +125,7 @@ impl Came {
         Self {
             port: port.poll_facts(cx, now),
             network: network.poll_ready(cx),
+            clock: Clock::NotAsked,
         }
     }
 
@@ -168,7 +194,8 @@ where
     if owed == Rest::Round || !came.is_empty() {
         return came;
     }
-    let deadline = wake_at(engine.deadline(), port.deadline());
+    let due = engine.deadline();
+    let deadline = wake_at(due, port.deadline());
     pinned!(mut time = async {
         match deadline {
             Some(at) => timer.wait_until(at).await,
@@ -183,7 +210,10 @@ where
             woken = true;
             return Poll::Pending;
         }
-        Poll::Ready(Came::poll(port, network, cx, timer.now()).worked_on(reading))
+        let now = timer.now();
+        let mut came = Came::poll(port, network, cx, now).worked_on(reading);
+        came.clock = Clock::of(due, now);
+        Poll::Ready(came)
     })
     .await
 }
@@ -238,8 +268,11 @@ where
         (Signal::Quiet, Signal::Raised) => engine.returned(turn),
         (Signal::Quiet, Signal::Quiet) => Rest::Event,
     });
-    // Asked now: the round may have moved it.
-    if engine.deadline().is_some_and(|at| at <= turn.now) {
+    let clock = match came.clock {
+        Clock::NotAsked => Clock::of(engine.deadline(), turn.now),
+        asked @ (Clock::Ahead | Clock::Came) => asked,
+    };
+    if clock == Clock::Came {
         rest = rest.and(engine.due(turn));
     }
     // What the port ended was followed by the same.

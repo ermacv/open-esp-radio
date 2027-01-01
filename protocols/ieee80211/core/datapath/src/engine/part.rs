@@ -50,9 +50,9 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress, TwoAddresses};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, Behind, DataPlanePort, GroupSlot, HardwareIs, InterfaceRole, ManagementTxPlan,
-    OnChannel, OpenGate, PairwiseSlot, PortBase, Prepared, QueueNow, ReceivePort, SentOf, Single,
-    Station, Stopped, TxContender, TxTypes, UnitHandle,
+    AccessPoint, Behind, DataPlanePort, GroupSlot, HardwareIs, ManagementTxPlan, OnChannel,
+    OpenGate, PairwiseSlot, PortBase, Prepared, QueueNow, ReceivePort, SentOf, Single, Station,
+    Stopped, TxContender, TxTypes, UnitHandle,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
 use oer_protocols_ieee80211_core_upper_mac::peers::{Found, PeerSet, PeerTable};
@@ -454,8 +454,8 @@ pub trait Parts<
     /// What of `peer`'s data goes now.
     fn goes(&self, peer: Peer<PEERS>) -> Goes;
 
-    /// The queues behind whose data a controller has a frame that waits.
-    fn gives(&self) -> QueueSet<PEERS>;
+    /// Put the queues behind whose data a controller has a frame that waits into `into`, which seldom has one.
+    fn gives(&self, into: &mut QueueSet<PEERS>);
 
     /// Whether a reply of a receive agreement or our SA Query Request waits for `peer`, owed or laid
     /// and not on the air.
@@ -470,9 +470,11 @@ pub trait Parts<
         Beaten::AsBefore
     }
 
-    /// Take the access point's queues out of `going` while a beacon of it goes at `now`: they wait for
-    /// its end.
-    fn rest_behind(&self, _going: &mut QueueSet<PEERS>, _now: Instant) {}
+    /// The peers whose data rests while a beacon of the access point goes at `now`, its clients and the group: they wait
+    /// for its end.
+    fn rest_behind(&self, _now: Instant) -> PeerSet<PEERS> {
+        PeerSet::EMPTY
+    }
 
     /// The poll of `peer`, which sleeps, is `next`.
     fn poll_is(&mut self, peer: Peer<PEERS>, next: Retrieval);
@@ -518,10 +520,10 @@ pub trait Parts<
     /// ([`DataPlane::tid`]).
     fn tid(&self, peer: Peer<PEERS>, asked: WmmUserPriority) -> Option<WmmUserPriority>;
 
-    /// The queues of `among` that buffers are granted for: whose TID is not named, whose
+    /// `queue`, when buffers are granted for it: whose TID is not named, whose
     /// link has its key when it is protected, and whose client has no answer to a poll on its
     /// way.
-    fn grantees(&self, among: &QueueSet<PEERS>) -> QueueSet<PEERS>;
+    fn grantee(&self, queue: QueueId<PEERS>) -> Option<QueueId<PEERS>>;
 
     /// How long the front of `queue`'s next frame is, when a buffer may be lent for it
     /// ([`DataPlane::may_lend`]).
@@ -581,7 +583,7 @@ pub trait Parts<
     fn completed<E, D>(
         &mut self,
         port: &mut P,
-        may: &QueueSet<PEERS>,
+        may: [Option<QueueId<PEERS>>; 4],
         starting: &mut Turns<'_, D>,
         events: &mut E,
     ) -> Option<Completed<P::Ack, P::BlockAck, P::Denial, PEERS>>
@@ -626,14 +628,14 @@ pub trait Parts<
         WindowIs::Shut
     }
 
-    /// The queues that wait for the group's: the clients', while its window is open and a frame
+    /// The peers whose data waits for the group's: the clients, while its window is open and a frame
     /// of it is on the air, may go, or is being written: all of the group's frames go before any
     /// frame to one client (IEEE Std 802.11-2024, 11.2.3.4).
     ///
     /// The wait for a frame that is being written has its bound: the buffer is lent as the frame
     /// before it goes, so the network has the whole flight of that one to answer.
-    fn behind(&self, _port: &P) -> QueueSet<PEERS> {
-        QueueSet::EMPTY
+    fn behind(&self, _port: &P) -> PeerSet<PEERS> {
+        PeerSet::EMPTY
     }
 
     /// End the group's link ([`GroupPeer::unlink`]).
@@ -924,19 +926,14 @@ macro_rules! of_one_part {
             )
         }
 
-        fn grantees(&self, among: &QueueSet<$peers>) -> QueueSet<$peers> {
-            let mut takes = QueueSet::EMPTY;
-            for queue in among.each() {
-                if $at!(
-                    self,
-                    queue.peer(),
-                    |part, own| part.takes_grants(own.queue(queue.tid())),
-                    |ap, group| group.goes(ap.rule.is(), ap.sleeper()) != Goes::Nothing
-                ) {
-                    takes.insert(queue);
-                }
-            }
-            takes
+        fn grantee(&self, queue: QueueId<$peers>) -> Option<QueueId<$peers>> {
+            let takes = $at!(
+                self,
+                queue.peer(),
+                |part, own| part.takes_grants(own.queue(queue.tid())),
+                |ap, group| group.goes(ap.rule.is(), ap.sleeper()) != Goes::Nothing
+            );
+            takes.then_some(queue)
         }
 
         fn may_lend(&self, port: &P, queue: QueueId<$peers>) -> Option<FrontLength> {
@@ -1119,7 +1116,7 @@ macro_rules! of_one_part {
         fn completed<E, D>(
             &mut self,
             port: &mut P,
-            may: &QueueSet<$peers>,
+            may: [Option<QueueId<$peers>>; 4],
             starting: &mut Turns<'_, D>,
             events: &mut E,
         ) -> Option<Completed<P::Ack, P::BlockAck, P::Denial, $peers>>
@@ -1158,9 +1155,9 @@ macro_rules! of_one_part {
                 let start = $at!(
                     parts,
                     ready.peer(),
-                    |part, own| Some(own).filter(|_| may.has(ready)).and_then(|own| part
-                        .plane
-                        .starts(
+                    |part, own| Some(own)
+                        .filter(|_| may.contains(&Some(ready)))
+                        .and_then(|own| part.plane.starts(
                             own.queue(ready.tid()),
                             &behind.ready,
                             role,
@@ -1333,24 +1330,27 @@ macro_rules! of_the_group {
             let $parts = self;
             let _ = $ap;
             let queue = QueueId::new(names::group(), GROUP_TID);
-            $group.end_window(queue, port, more_than(queues, port, queue.peer(), 0));
+            if $group.window() == WindowIs::Open {
+                $group.end_window(queue, port, more_than(queues, port, queue.peer(), 0));
+            }
         }
 
-        fn behind(&self, port: &P) -> QueueSet<PEERS> {
+        fn behind(&self, port: &P) -> PeerSet<PEERS> {
             let $parts = self;
+            if $group.window() == WindowIs::Shut {
+                return PeerSet::EMPTY;
+            }
             let queue = QueueId::new(names::group(), GROUP_TID);
-            let mut behind = QueueSet::EMPTY;
             // A group that has no buffer, or no key, lets the clients go: their frames may have
             // every buffer, and a key comes when its controller brings one.
             let on_air = port.queue(queue.list()).out.get() != 0;
             let may_go =
                 here(port, queue) != 0 && $group.goes($ap.rule.is(), $ap.sleeper()) == Goes::First;
-            if $group.window() == WindowIs::Open && (on_air || may_go) {
-                for client in PeerOf::<AccessPoint, CLIENTS>::every() {
-                    behind.insert_all(client.peer());
-                }
+            if on_air || may_go {
+                Client::<CLIENTS>::names(PeerSet::ALL)
+            } else {
+                PeerSet::EMPTY
             }
-            behind
         }
 
         fn unlink_group<E: EventSink<DataEvent>>(&mut self, port: &mut P, events: &mut E) {
@@ -1359,17 +1359,6 @@ macro_rules! of_the_group {
             $group.unlink(QueueId::new(names::group(), GROUP_TID), port, events);
         }
     };
-}
-
-/// The names over the radio of `peers`, an interface's.
-fn over_the_radio<I: InterfaceRole, const COUNT: usize, const PEERS: usize>(
-    peers: impl Iterator<Item = PeerOf<I, COUNT>>,
-) -> PeerSet<PEERS> {
-    let mut set = PeerSet::EMPTY;
-    for peer in peers {
-        set.insert(peer.peer::<PEERS>().index());
-    }
-    set
 }
 
 /// The group's place.
@@ -1598,8 +1587,8 @@ where
         self.0.key_writes()
     }
 
-    fn gives(&self) -> QueueSet<1> {
-        self.0.gives()
+    fn gives(&self, into: &mut QueueSet<1>) {
+        self.0.gives(into);
     }
 
     fn keep(&mut self, _peer: Peer<1>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
@@ -1792,8 +1781,8 @@ where
         self.0.key_writes().or(the_group())
     }
 
-    fn gives(&self) -> QueueSet<PEERS> {
-        self.0.gives()
+    fn gives(&self, into: &mut QueueSet<PEERS>) {
+        self.0.gives(into);
     }
 
     fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
@@ -1835,14 +1824,11 @@ where
         beat_of(&mut *self.0, &mut self.1, &mut self.2, port, queues, now)
     }
 
-    fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
+    fn rest_behind(&self, now: Instant) -> PeerSet<PEERS> {
         if !self.0.beacon_goes(now) {
-            return;
+            return PeerSet::EMPTY;
         }
-        for client in Client::<CLIENTS>::every() {
-            going.remove_all(client.peer());
-        }
-        going.remove_all(crate::names::group());
+        Client::<CLIENTS>::names(PeerSet::ALL).or(the_group())
     }
 
     fn data_went(&mut self, category: WmmAccessCategory) {
@@ -2057,12 +2043,9 @@ where
         self.0.key_writes().or(clients).or(the_group())
     }
 
-    fn gives(&self) -> QueueSet<PEERS> {
-        let mut gives = self.0.gives();
-        for queue in self.1.gives().each() {
-            gives.insert(queue);
-        }
-        gives
+    fn gives(&self, into: &mut QueueSet<PEERS>) {
+        self.0.gives(into);
+        self.1.gives(into);
     }
 
     fn keep(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
@@ -2115,7 +2098,7 @@ where
         }
         // The group's frames go first behind a DTIM beacon: of the station's those of its category
         // wait, as its data does.
-        let group = self.behind(port) != QueueSet::EMPTY;
+        let group = !self.behind(port).is_empty();
         let but = group.then_some(GROUP_CATEGORY);
         let station = self.0.publish_own(port, gate, starting, (turn, but), more);
         if station != Publishing::Nothing || group {
@@ -2128,14 +2111,11 @@ where
         beat_of(&mut *self.1, &mut self.2, &mut self.4, port, queues, now)
     }
 
-    fn rest_behind(&self, going: &mut QueueSet<PEERS>, now: Instant) {
+    fn rest_behind(&self, now: Instant) -> PeerSet<PEERS> {
         if !self.1.beacon_goes(now) {
-            return;
+            return PeerSet::EMPTY;
         }
-        for client in Client::<CLIENTS>::every() {
-            going.remove_all(client.peer());
-        }
-        going.remove_all(crate::names::group());
+        Client::<CLIENTS>::names(PeerSet::ALL).or(the_group())
     }
 
     fn data_went(&mut self, category: WmmAccessCategory) {
@@ -2751,7 +2731,7 @@ impl<
 
     /// The names over the radio of the peers that have a link.
     fn links_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
-        over_the_radio(self.plane.links())
+        PeerOf::<I, COUNT>::names(self.plane.linked_peers())
     }
 
     /// The peers at whom a pass looks: of each other peer [`Self::finds_plain`] says what is so, and a walk
@@ -2821,7 +2801,7 @@ impl<
 
     /// [`Self::looks`] by the names over the radio.
     fn looks_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
-        over_the_radio(self.looks().each().map(PeerOf::<I, COUNT>::of_index))
+        PeerOf::<I, COUNT>::names(self.looks())
     }
 
     /// The names over the radio of the plain peers whose data goes ([`Self::goes`]).
@@ -2829,13 +2809,12 @@ impl<
         if self.radio.air != Air::Here || self.plane.is_quiet() {
             return PeerSet::EMPTY;
         }
-        let looks = self.looks();
-        over_the_radio(self.plane.links().filter(|peer| !looks.has(peer.index())))
+        PeerOf::<I, COUNT>::names(self.plane.linked_peers().less(self.looks()))
     }
 
     /// The names over the radio of the peers of whose key a write may wait.
     fn key_writes<const PEERS: usize>(&self) -> PeerSet<PEERS> {
-        over_the_radio(self.writes.each().map(PeerOf::<I, COUNT>::of_index))
+        PeerOf::<I, COUNT>::names(self.writes)
     }
 
     /// Whether `peer` listens; a peer without a link does.
@@ -3096,8 +3075,8 @@ impl<
 
     /// What the watch of `peer` is at `now`, where it is another than it was.
     fn watch_next(&self, peer: PeerOf<I, COUNT>, now: Instant) -> Option<Watch> {
-        let goes = self.goes(peer) == Goes::All && self.sealed(peer);
         let linked = self.plane.linked(peer)?;
+        let goes = || self.goes(peer) == Goes::All && self.sealed(peer);
         let Watch::Out { of, idle } = linked.kept.watch else {
             return None;
         };
@@ -3108,7 +3087,7 @@ impl<
         let wants = linked.wants().both(of);
         if over != Priorities::EMPTY {
             Some(Watch::Says(Watched::Idle(over)))
-        } else if goes && wants != Priorities::EMPTY {
+        } else if wants != Priorities::EMPTY && goes() {
             Some(Watch::Says(Watched::Wants(wants)))
         } else if idle.is_some_and(|until| until <= now) {
             let idle = linked.idle_until(of);
@@ -3550,20 +3529,18 @@ impl<
 
     /// The queues behind whose data a frame of the controller's waits, but while a key of their
     /// peer is being written.
-    fn gives<const PEERS: usize>(&self) -> QueueSet<PEERS> {
-        let mut gives = QueueSet::EMPTY;
+    fn gives<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
         if self.radio.air != Air::Here || self.is_silent() || self.plane.is_quiet() {
-            return gives;
+            return;
         }
         for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 let peer = Self::peer_at(peer);
                 if self.keys.place(peer.index()).is() != KeyIs::Writing {
-                    gives.insert(peer.queue(tid).id());
+                    into.insert(peer.queue(tid).id());
                 }
             }
         }
-        gives
     }
 
     /// The controller's frame behind the data of `queue`, as it goes on the channel of `on`.

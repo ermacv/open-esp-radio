@@ -337,29 +337,32 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     /// Every queue of every peer.
     pub const ALL: Self = Self([Priorities::ALL; PEERS]);
 
-    /// How many words it has: one for each four peers, and one for those that are left.
-    const WORDS: usize = PEERS.wrapping_add(3) / 4;
+    /// The bits of the last four peers that are not of the last word, where that has three or fewer.
+    const BEFORE: u32 = match PEERS % 4 {
+        1 => 24,
+        2 => 16,
+        3 => 8,
+        _ => 0,
+    };
 
-    /// The word of the four peers from `4 * at` on, or of the three or fewer that are left.
-    fn word(&self, at: usize) -> Four {
-        let rest = self.0.get(at.wrapping_mul(4)..).unwrap_or(&[]);
-        match rest.first_chunk::<4>() {
-            Some(four) => word(*four),
-            None => {
-                let last_first = rest.iter().rev();
-                last_first.fold(0, |word, tids| word << 8 | Four::from(tids.bits()))
-            }
-        }
-    }
+    /// How many words it has: one of each four peers, and one of the three or fewer that are left.
+    const WORDS: usize = PEERS.wrapping_add(3) / 4;
 
     /// Its words.
     fn words(&self) -> impl Iterator<Item = Four> {
-        (0..Self::WORDS).map(|at| self.word(at))
-    }
-
-    /// Those that both have.
-    fn words_of_both(&self, other: &Self) -> impl Iterator<Item = Four> {
-        (0..Self::WORDS).map(|at| self.word(at) & other.word(at))
+        let last = match self.0.last_chunk::<4>() {
+            // The last four, without those that are of the word before.
+            Some(four) => word(*four).wrapping_shr(Self::BEFORE),
+            None => {
+                let last_first = self.0.iter().rev();
+                last_first.fold(0, |word, tids| word << 8 | Four::from(tids.bits()))
+            }
+        };
+        (0..Self::WORDS).map(move |at| {
+            let four = self.0.get(at.wrapping_mul(4)..);
+            let four = four.and_then(|rest| rest.first_chunk::<4>());
+            four.map_or(last, |four| word(*four))
+        })
     }
 
     pub fn insert(&mut self, queue: QueueId<PEERS>) {
@@ -367,32 +370,9 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         *tids = tids.with(queue.tid);
     }
 
-    /// Every queue of each of `peers`.
-    pub(crate) fn of_peers(peers: PeerSet<PEERS>) -> Self {
-        let mut all = Self::EMPTY;
-        for peer in peers.each() {
-            all.insert_all(Peer::of_index(peer));
-        }
-        all
-    }
-
-    /// Every queue of `peer`.
-    pub(crate) fn insert_all(&mut self, peer: Peer<PEERS>) {
-        *peer.index().slot(&mut self.0) = Priorities::ALL;
-    }
-
     pub fn remove(&mut self, queue: QueueId<PEERS>) {
         let tids = queue.peer.index().slot(&mut self.0);
         *tids = tids.without(queue.tid);
-    }
-
-    /// The set without the queues of `other`.
-    #[must_use]
-    pub(crate) fn less(mut self, other: &Self) -> Self {
-        for (tids, others) in self.0.iter_mut().zip(&other.0) {
-            *tids = tids.less(*others);
-        }
-        self
     }
 
     /// Of the queues of `category` those of `stay` alone are left, where they were there.
@@ -437,7 +417,7 @@ impl<const PEERS: usize> QueueSet<PEERS> {
     }
 
     /// The TIDs of which any peer has a queue in the set.
-    fn of_any(&self) -> Priorities {
+    pub(crate) fn of_any(&self) -> Priorities {
         let any = self.words().fold(0, core::ops::BitOr::bitor);
         let any = any | any >> 16;
         Priorities::from_bits(U8::<8>::field_u32::<0>(any | any >> 8).get())
@@ -461,16 +441,6 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         peers
     }
 
-    /// Whether one of a higher category than `category` is there.
-    pub(crate) fn has_higher(&self, category: WmmAccessCategory) -> bool {
-        let higher = CATEGORIES
-            .into_iter()
-            .take_while(|other| *other != category)
-            .map(Priorities::of)
-            .fold(Priorities::EMPTY, Priorities::either);
-        !self.of_any().both(higher).is_empty()
-    }
-
     /// Its queues of `category`, by peer and TID.
     pub(crate) fn each_of(
         &self,
@@ -480,31 +450,25 @@ impl<const PEERS: usize> QueueSet<PEERS> {
         by_peer(self.words().map(move |word| word & named))
     }
 
-    /// The queues of `category` that both have, by peer and TID. None of the other categories is worked
-    /// out.
-    pub(crate) fn each_of_both(
-        &self,
-        other: &Self,
-        category: WmmAccessCategory,
-    ) -> impl Iterator<Item = QueueId<PEERS>> {
-        let named = of_four(Priorities::of(category));
-        by_peer(self.words_of_both(other).map(move |word| word & named))
-    }
-
     /// Its queues, by peer and TID.
     pub fn each(&self) -> impl Iterator<Item = QueueId<PEERS>> {
         by_peer(self.words())
-    }
-
-    /// The queues that both have, by peer and TID.
-    pub(crate) fn each_both(&self, other: &Self) -> impl Iterator<Item = QueueId<PEERS>> {
-        by_peer(self.words_of_both(other))
     }
 
     /// The first of them by peer and TID.
     pub fn first(&self) -> Option<QueueId<PEERS>> {
         self.each().next()
     }
+}
+
+/// Whether a TID of a higher category than `category` is among `tids`.
+pub(crate) fn has_higher(tids: Priorities, category: WmmAccessCategory) -> bool {
+    let higher = CATEGORIES
+        .into_iter()
+        .take_while(|other| *other != category)
+        .map(Priorities::of)
+        .fold(Priorities::EMPTY, Priorities::either);
+    !tids.both(higher).is_empty()
 }
 
 /// The queues of `words`, which are each four peers' in their order: a step a queue, and one a word.
@@ -620,6 +584,11 @@ impl<const PEERS: usize> TxQueues<PEERS> {
     /// Where something may wait: a peer and the user priority asked for.
     pub const fn waits(&self) -> &QueueSet<PEERS> {
         &self.waits
+    }
+
+    /// The place in which the network puts what it raises, and where what waits lies already.
+    pub(crate) const fn raised(&mut self) -> &mut QueueSet<PEERS> {
+        &mut self.waits
     }
 
     /// Something waits for `peer`, of `priority` as it was asked for.

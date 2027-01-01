@@ -279,8 +279,8 @@ where
     fn left(&mut self, peer: Peer<PEERS>) {
         self.radio.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.radio.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.radio.raised(into);
     }
     type Way<'n>
         = <Radio<'net, C, PEERS, LANE> as Sends<ModelRoom, PEERS, MSDU>>::Way<'n>
