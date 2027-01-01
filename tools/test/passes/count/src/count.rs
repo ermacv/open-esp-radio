@@ -330,11 +330,10 @@ impl Counting<'_> {
         }
         if pc < self.begins || pc >= self.ends {
             self.enters(pc);
-        } else if self
-            .nodes
-            .get(self.node)
-            .is_some_and(|node| node.turn != self.turn)
-        {
+            return;
+        }
+        let turned = |node: &Node| node.turn != self.turn;
+        if self.nodes.get(self.node).is_some_and(turned) {
             let node = self.at(pc);
             self.stands_in(node);
         }
@@ -642,17 +641,16 @@ mod tests {
         names.of("nobody ran it".to_owned());
         assert_eq!(names.of("a".to_owned()), a);
         let mut had = Had::default();
-        for (function, line, go) in [
-            (a, 1, 1),
-            (a, 1, 1),
-            (b, 1, 1),
-            (a, 1, 1),
-            (a, 2, 1),
+        for (function, line, go, times) in [
+            (a, 1, 1, 3),
+            (b, 1, 1, 1),
+            (a, 1, 1, 1),
+            (a, 2, 1, 1),
             // The next go begins in the line that the last one ended in.
-            (a, 2, 2),
+            (a, 2, 2, 7),
         ] {
             let line = names.line(function, line);
-            had.ran(In { function, line }, 64, go, 1);
+            had.ran(In { function, line }, 64, go, times);
         }
         let of = |instructions, lines| Of {
             instructions,
@@ -660,6 +658,6 @@ mod tests {
             octets: 64,
         };
         let counted: Vec<_> = had.counted().map(|(at, of)| (names.name(at), of)).collect();
-        assert_eq!(counted, [(Some("a"), of(5, 3)), (Some("b"), of(1, 1))]);
+        assert_eq!(counted, [(Some("a"), of(12, 3)), (Some("b"), of(1, 1))]);
     }
 }

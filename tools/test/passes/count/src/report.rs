@@ -298,9 +298,47 @@ const LEAST: u64 = 100;
 /// The colours of the owners, in their order.
 const COLOURS: [&str; MOST_OWNERS] = ["s1", "s2", "s3", "s4", "s5"];
 
-/// The tree of the calls of `case`, beside that of `was` where it is compared; the small ones of each branch are one.
-fn branches(case: &Case, was: Option<Option<&Case>>) -> Vec<page::Branch> {
-    let before = was.map(|was| was.and_then(|was| Some((was, was.tree.get(0)?))));
+/// What a branch is compared with.
+#[derive(Clone, Copy)]
+enum Before<'c> {
+    /// Nothing is compared.
+    Alone,
+    /// The other revision has not these calls.
+    New,
+    /// The branch of the same calls in the other revision's case.
+    Same(&'c Case, &'c Branch),
+}
+
+impl<'c> Before<'c> {
+    /// The same for the function of `branch`, which this one called.
+    fn under(self, branch: &Branch) -> Self {
+        let Self::Same(was, parent) = self else {
+            return self;
+        };
+        let mut under = parent.under.iter().filter_map(|at| was.tree.get(*at));
+        let same = under.find(|under| under.name == branch.name);
+        same.map_or(Self::New, |same| Self::Same(was, same))
+    }
+
+    /// Its instructions, and the frames that they are of.
+    const fn whole(self) -> (u64, u64) {
+        match self {
+            Self::Alone | Self::New => (0, 1),
+            Self::Same(was, branch) => (branch.whole, was.frames),
+        }
+    }
+
+    /// `whole` of `frames` by the frame, if something is compared.
+    fn told(self, (whole, frames): (u64, u64)) -> Option<u64> {
+        match self {
+            Self::Alone => None,
+            Self::New | Self::Same(..) => Some(each(whole, frames)),
+        }
+    }
+}
+
+/// The tree of the calls of `case`, beside that `before`; the small ones of each branch are one.
+fn branches(case: &Case, before: Before<'_>) -> Vec<page::Branch> {
     let (Some(mut top), mut before) = (case.tree.get(0), before) else {
         return Vec::new();
     };
@@ -310,53 +348,44 @@ fn branches(case: &Case, was: Option<Option<&Case>>) -> Vec<page::Branch> {
         && !next.under.is_empty()
         && next.own <= case.whole.instructions / 1_000
     {
-        before = before.map(|before| same(before, next));
+        before = before.under(next);
         top = next;
     }
     let mut drawn = under(case, top, before);
     let above = case.tree.get(0).map_or(0, |all| all.whole);
     let above = each(above.saturating_sub(top.whole), case.frames);
     if above != 0 {
-        drawn.push(page::Branch {
-            name: "what called them".to_owned(),
-            full: "what called them".to_owned(),
-            class: "free",
-            whole: above,
-            own: above,
-            ..page::Branch::default()
-        });
+        drawn.push(small("what called them".to_owned(), above, None));
     }
     drawn
 }
 
-/// What is compared with a branch: the other case and the branch of the same calls in it, if it has one.
-type Before<'c> = Option<Option<(&'c Case, &'c Branch)>>;
-
-/// The branch of the same function as `branch` under the one of `before`.
-fn same<'c>(
-    before: Option<(&'c Case, &'c Branch)>,
-    branch: &Branch,
-) -> Option<(&'c Case, &'c Branch)> {
-    let (was, parent) = before?;
-    let mut under = parent.under.iter().filter_map(|at| was.tree.get(*at));
-    let same = under.find(|under| under.name == branch.name)?;
-    Some((was, same))
+/// A branch of what has no colour.
+fn small(name: String, whole: u64, before: Option<u64>) -> page::Branch {
+    page::Branch {
+        full: name.clone(),
+        name,
+        class: "free",
+        whole,
+        own: whole,
+        before,
+        ..page::Branch::default()
+    }
 }
 
 /// The branches that `of` has under it.
 fn under(case: &Case, of: &Branch, before: Before<'_>) -> Vec<page::Branch> {
     let least = (case.whole.instructions / LEAST).max(1);
+    let (_, frames_before) = before.whole();
     let mut drawn = Vec::new();
-    let (mut small, mut small_before, mut others) = (0_u64, 0_u64, 0_u64);
-    let frames_before = before.flatten().map_or(0, |(was, _)| was.frames);
+    let (mut rest, mut rest_before, mut others) = (0_u64, 0_u64, 0_u64);
     let mut named = BTreeSet::new();
     for branch in of.under.iter().filter_map(|at| case.tree.get(*at)) {
         named.insert(branch.name.as_str());
-        let was: Before<'_> = before.map(|before| same(before, branch));
-        let was_whole = was.map(|was| was.map_or(0, |(_, branch)| branch.whole));
+        let was = before.under(branch);
         if branch.whole < least {
-            small = small.saturating_add(branch.whole);
-            small_before = small_before.saturating_add(was_whole.unwrap_or(0));
+            rest = rest.saturating_add(branch.whole);
+            rest_before = rest_before.saturating_add(was.whole().0);
             others = others.saturating_add(1);
             continue;
         }
@@ -370,41 +399,34 @@ fn under(case: &Case, of: &Branch, before: Before<'_>) -> Vec<page::Branch> {
                 0 => "inlined".to_owned(),
                 calls => format!("{} calls", hundredths(calls, case.frames)),
             },
-            before: was_whole.map(|whole| each(whole, frames_before)),
+            before: was.told(was.whole()),
             under: under(case, branch, was),
         });
     }
-    let small_before = each(small_before, frames_before);
+    let rest = each(rest, case.frames);
+    let rest_before = before.told((rest_before, frames_before));
     // Of less than half an instruction a frame nothing is said.
-    let whole = each(small, case.frames);
-    if others != 0 && (whole, small_before) != (0, 0) {
-        let small_ones = match others {
+    if others != 0 && (rest, rest_before.unwrap_or(0)) != (0, 0) {
+        let name = match others {
             1 => "a small one".to_owned(),
             _ => format!("{others} small ones"),
         };
-        drawn.push(page::Branch {
-            name: small_ones.clone(),
-            full: small_ones,
-            class: "free",
-            whole,
-            own: whole,
-            before: before.map(|_| small_before),
-            ..page::Branch::default()
-        });
+        drawn.push(small(name, rest, rest_before));
     }
     // One that is called no more is a branch of nothing now.
-    if let Some(Some((was, parent))) = before {
+    if let Before::Same(was, parent) = before {
         let gone = parent.under.iter().filter_map(|at| was.tree.get(*at));
         let least = (was.whole.instructions / LEAST).max(1);
         for branch in gone {
             if !named.contains(branch.name.as_str()) && branch.whole >= least {
                 drawn.push(page::Branch {
-                    name: last_two(&branch.name),
-                    full: branch.name.clone(),
-                    class: "free",
-                    before: Some(each(branch.whole, was.frames)),
                     says: "gone".to_owned(),
-                    ..page::Branch::default()
+                    full: branch.name.clone(),
+                    ..small(
+                        last_two(&branch.name),
+                        0,
+                        Some(each(branch.whole, was.frames)),
+                    )
                 });
             }
         }
@@ -444,7 +466,14 @@ fn of_case(case: &Case, before: Option<&[Case]>, most: usize, trees: bool) -> Bl
     }
     let mut blocks = Vec::new();
     if trees {
-        let was = before.map(|_| was);
+        let was = match (before, was) {
+            (None, _) => Before::Alone,
+            (Some(_), None) => Before::New,
+            (Some(_), Some(was)) => was
+                .tree
+                .get(0)
+                .map_or(Before::New, |top| Before::Same(was, top)),
+        };
         blocks.push(Block::Says(
             "Who called whom, by the frame: a function's instructions with those of all under it, those of its own dark, and how \
              often it was called. What is inlined stands where it was written."
