@@ -186,7 +186,7 @@ mod tests {
         let (asks, _controller) = standing.split();
         let (clients, mut answers) = on_it.split();
         let said = Said::new();
-        let table = Box::leak(Box::new(Table::EMPTY));
+        let table = Box::leak(Box::new(Table::nobody()));
         let mut follows = pin!(follow(asks, clients, table, &said));
         let mut cx = Context::from_waker(Waker::noop());
         let address = Eui48::new([2, 0, 0, 0, 0, 7]);
@@ -198,7 +198,7 @@ mod tests {
             },
             since: Instant::from_micros(5_000),
         };
-        let mut access_point = Table::EMPTY;
+        let mut access_point = Table::nobody();
         for here in [true, false] {
             assert!(follows.as_mut().poll(&mut cx).is_pending());
             if here {

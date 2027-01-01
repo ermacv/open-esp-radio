@@ -75,7 +75,7 @@ type OfLeases = Next<OfMemory>;
 static LEASES: Place<OfLeases, network::Table> = Place::new(network::Table::new(network::TERMS));
 type OfClients = Next<OfLeases>;
 /// Who is on it, in the place that the application lends.
-static CLIENTS: Place<OfClients, Table> = Place::new(Table::EMPTY);
+static CLIENTS: Place<OfClients, Table> = Place::new(Table::nobody());
 type OfSpeed = Next<OfClients>;
 /// The host's questions for datagrams, to the owner of the network's socket.
 static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::new(Exchange::new());
