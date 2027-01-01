@@ -42,6 +42,18 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "ESP_IDF_4D80
 [review.entity."HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_CPLL_I2C"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H", "S31_PMU_HEADERS"]
 
+[review.entity."PSRAM_CFG.PSRAM_XPD"]
+sources = ["ESP_IDF_4D59230D_S31_PSRAM_LDO"]
+
+[review.entity."EXT_LDO_CTRL.EXT_LDO_TIE_HIGH"]
+sources = ["ESP_IDF_4D59230D_S31_PSRAM_LDO"]
+
+[review.entity."EXT_LDO_CTRL.EXT_LDO_EN_VDET"]
+sources = ["ESP_IDF_4D59230D_S31_PSRAM_LDO"]
+
+[review.entity."EXT_LDO_CTRL.EXT_CUR_LIM"]
+sources = ["ESP_IDF_4D59230D_S31_PSRAM_LDO"]
+
 [review.entity."HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BBPLL_I2C"]
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_PMU_REG_H"]
 
@@ -4030,7 +4042,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "PSRAM_XPD"
 bits = "31"
 class = "plain"
-description = "need_des"
+description = "The 1.8 V regulator on, which supplies the PSRAM and the memory PLL."
 
 [[registers]]
 name = "CPU_STALL_SW"
@@ -4265,19 +4277,19 @@ reserved = { mask = 0xfffffc00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 name = "EXT_LDO_TIE_HIGH"
 bits = "0"
 class = "plain"
-description = "need_des"
+description = "The regulator passes its input voltage through."
 
 [[registers.fields]]
 name = "EXT_LDO_EN_VDET"
 bits = "1"
 class = "plain"
-description = "need_des"
+description = "The regulator's ripple suppression. By its name a detector, and none: nothing is told and nothing reset by it."
 
 [[registers.fields]]
 name = "EXT_CUR_LIM"
 bits = "2"
 class = "plain"
-description = "need_des"
+description = "The limit of the regulator's inrush current."
 
 [[registers.fields]]
 name = "EXT_LDO_MUL"
