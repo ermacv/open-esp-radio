@@ -7,31 +7,27 @@ use oer_hil_services_last_boot::ANALOG;
 use oer_ip_espressif_i2c_ana_mst_block::{
     Master, read_byte, registers::clocks as master, space::Request,
 };
-use oer_portable_machine_mmio::{At, StandsOn};
+use oer_portable_machine_mmio::StandsOn;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
 use oer_soc_espressif_esp32s31_hal::system::{boot::BOOT_BUDGET, radio_parts::RadioParts};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
-use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
-use oer_soc_espressif_esp32s31_ip_modem_syscon_block::ModemGates;
-use oer_soc_espressif_esp32s31_pac::{
-    analog_i2c::bbpll,
-    dictionaries::ClockGate,
-    instances, modem_lpcon,
-    modem_syscon::{self, clk_conf::ClkI2cMstSel160m},
+use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::{Placed as MasterPlaced, bbpll, routed};
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{self as lpcon, ClockGate, LowPowerGates};
+use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{
+    self as syscon, ClkI2cMstSel160m, ModemGates,
 };
 use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait};
 
 /// The modem's register bus is open as the loader left it: no radio of this image ever closes it.
 struct NeverClosed;
 
-impl StandsOn<modem_lpcon::clocks::Bus, NeverClosed> for At<instances::ModemLpcon> {}
-impl StandsOn<modem_syscon::clocks::Bus, NeverClosed> for At<instances::ModemSyscon> {}
+impl StandsOn<lpcon::clocks::Bus, NeverClosed> for lpcon::Placed {}
+impl StandsOn<syscon::clocks::Bus, NeverClosed> for syscon::Placed {}
 
 /// The master's clock is on: [`read`] switched it on around its reads.
 struct Clocked;
 
-impl StandsOn<master::Master, Clocked> for At<instances::I2cAnaMst> {}
+impl StandsOn<master::Master, Clocked> for MasterPlaced {}
 
 /// One transaction of the bus: microseconds.
 const BUS: BootWait = const {
@@ -41,30 +37,35 @@ const BUS: BootWait = const {
     }
 };
 
-/// The register at `$address`, routed to its host.
-macro_rules! register {
-    ($($name:ident),*) => {
-        [$(match routed(bbpll::$name::ADDRESS) {
-            Some(register) => register,
-            None => panic!("a host serves the PLL's block"),
-        }),*]
-    };
-}
-
-/// Each register at its place in [`ANALOG`].
+/// Each register at its place in [`ANALOG`], routed to its host.
 const REGISTERS: [Request; ANALOG.len()] = const {
-    register!(
-        ir_cal_delay,
-        ir_cal_ext_cap,
-        oc_ref_div,
-        oc_div_7_0,
-        rstb_div_adc,
-        oc_dr1,
-        oc_dhref_sel,
-        or_cal_udf,
-        oc_vco_dbias,
-        ent_pll
-    )
+    let requests = [
+        routed(bbpll::ir_cal_delay::ADDRESS),
+        routed(bbpll::ir_cal_ext_cap::ADDRESS),
+        routed(bbpll::oc_ref_div::ADDRESS),
+        routed(bbpll::oc_div_7_0::ADDRESS),
+        routed(bbpll::rstb_div_adc::ADDRESS),
+        routed(bbpll::oc_dr1::ADDRESS),
+        routed(bbpll::oc_dhref_sel::ADDRESS),
+        routed(bbpll::or_cal_udf::ADDRESS),
+        routed(bbpll::oc_vco_dbias::ADDRESS),
+        routed(bbpll::ent_pll::ADDRESS),
+    ];
+    match requests {
+        [
+            Some(a),
+            Some(b),
+            Some(c),
+            Some(d),
+            Some(e),
+            Some(f),
+            Some(g),
+            Some(h),
+            Some(i),
+            Some(j),
+        ] => [a, b, c, d, e, f, g, h, i, j],
+        _ => panic!("a host serves the PLL's block"),
+    }
 };
 
 /// Read them all, the master's clock on around the reads; none if a transaction did not end.

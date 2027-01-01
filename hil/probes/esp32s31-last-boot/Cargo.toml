@@ -23,7 +23,6 @@ oer-soc-espressif-family-boot = { path = "../../../soc/espressif/family/boot" }
 oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../../../soc/espressif/esp32s31/drivers/baseband-pll" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-drivers-flash = { path = "../../../soc/espressif/esp32s31/drivers/flash" }
-oer-soc-espressif-esp32s31-pac = { path = "../../../soc/espressif/esp32s31/pac" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
 oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../../../soc/espressif/esp32s31/ip/modem-lpcon/block" }
