@@ -17,6 +17,7 @@ mod pings;
 pub mod station;
 mod turns;
 mod two;
+mod vendors;
 
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,7 @@ use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::{main as he_two, of_the_vendors as he_two_vendors, with_a_phone as he_phone};
+pub use crate::vendors::main as gate_of_the_vendors;
 
 const CASES: [Case; 12] = [
     Case {

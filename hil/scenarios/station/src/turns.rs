@@ -25,7 +25,7 @@ pub const PROTOCOL: u32 = 5;
 
 /// The most that the vendor's sends, in quarters of a dBm: 16.5 dBm, the step of its table below the 17 that ours keeps to.
 /// The next is 18, which with the antenna's gain goes over the rule.
-const POWER: u8 = 66;
+pub const POWER: u8 = 66;
 
 const CASES: [Case; 4] = [
     Case {
@@ -187,8 +187,8 @@ fn ours(
 }
 
 /// How long the vendor's may take to answer, and to join.
-const ANSWERS: Duration = Duration::from_secs(5);
-const JOINS: Duration = Duration::from_secs(40);
+pub const ANSWERS: Duration = Duration::from_secs(5);
+pub const JOINS: Duration = Duration::from_secs(40);
 
 /// The same of the vendor's, which joins by `format`.
 fn the_vendors(
@@ -215,12 +215,22 @@ fn the_vendors(
     Ok(told)
 }
 
-/// The vendor's joins `network` by `format`.
+/// The vendor's joins `network` by `format`, 20 MHz wide.
 pub fn comes(
     guest: &mut Guest<'_, '_>,
     turn: &str,
     network: &Network,
     format: &str,
+) -> Result<Joined, Failure> {
+    comes_as_wide(guest, turn, network, (format, 20))
+}
+
+/// The same as wide as `mhz`.
+pub fn comes_as_wide(
+    guest: &mut Guest<'_, '_>,
+    turn: &str,
+    network: &Network,
+    (format, mhz): (&str, u32),
 ) -> Result<Joined, Failure> {
     let own = address(&guest.ask("SYNC", ANSWERS)?)?;
     let ear = Listens::to_a_joining(guest.case(), &format!("{turn}air.pcap"))?;
@@ -239,7 +249,7 @@ pub fn comes(
     guest
         .case()
         .measure(format!("{turn}joined"), fields(one(&joined, "JOINED")?));
-    Joined::of(guest.case(), turn, own, at, 20)
+    Joined::of(guest.case(), turn, own, at, mhz)
 }
 
 /// Where the vendor's listens, and what its window has before it and behind it, in milliseconds: the datagrams of this
@@ -319,18 +329,18 @@ fn header(run: u32, number: u32) -> [u8; 28] {
 }
 
 /// The report `name` of `reports`.
-fn one<'r>(reports: &'r [Report], name: &str) -> Result<&'r Report, Failure> {
+pub fn one<'r>(reports: &'r [Report], name: &str) -> Result<&'r Report, Failure> {
     let mut named = reports.iter().filter(|report| report.name == name);
     named.next().ok_or_else(|| lacks(name))
 }
 
-fn lacks(name: &str) -> Failure {
-    let why = format!("the vendor's receiver told no {name}, or not all of it");
+pub fn lacks(name: &str) -> Failure {
+    let why = format!("the vendor's program told no {name}, or not all of it");
     Failure::NotJudged(Cause::Evidence, why)
 }
 
 /// The station address of the report `ADDR`.
-fn address(reports: &[Report]) -> Result<Eui48, Failure> {
+pub fn address(reports: &[Report]) -> Result<Eui48, Failure> {
     let text = one(reports, "ADDR")?.positional(0);
     let octets: Option<Vec<u8>> = text
         .unwrap_or_default()
@@ -344,7 +354,7 @@ fn address(reports: &[Report]) -> Result<Eui48, Failure> {
 }
 
 /// `report` as an object: its numbers as numbers, and its name.
-fn fields(report: &Report) -> Value {
+pub fn fields(report: &Report) -> Value {
     let told = report.fields.iter().filter_map(|field| {
         let (key, value) = field.split_once('=')?;
         let value = value

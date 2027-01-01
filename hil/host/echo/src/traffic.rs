@@ -285,9 +285,9 @@ impl Echoes {
     }
 }
 
-/// The stream that the device gives over one connection, to its end: its octets, and how long it took.
-pub fn read_stream(address: Ipv4Addr) -> Result<(u64, Duration), Failure> {
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+/// The stream that the device gives over one connection to its `port`, to its end: its octets, and how long it took.
+pub fn read_stream((address, port): (Ipv4Addr, u16)) -> Result<(u64, Duration), Failure> {
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, port)), STEP)
         .map_err(io("the connection"))?;
     stream
         .set_read_timeout(Some(STEP))
@@ -301,11 +301,14 @@ pub fn read_stream(address: Ipv4Addr) -> Result<(u64, Duration), Failure> {
     }
 }
 
-/// A stream to the device over one connection for `whole`, as fast as it takes it, to the device's own end: its octets,
+/// A stream to the device over one connection to its `port` for `whole`, as fast as it takes it, to the device's own end: its octets,
 /// and how long it took.
-pub fn write_stream(address: Ipv4Addr, whole: Duration) -> Result<(u64, Duration), Failure> {
+pub fn write_stream(
+    (address, port): (Ipv4Addr, u16),
+    whole: Duration,
+) -> Result<(u64, Duration), Failure> {
     const PART: usize = 16 * 1_024;
-    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, ECHO)), STEP)
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, port)), STEP)
         .map_err(io("the connection"))?;
     stream
         .set_read_timeout(Some(STEP))
