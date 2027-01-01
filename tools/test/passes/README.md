@@ -19,6 +19,7 @@ case's instructions by whose they are, with each subject's owners, and sixty fun
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
 | `chip` | The cases over the ESP32-S31's own port, without the bridge and with it: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
+| `told` | What the application of a scenario is told, by the numbers that it and the counter agree on |
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 
 **A package declares its programs itself**, in `[[package.metadata.passes]]` of its manifest: the binary, the chip whose
@@ -90,7 +91,7 @@ its end, or the case fails by the scenario's line. A word that the subject or th
 runs, and a test holds that each word has a scenario that uses it.
 
 The frames are made on the computer, and the application in the interpreter does one thing after the other as it is told
-([`told.rs`](chip/src/told.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both
+([`told`](told/src/lib.rs)). So what is counted is the product's, as in the cases above; `received behind a hole` and `nothing` are in both
 forms, and cost the same but for the compiler's laying out.
 
 ## What grows

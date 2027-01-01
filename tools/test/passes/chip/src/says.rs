@@ -78,7 +78,7 @@ pub(crate) fn asked_or_told<W: Copy>(
     }
 }
 
-/// A part of the next thing that the application of a scenario does ([`told`](crate::told)). The evaluator answers in its place.
+/// A part of the next thing that the application of a scenario does ([`oer_tools_test_passes_told`]). The evaluator answers in its place.
 #[allow(dead_code, reason = "two of the programs have an application")]
 #[inline(never)]
 pub(crate) fn told(part: u32) -> u32 {

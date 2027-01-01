@@ -28,8 +28,6 @@ mod role;
 #[cfg(target_arch = "riscv32")]
 mod says;
 #[cfg(target_arch = "riscv32")]
-mod told;
-#[cfg(target_arch = "riscv32")]
 #[allow(dead_code, reason = "each of the two programs has ways of its own")]
 mod whole;
 

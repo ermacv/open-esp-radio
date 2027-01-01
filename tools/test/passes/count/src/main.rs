@@ -35,8 +35,6 @@ mod radio;
 mod report;
 mod scenario;
 mod spread;
-#[path = "../../chip/src/told.rs"]
-mod told;
 mod words;
 
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;

@@ -51,6 +51,7 @@ bench = false
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer-soc-espressif-esp32s31-composition = { path = "../../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-esp32s31-ieee80211 = { path = "../../../../soc/espressif/esp32s31/ieee80211" }
+oer-tools-test-passes-told = { path = "../told" }
 oer-hil-plan = { path = "../../../../hil/plan" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../../../../soc/espressif/esp32s31/drivers/radio/ieee80211" }
