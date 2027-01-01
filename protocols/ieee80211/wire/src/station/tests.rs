@@ -956,6 +956,9 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
             listen_interval: crate::management::ListenInterval::new(10),
             phy,
             power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+            channels: crate::spectrum::SupportedChannels::new(
+                crate::channel::Channel::ALL.iter().copied(),
+            ),
             operates: of_every_class(),
             security: &SelectedRsn::OPEN,
             selection: None,
@@ -994,10 +997,10 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let mut managed = record;
     managed.capability_info = managed.capability_info.with_spectrum_management(true);
     let non_ht = carried_to(&managed, AssociationPhyElements::NonHt, &elements);
-    assert_eq!(ids(&non_ht), [0, 1, 33, 59, 127]);
+    assert_eq!(ids(&non_ht), [0, 1, 33, 36, 59, 127]);
     assert_eq!(non_ht[2].1, [0, 20]);
     let he = carried_to(&managed, with_he, &elements);
-    assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 127, 221]);
+    assert_eq!(ids(&he), [0, 1, 33, 36, 59, 45, 255, 255, 127, 221]);
 }
 
 /// An Open, non-HT Association Request: its header, Capability Information
@@ -1030,6 +1033,9 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::NonHt,
         power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+        channels: crate::spectrum::SupportedChannels::new(
+            crate::channel::Channel::ALL.iter().copied(),
+        ),
         operates: of_every_class(),
         security: &SelectedRsn::OPEN,
         selection: None,
@@ -1061,6 +1067,7 @@ fn the_longest_association_request_has_its_capacity() {
         crate::tsf::BeaconInterval::new(crate::tsf::TimeUnits::new(100)).unwrap(),
     );
     record.set_ssid(&[b'a'; 32]).unwrap();
+    record.capability_info = record.capability_info.with_spectrum_management(true);
     record.set_supported_rates(&[0x82; 8]).unwrap();
     record.set_extended_supported_rates(&[0x0c; 16]).unwrap();
     let protection = crate::security::ManagementProtection::Required;
@@ -1081,6 +1088,13 @@ fn the_longest_association_request_has_its_capacity() {
         he: [0; 24],
         wmm: [0; 9],
     };
+    // Every other channel, so that none follows another: the most groups.
+    let apart = crate::channel::Channel::ALL.iter().copied();
+    let apart = apart.filter(|channel| match channel.number() {
+        number @ 0..=14 => number % 2 == 1,
+        number @ 15..=148 => number % 8 == 4,
+        number => number % 8 == 5,
+    });
     let request = AssociationRequest {
         source: crate::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
@@ -1095,6 +1109,7 @@ fn the_longest_association_request_has_its_capacity() {
             he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
         },
         power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+        channels: crate::spectrum::SupportedChannels::new(apart),
         operates: of_every_class(),
         security: &security,
         selection: Some(crate::security::overriding::RsnVariant::RsneOverride2),

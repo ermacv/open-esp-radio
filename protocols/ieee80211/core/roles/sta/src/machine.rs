@@ -88,8 +88,8 @@ use oer_portable_values_bounded::{Member, Set};
 use oer_portable_values_power::{Dbm, Decibels};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     ActiveChannel, FrameRoom, HeBssColor, Ieee80211Capabilities, InstanceChannel,
-    InterfaceProtection, ManagementTxPlan, PhyFormat, RxMetadata, Station as StationRole,
-    StationHe, StationReceive, SupportedEdca, SupportedFilter,
+    InterfaceProtection, ManagementTxPlan, PhyFormat, RxEvidence, RxMetadata,
+    Station as StationRole, StationHe, StationReceive, SupportedEdca, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_arbiter::{
@@ -135,7 +135,12 @@ use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::rates::{AdvertisedRate, SupportedRate};
+use oer_protocols_ieee80211_wire::spectrum::{
+    DialogToken, LinkMargin, MEASUREMENT_REPORTS_CAPACITY, MeasurementReports, SpectrumRequest,
+    SupportedChannels, least_signal, tpc_report,
+};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
+use oer_protocols_ieee80211_wire::tsf::TsfInstant;
 use {
     crate::{
         scan::{BssObservation, Overriding, ScanRoom, ScanTable},
@@ -163,17 +168,13 @@ use crate::association::{
     NotNegotiated, StaAssociatedPeer, StaAssociatedPeerError, StaHePower, StaPhyRequest,
     erp_protection, negotiate,
 };
-use crate::receive::{Management, Received, observe_scan};
-// The machine's tests build receive metadata through `use super::*`.
-use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
-#[cfg(test)]
-use oer_protocols_ieee80211_contracts_lower_mac::RxEvidence;
-
 use crate::epoch::{LinkEpoch, LinkEpochs};
 use crate::join::sae::{StaSaeAuthentication, StaSaeEvent, StaSaeFailure, StaSaeMethod};
 use crate::link_monitor::{LinkDue, LinkWatch, ProbeGoes, ProbeTo};
 use crate::overlap::{self, Overlaps, REPORT_CAPACITY, Visited};
 use crate::policy::{StaPolicy, UnmetHe};
+use crate::receive::{Management, Received, observe_scan};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done as DataDone, EmptyLinkRoom, FrameClass, FrameEnd, FrameGoes, FrameOrder, GroupWord, LetGo,
     LinkFacts, LinkRoom, NewKey, SaysHow, StationCommand, StationEnd, StationIs, Unsent, Watched,
@@ -884,6 +885,8 @@ pub struct Station<'r, 'id, T: StaTypes, C: InstanceChannel> {
     pmksa: Occupied<'r, StaPmksaCache>,
     /// Its transmit agreements; none of a station that negotiates none.
     tx_agreements: Option<Occupied<'r, Negotiator>>,
+    /// The measurements that the access point asked for and has no answer to.
+    reports: &'r mut MeasurementReports,
     /// The last connection attempt is the one that owns new frames ([`connection`]).
     epochs: LinkEpochs,
     /// Who holds the connected link.
@@ -907,6 +910,7 @@ pub struct StationRoom<'r, 'id, T: StaTypes, C: InstanceChannel> {
     scan: ScanRoom<SCAN_CAPACITY>,
     pmksa: MaybeUninit<StaPmksaCache>,
     tx_agreements: MaybeUninit<Negotiator>,
+    reports: MeasurementReports,
 }
 
 impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
@@ -917,6 +921,7 @@ impl<T: StaTypes, C: InstanceChannel> StationRoom<'_, '_, T, C> {
         scan: ScanRoom::EMPTY,
         pmksa: MaybeUninit::uninit(),
         tx_agreements: MaybeUninit::uninit(),
+        reports: MeasurementReports::NONE,
     };
 }
 
@@ -1103,7 +1108,7 @@ impl<C: InstanceChannel> State<C> {
         association_id: AidField,
         peer: &Peer,
         edca: SupportedEdca<C::Caps>,
-        power: NetworkPower,
+        (power, spectrum): (NetworkPower, Spectrum),
     ) {
         *self = Self::Idle;
         *self = Self::Associated(Associated {
@@ -1117,6 +1122,7 @@ impl<C: InstanceChannel> State<C> {
                 bss: bss_data(peer, channel.channel(), (edca, rate)),
                 recolors: Recolors::No,
                 power,
+                spectrum,
             },
             link: Link::Open(Connected::new(Standing::Tells)),
         });
@@ -1489,6 +1495,39 @@ struct Membership<C: InstanceChannel> {
     recolors: Recolors,
     /// What the network lets the station send at, as its last beacon says.
     power: NetworkPower,
+    spectrum: Spectrum,
+}
+
+/// What the station answers of its power and of its channel by, where its access point asks (IEEE Std 802.11-2024, 11.7.7,
+/// 11.8.7).
+#[derive(Clone, Copy)]
+struct Spectrum {
+    /// Whether the network manages the spectrum: then the station does, and has to answer (11.7.1).
+    managed: bool,
+    /// The least and the most power that the station said in its request.
+    power: StaPowerCapability,
+    /// The network's time as a beacon said it, and when that came; `None` before the first beacon of the link.
+    clock: Option<(TsfInstant, Instant)>,
+}
+
+impl Spectrum {
+    /// The network's time at `now`.
+    fn time(&self, now: Instant) -> Option<TsfInstant> {
+        let (said, came) = self.clock?;
+        let since = now.saturating_duration_since(came).as_micros();
+        Some(TsfInstant::from_micros(
+            said.as_micros().saturating_add(since),
+        ))
+    }
+
+    /// What the station radiates in a network that lets it send at `limit`. An answer may be 5 dB off (9.4.2.15): that covers
+    /// the antenna's gain, which these powers leave out, and the rate, which they name the strongest of.
+    fn radiates(&self, limit: NetworkPower) -> Dbm {
+        match limit {
+            NetworkPower::Unlimited => self.power.maximum(),
+            NetworkPower::AtMost(most) => most.min(self.power.maximum()).max(self.power.minimum()),
+        }
+    }
 }
 
 /// Another color of an HE network's, as it announces it (IEEE Std 802.11-2024, 26.17.3.4).
@@ -1743,6 +1782,8 @@ struct Connected<C: InstanceChannel> {
     background: Absences<C>,
     /// The search for the networks that overlap this one.
     overlaps: Overlaps,
+    /// The access point asked last at what power the station sends: the dialog, and how well the question was heard.
+    asked: Option<(DialogToken, LinkMargin)>,
 }
 
 impl<C: InstanceChannel> Connected<C> {
@@ -1758,6 +1799,7 @@ impl<C: InstanceChannel> Connected<C> {
             transmission: Transmission::Free,
             background: Absences::None,
             overlaps: Overlaps::None,
+            asked: None,
         }
     }
 }
@@ -1953,6 +1995,8 @@ enum Sending {
     SaQuery,
     /// A DELBA ending one of the station's transmit agreements.
     Delba,
+    /// The answer to a question of the access point's for the station's power or for measurements.
+    Spectrum,
     /// The report of the networks that overlap this one.
     Overlaps,
 }
@@ -2873,6 +2917,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
             scan,
             pmksa,
             tx_agreements,
+            reports,
         } = room.write(StationRoom::EMPTY);
         let negotiates = config.tx_block_ack;
         let (commands, credits) = Commands::new();
@@ -2892,6 +2937,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     pmksa: Occupied::fill(pmksa, StaPmksaCache::new()),
                     tx_agreements: negotiates
                         .map(|policy| Occupied::fill(tx_agreements, Negotiator::new(policy))),
+                    reports,
                     epochs: LinkEpochs::new(),
                     link: LinkCustody::None,
                     he: HeldHe::None,
@@ -3566,6 +3612,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                 scan: &mut self.scan,
                 pmksa: &mut self.pmksa,
                 tx_agreements: self.tx_agreements.as_deref_mut(),
+                reports: self.reports,
                 epochs: &mut self.epochs,
                 link: &mut self.link,
                 he: &mut self.he,
@@ -3596,6 +3643,7 @@ struct TransitionContext<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> {
     pmksa: &'s mut StaPmksaCache,
     /// Its transmit agreements; none of a station that negotiates none.
     tx_agreements: Option<&'s mut Negotiator>,
+    reports: &'s mut MeasurementReports,
     epochs: &'s mut LinkEpochs,
     /// Who holds the connected link.
     link: &'s mut LinkCustody<C::Caps>,
@@ -4302,6 +4350,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 | Sending::LinkProbe
                 | Sending::SaQuery
                 | Sending::Delba
+                | Sending::Spectrum
                 | Sending::Overlaps => {}
             }
             self.background_done(connected);
@@ -5007,7 +5056,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 return Ok(Change::Keep);
             }
         }
-        let (mut switch, mut color) = (None, None);
+        let (mut switch, mut color, mut spectrum) = (None, None, None);
         let disconnect = match connected.protected.management_mut() {
             Some(protection) => {
                 match protection.receive(
@@ -5034,6 +5083,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     }
                     Some(ManagementEvent::Color(announced)) => {
                         color = Some(announced);
+                        None
+                    }
+                    Some(ManagementEvent::Spectrum(request)) => {
+                        spectrum = Some(request);
                         None
                     }
                     Some(ManagementEvent::BlockAck(action)) => {
@@ -5145,6 +5198,11 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Some(change) = color.or_else(|| ColorChange::of_action(open?)) {
             member.recolored(change, now);
         }
+        if let Some(request) = spectrum.or_else(|| SpectrumRequest::parse(open?))
+            && member.spectrum.managed
+        {
+            self.spectrum_asked((member, connected), request, meta, now);
+        }
         let beacon = parse_sta_beacon(
             frame,
             member.bssid.get(),
@@ -5201,6 +5259,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Ok(beacon) = beacon {
             member.peer.associated.beacons = beacon.observation.interval;
             member.power = beacon.power(stands.primary());
+            member.spectrum.clock = Some((beacon.observation.timestamp, now));
             if let Some(Ok(switch)) = beacon.observation.channel_switch {
                 self.switches(member, connected, switch, now);
             }
@@ -5874,6 +5933,9 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         if let Some(action) = self.owe_tx_block_ack(member, connected, now) {
             return owed(connected, action);
         }
+        if let Some(action) = self.owe_spectrum(member, connected, now) {
+            return owed(connected, action);
+        }
         if let Some(action) =
             self.owe_pairwise_response(member, connected, until, pairwise_purpose, engines)
         {
@@ -6054,6 +6116,95 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 management.submitted(query);
                 None
             }
+            Err(not) => not.reason().map(Err),
+        }
+    }
+
+    /// The access point asks the station `request` at `now`, in a frame that came with `meta`. The last question of each kind is
+    /// the one that is answered.
+    fn spectrum_asked(
+        &mut self,
+        (member, connected): (&Membership<C>, &mut Connected<C>),
+        request: SpectrumRequest<'_>,
+        meta: &T::RxMeta,
+        now: Instant,
+    ) {
+        match request {
+            SpectrumRequest::Power(token) => {
+                let meta = meta.common();
+                let margin = match (meta.rssi_dbm, meta.rate) {
+                    (
+                        RxEvidence::HardwareObserved(signal)
+                        | RxEvidence::ProtocolValidated(signal),
+                        RxEvidence::HardwareObserved(rate) | RxEvidence::ProtocolValidated(rate),
+                    ) => LinkMargin::of(signal, least_signal(rate)),
+                    _ => LinkMargin::UNKNOWN,
+                };
+                connected.asked = Some((token, margin));
+            }
+            SpectrumRequest::Measure(token, requests) => {
+                let band = member.channel.channel().band();
+                let channels = self.config.channels;
+                let can = |number| {
+                    channels.iter().any(|scanned| {
+                        let channel = scanned.channel.channel();
+                        channel.band() == band && channel.number() == number
+                    })
+                };
+                let time = member.spectrum.time(now);
+                self.reports.asked((token, requests), time, can);
+            }
+        }
+    }
+
+    /// The answer to a question of the access point's for the station's power or for measurements.
+    fn owe_spectrum(
+        &mut self,
+        member: &Membership<C>,
+        connected: &mut Up<'_, C>,
+        now: Instant,
+    ) -> Option<Result<Owed<T, C>, StaDisconnectReason>> {
+        if (connected.asked.is_none() && !self.reports.is_owed())
+            || frame_room(connected, self.absence, self.courier) == SendRoom::Blocked
+        {
+            return None;
+        }
+        let protection = management_frame_protection(connected.seen());
+        let going = (member.rate, self.lasts(now));
+        let given = |this: &mut Self, body: &[u8]| {
+            this.encode_management(
+                StaManagementSubtype::Action,
+                member.bssid,
+                body,
+                going,
+                TxPurpose::Connected(Sending::Spectrum),
+                protection,
+            )
+        };
+        let sent = if let Some((token, margin)) = connected.asked {
+            let sent = given(
+                self,
+                &tpc_report(token, member.spectrum.radiates(member.power), margin),
+            );
+            if matches!(sent, Ok(_) | Err(NotGiven::NotMade)) {
+                connected.asked = None;
+            }
+            sent
+        } else {
+            let mut body = [0; MEASUREMENT_REPORTS_CAPACITY];
+            let (body, these) = self.reports.encode(&mut body)?;
+            let sent = given(self, body);
+            if matches!(sent, Ok(_) | Err(NotGiven::NotMade)) {
+                self.reports.goes(these);
+            }
+            sent
+        };
+        match sent {
+            Ok(transmit) => {
+                connected.transmission = Transmission::Busy;
+                Some(Ok(Owed::Command(transmit)))
+            }
+            Err(NotGiven::NotMade) => None,
             Err(not) => not.reason().map(Err),
         }
     }
@@ -6836,6 +6987,10 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                             .phy
                             .elements(capabilities, join.channel.channel().band());
                         let power = join.power;
+                        let scanned = self.config.channels.iter();
+                        let channels = SupportedChannels::new(
+                            scanned.map(|scanned| scanned.channel.channel()),
+                        );
                         let operates = self.operates(join.channel.channel());
                         let address = self.config.address;
                         let listen_interval = self.config.listen_interval.interval();
@@ -6863,6 +7018,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                                 listen_interval,
                                 phy,
                                 power,
+                                channels,
                                 operates,
                                 security: rsn,
                                 selection,
@@ -6962,14 +7118,20 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
             PeerQos::Qos
         };
         let own = (bssid, channel, rate, qos);
-        let limit = join.access_point.power;
+        let spectrum = Spectrum {
+            managed: join.access_point.capability_info.spectrum_management(),
+            power: join.power,
+            clock: None,
+        };
+        let limits = (join.access_point.power, spectrum);
+        self.reports.clear();
         if let Some(tx) = self.tx_agreements.as_deref_mut() {
             tx.associate(block_ack_admission(qos, &peer));
         }
         let pmk = match key {
             AssociationKey::Protected(pmk) => pmk.duplicate(),
             AssociationKey::Open => {
-                state.associated(own, association_id, &peer, edca, limit);
+                state.associated(own, association_id, &peer, edca, limits);
                 return Change::Keep;
             }
         };
@@ -7023,7 +7185,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     supplicant: RsnStaHandshake::new(nonce),
                     deadline,
                 };
-                state.associated(own, association_id, &peer, edca, limit);
+                state.associated(own, association_id, &peer, edca, limits);
                 if let State::Associated(associated) = state {
                     associated.link.begins(kept, handshake);
                 }

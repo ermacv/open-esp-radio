@@ -5331,6 +5331,7 @@ mod restart;
 mod rights;
 mod sae;
 mod scan_order;
+mod spectrum;
 mod switch;
 mod turns;
 

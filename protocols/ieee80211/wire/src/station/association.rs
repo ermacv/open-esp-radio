@@ -19,6 +19,7 @@ use crate::ht::{
 };
 use crate::management::AidField;
 use crate::security::overriding::{RSN_SELECTION_LEN, RsnVariant};
+use crate::spectrum::SupportedChannels;
 use crate::station_beacon::HtOperationSaid;
 use crate::status::StatusCode;
 use oer_portable_values_bounded::Length;
@@ -171,6 +172,8 @@ pub struct AssociationRequest<'a> {
     /// The least and the most power that the station can send at on the channel. The request has them where it is one of HE,
     /// and where the network manages the spectrum, as the station does there (IEEE Std 802.11-2024, 11.7.1, 11.7.2).
     pub power: StaPowerCapability,
+    /// The channels that it can use, which it says where the network manages the spectrum (11.8.2.1).
+    pub channels: SupportedChannels,
     /// The operating classes of the station, which follows an extended channel switch and says so.
     pub operates: SupportedOperatingClasses,
     /// The security elements this station selected for the access point.
@@ -201,6 +204,7 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
         + MAX_SUPPORTED_RATES_LEN
         + super::SELECTED_SECURITY_IES_CAPACITY
         + super::POWER_CAPABILITY_IE_LEN
+        + SupportedChannels::CAPACITY
         + SupportedOperatingClasses::CAPACITY
         + HT_CAPABILITY_IE_LEN
         + he.len()
@@ -274,8 +278,8 @@ impl AssociationRequest<'_> {
             .with_ess(true)
             .with_short_preamble(advertised.short_preamble())
             .with_short_slot(advertised.short_slot())
-            // The station manages the spectrum in a network that does (11.7.1). It says the powers that it can send at, and
-            // which channels it can use by its operating classes, for it follows an extended channel switch.
+            // The station manages the spectrum in a network that does (11.7.1). It says the powers that it can send at and the
+            // channels that it can use.
             .with_spectrum_management(advertised.spectrum_management())
             .with_privacy(matches!(
                 self.security.security().link_protection(),
@@ -326,6 +330,11 @@ impl AssociationRequest<'_> {
             power_capability
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
+            if advertised.spectrum_management() {
+                self.channels.as_bytes()
+            } else {
+                &[]
+            },
             if extended_rates.is_empty() {
                 &[]
             } else {

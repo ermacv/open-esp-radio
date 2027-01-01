@@ -1680,6 +1680,10 @@ fn the_networks_most_power_is_followed_from_the_join_to_the_leave() {
             sent.windows(4)
                 .any(|element| element == [33, 2, (-11_i8) as u8, 20])
         );
+        // Behind them the channels that it scans.
+        let powers_at = sent.windows(2).position(|element| element == [33, 2]);
+        let behind = powers_at.map(|place| &sent[place + 4..place + 10]);
+        assert_eq!(behind, Some(&[36, 4, 1, 1, 6, 1][..]));
         let before = world.take();
         assert_eq!(powers(&before), [most(14)]);
         let told = position(&before, |seen| matches!(seen, Seen::Power(_)));
