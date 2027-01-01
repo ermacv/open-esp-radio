@@ -73,17 +73,33 @@ pub const fn below(row: Row, dbm: u8) -> Row {
     }
 }
 
+/// MEASURE (tasks/763, H2): joins of a network without protected management, which a hand at the router asks.
 pub fn he(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let rows = [
-        OWN,
-        at(5, HeGuard::Ns800),
-        at(7, HeGuard::Ns800),
-        at(8, HeGuard::Ns800),
-        at(9, HeGuard::Ns800),
-        at(9, HeGuard::Ns1600),
-        at(9, HeGuard::Ns3200),
-    ];
-    forth_and_back(cx, demanding(HeBasicSet::To7), &rows)
+    let security = RouterSecurity::Wpa2(oer_lab_records::router::ManagementProtection::Off);
+    let network = Network::of(cx, security, demanding(HeBasicSet::To7))?;
+    names(cx, &network, Security::Wpa2, network.passphrase())?;
+    for turn in 0..7 {
+        let ear = Listens::to_a_joining(cx, &format!("ear-{turn}.pcap"))?;
+        joins(cx, LINK)?;
+        let _address = leases(cx, LINK)?;
+        let told = stands(cx)?;
+        cx.measure(
+            format!("join-{turn}"),
+            json!({ "stands": format!("{told:?}") }),
+        );
+        std::thread::sleep(Duration::from_secs(if turn == 0 { 2 } else { 11 }));
+        let now = stands(cx)?;
+        let _levels = ear.ends_with_levels(Eui48::new(told.own))?;
+        check(
+            now.interrupted == told.interrupted,
+            format!("the link fell: {now:?}"),
+        )?;
+        leaves(cx)?;
+        if turn == 0 {
+            std::thread::sleep(Duration::from_secs(8));
+        }
+    }
+    Ok(())
 }
 
 pub fn ht(cx: &mut Cx<'_>) -> Result<(), Failure> {
