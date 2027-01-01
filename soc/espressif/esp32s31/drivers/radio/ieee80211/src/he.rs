@@ -9,14 +9,13 @@ use oer_ip_espressif_wifi_mac_block::registers::{
 };
 use oer_ip_espressif_wifi_mac_block::{
     MacAssociationId, MacBeamformingReportRate, MacBssidSet, MacHeAssociation, MacHeBssColor,
-    MacHeDefaultPacketExtension, MacHeNetwork, MacHePacketPadding, MacHePacketPaddings,
-    MacHePeerConfig, MacMinimumMpduStartSpacing,
+    MacHeDefaultPacketExtension, MacHeNetwork, MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
 use oer_portable_values_bounded::{Index, bits::U32};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BssColorScope, BssColorUse, HeAssociation, HeBssColor, SoundingReport, StationHe,
 };
-use oer_protocols_ieee80211_wire::he::{DefaultPeDuration, HePacketPadding, HePacketPaddings};
+use oer_protocols_ieee80211_wire::he::DefaultPeDuration;
 use oer_protocols_ieee80211_wire::multiple_bssid::BssidSet;
 
 /// Write the HE state `he` of the station's interface.
@@ -71,23 +70,6 @@ const fn colored(color: HeBssColor) -> (MacHeBssColor, BssColorEnable, PartialBs
     )
 }
 
-const fn padded(asked: HePacketPaddings) -> MacHePacketPaddings {
-    const fn one(padding: HePacketPadding) -> MacHePacketPadding {
-        match padding {
-            HePacketPadding::None => MacHePacketPadding::None,
-            HePacketPadding::Us8 => MacHePacketPadding::Us8,
-            HePacketPadding::Us16 => MacHePacketPadding::Us16,
-        }
-    }
-    MacHePacketPaddings {
-        bpsk: one(asked.bpsk),
-        qpsk: one(asked.qpsk),
-        qam16: one(asked.qam16),
-        qam64: one(asked.qam64),
-        qam256: one(asked.qam256),
-    }
-}
-
 /// The set in the MAC's words.
 const fn in_set(set: BssidSet) -> MacBssidSet {
     let [.., transmitted] = set.transmitting().get().octets();
@@ -101,7 +83,6 @@ fn associated(association: &HeAssociation, set: Option<BssidSet>) -> MacHeAssoci
     let spacing = U32::field::<0>(u32::from(association.minimum_mpdu_start_spacing() as u8));
     MacHeAssociation {
         peer: MacHePeerConfig {
-            packet_padding: padded(association.packet_padding()),
             default_packet_extension: match association.default_packet_extension() {
                 DefaultPeDuration::Us0 => MacHeDefaultPacketExtension::None,
                 DefaultPeDuration::Us4 => MacHeDefaultPacketExtension::Us4,

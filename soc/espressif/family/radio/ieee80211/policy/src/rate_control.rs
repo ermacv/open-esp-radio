@@ -1791,7 +1791,7 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
                     DcmReceive::Unsupported
                 },
                 extended_range_single_user_permitted: he
-                    .is_some_and(|he| he.state.extended_range_single_user_permitted()),
+                    .is_some_and(|he| he.extended_range_single_user_permitted),
                 ofdm_6m: if peer.legacy_rates.contains(LegacyRate::Ofdm6M) {
                     Ofdm6M::Supported
                 } else {

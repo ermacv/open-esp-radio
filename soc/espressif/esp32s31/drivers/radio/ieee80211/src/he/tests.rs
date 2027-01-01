@@ -32,10 +32,10 @@ fn fields(color: u8) -> HeOperationFields {
         .with_default_pe(DefaultPeDuration::Us8)
 }
 
-fn associated_as(color: u8, identifier: u16, padding: HePacketPaddings) -> StationHe {
+fn associated_as(color: u8, identifier: u16) -> StationHe {
     let peer = HePeerState {
         capability_prefix: [0; 24],
-        packet_padding: padding,
+        packet_padding: Default::default(),
         operation: fields(color),
         max_co_hosted_bssid_indicator: None,
     };
@@ -47,78 +47,21 @@ fn associated_as(color: u8, identifier: u16, padding: HePacketPaddings) -> Stati
     }
 }
 
-/// Each color, identifier and constellation's padding is another state of the MAC, and an association that
+/// Each color and identifier is another state of the MAC, and an association that
 /// ended leaves one state, whichever it was.
 #[test]
 fn the_mac_holds_what_an_association_says() {
     let of = |state: StationHe| held(&[state]).remove(0);
     let given = [
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings::all(HePacketPadding::Us8),
-        )),
-        of(associated_as(
-            6,
-            1,
-            HePacketPaddings::all(HePacketPadding::Us8),
-        )),
-        of(associated_as(
-            5,
-            2,
-            HePacketPaddings::all(HePacketPadding::Us8),
-        )),
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings::all(HePacketPadding::Us16),
-        )),
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings {
-                bpsk: HePacketPadding::None,
-                ..HePacketPaddings::all(HePacketPadding::Us8)
-            },
-        )),
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings {
-                qpsk: HePacketPadding::None,
-                ..HePacketPaddings::all(HePacketPadding::Us8)
-            },
-        )),
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings {
-                qam16: HePacketPadding::None,
-                ..HePacketPaddings::all(HePacketPadding::Us8)
-            },
-        )),
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings {
-                qam64: HePacketPadding::None,
-                ..HePacketPaddings::all(HePacketPadding::Us8)
-            },
-        )),
-        of(associated_as(
-            5,
-            1,
-            HePacketPaddings {
-                qam256: HePacketPadding::None,
-                ..HePacketPaddings::all(HePacketPadding::Us8)
-            },
-        )),
+        of(associated_as(5, 1)),
+        of(associated_as(6, 1)),
+        of(associated_as(5, 2)),
     ];
     for (at, one) in given.iter().enumerate() {
         assert!(given[..at].iter().all(|other| other != one), "{at}");
     }
     let bss = StationHe::Bss {
-        color: match associated_as(5, 1, HePacketPaddings::all(HePacketPadding::None)) {
+        color: match associated_as(5, 1) {
             StationHe::He { association, .. } => association.color(),
             _ => unreachable!(),
         },
@@ -142,20 +85,17 @@ fn the_mac_holds_what_an_association_says() {
         color,
         set: of_set(index),
     };
-    let association = |index| {
-        let padding = HePacketPaddings::all(HePacketPadding::Us8);
-        match associated_as(5, 1, padding) {
-            StationHe::He { association, .. } => StationHe::He {
-                association,
-                set: of_set(index),
-            },
-            _ => unreachable!(),
-        }
+    let association = |index| match associated_as(5, 1) {
+        StationHe::He { association, .. } => StationHe::He {
+            association,
+            set: of_set(index),
+        },
+        _ => unreachable!(),
     };
     let states = held(&[
         // An association without a set, ended: what the start sets and an association writes again stands from here on.
         bss,
-        associated_as(5, 1, HePacketPaddings::all(HePacketPadding::Us8)),
+        associated_as(5, 1),
         StationHe::Off,
         within(5),
         StationHe::Off,
@@ -176,9 +116,9 @@ fn the_mac_holds_what_an_association_says() {
 
     // Whatever the MAC was told of an association, it holds the same once that has ended.
     let states = held(&[
-        associated_as(5, 1, HePacketPaddings::all(HePacketPadding::Us8)),
+        associated_as(5, 1),
         StationHe::Off,
-        associated_as(6, 2, HePacketPaddings::all(HePacketPadding::Us16)),
+        associated_as(6, 2),
         StationHe::Off,
     ]);
     assert_ne!(states[0], states[1]);
@@ -188,15 +128,14 @@ fn the_mac_holds_what_an_association_says() {
 /// A color that comes later leaves the MAC as an association made in it, whatever else that says.
 #[test]
 fn a_later_color_changes_the_color_alone() {
-    let padding = HePacketPaddings::all(HePacketPadding::Us8);
     let color = |fields: HeOperationFields| HeBssColor::named(fields.color_information());
     let states = held(&[
-        associated_as(5, 1, padding),
+        associated_as(5, 1),
         StationHe::Color(color(fields(6))),
         StationHe::Color(color(fields(6).with_bss_color_disabled(true))),
         StationHe::Color(color(fields(5))),
     ]);
-    assert_eq!(states[1], held(&[associated_as(6, 1, padding)])[0]);
+    assert_eq!(states[1], held(&[associated_as(6, 1)])[0]);
     assert_ne!(
         states[2], states[1],
         "a disabled color tells no PPDU's network"

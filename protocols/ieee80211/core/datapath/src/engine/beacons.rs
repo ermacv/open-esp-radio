@@ -26,6 +26,7 @@ use oer_protocols_ieee80211_wire::beacon::{
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, ChannelSwitchMode};
 use oer_protocols_ieee80211_wire::country::BssCountry;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::he::HeNetwork;
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::security::BssSecurityElements;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -43,7 +44,10 @@ use crate::own::{BEACON_LINE, Fate, GivenLines, PROBE_LINE};
 /// What a BSS says of itself in its beacons and to those who look for a network.
 #[derive(Clone, Copy, Debug)]
 pub struct BssSays {
-    pub advertisement: Advertisement,
+    /// The composition's: it lies in no place of a run.
+    pub advertisement: &'static Advertisement,
+    /// What it says of its HE; none of a network without it.
+    pub he: Option<HeNetwork>,
     pub ssid: Ssid,
     pub channel: ApChannel,
     /// Where the network may be.
@@ -312,7 +316,8 @@ fn bss_of(
     switch: Option<ChannelSwitch>,
 ) -> ApBss<'_> {
     ApBss {
-        advertisement: &says.advertisement,
+        advertisement: says.advertisement,
+        he: says.he.as_ref(),
         access_point: access_point.get(),
         ssid: &says.ssid,
         channel: says.channel,
