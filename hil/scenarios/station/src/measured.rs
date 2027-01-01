@@ -156,6 +156,11 @@ pub fn ht40_both_ways_65_told(cx: &mut Cx<'_>) -> Result<(), Failure> {
     both_ways_in(cx, Wide::Mhz40, NEARLY_FULL).map(drop)
 }
 
+/// MEASURE: 65 to it, and from it what the build of 2026-12-30 sent; and a little to it beside all that it sends.
+pub fn ht40_both_ways_49(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    both_ways_in(cx, Wide::Mhz40, (65_000_000, Some(49_000))).map(drop)
+}
+
 /// More each way than the air carries: neither stands still, none that was acknowledged is lost, and 95 of a hundred
 /// echoes are back within 150 ms, for they wait in the router's queue too.
 pub fn ht40_both_ways_full(cx: &mut Cx<'_>) -> Result<(), Failure> {

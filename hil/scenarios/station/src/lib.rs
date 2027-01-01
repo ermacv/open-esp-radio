@@ -109,9 +109,23 @@ const CASES: [Case; 12] = [
     },
 ];
 
+/// MEASURE.
+const fn paced(name: &'static str, run: fn(&mut Cx<'_>) -> Result<(), Failure>) -> Case {
+    Case {
+        name,
+        within: Duration::from_secs(240),
+        run,
+    }
+}
+
 /// What one hart is slower than at 40 MHz, judged where the network has a hart of its own: all that the air brings,
 /// and both ways at once.
-const AT_40: [Case; 5] = [
+const AT_40: [Case; 10] = [
+    paced("turn-1-49", measured::ht40_both_ways_49),
+    paced("turn-2-65", measured::ht40_both_ways_65),
+    paced("turn-3-49", measured::ht40_both_ways_49),
+    paced("turn-4-65", measured::ht40_both_ways_65),
+    paced("turn-5-49", measured::ht40_both_ways_49),
     Case {
         name: "ht40-receives",
         within: Duration::from_secs(240),
