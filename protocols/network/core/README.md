@@ -120,6 +120,19 @@ nobody holds a right to a result, and a socket whose ends are not all told is no
 socket's `Ends`, which outlive its close. A socket opened again in the same core slot has another serial, so an
 earlier socket's `Ends` tells none of its ends.
 
+**A running work is on its neighbor's chain too**: those of its socket that go through the same entry of the neighbor
+table, and the broadcasts on one of their own. A work protects its neighbor's entry, so the entry's index names the
+chain for as long as anything is on it, and each socket has a place for the first of every entry. So a port with a link
+for each station, an access point's, is served without a walk past the others: behind a datagram that went to a station
+comes the next one on that chain, whatever lies between them in the order of acceptance, and only a buffer for another station
+looks its entry up. **The port is told how many wait for that station** (`More`), which is the difference of two numbers on the
+chain and is kept nowhere; one that ended amid the chain is counted until the first is past it. A station that is known by several
+addresses has a chain for each, and they go one behind the other.
+
+**Headers are remembered by the remote**, as many as there are neighbors, each in the place of its address's last bits. A
+datagram to a remote that is not there, or whose headers hold no more, is made as the first was and takes the place:
+nothing is refused for want of one. They hold while our address and the neighbor table are as they were.
+
 **Who goes next is asked of those who have something.** The walk of `demands` asks once whether any control work may be
 there, and begins at the datagrams where there is none: a run of them has none before each of its frames. A socket has
 work if its running chain has a head. A connection has a note (`tcp/noted.rs`), and the table their number: its places

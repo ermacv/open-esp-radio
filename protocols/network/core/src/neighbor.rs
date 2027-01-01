@@ -5,7 +5,7 @@
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, RowIndex};
-use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
 use oer_protocols_network_wire::address::Ipv4Address;
 
 use crate::serial::Serial;
@@ -42,9 +42,10 @@ pub(crate) enum Entry {
 /// What a look for an address found.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Look<const N: usize> {
-    Known,
-    /// It is asked for already.
-    Asking,
+    /// In this entry.
+    Known(Index<N>),
+    /// It is asked for already, in this entry.
+    Asking(Index<N>),
     /// Nothing, and this entry is the one to ask for it in.
     Room(Index<N>),
     /// Every entry holds a neighbor a datagram needs, so this one cannot be.
@@ -54,7 +55,7 @@ pub(crate) enum Look<const N: usize> {
 /// An entry whose neighbor expired, and that may be asked for again there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Expired<const N: usize> {
-    index: Index<N>,
+    pub(crate) index: Index<N>,
     pub(crate) address: Ipv4Address,
 }
 
@@ -205,6 +206,44 @@ impl<const N: usize> Neighbors<N> {
         self.find(now, address).map(|found| found.hardware)
     }
 
+    /// What is known of the one in the entry `at`, as [`Self::find`] would find it: for work that protects the entry,
+    /// which so is its neighbor's.
+    pub(crate) fn at(&self, now: Instant, at: Index<N>) -> Option<Found> {
+        match at.read(&self.entries) {
+            Entry::Known {
+                hardware, expires, ..
+            } if now < expires => Some(Found {
+                hardware,
+                known: self.known,
+                expires,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The entry of `address`: known, alive or expired, or asked for.
+    pub(crate) fn place_of(&self, address: Ipv4Address) -> Option<Index<N>> {
+        Index::every().find(|at| match at.read(&self.entries) {
+            Entry::Known { address: held, .. } | Entry::Asking { address: held, .. } => {
+                held == address
+            }
+            Entry::Free => false,
+        })
+    }
+
+    /// The first entry from `from` on by which `station` is known now.
+    pub(crate) fn of_station(
+        &self,
+        now: Instant,
+        station: Eui48,
+        from: Index<N>,
+    ) -> Option<Index<N>> {
+        core::iter::successors(Some(from), |at| at.next()).find(|at| {
+            self.at(now, *at)
+                .is_some_and(|found| found.hardware.get() == station)
+        })
+    }
+
     /// Where `address` is, while that is known, and while that holds.
     pub(crate) fn find(&self, now: Instant, address: Ipv4Address) -> Option<Found> {
         self.entries.iter().find_map(|entry| match *entry {
@@ -240,7 +279,7 @@ impl<const N: usize> Neighbors<N> {
         now: Instant,
         address: Ipv4Address,
         serial: Serial,
-        needed: impl Fn(Ipv4Address) -> bool,
+        needed: impl Fn(Index<N>, Ipv4Address) -> bool,
     ) -> Look<N> {
         let look = self.look(now, address, needed);
         if let Look::Room(index) = look {
@@ -257,16 +296,18 @@ impl<const N: usize> Neighbors<N> {
         &self,
         now: Instant,
         address: Ipv4Address,
-        needed: impl Fn(Ipv4Address) -> bool,
+        needed: impl Fn(Index<N>, Ipv4Address) -> bool,
     ) -> Look<N> {
-        for entry in &self.entries {
+        for (at, entry) in Index::every().zip(&self.entries) {
             match *entry {
                 Entry::Known {
                     address: known,
                     expires,
                     ..
-                } if known == address && now < expires => return Look::Known,
-                Entry::Asking { address: asked, .. } if asked == address => return Look::Asking,
+                } if known == address && now < expires => return Look::Known(at),
+                Entry::Asking { address: asked, .. } if asked == address => {
+                    return Look::Asking(at);
+                }
                 Entry::Known { .. } | Entry::Asking { .. } | Entry::Free => {}
             }
         }
@@ -282,7 +323,7 @@ impl<const N: usize> Neighbors<N> {
         now: Instant,
         address: Ipv4Address,
         serial: Serial,
-        needed: impl Fn(Ipv4Address) -> bool,
+        needed: impl Fn(Index<N>, Ipv4Address) -> bool,
     ) {
         if let Some(index) = self.room_for(address, needed) {
             self.ask_in(index, now, address, serial);
@@ -293,7 +334,7 @@ impl<const N: usize> Neighbors<N> {
     fn room_for(
         &self,
         address: Ipv4Address,
-        needed: impl Fn(Ipv4Address) -> bool,
+        needed: impl Fn(Index<N>, Ipv4Address) -> bool,
     ) -> Option<Index<N>> {
         let mut oldest: Option<(Index<N>, Instant)> = None;
         let mut free = None;
@@ -308,7 +349,7 @@ impl<const N: usize> Neighbors<N> {
                     if known == address {
                         own = Some(index);
                     }
-                    if !needed(known) && oldest.is_none_or(|(_, at)| expires < at) {
+                    if !needed(index, known) && oldest.is_none_or(|(_, at)| expires < at) {
                         oldest = Some((index, expires));
                     }
                 }
@@ -342,19 +383,17 @@ impl<const N: usize> Neighbors<N> {
     /// Whether `address` has an entry of its own: known, alive or expired
     /// (which [`Self::resolve`] asks for again in place), or asked for.
     pub(crate) fn holds(&self, address: Ipv4Address) -> bool {
-        self.entries.iter().any(|entry| match *entry {
-            Entry::Known { address: known, .. } => known == address,
-            Entry::Asking { address: asked, .. } => asked == address,
-            Entry::Free => false,
-        })
+        self.place_of(address).is_some()
     }
 
     /// The entries whose address `needed` names.
-    pub(crate) fn count(&self, needed: impl Fn(Ipv4Address) -> bool) -> usize {
-        self.entries
-            .iter()
-            .filter(|entry| match **entry {
-                Entry::Known { address, .. } | Entry::Asking { address, .. } => needed(address),
+    pub(crate) fn count(&self, needed: impl Fn(Index<N>, Ipv4Address) -> bool) -> usize {
+        Index::every()
+            .zip(&self.entries)
+            .filter(|(at, entry)| match **entry {
+                Entry::Known { address, .. } | Entry::Asking { address, .. } => {
+                    needed(*at, address)
+                }
                 Entry::Free => false,
             })
             .count()
@@ -362,10 +401,10 @@ impl<const N: usize> Neighbors<N> {
 
     /// Forget requests nothing needs any more. An entry is asked for only
     /// while something does, so a refused port holds no entry for a closed socket.
-    pub(crate) fn forget_unneeded(&mut self, needed: impl Fn(Ipv4Address) -> bool) {
-        for entry in &mut self.entries {
+    pub(crate) fn forget_unneeded(&mut self, needed: impl Fn(Index<N>, Ipv4Address) -> bool) {
+        for (at, entry) in Index::every().zip(&mut self.entries) {
             if let Entry::Asking { address, .. } = *entry
-                && !needed(address)
+                && !needed(at, address)
             {
                 *entry = Entry::Free;
             }
@@ -514,16 +553,19 @@ impl<const N: usize> Neighbors<N> {
 
     /// When the next request, end, or expiry of a neighbor `needed` falls
     /// due.
-    pub(crate) fn deadline(&self, needed: impl Fn(Ipv4Address) -> bool) -> Option<Instant> {
-        self.entries
-            .iter()
-            .filter_map(|entry| match *entry {
+    pub(crate) fn deadline(
+        &self,
+        needed: impl Fn(Index<N>, Ipv4Address) -> bool,
+    ) -> Option<Instant> {
+        Index::every()
+            .zip(&self.entries)
+            .filter_map(|(at, entry)| match *entry {
                 Entry::Asking {
                     next, owed: false, ..
                 } => Some(next),
                 Entry::Known {
                     address, expires, ..
-                } if needed(address) => Some(expires),
+                } if needed(at, address) => Some(expires),
                 _ => None,
             })
             .min()
@@ -564,8 +606,14 @@ mod tests {
         let entry = expired.next().unwrap();
         assert_eq!((entry.address, expired.next()), (other, None));
         table.reask(now, entry, crate::serial::Serials::new().next());
-        assert_eq!(table.look(now, peer, |_| true), Look::Known);
-        assert_eq!(table.look(now, other, |_| true), Look::Asking);
+        assert_eq!(
+            table.look(now, peer, |_, _| true),
+            Look::Known(Index::FIRST)
+        );
+        assert_eq!(
+            table.look(now, other, |_, _| true),
+            Look::Asking(Index::constant::<1>())
+        );
     }
 
     /// A finding taken at a count of 0, then the count driven to its end
@@ -625,12 +673,12 @@ mod tests {
         let mut table = Neighbors::<1>::new();
         let mut serials = crate::serial::Serials::new();
         let (first, second) = (serials.next(), serials.next());
-        table.ask(at(0), Ipv4Address::new(PEER), first, |_| true);
+        table.ask(at(0), Ipv4Address::new(PEER), first, |_, _| true);
         let asked = table.owed_request_from(Index::FIRST).unwrap();
         assert_eq!(asked.serial, first);
-        table.forget_unneeded(|_| false);
+        table.forget_unneeded(|_, _| false);
         let other = Ipv4Address::new([192, 0, 2, 3]);
-        table.ask(at(0), other, second, |_| true);
+        table.ask(at(0), other, second, |_, _| true);
         table.request_accepted(asked.index.erased(), first, at(0));
         assert_eq!(table.request_refused(asked.index.erased(), first), None);
         let owed = table.owed_request_from(Index::FIRST).unwrap();

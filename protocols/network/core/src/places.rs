@@ -11,6 +11,12 @@
 //! with it ([`Whose`]): nobody holds a right to a place that is free.
 //! A chain holds place numbers; who reads one checks the generation, that of
 //! a [`WorkId`](crate::WorkId).
+//!
+//! A running command is on a second chain too, its neighbor's: the running ones of its socket that go through the
+//! same entry of the neighbor table, or that are broadcasts. A command protects its neighbor's entry, so the entry's
+//! index names the chain for as long as anything is on it, and the table of their heads has a place for each. Each
+//! has its number on that chain, one more than that before it, so how many wait behind one is a difference and is
+//! kept nowhere.
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, RowIndex};
@@ -238,27 +244,70 @@ struct Links<const CREDITS: usize> {
     next: Index<CREDITS>,
 }
 
+/// By whom a command goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum By<const NEIGHBORS: usize> {
+    /// The neighbor in this entry of the table, which the command protects.
+    Neighbor(Index<NEIGHBORS>),
+    /// Nobody: it is a broadcast.
+    Broadcast,
+}
+
+/// Where a running command stands among those of its neighbor.
+#[derive(Clone, Copy, Debug)]
+struct Among<const CREDITS: usize, const NEIGHBORS: usize> {
+    through: By<NEIGHBORS>,
+    links: Links<CREDITS>,
+    /// One more than that of the one before it. It wraps: fewer are on a chain than it counts.
+    nth: u16,
+}
+
+/// The first running command of a neighbor.
+///
+/// `Nobody` is a zero octet, as [`Place::Fresh`] is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+enum First<const CREDITS: usize> {
+    Nobody,
+    Is(Index<CREDITS>),
+}
+
+impl<const CREDITS: usize> First<CREDITS> {
+    const fn get(self) -> Option<Index<CREDITS>> {
+        match self {
+            Self::Nobody => None,
+            Self::Is(number) => Some(number),
+        }
+    }
+}
+
 /// One command's place: what it runs and, after, its end until it is told. Its state is the chain it is on.
 ///
 /// `Fresh` is a zero octet: an empty table is one stretch of zeroes then, and is written where the core stays.
 /// One that is not is built on the stack and moved, whatever its length.
 #[derive(Debug)]
 #[repr(u8)]
-enum Place<'m, B, const SIZE: usize, const CREDITS: usize, T> {
+enum Place<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T> {
     /// Never used, and on no chain.
     Fresh,
     Free(Links<CREDITS>),
-    Running(Links<CREDITS>, Running<'m, B, SIZE, CREDITS, T>),
+    Running(
+        Links<CREDITS>,
+        Among<CREDITS, NEIGHBORS>,
+        Running<'m, B, SIZE, CREDITS, T>,
+    ),
     Ended(Links<CREDITS>, Ended<T, CREDITS>),
 }
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Place<'m, B, SIZE, CREDITS, T> {
+impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
+    Place<'m, B, SIZE, CREDITS, NEIGHBORS, T>
+{
     /// The chain it is on, and where.
     const fn stands(&self) -> Option<(Chain, &Links<CREDITS>)> {
         match self {
             Self::Fresh => None,
             Self::Free(links) => Some((Chain::Free, links)),
-            Self::Running(links, _) => Some((Chain::Running, links)),
+            Self::Running(links, ..) => Some((Chain::Running, links)),
             Self::Ended(links, _) => Some((Chain::Ended, links)),
         }
     }
@@ -266,14 +315,14 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Place<'m, B, SIZE, CREDI
     const fn links(&mut self) -> Option<&mut Links<CREDITS>> {
         match self {
             Self::Fresh => None,
-            Self::Free(links) | Self::Running(links, _) | Self::Ended(links, _) => Some(links),
+            Self::Free(links) | Self::Running(links, ..) | Self::Ended(links, _) => Some(links),
         }
     }
 
     /// What runs in it.
     const fn runs(&self) -> Option<(&Links<CREDITS>, &Running<'m, B, SIZE, CREDITS, T>)> {
         match self {
-            Self::Running(links, running) => Some((links, running)),
+            Self::Running(links, _, running) => Some((links, running)),
             Self::Fresh | Self::Free(_) | Self::Ended(..) => None,
         }
     }
@@ -283,7 +332,23 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Place<'m, B, SIZE, CREDI
         &mut self,
     ) -> Option<(&Links<CREDITS>, &mut Running<'m, B, SIZE, CREDITS, T>)> {
         match self {
-            Self::Running(links, running) => Some((links, running)),
+            Self::Running(links, _, running) => Some((links, running)),
+            Self::Fresh | Self::Free(_) | Self::Ended(..) => None,
+        }
+    }
+
+    /// Where what runs in it stands among those of its neighbor.
+    const fn among(&self) -> Option<&Among<CREDITS, NEIGHBORS>> {
+        match self {
+            Self::Running(_, among, _) => Some(among),
+            Self::Fresh | Self::Free(_) | Self::Ended(..) => None,
+        }
+    }
+
+    /// The same, to change.
+    const fn among_mut(&mut self) -> Option<&mut Among<CREDITS, NEIGHBORS>> {
+        match self {
+            Self::Running(_, among, _) => Some(among),
             Self::Fresh | Self::Free(_) | Self::Ended(..) => None,
         }
     }
@@ -298,40 +363,48 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Place<'m, B, SIZE, CREDI
 }
 
 /// What a used place holds, with the chain that says so.
-trait Stands<'m, B, const SIZE: usize, const CREDITS: usize, T> {
+trait Stands<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T> {
     const CHAIN: Chain;
 
     /// It in its place, linked by `links`.
-    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, T>;
+    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, NEIGHBORS, T>;
 }
 
 /// Nothing, in a place that was used.
 struct Freed;
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Stands<'m, B, SIZE, CREDITS, T> for Freed {
+impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
+    Stands<'m, B, SIZE, CREDITS, NEIGHBORS, T> for Freed
+{
     const CHAIN: Chain = Chain::Free;
 
-    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, T> {
+    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, NEIGHBORS, T> {
         Place::Free(links)
     }
 }
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Stands<'m, B, SIZE, CREDITS, T>
-    for Running<'m, B, SIZE, CREDITS, T>
+/// What begins to run, behind the last of its neighbor's.
+struct Starts<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>(
+    Among<CREDITS, NEIGHBORS>,
+    Running<'m, B, SIZE, CREDITS, T>,
+);
+
+impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
+    Stands<'m, B, SIZE, CREDITS, NEIGHBORS, T> for Starts<'m, B, SIZE, CREDITS, NEIGHBORS, T>
 {
     const CHAIN: Chain = Chain::Running;
 
-    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, T> {
-        Place::Running(links, self)
+    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, NEIGHBORS, T> {
+        Place::Running(links, self.0, self.1)
     }
 }
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, T> Stands<'m, B, SIZE, CREDITS, T>
-    for Ended<T, CREDITS>
+impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
+    Stands<'m, B, SIZE, CREDITS, NEIGHBORS, T> for Ended<T, CREDITS>
 {
     const CHAIN: Chain = Chain::Ended;
 
-    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, T> {
+    fn at(self, links: Links<CREDITS>) -> Place<'m, B, SIZE, CREDITS, NEIGHBORS, T> {
         Place::Ended(links, self)
     }
 }
@@ -347,6 +420,22 @@ fn stands<P, S, const CREDITS: usize>(
     // `Places::becomes` alone writes a place, and puts it on the chain that its state names.
     Some((number, state(place(number))?))
 }
+
+/// Where a walk of running commands stands: a command's number with the neighbor's entry that it goes through, the command,
+/// and the number of the one behind it.
+pub(crate) type Here<
+    's,
+    'm,
+    B,
+    const SIZE: usize,
+    const CREDITS: usize,
+    const NEIGHBORS: usize,
+    T,
+> = (
+    (Index<CREDITS>, By<NEIGHBORS>),
+    &'s Running<'m, B, SIZE, CREDITS, T>,
+    Option<Index<CREDITS>>,
+);
 
 /// What a walk that changes the running work does with one of it ([`Places::each`]).
 pub(crate) enum Verdict {
@@ -404,16 +493,22 @@ pub(crate) enum ToldEnd<T, const CREDITS: usize> {
 
 /// A socket's places: `CREDITS` for commands, and its close.
 #[derive(Debug)]
-pub(crate) struct Places<'m, B, const SIZE: usize, const CREDITS: usize, T> {
-    places: [Place<'m, B, SIZE, CREDITS, T>; CREDITS],
+pub(crate) struct Places<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T>
+{
+    places: [Place<'m, B, SIZE, CREDITS, NEIGHBORS, T>; CREDITS],
     close: Close,
     fresh: Fresh<CREDITS>,
     free: Line<CREDITS>,
     running: Line<CREDITS>,
     ended: Line<CREDITS>,
+    /// The first that runs through each entry of the neighbor table, and the first broadcast.
+    first: [First<CREDITS>; NEIGHBORS],
+    broadcast: First<CREDITS>,
 }
 
-impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE, CREDITS, T> {
+impl<'m, B, const SIZE: usize, const CREDITS: usize, const NEIGHBORS: usize, T: Copy>
+    Places<'m, B, SIZE, CREDITS, NEIGHBORS, T>
+{
     pub(crate) const fn new() -> Self {
         Self {
             places: [const { Place::Fresh }; CREDITS],
@@ -422,6 +517,8 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
             free: Line::Empty,
             running: Line::Empty,
             ended: Line::Empty,
+            first: [First::Nobody; NEIGHBORS],
+            broadcast: First::Nobody,
         }
     }
 
@@ -435,6 +532,8 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         self.free = Line::Empty;
         self.running = Line::Empty;
         self.ended = Line::Empty;
+        self.first = [First::Nobody; NEIGHBORS];
+        self.broadcast = First::Nobody;
     }
 
     /// What runs in a place that was given out, while that is `serial`'s command.
@@ -459,8 +558,20 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
     /// `next` stands in `number` from here on: off the chain of what it was, whose command is let go where it lies,
     /// and behind the last on its own. Nothing else writes a used place.
     #[inline(always)]
-    fn becomes<S: Stands<'m, B, SIZE, CREDITS, T>>(&mut self, number: Index<CREDITS>, next: S) {
-        if let Some((chain, &links)) = number.entry(&self.places).stands() {
+    fn becomes<S: Stands<'m, B, SIZE, CREDITS, NEIGHBORS, T>>(
+        &mut self,
+        number: Index<CREDITS>,
+        next: S,
+    ) {
+        let place = number.entry(&self.places);
+        let (stood, among) = (
+            place.stands().map(|(chain, links)| (chain, *links)),
+            place.among().copied(),
+        );
+        if let Some(among) = among {
+            self.leaves(number, among);
+        }
+        if let Some((chain, links)) = stood {
             self.link(links.previous, |before| before.next = links.next);
             self.link(links.next, |behind| behind.previous = links.previous);
             let line = self.ends(chain);
@@ -480,6 +591,90 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         // written behind this: `Self::becomes` alone writes the links, and the place that they lie in.
         if let Some(links) = at.slot(&mut self.places).links() {
             change(links);
+        }
+    }
+
+    fn first_mut(&mut self, through: By<NEIGHBORS>) -> &mut First<CREDITS> {
+        match through {
+            By::Neighbor(at) => at.slot(&mut self.first),
+            By::Broadcast => &mut self.broadcast,
+        }
+    }
+
+    /// The first that goes so.
+    fn first_of(&self, through: By<NEIGHBORS>) -> Option<Index<CREDITS>> {
+        match through {
+            By::Neighbor(at) => at.read(&self.first),
+            By::Broadcast => self.broadcast,
+        }
+        .get()
+    }
+
+    /// Change where the running command `at` stands among its neighbor's.
+    fn link_among(
+        &mut self,
+        at: Index<CREDITS>,
+        change: impl FnOnce(&mut Among<CREDITS, NEIGHBORS>),
+    ) {
+        // As [`Self::link`]: whom a link names runs, or is the one that is written behind this.
+        if let Some(among) = at.slot(&mut self.places).among_mut() {
+            change(among);
+        }
+    }
+
+    /// Where `number`, which begins to run, stands among those through `through`: behind their last.
+    fn joins(
+        &mut self,
+        number: Index<CREDITS>,
+        through: By<NEIGHBORS>,
+    ) -> Among<CREDITS, NEIGHBORS> {
+        let first = self.first_mut(through);
+        let First::Is(head) = *first else {
+            *first = First::Is(number);
+            let links = Links {
+                previous: number,
+                next: number,
+            };
+            return Among {
+                through,
+                links,
+                nth: 0,
+            };
+        };
+        // Both run, so each has its links.
+        let mut last = head;
+        self.link_among(head, |among| {
+            last = core::mem::replace(&mut among.links.previous, number);
+        });
+        let mut nth = 0;
+        self.link_among(last, |among| {
+            among.links.next = number;
+            nth = among.nth.wrapping_add(1);
+        });
+        let links = Links {
+            previous: last,
+            next: head,
+        };
+        Among {
+            through,
+            links,
+            nth,
+        }
+    }
+
+    /// `number`, which stood so among its neighbor's, runs no more.
+    fn leaves(&mut self, number: Index<CREDITS>, among: Among<CREDITS, NEIGHBORS>) {
+        let Among { through, links, .. } = among;
+        let behind = if links.next == number {
+            First::Nobody
+        } else {
+            self.link_among(links.previous, |before| before.links.next = links.next);
+            self.link_among(links.next, |behind| behind.links.previous = links.previous);
+            First::Is(links.next)
+        };
+        let first = self.first_mut(through);
+        if *first == First::Is(number) {
+            *first = behind;
         }
     }
 
@@ -509,12 +704,13 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
             .map(Vacant)
     }
 
-    /// Run `command` as `serial`'s command in `vacant`.
+    /// Run `command` as `serial`'s command in `vacant`, through the neighbor's entry `through` or as a broadcast.
     pub(crate) fn start(
         &mut self,
         vacant: Vacant<CREDITS>,
         serial: Serial,
         command: Command<'m, B, SIZE, CREDITS, T>,
+        through: By<NEIGHBORS>,
     ) {
         let Vacant(number) = vacant;
         // With no freed place, the vacant one is the first never used.
@@ -524,7 +720,8 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
                 Fresh::Used => Fresh::Used,
             };
         }
-        self.becomes(number, Running { serial, command });
+        let among = self.joins(number, through);
+        self.becomes(number, Starts(among, Running { serial, command }));
     }
 
     /// End `serial`'s command in the place `at` as `outcome`, its block to `pool`. `None`: it does not run there.
@@ -614,8 +811,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
 
     /// Whether a running command protects a neighbor.
     pub(crate) fn protects(&self) -> bool {
-        self.running()
-            .any(|(_, running)| running.command.hop().is_some())
+        self.first.iter().any(|first| *first != First::Nobody)
     }
 
     /// Every running command ends `outcome`.
@@ -653,25 +849,61 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         self.running.count()
     }
 
-    /// The running command at `at` of the running chain, or its first, with its number and what stands behind it;
-    /// `None` where the chain is over.
+    /// The running command at `at` of the running chain, or its first, with its number and the neighbor's entry that it goes
+    /// through, and what stands behind it; `None` where the chain is over.
     pub(crate) fn running_at(
         &self,
         at: Option<Index<CREDITS>>,
-    ) -> Option<(
-        Index<CREDITS>,
-        &Running<'m, B, SIZE, CREDITS, T>,
-        Option<Index<CREDITS>>,
-    )> {
-        let at = at.or(self.running.head());
-        let (number, (links, running)) = stands(at, |at| at.entry(&self.places), Place::runs)?;
-        Some((number, running, self.running.behind(links.next)))
+    ) -> Option<Here<'_, 'm, B, SIZE, CREDITS, NEIGHBORS, T>> {
+        let number = at.or(self.running.head())?;
+        let Place::Running(links, among, running) = number.entry(&self.places) else {
+            return None;
+        };
+        Some((
+            (number, among.through),
+            running,
+            self.running.behind(links.next),
+        ))
     }
 
-    /// Whether a running command goes through `address`.
-    pub(crate) fn needs(&self, address: Ipv4Address) -> bool {
-        self.running()
-            .any(|(_, running)| running.command.hop() == Some(address))
+    /// Whether a running command goes through the neighbor's entry `at`.
+    pub(crate) fn needs(&self, at: Index<NEIGHBORS>) -> bool {
+        self.first_of(By::Neighbor(at)).is_some()
+    }
+
+    /// The running command at `at` among those through `through`, or their first, with its number and what stands behind
+    /// it; `None` where there is none.
+    pub(crate) fn through(
+        &self,
+        through: By<NEIGHBORS>,
+        at: Option<Index<CREDITS>>,
+    ) -> Option<Here<'_, 'm, B, SIZE, CREDITS, NEIGHBORS, T>> {
+        let first = self.first_of(through)?;
+        let number = at.unwrap_or(first);
+        let Place::Running(_, among, running) = number.entry(&self.places) else {
+            return None;
+        };
+        let next = among.links.next;
+        Some(((number, through), running, (next != first).then_some(next)))
+    }
+
+    /// By whom what runs in `at` goes; `None`: nothing runs there.
+    pub(crate) fn way(&self, at: RowIndex) -> Option<By<NEIGHBORS>> {
+        let number: Index<CREDITS> = at.within();
+        Some(number.entry(&self.places).among()?.through)
+    }
+
+    /// How many wait through the same neighbor as what runs in `at`, from that one on. One that ended between them is
+    /// counted until the first is past it.
+    pub(crate) fn waits(&self, at: RowIndex) -> usize {
+        let number: Index<CREDITS> = at.within();
+        let among = |at: Index<CREDITS>| at.entry(&self.places).among();
+        let count = among(number).and_then(|this| {
+            let first = among(self.first_of(this.through)?)?;
+            let last = among(first.links.previous)?;
+            Some(usize::from(last.nth.wrapping_sub(this.nth)).saturating_add(1))
+        });
+        count.unwrap_or(0)
     }
 
     /// The running commands, oldest first.
@@ -682,7 +914,7 @@ impl<'m, B, const SIZE: usize, const CREDITS: usize, T: Copy> Places<'m, B, SIZE
         let mut at = self.running.head();
         // A chain is at most every place long.
         (0..CREDITS).map_while(move |_| {
-            let (number, running, next) = self.running_at(Some(at?))?;
+            let ((number, _), running, next) = self.running_at(Some(at?))?;
             at = next;
             Some((number, running))
         })
@@ -822,7 +1054,40 @@ mod tests {
         }
     }
 
-    type Three<'m, B> = Places<'m, B, 64, PLACES, u8>;
+    /// The entry of [`NEIGHBOR`], of two.
+    const ENTRY: Index<2> = Index::constant::<1>();
+
+    type Three<'m, B> = Places<'m, B, 64, PLACES, 2, u8>;
+
+    /// Those that run through `through`, along their links in both directions, each numbered one more than the last; and as
+    /// many as are said to wait behind each.
+    fn among<B>(places: &Three<'_, B>, through: By<2>) -> Vec<usize> {
+        let (mut numbers, mut at, mut last) = (Vec::new(), None, None);
+        while let Some(((number, _), _, next)) = places.through(through, at) {
+            let among = number.entry(&places.places).among().unwrap();
+            assert_eq!(among.through, through);
+            let behind = among.links.next.entry(&places.places).among().unwrap();
+            assert_eq!(behind.links.previous, number);
+            assert!(
+                last.is_none_or(|last: u16| last < among.nth),
+                "each has a later number"
+            );
+            last = Some(among.nth);
+            numbers.push(number.get());
+            assert!(numbers.len() <= PLACES, "it comes round to its first");
+            if next.is_none() {
+                break;
+            }
+            at = next;
+        }
+        for (behind, number) in numbers.iter().rev().enumerate() {
+            // One that ended between two of them is counted too.
+            let waits = places.waits(Index::<PLACES>::new(*number).unwrap().erased());
+            assert!(waits > behind, "{waits} behind {number} of {numbers:?}");
+            assert!(numbers.len() < 2 || behind != 0 || waits == 1);
+        }
+        numbers
+    }
 
     /// The numbers of `chain`, along its links in both directions, each place in the chain's state.
     fn along<B>(places: &Three<'_, B>, chain: Chain, line: Line<PLACES>) -> Vec<usize> {
@@ -850,7 +1115,7 @@ mod tests {
         assert_eq!(along(places, Chain::Free, places.free), left);
         assert_eq!(along(places, Chain::Running, places.running), runs);
         assert_eq!(along(places, Chain::Ended, places.ended), ends);
-        let never = |place: &&Place<'_, B, 64, PLACES, u8>| place.stands().is_none();
+        let never = |place: &&Place<'_, B, 64, PLACES, 2, u8>| place.stands().is_none();
         assert_eq!(
             places.places.iter().rev().take_while(never).count(),
             PLACES - fresh
@@ -868,10 +1133,12 @@ mod tests {
         assert_eq!(places.runs(), !runs.is_empty());
         assert_eq!(places.idle(), runs.is_empty() && ends.is_empty() && !closed);
         let through = runs.iter().any(|number| *number != 1);
-        assert_eq!(
-            (places.protects(), places.needs(NEIGHBOR)),
-            (through, through)
-        );
+        assert_eq!((places.protects(), places.needs(ENTRY)), (through, through));
+        assert!(!places.needs(Index::FIRST), "nobody goes through the other");
+        // Each is among its neighbor's, in the order in which they were started.
+        let of = |through: bool| runs.iter().copied().filter(move |it| (*it != 1) == through);
+        assert!(among(places, By::Neighbor(ENTRY)).into_iter().eq(of(true)));
+        assert!(among(places, By::Broadcast).into_iter().eq(of(false)));
         // The block is out while its command runs, and no longer.
         assert_eq!(free, usize::from(!runs.contains(&2)));
     }
@@ -915,7 +1182,11 @@ mod tests {
                                 (number == 0).then_some(NEIGHBOR),
                             ),
                         };
-                        places.start(vacant, serial, command);
+                        let through = match number {
+                            1 => By::Broadcast,
+                            _ => By::Neighbor(ENTRY),
+                        };
+                        places.start(vacant, serial, command, through);
                         if expected.free.pop_front().is_none() {
                             expected.fresh += 1;
                         }
@@ -1021,11 +1292,11 @@ mod tests {
     #[test]
     fn a_long_chain_is_counted_to_its_last() {
         const CREDITS: usize = 300;
-        let mut places = Places::<'static, (), 64, CREDITS, u8>::new();
+        let mut places = Places::<'static, (), 64, CREDITS, 1, u8>::new();
         let mut serials = Serials::new();
         for started in 1..=CREDITS {
             let vacant = places.vacant().unwrap();
-            places.start(vacant, serials.next(), declared(0, None));
+            places.start(vacant, serials.next(), declared(0, None), By::Broadcast);
             assert_eq!(places.count_running(), started);
         }
         for left in (0..CREDITS).rev() {
