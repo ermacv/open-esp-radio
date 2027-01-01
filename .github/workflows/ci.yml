@@ -15,11 +15,11 @@ on:
     types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
-  # Once a day, the tip of main: the host, Miri, chip and vendor-run jobs.
+  # Once a day, the tip of main: the host, Miri, chip, vendor-run and passes-history jobs.
   schedule:
     - cron: "17 2 * * *"
-  # A run of main or of a branch started by hand: the host, chip and
-  # vendor-run jobs, or, given a package, its mutants alone.
+  # A run of main or of a branch started by hand: the host, chip,
+  # vendor-run and passes-history jobs, or, given a package, its mutants alone.
   workflow_dispatch:
     inputs:
       mutants-package:
@@ -492,6 +492,52 @@ jobs:
           cargo pins fetch --chip esp32s31
           cargo vendor-check check provenance --chip esp32s31
           cargo vendor-check check interrupts --chip esp32s31
+
+  passes-history:
+    # Once a day and by hand: what the cases of the passes cost by the merges of main, and which of them
+    # moved one (`cargo passes history`, tools/test/passes/README.md). The newest merge is counted, and where
+    # a case moved since the point before, twelve of those between at the most. The file goes from run to run
+    # as this job's artifact; what is lost of it is counted again from the sources. A report, never a gate: a
+    # failure here is red in the job and not in the run, and the page says of which day its last point is.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The whole history: a merge has its number by those before it, and any of them may be counted.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The history so far
+        # Of the latest run of `main` that has it. Where it cannot be taken nothing is counted and nothing is
+        # handed on, for a history begun anew would stand in its place.
+        id: taken
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo passes history take
+      - name: The newest merge, and the search for those that moved a case
+        # Named, the shell fails a pipe by its first command.
+        shell: bash
+        run: |
+          cargo passes history night 2>&1 | tee "$RUNNER_TEMP/night.txt"
+          grep '^passes:' "$RUNNER_TEMP/night.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: The history and its page
+        # Also where the night broke off: what it had counted is in the file.
+        if: ${{ !cancelled() && steps.taken.outcome == 'success' }}
+        run: cp target/fw/passes-history.html target/passes-history/
+      - name: What the next run takes
+        if: ${{ !cancelled() && steps.taken.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: passes-history
+          path: |
+            target/passes-history/history.jsonl
+            target/passes-history/passes-history.html
+          if-no-files-found: error
 
   passes:
     # What a pull request does to the cost of a pass of the data engine and of a turn of the network: the
