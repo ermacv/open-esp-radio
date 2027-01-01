@@ -1,0 +1,13 @@
+# Firmware catalog entry: `cargo fw idf build wifi-speed-peer`.
+# The vendor's station by its speed: UDP and TCP each way, with the settings of the SDK's iperf example.
+image = "wifi-speed-peer"
+chip = "esp32s31"
+pins = "esp32s31"
+# Files outside this directory its build reads: they take part in its
+# build recipe.
+shared = [
+    "../esp32s31-wifi-udp-rx/main/link.c",
+    "../esp32s31-wifi-udp-rx/main/link.h",
+    "../esp32s31-wifi-udp-rx/main/station.c",
+    "../esp32s31-wifi-udp-rx/main/station.h",
+]

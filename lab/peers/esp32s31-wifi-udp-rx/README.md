@@ -53,7 +53,8 @@ are compiled in and enabled at `JOIN`.
 
 ## The link and the counters
 
-One context owns the link: the console task. The Wi-Fi and IP event
+The console and the join lie in [`main/station.c`](main/station.c), which the
+[program of speed](../esp32s31-wifi-speed/README.md) has too. One context owns the link: the console task. The Wi-Fi and IP event
 handlers only post their events (associated, disconnected, address taken,
 address lost) to its queue, in the event loop's order, and a handler that
 cannot post one marks the state unknown for good. The state machine
@@ -82,7 +83,7 @@ host ignores any other output. At start the peer prints
 | Command | Effect |
 | --- | --- |
 | `SYNC` | Print `@READY` and `@ADDR` again. |
-| `JOIN <channel> <format> <power> <ssid> <passphrase>` | Once per boot: join the network of WPA2 or WPA3 on channel 1–13 by `format` (below), sending nothing above `power` quarters of a dBm (8 to 84), power save off, and wait up to 30 s for the link to be up, connecting again after a disconnection meanwhile. Prints `@JOINED format=<format> channel=<n> second=<n> rssi=<dBm> phymode=<n> ip=<a.b.c.d> power=<quarters of a dBm> disconnects=<n>` with the vendor's codes; the power is the step that the vendor took of the one asked. An unknown format is refused as `format`. A failed vendor call, or a failed read of the joined access point, mode or address, refuses the join. A later end of the link prints `@LOST state=<state> reason=<code> disconnects=<n>` and is not rejoined. |
+| `JOIN <channel> <format> <power> <ssid> <passphrase>` | Once per boot: join the network of WPA2 or WPA3 on channel 1–13, or wherever it is by channel 0, by `format` (below), sending nothing above `power` quarters of a dBm (8 to 84), power save off, and wait up to 30 s for the link to be up, connecting again after a disconnection meanwhile. Prints `@JOINED format=<format> channel=<n> second=<n> rssi=<dBm> phymode=<n> ip=<a.b.c.d> power=<quarters of a dBm> disconnects=<n> took_ms=<n>` with the vendor's codes, and the time from the connect to the address; the power is the step that the vendor took of the one asked. An unknown format is refused as `format`. A failed vendor call, or a failed read of the joined access point, mode or address, refuses the join. A later end of the link prints `@LOST state=<state> reason=<code> disconnects=<n>` and is not rejoined. |
 | `LEVEL` | After `JOIN`: print `@LEVEL rssi=<dBm>`, at which the access point's beacons come now. Refused where the link is not up. |
 | `RX <run> <port> <delay_ms> <window_ms> <drain_ms>` | Once the last run's end is confirmed, start counting run `run`'s load datagrams on UDP `port` for `delay_ms + window_ms + drain_ms`, those within the window apart, echo every probe (an echo request of any run) to its source as an echo reply, and answer. A run task takes the vendor's counters at the run's start, the window's start and end and the run's end (the MAC's hardware counters are cleared at the window's start and read at its end), then confirms that the counter stopped and completes the run with its id. Refused while a run is active (`running`), and for good once a counter did not confirm its stop (`counter-unconfirmed`). |
 | `REPORT <run>` | Wait for run `run`'s completion, which must name it and confirm its stop, then print its counts and counters (below); `unknown-run` for another run. |

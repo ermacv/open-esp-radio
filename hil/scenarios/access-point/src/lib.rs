@@ -21,7 +21,7 @@ pub use probed::main as asked_for;
 use std::time::{Duration, Instant};
 
 use oer_hil_host_echo::link::{
-    Goes, LASTS, OCTETS, from_the_device_at, own_stops, socket_to, to_the_device,
+    Goes, LASTS, OCTETS, from_the_device_at, own_stops, socket_to, streams, to_the_device,
 };
 use oer_hil_host_echo::traffic;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, Scenario, check};
@@ -29,7 +29,7 @@ use oer_hil_services_access_point::{
     Akm, Client, Clients, EndRadio, Halt, Halted, Management, NetworkStands, Protection,
     RadioEnded, Read, ReadClients, Security, Stands,
 };
-use oer_hil_services_link::{Counts, OwnStops, ReadRefused, Refused};
+use oer_hil_services_link::{Counts, OwnStops, ReadRefused, Refused, StreamWay};
 use oer_lab_records::station::ACCESS_POINT_OVER_THE_ROUTER;
 use oer_protocols_host_link_wire::Service as _;
 use serde_json::json;
@@ -48,7 +48,7 @@ const DOWN: Duration = Duration::from_secs(5);
 /// The octets that go over TCP and come back.
 const STREAM: usize = 64 * 1024;
 
-const CASES: [Case; 5] = [
+const CASES: [Case; 6] = [
     Case {
         name: "wpa2",
         within: Duration::from_secs(300),
@@ -73,6 +73,11 @@ const CASES: [Case; 5] = [
         name: "ten-seconds",
         within: Duration::from_secs(300),
         run: ten_seconds,
+    },
+    Case {
+        name: "a-stream-comes",
+        within: Duration::from_secs(300),
+        run: a_stream_comes,
     },
 ];
 
@@ -112,6 +117,26 @@ fn runs(name: &'static str, image: &'static str, groups: &[Group]) -> Main {
     )
     .using_air_exclusively();
     oer_hil_host_harness::main(&scenario, groups)
+}
+
+/// The router is a client, and this host sends a stream by it for ten seconds, as fast as the device takes it. Told, and
+/// judged by nothing but its wholeness.
+fn a_stream_comes(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = Network::named(cx, Security::Wpa2)?;
+    network.serves(cx)?;
+    let joined = network.joined_by_the_router(cx, "joined")?;
+    awaits(cx, |now| now.iter().count() == 1)?;
+    let streamed = streams(
+        cx,
+        ACCESS_POINT_OVER_THE_ROUTER,
+        StreamWay::FromTheHost,
+        |address| traffic::write_stream((address, traffic::ECHO), LASTS),
+    )?;
+    cx.measure("stream", streamed.told);
+    joined.leaves()?;
+    halts(cx)?;
+    ends(cx)?;
+    streamed.whole
 }
 
 /// The router joins by `security`, leases an address, and everything of this host's comes back over its radio. It leaves,

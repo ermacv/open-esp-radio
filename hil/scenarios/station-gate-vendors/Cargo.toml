@@ -1,0 +1,20 @@
+[package]
+name = "oer-hil-scenarios-station-gate-vendors"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL scenario of what the vendor's Wi-Fi station carries over the rows of the gate of speed, with the settings of its own example: told, not judged"
+
+[dependencies]
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-scenarios-station = { path = "../station" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true
