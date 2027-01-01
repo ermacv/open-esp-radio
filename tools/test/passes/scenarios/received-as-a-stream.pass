@@ -1,0 +1,11 @@
+scenario received-as-a-stream
+of both
+
+before
+  peer 1 connects stream 1
+
+# With the acknowledgements that we send of them. That of a single segment waits, and goes with the next one's.
+go
+  peer 1 sends 1 8 32 segments of stream 1
+  program reads
+  air ends

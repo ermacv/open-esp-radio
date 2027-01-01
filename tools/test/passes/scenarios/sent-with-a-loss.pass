@@ -1,0 +1,10 @@
+scenario sent-with-a-loss
+of both
+
+before
+  peer 1 connects stream 1
+
+# The network behind the air drops the first. The other side tells of each that comes past the gap, and we send it once more.
+go
+  program sends 8 32 segments of stream 1, the first lost
+  air ends

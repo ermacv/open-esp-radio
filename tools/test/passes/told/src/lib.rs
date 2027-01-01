@@ -15,7 +15,8 @@ pub const RESTS: u32 = 0;
 pub const LEVEL_ALONE: u32 = 1;
 /// The program gives datagrams at once: how many, of how many octets, to which station the first, and by turns among how many.
 pub const GIVES: u32 = 3;
-/// The program reads all that came, and says how many they were ([`HEARD`]).
+/// The program reads all that came, and says how many datagrams they were ([`HEARD`]) and how many octets of its stream
+/// ([`STREAMED`]).
 pub const READS: u32 = 4;
 /// The air takes what is published, and ends it, until nothing more comes of it.
 pub const AIR: u32 = 5;
@@ -25,6 +26,11 @@ pub const NOTHING: u32 = 6;
 pub const LATER: u32 = 7;
 /// The hart rests.
 pub const REST: u32 = 8;
+
+/// The program takes the connection that the other side opened.
+pub const ACCEPTS: u32 = 9;
+/// The program writes texts to its stream at once: how many, and of how many octets.
+pub const WRITES: u32 = 10;
 
 /// What is asked before the first thing: the stations that are linked, and whether the program gives anything.
 pub const LINKED: u32 = 1;
@@ -42,5 +48,6 @@ pub const OWN_IP: u32 = 6;
 pub const STATION_IP: u32 = 7;
 /// the port that its socket has,
 pub const PORT: u32 = 8;
-/// and how many datagrams it read.
+/// and how many datagrams it read, and octets of its stream.
 pub const HEARD: u32 = 9;
+pub const STREAMED: u32 = 10;

@@ -1,0 +1,12 @@
+scenario received-with-a-loss
+of both
+
+before
+  peer 1 connects stream 1
+
+# The first never comes to the air. We keep the others and tell of them, and the other side sends it once more.
+go
+  peer 1 sends 8 32 segments of stream 1, the first lost
+  program reads
+  air ends
+  program reads

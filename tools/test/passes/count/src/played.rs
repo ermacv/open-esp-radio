@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use oer_tools_test_passes_told as told;
 
-use crate::frames::{Ends, Way};
+use crate::frames::{Carries, Ends, carries};
 use crate::radio::{Order, Play, Step, Turn, What};
+use crate::stream::{Fate, Stream, TEXT};
 
 /// The goes before the count begins, and those that are counted.
 const WARM: u32 = 24;
@@ -20,21 +21,33 @@ const AS_LINKED: u16 = 1;
 /// A thing that is done next.
 #[derive(Debug)]
 enum Act {
+    /// A step of the text, whose things are made as it comes to it: what the other side says depends on what it heard.
+    Step(Step),
     /// The application is told this, the thing first and then its numbers.
     Tell([u32; 5]),
     /// These land.
     Land(Vec<Vec<u8>>),
+    /// What the other side answers lands, and the air goes on, until it has nothing more to say: so many rounds may follow.
+    Answers(u32),
+    /// The next of our segments is lost.
+    LosesTheNext,
     /// The air had nothing of ours since the last look.
     AirWasEmpty,
     /// All is there that should be.
     Judge,
 }
 
-/// So many frames and datagrams came out.
+/// So many rounds of answers may a step have: more than a whole window takes, of one segment a round.
+const ROUNDS: u32 = 64;
+
+/// So many datagrams came out, and octets of the stream: those that the program read, and those on the air, which of the stream
+/// are the ones that its other side has in order.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct Out {
     read: u64,
     aired: u64,
+    streamed_in: u64,
+    streamed_out: u64,
 }
 
 pub(crate) struct Played {
@@ -48,13 +61,22 @@ pub(crate) struct Played {
     /// By the station the numbers that it used, for data and for what has no data.
     numbers: Vec<[u16; 2]>,
     echoes: u16,
+    /// The other side of the one stream, and what it answered that has not landed yet.
+    stream: Option<Stream>,
+    answers: Vec<Vec<u8>>,
     /// What has to come out, and what did.
     due: Out,
     out: Out,
-    /// What had been on the air at the last look.
+    /// The frames with data that went, whatever they carry, and those at the last look.
+    went: u64,
     looked: u64,
     /// Why it does not hold, with its line.
     pub(crate) failure: Option<String>,
+}
+
+/// The octets of `before`, and of so many segments more.
+fn octets_of(before: u64, segments: u32) -> u64 {
+    before.saturating_add(u64::from(segments).saturating_mul(TEXT.into()))
 }
 
 fn word(of: [u32; 2]) -> [u8; 6] {
@@ -83,8 +105,11 @@ impl Played {
             go: 0,
             numbers: vec![[AS_LINKED, 0]; linked],
             echoes: 0,
+            stream: None,
+            answers: Vec::new(),
             due: Out::default(),
             out: Out::default(),
+            went: 0,
             looked: 0,
             failure: None,
         }
@@ -99,6 +124,10 @@ impl Played {
     pub(crate) fn says(&mut self, of: u32, is: u32) {
         if of == told::HEARD {
             self.out.read = self.out.read.saturating_add(is.into());
+            return;
+        }
+        if of == told::STREAMED {
+            self.out.streamed_in = self.out.streamed_in.saturating_add(is.into());
             return;
         }
         if of == told::PLACES && u32::from(self.play.linked) > is {
@@ -117,9 +146,33 @@ impl Played {
         }
     }
 
-    /// So many frames of ours with data went on the air.
-    pub(crate) const fn aired(&mut self, frames: u64) {
-        self.out.aired = self.out.aired.saturating_add(frames);
+    /// `frame` of ours, one with data, went on the air and was acknowledged.
+    pub(crate) fn aired(&mut self, frame: &[u8]) {
+        self.went = self.went.saturating_add(1);
+        match carries(frame) {
+            Some(Carries::Datagram) => self.out.aired = self.out.aired.saturating_add(1),
+            Some(Carries::Segment(packet)) => self.hears(packet),
+            Some(Carries::Other) => {}
+            None => self.fails(self.last_line(), "a frame of ours is not of one packet"),
+        }
+    }
+
+    /// The other side of the stream hears `packet`, and has its answers ready.
+    fn hears(&mut self, packet: &[u8]) {
+        let line = self.last_line();
+        let Some(mut stream) = self.stream.take() else {
+            return self.fails(line, "a segment is of no stream");
+        };
+        match stream.hears(&self.ends(stream.station()), packet) {
+            Ok(answers) => self.answers.extend(answers),
+            Err(why) => self.fails(line, why),
+        }
+        self.stream = Some(stream);
+    }
+
+    /// The line of the last step of a go.
+    fn last_line(&self) -> usize {
+        self.play.go.last().map_or(1, |(line, _)| *line)
     }
 
     /// The `part` of what the application does next; `lands` has a frame land.
@@ -158,8 +211,15 @@ impl Played {
                         }
                     }
                 }
+                Act::Step(step) => self.before_the_rest(|played| played.step(line, step)),
+                Act::Answers(rounds) => self.before_the_rest(|played| played.answers(line, rounds)),
+                Act::LosesTheNext => {
+                    if let Some(stream) = &mut self.stream {
+                        stream.loses_the_next();
+                    }
+                }
                 Act::AirWasEmpty => {
-                    if self.out.aired != self.looked {
+                    if self.went != self.looked {
                         self.fails(line, "the air has something");
                     }
                 }
@@ -168,8 +228,62 @@ impl Played {
         }
     }
 
+    /// What `does` has to be done goes before all that is left.
+    fn before_the_rest(&mut self, does: impl FnOnce(&mut Self)) {
+        let rest = core::mem::take(&mut self.left);
+        does(self);
+        self.left.extend(rest);
+    }
+
+    /// What the other side has to answer lands behind this, and then the air goes on; so many rounds are left.
+    fn answers(&mut self, line: usize, rounds: u32) {
+        let Some(station) = self.stream.as_ref().map(Stream::station) else {
+            return;
+        };
+        let mut answers = core::mem::take(&mut self.answers);
+        if answers.is_empty() {
+            let ends = self.ends(station);
+            answers.extend(self.stream.as_mut().and_then(|stream| stream.rests(&ends)));
+        }
+        if answers.is_empty() {
+            return;
+        }
+        let Some(rounds) = rounds.checked_sub(1) else {
+            return self.fails(line, "the two sides of the stream come to no end");
+        };
+        let frames: Vec<_> = answers
+            .iter()
+            .map(|packet| {
+                let number = self.number(station, 0);
+                self.ends(station).data(number, packet)
+            })
+            .collect();
+        self.lands(line, frames, Turn::Each);
+        self.tell(line, [told::AIR, 0, 0, 0, 0]);
+        self.left.push_back((line, Act::Answers(rounds)));
+    }
+
+    /// `frames` land, as many at an interrupt as the image has told of at once.
+    fn lands(&mut self, line: usize, frames: Vec<Vec<u8>>, turn: Turn) {
+        let at_once = usize::try_from(self.fact(told::TOLD_AT_ONCE)).unwrap_or(1);
+        let behind = match turn {
+            Turn::Each => told::RESTS,
+            Turn::BehindAll => told::LEVEL_ALONE,
+        };
+        for frames in frames.chunks(at_once.max(1)) {
+            self.left.push_back((line, Act::Land(frames.to_vec())));
+            self.tell(line, [told::INTERRUPTED, behind, 0, 0, 0]);
+        }
+        if turn == Turn::BehindAll {
+            self.tell(line, [told::REST, 0, 0, 0, 0]);
+        }
+    }
+
     /// Whether all came out that was given or landed.
     fn judges(&mut self, line: usize) {
+        if let Some(stream) = &mut self.stream {
+            self.out.streamed_out = stream.heard();
+        }
         let (due, out) = (self.due, self.out);
         if due.read != out.read {
             let why = format!("{} datagrams were read of {}", out.read, due.read);
@@ -179,7 +293,17 @@ impl Played {
             let why = format!("{} frames were on the air of {}", out.aired, due.aired);
             self.fails(line, &why);
         }
-        (self.due, self.out, self.looked) = (Out::default(), Out::default(), 0);
+        for (what, due, out) in [
+            ("were read", due.streamed_in, out.streamed_in),
+            ("came to the other side", due.streamed_out, out.streamed_out),
+        ] {
+            if due != out {
+                let why = format!("{out} octets of the stream {what} of {due}");
+                self.fails(line, &why);
+            }
+        }
+        (self.due, self.out) = (Out::default(), Out::default());
+        self.looked = self.went;
     }
 
     /// The things of the next go, and before the first those that are not counted.
@@ -188,8 +312,9 @@ impl Played {
         if self.go == 0 {
             // What went as the stations were linked is of no step.
             self.out = Out::default();
+            self.looked = self.went;
             for (line, step) in &play.before {
-                self.step(*line, *step);
+                self.left.push_back((*line, Act::Step(*step)));
             }
         }
         self.go = self.go.saturating_add(1);
@@ -202,7 +327,7 @@ impl Played {
         self.tell(last, [told::LATER, BETWEEN, 0, 0, 0]);
         mark(self, 1);
         for (line, step) in &play.go {
-            self.step(*line, *step);
+            self.left.push_back((*line, Act::Step(*step)));
         }
         mark(self, 2);
         self.left.push_back((last, Act::Judge));
@@ -232,12 +357,7 @@ impl Played {
                 .wrapping_add(station.into())
                 .to_be_bytes(),
             port: u16::try_from(self.fact(told::PORT)).unwrap_or(0),
-            // The image of an access point has places for several; that of a station for its one access point.
-            way: if self.fact(told::PLACES) > 1 {
-                Way::ToTheSystem
-            } else {
-                Way::FromTheSystem
-            },
+            way: self.play.way,
         }
     }
 
@@ -262,29 +382,17 @@ impl Played {
                 turn,
                 order,
             } => {
-                let Some(mut frames) = self.frames(from, what, count, octets) else {
+                let Some(mut frames) = self.frames((from, what), (count, octets), order) else {
                     return self.fails(line, "no packet has so many octets");
                 };
                 if order == Order::FirstLast && !frames.is_empty() {
                     frames.rotate_left(1);
                 }
-                let at_once = usize::try_from(self.fact(told::TOLD_AT_ONCE)).unwrap_or(1);
-                for frames in frames.chunks(at_once.max(1)) {
-                    self.left.push_back((line, Act::Land(frames.to_vec())));
-                    self.tell(
-                        line,
-                        match turn {
-                            Turn::Each => rests,
-                            Turn::BehindAll => [told::INTERRUPTED, told::LEVEL_ALONE, 0, 0, 0],
-                        },
-                    );
-                }
-                if turn == Turn::BehindAll {
-                    self.tell(line, [told::REST, 0, 0, 0, 0]);
-                }
+                self.lands(line, frames, turn);
                 match what {
                     What::Datagram => self.due.read = self.due.read.saturating_add(count.into()),
                     What::Echo => self.due.aired = self.due.aired.saturating_add(count.into()),
+                    What::Segment => self.due.streamed_in = octets_of(self.due.streamed_in, count),
                 }
             }
             Step::Gives {
@@ -300,7 +408,30 @@ impl Played {
                 self.due.aired = self.due.aired.saturating_add(count.into());
             }
             Step::Reads => self.tell(line, [told::READS, 0, 0, 0, 0]),
-            Step::AirEnds => self.tell(line, [told::AIR, 0, 0, 0, 0]),
+            Step::AirEnds => {
+                self.tell(line, [told::AIR, 0, 0, 0, 0]);
+                self.left.push_back((line, Act::Answers(ROUNDS)));
+            }
+            Step::Connects(station) => {
+                let mut stream = Stream::new(station);
+                let Some(packet) = stream.opens(&self.ends(station)) else {
+                    return self.fails(line, "no packet has its SYN");
+                };
+                self.stream = Some(stream);
+                let number = self.number(station, 0);
+                let frame = self.ends(station).data(number, &packet);
+                self.lands(line, vec![frame], Turn::Each);
+                // Its SYN is answered, and the answer acknowledged.
+                self.step(line, Step::AirEnds);
+                self.tell(line, [told::ACCEPTS, 0, 0, 0, 0]);
+            }
+            Step::Writes { count, first } => {
+                if first == Fate::IsLost {
+                    self.left.push_back((line, Act::LosesTheNext));
+                }
+                self.tell(line, [told::WRITES, count, TEXT, 0, 0]);
+                self.due.streamed_out = octets_of(self.due.streamed_out, count);
+            }
             Step::AirIsEmpty => {
                 self.tell(line, [told::AIR, 0, 0, 0, 0]);
                 self.left.push_back((line, Act::AirWasEmpty));
@@ -319,12 +450,28 @@ impl Played {
     }
 
     /// So many frames of `station`, each of its own number.
-    fn frames(&mut self, station: u8, what: What, count: u32, octets: u32) -> Option<Vec<Vec<u8>>> {
+    fn frames(
+        &mut self,
+        (station, what): (u8, What),
+        (count, octets): (u32, u32),
+        order: Order,
+    ) -> Option<Vec<Vec<u8>>> {
         let ends = self.ends(station);
+        if what == What::Segment {
+            let first = match order {
+                Order::FirstLost => Fate::IsLost,
+                Order::InOrder | Order::FirstLast => Fate::Comes,
+            };
+            let packets = self.stream.as_mut()?.says(&ends, count, first)?;
+            let frames = packets
+                .iter()
+                .map(|packet| ends.data(self.number(station, 0), packet));
+            return Some(frames.collect());
+        }
         let octets = usize::try_from(octets).ok()?;
         let same = match what {
             What::Datagram => Some(ends.datagram(octets)?),
-            What::Echo => None,
+            What::Echo | What::Segment => None,
         };
         (0..count)
             .map(|_| {
@@ -432,13 +579,48 @@ mod tests {
         );
         told_of(&mut empty, |played, thing| {
             if thing == told::AIR {
-                played.aired(1);
+                let packet = played.ends(0).datagram(8).unwrap();
+                let frame = played.ends(0).data(1, &packet);
+                played.aired(&frame);
             }
         });
         assert_eq!(
             empty.failure.as_deref(),
             Some("a.pass:5: the air has something")
         );
+    }
+
+    /// What the other side answers lands behind the air, by rounds, before the next step: the SYN that the network answers is
+    /// acknowledged before the program takes the connection. Octets that it has not in order are a failure.
+    #[test]
+    fn the_other_side_answers_before_the_next_step() {
+        let text = "scenario a\nof station\nbefore\n  peer 1 connects stream 1\ngo\n  program sends 1 segment of stream 1\n  air ends\n";
+        let scenario = Scenario::read("a.pass", text).unwrap();
+        let mut played = Played::new(Arc::new(crate::radio::play(&scenario, "station").unwrap()));
+        for (of, is) in [(told::PLACES, 1), (told::TOLD_AT_ONCE, 8), (told::PORT, 7)] {
+            played.says(of, is);
+        }
+        // Our side of the handshake, written by another of its kind, which says nothing behind it.
+        let mut syn = Some(());
+        let things = told_of(&mut played, |played, thing| {
+            if thing == told::AIR && syn.take().is_some() {
+                let ends = played.ends(0);
+                let packet = Stream::new(0).opens(&ends).unwrap();
+                played.aired(&ends.data(1, &packet));
+            }
+        });
+        let opens = [
+            (told::INTERRUPTED, 1),
+            (told::AIR, 0),
+            (told::INTERRUPTED, 1),
+            (told::AIR, 0),
+            (told::ACCEPTS, 0),
+            (told::LATER, 0),
+            (told::WRITES, 0),
+        ];
+        assert_eq!(things[..7], opens);
+        let why = "a.pass:7: 0 octets of the stream came to the other side of 1460";
+        assert_eq!(played.failure.as_deref(), Some(why));
     }
 
     #[test]

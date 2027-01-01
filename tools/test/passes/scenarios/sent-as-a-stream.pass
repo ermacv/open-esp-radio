@@ -1,0 +1,10 @@
+scenario sent-as-a-stream
+of both
+
+before
+  peer 1 connects stream 1
+
+# With the acknowledgements that the other side sends of them.
+go
+  program sends 1 8 32 segments of stream 1
+  air ends

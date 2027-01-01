@@ -34,6 +34,7 @@ oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
 oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
 oer-protocols-network-wire = { path = "../../../../protocols/network/wire" }
+oer-portable-values-wire = { path = "../../../../portable/values/wire" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-ip-espressif-cache-block = { path = "../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../../soc/espressif/esp32s31/testing/models" }

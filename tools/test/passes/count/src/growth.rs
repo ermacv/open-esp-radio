@@ -298,8 +298,70 @@ pub(crate) fn blocks(now: &[Case], before: Option<&[Case]>) -> Vec<Block> {
         let says: Vec<_> = steepest.rows.iter().map(|row| row.says.as_str()).collect();
         blocks.push(Block::Says(format!("The steepest: {}.", says.join("; "))));
     }
+    if let Some(table) = alike(&ways_now) {
+        blocks.push(Block::Says(
+            "The same octets in another manner, by the frame: what a stream sends and hears beside them is in its price.".to_owned(),
+        ));
+        blocks.push(Block::Table(table));
+    }
     blocks.extend(curves);
     blocks
+}
+
+/// What a frame costs in the ways of `cases` that do the same of the same octets each in its manner, side by side by how many go
+/// together: those whose names differ behind an `as` alone, as `sent as datagrams` and `sent as a stream`.
+fn alike(ways: &[Way<'_>]) -> Option<Table> {
+    type Told<'w> = (&'w str, &'w str, &'w Way<'w>);
+    let told: Vec<Told<'_>> = ways
+        .iter()
+        .filter(|way| way.axes().len() == 1)
+        .filter_map(|way| {
+            way.name
+                .split_once(" as ")
+                .map(|(what, how)| (what, how, way))
+        })
+        .collect();
+    let mut manners: Vec<&str> = Vec::new();
+    let mut whats: Vec<&str> = Vec::new();
+    for (what, how, _) in &told {
+        if told.iter().filter(|(other, ..)| other == what).count() < 2 {
+            continue;
+        }
+        if !manners.contains(how) {
+            manners.push(how);
+        }
+        if !whats.contains(what) {
+            whats.push(what);
+        }
+    }
+    let mut table = Table {
+        heads: heads([
+            ("the same octets", Column::Text),
+            ("together", Column::Number),
+        ]),
+        rows: Vec::new(),
+    };
+    let names = manners
+        .iter()
+        .map(|how| (format!("as {how}"), Column::Number));
+    table.heads.extend(names);
+    for what in &whats {
+        let of_it = || told.iter().filter(|(other, ..)| other == what);
+        let numbers: BTreeSet<u64> = of_it().flat_map(|(_, _, way)| way.numbers(0)).collect();
+        for number in numbers {
+            let mut row = vec![(*what).to_owned(), number.to_string()];
+            row.extend(manners.iter().map(|how| {
+                let case = of_it()
+                    .find(|(_, its, _)| its == how)
+                    .and_then(|(_, _, way)| way.at(&[number]));
+                case.map_or(String::new(), |case| {
+                    each(case.whole.instructions, case.frames).to_string()
+                })
+            }));
+            table.rows.push(row);
+        }
+    }
+    (!whats.is_empty()).then_some(table)
 }
 
 /// So many of the steepest call for attention.
@@ -441,6 +503,42 @@ mod tests {
             calls.rows[0].says,
             "sent: 15 clients in place of 1 cost 1211 % more a frame, with 32 frames"
         );
+    }
+
+    /// Two ways that differ behind `as` stand in one row by the number that goes together, one that was not counted with no number;
+    /// a way with no other beside it has no row.
+    #[test]
+    fn two_manners_of_the_same_stand_side_by_side() {
+        let case = |way: &str, axis: &str, at: u64, cost: u64| {
+            let point = Point {
+                way: way.to_owned(),
+                at: vec![(axis.to_owned(), at)],
+            };
+            Case {
+                name: name(&point),
+                point: Some(point),
+                goes: 1,
+                frames: at,
+                whole: Of {
+                    instructions: cost,
+                    ..Of::default()
+                },
+                ..Case::default()
+            }
+        };
+        let cases = [
+            case("sent as datagrams", "datagrams", 1, 30),
+            case("sent as datagrams", "datagrams", 8, 80),
+            case("sent as a stream", "segments", 8, 160),
+            case("seen as it is", "datagrams", 1, 5),
+        ];
+        let table = alike(&ways(&cases)).unwrap();
+        assert_eq!(table.heads[2].0, "as datagrams");
+        assert_eq!(
+            table.rows,
+            [["sent", "1", "30", ""], ["sent", "8", "10", "20"]]
+        );
+        assert!(alike(&ways(&cases[3..])).is_none());
     }
 
     /// A point that did not come to its end leaves no price that looks like one of the whole.

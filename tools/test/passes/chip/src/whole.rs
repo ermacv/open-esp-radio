@@ -44,8 +44,8 @@ use oer_protocols_network_core::{
     Secret, Serves,
 };
 use oer_protocols_network_runtime::{
-    Born, LongestTurn, MemoryPolicy, Opening, RoomOf, SeatStorage, Service, Sizes, Socket,
-    SocketLanes, StopLane, WithTcp, born,
+    Born, Connection, LongestTurn, MemoryPolicy, Opening, RoomOf, Said, SeatStorage, Service,
+    Sizes, Socket, SocketLanes, StopLane, WithTcp, born,
 };
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::arp::{self, Arp, Operation};
@@ -390,6 +390,14 @@ impl alloc::task::Wake for Flag {
     }
 }
 
+/// What `future` has by now.
+fn by_now<T>(cx: &mut Context<'_>, future: impl Future<Output = T>) -> Option<T> {
+    match pin!(future).poll(cx) {
+        Poll::Ready(value) => Some(value),
+        Poll::Pending => None,
+    }
+}
+
 /// `address` in two words.
 fn words(address: [u8; 6]) -> [u32; 2] {
     let [a, b, c, d, e, f] = address;
@@ -556,7 +564,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
         seats,
     }: Born<'_, '_, _, Shares, SIZE, 1> = born(right, blocks, table, TERMS, Secret::new([1, 2]));
     let (_stop, stop) = Box::leak(Box::new(StopLane::empty())).split();
-    let (seats, _server) = seats.open(SeatStorage::<'t, 't, B, SIZE, 1>::place(Box::leak(
+    let (seats, [mut server]) = seats.open(SeatStorage::<'t, 't, B, SIZE, 1>::place(Box::leak(
         Box::new_uninit(),
     )));
     let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
@@ -693,6 +701,9 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
             udp.reserve_ahead(AHEAD);
             rests!();
         }
+        // The one connection, once it is taken.
+        let mut accepts = pin!(server.accept());
+        let mut stream: Option<Connection<'_, 't, 't, B, SIZE>> = None;
         loop {
             match says::told(0) {
                 told::OVER => return,
@@ -739,6 +750,67 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                         rests!();
                     }
                     fact(told::HEARD, heard);
+                    if let Some(stream) = &mut stream {
+                        let (_, mut reader) = stream.halves();
+                        let mut octets = 0;
+                        // A task that waits for the next has all that is there before the network's has its turn.
+                        loop {
+                            let before = octets;
+                            while let Some(said) = by_now(&mut cx, reader.received()) {
+                                let Said::Text(text) = said else {
+                                    panic!("the stream goes on");
+                                };
+                                octets += text.octets().len() as u32;
+                            }
+                            rests!();
+                            if octets == before {
+                                break;
+                            }
+                        }
+                        fact(told::STREAMED, octets);
+                    }
+                }
+                told::ACCEPTS => {
+                    let taken = loop {
+                        if let Poll::Ready(taken) = accepts.as_mut().poll(&mut cx) {
+                            break taken;
+                        }
+                        if !flag.0.load(Ordering::SeqCst) {
+                            panic!("somebody opened it");
+                        }
+                        rests!();
+                    };
+                    let Ok(taken) = taken else {
+                        panic!("the service is there");
+                    };
+                    stream = Some(taken);
+                    rests!();
+                }
+                told::WRITES => {
+                    let [count, octets] = [1, 2].map(says::told);
+                    let Some(stream) = &mut stream else {
+                        panic!("it is open");
+                    };
+                    let (mut writer, _) = stream.halves();
+                    let mut left = count;
+                    while left != 0 {
+                        // The service grants blocks a turn.
+                        let Some(room) = by_now(&mut cx, writer.reserve()) else {
+                            if !flag.0.load(Ordering::SeqCst) {
+                                panic!("a stream has its room for so many");
+                            }
+                            rests!();
+                            continue;
+                        };
+                        let Ok(mut room) = room else {
+                            panic!("the stream goes on");
+                        };
+                        if room.set_length(octets as usize).is_err() || room.send().is_err() {
+                            panic!("a block holds a segment");
+                        }
+                        left -= 1;
+                    }
+                    rests!();
                 }
                 told::REST => rests!(),
                 told::AIR => airs!(),
