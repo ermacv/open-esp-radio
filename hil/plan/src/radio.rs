@@ -22,7 +22,21 @@ pub const CREDITS: usize = DATAGRAMS - AHEAD;
 /// What a stream has under way to its peer, in texts: a chain and a half, 70 KiB, so that some are left to write while a chain
 /// is on the air. On one hart it sends 44 Mbit/s so, and 39 with one chain, 32: that one waits for the air behind each chain that
 /// has them all, and sends the rest in short ones, whose segments cost more.
-const SENT: usize = if CHAIN > 8 { CHAIN / 2 * 3 } else { 4 };
+const SENT: usize = match named(option_env!("OER_SENT")) {
+    Some(sent) => sent,
+    None if CHAIN > 8 => CHAIN / 2 * 3,
+    None => 4,
+};
+/// A number of the measurement's, by its name in the build's environment.
+const fn named(number: Option<&str>) -> Option<usize> {
+    match number {
+        Some(number) => match usize::from_str_radix(number, 10) {
+            Ok(number) => Some(number),
+            Err(_) => panic!("a number"),
+        },
+        None => None,
+    }
+}
 /// What its peer has under way to it, in texts. Four beside a radio of short chains, whose image is to be small.
 ///
 /// A network that shares its hart with the radio has 32, 47 KiB: it receives 50 Mbit/s with them, and 49 with 64 or 96, for what
@@ -30,7 +44,10 @@ const SENT: usize = if CHAIN > 8 { CHAIN / 2 * 3 } else { 4 };
 /// window is what an access point can gather of: with 32 its chains had nine frames and the stream went at 77 Mbit/s, and with
 /// 64, 94 KiB, they have sixteen and it goes at 96.
 const WINDOW: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
-    (true, true) => 64,
+    (true, true) => match named(option_env!("OER_WINDOW")) {
+        Some(window) => window,
+        None => 64,
+    },
     (true, false) => 32,
     (false, _) => 4,
 };
@@ -41,7 +58,10 @@ const WINDOW: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
 /// A network that has a long window for it reads as fast as what comes keeps 8: it was measured with no other number.
 const READ: usize = match (CHAIN > 8, cfg!(feature = "long-window")) {
     (true, false) => 16,
-    (true, true) => 8,
+    (true, true) => match named(option_env!("OER_READ")) {
+        Some(read) => read,
+        None => 8,
+    },
     (false, _) => 2,
 };
 
