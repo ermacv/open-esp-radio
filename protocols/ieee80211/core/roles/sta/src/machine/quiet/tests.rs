@@ -73,19 +73,21 @@ fn what_follows_the_timestamp_is_taken_off() {
     assert_eq!(of(slow, 3), 0);
 }
 
-fn intervals(first: u64, every: Option<u64>, lasts: u64) -> Option<Intervals> {
-    Some(Intervals {
-        first: tsf(first),
-        every: every.map(TsfDuration::from_micros),
-        lasts: TsfDuration::from_micros(lasts),
-    })
+/// So many time units from the clock's zero, every so many beacon intervals of 100 TU, for so long.
+fn intervals(first: u64, every: u8, lasts: u16) -> Intervals {
+    Intervals {
+        first: tsf(first * TU),
+        every: NonZeroU8::new(every),
+        lasts: TimeUnits::new(lasts),
+    }
 }
 
-fn schedule<const N: usize>(of: [Option<Intervals>; N], longest: Option<u64>) -> Schedule {
+fn schedule(of: &[Intervals], said: Said) -> Schedule {
     Schedule {
         stands: None,
-        intervals: of.into_iter().flatten().collect(),
-        longest: longest.map(TsfDuration::from_micros),
+        intervals: heapless::Vec::from_slice(of).unwrap(),
+        beacons: BeaconInterval::new(TimeUnits::new(100)),
+        said,
     }
 }
 
@@ -94,21 +96,28 @@ fn next(schedule: &Schedule, now: u64) -> Option<(u64, u64)> {
     Some((next.0.as_micros(), next.1.as_micros()))
 }
 
+/// The same in time units.
+fn next_units(schedule: &Schedule, now: u64) -> Option<(u64, u64)> {
+    next(schedule, now * TU).map(|(from, until)| (from / TU, until / TU))
+}
+
 /// One interval, and a row of them: each is the next until it is over.
 #[test]
 fn an_interval_is_next_until_it_is_over() {
-    let once = schedule([intervals(1_000, None, 50)], None);
+    let once = schedule(&[intervals(1_000, 0, 50)], Said::Proven);
     for now in [0, 1_000, 1_049] {
-        assert_eq!(next(&once, now), Some((1_000, 1_050)));
+        assert_eq!(next_units(&once, now), Some((1_000, 1_050)));
     }
-    assert_eq!(next(&once, 1_050), None);
-    let row = schedule([intervals(1_000, Some(300), 50)], None);
-    assert_eq!(next(&row, 1_050), Some((1_300, 1_350)));
-    assert_eq!(next(&row, 1_349), Some((1_300, 1_350)));
-    assert_eq!(next(&row, 1_350), Some((1_600, 1_650)));
-    assert_eq!(next(&row, 1_000 + 300 * 7 + 49), Some((3_100, 3_150)));
+    assert_eq!(next_units(&once, 1_050), None);
+    let row = schedule(&[intervals(1_000, 3, 50)], Said::Proven);
+    assert_eq!(next(&row, 1_350 * TU - 1), Some((1_300 * TU, 1_350 * TU)));
+    assert_eq!(next_units(&row, 1_050), Some((1_300, 1_350)));
+    assert_eq!(next_units(&row, 1_350), Some((1_600, 1_650)));
+    assert_eq!(next_units(&row, 1_000 + 300 * 7 + 49), Some((3_100, 3_150)));
     assert_eq!(next(&Schedule::default(), 0), None);
-    let last = schedule([intervals(u64::MAX - 5, Some(300), 50)], None);
+    let mut last = intervals(0, 3, 50);
+    last.first = tsf(u64::MAX - 5);
+    let last = schedule(&[last], Said::Proven);
     assert_eq!(next(&last, 0), None, "past the end of time");
 }
 
@@ -117,23 +126,27 @@ fn an_interval_is_next_until_it_is_over() {
 #[test]
 fn intervals_that_touch_are_one() {
     let of = [
-        intervals(2_000, None, 100),
-        intervals(1_000, None, 100),
-        intervals(1_100, None, 200),
-        intervals(1_250, Some(5_000), 80),
+        intervals(2_000, 0, 60),
+        intervals(1_000, 0, 60),
+        intervals(1_060, 0, 90),
+        intervals(1_120, 50, 80),
     ];
-    let whole = schedule(of, None);
-    assert_eq!(next(&whole, 0), Some((1_000, 1_330)));
-    assert_eq!(next(&whole, 1_330), Some((2_000, 2_100)));
-    assert_eq!(next(&whole, 2_100), Some((6_250, 6_330)));
-    let bound = schedule(of, Some(150));
-    assert_eq!(next(&bound, 0), Some((1_000, 1_150)));
-    assert_eq!(next(&bound, 1_150), Some((1_100, 1_250)), "the next of it");
-    let endless = schedule([intervals(1_000, Some(100), 100)], None);
-    let (from, until) = next(&endless, 0).unwrap();
+    let whole = schedule(&of, Said::Proven);
+    assert_eq!(next_units(&whole, 0), Some((1_000, 1_200)));
+    assert_eq!(next_units(&whole, 1_200), Some((2_000, 2_060)));
+    assert_eq!(next_units(&whole, 2_060), Some((6_120, 6_200)));
+    let bound = schedule(&of, Said::Openly);
+    assert_eq!(next_units(&bound, 0), Some((1_000, 1_100)));
+    assert_eq!(
+        next_units(&bound, 1_100),
+        Some((1_060, 1_160)),
+        "the next of it"
+    );
+    let endless = schedule(&[intervals(1_000, 1, 100)], Said::Proven);
+    let (from, until) = next_units(&endless, 0).unwrap();
     assert_eq!(from, 1_000);
     assert!((1_100..=2_000).contains(&until));
-    assert_eq!(next(&endless, until).unwrap().0, until);
+    assert_eq!(next_units(&endless, until).unwrap().0, until);
 }
 
 fn beacon(quiets: &[[u8; 6]]) -> std::vec::Vec<u8> {
@@ -222,30 +235,30 @@ fn a_silence_that_runs_goes_on_to_its_end() {
     let clock = Some(&clock);
     let mut quiets = Quiets::NONE;
     assert_eq!(quiets.owes(clock, at(1_000_000)), Owes::Nothing);
-    quiets.schedule = schedule([intervals(50_000, Some(90_000), 9_000)], None);
+    quiets.schedule = schedule(&[intervals(50, 1, 9)], Said::Openly);
     let silence = Silence {
-        from: at(1_050_000 - TU),
-        until: at(1_059_000 + TU),
+        from: at(1_000_000 + 49 * TU),
+        until: at(1_000_000 + 60 * TU),
     };
     assert_eq!(quiets.owes(clock, at(1_000_000)), Owes::Next(silence));
     quiets.knows(Some(silence));
     assert_eq!(quiets.owes(clock, at(1_000_001)), Owes::Nothing);
     assert_eq!(quiets.deadline(), Some(silence.from));
-    assert_eq!(quiets.passes(at(1_050_000 - TU - 1)), None);
+    assert_eq!(quiets.passes(at(1_000_000 + 49 * TU - 1)), None);
     assert!(!quiets.runs());
     assert_eq!(quiets.passes(silence.from), None);
     assert!(quiets.runs());
     assert_eq!(quiets.deadline(), Some(silence.until));
     quiets.schedule = Schedule::default();
     assert_eq!(quiets.owes(clock, at(1_055_000)), Owes::Nothing);
-    quiets.schedule = schedule([intervals(50_000, Some(90_000), 9_000)], None);
-    let lasted = Duration::from_micros(9_000 + 2 * TU);
+    quiets.schedule = schedule(&[intervals(50, 1, 9)], Said::Openly);
+    let lasted = Duration::from_micros(11 * TU);
     assert_eq!(quiets.passes(silence.until), Some(lasted));
     assert!(!quiets.runs());
     let Owes::Next(next) = quiets.owes(clock, silence.until) else {
         panic!("there is another");
     };
-    assert_eq!(next.from, at(1_140_000 - TU));
+    assert_eq!(next.from, at(1_000_000 + 149 * TU));
     // A word that there is none any more, and a channel that is left.
     quiets.knows(Some(next));
     quiets.schedule = Schedule::default();

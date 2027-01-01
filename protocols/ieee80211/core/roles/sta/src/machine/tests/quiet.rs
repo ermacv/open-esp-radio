@@ -5,6 +5,7 @@ use super::lost::probes;
 use super::management::associated;
 use super::*;
 use crate::link_monitor::tests::POLICY as WATCH;
+use oer_protocols_ieee80211_core_security_rsn::Ptk;
 
 const TU: u64 = 1_024;
 
@@ -39,15 +40,22 @@ fn open<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
 
 /// The same whose beacons are. Its next one has the number 10.
 fn proven<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
+    let (mut world, ptk) = before_the_keys(mint);
+    world.receive(at(33), &message3(&ptk, 2, OLD, 9));
+    world.take();
+    world
+}
+
+/// The same behind Message 2 of the first handshake.
+fn before_the_keys<'id>(mint: Mint<'id, TestPools>) -> (World<'id>, Ptk) {
     let (mut world, ptk, _) = associated(mint);
     world.station.config.policy = waits(WATCH);
-    world.receive(at(33), &message3(&ptk, 2, OLD, 9));
     let State::Associated(associated) = &mut world.station.state else {
-        panic!("it is linked");
+        panic!("it is associated");
     };
     associated.member.spectrum.managed = true;
     world.take();
-    world
+    (world, ptk)
 }
 
 /// The silences that the engine was told of.
@@ -114,10 +122,10 @@ fn each_interval_of_a_network_that_says_one_at_a_time_is_kept() {
                 let State::Associated(associated) = &mut world.station.state else {
                     panic!("it is linked");
                 };
-                let Now::Up(_, up) = associated.now() else {
+                let Now::Up(up_member, _) = associated.now() else {
                     panic!("it is up");
                 };
-                if up.connected.quiets.runs() {
+                if up_member.quiets.runs() {
                     assert_eq!(now, first + beacon * 100 * TU + 19 * TU);
                     silent += 1;
                 }
@@ -281,5 +289,83 @@ fn another_channel_has_no_interval_of_the_last() {
         world.run(at(100).saturating_add(Duration::from_micros(150 * TU)));
         seen.extend(world.take());
         assert_eq!(told(&seen), [None]);
+    });
+}
+
+/// An interval binds the station from its association on: one that a beacon says in the first handshake is
+/// told to the engine, and what the station owes then goes behind it, as does what it owes at its last
+/// message. No interval is told before the link that it is of.
+#[test]
+fn an_interval_binds_within_the_first_handshake() {
+    // The access point's Message 3 comes within the interval, or before it and the interval is next.
+    for (begins_in, told_first) in [(1, false), (40, true)] {
+        installed(|mint| {
+            let (mut world, ptk) = before_the_keys(mint);
+            let sent = world.frames.len();
+            let now = at(33);
+            world.receive(now, &saying((100 - begins_in) * TU, &[once(20)]));
+            let begins = micros(now) + begins_in * TU;
+            let silence = Some((begins - TU, begins + 21 * TU));
+            assert_eq!(told(&world.take()), [silence]);
+            assert!(!world.station.is_connected());
+            let third = at(35);
+            world.receive(third, &message3(&ptk, 2, OLD, 9));
+            let goes = world.frames.len() > sent;
+            assert_eq!(goes, told_first, "Message 4");
+            while world.frames.len() == sent {
+                let now = micros(world.advance());
+                assert!(now <= begins + 21 * TU, "{now}");
+                assert_eq!(world.frames.len() > sent, now == begins + 21 * TU);
+            }
+            world.run(Instant::from_micros(begins + 22 * TU));
+            assert!(world.station.is_connected());
+        });
+    }
+}
+
+/// A beacon of another channel, of another name or of a network that does not manage its spectrum says nothing
+/// within the first handshake either.
+#[test]
+fn a_strange_beacon_says_nothing_within_the_first_handshake() {
+    let mut elsewhere = saying(0, &[once(20)]);
+    elsewhere[54] = 1;
+    let mut named = saying(0, &[once(20)]);
+    named[38] ^= 1;
+    for (beacon, managed) in [
+        (elsewhere, true),
+        (named, true),
+        (saying(0, &[once(20)]), false),
+    ] {
+        installed(|mint| {
+            let (mut world, _) = before_the_keys(mint);
+            let State::Associated(associated) = &mut world.station.state else {
+                panic!("it is associated");
+            };
+            associated.member.spectrum.managed = managed;
+            world.receive(at(33), &beacon);
+            assert_eq!(told(&world.take()), [] as [Option<(u64, u64)>; 0]);
+        });
+    }
+}
+
+/// A Message 1 that comes within an interval is answered behind it, as the access point says it again.
+#[test]
+fn message_2_waits_for_the_end_of_an_interval() {
+    use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
+    use oer_protocols_ieee80211_wire::{eapol::ReplayCounter, security::rsn::Akm};
+    installed(|mint| {
+        let (mut world, _) = before_the_keys(mint);
+        let sent = world.frames.len();
+        world.receive(at(33), &saying(99 * TU, &[once(20)]));
+        let again =
+            RsnTxFrame::<512>::message1(Akm::Psk, Eui48::new(LOCAL), ReplayCounter::new(2), ANONCE)
+                .unwrap();
+        world.receive(at(35), &eapol_frame(again.as_bytes()));
+        assert_eq!(world.frames.len(), sent, "within it");
+        let over = micros(at(33)) + 22 * TU;
+        while world.frames.len() == sent {
+            assert!(micros(world.advance()) <= over);
+        }
+        assert_eq!(world.frames.len(), sent + 1);
     });
 }
