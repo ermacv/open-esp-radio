@@ -97,7 +97,12 @@ pub fn streams(
 
 /// A socket of this host's for datagrams of the device at `address`.
 pub fn socket_to(address: Ipv4Addr) -> Result<UdpSocket, Failure> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+    socket_from(Ipv4Addr::UNSPECIFIED, address)
+}
+
+/// The same from `own`, one of this host's addresses, which chooses the way.
+pub fn socket_from(own: Ipv4Addr, address: Ipv4Addr) -> Result<UdpSocket, Failure> {
+    let socket = UdpSocket::bind((own, 0)).map_err(io("a socket"))?;
     socket.connect((address, ECHO)).map_err(io("a socket"))?;
     Ok(socket)
 }
@@ -267,6 +272,57 @@ pub fn counted(socket: &UdpSocket) -> (u64, u64, u128) {
     }
     let us = span.map_or(0, |(first, last)| last.duration_since(first).as_micros());
     (came, octets, us)
+}
+
+/// How long [`echoed`] sends.
+const ECHOED: Duration = Duration::from_secs(5);
+
+/// This host offers `offered` bits a second to the device's echo, and counts what comes back: each octet goes over the device's
+/// radio twice. What came back in a second, in Mbit, and how many of how many datagrams.
+pub fn echoed(socket: &UdpSocket, offered: u64) -> Result<Echoed, Failure> {
+    opens(socket)?;
+    let sent = || u64::from(paced(socket, (offered, OCTETS), ECHOED).0);
+    let counted = || {
+        let (came, octets, us) = counted(socket);
+        (came, mbit(octets, us))
+    };
+    std::thread::scope(|scope| {
+        let came = scope.spawn(counted);
+        let sent = sent();
+        let (came, mbit_per_s) = came
+            .join()
+            .map_err(|_| Failure::Defect("a host's thread panicked".to_owned()))?;
+        Ok(Echoed {
+            sent,
+            came,
+            mbit_per_s: mbit_per_s.unwrap_or(0.0),
+        })
+    })
+}
+
+/// What a role of the device echoes to `own` of this host: what the air carries there and back, more than that, and a lone
+/// datagram. The same three of every image, so that one of both roles stands beside those of one.
+pub fn echoes(own: Ipv4Addr, address: Ipv4Addr) -> Result<serde_json::Value, Failure> {
+    let socket = socket_from(own, address)?;
+    Ok(json!({
+        "of_20_mbit": echoed(&socket, 20_000_000)?.told(),
+        "of_40_mbit": echoed(&socket, 40_000_000)?.told(),
+        "quick_us": spread(&crate::traffic::quick_from(own, address)?),
+    }))
+}
+
+/// What [`echoed`] saw.
+#[derive(Clone, Copy, Debug)]
+pub struct Echoed {
+    pub sent: u64,
+    pub came: u64,
+    pub mbit_per_s: f64,
+}
+
+impl Echoed {
+    pub fn told(&self) -> serde_json::Value {
+        json!({ "sent": self.sent, "came": self.came, "mbit_per_s": self.mbit_per_s })
+    }
 }
 
 /// Send `offered` bits a second in texts of `octets` for `whole`, numbered: how many went, and how many of them this host refused.

@@ -6,8 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining};
-use oer_hil_host_echo::link::{Beside, Goes, LASTS, from_the_device, from_the_device_at, moved};
-use oer_hil_host_echo::traffic::{ECHO, datagrams_from, stream_from};
+use oer_hil_host_echo::link::{
+    Beside, Goes, LASTS, from_the_device, from_the_device_at, moved, socket_from, socket_to,
+};
+use oer_hil_host_echo::traffic::{datagrams_from, stream_from};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
 use oer_hil_services_access_point::{Akm, Client, Clients, Management, Protection, Security};
 use oer_hil_services_link::{MoveDatagrams, Way};
@@ -22,7 +24,12 @@ use crate::network::{
 use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
 use crate::{restart, waits};
 
-pub const CASES: [Case; 8] = [
+pub const CASES: [Case; 9] = [
+    Case {
+        name: "echoed",
+        within: Duration::from_secs(240),
+        run: echoed,
+    },
     Case {
         name: "the-laptop",
         within: Duration::from_secs(600),
@@ -64,6 +71,20 @@ pub const CASES: [Case; 8] = [
         run: a_farewell,
     },
 ];
+
+/// What the network echoes to the laptop, by the measures that the image of both roles has too. Told.
+fn echoed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = Network::named(cx, Security::Wpa2AndWpa3)?;
+    network.serves(cx)?;
+    let laptop =
+        network.joined_by_the_laptop(cx, "laptop", (StationSecurity::Wpa3, StationPower::Awake))?;
+    awaits(cx, |now| now.iter().count() == 1)?;
+    let told = oer_hil_host_echo::link::echoes(the_laptop_s()?, ACCESS_POINT)?;
+    cx.measure("echoed", told);
+    laptop.leaves()?;
+    halts(cx)?;
+    ends(cx)
+}
 
 /// The laptop joins by WPA2 and by WPA3, and the router listens: what its handshake's frames were, and by which TIDs each side
 /// has an agreement.
@@ -287,11 +308,11 @@ fn two_clients(cx: &mut Cx<'_>) -> Result<(), Failure> {
         pings_of_the_laptop(cx, "pings-of-the-laptop")?,
     );
     let mut by_the_laptop = Streams::new(own, ACCESS_POINT);
-    let socket = connected(Ipv4Addr::UNSPECIFIED, ACCESS_POINT_OVER_THE_ROUTER)?;
+    let socket = socket_to(ACCESS_POINT_OVER_THE_ROUTER)?;
     let (to_the_router, _) =
         from_the_device_at(cx, &socket, ROUTER_THERE, Goes::One, &mut by_the_laptop)?;
     let mut by_the_router = Streams::new(Ipv4Addr::UNSPECIFIED, ACCESS_POINT_OVER_THE_ROUTER);
-    let socket = connected(own, ACCESS_POINT)?;
+    let socket = socket_from(own, ACCESS_POINT)?;
     let (to_the_laptop, _) = from_the_device(cx, &socket, Goes::One, &mut by_the_router)?;
     let lost = refused(cx)?;
     let now = clients(cx)?;
@@ -514,7 +535,7 @@ pub fn rate_of(octets: u16, period: Duration) -> Option<u32> {
 
 /// The device sends to the laptop at `own` while `beside` goes.
 pub fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Result<Pulses, Failure> {
-    let socket = connected(own, ACCESS_POINT)?;
+    let socket = socket_from(own, ACCESS_POINT)?;
     let to = oer_hil_host_echo::link::opens(&socket)?;
     let posted = cx.device(DUT)?.post(MoveDatagrams {
         way: Way::ToTheHost {
@@ -557,11 +578,4 @@ fn numbered(socket: &UdpSocket) -> std::collections::BTreeMap<u32, u64> {
         }
     }
     came
-}
-
-/// A socket from `own` to the echo at `address`.
-pub fn connected(own: Ipv4Addr, address: Ipv4Addr) -> Result<UdpSocket, Failure> {
-    UdpSocket::bind((own, 0))
-        .and_then(|socket| socket.connect((address, ECHO)).map(|()| socket))
-        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("a socket: {error}")))
 }

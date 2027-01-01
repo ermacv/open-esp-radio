@@ -35,6 +35,7 @@ layout, since the placement of the code alone moves it.
 | [`hil-network`](images/network/README.md) | Ethernet |
 | [`hil-network-two-harts`](images/network-two-harts/README.md) | Ethernet |
 | [`hil-station`](images/station/README.md) | station, link |
+| [`hil-station-and-access-point`](images/station-and-access-point/README.md) | station, access point, link |
 | [`hil-station-he`](images/station-he/README.md) | station, link |
 | [`hil-station-small`](images/station-small/README.md) | station, link |
 | [`hil-station-two-harts`](images/station-two-harts/README.md) | station, link |
@@ -53,6 +54,7 @@ The images, scenarios and services of the old Wi-Fi path are at the tag
 | [`network`](scenarios/network/README.md) | [`hil-network`](images/network/README.md) | A network without a radio: a lease from the host, datagrams, pings and a stream there and back over Ethernet frames carried by the console, and what the network counted |
 | [`network-two-harts`](scenarios/network-two-harts/README.md) | [`hil-network-two-harts`](images/network-two-harts/README.md) | The same cases with the network on hart 1 and the console on hart 0 |
 | [`station`](scenarios/station/README.md) | [`hil-station`](images/station/README.md) | A Wi-Fi station joins the stand's router by WPA2 and by WPA3, refuses a wrong password, leases an address, echoes, ends and starts again, and keeps its link while the keys of the group and of the beacons are renewed |
+| [`station-and-access-point`](scenarios/station-and-access-point/README.md) | [`hil-station-and-access-point`](images/station-and-access-point/README.md) | One board joins the stand's router and serves the laptop at once: in either order, each role alone and beside the other, both under load, and while the router leaves, moves and is sought |
 | [`station-beside-others`](scenarios/station-beside-others/README.md) | [`hil-station-two-harts`](images/station-two-harts/README.md), and the probe [`esp32s31-port`](probes/esp32s31-port/README.md) on two boards | What the station carries on a channel that two others hold, told alone |
 | [`station-he`](scenarios/station-he/README.md) | [`hil-station-he`](images/station-he/README.md) | Which networks of HE a station with HE joins with it, by what they demand, what its request says, and that data goes both ways at HE rates |
 | [`station-he-by-turns`](scenarios/station-he-by-turns/README.md) | [`hil-station-he`](images/station-he/README.md) and, as its guest, the vendor's receiver | What our station with HE and the vendor's receive on one board by turns; told, not judged, and run by hand |

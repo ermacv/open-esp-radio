@@ -2091,6 +2091,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-images-station-and-access-point"
+version = "0.1.0"
+dependencies = [
+ "embassy-futures",
+ "oer",
+ "oer-hil-agent",
+ "oer-hil-echo",
+ "oer-hil-images-access-point",
+ "oer-hil-images-station",
+ "oer-hil-services-access-point",
+ "oer-hil-services-link",
+ "oer-hil-services-station",
+ "oer-portable-crypto-contracts-engine",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-protocols-hil-agent",
+]
+
+[[package]]
 name = "oer-hil-images-station-he"
 version = "0.1.0"
 dependencies = [
@@ -2586,6 +2605,22 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-protocols-ieee80211-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-station-and-access-point"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-echo",
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-access-point",
+ "oer-hil-scenarios-station",
+ "oer-hil-services-access-point",
+ "oer-hil-services-link",
+ "oer-hil-services-station",
+ "oer-lab-records",
+ "oer-protocols-host-link-wire",
  "serde_json",
 ]
 

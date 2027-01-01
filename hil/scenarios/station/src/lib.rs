@@ -8,10 +8,10 @@ mod he;
 mod held;
 mod life;
 mod measured;
-mod network;
+pub mod network;
 mod overlap;
 mod pings;
-mod station;
+pub mod station;
 mod turns;
 mod two;
 
@@ -41,7 +41,12 @@ use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::{main as he_two, of_the_vendors as he_two_vendors, with_a_phone as he_phone};
 
-const CASES: [Case; 11] = [
+const CASES: [Case; 12] = [
+    Case {
+        name: "echoed",
+        within: Duration::from_secs(240),
+        run: echoed,
+    },
     Case {
         name: "wpa2",
         within: Duration::from_secs(240),
@@ -255,6 +260,16 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
             Group::built(&[("dut", &["speed"])], at_40).leasing(&network::HEARD_NEEDS),
         ],
     )
+}
+
+/// What the station echoes, by the measures that the image of both roles has too. Told.
+fn echoed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    in_a_network(cx)?;
+    let address = leases(cx, LINK)?;
+    let told = oer_hil_host_echo::link::echoes(std::net::Ipv4Addr::UNSPECIFIED, address)?;
+    cx.measure("echoed", told);
+    leaves(cx)?;
+    ends(cx)
 }
 
 /// By WPA2: a wrong password first, which ends as one, then the right one.
@@ -723,7 +738,8 @@ fn in_a_network(cx: &mut Cx<'_>) -> Result<(Network, Linked), Failure> {
     Ok((network, linked))
 }
 
-fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// Its Disconnect ends.
+pub fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     leaves_at(cx, DUT)
 }
 

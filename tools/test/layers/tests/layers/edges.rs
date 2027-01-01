@@ -70,12 +70,21 @@ fn with_build_edges(members: Vec<Member>) -> Vec<Member> {
 
 /// The one image another may take: `hil/images/<image>-two-harts`, `hil/images/<image>-small` and
 /// `hil/images/<image>-he` are the image of its name in another form, since the number of harts, the memory of a
-/// radio and its highest format are words of the manifest, and what they start is the library of the first.
+/// radio and its highest format are words of the manifest, and what they start is the library of the first. And
+/// `hil/images/<one>-and-<other>` is both images on one radio, which takes what each has of its role.
 pub(crate) fn a_form_of_the_same_image(from: &str, to: &str) -> bool {
     to.starts_with("hil/images/")
         && ["-two-harts", "-small", "-he"]
             .into_iter()
             .any(|form| from.strip_suffix(form) == Some(to))
+        || to.starts_with("hil/images/")
+            && from
+                .strip_prefix("hil/images/")
+                .and_then(|name| name.split_once("-and-"))
+                .is_some_and(|(one, other)| {
+                    to.strip_prefix("hil/images/")
+                        .is_some_and(|to| to == one || to == other)
+                })
 }
 
 fn image_or_program(from: &Member, to: &Member) -> bool {
@@ -93,6 +102,12 @@ fn an_image_is_taken_by_its_forms_alone() {
     ] {
         assert!(a_form_of_the_same_image(form, image), "{form}");
     }
+    let both = "hil/images/example-and-another";
+    for one in [image, "hil/images/another"] {
+        assert!(a_form_of_the_same_image(both, one), "{one}");
+    }
+    assert!(!a_form_of_the_same_image(both, "hil/images/third"));
+    assert!(!a_form_of_the_same_image(image, both));
     for from in [
         "hil/images/other-two-harts",
         "hil/images/other-small",

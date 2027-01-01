@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod loads;
-mod network;
+pub mod network;
 mod others;
 mod phone;
 mod probed;
@@ -234,11 +234,13 @@ fn ten_seconds(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ends(cx)
 }
 
-fn stands(cx: &mut Cx<'_>) -> Result<Stands, Failure> {
+/// Where its network stands.
+pub fn stands(cx: &mut Cx<'_>) -> Result<Stands, Failure> {
     cx.device(DUT)?.call(Read, ANSWER)
 }
 
-fn clients(cx: &mut Cx<'_>) -> Result<Clients, Failure> {
+/// Who is on it.
+pub fn clients(cx: &mut Cx<'_>) -> Result<Clients, Failure> {
     cx.device(DUT)?.call(ReadClients, ANSWER)
 }
 
@@ -252,7 +254,8 @@ fn awaits_long(cx: &mut Cx<'_>) -> Result<Clients, Failure> {
     awaits_within(cx, Duration::from_secs(60), |now| now.iter().count() == 1)
 }
 
-fn awaits_within(
+/// The clients, once they are as `are` says, within so long.
+pub fn awaits_within(
     cx: &mut Cx<'_>,
     within: Duration,
     are: impl Fn(&Clients) -> bool,
@@ -293,7 +296,8 @@ fn answers(cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
     )
 }
 
-fn halts(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// Its network ends.
+pub fn halts(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let halted = cx.device(DUT)?.call(Halt, ANSWER)?;
     check(
         halted == Halted::Done,
@@ -301,7 +305,8 @@ fn halts(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// The radio ends.
+pub fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let begun = Instant::now();
     let ended = cx.device(DUT)?.call(EndRadio, DOWN)?;
     cx.measure("radio-down", json!({ "ms": begun.elapsed().as_millis() }));
@@ -311,7 +316,8 @@ fn ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )
 }
 
-fn refused(cx: &mut Cx<'_>) -> Result<Counts, Failure> {
+/// What the radio refused since it began.
+pub fn refused(cx: &mut Cx<'_>) -> Result<Counts, Failure> {
     match cx.device(DUT)?.call(ReadRefused, ANSWER)? {
         Refused::Counted(counts) => Ok(counts),
         other => Err(Failure::Fail(format!(

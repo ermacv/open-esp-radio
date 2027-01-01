@@ -6,7 +6,7 @@ use std::time::Duration;
 use oer_hil_host_air::beacons_late;
 use oer_hil_host_echo::link::{
     Goes, LASTS, OCTETS, OfTwo, difference, from_the_device_at, from_two, opens, own_chains, paced,
-    to_the_device, to_two,
+    socket_from, socket_to, to_the_device, to_two,
 };
 use oer_hil_host_echo::traffic::highest_class;
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Main, check};
@@ -19,7 +19,7 @@ use crate::network::{
     ACCESS_POINT, CHANNEL, KEPT_OF_A_STREAM, NEEDS_OF_BOTH, Network, ROUTER_THERE, heard, pings,
     pings_of_the_laptop, the_laptop_s, the_router_listens,
 };
-use crate::others::{came, connected, unread};
+use crate::others::{came, unread};
 use crate::{awaits, awaits_within, clients, ends, halts, none_lost, refused, runs, stands};
 
 const CASES: [Case; 5] = [
@@ -75,7 +75,7 @@ pub struct Over {
 impl Over {
     fn the_router() -> Result<Self, Failure> {
         Ok(Self {
-            socket: connected(Ipv4Addr::UNSPECIFIED, ACCESS_POINT_OVER_THE_ROUTER)?,
+            socket: socket_to(ACCESS_POINT_OVER_THE_ROUTER)?,
             there: ROUTER_THERE,
         })
     }
@@ -83,7 +83,7 @@ impl Over {
     pub fn the_laptop() -> Result<Self, Failure> {
         let own = the_laptop_s()?;
         Ok(Self {
-            socket: connected(own, ACCESS_POINT)?,
+            socket: socket_from(own, ACCESS_POINT)?,
             there: own,
         })
     }
@@ -223,7 +223,7 @@ fn beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 to_the_device(cx, &over.socket, MORE_THAN_IT_CARRIES, &mut ())?;
             }
             Load::Voice => {
-                let voice = connected(over.there, ACCESS_POINT)?;
+                let voice = socket_from(over.there, ACCESS_POINT)?;
                 highest_class(&voice)?;
                 opens(&voice)?;
                 // Short ones, a thousand a second: as many accesses as a queue gets.

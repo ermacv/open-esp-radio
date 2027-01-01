@@ -50,6 +50,11 @@ const WIDE_ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::M
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 has one below it"),
 };
+/// Those of a network of 20 MHz with the laptop, which goes from the one channel to the other.
+pub const MOVING_NEEDS: [Need; 3] = {
+    let [router, air] = WIDE_NEEDS;
+    [router, air, Need::Exclusive(LAPTOP)]
+};
 pub const WIDE_NEEDS: [Need; 2] = [
     Need::Exclusive(ROUTER),
     Need::Air {
@@ -195,6 +200,18 @@ impl Network {
     ) -> Result<(), Failure> {
         let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
         self.applied(cx, name, (security, format), None)
+    }
+
+    /// The network of this name and passphrase, joined by `security`, goes to [`SECONDARY`]: its stations are left behind, and
+    /// find it there.
+    pub fn moves(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        security: RouterSecurity,
+    ) -> Result<(), Failure> {
+        let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
+        self.applied_on(cx, name, SECONDARY, (security, format), (None, None))
     }
 
     /// One of a fresh name, which the router does not serve yet.

@@ -21,15 +21,21 @@ use crate::stands::why;
 /// The network that the host named last, which its next Serve has run; none before the first.
 pub type NamedNetwork = Option<ApProfile<CLIENTS>>;
 
-/// What the host's commands need of the access point and its radio.
-pub struct Commands<'a, C> {
-    access_point: AccessPoint<'static, CLIENTS>,
-    radio: Radio<'static>,
+/// The access point as the host commands it, whatever else its radio has.
+pub struct OfAccessPoint<'a, C> {
+    pub access_point: AccessPoint<'static, CLIENTS>,
     /// In its own place: it is the largest thing here.
-    named: &'static mut NamedNetwork,
+    pub named: &'static mut NamedNetwork,
+    pub clock: C,
+    /// It rings as the chip is to start anew ([`asked_to_restart`]).
+    pub restarts: &'a Bell,
+}
+
+/// What the host's commands need of an access point that has the radio alone.
+pub struct Commands<'a, C> {
+    own: OfAccessPoint<'a, C>,
+    radio: Radio<'static>,
     secrets: Asker<'static>,
-    clock: C,
-    restarts: &'a Bell,
 }
 
 impl<'a, C> Commands<'a, C> {
@@ -51,13 +57,16 @@ impl<'a, C> Commands<'a, C> {
             network,
             clients,
         } = handles;
-        let commands = Self {
+        let own = OfAccessPoint {
             access_point,
-            radio,
             named,
-            secrets,
             clock,
             restarts,
+        };
+        let commands = Self {
+            own,
+            radio,
+            secrets,
         };
         (commands, network, clients)
     }
@@ -88,8 +97,9 @@ pub async fn asked_to_restart(restarts: &Bell, timer: &impl Timer) {
     }
 }
 
-impl<C: Clock> Commander for Commands<'_, C> {
-    async fn name_network(&mut self, asked: NameNetwork) -> Named {
+impl<C: Clock> OfAccessPoint<'_, C> {
+    /// Keep the network of `asked` with its secret, which `secrets` makes.
+    pub async fn name_network(&mut self, secrets: &mut Asker<'_>, asked: NameNetwork) -> Named {
         let Some(network) = network(&asked) else {
             return Named::Unfit;
         };
@@ -97,7 +107,7 @@ impl<C: Clock> Commander for Commands<'_, C> {
             return Named::Unfit;
         };
         let begun = self.clock.now();
-        let Ok(secret) = self.secrets.secret(network).await else {
+        let Ok(secret) = secrets.secret(network).await else {
             return Named::NoSecret;
         };
         let took = self.clock.now().saturating_duration_since(begun);
@@ -123,7 +133,8 @@ impl<C: Clock> Commander for Commands<'_, C> {
         }
     }
 
-    async fn serve(&mut self, Serve: Serve) -> Served {
+    /// Have the network that was named run.
+    pub async fn serve(&mut self, Serve: Serve) -> Served {
         let Some(network) = &*self.named else {
             return Served::NoNetwork;
         };
@@ -139,22 +150,47 @@ impl<C: Clock> Commander for Commands<'_, C> {
         }
     }
 
-    async fn halt(&mut self, Halt: Halt) -> Halted {
+    /// End it.
+    pub async fn halt(&mut self, Halt: Halt) -> Halted {
         match self.access_point.halt().await {
             Ok(()) => Halted::Done,
             Err(Unserved) => Halted::Unserved,
         }
     }
 
-    async fn restart(&mut self, Restart: Restart) -> Restarts {
+    /// Have the chip start anew.
+    pub fn restart(&self, Restart: Restart) -> Restarts {
         self.restarts.ring();
         Restarts
     }
+}
+
+/// Stop `radio`, whatever its roles do.
+pub async fn ends(radio: &mut Radio<'_>) -> RadioEnded {
+    match radio.stop().await {
+        Ok(()) => RadioEnded::Done,
+        Err(Unserved) => RadioEnded::Unserved,
+    }
+}
+
+impl<C: Clock> Commander for Commands<'_, C> {
+    async fn name_network(&mut self, asked: NameNetwork) -> Named {
+        self.own.name_network(&mut self.secrets, asked).await
+    }
+
+    async fn serve(&mut self, asked: Serve) -> Served {
+        self.own.serve(asked).await
+    }
+
+    async fn halt(&mut self, asked: Halt) -> Halted {
+        self.own.halt(asked).await
+    }
+
+    async fn restart(&mut self, asked: Restart) -> Restarts {
+        self.own.restart(asked)
+    }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {
-        match self.radio.stop().await {
-            Ok(()) => RadioEnded::Done,
-            Err(Unserved) => RadioEnded::Unserved,
-        }
+        ends(&mut self.radio).await
     }
 }
