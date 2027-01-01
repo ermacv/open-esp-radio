@@ -126,6 +126,7 @@ pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: us
     bss_key: Permit<EmptyBssKeyRoom, ()>,
     protection: Permit<Ticket<bss_kind::Protection, T>, ()>,
     switch: Permit<Ticket<bss_kind::Switch, T>, ()>,
+    group_key: Permit<Ticket<bss_kind::GroupKey, T>, ()>,
     stop: Permit<Ticket<bss_kind::Stop, T>, ()>,
     clients: [OfClient<T>; CLIENTS],
     /// The right to ask the curve's engine: out with an operation, back with its completion.
@@ -141,6 +142,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
         bss_key: Permit::Out(()),
         protection: Permit::Out(()),
         switch: Permit::Out(()),
+        group_key: Permit::Out(()),
         stop: Permit::Out(()),
         clients: [const { OfClient::AWAY }; CLIENTS],
         curve: Permit::Out(()),
@@ -173,6 +175,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
         permits.bss_key = Permit::Home(key);
         permits.protection = Permit::Home(lane.protection);
         permits.switch = Permit::Home(lane.switch);
+        permits.group_key = Permit::Home(lane.group_key);
         permits.stop = Permit::Home(lane.stop);
         permits.curve = Permit::Home(curve);
         let ClientTickets {
@@ -232,6 +235,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
                 start: self.start.take(())?,
                 protection: self.protection.take(())?,
                 switch: self.switch.take(())?,
+                group_key: self.group_key.take(())?,
                 stop: self.stop.take(())?,
             },
             blocks: blocks.into_array().ok()?,
@@ -345,6 +349,7 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
                 && has.stop.is_home()
                 && has.protection.is_home()
                 && has.switch.is_home()
+                && has.group_key.is_home()
                 && has
                     .clients
                     .iter()
@@ -358,6 +363,7 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
             has.frames.iter().all(Permit::is_home)
                 && has.protection.is_home()
                 && has.switch.is_home()
+                && has.group_key.is_home()
                 && has.clients.iter().all(OfClient::is_home)
         })
     }
@@ -606,6 +612,17 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
     /// The word of a switch ended.
     pub(super) fn switches(&mut self, ticket: Ticket<bss_kind::Switch, T>) -> Option<()> {
         self.permits_mut()?.switch.back(ticket)
+    }
+
+    /// The word of the group's new key ended, and brought the key's place.
+    pub(super) fn group_keyed(
+        &mut self,
+        ticket: Ticket<bss_kind::GroupKey, T>,
+        room: EmptyBssKeyRoom,
+    ) -> Option<()> {
+        let has = self.permits_mut()?;
+        let _: Option<()> = has.bss_key.back(room);
+        has.group_key.back(ticket)
     }
 
     /// The stop ended, and brought the place of the BSS's facts.
