@@ -6,13 +6,15 @@ mod he;
 mod loads;
 pub mod network;
 mod others;
+mod own;
 mod phone;
 mod probed;
 mod restart;
 mod waits;
 
-pub use crowd::main as of_a_crowd;
+pub use crowd::{main as of_a_crowd, of_he as of_a_crowd_by_he};
 pub use loads::main as under_load;
+pub use own::main as of_our_stations;
 pub use phone::main as with_the_phone;
 pub use probed::main as asked_for;
 

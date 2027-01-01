@@ -1049,13 +1049,11 @@ fn a_link_lives_by_its_commands() {
 fn another_color_leaves_the_association_and_its_report() {
     use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, HeBssColor};
     use oer_protocols_ieee80211_wire::{
-        he::{BssColorInformation, HeOperationFields, HePacketPaddings, HePeerState},
+        he::{BssColorInformation, HeOperationFields, HePeerState},
         ht::MinimumMpduStartSpacing,
         management::AidField,
     };
     let peer = HePeerState {
-        capability_prefix: [0; 24],
-        packet_padding: HePacketPaddings::default(),
         operation: HeOperationFields::from_bytes([0, 0, 0, 5, 0xfd, 0xff]),
         max_co_hosted_bssid_indicator: None,
     };

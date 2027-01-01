@@ -615,8 +615,8 @@ impl StaAssociatedPeer {
                     parse_he_operation(operation).map_err(StaAssociatedPeerError::HeOperation)?;
                 demand = he_serves::<C::Caps>(capabilities, said, unmet)
                     .ok_or(StaAssociatedPeerError::HeUnsupported)?;
-                let state = parse_he_peer_state(capability, operation)
-                    .map_err(StaAssociatedPeerError::HePeer)?;
+                let state =
+                    parse_he_peer_state(operation).map_err(StaAssociatedPeerError::HePeer)?;
                 he_txop_rts_threshold = TxopRtsThreshold::Off.after(state.rts_threshold());
                 // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
                 // +0x140..0x150 passes the peer's A-MPDU Parameters bits 4:2 (its

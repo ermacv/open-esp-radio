@@ -2453,6 +2453,7 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-access-point",
  "oer-hil-services-link",
+ "oer-hil-services-station",
  "oer-hil-services-wifi-port",
  "oer-lab-records",
  "oer-protocols-host-link-wire",
@@ -2479,6 +2480,14 @@ dependencies = [
 
 [[package]]
 name = "oer-hil-scenarios-access-point-loads"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-access-point",
+]
+
+[[package]]
+name = "oer-hil-scenarios-access-point-own-stations"
 version = "0.1.0"
 dependencies = [
  "oer-hil-host-harness",
