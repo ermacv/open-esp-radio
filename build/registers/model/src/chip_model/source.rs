@@ -1,6 +1,6 @@
 //! The chip root as written.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use oer_build_registers_shape::mmio::{Dim, Sourced};
 use serde::Deserialize;
@@ -22,6 +22,10 @@ pub struct RootFile {
     pub units: Vec<String>,
     #[serde(default)]
     pub layouts: Vec<String>,
+    /// The files that hold the instances, relative to the root; a root that names
+    /// them has none of its own.
+    #[serde(default)]
+    pub instance_files: Vec<String>,
     #[serde(default)]
     pub instances: Vec<Instance>,
     #[serde(default)]
@@ -47,10 +51,20 @@ pub struct RootFile {
     pub layout_placements: Vec<LayoutPlacement>,
 }
 
+/// A file of the root's instances.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct InstanceFile {
+    pub instances: Vec<Instance>,
+}
+
 /// One MMIO instance of a type.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Instance {
+    /// The file that holds the row.
+    #[serde(skip)]
+    pub file: PathBuf,
     #[serde(default)]
     pub dim: Option<Dim>,
     pub name: String,

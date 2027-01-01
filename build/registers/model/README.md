@@ -469,6 +469,7 @@ interrupt-sources = { count = 169, sources = ["IDF_INTERRUPTS_H"] }
 types = ["types/uart.toml", "types/bbpll.toml"]   # relative to the root
 units = ["ip/espressif/timg"]     # relative to the checkout
 layouts = ["layouts/rx-descriptor.toml"]
+# or `instance-files = ["instances/modem.toml"]`, each a list of `[[instances]]`
 
 [[instances]]
 name = "TIMG0"
@@ -575,6 +576,9 @@ width, and one function, `split`, from the number to the parts. The number
 is taken whole: bits outside every part are not stored, and the layout's
 description says so with its `SOURCE:`. It has no image, no setter and no
 word.
+
+The instances stand in the root, or in the files that `instance-files` names, one file a bus; a root that
+names files has none of its own, and a row that is refused is told with its file.
 
 Loading expands every instance: each register element and field gets an
 absolute address (an `AnalogAddress` in the analog space) and the identity

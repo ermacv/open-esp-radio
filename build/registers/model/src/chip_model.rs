@@ -42,8 +42,9 @@ use error::refused;
 pub use error::{Error, ErrorKind};
 pub use source::{
     AddressView, AnalogInstance, AnalogSpace, ClockSource, CommandPortInstance, CommandPortSpace,
-    Condition, Control, Extent, GateGroup, Instance, Interrupt, InterruptSources, LayoutPlacement,
-    Mux, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
+    Condition, Control, Extent, GateGroup, Instance, InstanceFile, Interrupt, InterruptSources,
+    LayoutPlacement, Mux, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl,
+    UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -191,7 +192,7 @@ impl ChipModel {
         }
         let base = path.parent().unwrap_or(Path::new("."));
 
-        topology::instances(&mut root, path)?;
+        load_instances(fs, context, base, harts, &mut root)?;
         let definitions = load_definitions(fs, context, base, root.definitions.as_deref())?;
         let mut types = load_types(fs, context, base, &root.types, harts, &definitions)?;
         let units = load_units(fs, context, checkout, &root.units, &mut types)?;
@@ -381,6 +382,37 @@ fn safe_include(
     Ok(())
 }
 
+/// The root's instances, each with the file that holds it: the root's own rows, or those of
+/// the files it names.
+fn load_instances(
+    fs: &dyn FileSystem,
+    context: Context<'_>,
+    base: &Path,
+    harts: Option<topology::Geometry>,
+    root: &mut RootFile,
+) -> Result<(), Error> {
+    if root.instance_files.is_empty() {
+        root.instances = topology::instances(std::mem::take(&mut root.instances), context.path)?;
+        return Ok(());
+    }
+    if let Some(own) = root.instances.first() {
+        return Err(refused(context, &own.name, ErrorKind::InstanceOfRoot));
+    }
+    let mut seen = BTreeSet::new();
+    for include in &root.instance_files {
+        safe_include(context, include, &mut seen)?;
+        let path = base.join(include);
+        let text = crate::read_text(fs, &path)
+            .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Read(error)))?;
+        let text = topology::resolve(&text, harts, &path)?;
+        let file: InstanceFile = toml_edit::de::from_str(&text)
+            .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Parse(error.to_string())))?;
+        root.instances
+            .extend(topology::instances(file.instances, &path)?);
+    }
+    Ok(())
+}
+
 /// The chip's shared dictionaries and flag sets, each checked, every name
 /// once.
 fn load_definitions(
@@ -528,6 +560,10 @@ fn check_units(
     for instance in &root.instances {
         let Some(placed) = units.get(&instance.block_type) else {
             continue;
+        };
+        let context = Context {
+            path: &instance.file,
+            ..context
         };
         let fail = |reason: String| refused(context, &instance.name, ErrorKind::Unit(reason));
         match (instance.hart_local.is_some(), placed.unit.hart_local()) {
@@ -802,6 +838,10 @@ fn check_instances(
 ) -> Result<(), Error> {
     let mut ranges = Vec::new();
     for instance in &root.instances {
+        let context = Context {
+            path: &instance.file,
+            ..context
+        };
         let fail = |kind: ErrorKind| refused(context, &instance.name, kind);
         check_name(&instance.name, false).map_err(|kind| fail(kind.into()))?;
         if !names.insert(instance.name.clone()) {

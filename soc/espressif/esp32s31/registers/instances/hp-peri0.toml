@@ -1,0 +1,182 @@
+# The first bus of the harts' peripherals (`HP_PERI0`): the DMA controllers, the memories' controllers, the
+# cryptographic blocks and what watches the buses.
+
+[[instances]]
+name = "HP_APM"
+type = "HP_APM"
+base = 0x20504400
+extent = { size = 0xc8, partial = true, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_APM_REG_H_L1950"] }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L55"]
+
+[[instances]]
+name = "HP_MEM_APM"
+type = "HP_MEM_APM"
+base = 0x20504800
+extent = { size = 0xc8, partial = true, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_MEM_APM_REG_H_L1214"] }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L56"]
+
+[[instances]]
+name = "SPI0"
+type = "SPI_MEM_C"
+base = 0x20500000
+extent = { size = 0x400 }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L50", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L216"] },
+  { role = "pll", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L217"] },
+  { role = "core", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L257"] },
+]
+resets = [
+  { role = "axi", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L810"], registers = { sources = ["HW_S31_FLASH_RESET_WORDS_20261221"] } },
+  { role = "apb", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L814"], registers = { sources = ["HW_S31_FLASH_RESET_WORDS_20261221"] } },
+]
+muxes = [
+  { role = "core", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "BBPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L202", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L203", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L205", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L206", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L208", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L209", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L218"] },
+]
+
+[[instances]]
+name = "SPI1"
+type = "SPI1_MEM_C"
+base = 0x20501000
+extent = { size = 0x400 }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L51", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L40", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L808", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L813"] },
+  { role = "pll", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L40", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L808", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L812"] },
+  { role = "core", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L40", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L808", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810", "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L811"] },
+]
+resets = [
+  { role = "axi", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L810", "HW_S31_FLASH_RESET_WORDS_20261221"], registers = { sources = ["HW_S31_FLASH_RESET_WORDS_20261221"] } },
+  { role = "apb", field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L814", "HW_S31_FLASH_RESET_WORDS_20261221"], registers = { sources = ["HW_S31_FLASH_RESET_WORDS_20261221"] } },
+]
+
+[[instances]]
+name = "MEMSPI2"
+type = "SPI_MEM_S"
+base = 0x20502000
+extent = { size = 0x1000 }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L52", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L375"] },
+  { role = "pll", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L376"] },
+  { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L470"] },
+]
+# The two were pulsed together, so which of them clears the registers is not told. The MMU's entries stay.
+resets = [
+  { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
+  { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
+]
+muxes = [
+  { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
+]
+
+[[instances]]
+name = "MEMSPI3"
+type = "SPI1_MEM_S"
+base = 0x20503000
+extent = { size = 0x1000 }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L53", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L375"] },
+  { role = "pll", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_PLL_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L376"] },
+  { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CORE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L470"] },
+]
+# The two were pulsed together, so which of them clears the registers is not told. The MMU's entries stay.
+resets = [
+  { role = "axi", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_AXI_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L394"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
+  { role = "apb", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L395"], registers = { sources = ["HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"] } },
+]
+muxes = [
+  { role = "core", field = "HP_SYS_CLKRST.PSRAM_CTRL0.REG_PSRAM_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "MPLL", 2 = "CPLL" }, sources = ["ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L419", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L420", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L422", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L423", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L425", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L426", "ESP_IDF_4D59230D_S31_PSRAM_CTRLR_LL_H_L433"] },
+]
+
+[[instances]]
+name = "CNNT_SYS"
+type = "CNNT_SYS"
+base = 0x20359000
+extent = { size = 0x6c }
+sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
+
+[[instances]]
+name = "PVT"
+type = "PVT"
+base = 0x20354000
+extent = { size = 0x19c, partial = true, sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"] }
+sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"]
+clocks = [
+  { role = "bus", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_SYS_CLK_EN", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+  { role = "function", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_CLK_EN", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+  { role = "monitors", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP3_CLK_EN", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+]
+
+[[instances]]
+name = "BUS_MONITOR"
+type = "BUS_MONITOR"
+base = 0x2d002000
+extent = { size = 0x400, partial = true, sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE"] }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L117"]
+
+[[instances]]
+name = "CACHE"
+type = "CACHE"
+base = 0x2c000000
+extent = { size = 0x400 }
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L114", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_ACACHE_CPU_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L361"] },
+  { role = "rom", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ROM_ACACHE_MEM_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L373"] },
+  { role = "cpu", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_CACHE_CPU_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L385"] },
+  { role = "mspi", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_MSPI_CACHE_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L397"] },
+  { role = "dcache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_DCACHE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L409"] },
+  { role = "icache0", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE0_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L417"] },
+  { role = "icache1", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE1_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L425"] },
+]
+resets = [
+  { role = "acache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_ACACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L369"] },
+  { role = "rom", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ROM_ACACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L381"] },
+  { role = "cpu", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_CPU_CACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L393"] },
+  { role = "mspi", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_MSPI_CACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L405"] },
+  { role = "dcache", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_DCACHE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L413"] },
+  { role = "icache0", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE0_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L421"] },
+  { role = "icache1", field = "HP_SYS_CLKRST.CACHE_CTRL0.REG_ICACHE1_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L429"] },
+]
+
+[[instances]]
+name = "AXI_DMA"
+type = "AXI_DMA"
+base = 0x20348000
+extent = { size = 0x2e0, partial = true, sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA"] }
+sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA"]
+clocks = [{ role = "bus", field = "HP_SYS_CLKRST.AXI_PDMA_CTRL0.REG_AXI_PDMA_SYS_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"] } }]
+resets = [{ role = "module", field = "HP_SYS_CLKRST.AXI_PDMA_CTRL0.REG_AXI_PDMA_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"] } }]
+
+[[instances]]
+name = "AES"
+type = "AES"
+base = 0x20508000
+extent = { size = 0xd8, partial = true, sources = ["ESP_IDF_4D80C1B2_S31_AES"] }
+sources = ["ESP_IDF_4D80C1B2_S31_AES"]
+clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_AES_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_AES"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_AES"] } }]
+resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_AES_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_AES"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_AES"] } }]
+muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
+
+[[instances]]
+name = "ECC"
+type = "ECC"
+base = 0x2050b000
+extent = { size = 0x1000 }
+sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"]
+clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"], registers = { sources = ["TRM_S31_V02_CRYPTO_CLOCKS"] } }]
+resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECC_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"] } }]
+powers = [{ role = "memories", field = "HP_SYS.ECC_MEM_LP_CTRL.ECC_MEM_LP_EN", sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS"], registers = { from = 0x100, sources = ["HW_S31_ECC_MEMORIES_BEHIND_THEIR_POWER_20261229"] } }]
+muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
+
+[[instances]]
+name = "SHA"
+type = "SHA"
+base = 0x20509000
+extent = { size = 0x1000 }
+sources = ["ESP_IDF_4D80C1B2_S31_SHA"]
+clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SHA_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_SHA"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_SHA"] } }]
+resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SHA_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_SHA"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_SHA"] } }]
+muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
