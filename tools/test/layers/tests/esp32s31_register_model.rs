@@ -181,7 +181,8 @@ fn the_existing_uart0_contract_consumer_has_an_imported_interrupt_owner() {
         .iter()
         .find(|instance| instance.name == "UART0")
         .expect("the PAC soc_tests UART0 consumer is in the import boundary");
-    assert!(!model.types()[&uart.block_type].elements.is_empty());
+    let of = uart.block.type_name().expect("UART0 is read");
+    assert!(!model.types()[of].elements.is_empty());
     assert!(
         model
             .interrupts()
@@ -530,18 +531,19 @@ fn root_controls_keep_policy_dependencies_and_unestablished_relations_absent() {
         .iter()
         .filter(|link| link.instance == "SPI1")
         .collect::<Vec<_>>();
-    // Three gates of the vendor's, and the two resets that a stand run showed to clear
-    // both controllers' words.
+    // Three gates of the vendor's, the selector before the core's, and the two resets that a
+    // stand run showed to clear both controllers' words.
     let source = |kind| match kind {
         ControlKind::Clock => "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810",
+        ControlKind::Mux => "ESP_IDF_4D59230D_S31_MSPI_LL_H_L202",
         _ => "HW_S31_FLASH_RESET_WORDS_20261221",
     };
     let count = |kind| spi1.iter().filter(|link| link.kind == kind).count();
     assert_eq!(
-        (count(ControlKind::Clock), count(ControlKind::Reset)),
-        (3, 2)
+        [ControlKind::Clock, ControlKind::Mux, ControlKind::Reset].map(count),
+        [3, 1, 2]
     );
-    assert_eq!(spi1.len(), 5);
+    assert_eq!(spi1.len(), 6);
     for link in spi1 {
         assert!(link.sources.iter().any(|cited| cited == source(link.kind)));
         let shared = model

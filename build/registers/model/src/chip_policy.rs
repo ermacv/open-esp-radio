@@ -434,7 +434,7 @@ fn resolve_clears(
             .instances()
             .iter()
             .find(|instance| instance.name == status.instance)
-            .and_then(|instance| model.types().get(&instance.block_type))
+            .and_then(|instance| model.types().get(instance.block.type_name()?))
             .ok_or_else(|| fail(format!("{} is no MMIO instance", status.instance)))?;
         let name = status
             .identity
@@ -703,7 +703,11 @@ impl<'m> Index<'m> {
     fn new(context: Context<'_>, model: &'m ChipModel) -> Result<Self, Error> {
         let mut types = BTreeMap::new();
         for instance in model.instances() {
-            if let Some(block_type) = model.types().get(&instance.block_type) {
+            if let Some(block_type) = instance
+                .block
+                .type_name()
+                .and_then(|name| model.types().get(name))
+            {
                 types.insert(instance.name.as_str(), block_type);
             }
         }

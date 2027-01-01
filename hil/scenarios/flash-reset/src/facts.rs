@@ -62,7 +62,7 @@ pub fn registers(model: &ChipModel, instance: &str) -> Result<Vec<Register>, Str
         .instances()
         .iter()
         .find(|placed| placed.name == instance)
-        .and_then(|placed| model.types().get(&placed.block_type))
+        .and_then(|placed| model.types().get(placed.block.type_name()?))
         .ok_or_else(|| format!("the register model has no instance {instance}"))?;
     let prefix = name_prefix(block);
     let mut registers: Vec<Register> = Vec::new();

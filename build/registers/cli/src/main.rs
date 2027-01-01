@@ -26,6 +26,16 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         print: PathBuf,
     },
+    /// Print who of the chip's peripherals hangs from what, to the screen: the whole tree by
+    /// its buses, or `--by` another join; or all that is known `--of` one instance.
+    Tree {
+        #[arg(long)]
+        chip: String,
+        #[arg(long, value_enum, default_value = "bus")]
+        by: By,
+        #[arg(long, value_name = "INSTANCE", conflicts_with = "by")]
+        of: Option<String>,
+    },
     /// Check a unit by itself (`ip/<vendor>/<unit>`, as its block crate's
     /// recipe reads it), a block inside a SoC or a part beside it; with `--print <dir>`, write its render into that
     /// existing directory for a review to read. This writes nothing in the
@@ -64,6 +74,15 @@ enum Command {
     Check(Check),
 }
 
+/// By what the tree is put together.
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum By {
+    Bus,
+    Clock,
+    Power,
+    Reset,
+}
+
 #[derive(Subcommand)]
 enum Check {
     /// Reject vendor uses of absent register bits in every pinned vendor
@@ -98,6 +117,23 @@ fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<(
             )?;
             oer_build_registers_generate::print(&oer_os_files::Host, outputs, &print)?;
             println!("build outputs of {chip} printed into {}", print.display());
+        }
+        Command::Tree { chip, by, of } => {
+            use oer_build_registers_generate::tree;
+            let by = match by {
+                By::Bus => tree::By::Bus,
+                By::Clock => tree::By::Clock,
+                By::Power => tree::By::Power,
+                By::Reset => tree::By::Reset,
+            };
+            let text = oer_build_registers_generate::tree(
+                &oer_os_files::Host,
+                &ctx.root,
+                &chip,
+                by,
+                of.as_deref(),
+            )?;
+            print!("{text}");
         }
         Command::Unit { path, print } => {
             let name = oer_build_registers_generate::unit(

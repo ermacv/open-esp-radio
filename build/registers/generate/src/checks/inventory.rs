@@ -305,7 +305,7 @@ pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Regi
             .instances()
             .iter()
             .find(|instance| instance.name == register.instance)
-            .and_then(|instance| model.types().get(&instance.block_type))
+            .and_then(|instance| model.types().get(instance.block.type_name()?))
             .and_then(|block| block.templates.get(&register.key));
         let reserved = (register.reserved != 0).then(|| DeclaredReserved {
             mask: u128::from(register.reserved),

@@ -56,6 +56,11 @@ use crate::tcp::{
 use oer_protocols_network_contracts_ethernet::Slot;
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
+///
+/// DEPARTURE: RFC 9293, 3.9.2 (MUST-49), has a segment's configurable. Here it
+/// is this number for whatever goes: 64 is what hosts have, nobody asks for
+/// another, and each composition would have a field more to fill. The owner's
+/// word, 2027-01-02.
 const TIME_TO_LIVE: u8 = 64;
 /// Headers before a datagram's data.
 const HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + UDP_HEADER_LEN;

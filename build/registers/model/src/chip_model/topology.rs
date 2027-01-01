@@ -1,6 +1,6 @@
 //! Resolve the symbols that name the chip's facts (its harts, the CLIC's
 //! lines and control bits) before validation.
-use super::{Error, ErrorKind, RootFile};
+use super::{Error, ErrorKind, Instance};
 use oer_build_registers_shape::mmio::{self, check_name, parse_bits};
 use std::path::Path;
 
@@ -238,9 +238,11 @@ pub(super) fn resolve(
     Ok(doc.to_string())
 }
 
-pub(super) fn instances(root: &mut RootFile, path: &Path) -> Result<(), Error> {
+/// The instances of the rows of the file `path`, a family's elements each by itself.
+pub(super) fn instances(rows: Vec<Instance>, path: &Path) -> Result<Vec<Instance>, Error> {
     let mut expanded = Vec::new();
-    for instance in std::mem::take(&mut root.instances) {
+    for mut instance in rows {
+        instance.file = path.to_owned();
         let Some(dim) = instance.dim else {
             expanded.push(instance);
             continue;
@@ -285,8 +287,7 @@ pub(super) fn instances(root: &mut RootFile, path: &Path) -> Result<(), Error> {
             expanded.push(element);
         }
     }
-    root.instances = expanded;
-    Ok(())
+    Ok(expanded)
 }
 
 #[cfg(test)]

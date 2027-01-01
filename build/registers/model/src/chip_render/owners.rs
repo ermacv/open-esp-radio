@@ -168,6 +168,15 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                     format!("instance {} is no MMIO instance", part.instance),
                 )
             })?;
+            let type_name = instance.block.type_name().ok_or_else(|| {
+                Error::new(
+                    &entity,
+                    format!(
+                        "instance {} is unread: no type has its words",
+                        part.instance
+                    ),
+                )
+            })?;
             let hart_local = instance.hart_local.is_some();
             match (hart_local && part.shared, part.hart_proof.is_some()) {
                 (true, false) => {
@@ -202,7 +211,7 @@ pub(super) fn plan<'p>(model: &ChipModel, policy: &'p ChipPolicy) -> Result<Owne
                 id,
                 part,
                 partition: &partition.name,
-                type_name: instance.block_type.clone(),
+                type_name: type_name.to_owned(),
                 base: instance.base,
                 words: Reached::default(),
                 division: None,
@@ -978,7 +987,7 @@ pub(super) fn render_root(
     // nobody.
     let mut claimed = 0_usize;
     for instance in model.instances() {
-        let Some(placed) = model.units().get(&instance.block_type) else {
+        let Some(placed) = model.unit_of(&instance.name) else {
             continue;
         };
         let owned = |division: &str| {

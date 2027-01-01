@@ -22,6 +22,7 @@ use oer_os_files::FileSystem;
 pub mod checks;
 mod host;
 pub mod signatures;
+pub mod tree;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -31,6 +32,27 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
     Chip::load(fs, root, chip)?.pac(fs)?;
     Ok(())
+}
+
+/// The tree of `chip`'s peripherals below the checkout `root` in `fs`, as text: the whole put
+/// together `by`, or all of the one instance `of`.
+///
+/// # Errors
+/// The model does not load, or has no instance `of`.
+pub fn tree(
+    fs: &dyn FileSystem,
+    root: &Path,
+    chip: &str,
+    by: tree::By,
+    of: Option<&str>,
+) -> Result<String> {
+    let chip = Chip::load(fs, root, chip)?;
+    match of {
+        None => Ok(tree::print(&chip.model, by)),
+        Some(name) => {
+            tree::instance(&chip.model, name).ok_or_else(|| format!("no instance {name}").into())
+        }
+    }
 }
 
 /// What the builds of `chip` render from the checkout `root` in `fs` and no
