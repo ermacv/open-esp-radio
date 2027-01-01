@@ -13,7 +13,7 @@ use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
-    phone::{PhoneJoined, PhoneOperation},
+    phone::{PhoneJoined, PhoneKey, PhoneOperation},
     readiness::{LAPTOP, OBSERVER, ROUTER},
     router::{
         CAPTURE_OCTETS, CaptureWidth, HeBasicSet, HeldRate, ManagementProtection,
@@ -78,8 +78,8 @@ const WHOLE_REQUEST: u16 = 512;
 const SERVED: Duration = Duration::from_secs(120);
 const READY: Duration = Duration::from_secs(30);
 const END: Duration = Duration::from_secs(40);
-/// How long the phone may take for what a person does in its settings.
-const TAPS: Duration = Duration::from_secs(120);
+/// How long the phone may take for a join, which has 60 s, or a forgetting.
+const TAKES: Duration = Duration::from_secs(90);
 
 /// A network of the router's, its name and its passphrase drawn for the case. Neither is printed or kept.
 pub struct Network {
@@ -431,16 +431,16 @@ impl Network {
         Ok(counts)
     }
 
-    /// The stand's phone joins it, through its settings, and has this address. Its screen has to be unlocked. The
+    /// The stand's phone is offered it, a network of WPA3, joins it by itself and has this address. The
     /// phone's answer, which the run keeps, says the network's name.
     pub fn joined_by_the_phone(&self, cx: &mut Cx<'_>) -> Result<Ipv4Addr, Failure> {
         let request = PhoneOperation::Join {
             ssid: self.name.clone(),
-            passphrase: Some(self.passphrase.clone()),
+            by: PhoneKey::Wpa3(self.passphrase.clone()),
         };
         let given = cx
             .operate("phone-joins", Operation::Phone { request })?
-            .finished(TAPS)?;
+            .finished(TAKES)?;
         serde_json::from_value::<PhoneJoined>(given.result)
             .map_err(|error| error.to_string())
             .and_then(|joined| {
@@ -458,7 +458,7 @@ impl Network {
             ssid: self.name.clone(),
         };
         cx.operate("phone-forgets", Operation::Phone { request })?
-            .finished(TAPS)?;
+            .finished(TAKES)?;
         Ok(())
     }
 

@@ -55,13 +55,6 @@ impl core::fmt::Debug for Passphrase {
     }
 }
 
-/// A place on the screen.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Spot {
-    pub x: u16,
-    pub y: u16,
-}
-
 /// Where the phone's Wi-Fi is: `off`, `nowhere`, `another`, or `ours NAME` with the
 /// link's fields, a line each. The state's own text, with the name and the
 /// addresses of whatever the phone is joined to, stays in the phone's shell.
@@ -110,100 +103,42 @@ pub const WIFI_OFF: &str =
 pub const WIFI_ON: &str =
     "cmd wifi set-wifi-enabled enabled </dev/null >/dev/null 2>&1 || exit 3\n";
 
-/// Bring the Wi-Fi settings to the front of the lit screen, anew: a page of theirs that somebody opened, and a window over them, go
-/// with the activities that had them.
-pub const SETTINGS: &str = "input keyevent KEYCODE_WAKEUP </dev/null\n\
-     am start -f 0x10008000 -a android.settings.WIFI_SETTINGS </dev/null >/dev/null 2>&1 || exit 3\n";
+/// How a network of ours is joined, in the words of the phone's command.
+#[derive(Clone, Copy, Debug)]
+pub enum Key<'a> {
+    Open,
+    Wpa2(&'a Passphrase),
+    Wpa3(&'a Passphrase),
+}
 
-/// The packages that the Wi-Fi settings and their dialogs are of.
-const PACKAGES: &str = "com\\.android\\.settings|com\\.oplus\\.wirelesssettings";
-
-/// The title of their dialog that says that a network refused the phone, in the language of the one phone.
+/// Offer the network `name` to the phone, which joins it by itself where it is allowed to take what the shell offers, and have its
+/// radio look for it.
 ///
-/// SOURCE: the phone's owner read it out on 2027-01-01.
-const REFUSED: &str = "Соединение не установлено";
-
-/// The names that the stand gives the networks that the phone joins, by a scenario and by `cargo stand phone check`:
-/// nobody else's network has one.
-const STANDS: &str = "oer-(hil|phone|laptop)-[0-9a-f]{8}";
-
-/// What of the Wi-Fi settings is on the screen: `elsewhere`, or `settings` and a
-/// line for each thing sought: `row`, the network `name`; `named`, any text with that name in it,
-/// which is how a dialog says whose it is; `key`, where its
-/// passphrase goes; `join`, the dialog's button; `list`, what scrolls; `refusal`, the title of the dialog that says
-/// that a network refused the phone; `ours`, any text with a name of the stand's networks in it, of this run or of one
-/// before: each with its bounds. The screen is lit first: it goes dark by itself, and the shell may not
-/// change the setting that would keep it lit. The screen's own text is a file on the phone for that long, and
-/// what is in front is not looked into when it is not the settings.
-pub fn look(Name(name): &Name) -> String {
-    let find = |what: &str, mark: &str| {
-        format!(
-            "tr '>' '\\n' <\"$f\" | grep -F '{mark}' \
-             | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/{what} \\1/p'\n"
-        )
+/// SOURCE: Android 13, `cmd wifi help`.
+pub fn offer(Name(name): &Name, key: Key<'_>) -> String {
+    let by = match key {
+        Key::Open => "open".to_owned(),
+        Key::Wpa2(Passphrase(passphrase)) => format!("wpa2 {passphrase}"),
+        Key::Wpa3(Passphrase(passphrase)) => format!("wpa3 {passphrase}"),
     };
-    // Not beside another letter of a name: `oer-1` is not in `oer-12`. Anywhere in the node: a text that has a
-    // quotation mark in it, as `Password for "NAME"`, stands between apostrophes.
-    let named = format!(
-        "tr '>' '\\n' <\"$f\" | grep -E '[^A-Za-z0-9_-]{name}[^A-Za-z0-9_-]' \
-         | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/named \\1/p'\n"
-    );
-    let ours = format!(
-        "tr '>' '\\n' <\"$f\" | grep -E '[^A-Za-z0-9_-]{STANDS}[^A-Za-z0-9_-]' \
-         | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/ours \\1/p'\n"
-    );
+    format!("cmd wifi add-suggestion {name} {by} </dev/null >/dev/null 2>&1 || exit 3\n{LOOKS}")
+}
+
+/// Have its radio look for networks. One that looked a moment ago may refuse.
+pub const LOOKS: &str = "cmd wifi start-scan </dev/null >/dev/null 2>&1\nexit 0\n";
+
+/// Whether the network `name` is among those that the shell offers: `offered`, or nothing.
+pub fn offered(Name(name): &Name) -> String {
     format!(
-        "input keyevent KEYCODE_WAKEUP </dev/null\n\
-         f=/data/local/tmp/oer-screen.xml\n\
-         trap 'rm -f \"$f\"' EXIT\n\
-         uiautomator dump \"$f\" </dev/null >/dev/null 2>&1 || exit 4\n\
-         grep -q -E 'package=\"({PACKAGES})\"' \"$f\" || {{ echo elsewhere; exit 0; }}\n\
-         echo settings\n\
-         {}{}{}{}{}{}{}\
-         exit 0\n",
-        find("row", &format!(" text=\"{name}\"")),
-        named,
-        find("key", " password=\"true\""),
-        find("join", " resource-id=\"android:id/button1\""),
-        find("list", " scrollable=\"true\""),
-        find("refusal", &format!(" text=\"{REFUSED}\"")),
-        ours,
-    )
-}
-
-pub fn tap(Spot { x, y }: Spot) -> String {
-    format!("input tap {x} {y} </dev/null\n")
-}
-
-/// Draw the list up from `from` to `to`.
-pub fn draw(from: Spot, to: Spot) -> String {
-    format!(
-        "input swipe {} {} {} {} 400 </dev/null\n",
-        from.x, from.y, to.x, to.y
-    )
-}
-
-pub fn typed(Passphrase(passphrase): &Passphrase) -> String {
-    format!("input text {passphrase} </dev/null\n")
-}
-
-pub const BACK: &str = "input keyevent KEYCODE_BACK </dev/null\n";
-
-pub const ENTER: &str = "input keyevent KEYCODE_ENTER </dev/null\n";
-
-/// The number under which the phone has saved the network `name`, a line where it has.
-/// The list names every network that the phone knows, and stays in its shell.
-pub fn saved(Name(name): &Name) -> String {
-    format!(
-        "s=$(cmd wifi list-networks </dev/null 2>/dev/null) || exit 3\n\
-         printf '%s\\n' \"$s\" | sed -n -E 's/^([0-9]+) +{name} +[^ ]+ *$/\\1/p' | sort -u\n\
+        "s=$(cmd wifi list-suggestions </dev/null 2>/dev/null) || exit 3\n\
+         printf '%s\\n' \"$s\" | sed -n -E 's/^{name} +.*$/offered/p' | head -n 1\n\
          exit 0\n"
     )
 }
 
-/// The network under `number` goes from the phone's saved ones.
-pub fn forget(number: u32) -> String {
-    format!("cmd wifi forget-network {number} </dev/null >/dev/null 2>&1 || exit 3\n")
+/// Take the offer of the network `name` back: the phone leaves it at once.
+pub fn withdraw(Name(name): &Name) -> String {
+    format!("cmd wifi remove-suggestion {name} </dev/null >/dev/null 2>&1\nexit 0\n")
 }
 
 /// A ping that lost some exits with 1, and says so.
@@ -247,59 +182,63 @@ mod tests {
     /// The octets that leave the phone are those that the last command of a line of its prints: each such
     /// line of the scripts that read ends in a filter of its own.
     #[test]
-    fn a_script_prints_nothing_of_the_screen_or_the_state_unfiltered() {
+    fn a_script_prints_nothing_of_the_state_or_a_list_unfiltered() {
         let name = Name::new("ours").unwrap();
-        let look = look(&name);
-        for line in look.lines().filter(|line| line.contains("<\"$f\"")) {
-            assert!(
-                line.contains("| sed -n -E ") && line.ends_with("/p'"),
-                "{line}"
-            );
-        }
-        assert_eq!(look.matches("<\"$f\"").count(), 7);
-        assert!(!look.contains("cat ") && look.contains("trap 'rm -f \"$f\"' EXIT"));
-        let state = state(&[name]);
+        let state = state(std::slice::from_ref(&name));
         assert!(!state.contains("MAC") && !state.contains("BSSID"));
-        let saved = saved(&Name::new("ours").unwrap());
-        assert_eq!(saved.matches("\"$s\"").count(), 1);
+        assert_eq!(state.matches("printf '%s\\n' \"$l\"").count(), 1);
+        assert!(state.contains("'WifiInfo: SSID: \"ours\", '*)"), "{state}");
+        let offered = offered(&name);
+        assert_eq!(offered.matches("\"$s\"").count(), 1);
         assert!(
-            saved.contains("\"$s\" | sed -n -E 's/^([0-9]+) +ours +[^ ]+ *$/\\1/p'"),
-            "{saved}"
+            offered.contains("\"$s\" | sed -n -E 's/^ours +.*$/offered/p'"),
+            "{offered}"
         );
-        let hears = hears(&Name::new("ours").unwrap());
+        let hears = hears(&name);
         assert_eq!(hears.matches("\"$s\"").count(), 1);
         assert!(
             hears.contains("\"$s\" | sed -n -E ") && hears.contains(" +ours +\\["),
             "{hears}"
         );
-        assert_eq!(state.matches("printf '%s\\n' \"$l\"").count(), 1);
-        assert!(state.contains("'WifiInfo: SSID: \"ours\", '*)"), "{state}");
+    }
+
+    #[test]
+    fn a_network_is_offered_by_the_way_that_it_has() {
+        let (name, key) = (
+            Name::new("ours").unwrap(),
+            Passphrase::new("12345678").unwrap(),
+        );
+        for (by, says) in [
+            (Key::Open, " ours open </dev/null"),
+            (Key::Wpa2(&key), " ours wpa2 12345678 </dev/null"),
+            (Key::Wpa3(&key), " ours wpa3 12345678 </dev/null"),
+        ] {
+            let script = offer(&name, by);
+            assert!(script.contains(says), "{script}");
+            assert!(!format!("{by:?}").contains("1234"));
+        }
     }
 
     #[test]
     fn no_command_of_a_script_takes_the_script_s_own_input() {
         let name = Name::new("ours").unwrap();
-        let spot = Spot { x: 1, y: 2 };
         for script in [
             state(std::slice::from_ref(&name)),
-            SETTINGS.to_owned(),
-            look(&name),
-            tap(spot),
-            draw(spot, spot),
-            typed(&Passphrase::new("12345678").unwrap()),
-            ENTER.to_owned(),
-            BACK.to_owned(),
-            saved(&name),
-            forget(7),
+            offer(&name, Key::Open),
+            offered(&name),
+            withdraw(&name),
+            LOOKS.to_owned(),
             hears(&name),
             WIFI_OFF.to_owned(),
             WIFI_ON.to_owned(),
             COUNTRY.to_owned(),
             ping(Ipv4Addr::LOCALHOST, EchoCount::Ten),
         ] {
-            let commands = ["cmd ", "am ", "input ", "uiautomator ", "ping "];
             for line in script.lines() {
-                if commands.iter().any(|command| line.starts_with(command)) {
+                if ["cmd ", "ping "]
+                    .iter()
+                    .any(|command| line.starts_with(command))
+                {
                     assert!(line.contains("</dev/null"), "{line}");
                 }
             }

@@ -9,9 +9,9 @@ use oer_lab_phone::{
     adb::Adb,
     owed::Ledger,
     phone::Phone,
-    script::{Name, Passphrase},
+    script::{Key, Name, Passphrase},
 };
-use oer_lab_records::phone::PhoneOperation;
+use oer_lab_records::phone::{PhoneKey, PhoneOperation};
 use oer_os_process::Parent;
 
 type Result<T> = std::result::Result<T, String>;
@@ -56,9 +56,17 @@ pub(crate) fn run(
         PhoneOperation::Country => serde_json::to_value(phone.country()?),
         PhoneOperation::Hears { ssid } => serde_json::to_value(phone.hears(&Name::new(ssid)?)?),
         PhoneOperation::RestartWifi => serde_json::to_value(phone.restart_wifi()?),
-        PhoneOperation::Join { ssid, passphrase } => {
-            let passphrase = passphrase.as_deref().map(Passphrase::new).transpose()?;
-            serde_json::to_value(phone.join(&Name::new(ssid)?, passphrase.as_ref())?)
+        PhoneOperation::Join { ssid, by } => {
+            let name = Name::new(ssid)?;
+            serde_json::to_value(match by {
+                PhoneKey::Open => phone.join(&name, Key::Open)?,
+                PhoneKey::Wpa2(passphrase) => {
+                    phone.join(&name, Key::Wpa2(&Passphrase::new(passphrase)?))?
+                }
+                PhoneKey::Wpa3(passphrase) => {
+                    phone.join(&name, Key::Wpa3(&Passphrase::new(passphrase)?))?
+                }
+            })
         }
         PhoneOperation::Ping { address, count } => {
             serde_json::to_value(phone.ping(*address, *count)?)

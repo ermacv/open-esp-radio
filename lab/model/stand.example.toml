@@ -100,7 +100,7 @@ independent_laptop_monitor = true
 lan_address = "192.0.2.2"
 
 # A person's Android phone on this host's USB, which allows this computer to
-# debug it: a client that is not ours, worked in its Wi-Fi settings alone. It
+# debug it: a client that is not ours, worked by the commands of its Wi-Fi. It
 # may be away. The serial number is the one that `adb devices` prints.
 [phone]
 kind = "android"

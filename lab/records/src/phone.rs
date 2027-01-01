@@ -24,19 +24,14 @@ pub enum PhoneOperation {
     Hears { ssid: String },
     /// Switch its Wi-Fi off and on again, and wait until it is on. Result: null.
     RestartWifi,
-    /// Join the network `ssid` by the phone's own Wi-Fi settings, with
-    /// `passphrase`, or without one where the network is open, and wait for an
-    /// address. The network is saved on the phone until it is forgotten, by
-    /// [`Self::Forget`] or by the lease's end. Result: a [`PhoneJoined`].
-    Join {
-        ssid: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        passphrase: Option<String>,
-    },
+    /// Offer the phone the network `ssid`, which it joins by itself, and wait for an address. The offer stands, and the phone
+    /// comes back to the network by itself, until it is taken back, by [`Self::Forget`] or by the lease's end. Result: a
+    /// [`PhoneJoined`].
+    Join { ssid: String, by: PhoneKey },
     /// `count` pings from the phone to `address`, a second apart. Result: a
     /// [`PhoneEchoes`].
     Ping { address: Ipv4Addr, count: EchoCount },
-    /// Forget the network `ssid`, which the phone was told to join. Result:
+    /// Forget the network `ssid`, which the phone was offered. Result:
     /// null.
     Forget { ssid: String },
 }
@@ -49,10 +44,32 @@ impl core::fmt::Debug for PhoneOperation {
             Self::Country => f.write_str("Country"),
             Self::Hears { ssid } => write!(f, "Hears({ssid})"),
             Self::RestartWifi => f.write_str("RestartWifi"),
-            Self::Join { ssid, .. } => write!(f, "Join({ssid})"),
+            Self::Join { ssid, by } => write!(f, "Join({ssid}, {by:?})"),
             Self::Ping { address, count } => write!(f, "Ping({address}, {})", count.get()),
             Self::Forget { ssid } => write!(f, "Forget({ssid})"),
         }
+    }
+}
+
+/// By what the phone joins a network.
+#[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhoneKey {
+    Open,
+    /// A passphrase, as a pre-shared key.
+    Wpa2(String),
+    /// A passphrase, by SAE.
+    Wpa3(String),
+}
+
+impl core::fmt::Debug for PhoneKey {
+    /// Without the passphrase.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Self::Open => "Open",
+            Self::Wpa2(_) => "Wpa2",
+            Self::Wpa3(_) => "Wpa3",
+        })
     }
 }
 
@@ -110,7 +127,7 @@ pub enum PhoneSecurity {
 #[serde(deny_unknown_fields)]
 pub struct PhoneJoined {
     pub link: PhoneLink,
-    /// From the last tap on the network until the phone had its address.
+    /// From the offer of the network until the phone had its address.
     pub took_ms: u64,
 }
 

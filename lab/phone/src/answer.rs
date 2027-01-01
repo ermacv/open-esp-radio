@@ -9,7 +9,7 @@ use oer_lab_records::phone::{
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
-use crate::script::{Name, Spot};
+use crate::script::Name;
 
 fn unread(what: &str, text: &str) -> String {
     format!(
@@ -74,17 +74,15 @@ pub fn state(text: &str, ours: &[Name]) -> Result<PhoneWifi> {
     }))
 }
 
-/// What [`crate::script::saved`] answered: the number, or that the phone has no such network.
+/// What [`crate::script::offered`] answered.
 ///
 /// # Errors
-/// It is of another form, or the phone has several of that name.
-pub fn saved(text: &str) -> Result<Option<u32>> {
+/// It is of another form.
+pub fn offered(text: &str) -> Result<bool> {
     match text.trim_end() {
-        "" => Ok(None),
-        number => number
-            .parse()
-            .map(Some)
-            .map_err(|_| unread("list of networks", text)),
+        "" => Ok(false),
+        "offered" => Ok(true),
+        _ => Err(unread("list of offers", text)),
     }
 }
 
@@ -125,142 +123,6 @@ pub fn hears(text: &str) -> Result<PhoneHears> {
             frequency_mhz,
             dbm,
         }))
-}
-
-/// A rectangle of the screen.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Bounds {
-    left: u16,
-    top: u16,
-    right: u16,
-    bottom: u16,
-}
-
-impl Bounds {
-    /// `[left,top][right,bottom]`.
-    fn read(text: &str) -> Option<Self> {
-        let (first, second) = text
-            .strip_prefix('[')?
-            .strip_suffix(']')?
-            .split_once("][")?;
-        let corner = |text: &str| {
-            let (x, y) = text.split_once(',')?;
-            Some((x.parse::<u16>().ok()?, y.parse::<u16>().ok()?))
-        };
-        let ((left, top), (right, bottom)) = (corner(first)?, corner(second)?);
-        (left < right && top < bottom).then_some(Self {
-            left,
-            top,
-            right,
-            bottom,
-        })
-    }
-
-    pub fn middle(self) -> Spot {
-        self.at(1, 2)
-    }
-
-    /// In the middle of its width, `part` of `of` down its height.
-    pub fn at(self, part: u16, of: u16) -> Spot {
-        let down = u32::from(self.bottom.abs_diff(self.top))
-            .saturating_mul(part.into())
-            .checked_div(of.into())
-            .and_then(|down| u16::try_from(down).ok())
-            .unwrap_or(0);
-        Spot {
-            x: self.left.midpoint(self.right),
-            y: self.top.saturating_add(down).min(self.bottom),
-        }
-    }
-}
-
-/// What is on the phone's screen.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Screen {
-    /// Not the Wi-Fi settings.
-    Elsewhere,
-    Settings(Sought),
-}
-
-/// Where what we look for in the settings is, if it is there.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Sought {
-    pub row: Option<Bounds>,
-    /// A text that has our network's name in it.
-    pub named: Option<Bounds>,
-    pub key: Option<Bounds>,
-    pub join: Option<Bounds>,
-    pub list: Option<Bounds>,
-    /// The title of the dialog that says that a network refused the phone.
-    pub refusal: Option<Bounds>,
-    /// A text that has the name of one of the stand's networks in it.
-    pub ours: Option<Bounds>,
-}
-
-/// What lies over the list of networks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Over {
-    /// None that we know of: the list itself is in front.
-    Nothing,
-    /// The dialog that asks for a passphrase.
-    Key,
-    /// The phone says that a network of the stand's refused it.
-    Refusal,
-    /// Another window of the settings.
-    Another,
-}
-
-impl Sought {
-    pub fn over(&self) -> Over {
-        match (self.key, self.list, self.join) {
-            (Some(_), _, _) => Over::Key,
-            (None, Some(_), None) => Over::Nothing,
-            (None, _, _) if self.refusal.is_some() && self.ours.is_some() => Over::Refusal,
-            (None, _, _) => Over::Another,
-        }
-    }
-
-    /// Our network's row, where a tap meets it: in the list's upper part the settings' title lies over it, and takes the tap.
-    pub fn open(&self) -> Option<Bounds> {
-        let (row, list) = (self.row?, self.list?);
-        let middle = row.middle().y;
-        (list.at(1, 5).y..=list.at(9, 10).y)
-            .contains(&middle)
-            .then_some(row)
-    }
-}
-
-/// What [`crate::script::look`] answered.
-///
-/// # Errors
-/// It is of another form.
-pub fn screen(text: &str) -> Result<Screen> {
-    let refused = || unread("screen", text);
-    let mut lines = text.lines().map(str::trim_end);
-    match lines.next() {
-        Some("elsewhere") => return Ok(Screen::Elsewhere),
-        Some("settings") => {}
-        Some(_) | None => return Err(refused()),
-    }
-    let mut sought = Sought::default();
-    for line in lines {
-        let (what, bounds) = line.split_once(' ').ok_or_else(refused)?;
-        let place = match what {
-            "row" => &mut sought.row,
-            "named" => &mut sought.named,
-            "key" => &mut sought.key,
-            "join" => &mut sought.join,
-            "list" => &mut sought.list,
-            "refusal" => &mut sought.refusal,
-            "ours" => &mut sought.ours,
-            _ => return Err(refused()),
-        };
-        // The first of a kind, from the top of the screen on. One that is scrolled out of sight has no height.
-        if place.is_none() {
-            *place = Bounds::read(bounds);
-        }
-    }
-    Ok(Screen::Settings(sought))
 }
 
 /// What [`crate::script::ping`] answered.

@@ -6,51 +6,49 @@ use std::sync::Arc;
 use oer_os_files::{FileSystem as _, Memory};
 
 use super::*;
+use crate::script::Passphrase;
 
-/// A phone that is played: what is on its screen, what it is joined to and what it has saved.
+/// A phone that is played: what it is offered, and what it is joined to.
 #[derive(Default)]
 struct Played {
     now: Duration,
     /// Not on USB.
     away: bool,
-    locked: bool,
-    /// How often the list is drawn before our network is in sight.
-    below: u32,
-    /// The dialog that asks for the passphrase is open.
-    asks: bool,
-    /// How many of the next taps meet another's row, whose dialog opens.
-    strays: u32,
-    anothers: bool,
-    /// A dialog lies over the list, and what the look finds of it.
-    over: Option<&'static str>,
-    /// The settings that begin anew do not take it with them, nor does a word to go back.
-    stays: bool,
-    /// The row comes in sight under the settings' title, where a tap meets the title.
-    under_the_title: bool,
-    /// The dialog of a tap comes so late that no look of the joining sees it.
-    late: bool,
-    /// The network refuses the phone, which says so.
-    refuses: bool,
-    /// Our network was saved before.
-    knows: bool,
-    typed: Option<String>,
+    off: bool,
+    /// It hears our network from this scan on.
+    heard_from: u32,
+    scans: u32,
     /// The passphrase that the network takes.
     takes: Option<&'static str>,
-    joined: Option<u32>,
-    saved: Vec<u32>,
+    /// Its DHCP never answers.
+    mute: bool,
+    /// Its owner has not allowed what the shell offers.
+    asks_its_owner: bool,
+    /// How many withdrawals it misses.
+    deaf: u32,
+    offered: Option<Option<String>>,
+    joined: bool,
     /// Every script that it ran.
     ran: Vec<String>,
 }
 
 const NAME: &str = "oer-phone-1a";
 const KEY: &str = "0123456789abcdef";
-const NUMBER: u32 = 12;
-/// The word of a refusal by a network of the stand's.
-const REFUSAL: &str = "refusal [48,900][1032,980]\nours [48,1000][1032,1100]\n";
 const LEDGER: &str = "/state/phone.json";
 
 #[derive(Clone, Default)]
 struct Fake(Rc<RefCell<Played>>);
+
+impl Played {
+    fn looks(&mut self) {
+        self.scans += 1;
+        let fits = match &self.offered {
+            Some(key) => key.as_deref() == self.takes,
+            None => false,
+        };
+        self.joined |= fits && !self.asks_its_owner && self.scans > self.heard_from;
+    }
+}
 
 impl Shell for Fake {
     fn run(&mut self, script: &str, _: Duration) -> Result<String> {
@@ -61,87 +59,44 @@ impl Shell for Fake {
         played.ran.push(script.to_owned());
         let first = |what: &str| script.starts_with(what);
         Ok(if first("s=$(cmd wifi status") {
-            match played.joined {
-                Some(_) if script.contains(NAME) => format!(
-                    "ours {NAME}\nIP: /10.231.0.17\nSecurity type: 2\nSupplicant state: COMPLETED\n\
+            if played.off {
+                "off\n".to_owned()
+            } else if played.joined && script.contains(NAME) {
+                let address = if played.mute {
+                    "0.0.0.0"
+                } else {
+                    "10.231.0.17"
+                };
+                format!(
+                    "ours {NAME}\nIP: /{address}\nSecurity type: 2\nSupplicant state: COMPLETED\n\
                      Frequency: 2472MHz\n"
-                ),
-                Some(_) | None => "another\n".to_owned(),
-            }
-        } else if script.contains("uiautomator dump") {
-            if played.locked {
-                "elsewhere\n".to_owned()
-            } else if let Some(over) = played.over {
-                format!("settings\njoin [48,1206][1032,1386]\n{over}")
-            } else if played.anothers {
-                "settings\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n".to_owned()
-            } else if played.asks {
-                "settings\nnamed [40,900][1000,960]\nkey [40,1000][1000,1100]\njoin [800,1200][1000,1300]\n"
-                    .to_owned()
-            } else if played.below == 0 && played.under_the_title {
-                "settings\nrow [40,320][1000,380]\nlist [0,300][1080,2300]\n".to_owned()
-            } else if played.below == 0 {
-                "settings\nrow [40,1000][1000,1100]\nlist [0,300][1080,2300]\n".to_owned()
+                )
             } else {
-                "settings\nlist [0,300][1080,2300]\n".to_owned()
+                "another\n".to_owned()
             }
-        } else if first("input swipe") {
-            played.below = played.below.saturating_sub(1);
-            if script.starts_with("input swipe 540 800 540 1300") {
-                played.under_the_title = false;
-            }
+        } else if first("cmd wifi add-suggestion ") {
+            let words = script.split_whitespace().collect::<Vec<_>>();
+            assert_eq!(words[3], NAME);
+            played.offered = Some((words[4] != "open").then(|| words[5].to_owned()));
+            played.looks();
             String::new()
-        } else if first("input tap 520 1050") {
-            if played.refuses {
-                played.over = Some(REFUSAL);
-            } else if played.late {
-                // Nobody sees it.
-            } else if played.strays > 0 {
-                played.strays -= 1;
-                played.anothers = true;
-            } else if played.knows {
-                (played.joined, played.saved) = (Some(NUMBER), vec![NUMBER]);
-            } else if !played.asks {
-                played.asks = played.takes.is_some();
-                if played.takes.is_none() {
-                    (played.joined, played.saved) = (Some(NUMBER), vec![NUMBER]);
-                }
+        } else if first("cmd wifi start-scan") {
+            played.looks();
+            String::new()
+        } else if first("cmd wifi remove-suggestion ") && script.contains(NAME) {
+            if played.deaf > 0 {
+                played.deaf -= 1;
             } else {
-                // The dialog is there already.
+                (played.offered, played.joined) = (None, false);
             }
             String::new()
-        } else if first("input keyevent KEYCODE_BACK") {
-            (played.anothers, played.asks) = (false, false);
-            if !played.stays {
-                played.over = None;
+        } else if first("s=$(cmd wifi list-suggestions") && script.contains(NAME) {
+            match played.offered {
+                Some(_) => "offered\n".to_owned(),
+                None => String::new(),
             }
-            String::new()
-        } else if first("input text ") {
-            assert!(!played.anothers, "a passphrase of ours in another's dialog");
-            played.typed = script.split(' ').nth(2).map(str::to_owned);
-            String::new()
-        } else if first("input tap 900 1250") {
-            played.asks = false;
-            played.saved = vec![NUMBER];
-            if played.typed.as_deref() == played.takes {
-                played.joined = Some(NUMBER);
-            }
-            String::new()
-        } else if first("s=$(cmd wifi list-networks") && script.contains(NAME) {
-            played
-                .saved
-                .last()
-                .map_or(String::new(), |number| format!("{number}\n"))
-        } else if first("cmd wifi forget-network 12 ") {
-            played.saved.clear();
-            played.joined = None;
-            String::new()
-        } else if script == script::SETTINGS {
-            // A dialog belongs to the settings that had it.
-            (played.anothers, played.asks) = (false, false);
-            if !played.stays {
-                played.over = None;
-            }
+        } else if script == script::WIFI_ON {
+            played.off = false;
             String::new()
         } else {
             panic!("the phone knows no {script}")
@@ -184,20 +139,25 @@ impl Bench {
 
     fn joins(&self) -> Result<PhoneJoined> {
         let key = Passphrase::new(KEY).unwrap();
-        self.phone().join(&Name::new(NAME).unwrap(), Some(&key))
+        self.phone()
+            .join(&Name::new(NAME).unwrap(), Key::Wpa2(&key))
+    }
+
+    fn has_nothing(&self) -> bool {
+        let played = self.fake.0.borrow();
+        played.offered.is_none() && !played.joined && self.ledger().read().unwrap().is_nothing()
     }
 }
 
 fn takes_our_key() -> Played {
     Played {
         takes: Some(KEY),
-        below: 7,
         ..Played::default()
     }
 }
 
 #[test]
-fn the_phone_joins_as_a_person_does_and_forgets() {
+fn the_phone_joins_what_it_is_offered_and_forgets_it() {
     let bench = Bench::new(takes_our_key());
     bench.phone().is_ready().unwrap();
     let joined = bench.joins().unwrap();
@@ -205,58 +165,73 @@ fn the_phone_joins_as_a_person_does_and_forgets() {
     assert_eq!(bench.phone().state().unwrap(), PhoneWifi::Ours(joined.link));
     assert_eq!(bench.ledger().read().unwrap().networks, [NAME]);
     bench.phone().forget(&Name::new(NAME).unwrap()).unwrap();
-    assert!(bench.fake.0.borrow().saved.is_empty());
-    bench.phone().settle().unwrap();
-    assert!(bench.ledger().read().unwrap().is_nothing());
-}
-
-/// The list moved between the look and the tap. The other one's dialog is closed, nothing is typed into it, and
-/// ours is tapped anew.
-#[test]
-fn a_tap_that_met_another_s_row_types_nothing_there() {
-    for strays in 0..4 {
-        let bench = Bench::new(Played {
-            strays,
-            ..takes_our_key()
-        });
-        assert_eq!(bench.joins().is_ok(), strays < 3, "{strays}");
-        assert_eq!(bench.fake.0.borrow().typed.is_some(), strays < 3);
-    }
-}
-
-#[test]
-fn a_network_that_the_phone_knows_asks_for_nothing_and_is_tapped_once() {
-    let bench = Bench::new(Played {
-        knows: true,
-        ..takes_our_key()
-    });
-    bench.joins().unwrap();
-    let played = bench.fake.0.borrow();
-    assert_eq!(played.typed, None);
-    let taps = played
-        .ran
-        .iter()
-        .filter(|script| script.starts_with("input tap"));
-    assert_eq!(taps.count(), 1);
+    assert!(bench.has_nothing());
 }
 
 #[test]
 fn an_open_network_needs_no_passphrase() {
     let bench = Bench::new(Played::default());
-    bench.phone().join(&Name::new(NAME).unwrap(), None).unwrap();
+    let name = Name::new(NAME).unwrap();
+    bench.phone().join(&name, Key::Open).unwrap();
     bench.phone().settle().unwrap();
-    let played = bench.fake.0.borrow();
-    assert!(played.saved.is_empty() && played.typed.is_none());
+    assert!(bench.has_nothing());
 }
 
-/// A service that ended in the middle: the next one has the ledger alone, and takes back what was done.
+/// A network that started a moment ago is in no scan yet: the phone looks again.
 #[test]
-fn what_a_cut_lease_left_is_taken_back() {
-    let bench = Bench::new(takes_our_key());
+fn a_network_that_is_heard_late_is_joined() {
+    let bench = Bench::new(Played {
+        heard_from: 3,
+        ..takes_our_key()
+    });
     bench.joins().unwrap();
-    bench.phone().settle().unwrap();
-    let played = bench.fake.0.borrow();
-    assert!(played.saved.is_empty() && played.joined.is_none());
+    assert_eq!(bench.fake.0.borrow().scans, 4);
+}
+
+/// Each joining that does not come to an address ends in its time with what the phone was at, and its offer is taken back by
+/// the lease's end.
+#[test]
+fn a_joining_that_fails_says_where_the_phone_is_and_leaves_nothing() {
+    for (played, says) in [
+        (
+            Played {
+                takes: Some("another-key"),
+                ..Played::default()
+            },
+            "on another network",
+        ),
+        (
+            Played {
+                mute: true,
+                ..takes_our_key()
+            },
+            "it joined and has none",
+        ),
+        (
+            Played {
+                asks_its_owner: true,
+                ..takes_our_key()
+            },
+            "allowed once, on its screen",
+        ),
+    ] {
+        let bench = Bench::new(played);
+        let why = bench.joins().unwrap_err();
+        assert!(why.contains(says) && !why.contains(KEY), "{why}");
+        assert_eq!(bench.fake.0.borrow().now, JOINS);
+        bench.phone().settle().unwrap();
+        assert!(bench.has_nothing());
+    }
+}
+
+#[test]
+fn a_phone_whose_wi_fi_is_off_has_it_on_at_the_grant() {
+    let bench = Bench::new(Played {
+        off: true,
+        ..takes_our_key()
+    });
+    bench.phone().is_ready().unwrap();
+    assert!(!bench.fake.0.borrow().off);
 }
 
 #[test]
@@ -281,55 +256,19 @@ fn a_phone_that_went_away_with_our_network_is_settled_once_it_is_back() {
     assert_eq!(bench.ledger().read().unwrap().networks, [NAME]);
     bench.fake.0.borrow_mut().away = false;
     bench.phone().settle().unwrap();
-    assert!(bench.fake.0.borrow().saved.is_empty());
-    assert!(bench.ledger().read().unwrap().is_nothing());
+    assert!(bench.has_nothing());
 }
 
-/// The passphrase was wrong: the phone saved the network and never joined it.
+/// The offer is looked for behind its withdrawal: one that stands is no success.
 #[test]
-fn a_network_that_was_saved_and_never_joined_is_forgotten_too() {
-    let bench = Bench::new(Played {
-        takes: Some("another-key"),
-        ..Played::default()
-    });
-    let why = bench.joins().unwrap_err();
-    assert!(why.contains("60 s") && !why.contains(KEY), "{why}");
-    assert_eq!(bench.fake.0.borrow().saved, [NUMBER]);
-    bench.phone().settle().unwrap();
-    assert!(bench.fake.0.borrow().saved.is_empty());
-}
-
-/// The owner forgot it already: nothing is told to go.
-#[test]
-fn a_network_that_is_gone_already_is_not_forgotten_again() {
-    let bench = Bench::new(takes_our_key());
-    bench.joins().unwrap();
-    bench.fake.0.borrow_mut().saved.clear();
-    bench.phone().settle().unwrap();
-    let played = bench.fake.0.borrow();
-    assert!(
-        !played
-            .ran
-            .iter()
-            .any(|script| script.contains("forget-network"))
-    );
-}
-
-#[test]
-fn a_locked_phone_is_said_to_be_locked_and_nothing_is_tapped() {
-    let bench = Bench::new(Played {
-        locked: true,
-        ..takes_our_key()
-    });
-    assert!(bench.phone().is_ready().unwrap_err().contains("unlocks"));
-    assert!(bench.joins().unwrap_err().contains("unlocks"));
-    let played = bench.fake.0.borrow();
-    assert!(
-        !played
-            .ran
-            .iter()
-            .any(|script| script.starts_with("input tap"))
-    );
+fn an_offer_that_stands_is_taken_back_again_and_told_where_it_stays() {
+    for (deaf, goes) in [(4, true), (5, false)] {
+        let bench = Bench::new(takes_our_key());
+        bench.joins().unwrap();
+        bench.fake.0.borrow_mut().deaf = deaf;
+        assert_eq!(bench.phone().settle().is_ok(), goes, "{deaf}");
+        assert_eq!(bench.has_nothing(), goes);
+    }
 }
 
 /// The ledger is written before the phone is touched: where it cannot be, the phone is not.
@@ -351,114 +290,4 @@ fn a_ledger_that_cannot_be_written_leaves_the_phone_untouched() {
         .write_all(b"{")
         .unwrap();
     assert!(broken.phone().settle().unwrap_err().contains(LEDGER));
-}
-
-#[test]
-fn a_network_that_never_shows_ends_the_search() {
-    let bench = Bench::new(Played {
-        below: 1_000,
-        ..takes_our_key()
-    });
-    assert!(bench.joins().unwrap_err().contains("does not show"));
-}
-
-/// Whatever was left over the list goes before the work begins, and the phone joins.
-#[test]
-fn what_was_left_over_the_list_is_closed_before_the_work() {
-    for over in [
-        "",
-        REFUSAL,
-        "key [40,1000][1000,1100]\n",
-        "ours [48,1000][1032,1100]\n",
-    ] {
-        let bench = Bench::new(Played {
-            over: Some(over),
-            ..takes_our_key()
-        });
-        bench.joins().unwrap();
-        assert_eq!(bench.fake.0.borrow().over, None);
-    }
-}
-
-/// One that does not close is said at the grant, and by a joining before anything of it is done.
-#[test]
-fn a_window_that_does_not_close_ends_the_work_at_once() {
-    let bench = Bench::new(Played {
-        over: Some("key [40,1000][1000,1100]\n"),
-        stays: true,
-        ..takes_our_key()
-    });
-    let does_not_close = |why: String| assert!(why.contains("does not close"), "{why}");
-    does_not_close(bench.phone().is_ready().unwrap_err());
-    does_not_close(bench.joins().unwrap_err());
-    let played = bench.fake.0.borrow();
-    let touched = |script: &String| {
-        ["input tap", "input swipe", "input text"]
-            .iter()
-            .any(|what| script.starts_with(what))
-    };
-    assert!(!played.ran.iter().any(touched));
-    assert!(played.now < Duration::from_secs(60));
-}
-
-/// A joining that failed leaves no window: the last thing that it asks is whether the list is in front.
-#[test]
-fn a_joining_ends_with_the_list_in_front_whatever_came_of_it() {
-    for played in [
-        takes_our_key(),
-        Played {
-            late: true,
-            ..takes_our_key()
-        },
-        Played {
-            takes: Some("another-key"),
-            ..Played::default()
-        },
-        Played {
-            refuses: true,
-            ..takes_our_key()
-        },
-    ] {
-        let bench = Bench::new(played);
-        let _joined = bench.joins();
-        let played = bench.fake.0.borrow();
-        assert!(!played.asks && !played.anothers && played.over.is_none());
-        let last = played
-            .ran
-            .iter()
-            .rev()
-            .take(2)
-            .map(String::as_str)
-            .collect::<Vec<_>>();
-        assert!(last[0].contains("uiautomator dump") && last[1] == script::SETTINGS);
-    }
-}
-
-/// The title of the settings lies over the top of the list and takes a tap there: the row is drawn down first.
-#[test]
-fn a_row_under_the_title_is_not_tapped_there() {
-    let bench = Bench::new(Played {
-        under_the_title: true,
-        ..takes_our_key()
-    });
-    bench.joins().unwrap();
-    let played = bench.fake.0.borrow();
-    assert!(
-        !played
-            .ran
-            .iter()
-            .any(|script| script.starts_with("input tap 520 350"))
-    );
-}
-
-/// A network that refuses the phone is said to, and nothing is left over the list.
-#[test]
-fn a_refusal_of_this_network_is_the_error() {
-    let bench = Bench::new(Played {
-        refuses: true,
-        ..takes_our_key()
-    });
-    let why = bench.joins().unwrap_err();
-    assert!(why.contains("our network refused it"), "{why}");
-    assert_eq!(bench.fake.0.borrow().over, None);
 }
