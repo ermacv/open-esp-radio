@@ -61,6 +61,7 @@ const MODES: usize = 4;
 const PADS: usize = 5;
 const TIMES: usize = 6;
 const POINTS: usize = 7;
+const MODES_AFTER: usize = 8;
 
 /// A second seed turns each bit of the first.
 const OLD: u32 = 0x5a3c_96e1;
@@ -88,8 +89,8 @@ fn wrong(words: &[u32], seed: u32) -> (u32, u32) {
     (wrong, first)
 }
 
-fn modes(devices: &mut Devices<'_, '_>, deadline: &Deadline<'_>) -> [u8; 2] {
-    psram::modes(&mut devices.port, super::PSRAM_WAITS, deadline).unwrap_or([0xff; 2])
+fn modes(devices: &mut Devices<'_, '_>, deadline: &Deadline<'_>) -> [u8; 4] {
+    psram::modes(&mut devices.port, super::PSRAM_WAITS, deadline).unwrap_or([0xff; 4])
 }
 
 fn pads(devices: &Devices<'_, '_>) -> bool {
@@ -113,7 +114,7 @@ pub(crate) fn and_back(
         Away::Cut => 0x200,
     };
     let reached = |step: u32| saw(REACHED, kind | step);
-    for at in REACHED..=POINTS {
+    for at in REACHED..=MODES_AFTER {
         saw(at, 0);
     }
     reached(1);
@@ -193,10 +194,8 @@ pub(crate) fn and_back(
     };
     saw(TIMES, went << 16 | back);
     let after = modes(devices, deadline);
-    saw(
-        MODES,
-        u32::from_le_bytes([before[0], before[1], after[0], after[1]]),
-    );
+    saw(MODES, u32::from_le_bytes(before));
+    saw(MODES_AFTER, u32::from_le_bytes(after));
     let is = mapped.read_point();
     let octet = |point: u32| point & 0xff;
     saw(

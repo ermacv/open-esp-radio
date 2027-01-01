@@ -92,6 +92,7 @@ fn wrong(way: Way, Seen(seen): Seen) -> Vec<String> {
         Some(pads),
         Some(_times),
         Some(points),
+        Some(modes_after),
     ] = seen
     else {
         return vec![format!("the bootstrap left no whole record: {seen:x?}")];
@@ -103,7 +104,9 @@ fn wrong(way: Way, Seen(seen): Seen) -> Vec<String> {
         }
     };
     let [held, at_rest, strobe, _] = pads.to_le_bytes();
-    let [before, _, after, sleep] = modes.to_le_bytes();
+    // MR5 and MR7, which the pairs' second octets may reach, are told and not judged.
+    let [before, ..] = modes.to_le_bytes();
+    let [after, _, sleep, _] = modes_after.to_le_bytes();
     let [was, is, first, last] = points.to_le_bytes();
     if way == Way::PsramCut {
         want("the run's end", reached == 0x214, reached);
@@ -120,12 +123,9 @@ fn wrong(way: Way, Seen(seen): Seen) -> Vec<String> {
         want("the old pattern is kept", old == 0, old);
     }
     want("the new pattern", new == 0, new);
-    want(
-        "MR4 awake, before and after",
-        (before, after) == (0x60, 0x60),
-        modes,
-    );
-    want("MR6 behind the way back", sleep >> 4 != 0xf, modes);
+    want("MR4 awake, before", before == 0x60, modes);
+    want("MR4 awake, after", after == 0x60, modes_after);
+    want("MR6 behind the way back", sleep >> 4 != 0xf, modes_after);
     want(
         "the read point",
         was.abs_diff(is) <= 1 && first <= is && is <= last,
@@ -140,12 +140,22 @@ mod tests {
 
     #[test]
     fn a_kept_pattern_is_right_for_the_sleep_and_wrong_for_the_cut() {
-        let slept = [0x113, 0, 0, u32::MAX, 0x0060_0060, 0x1_000b, 0, 0x160a_0f0f];
+        let slept = [
+            0x113,
+            0,
+            0,
+            u32::MAX,
+            0x0560,
+            0x1_000b,
+            0,
+            0x160a_0f0f,
+            0x60,
+        ];
         assert!(wrong(Way::PsramHalfSleep, Seen(slept.map(Some))).is_empty());
-        let cut = [0x214, WORDS - 3, 0, 0, 0x0060_0060, 0x0b00, 0, 0x160a_0f0f];
+        let cut = [0x214, WORDS - 3, 0, 0, 0x0560, 0x0b00, 0, 0x160a_0f0f, 0x60];
         assert!(wrong(Way::PsramCut, Seen(cut.map(Some))).is_empty());
-        let kept = [0x214, 0, 0, u32::MAX, 0x0060_0060, 0x0b00, 0, 0x160a_0f0f];
+        let kept = [0x214, 0, 0, u32::MAX, 0x0560, 0x0b00, 0, 0x160a_0f0f, 0x60];
         assert_eq!(wrong(Way::PsramCut, Seen(kept.map(Some))).len(), 1);
-        assert_eq!(wrong(Way::PsramCut, Seen([None; 8])).len(), 1);
+        assert_eq!(wrong(Way::PsramCut, Seen([None; 9])).len(), 1);
     }
 }

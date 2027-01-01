@@ -123,7 +123,7 @@ pub struct StartWords {
 }
 
 /// MEASURE: the words of what a start saw.
-pub const SEEN: usize = 8;
+pub const SEEN: usize = 9;
 
 include!(concat!(env!("OUT_DIR"), "/start-words.rs"));
 

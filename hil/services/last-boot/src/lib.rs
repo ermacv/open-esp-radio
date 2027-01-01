@@ -315,7 +315,7 @@ pub struct AskSeen;
 
 /// MEASURE: its words.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Seen(pub [Option<u32>; 8]);
+pub struct Seen(pub [Option<u32>; 9]);
 
 /// How long the PLL is off, in milliseconds.
 pub const OFF_FOR_MS: u32 = 3_000;

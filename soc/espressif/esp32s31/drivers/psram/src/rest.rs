@@ -336,28 +336,28 @@ where
     Ok(())
 }
 
-/// MEASURE: MR4 and MR6 as the die answers them.
+/// MEASURE: MR4 to MR7 as the die answers them.
 #[cfg(target_arch = "riscv32")]
 pub fn modes<F: Placement, K: Clock<Boot> + ?Sized>(
     port: &mut oer_ip_espressif_spi1_mem_s_block::PsramCommandPort<F>,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<[u8; 2], oer_soc_espressif_family_boot::wait::WaitFailure> {
+) -> Result<[u8; 4], oer_soc_espressif_family_boot::wait::WaitFailure> {
     use oer_ip_ap_memory_octal_psram_block::read_pair;
     let port = &mut Port { port, deadline };
-    let [mr4, _] = read_pair(
+    let [mr4, mr5] = read_pair(
         port,
         mr4::ADDRESS,
         SPEED.mode_register_read,
         waits.transaction,
     )?;
-    let [mr6, _] = read_pair(
+    let [mr6, mr7] = read_pair(
         port,
         mr6::ADDRESS,
         SPEED.mode_register_read,
         waits.transaction,
     )?;
-    Ok([mr4, mr6])
+    Ok([mr4, mr5, mr6, mr7])
 }
 
 /// The lines of `mapped`'s memory written back, and dropped from the data cache.
