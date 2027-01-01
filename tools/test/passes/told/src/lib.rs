@@ -37,13 +37,25 @@ pub const WRITES: u32 = 10;
 pub const ENDS: u32 = 11;
 /// Its stream is over, and it lets it go.
 pub const LETS_GO: u32 = 12;
+/// As the network takes the next frame from its port, the things that follow are done, and not before: up to [`RESUMES`].
+pub const MEANWHILE: u32 = 13;
+pub const RESUMES: u32 = 14;
 
 /// What is asked before the first thing: the stations that are linked, whether the program gives anything, whether the
-/// network of a station has its address by a lease, and of how many beacons of an access point one is a DTIM's: nought sends none.
+/// network of a station has its address by a lease, and of how many beacons of an access point one is a DTIM's: nought sends none;
+/// what its controller asked for of each client ([`WATCHED`], [`TIMED`]); the clients of the silent access point beside a station;
+/// and, of a radio of both roles, whether the access point's plays.
 pub const LINKED: u32 = 1;
 pub const DOES_GIVE: u32 = 2;
 pub const IS_LEASED: u32 = 3;
 pub const BEACONS: u32 = 4;
+pub const ASKED_FOR: u32 = 5;
+/// It watches the TIDs of each.
+pub const WATCHED: u32 = 1;
+/// And it gave each agreement a time for which it may be idle.
+pub const TIMED: u32 = 2;
+pub const BESIDE: u32 = 6;
+pub const IS_THE_ACCESS_POINT: u32 = 7;
 
 /// What the program says: the places for stations of the image,
 pub const PLACES: u32 = 0;

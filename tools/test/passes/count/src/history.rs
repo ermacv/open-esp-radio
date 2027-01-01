@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::count::Case;
+use crate::renamed;
 use crate::report::each;
 
 /// A merge of `main`.
@@ -182,8 +183,14 @@ impl History {
         Ok(text)
     }
 
-    /// `point`, in place of the one that its merge had.
-    pub(crate) fn add(&mut self, point: Point) {
+    /// `point`, in place of the one that its merge had, its cases by the names that they have now.
+    pub(crate) fn add(&mut self, mut point: Point) {
+        if let Outcome::Counted { cases, .. } = &mut point.outcome {
+            let named = core::mem::take(cases).into_iter();
+            *cases = named
+                .map(|(name, cost)| (renamed::now(&name), cost))
+                .collect();
+        }
         self.0.insert(point.merge.number, point);
     }
 

@@ -34,6 +34,7 @@ mod places;
 mod played;
 mod programs;
 mod radio;
+mod renamed;
 mod report;
 mod scenario;
 mod spread;
@@ -117,7 +118,10 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
         .collect();
     let mut counted = checkout::cases(&checkouts)?.into_iter();
     let now = counted.next().unwrap_or_default();
-    let before = counted.next();
+    let mut before = counted.next();
+    if let Some(before) = &mut before {
+        renamed::cases(&mut before.cases);
+    }
     let failed: Vec<_> = core::iter::once(&now)
         .chain(&before)
         .flat_map(|counted| &counted.failed)

@@ -1,0 +1,11 @@
+scenario received-for-another-client
+of access point
+
+there
+  clients 2
+
+# Nobody relays it: the network sees it, and lets it go.
+go
+  client 1 sends 1 datagram for client 2
+  program reads
+  expect the air is empty

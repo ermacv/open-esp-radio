@@ -1,0 +1,9 @@
+scenario nothing-with-clients
+of access point, station of both
+
+there
+  clients 1 2 4 8 15
+
+# The level is woken, and nobody has anything: what each client costs that is silent.
+go
+  nobody has anything

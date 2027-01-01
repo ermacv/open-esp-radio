@@ -127,6 +127,8 @@ image = "oer-hil-images-access-point"
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-both"
+plays = "station of both, access point of both"
+scenarios = "tools/test/passes/scenarios"
 chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"

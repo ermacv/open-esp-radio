@@ -1,0 +1,11 @@
+scenario relayed-by-a-program
+of access point
+
+there
+  clients 2
+
+go
+  client 1 sends 1 datagram
+  program reads
+  program sends on 1 datagram to client 2
+  air ends

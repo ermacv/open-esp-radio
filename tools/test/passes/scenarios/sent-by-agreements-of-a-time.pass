@@ -1,0 +1,10 @@
+scenario sent-by-agreements-of-a-time
+of access point
+
+there
+  clients 15
+  each client is watched, and its agreement has a time
+
+go
+  program sends 32 datagrams to each client by turns
+  air ends

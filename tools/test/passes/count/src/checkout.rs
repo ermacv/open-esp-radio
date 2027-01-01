@@ -147,25 +147,27 @@ fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
         let text = std::fs::read_to_string(root.join(&file))
             .map_err(|error| format!("{file}: {error}"))?;
         let scenario = Scenario::read(&file, &text)?;
-        if !radio::is_of(&scenario, plays) {
-            continue;
-        }
-        let way = format!("{plays}, {}", scenario.name.replace('-', " "));
-        for (choice, one) in scenario.choices() {
-            let play = radio::play(&one, plays)?;
-            let point = (!choice.is_empty()).then(|| Point {
-                way: way.clone(),
-                at: choice,
-            });
-            cases.push(image::Case {
-                at: u32::MAX,
-                name: point.as_ref().map_or_else(|| way.clone(), growth::name),
-                numbers: [0; 2],
-                point,
-                entry: image::At::new(0),
-                together: play.together(),
-                play: Some(Arc::new(play)),
-            });
+        for plays in plays.split(", ") {
+            if !radio::is_of(&scenario, plays) {
+                continue;
+            }
+            let way = format!("{plays}, {}", scenario.name.replace('-', " "));
+            for (choice, one) in scenario.choices() {
+                let play = radio::play(&one, plays)?;
+                let point = (!choice.is_empty()).then(|| Point {
+                    way: way.clone(),
+                    at: choice,
+                });
+                cases.push(image::Case {
+                    at: u32::MAX,
+                    name: point.as_ref().map_or_else(|| way.clone(), growth::name),
+                    numbers: [0; 2],
+                    point,
+                    entry: image::At::new(0),
+                    together: play.together(),
+                    play: Some(Arc::new(play)),
+                });
+            }
         }
     }
     Ok(cases)
