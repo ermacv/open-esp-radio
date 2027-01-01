@@ -608,6 +608,11 @@ impl MacHeTxFormat {
     }
 }
 
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/766, 13): 1, every QoS Data frame has an HT Control field.
+    pub static PLACE: core::sync::atomic::AtomicU32 = zeroed in critical_bss "place";
+}
+
 /// The HT Control field of an HE variant, whole, as the MAC's word takes it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeControl(pub u32);
@@ -1441,6 +1446,13 @@ impl<P: Placement> Mac<P> {
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
             .map_or((0, false), |MacHeControl(image)| (image, true));
+        // MEASURE: an OM Control: one stream received and sent, 20 MHz, no Trigger taken.
+        let (he_control, software_he_control_enabled) =
+            if PLACE.load(core::sync::atomic::Ordering::SeqCst) == 1 {
+                (0b11 | 1 << 2 | 1 << 11, true)
+            } else {
+                (he_control, software_he_control_enabled)
+            };
         self.words
             .store_he_control(bank, he_control::Whole { value: he_control });
         self.words.modify_he_control_config(bank, |w| {

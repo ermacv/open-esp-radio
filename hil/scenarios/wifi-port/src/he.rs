@@ -53,6 +53,11 @@ pub(crate) const CASES: Group = Group::built(
             within: Duration::from_secs(300),
             run: he_dual_carriers,
         },
+        Case {
+            name: "he-controlled",
+            within: Duration::from_secs(300),
+            run: he_controlled,
+        },
     ],
 )
 .leasing(&NEEDS);
@@ -105,6 +110,7 @@ fn alone_at(cx: &mut Cx<'_>, rates: &[At]) -> Result<Vec<String>, Failure> {
             let name = match carriers {
                 HeCarriers::Single => format!("mcs{mcs}-{guard:?}"),
                 HeCarriers::Dual => format!("mcs{mcs}-{guard:?}-dual"),
+                HeCarriers::Controlled => format!("mcs{mcs}-{guard:?}-controlled"),
             };
             wrong.extend(at_a_rate(cx, (from, to), &name)?);
         }
@@ -146,6 +152,59 @@ fn he_dual_carriers(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     let (file, _) = ear::heard(listening)?;
     wrong.extend(the_ear_says(cx, &file, (ap, own), &rates, "dual")?);
+    check(wrong.is_empty(), wrong.join("; "))
+}
+
+/// The station's frames with an HT Control field and without, by turns, to an access point that is as it was: alone, then in
+/// aggregates, in an open BSS and in a sealed one. What went on the air is read from the captures.
+fn he_controlled(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [station, _] = STATIONS;
+    let shapes = [
+        (0, Long::Short),
+        (0, Long::Full),
+        (9, Long::Short),
+        (9, Long::Full),
+    ];
+    let turns = [HeCarriers::Single, HeCarriers::Controlled];
+    let mut wrong = Vec::new();
+    for (protection, bss) in [
+        (Protection::Open, "open"),
+        (Protection::Sealed(Key::First), "sealed"),
+    ] {
+        joined(cx, protection, Reserves::Nothing)?;
+        let listening = ear::the_laptop_listens(cx, &format!("he-controlled-{bss}.pcap"), CHANNEL)?;
+        for (mcs, long) in shapes {
+            for turn in turns {
+                goes_on(cx, station, (mcs, HeGuard::Ltf2xNs800, turn))?;
+                let name = format!("{bss}-alone-mcs{mcs}-{long:?}-{turn:?}");
+                wrong.extend(alone(cx, (station, AP), long, &name)?);
+            }
+        }
+        let asked = Agree {
+            at: 0,
+            category: Category::BestEffort,
+        };
+        let agreed = cx.device(station)?.call(asked, STEP)?;
+        check(
+            matches!(agreed, Agreed::Agreed { window } if window > 1),
+            format!("{station} asked: {agreed:?}"),
+        )?;
+        let mut first = 0;
+        for (mcs, long) in shapes {
+            for turn in turns {
+                goes_on(cx, station, (mcs, HeGuard::Ltf2xNs800, turn))?;
+                let name = format!("{bss}-aggregated-mcs{mcs}-{long:?}-{turn:?}");
+                let what = (first, long, Category::BestEffort);
+                match aggregated(cx, (station, AP), what, &name) {
+                    Ok(_) => {}
+                    Err(Failure::Fail(why)) => wrong.push(why),
+                    Err(other) => return Err(other),
+                }
+                first = first.saturating_add(FRAMES);
+            }
+        }
+        ear::heard(listening)?;
+    }
     check(wrong.is_empty(), wrong.join("; "))
 }
 
@@ -371,7 +430,7 @@ fn air((mcs, guard, carriers): At) -> Option<PhyRate> {
         guard,
         FecCoding::Bcc,
         match carriers {
-            HeCarriers::Single => Dcm::NotUsed,
+            HeCarriers::Single | HeCarriers::Controlled => Dcm::NotUsed,
             HeCarriers::Dual => Dcm::Used,
         },
     )

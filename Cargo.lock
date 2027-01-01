@@ -3373,6 +3373,7 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-portable-values-power",
+ "oer-soc-espressif-family-contracts-layout",
 ]
 
 [[package]]

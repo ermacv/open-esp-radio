@@ -382,7 +382,13 @@ impl Steady {
                 mcs,
                 guard,
                 carriers,
-            } => Goes::He(he(mcs, guard, carriers).ok_or(service::Refusal::Rate)?),
+            } => {
+                oer_ip_espressif_wifi_mac_block::PLACE.store(
+                    u32::from(carriers == service::HeCarriers::Controlled),
+                    core::sync::atomic::Ordering::SeqCst,
+                );
+                Goes::He(he(mcs, guard, carriers).ok_or(service::Refusal::Rate)?)
+            }
         });
         Ok(())
     }
@@ -547,7 +553,7 @@ fn he(mcs: u8, guard: service::HeGuard, carriers: service::HeCarriers) -> Option
         guard,
         FecCoding::Bcc,
         match carriers {
-            service::HeCarriers::Single => Dcm::NotUsed,
+            service::HeCarriers::Single | service::HeCarriers::Controlled => Dcm::NotUsed,
             service::HeCarriers::Dual => Dcm::Used,
         },
     )

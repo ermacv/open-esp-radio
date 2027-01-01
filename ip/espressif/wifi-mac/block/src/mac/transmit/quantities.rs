@@ -264,7 +264,7 @@ impl MacHeApepLength {
     /// use oer_portable_values_bounded::Length;
     /// let _ = MacHeApepLength::of_smpdu(TxPsdu::<65_520>::of(Length::ZERO, TxMic::None));
     /// ```
-    pub const fn of_smpdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
+    pub fn of_smpdu<const BYTES: usize>(psdu: TxPsdu<BYTES>) -> Self {
         const {
             if TxPsdu::<BYTES>::MAX > u16::MAX as usize - 4 {
                 panic!("the APEP length holds the S-MPDU of every PSDU of the buffer");
@@ -273,7 +273,15 @@ impl MacHeApepLength {
         // Four octets more than the PSDU, which fits by the check.
         let [low, high, ..] = psdu.octets().to_le_bytes();
         // The delimiter's four octets are one and three more.
-        Self(NonZeroU16::MIN.saturating_add(u16::from_le_bytes([low, high]).saturating_add(3)))
+        Self(
+            NonZeroU16::MIN.saturating_add(
+                u16::from_le_bytes([low, high])
+                    .saturating_add(3)
+                    .saturating_add(
+                        crate::PLACE.load(core::sync::atomic::Ordering::SeqCst) as u16 * 4,
+                    ),
+            ),
+        )
     }
 
     /// The octets of an A-MPDU, delimiters and padding included, its last

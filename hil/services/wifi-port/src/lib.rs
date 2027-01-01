@@ -663,6 +663,8 @@ pub enum Rate {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum HeCarriers {
     Single,
+    /// MEASURE (tasks/766, 13): on single ones, each frame with an HT Control field.
+    Controlled,
     /// Dual carrier modulation, which HE-MCS 0, 1, 3 and 4 have. Refused at another.
     Dual,
 }
