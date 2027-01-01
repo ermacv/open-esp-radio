@@ -43,7 +43,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
-    let boot = boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
+    let mut entropy = Entropy::new(chip.entropy, chip.cycles);
+    let boot = boot_identity(&mut entropy)?;
     let (writer, rights) = chip.rights.next();
     let (lane, _rights) = rights.next();
     let (mut lane, said) = LANE.take(lane).split(text!("work"), time.clock);
@@ -70,16 +71,67 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         work = async {
             let since = timer.now();
             well.said();
-            loop {
-                let ran = timer.now().checked_duration_since(since);
-                let seconds = ran.map_or(0, Duration::whole_secs);
-                log!(lane, Info, "running for {} s", seconds);
-                // Where `cargo fw run` ends; the program goes on.
-                if seconds == 3 {
-                    log!(lane, Info, "OER-RESULT: pass it runs");
+            // MEASURE (tasks/761): the generator of random numbers left alone.
+            macro_rules! sleep {
+                ($of:expr) => {
+                    if let Some(next) = timer.now().checked_add($of) {
+                        timer.wait_until(next).await;
+                    }
+                };
+            }
+            macro_rules! life {
+                ($repetition:expr, $adaptive:expr, $most:expr) => {{
+                    entropy.again($repetition, $adaptive);
+                    let from = timer.now();
+                    let (ran, code) = loop {
+                        let [flag, code] = entropy.look();
+                        let ran = timer.now().checked_duration_since(from);
+                        let ran = ran.map_or(0, |ran| ran.as_micros() as u32);
+                        if flag != 0 {
+                            break (ran, code);
+                        }
+                        if ran > $most {
+                            break (u32::MAX, code);
+                        }
+                        if ran > 1000 {
+                            sleep!(Duration::from_millis(1));
+                        }
+                    };
+                    log!(
+                        lane,
+                        Info,
+                        "L {} {} {} {}",
+                        $repetition,
+                        $adaptive,
+                        ran,
+                        code
+                    );
+                    sleep!(Duration::from_millis(20));
+                }};
+            }
+            sleep!(Duration::from_secs(1));
+            for _ in 0..30 {
+                for repetition in [12_u32, 16, 20, 22, 24] {
+                    life!(repetition, 511_u32, 3_000_000_u32);
                 }
-                if let Some(next) = timer.now().checked_add(Duration::from_secs(1)) {
-                    timer.wait_until(next).await;
+                for adaptive in [14_u32, 16, 18, 20, 24, 32, 48] {
+                    life!(511_u32, adaptive, 1_000_000_u32);
+                }
+            }
+            loop {
+                for idle in [60_u32, 10, 10, 10, 10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] {
+                    entropy.again(0x1f, 0x12);
+                    sleep!(Duration::from_secs(idle));
+                    let [flag, code] = entropy.look();
+                    log!(lane, Info, "S {} {} {}", idle, flag, code);
+                }
+                for _ in 0..2 {
+                    life!(0x1f_u32, 0x12_u32, 60_000_000_u32);
+                }
+                let ran = timer.now().checked_duration_since(since);
+                if ran.map_or(0, Duration::whole_secs) > 1500 {
+                    log!(lane, Info, "OER-RESULT: pass it ran");
+                    sleep!(Duration::from_secs(5));
                 }
             }
         }

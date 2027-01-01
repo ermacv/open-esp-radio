@@ -429,6 +429,38 @@ impl<K: SettleCounter, P: Placement + StandsOn<clocks::Peripheral, RngOpen>, Q: 
         Ok(())
     }
 
+    /// MEASURE: the flag and the error code, nothing else read.
+    pub fn look(&mut self) -> [u32; 2] {
+        let State::Running { open, .. } = &self.state else {
+            return [9, 9];
+        };
+        let trng = self.trng.opened(open);
+        [
+            u32::from(trng.read_int_raw().error_int_raw()),
+            trng.read_debug_conf().health_test_error_code().get(),
+        ]
+    }
+
+    /// MEASURE: the stop and the one set-up, by these cutoffs.
+    pub fn again(&mut self, repetition: u32, adaptive: u32) {
+        if let State::Running { open, .. } = core::mem::replace(&mut self.state, State::Stopped) {
+            self.generator.stop(open);
+        }
+        let (Ok(repetition_cutoff), Ok(adaptive_cutoff)) =
+            (U32::new(repetition), U32::new(adaptive))
+        else {
+            return;
+        };
+        let profile = Profile {
+            repetition_cutoff,
+            adaptive_cutoff,
+            ..PROFILE
+        };
+        let open = self.generator.start(&profile);
+        let last = self.counter.sample();
+        self.state = State::Running { open, last };
+    }
+
     /// `N` random bytes.
     pub fn random_bytes<const N: usize>(&mut self) -> Result<[u8; N], EntropyError> {
         let mut bytes = [0; N];

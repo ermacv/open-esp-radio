@@ -15,6 +15,14 @@ impl Entropy {
     pub fn is_healthy(&mut self) -> bool {
         self.0.status().is_healthy()
     }
+    /// MEASURE
+    pub fn look(&mut self) -> [u32; 2] {
+        self.0.look()
+    }
+    /// MEASURE
+    pub fn again(&mut self, repetition: u32, adaptive: u32) {
+        self.0.again(repetition, adaptive);
+    }
     pub fn random(&mut self) -> Result<u32, hw::entropy::EntropyError> {
         self.0.random()
     }
