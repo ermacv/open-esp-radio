@@ -374,6 +374,11 @@ impl<P: Placement> BootClocks<P> {
         Reference160Open(())
     }
 
+    /// Its gate as it stands, for a diagnostic record. Writes nothing.
+    pub fn observe_reference_160m(&self) -> ClockGate {
+        self.part.read_ref_160m_ctrl0().reg_ref_160m_clk_en()
+    }
+
     /// Its gate, as [`Trunk::shut_reference_160m`] shuts it and opens it again.
     fn gate_reference_160m(&mut self, gate: ClockGate) {
         self.part.modify_ref_160m_ctrl0(|w| {

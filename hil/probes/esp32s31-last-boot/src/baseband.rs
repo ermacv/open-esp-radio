@@ -149,7 +149,6 @@ pub fn record() -> BasebandRecord {
 
 /// The PLL's switches as the service has them.
 fn switches<P: Placement>(
-    reference: ClockGate,
     clocks: &BootClocks,
     gates: &PllGates,
     active: &ActivePower<Plls, P>,
@@ -159,7 +158,10 @@ fn switches<P: Placement>(
         (gates.bbpll_480m_is_open(), GATE_480M),
         (power, POWER),
         (power_i2c, POWER_I2C),
-        (reference == ClockGate::Enabled, REFERENCE_160M),
+        (
+            clocks.observe_reference_160m() == ClockGate::Enabled,
+            REFERENCE_160M,
+        ),
         (clocks.baseband_pll_calibrated(), CALIBRATED),
         (
             clocks.baseband_pll_calibration_is_stopped(),
@@ -173,9 +175,8 @@ fn switches<P: Placement>(
 
 impl Owners {
     fn baseband(&mut self) -> u8 {
-        let reference = self.clocks.observe_reference_160m();
         let harts = self.clocks.harts(&mut self.parts);
-        switches(reference, harts.clocks, harts.gates, &harts.active)
+        switches(harts.clocks, harts.gates, &harts.active)
     }
 
     /// One turn, once `console` came: the console's share, its device off USB. The share comes back with
@@ -218,7 +219,7 @@ impl Owners {
             mut active,
         } = owners.clocks.rejoin(shares, &mut owners.parts);
         baseband_pll::take_down(devices(&mut tree, &mut active));
-        let off = switches(ClockGate::Disabled, &tree.clocks, &tree.gates, &active);
+        let off = switches(&tree.clocks, &tree.gates, &active);
         write_volatile(&mut kept.0.off, off.into());
         kept.reached(Reached::Off);
         if let Some(until) = timer.now().checked_add(OFF_FOR) {

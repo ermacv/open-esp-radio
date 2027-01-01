@@ -203,6 +203,6 @@ impl<P: Placement> Trunk<P> {
 
     /// The gate of the 160 MHz reference as it stands, for a diagnostic record. Writes nothing.
     pub fn observe_reference_160m(&self) -> ClockGate {
-        self.clocks.part.read_ref_160m_ctrl0().reg_ref_160m_clk_en()
+        self.clocks.observe_reference_160m()
     }
 }
