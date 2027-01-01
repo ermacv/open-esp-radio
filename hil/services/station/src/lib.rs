@@ -61,8 +61,6 @@ pub enum Named {
     Unfit,
     /// No secret came of the password.
     NoSecret,
-    /// The station takes no network now.
-    Refused,
 }
 
 /// Link the station to the network, and answer as a link stands or none comes.
@@ -74,7 +72,7 @@ pub struct Connect;
 pub enum Connected {
     Linked(Linked),
     GivenUp(Why),
-    /// It knows no network: none was named since the radio began.
+    /// The image knows no network: none was named.
     NoNetwork,
     /// It was not taken: a link stands, or the controller is gone.
     Refused,

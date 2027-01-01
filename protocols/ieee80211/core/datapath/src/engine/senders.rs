@@ -30,6 +30,7 @@ use super::{
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 use oer_protocols_ieee80211_contracts_lower_mac::RxMetadata;
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerTable;
 use oer_protocols_ieee80211_wire::channel::Channel;
 
 /// The linked peers of an interface, as a receive round reads them.
@@ -47,7 +48,7 @@ pub(super) struct Senders<
     /// The BSS that a station's receive rule names. Lent: a copy of it a round is some 500 instructions.
     pub(super) bss: Option<&'a NamedBss>,
     pub(super) plane: &'a mut DataPlane<'r, K, Kept<Pace>, I, COUNT>,
-    pub(super) keys: &'a mut [Occupied<'r, PeerKey<'id, I>>; COUNT],
+    pub(super) keys: &'a mut PeerTable<[Occupied<'r, PeerKey<'id, I>>; COUNT], COUNT>,
     pub(super) groups: &'a mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
 
@@ -429,7 +430,7 @@ where
             carriage: &mut linked.kept.carriage,
             let_go: &mut linked.let_go,
             windows: &mut linked.link.windows,
-            pairwise: &mut *peer.index().slot(self.keys),
+            pairwise: &mut *self.keys.change(peer.index()),
             groups: self.groups,
         })
     }

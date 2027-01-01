@@ -66,7 +66,7 @@ fn on_a_client(protected: bool, body: impl FnOnce(&mut Bench<'_>, &mut Client)) 
     .unwrap();
     let mut bench = Bench::by(&mut place, config, permits(AP_FRAME_CAPACITY));
     let security = if protected { wpa3() } else { ApSecurity::Open };
-    bench.ap.set_profile(&profile(security, CLIENTS)).unwrap();
+    bench.network = profile(security, CLIENTS);
     bench.start();
     let mut client = if protected {
         Client::wpa3(1)

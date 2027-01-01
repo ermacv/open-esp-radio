@@ -52,12 +52,14 @@ The application's Connect is not the machine's: each attempt is a Connect of the
 - A Connect of a station whose attempts run by the policy begins them anew.
 - A link that is over is told as `Interrupted`, with the instant of the next attempt, and one that the policy brought back
   as `Linked`. A station that is given up with no Connect waiting is `Down`.
-- The network is named by `set_profile`, before the first Connect or in a pause.
+- The network goes with the Connect, which lends it: the controller has its copy for as long as it wants the link (`Wish::Up`),
+  and lends that to the machine at each attempt. So a Connect right behind the end of a Disconnect, or of a station that was given
+  up, is taken to another network too: the machine is asked behind its last word of the link before, by which it is idle.
 - `Beacons` says how the station reads the beacons of its link where the access point gave a key for them, once a
   change; it is forgotten with the link.
 - `TransitionOver` says that the network has WPA3 at each access point: the station takes its pre-shared key no more
-  while it has this profile, and who keeps the profile keeps it as one of WPA3 alone. It is told behind the link by
-  which it came, once a profile.
+  for this network, whoever connects to it again, and who keeps the network keeps it as one of WPA3 alone. It is told behind
+  the link by which it came, once. `TransitionUnsaid` says that the station went to another network then.
 - The credits of the machine's commands lie in the state in which the machine is asked nothing.
 
 ## An access point
@@ -68,7 +70,7 @@ The application's Start ends once: `Serves`, with the channel, `GivenUp` or `Rep
   wanted, on its own channel (`AccessPointPolicy::on`) where no station's link names another, or is wanted no more.
 - A network that is over is told as `Interrupted`, with the instant of the next attempt, and as `Serves` when it runs again; one that is
   given up with no Start waiting is `Down`. One that stops for the station beside it `GivesWay`, which is no failure.
-- The network is named by `set_profile`, while none runs.
+- The network goes with the Start, which lends it: the controller has its copy for as long as it is wanted.
 - Who sends it data without a link is told so once a word: a stranger by a Deauthentication, and one that is
   authenticated and not associated by a Disassociation; how many are told in a second the
   [machine](../roles/ap/README.md) bounds. The word comes in the lane of received frames.

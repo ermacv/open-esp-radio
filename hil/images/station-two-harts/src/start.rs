@@ -23,7 +23,7 @@ use oer::network::Eui48;
 use oer::network::core::NetworkClaim;
 use oer::network::core::{Interface, Mtu};
 use oer::network::runtime::ConfigurationWatch;
-use oer::station::{Engines, Pair};
+use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
@@ -38,7 +38,7 @@ use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 
-use oer_hil_images_station::commands::{AsksStanding, Commands};
+use oer_hil_images_station::commands::{Commands, NamedNetwork};
 use oer_hil_images_station::random::Watched;
 use oer_hil_images_station::services;
 use oer_hil_images_station::settings::start::{PHY, SETTINGS};
@@ -67,6 +67,10 @@ secondary::placed_static! {
     /// What hart 1 is lent.
     static ERRAND: Place<OfErrand, MaybeUninit<Errand>> = Place::new(MaybeUninit::uninit()), in critical_data "errand";
 }
+
+type OfNamed = Next<OfErrand>;
+/// The network that the host named last.
+static NAMED: Place<OfNamed, NamedNetwork<Caps>> = Place::new(None);
 
 /// What hart 1 is lent.
 enum Errand {
@@ -98,7 +102,7 @@ use oer_hil_services_profile::sampler as profile;
 #[cfg(oer_profile)]
 sampler::placed_static! {
     /// The samples of the program counter, until the host has them.
-    static SAMPLER: Place<Next<OfErrand>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+    static SAMPLER: Place<Next<OfNamed>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
 }
 
 /// What an image of the class `profile` serves beside its own: the sampler.
@@ -187,6 +191,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (streams, rights) = rights.next();
     let (lease, rights) = rights.next();
     let (errand, rights) = rights.next();
+    let (named, rights) = rights.next();
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
@@ -201,10 +206,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         controller,
         mut controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio,
         network,
         net,
     } = station;
@@ -271,7 +276,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             writer: WRITER.take(writer),
             lease: ask_lease,
             sampler,
-            station: Commands::over((asks, stop), secrets, PHY, time.clock),
+            station: Commands::over(
+                (handles, radio),
+                (secrets, NAMED.take(named)),
+                PHY,
+                time.clock,
+            ),
             moves: Moves::over(
                 counted,
                 (ask_speed, ask_streams),
@@ -297,7 +307,7 @@ struct Beside<'a, C, I> {
     lease: Asking<'static, (), Address>,
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
-    station: (Commands<'static, Caps, C>, AsksStanding<'static>),
+    station: (Commands<'static, Caps, C>, StationWatch<'static>),
     /// Their questions of the link.
     moves: Moves<'static, Heard, Level, C, I>,
 }

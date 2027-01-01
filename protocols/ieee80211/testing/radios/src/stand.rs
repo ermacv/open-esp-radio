@@ -34,7 +34,7 @@ use oer_protocols_ieee80211_core_controller::failing::{RadioPolicy, RadioPolicyV
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{
-    Connected, StationAlone, StationAsk, StationFailure, StationParts, StationPolicy,
+    Connected, StationAlone, StationAsk, StationAsked, StationFailure, StationParts, StationPolicy,
     StationRefusal, StationRefused, StationTold,
 };
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
@@ -261,6 +261,7 @@ pub enum Told {
     LinkedAgain,
     /// The network's transition to WPA3 is over.
     TransitionOver,
+    TransitionUnsaid,
     /// How the station reads the beacons of its link from now on.
     Beacons(BeaconsStand),
     /// How the link's network has its channel from now on.
@@ -566,8 +567,8 @@ pub(crate) trait Scripted<'id, R: Roles<'id>, T> {
     const TICKETS: usize;
 
     fn log(&mut self) -> &mut Log;
-    /// It names the station's network, or one that is nowhere.
-    fn names(controller: &mut Controller<'_, 'id, R, T, ToTakeDown>, ours: bool, network: Network);
+    /// The station's next Connect is to this network.
+    fn names(&mut self, network: StaProfile<ModelCaps>);
     /// What the rules look at of a role's command, and of its end.
     fn asks(order: &R::Order) -> Asks;
     fn ends(ended: &R::Ended) -> EndOf;
@@ -581,13 +582,8 @@ impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
-    fn names(
-        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 's, B>, T, ToTakeDown>,
-        ours: bool,
-        network: Network,
-    ) {
-        let taken = controller.set_profile(profile(ours, network, 0));
-        assert!(taken.is_ok(), "the station rests between two attempts");
+    fn names(&mut self, network: StaProfile<ModelCaps>) {
+        self.joins = network;
     }
     fn asks(order: &<Alone<'r, 'id, 's, B> as Roles<'id>>::Order) -> Asks {
         station_asks(order)
@@ -625,6 +621,8 @@ struct Application<'id, T, P> {
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
     wanted: bool,
+    /// The network of the next Connect.
+    joins: StaProfile<ModelCaps>,
     retired: Option<Retired<'id, T, P, ToTakeDown>>,
 }
 
@@ -642,9 +640,14 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
 {
     type Down = ToTakeDown;
 
-    fn command(&mut self) -> Option<Command<'id, StationAsk<'id>>> {
+    fn command(
+        &mut self,
+        takes: impl FnOnce(
+            Command<'id, StationAsk<'_, 'id, ModelCaps>>,
+        ) -> Result<(), StationRefused<'id>>,
+    ) -> Option<Result<(), StationRefused<'id>>> {
         let command = match self.log.asks.front()? {
-            Do::Connect => Command::Role(StationAsk::Connect(self.connect.take()?)),
+            Do::Connect => Command::Role(StationAsk::Connect(self.connect.take()?, &self.joins)),
             Do::Disconnect => Command::Role(StationAsk::Disconnect(self.disconnect.take()?)),
             Do::Scan => Command::Role(StationAsk::Scan(self.scan.take()?)),
             Do::ShutDown => Command::ShutDown(self.shutdown.take()?),
@@ -655,17 +658,17 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
             Some(Do::Disconnect | Do::ShutDown) => self.wanted = false,
             _ => {}
         }
-        Some(command)
+        Some(takes(command))
     }
     fn refused(&mut self, refused: StationRefused<'id>) {
         let StationRefused { ask, why } = refused;
         match ask {
-            StationAsk::Connect(permission) => {
+            StationAsked::Connect(permission) => {
                 self.connect = Some(permission);
                 self.wanted = why == StationRefusal::Linked;
             }
-            StationAsk::Disconnect(permission) => self.disconnect = Some(permission),
-            StationAsk::Scan(permission) => self.scan = Some(permission),
+            StationAsked::Disconnect(permission) => self.disconnect = Some(permission),
+            StationAsked::Scan(permission) => self.scan = Some(permission),
         }
         self.tells(Told::Refused(why));
     }
@@ -696,6 +699,7 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
                 }
             }
             StationTold::TransitionOver => Told::TransitionOver,
+            StationTold::TransitionUnsaid => Told::TransitionUnsaid,
             StationTold::Beacons(beacons) => Told::Beacons(beacons),
             StationTold::Air(air) => Told::Air(air),
             StationTold::Linked(_) => Told::LinkedAgain,
@@ -840,7 +844,7 @@ where
             Do::Stops => level.acts(Act::Stops),
             Do::StartsFail(times) => starts.fail = times,
             Do::Names(ours) => {
-                A::names(controller, ours, plan.network);
+                application.names(profile(ours, plan.network, 0));
             }
             Do::Waits(millis) => patience = ms(millis),
             Do::Answers => {
@@ -1045,18 +1049,9 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 shutdown: Some(shutdown),
                                 log: Log::new(),
                                 wanted: false,
+                                joins: profile(true, plan.network, plan.talks),
                                 retired: None,
                             };
-                            let refused = controller.command(Command::Role(StationAsk::Connect(
-                                application.connect.take().unwrap(),
-                            )));
-                            application.refused(refused.expect_err("no profile names a network"));
-                            application.log = Log::new();
-                            assert!(
-                                controller
-                                    .set_profile(profile(true, plan.network, plan.talks))
-                                    .is_ok()
-                            );
                             let mut lanes = StationLanes {
                                 radio: &mut radio_up,
                                 station: &mut station_up,

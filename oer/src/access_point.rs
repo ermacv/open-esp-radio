@@ -11,7 +11,7 @@ pub use oer_protocols_ieee80211_contracts_lower_mac::{
 pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 /// What follows a failure of the radio, and one of the access point; and who is on it.
 pub use oer_protocols_ieee80211_core_controller::{
-    access_point::{AccessPointFailure, AccessPointRefusal, Started},
+    access_point::{AccessPointFailure, Started},
     clients::{ClientStands, Clients, Went},
     failing::{RadioPolicy, RadioPolicyValues},
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
@@ -39,9 +39,11 @@ pub use oer_protocols_ieee80211_core_security_rsn::{
 pub use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Idleness, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
-/// Where the network stands, and its answers.
-pub use oer_protocols_ieee80211_runtime::access_point_alone::{
-    Asks, Named, NetworkStands, ServeEnd,
+/// Where the network stands, and what the program has of its access point.
+pub use oer_protocols_ieee80211_runtime::access_point_alone::{Handles, NetworkStands};
+/// The access point's handle and its watches. Each says what a wait that is let go leaves.
+pub use oer_protocols_ieee80211_runtime::handles::{
+    AccessPoint, ClientsWatch, NetworkWatch, ServeRefused, Unserved,
 };
 /// The secret of a network made of its password: the question, its answer and the end that asks.
 pub use oer_protocols_ieee80211_runtime::secret::{

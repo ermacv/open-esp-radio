@@ -535,6 +535,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// The port's holds and the world's owed steps (see [`Switch`]).
     switches: Switches,
     station: Occupied<'id, Station<'id, 'id, Types<'id>, C>>,
+    /// The network that a Connect is given.
+    joins: StaProfile<Caps>,
     /// What the station's calls reported.
     losses: Losses,
     arbiter: &'id mut Arbiter<'id, C, TestArbiterPath<'id>>,
@@ -708,13 +710,9 @@ impl<'id> World<'id> {
         skipped_absences: u8,
         security: StaSecurity,
     ) -> World<'id, G> {
-        Self::with_builder::<G>(mint, skipped_absences, |config, resources| {
-            let (mut station, credits) = build_station::<G, _>(config, resources);
-            station
-                .set_profile(test_profile(security))
-                .expect("an idle station takes its profile");
-            (station, credits)
-        })
+        let mut world = Self::with_builder::<G>(mint, skipped_absences, build_station::<G, _>);
+        world.joins = test_profile(security);
+        world
     }
 
     fn with_builder<const G: usize>(
@@ -820,6 +818,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
         };
         let (station, command_credits) = build(config, resources);
         World {
+            joins: test_profile(StaSecurity::Open),
             station,
             engines: Pair {
                 aes: CountingBlocks {
@@ -911,23 +910,6 @@ impl<'id> CommandCredits<'id> {
             connect: Some(credits.connect),
             scan: Some(credits.scan),
             disconnect: Some(credits.disconnect),
-        }
-    }
-    fn take(&mut self, kind: StaCommand) -> StaCommandPermission<'id, TestConfigurationPath<'id>> {
-        match kind {
-            StaCommand::Connect => self
-                .connect
-                .take()
-                .expect("fixture owns connect credit")
-                .into(),
-            StaCommand::BackgroundScan => {
-                self.scan.take().expect("fixture owns scan credit").into()
-            }
-            StaCommand::Disconnect => self
-                .disconnect
-                .take()
-                .expect("fixture owns disconnect credit")
-                .into(),
         }
     }
     fn restore(&mut self, permission: StaCommandPermission<'id, TestConfigurationPath<'id>>) {
@@ -1063,17 +1045,33 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
         correlation: u64,
         command: StaCommand,
     ) -> Result<(), ObservedCommandRefused> {
-        let permission = self.command_credits.take(command);
-        self.station
-            .command(now, StaRequest::new(correlation, permission))
-            .map_err(|refused| {
-                let observation = ObservedCommandRefused {
-                    request: ObservedRequest::of(&refused.request),
-                    reason: refused.reason,
-                };
-                self.command_credits.restore(refused.request.into_parts().1);
-                observation
-            })
+        let credits = &mut self.command_credits;
+        let asked = match command {
+            StaCommand::Connect => {
+                let credit = credits.connect.take().expect("fixture owns connect credit");
+                let connect = self.station.connect(now, correlation, credit, &self.joins);
+                connect.map(|_| ())
+            }
+            StaCommand::BackgroundScan => {
+                let credit = credits.scan.take().expect("fixture owns scan credit");
+                let asked = OfALink::BackgroundScan(credit);
+                self.station.command(now, correlation, asked)
+            }
+            StaCommand::Disconnect => {
+                let credit = credits.disconnect.take();
+                let credit = credit.expect("fixture owns disconnect credit");
+                let asked = OfALink::Disconnect(credit);
+                self.station.command(now, correlation, asked)
+            }
+        };
+        asked.map_err(|refused| {
+            let observation = ObservedCommandRefused {
+                request: ObservedRequest::of(&refused.request),
+                reason: refused.reason,
+            };
+            self.command_credits.restore(refused.request.into_parts().1);
+            observation
+        })
     }
 
     /// The station's transmit agreements stand as `tx` has them.
@@ -2889,15 +2887,15 @@ fn eapol_frame(eapol: &[u8]) -> std::vec::Vec<u8> {
 }
 
 #[test]
-fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
+fn a_const_group_capacity_builds_a_station_that_takes_a_personal_network() {
     const CAPACITY: GroupCapacity<2> = GroupCapacity::new();
     installed(|mint| {
-        let world = World::with_builder::<2>(mint, 3, |config, resources| {
+        let mut world = World::with_builder::<2>(mint, 3, |config, resources| {
             let room = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
-            let (mut station, credits) = Station::build(room, config, resources, CAPACITY);
-            station.set_profile(test_profile(personal())).unwrap();
-            (station, credits)
+            Station::build(room, config, resources, CAPACITY)
         });
+        world.joins = test_profile(personal());
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
         assert_eq!(
             world.station.policy(),
             Some(StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either))

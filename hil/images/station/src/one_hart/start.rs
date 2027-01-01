@@ -20,7 +20,7 @@ use oer::esp32s31::{
 use oer::network::Eui48;
 use oer::network::core::{Interface, Mtu};
 use oer::network::runtime::ConfigurationWatch;
-use oer::station::{Engines, Pair};
+use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
@@ -35,7 +35,7 @@ use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, pinned, zeroed::zeroed};
 
-use crate::commands::{AsksStanding, Commands};
+use crate::commands::{Commands, NamedNetwork};
 use crate::random::Watched;
 use crate::services;
 use crate::settings::start::{PHY, SETTINGS};
@@ -59,6 +59,9 @@ static STREAMS: Place<OfStreams, Exchange<MoveStream, StreamMoved>> = Place::new
 type OfLease = Next<OfStreams>;
 /// The console's question for the network's address, to the network's users.
 static LEASE: Place<OfLease, Exchange<(), Address>> = Place::new(Exchange::new());
+type OfNamed = Next<OfLease>;
+/// The network that the host named last.
+static NAMED: Place<OfNamed, NamedNetwork<Caps>> = Place::new(None);
 
 #[cfg(oer_cpu_load)]
 use oer::esp32s31::account::HartWindow;
@@ -72,7 +75,7 @@ use oer_hil_services_profile::sampler as profile;
 #[cfg(oer_profile)]
 sampler::placed_static! {
     /// The samples of the program counter, until the host has them.
-    static SAMPLER: Place<Next<OfLease>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+    static SAMPLER: Place<Next<OfNamed>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
 }
 
 /// What an image of the class `profile` serves beside its own: the sampler.
@@ -156,6 +159,7 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (speed, rights) = rights.next();
     let (streams, rights) = rights.next();
     let (lease, rights) = rights.next();
+    let (named, rights) = rights.next();
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
@@ -175,10 +179,10 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
         controller,
         mut controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio,
         network,
         net,
     } = station;
@@ -218,7 +222,12 @@ pub fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
     let (ask_lease, lease_answers) = LEASE.take(lease).split();
-    let (commands, standing) = Commands::over((asks, stop), secrets, PHY, time.clock);
+    let (commands, standing) = Commands::over(
+        (handles, radio),
+        (secrets, NAMED.take(named)),
+        PHY,
+        time.clock,
+    );
     let moves = Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole));
     let mut commands = serving((moves, commands));
     match runs(
@@ -313,8 +322,8 @@ struct Host<'a, C, I> {
     /// The end that asks for the network's address.
     lease: Asking<'static, (), Address>,
     sampler: Sampler<'a>,
-    /// The end that asks where the station stands.
-    standing: AsksStanding<'static>,
+    /// Where the station stands.
+    standing: StationWatch<'static>,
     /// What serves the host's commands. It stays where the start made it.
     commands: &'a mut Serves<C, I>,
 }

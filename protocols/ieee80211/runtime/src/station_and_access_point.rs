@@ -30,10 +30,11 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssChannel, FrameRoom, Ieee80211Capabilities, SignalMetadata, SupportedChannel,
 };
 use oer_protocols_ieee80211_core_arbiter::{CheckedArbiterPolicy, StationPlaces};
+use oer_protocols_ieee80211_core_controller::access_point::AccessPointRefused;
 use oer_protocols_ieee80211_core_controller::both::{Both, BothDropped, Each, Of};
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::retry::RetryPolicy;
-use oer_protocols_ieee80211_core_controller::station::StationPolicy;
+use oer_protocols_ieee80211_core_controller::station::{StationPolicy, StationRefused};
 use oer_protocols_ieee80211_core_controller::{Controller, Roles};
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_ap::machine::{ApConfig, ApDrop};
@@ -244,29 +245,42 @@ where
             .or_else(|| access_point.map(Of::AccessPoint))
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    fn names<T, D>(
-        &mut self,
-        controller: &mut Controller<'_, 'id, Two<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, T, D>,
-        cx: &mut Context<'_>,
-    ) {
-        self.station
-            .names(|profile| controller.set_station_profile(profile), cx);
-        self.access_point
-            .names(|profile| controller.set_access_point_profile(profile), cx);
-    }
-
     fn command(
+        &mut self,
         permits: &mut Permits<'id>,
         next: Next,
-    ) -> Option<<Two<'r, 'id, 'p, X, CLIENTS, EXCHANGES> as Roles<'id>>::Ask> {
+        takes: impl FnOnce(
+            <Two<'r, 'id, 'p, X, CLIENTS, EXCHANGES> as Roles<'id>>::Ask<'_>,
+        ) -> Result<(), Of<StationRefused<'id>, AccessPointRefused<'id>>>,
+    ) -> Option<Result<(), Of<StationRefused<'id>, AccessPointRefused<'id>>>> {
+        // Each role asks for its own command, and what the controller said of it is said of both.
         match next {
-            Of::Station(next) => of!(station, command(&mut permits.station, next)).map(Of::Station),
+            Of::Station(next) => {
+                let mut refused = None;
+                let taken = of!(
+                    station,
+                    command(&mut self.station, &mut permits.station, next, |ask| {
+                        refused = Some(takes(Of::Station(ask)));
+                        Ok(())
+                    })
+                );
+                taken.and(refused)
+            }
             Of::AccessPoint(next) => {
-                of!(access_point, command(&mut permits.access_point, next)).map(Of::AccessPoint)
+                let mut refused = None;
+                let taken = of!(
+                    access_point,
+                    command(
+                        &mut self.access_point,
+                        &mut permits.access_point,
+                        next,
+                        |ask| {
+                            refused = Some(takes(Of::AccessPoint(ask)));
+                            Ok(())
+                        }
+                    )
+                );
+                taken.and(refused)
             }
         }
     }

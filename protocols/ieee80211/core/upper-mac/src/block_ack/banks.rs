@@ -38,6 +38,8 @@ use oer_protocols_ieee80211_wire::block_ack::frame::{
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{sequence::SequenceNumber, status::ReasonCode};
 
+use crate::peers::{Found, PeerSet, PeerTable};
+
 use super::{
     AddbaResponse, AddbaStatus, AmsduInAmpdu, Arrival, Passage, Received, RxAddbaRequest,
     RxBlockAckNegotiation, RxBlockAckSession, RxReorderError, RxReorderMoved, RxReorderMpdu, Stay,
@@ -416,13 +418,13 @@ pub struct RxBlockAckStorage<
 struct Tables<F, const PEERS: usize, const FRAMES: usize> {
     frames: Cells<F, FRAMES>,
     /// A reply's place for each peer and TID.
-    replies: [[Owed; TIDS]; PEERS],
+    replies: PeerTable<[[Owed; TIDS]; PEERS], PEERS>,
 }
 
 impl<F, const PEERS: usize, const FRAMES: usize> Tables<F, PEERS, FRAMES> {
     const EMPTY: Self = Self {
         frames: Cells::EMPTY,
-        replies: [[Owed::Nothing; TIDS]; PEERS],
+        replies: PeerTable::new([[Owed::Nothing; TIDS]; PEERS]),
     };
 }
 
@@ -587,7 +589,9 @@ impl<
                 active.session.stop(|_| {});
             });
         }
-        self.tables.replies = [[Owed::Nothing; TIDS]; PEERS];
+        for peer in Index::every() {
+            *self.tables.replies.change(peer) = [Owed::Nothing; TIDS];
+        }
     }
 
     /// The earliest inactivity or reorder-gap deadline of the running
@@ -671,7 +675,7 @@ impl<
                 self.stop(index, AgreementStop::LinkEnded, port, events);
             }
         }
-        *peer.slot(&mut self.tables.replies) = [Owed::Nothing; TIDS];
+        *self.tables.replies.change(peer) = [Owed::Nothing; TIDS];
     }
 
     /// The key the frames of `peer` came under is about to be replaced: its
@@ -903,13 +907,27 @@ impl<
 
     /// The place of the reply owed to `lane`.
     fn reply(&mut self, lane: RxLane<PEERS>) -> &mut Owed {
-        lane.tid
-            .select_mut(lane.peer.slot(&mut self.tables.replies))
+        lane.tid.select_mut(self.tables.replies.change(lane.peer))
+    }
+
+    /// At whom a pass looks: nobody else is owed a reply.
+    pub fn looks(&self) -> PeerSet<PEERS> {
+        self.tables.replies.looks()
+    }
+
+    /// Whoever is owed no reply is not looked at any more, until one is.
+    pub fn finds_plain(&mut self) {
+        let owed = |owed: &Owed| matches!(owed, Owed::Yet(_));
+        let replies = &mut self.tables.replies;
+        replies.find(|replies| match replies.iter().any(owed) {
+            true => Found::Other,
+            false => Found::Plain,
+        });
     }
 
     /// Whether `peer` is owed a reply ([`Self::replies`]).
     pub fn owes_reply(&self, peer: Index<PEERS>) -> bool {
-        let replies = peer.entry(&self.tables.replies);
+        let replies = self.tables.replies.place(peer);
         replies.iter().any(|owed| matches!(owed, Owed::Yet(_)))
     }
 
@@ -919,7 +937,7 @@ impl<
         &self,
         peer: Index<PEERS>,
     ) -> impl Iterator<Item = (RxLane<PEERS>, RxBlockAckReply)> {
-        let replies = peer.entry(&self.tables.replies);
+        let replies = self.tables.replies.place(peer);
         (0..=u8::MAX).map_while(Tid::new).filter_map(move |tid| {
             let lane = RxLane { peer, tid };
             let response = |response: AddbaResponse| RxBlockAckReply::Response(response.encode());
@@ -951,7 +969,7 @@ impl<
     /// Whether what was written for `lane` is its reply still: the peer did not ask anew, and an
     /// agreement that was accepted runs.
     pub fn lies(&self, lane: RxLane<PEERS>) -> bool {
-        match lane.tid.select(lane.peer.entry(&self.tables.replies)) {
+        match lane.tid.select(self.tables.replies.place(lane.peer)) {
             Owed::Written(Reply::Acceptance) => self.bank(lane).is_some(),
             Owed::Written(Reply::Decline(_) | Reply::Delba(_)) => true,
             Owed::Nothing | Owed::Yet(_) => false,

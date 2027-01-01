@@ -3,7 +3,7 @@
 
 use crate::memory::Fault;
 use crate::runs::Misaligned;
-use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Width, aligned};
+use crate::{Attempt, Bus, Called, Loaded, Machine, Repeat, Stop, Stored, Went, Width, aligned};
 use oer_analysis_riscv_decode::{FReg, Reg, Register};
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::{U8, U16};
@@ -75,11 +75,6 @@ impl Registers {
     pub(crate) fn read(&self, register: Reg) -> Result<u32, Stop> {
         self.0.read(register)
     }
-
-    /// The integer registers as they stand.
-    pub(crate) const fn integers(&self) -> Integers {
-        self.0
-    }
 }
 
 impl Default for Registers {
@@ -98,6 +93,9 @@ impl Machine {
         attempt: Attempt,
         bus: &impl Bus,
     ) -> Result<(), Stop> {
+        if address.get().is_multiple_of(u32::from(width.bytes())) {
+            return Ok(());
+        }
         match self.runs.misaligned() {
             Misaligned::Runs if self.memory.holds(address) || bus.is_memory(address) => Ok(()),
             Misaligned::Runs | Misaligned::Stops => aligned(address, width, attempt),
@@ -145,7 +143,10 @@ impl Machine {
         self.arrivals.clear();
         let value = value & crate::mask(width);
         match self.memory.store(address, width, value) {
-            Some(Ok(())) => Ok(()),
+            Some(Ok(())) => {
+                self.instructions.written(address, width.bytes().into());
+                Ok(())
+            }
             Some(Err(Fault::ReadOnly)) => Err(Stop::ReadOnly { address }),
             Some(Err(Fault::Unmapped(address))) => Err(Stop::Unmapped {
                 address,
@@ -194,20 +195,24 @@ impl Machine {
         link: Reg,
         next: u32,
         bus: &mut impl Bus,
-    ) -> Result<(), Stop> {
+    ) -> Result<Went, Stop> {
         self.registers.set(link, next);
         if link != Reg::ZERO {
             self.arrivals.clear();
         }
         if target == self.sentinel {
             self.pc = target;
-            return Ok(());
+            return Ok(Went::On);
         }
         match bus.call(target, &mut self.registers) {
             Called::Taken => self.pc = Address::new(self.registers.read(Reg::RA)?),
             Called::NotTaken => self.pc = target,
+            Called::Paused => {
+                self.pc = target;
+                return Ok(Went::ToAPause);
+            }
         }
-        Ok(())
+        Ok(Went::On)
     }
 }
 

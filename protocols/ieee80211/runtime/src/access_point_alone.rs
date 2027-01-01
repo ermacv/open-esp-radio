@@ -1,11 +1,10 @@
 //! What a program with an access point alone has beside the task of the data's level ([`level`](crate::level)): the task that
 //! has the radio's controller, on the application's level, and what an application asks it by.
 //!
-//! **An application has five ends** ([`Asks`]), one a kind of question, each spent while its question is in work: it
-//! asks one thing of a kind at a time by the types, and a halt while its serving is asked for. It sees no lane, no
-//! ticket and no proof.
+//! **An application has a handle and two watches** ([`Handles`]), and sees no lane, no ticket and no proof. What carries its
+//! commands here is a [`Desk`], an exchange a kind of question.
 //!
-//! **The table of the clients is written where the asker has it** ([`Clients`]): the question lends its place and the
+//! **The table of the clients is written where its reader has it** ([`Clients`]): the question lends its place and the
 //! answer gives it back, so nothing of its size goes by value, however many clients the composition has places for.
 //!
 //! **One installation behind the other**, as a [station's](crate::station_alone): the lanes lie in places of the program,
@@ -33,8 +32,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy, StationPlaces};
 use oer_protocols_ieee80211_core_controller::Controller;
 use oer_protocols_ieee80211_core_controller::access_point::{
-    AccessPointAlone, AccessPointAsk, AccessPointFailure, AccessPointParts, AccessPointPermissions,
-    AccessPointPolicy, AccessPointRefusal, AccessPointRefused, AccessPointTold, Started,
+    AccessPointAlone, AccessPointAsk, AccessPointAsked, AccessPointFailure, AccessPointParts,
+    AccessPointPermissions, AccessPointPolicy, AccessPointRefusal, AccessPointRefused,
+    AccessPointTold, Started,
 };
 use oer_protocols_ieee80211_core_controller::clients::{ClientStands, Clients, Went};
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
@@ -44,20 +44,19 @@ use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, AccessPointRoom, AccessPointTypes, ApConfig, ApDrop,
 };
-use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
+use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 
 use crate::access_point::{self, LaneTickets};
 use crate::asks::{InWork, Permit, give};
 use crate::controller::AccessPointLanes;
+use crate::handles::{self, ClientsWatch, NetworkWatch};
 use crate::heard::ControllerUnits;
 use crate::program::{self, Installed, Path, RadioStopAnswers, Whole};
 use crate::radio::{self, RadioTicket};
 use crate::secret::{self, Making};
 
-/// Whether an access point took its network; else it comes back, for one runs.
-pub type Named<const CLIENTS: usize> = Result<(), ApProfile<CLIENTS>>;
 /// What a Start came to, or why the access point did not take it.
 pub type ServeEnd = Result<Started, AccessPointRefusal>;
 
@@ -82,32 +81,15 @@ pub enum NetworkStands {
 
 /// The places of an application's questions, each with that of its answers.
 pub struct Desk<'t, const CLIENTS: usize> {
-    network: Exchange<ApProfile<CLIENTS>, Named<CLIENTS>>,
-    serve: Exchange<(), ServeEnd>,
+    serve: Exchange<ApProfile<CLIENTS>, ServeEnd>,
     halt: Exchange<(), ()>,
     standing: Exchange<(), NetworkStands>,
     clients: Exchange<&'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
 }
 
-/// The application's ends.
-pub struct Asks<'d, 't, const CLIENTS: usize> {
-    /// Name the network of the next Start. One that runs is not named anew.
-    pub network: Asking<'d, ApProfile<CLIENTS>, Named<CLIENTS>>,
-    /// Have it run. It is answered as it does, or as the policy has no attempt left.
-    pub serve: Asking<'d, (), ServeEnd>,
-    /// End it, every client told, and its Start.
-    pub halt: Asking<'d, (), ()>,
-    /// Where the network stands, once that is not what was answered last: the last state alone, of those
-    /// that came between.
-    pub standing: Asking<'d, (), NetworkStands>,
-    /// The clients, written into the place that the question lends, once that is not what was answered last.
-    pub clients: Asking<'d, &'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
-}
-
 /// The ends of the task that answers it.
 pub struct Answers<'d, 't, const CLIENTS: usize> {
-    network: Answering<'d, ApProfile<CLIENTS>, Named<CLIENTS>>,
-    serve: Answering<'d, (), ServeEnd>,
+    serve: Answering<'d, ApProfile<CLIENTS>, ServeEnd>,
     halt: Answering<'d, (), ()>,
     standing: Answering<'d, (), NetworkStands>,
     clients: Answering<'d, &'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
@@ -117,7 +99,6 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
     /// The places, empty.
     pub const fn new() -> Self {
         Self {
-            network: Exchange::new(),
             serve: Exchange::new(),
             halt: Exchange::new(),
             standing: Exchange::new(),
@@ -125,23 +106,23 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
         }
     }
 
-    /// The application's ends and its answerer's.
-    pub fn split(&mut self) -> (Asks<'_, 't, CLIENTS>, Answers<'_, 't, CLIENTS>) {
-        let (ask_network, network) = self.network.split();
+    /// The application's handle with its watches, and the ends of the task that answers them. Who is on the network is
+    /// written into `table`, which the watch has for as long as it is there.
+    pub fn split(
+        &mut self,
+        table: &'t mut Clients<CLIENTS>,
+    ) -> (Handles<'_, 't, CLIENTS>, Answers<'_, 't, CLIENTS>) {
         let (ask_serve, serve) = self.serve.split();
         let (ask_halt, halt) = self.halt.split();
         let (ask_standing, standing) = self.standing.split();
         let (ask_clients, clients) = self.clients.split();
         (
-            Asks {
-                network: ask_network,
-                serve: ask_serve,
-                halt: ask_halt,
-                standing: ask_standing,
-                clients: ask_clients,
+            Handles {
+                access_point: handles::AccessPoint::new(ask_serve, ask_halt),
+                network: NetworkWatch::new(ask_standing),
+                clients: ClientsWatch::new(ask_clients, table),
             },
             Answers {
-                network,
                 serve,
                 halt,
                 standing,
@@ -149,6 +130,13 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
             },
         )
     }
+}
+
+/// What an application has of an access point of ours.
+pub struct Handles<'d, 't, const CLIENTS: usize> {
+    pub access_point: handles::AccessPoint<'d, CLIENTS>,
+    pub network: NetworkWatch<'d>,
+    pub clients: ClientsWatch<'d, 't, CLIENTS>,
 }
 
 impl<const CLIENTS: usize> Default for Desk<'_, CLIENTS> {
@@ -337,24 +325,6 @@ pub(crate) struct Application<'a, 'p, 't, W, const CLIENTS: usize> {
     drops: &'a mut W,
 }
 
-impl<W, const CLIENTS: usize> Application<'_, '_, '_, W, CLIENTS> {
-    /// Have `takes` take the network that is named, if one is, and answer.
-    pub(crate) fn names(
-        &mut self,
-        takes: impl FnOnce(&ApProfile<CLIENTS>) -> Result<(), ApServes>,
-        cx: &mut Context<'_>,
-    ) {
-        if self.answers.network.poll_arrived(cx).is_ready()
-            && let Some(reply) = self.answers.network.try_next()
-        {
-            reply.answer(|profile| {
-                let named = takes(&profile);
-                (named.map_err(|_| profile), ())
-            });
-        }
-    }
-}
-
 impl<'r, 'id, 'p, X, W, S, const CLIENTS: usize, const EXCHANGES: usize>
     program::Application<'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, S>
     for Application<'_, 'p, '_, W, CLIENTS>
@@ -383,19 +353,23 @@ where
         next
     }
 
-    fn names<T, D>(
+    fn command(
         &mut self,
-        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 'p, X, CLIENTS, EXCHANGES>, T, D>,
-        cx: &mut Context<'_>,
-    ) {
-        self.names(|profile| controller.set_profile(profile), cx);
-    }
-
-    fn command(permits: &mut ItsPermits<'id>, next: Next) -> Option<AccessPointAsk<'id>> {
-        Some(match next {
-            Next::Serve => AccessPointAsk::Start(permits.start.take()?),
-            Next::Halt => AccessPointAsk::Stop(permits.halt.take()?),
-        })
+        permits: &mut ItsPermits<'id>,
+        next: Next,
+        takes: impl FnOnce(AccessPointAsk<'_, 'id, CLIENTS>) -> Result<(), AccessPointRefused<'id>>,
+    ) -> Option<Result<(), AccessPointRefused<'id>>> {
+        match next {
+            // It lies there until it is answered, and the controller has its copy of the network.
+            Next::Serve => self.answers.serve.look(|network| {
+                let permission = permits.start.take()?;
+                Some(takes(AccessPointAsk::Start(permission, network)))
+            })?,
+            Next::Halt => {
+                let permission = permits.halt.take()?;
+                Some(takes(AccessPointAsk::Stop(permission)))
+            }
+        }
     }
 
     fn refused(
@@ -404,12 +378,12 @@ where
         AccessPointRefused { ask, why }: AccessPointRefused<'id>,
     ) {
         match ask {
-            AccessPointAsk::Start(permission) => {
+            AccessPointAsked::Start(permission) => {
                 permits.start = Permit::Here(permission);
                 give(&mut self.answers.serve, Err(why));
             }
             // It is refused as all goes down, which ends the network too.
-            AccessPointAsk::Stop(permission) => {
+            AccessPointAsked::Stop(permission) => {
                 permits.halt = Permit::Here(permission);
                 give(&mut self.answers.halt, ());
             }

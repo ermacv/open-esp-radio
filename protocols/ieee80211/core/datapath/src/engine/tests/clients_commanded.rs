@@ -10,13 +10,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPointReceive, ManagementTxPlan, ReceiveRule as Receives, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::security::Spp;
+use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
 use std::vec;
 
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
@@ -736,6 +737,61 @@ fn a_watch_is_of_one_client() {
         assert_eq!(
             ends(engine, &mut around),
             [End::Unlinked(1), End::Watched(1, Watched::Over)]
+        );
+    });
+}
+
+/// A client whose agreement has a time, and nothing else, is asked for its time alone; at that time its watch says
+/// so, and as it is changed meanwhile it is looked at again.
+#[test]
+fn a_client_with_a_time_alone_is_asked_for_its_time() {
+    on_clients(|engine, mut around| {
+        let mut data = ap_flowing(engine);
+        let PeerPlace::Linked(mut linked) = data.client(A) else {
+            panic!("the client is linked");
+        };
+        let NamePlace::Unnamed(tids) = linked.naming() else {
+            panic!("no TID is named");
+        };
+        let _ = tids.name(UP0, &mut around.turn()).unwrap();
+        let after = Idleness::After(NonZeroTimeUnits::constant::<50>());
+        let window = Agreed::Window(BlockAckWindow::constant::<8>(), after);
+        let began = Instant::from_micros(around.micros);
+        tell(engine, &mut around, A, ClientWord::Agreement(UP0, window));
+        assert_eq!(ends(engine, &mut around), [End::Agreed(0)]);
+        let of = Priorities::EMPTY.with(UP0);
+        engine.watch(WatchCommand {
+            client: A,
+            ticket: (),
+            word: WatchWord { of },
+        });
+        let _ = engine.clients_follow(&mut around.turn());
+        // Once to see the watch, and once to have found it.
+        let asked = |engine: &Two<'_, '_>| {
+            let part = &engine.parts.0;
+            (part.looks().has(A.index()), part.times().has(A.index()))
+        };
+        for _ in 0..2 {
+            let _ = engine.round(&mut around.turn());
+        }
+        assert_eq!(asked(engine), (false, true));
+        let until = engine.deadline().unwrap();
+        assert!(until >= began.saturating_add(Duration::from_micros(51_200)));
+
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(asked(engine), (true, true), "it sleeps");
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        for _ in 0..2 {
+            let _ = engine.round(&mut around.turn());
+        }
+        assert_eq!(asked(engine), (false, true));
+
+        around.micros = until.as_micros();
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Watched(0, Watched::Idle(of))]
         );
     });
 }

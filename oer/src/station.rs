@@ -17,7 +17,7 @@ pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
 pub use oer_protocols_ieee80211_core_controller::{
     failing::{RadioPolicy, RadioPolicyValues},
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
-    station::{Connected, Link, StationFailure, StationPolicy, StationRefusal},
+    station::{Connected, Link, StationFailure, StationPolicy},
 };
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
@@ -49,11 +49,15 @@ pub use oer_protocols_ieee80211_core_security_rsn::{
 pub use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Idleness, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
+/// The station as the program has it: its handle and its watch. Each says what a wait that is let go leaves.
+pub use oer_protocols_ieee80211_runtime::handles::{
+    ConnectRefused, Station, StationWatch, Unserved,
+};
 /// The secret of a network made of its password: the question, its answer and the end that asks.
 pub use oer_protocols_ieee80211_runtime::secret::{Asker, Network, NoSecret, Password, Secret};
-/// Where the station stands, and its answers.
+/// Where the station stands.
 pub use oer_protocols_ieee80211_runtime::station_alone::application::{
-    Asks, ConnectEnd, Failures, LinkStands, Named, Standing, Transition,
+    Failures, Handles, LinkStands, Standing, Transition,
 };
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,

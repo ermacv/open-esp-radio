@@ -64,8 +64,6 @@ pub enum Named {
     Unfit,
     /// No secret came of the password.
     NoSecret,
-    /// A network runs.
-    Refused,
 }
 
 /// Have the network run, and answer as it does or as none comes.
@@ -80,7 +78,7 @@ pub enum Served {
         channel: u8,
     },
     GivenUp(Why),
-    /// It knows no network: none was named since the radio began.
+    /// The image knows no network: none was named.
     NoNetwork,
     /// It was not taken: a network runs, or the controller is gone.
     Refused,

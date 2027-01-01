@@ -30,7 +30,7 @@ use super::{
     withdraw_queue,
 };
 use super::{NamedBss, Readers};
-use crate::names::{self, Client, Member, PeerOf, PeerSet, QueueOf, Whose};
+use crate::names::{self, Client, Member, PeerOf, QueueOf, Whose};
 use crate::numbers::Hold;
 use crate::own::{
     self, BEACON_LINE, Came, Commanding, Fate, GivenLines, Going, LINES, Lane, Line, Lying, Manner,
@@ -55,6 +55,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Station, Stopped, TxContender, TxTypes, UnitHandle,
 };
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{AgreementAsk, RxLane};
+use oer_protocols_ieee80211_core_upper_mac::peers::{Found, PeerSet, PeerTable};
 use oer_protocols_ieee80211_wire::beacon::ApWaiting;
 use oer_protocols_ieee80211_wire::ccmp::CcmpKeyId;
 use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
@@ -88,8 +89,8 @@ pub struct Part<
     /// The data plane: the BSS and each peer, with all that its link is.
     pub(super) plane: DataPlane<'r, P::Caps, Kept<Pace>, I, COUNT>,
     /// The peers' pairwise key places, each with the write that waits for its
-    /// peer's air.
-    pub(super) keys: [Occupied<'r, PeerKey<'id, I>>; COUNT],
+    /// peer's air; at each peer whose place changed a pass looks ([`PeerTable`]).
+    pub(super) keys: PeerTable<[Occupied<'r, PeerKey<'id, I>>; COUNT], COUNT>,
     /// The peers of whose key a write waits, or did: [`Self::next_key`] puts one in, and
     /// [`Self::write_key`] takes it out. A pass asks them alone.
     writes: PeerSet<COUNT>,
@@ -241,9 +242,11 @@ impl<
                 own,
                 rates,
                 plane: DataPlane::new(peers, bss, rts),
-                keys: PairwiseSlot::onto(pairwise, keys.each_mut(), |place, slot| {
-                    Occupied::fill(place, PeerKey::new(slot))
-                }),
+                keys: PeerTable::new(PairwiseSlot::onto(
+                    pairwise,
+                    keys.each_mut(),
+                    |place, slot| Occupied::fill(place, PeerKey::new(slot)),
+                )),
                 writes: PeerSet::EMPTY,
                 groups: GroupSlot::onto(groups, group_places.each_mut(), |place, slot| {
                     Occupied::fill(place, GroupPlace::new(slot))
@@ -275,9 +278,8 @@ impl<
                 .map(Line::key)
                 .collect::<std::vec::Vec<_>>(),
             self.says,
-            self.keys
-                .iter()
-                .map(|key| key.describe())
+            Index::every()
+                .map(|at| self.keys.place(at).describe())
                 .collect::<std::vec::Vec<_>>(),
             self.groups
                 .iter()
@@ -482,6 +484,16 @@ pub trait Parts<
 
     /// The peers that have a link, the group among them.
     fn links_now(&self) -> PeerSet<PEERS>;
+
+    /// The peers at whom a pass looks, the group always: each other peer is plain ([`Part::looks`]).
+    fn looks_now(&self) -> PeerSet<PEERS>;
+
+    /// Those who have a link and are not among [`Self::looks_now`], and whose data goes: whole, where the
+    /// radio is on their channel and nothing is silent there.
+    fn plain_go(&self) -> PeerSet<PEERS>;
+
+    /// Of those that were changed a pass looks at the plain no more ([`Part::finds_plain`]).
+    fn finds_plain(&mut self);
 
     /// The peers of whose key a write may wait, with a link or without; the group always.
     fn key_writes(&self) -> PeerSet<PEERS>;
@@ -808,7 +820,7 @@ macro_rules! of_one_part {
             $at!(
                 self,
                 peer,
-                |part, own| own.index().slot(&mut part.keys).lies(room),
+                |part, own| part.keys.change(own.index()).lies(room),
                 // A group's key crosses in none.
                 |_ap, _group| ()
             )
@@ -818,7 +830,7 @@ macro_rules! of_one_part {
             $at!(
                 self,
                 peer,
-                |part, own| own.index().slot(&mut part.keys).take_home(),
+                |part, own| part.keys.change(own.index()).take_home(),
                 |_ap, _group| None
             )
         }
@@ -842,7 +854,7 @@ macro_rules! of_one_part {
             $at!(
                 self,
                 peer,
-                |part, own| own.index().slot(&mut part.keys).forget(),
+                |part, own| part.keys.change(own.index()).forget(),
                 |_ap, _group| None
             )
         }
@@ -951,7 +963,7 @@ macro_rules! of_one_part {
                     let Part {
                         plane, keys, rule, ..
                     } = &mut **part;
-                    let key = own.index().slot(keys);
+                    let key = keys.change(own.index());
                     let place = key.at();
                     let seals = Seals::of(rule.is(), || key.transmit());
                     plane.lay(port, own, room, payload, now, (place, seals))
@@ -995,7 +1007,7 @@ macro_rules! of_one_part {
                 queue.peer(),
                 |part, own| {
                     let queue = own.queue(queue.tid());
-                    let key = own.index().entry(&part.keys).installed();
+                    let key = part.keys.place(own.index()).installed();
                     let rule = part.rule.is();
                     let order = Order { form, rule, key };
                     let (did, came) = port.on_channel(|port, on| {
@@ -1068,7 +1080,7 @@ macro_rules! of_one_part {
                     let order = Order {
                         form: Form::Fits,
                         rule: part.rule.is(),
-                        key: own.index().entry(&part.keys).installed(),
+                        key: part.keys.place(own.index()).installed(),
                     };
                     port.on_channel(|port, on| {
                         let mut starting = Starting {
@@ -1562,6 +1574,18 @@ where
         self.0.links_now()
     }
 
+    fn looks_now(&self) -> PeerSet<1> {
+        self.0.looks_now()
+    }
+
+    fn plain_go(&self) -> PeerSet<1> {
+        self.0.plain_go()
+    }
+
+    fn finds_plain(&mut self) {
+        self.0.finds_plain();
+    }
+
     fn key_writes(&self) -> PeerSet<1> {
         self.0.key_writes()
     }
@@ -1742,6 +1766,18 @@ where
 
     fn links_now(&self) -> PeerSet<PEERS> {
         self.0.links_now().or(group_now(&self.1))
+    }
+
+    fn looks_now(&self) -> PeerSet<PEERS> {
+        self.0.looks_now().or(the_group())
+    }
+
+    fn plain_go(&self) -> PeerSet<PEERS> {
+        self.0.plain_go()
+    }
+
+    fn finds_plain(&mut self) {
+        self.0.finds_plain();
     }
 
     fn key_writes(&self) -> PeerSet<PEERS> {
@@ -1992,6 +2028,20 @@ where
     fn links_now(&self) -> PeerSet<PEERS> {
         let clients = self.1.links_now();
         self.0.links_now().or(clients).or(group_now(&self.2))
+    }
+
+    fn looks_now(&self) -> PeerSet<PEERS> {
+        let clients = self.1.looks_now();
+        self.0.looks_now().or(clients).or(the_group())
+    }
+
+    fn plain_go(&self) -> PeerSet<PEERS> {
+        self.0.plain_go().or(self.1.plain_go())
+    }
+
+    fn finds_plain(&mut self) {
+        self.0.finds_plain();
+        self.1.finds_plain();
     }
 
     fn key_writes(&self) -> PeerSet<PEERS> {
@@ -2580,7 +2630,7 @@ impl<
             Says::Nothing | Says::Written | Says::Ended(_) => None,
         };
         let given = self.given.lines().iter().filter_map(Line::until);
-        let peers = self.plane.each().flat_map(|(_, linked)| {
+        let of_link = |(_, linked): (_, &Linked<Kept<Pace>>)| {
             let query = match linked.kept.query {
                 Query::Waits(_, SaysHow { until, .. }) => Some(until),
                 Query::Nothing | Query::Written(..) | Query::Ended(_) => None,
@@ -2590,7 +2640,13 @@ impl<
                 Watch::Nothing | Watch::Says(_) => None,
             };
             query.into_iter().chain(idle)
-        });
+        };
+        #[cfg(test)]
+        assert!(
+            self.linked_of(self.times()).flat_map(of_link).min()
+                == self.plane.each().flat_map(of_link).min()
+        );
+        let peers = self.linked_of(self.times()).flat_map(of_link);
         let quiet = self.plane.quiet_until();
         [
             self.agreements.deadline(),
@@ -2669,8 +2725,8 @@ impl<
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         withdraw_own::<I, _, PEERS, _, _>(port);
-        for key in &mut self.keys {
-            key.rest(stopped);
+        for at in Index::every() {
+            self.keys.change(at).rest(stopped);
         }
         for group in &mut self.groups {
             group.rest(stopped);
@@ -2688,6 +2744,85 @@ impl<
     /// The names over the radio of the peers that have a link.
     fn links_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
         over_the_radio(self.plane.links())
+    }
+
+    /// The peers at whom a pass looks: of each other peer [`Self::finds_plain`] says what is so, and a walk
+    /// that asks for anything else leaves it out. It decides nothing ([`PeerTable`]).
+    pub(super) fn looks(&self) -> PeerSet<COUNT> {
+        if self.says != Says::Nothing {
+            return PeerSet::ALL;
+        }
+        let owed = self.agreements.looks();
+        self.plane.looks().or(self.keys.looks()).or(owed)
+    }
+
+    /// Those who may have a time, or whose watch may have something to say: [`Self::looks`], and who has a time alone.
+    pub(super) fn times(&self) -> PeerSet<COUNT> {
+        self.looks().or(self.plane.timed())
+    }
+
+    /// The linked peers that a pass does not look at: the tests ask them what it does not.
+    #[cfg(test)]
+    fn left_out(&self) -> impl Iterator<Item = PeerOf<I, COUNT>> {
+        let looks = self.looks();
+        self.plane
+            .links()
+            .filter(move |peer| !looks.has(peer.index()))
+    }
+
+    /// Those of `peers` that are linked, in their order.
+    fn linked_of(
+        &self,
+        peers: PeerSet<COUNT>,
+    ) -> impl Iterator<Item = (PeerOf<I, COUNT>, &Linked<Kept<Pace>>)> {
+        let peers = peers.each().map(PeerOf::of_index);
+        peers.filter_map(|peer| Some((peer, self.plane.linked(peer)?)))
+    }
+
+    /// Look at those that were changed: one of three is so of each ([`Found`]).
+    ///
+    /// - **Plain**: it has no link, or it carries and listens, no write of its key waits, it is owed nothing and asked
+    ///   nothing, no number of it is waited for, and its watch has neither a time nor anything to say. No walk asks it.
+    /// - **Timed**: the same, but that its watch has a time. The first deadline and the watch ask it ([`Self::times`]).
+    /// - **Other**: every walk asks it ([`Self::looks`]).
+    fn finds_plain(&mut self) {
+        self.plane.find(|linked| {
+            let kept = &linked.kept;
+            let plain = kept.carriage == Carriage::Carrying
+                && kept.sleep == Sleep::Awake
+                && kept.query == Query::Nothing
+                && !matches!(linked.numbers.hold(), Hold::Draining(_))
+                && linked.bar_owed().is_none();
+            match kept.watch {
+                _ if !plain => Found::Other,
+                Watch::Nothing => Found::Plain,
+                Watch::Out { of, .. } if linked.wants().both(of) != Priorities::EMPTY => {
+                    Found::Other
+                }
+                Watch::Out { idle: None, .. } => Found::Plain,
+                Watch::Out { idle: Some(_), .. } => Found::Timed,
+                Watch::Says(_) => Found::Other,
+            }
+        });
+        self.keys.find(|key| match key.is() {
+            KeyIs::Writing => Found::Other,
+            KeyIs::Empty | KeyIs::Installed => Found::Plain,
+        });
+        self.agreements.finds_plain();
+    }
+
+    /// [`Self::looks`] by the names over the radio.
+    fn looks_now<const PEERS: usize>(&self) -> PeerSet<PEERS> {
+        over_the_radio(self.looks().each().map(PeerOf::<I, COUNT>::of_index))
+    }
+
+    /// The names over the radio of the plain peers whose data goes ([`Self::goes`]).
+    fn plain_go<const PEERS: usize>(&self) -> PeerSet<PEERS> {
+        if self.radio.air != Air::Here || self.plane.is_quiet() {
+            return PeerSet::EMPTY;
+        }
+        let looks = self.looks();
+        over_the_radio(self.plane.links().filter(|peer| !looks.has(peer.index())))
     }
 
     /// The names over the radio of the peers of whose key a write may wait.
@@ -2723,9 +2858,15 @@ impl<
 
     /// Whether a client whose data goes sleeps.
     pub(super) fn sleeper(&self) -> Sleeper {
-        let sleeps = self.plane.each().any(|(_, linked)| {
+        let sleeps = |(_, linked): (_, &Linked<Kept<Pace>>)| {
             linked.kept.carriage == Carriage::Carrying && linked.kept.sleep != Sleep::Awake
-        });
+        };
+        #[cfg(test)]
+        assert_eq!(
+            self.linked_of(self.looks()).any(sleeps),
+            self.plane.each().any(sleeps)
+        );
+        let sleeps = self.linked_of(self.looks()).any(sleeps);
         if sleeps { Sleeper::One } else { Sleeper::None }
     }
 
@@ -2816,7 +2957,7 @@ impl<
         if self.plane.is_quiet() {
             return Goes::Nothing;
         }
-        let key = peer.index().entry(&self.keys).is();
+        let key = self.keys.place(peer.index()).is();
         let linked = self.plane.linked(peer);
         match linked.and_then(|linked| linked.kept.passes(self.radio.air, key)) {
             None => Goes::Nothing,
@@ -2836,7 +2977,7 @@ impl<
     fn sealed(&self, peer: PeerOf<I, COUNT>) -> bool {
         self.plane.link_of(peer).is_some_and(|link| {
             link.management == FrameProtection::Unprotected
-                || peer.index().entry(&self.keys).is() == KeyIs::Installed
+                || self.keys.place(peer.index()).is() == KeyIs::Installed
         })
     }
 
@@ -2937,25 +3078,47 @@ impl<
     /// Once a pass: the sets are compared, and the agreements are read only as the first of them may
     /// have been idle for too long.
     pub(super) fn watched(&mut self, peer: PeerOf<I, COUNT>, now: Instant) {
-        let goes = self.goes(peer) == Goes::All && self.sealed(peer);
-        let Some(linked) = self.plane.linked_mut(peer) else {
-            return;
-        };
-        let Watch::Out { of, idle } = linked.kept.watch else {
-            return;
-        };
-        if idle.is_some_and(|until| until <= now) {
-            let over = linked.idle(of, now);
-            if over != Priorities::EMPTY {
-                linked.kept.watch = Watch::Says(Watched::Idle(over));
-                return;
-            }
-            let idle = linked.idle_until(of);
-            linked.kept.watch = Watch::Out { of, idle };
+        // To change it is to have it looked at again: it is read first.
+        if let Some(next) = self.watch_next(peer, now)
+            && let Some(linked) = self.plane.linked_mut(peer)
+        {
+            linked.kept.watch = next;
         }
+    }
+
+    /// What the watch of `peer` is at `now`, where it is another than it was.
+    fn watch_next(&self, peer: PeerOf<I, COUNT>, now: Instant) -> Option<Watch> {
+        let goes = self.goes(peer) == Goes::All && self.sealed(peer);
+        let linked = self.plane.linked(peer)?;
+        let Watch::Out { of, idle } = linked.kept.watch else {
+            return None;
+        };
+        let over = match idle {
+            Some(until) if until <= now => linked.idle(of, now),
+            Some(_) | None => Priorities::EMPTY,
+        };
         let wants = linked.wants().both(of);
-        if goes && wants != Priorities::EMPTY {
-            linked.kept.watch = Watch::Says(Watched::Wants(wants));
+        if over != Priorities::EMPTY {
+            Some(Watch::Says(Watched::Idle(over)))
+        } else if goes && wants != Priorities::EMPTY {
+            Some(Watch::Says(Watched::Wants(wants)))
+        } else if idle.is_some_and(|until| until <= now) {
+            let idle = linked.idle_until(of);
+            Some(Watch::Out { of, idle })
+        } else {
+            None
+        }
+    }
+
+    /// Whoever is not among [`Self::times`] has nothing to say at `now`.
+    #[cfg(test)]
+    pub(super) fn watched_all(&self, now: Instant) {
+        let times = self.times();
+        for peer in self.plane.links().filter(|peer| !times.has(peer.index())) {
+            assert!(
+                self.watch_next(peer, now).is_none(),
+                "{peer:?} was not looked at"
+            );
         }
     }
 
@@ -3004,7 +3167,7 @@ impl<
                 (RuleIs::Off, _) => false,
                 (RuleIs::Set(_), LinkProtection::Open) => true,
                 (RuleIs::Set(_), LinkProtection::Ccmp) => {
-                    peer.index().entry(&self.keys).is() == KeyIs::Installed
+                    self.keys.place(peer.index()).is() == KeyIs::Installed
                 }
             };
         !self.named(queue) && keyed && !matches!(self.goes(peer), Goes::Again(_) | Goes::Reply)
@@ -3103,8 +3266,14 @@ impl<
             return;
         }
         let last = self.served.index().get();
-        let behind = self.plane.links().filter(|peer| peer.index().get() > last);
-        let before = self.plane.links().filter(|peer| peer.index().get() <= last);
+        let peers = || self.linked_of(self.looks()).map(|(peer, _)| peer);
+        let behind = peers().filter(|peer| peer.index().get() > last);
+        let before = peers().filter(|peer| peer.index().get() <= last);
+        #[cfg(test)]
+        for peer in self.left_out() {
+            let owed = self.owes(peer, |_| true, || OnAir::Nothing);
+            assert!(owed.is_none(), "{peer:?} was not looked at");
+        }
         let next = behind.chain(before).find_map(|peer| {
             Some((
                 peer,
@@ -3134,7 +3303,7 @@ impl<
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
         let query = self.query(peer);
-        let key = peer.index().slot(&mut self.keys);
+        let key = self.keys.change(peer.index());
         let key = (key.at(), key.transmit());
         let (kind, category) = owed.kind();
         let id = self.names.next(kind);
@@ -3240,7 +3409,7 @@ impl<
         if !self.lines().all(Line::is_empty) {
             self.look_at_lines(port, now);
         }
-        for peer in self.plane.links() {
+        for peer in self.looks().each().map(PeerOf::of_index) {
             if let Query::Waits(_, SaysHow { until, .. }) = self.query(peer)
                 && until <= now
             {
@@ -3381,7 +3550,7 @@ impl<
         for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 let peer = Self::peer_at(peer);
-                if peer.index().entry(&self.keys).is() != KeyIs::Writing {
+                if self.keys.place(peer.index()).is() != KeyIs::Writing {
                     gives.insert(peer.queue(tid).id());
                 }
             }
@@ -3593,7 +3762,7 @@ impl<
         if I::ROLE == VifRole::AccessPoint {
             self.say_more(port, list, more);
         }
-        let installed = |peer: PeerOf<I, COUNT>| peer.index().entry(&self.keys).installed();
+        let installed = |peer: PeerOf<I, COUNT>| self.keys.place(peer.index()).installed();
         let ends = self.plane.ends_on(on);
         let came = port.on_channel(|port, on| {
             // Asked of the one frame that the port has at the head.
@@ -3716,7 +3885,7 @@ impl<
             OwnKind::Request(tid) => linked.request_ended(tid, fate),
             OwnKind::Empty => linked.kept.replied(fate),
             OwnKind::Ask(tid) => {
-                let key = peer.index().entry(&self.keys).is();
+                let key = self.keys.place(peer.index()).is();
                 let sleep = linked.kept.passes(self.radio.air, key);
                 linked.kept.ask_ended(&mut linked.numbers, tid, fate, sleep);
             }
@@ -3731,7 +3900,7 @@ impl<
         next: Option<KeyRoom>,
     ) -> Option<EmptyKeyRoom> {
         self.writes.insert(peer.index());
-        peer.index().slot(&mut self.keys).next(next)
+        self.keys.change(peer.index()).next(next)
     }
 
     /// `peer`'s key that waits is written, once its air is quiet: a removal and the next key's
@@ -3750,7 +3919,7 @@ impl<
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        if peer.index().entry(&self.keys).is() != KeyIs::Writing {
+        if self.keys.place(peer.index()).is() != KeyIs::Writing {
             self.writes.remove(peer.index());
             return None;
         }
@@ -3763,14 +3932,14 @@ impl<
         let mut last: Option<Keyed> = None;
         // A removal and the next key's installation at most.
         for _ in 0..2 {
-            let Some(keyed) = peer.index().slot(&mut self.keys).write(port) else {
+            let Some(keyed) = self.keys.change(peer.index()).write(port) else {
                 break;
             };
             // What the port holds unpublished was written under the old
             // key: it takes the numbers of the one that replaces it, or is
             // withdrawn, its numbers back. Nothing is published between a
             // removal and the installation after it.
-            let next = peer.index().entry(&self.keys).is();
+            let next = self.keys.place(peer.index()).is();
             match (last.map(|last| last.written), keyed.written, next) {
                 (None, KeyWritten::Removed, KeyIs::Writing) => {}
                 (Some(KeyWritten::Removed), KeyWritten::Installed, _) => {
@@ -3856,7 +4025,7 @@ impl<
         };
         for tid in WmmUserPriority::ALL {
             let queue = peer.queue(tid);
-            let air = peer.index().slot(&mut self.keys).air();
+            let air = self.keys.change(peer.index()).air();
             let renumbered = match (air, self.plane.linked_mut(peer)) {
                 (KeyAir::Quiet(Some(numbers)), Some(linked)) => {
                     linked.renumber(queue.id(), port, numbers)
@@ -3868,7 +4037,7 @@ impl<
             }
         }
         // What lies of the peer's in the interface's own lists goes on as its data does.
-        let key = peer.index().slot(&mut self.keys);
+        let key = self.keys.change(peer.index());
         for list in TxList::own(I::ROLE) {
             port.rewrite(list, |record, mpdu| {
                 if record.link == serial
@@ -3904,11 +4073,17 @@ impl<
     where
         P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     {
-        for (peer, linked) in self.plane.each_mut() {
-            let Some(tids) = linked.numbers.tids_mut() else {
-                continue;
-            };
-            let Hold::Draining(tid) = tids.hold else {
+        #[cfg(test)]
+        for peer in self.left_out() {
+            let hold = self.plane.linked(peer).map(|linked| linked.numbers.hold());
+            assert!(
+                !matches!(hold, Some(Hold::Draining(_))),
+                "{peer:?} was not looked at"
+            );
+        }
+        for peer in self.looks().each().map(PeerOf::of_index) {
+            let hold = self.plane.linked(peer).map(|linked| linked.numbers.hold());
+            let Some(Hold::Draining(tid)) = hold else {
                 continue;
             };
             // None of its numbers waits in the port or is on the air.
@@ -3917,7 +4092,10 @@ impl<
             if now.laid.get() != 0 || now.lent.get() != 0 {
                 continue;
             }
-            tids.hold = Hold::Named(tid, tids.next(tid));
+            let linked = self.plane.linked_mut(peer);
+            if let Some(tids) = linked.and_then(|linked| linked.numbers.tids_mut()) {
+                tids.hold = Hold::Named(tid, tids.next(tid));
+            }
         }
     }
 }

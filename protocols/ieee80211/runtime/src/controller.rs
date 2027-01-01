@@ -75,8 +75,12 @@ pub trait Above<'id, R: Roles<'id>, T, S> {
     /// The right to have all that is under the port taken down.
     type Down;
 
-    /// The application's next command.
-    fn command(&mut self) -> Option<Command<'id, R::Ask>>;
+    /// Give the application's next command to `takes`, if it has one: what the controller said of it. What the command is
+    /// lent lies where the application asked.
+    fn command(
+        &mut self,
+        takes: impl FnOnce(Command<'id, R::Ask<'_>>) -> Result<(), R::Refused>,
+    ) -> Option<Result<(), R::Refused>>;
     /// The controller did not take it.
     fn refused(&mut self, refused: R::Refused);
     fn told(&mut self, told: R::Told);
@@ -175,10 +179,10 @@ where
         radio = Signal::Raised;
     }
     controller.due(now, beside.events);
-    if let Some(command) = above.command() {
+    if let Some(taken) = above.command(|command| controller.command(command)) {
         // Another may lie behind it, which nobody will tell of again.
         again = Signal::Raised;
-        if let Err(refused) = controller.command(command) {
+        if let Err(refused) = taken {
             above.refused(refused);
         }
     }

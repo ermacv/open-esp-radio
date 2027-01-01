@@ -10,7 +10,6 @@ description = "An application that is a Wi-Fi station: it joins its network, lea
 
 [dependencies]
 oer = { path = "../../oer", features = ["host-link", "station"] }
-oer-portable-memory-hand-over = { path = "../../portable/memory/hand-over" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
 embassy-futures = "0.1.2"
 heapless = "0.9.3"
@@ -19,6 +18,12 @@ heapless = "0.9.3"
 oer-portable-memory-placement = { path = "../../portable/memory/placement" }
 
 [dev-dependencies]
+oer-portable-memory-hand-over = { path = "../../portable/memory/hand-over" }
+oer-protocols-ieee80211-core-controller = { path = "../../protocols/ieee80211/core/controller" }
+oer-protocols-ieee80211-core-upper-mac = { path = "../../protocols/ieee80211/core/upper-mac" }
+oer-protocols-ieee80211-testing-model = { path = "../../protocols/ieee80211/testing/model" }
+oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../protocols/ieee802/wire" }
 oer-portable-time-model = { path = "../../portable/time/model" }
 
 [lints]

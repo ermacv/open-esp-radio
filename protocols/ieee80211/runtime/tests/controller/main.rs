@@ -31,6 +31,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
 /// More than the failures that a search makes: each spends one attempt.
 static ENOUGH: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(4).unwrap()));
+static ONCE: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::MIN));
 static TWICE: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(2).unwrap()));
 /// The same with a pause in which a test may do something.
 static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
@@ -361,14 +362,16 @@ fn a_connect_begins_the_attempts_anew() {
     assert_eq!(shown.told, [Told::Linked, refused]);
 }
 
-/// The attempts go on with the network that was named last, in a pause between two of them too, and a run
-/// that ended keeps it.
+/// A Connect to a network that is nowhere ends by a Disconnect alone, and the next one is to another: the attempts behind it
+/// are for that, and a run that ended keeps it.
 #[test]
-fn the_attempts_are_for_the_network_named_last() {
+fn the_attempts_are_for_the_network_of_the_last_connect() {
     let script = [
         Do::Names(false),
         Do::Connect,
+        Do::Disconnect,
         Do::Names(true),
+        Do::Connect,
         Do::Waits(1_000),
         Do::Stops,
     ];
@@ -376,7 +379,51 @@ fn the_attempts_are_for_the_network_named_last() {
         after: BEHIND_A_LINK,
     };
     let told = runs(&ENDLESS, &script).told;
-    assert_eq!(told, [Told::Linked, interrupted, Told::LinkedAgain]);
+    let behind = [Told::Linked, interrupted, Told::LinkedAgain];
+    let [replaced, disconnected, linked @ ..] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(
+        (replaced, disconnected),
+        (&Told::Replaced, &Told::Disconnected)
+    );
+    assert_eq!(linked, behind);
+}
+
+/// Right behind the end of a Disconnect, and behind a station that was given up, a Connect is taken, to another network too:
+/// what the machine has left to do of the last one is waited for, and is no failure.
+#[test]
+fn a_connect_behind_an_end_is_taken_to_another_network() {
+    let given_up = [Do::Names(false), Do::Connect, Do::Names(true), Do::Connect];
+    let shown = runs(&ONCE, &given_up);
+    assert!(
+        matches!(shown.told[..], [Told::GivenUp(_), Told::Linked]),
+        "{:?}",
+        shown.told
+    );
+    let left = [
+        Do::Connect,
+        Do::Disconnect,
+        Do::Names(false),
+        Do::Connect,
+        Do::Names(true),
+        Do::Connect,
+    ];
+    let shown = runs(&ONCE, &left);
+    let told = &shown.told[..];
+    assert!(
+        matches!(
+            told,
+            [
+                Told::Linked,
+                Told::Disconnected,
+                Told::GivenUp(_),
+                Told::Linked
+            ]
+        ),
+        "{told:?}"
+    );
+    assert_eq!(shown.failed, [], "the next network is not tried twice");
 }
 
 /// A scan is of a linked station, and the link stays.

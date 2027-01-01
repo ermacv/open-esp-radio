@@ -21,6 +21,12 @@ static POLICY: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(1).unwrap())
 
 /// What each side showed of its links.
 fn meeting(station: Network, access_point: Network) -> (Shown, Shown) {
+    let joins = [Do::Connect, Do::Waits(20_000), Do::Disconnect];
+    meeting_by(&joins, station, access_point)
+}
+
+/// The same, the station's application being `joins`.
+fn meeting_by(joins: &[Do], station: Network, access_point: Network) -> (Shown, Shown) {
     let plan = |script, network, ether: End| Plan {
         by: By::Engine,
         script,
@@ -35,7 +41,6 @@ fn meeting(station: Network, access_point: Network) -> (Shown, Shown) {
         silence: FOREVER,
         talks: 0,
     };
-    let joins: &[Do] = &[Do::Connect, Do::Waits(20_000), Do::Disconnect];
     let serves: &[Do] = &[Do::Start, Do::Waits(25_000)];
     let (station, own, _) = ether::meet(
         None,
@@ -95,4 +100,36 @@ fn the_end_of_the_transition_goes_from_one_application_to_the_other() {
         let (joins, _) = meeting(Network::Wpa2AndWpa3, network);
         assert_eq!(joins.told, told);
     }
+}
+
+/// What was told of a network's transition stands for a Connect to the same one, and the link behind that says nothing of it
+/// again. With one to another network the application is told that nothing is said of that.
+#[test]
+fn what_was_told_of_a_transition_is_of_its_network() {
+    let joins = [
+        Do::Connect,
+        Do::Waits(5_000),
+        Do::Disconnect,
+        Do::Connect,
+        Do::Waits(5_000),
+        Do::Disconnect,
+        Do::Names(false),
+        Do::Connect,
+        Do::Waits(5_000),
+    ];
+    let (joins, _) = meeting_by(&joins, Network::Wpa2AndWpa3, Network::TransitionOver);
+    let [went @ .., Told::GivenUp(_)] = &joins.told[..] else {
+        panic!("{:?}", joins.told);
+    };
+    assert_eq!(
+        went,
+        [
+            Told::Linked,
+            Told::TransitionOver,
+            Told::Disconnected,
+            Told::Linked,
+            Told::Disconnected,
+            Told::TransitionUnsaid,
+        ]
+    );
 }

@@ -1,12 +1,11 @@
 //! The task that has the radio's controller, on the application's level, and what an application asks it
 //! by.
 //!
-//! **An application has four ends** ([`Asks`]), one a kind of question, each spent while its question is in
-//! work: so it asks one thing of a kind at a time by the types, and a Disconnect while its Connect is out.
-//! It sees no lane, no ticket and no proof.
+//! **An application has a handle and a watch** ([`Station`](crate::handles::Station), [`StationWatch`]), and sees no lane, no
+//! ticket and no proof. What carries its commands here is a [`Desk`], an exchange a kind of question.
 //!
 //! The [radio's stop](program::RadioStop) ends the installation and all that is under the port, and the next one is there at once, its
-//! radio off: the network is named anew, and a Connect makes the whole start.
+//! radio off: a Connect makes the whole start.
 
 use core::convert::Infallible;
 use core::marker::PhantomData;
@@ -28,8 +27,8 @@ use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy, Statio
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::permission::kind;
 use oer_protocols_ieee80211_core_controller::station::{
-    Connected, Link, StationAlone, StationAsk, StationFailure, StationParts, StationPermissions,
-    StationPolicy, StationRefusal, StationRefused, StationTold,
+    Connected, Link, StationAlone, StationAsk, StationAsked, StationFailure, StationParts,
+    StationPermissions, StationPolicy, StationRefusal, StationRefused, StationTold,
 };
 use oer_protocols_ieee80211_core_controller::{Controller, PortChannel};
 use oer_protocols_ieee80211_core_datapath::engine::{
@@ -38,8 +37,8 @@ use oer_protocols_ieee80211_core_datapath::engine::{
 use oer_protocols_ieee80211_core_installation::keeper::RadioTickets;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    AirStands, BeaconsStand, GroupCapacity, StaConfig, StaProfile, StaProfileRefused, StaRxError,
-    StaTypes, Station, StationPermits, StationResources, StationRoom,
+    AirStands, BeaconsStand, GroupCapacity, StaConfig, StaProfile, StaRxError, StaTypes, Station,
+    StationPermits, StationResources, StationRoom,
 };
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -47,14 +46,13 @@ use oer_protocols_radio_contracts_installation::Child;
 
 use crate::asks::{InWork, Permit, give};
 use crate::controller::StationLanes;
+use crate::handles::{self, StationWatch};
 use crate::heard::ControllerUnits;
 use crate::program::{self, Installation, Installed, Path, RadioStopAnswers, Whole};
 use crate::radio::{self, RadioTicket};
 use crate::secret::{self, Making};
 use crate::station::{self, StationTicket};
 
-/// Whether a station took its network's name and secret; else they come back.
-pub type Named<K> = Result<(), StaProfileRefused<K>>;
 /// What a Connect came to, or why the station did not take it.
 pub type ConnectEnd = Result<Connected, StationRefusal>;
 
@@ -62,8 +60,8 @@ pub type ConnectEnd = Result<Connected, StationRefusal>;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Standing {
     pub link: LinkStands,
-    /// Whether the network said that each of its access points has WPA3: who keeps the profile keeps
-    /// WPA3 alone from then on.
+    /// Whether the network of the last Connect said that each of its access points has WPA3: who keeps the network
+    /// keeps WPA3 alone of it from then on.
     pub transition: Transition,
     /// How the station reads the beacons of its link: open without one.
     pub beacons: BeaconsStand,
@@ -122,29 +120,14 @@ pub enum LinkStands {
 
 /// The places of an application's questions, each with that of its answers.
 pub struct Desk<K> {
-    network: Exchange<StaProfile<K>, Named<K>>,
-    connect: Exchange<(), ConnectEnd>,
+    connect: Exchange<StaProfile<K>, ConnectEnd>,
     disconnect: Exchange<(), ()>,
     standing: Exchange<(), Standing>,
 }
 
-/// The application's ends.
-pub struct Asks<'d, K> {
-    /// Name the network of the next Connect. A linked station takes none.
-    pub network: Asking<'d, StaProfile<K>, Named<K>>,
-    /// Link the station to it. It is answered as a link stands, or as the policy has no attempt left.
-    pub connect: Asking<'d, (), ConnectEnd>,
-    /// End its link, and its Connect.
-    pub disconnect: Asking<'d, (), ()>,
-    /// Where the station stands, once that is not what was answered last: the last state alone, of those
-    /// that came between.
-    pub standing: Asking<'d, (), Standing>,
-}
-
 /// The ends of the task that answers it.
 pub struct Answers<'d, K> {
-    network: Answering<'d, StaProfile<K>, Named<K>>,
-    connect: Answering<'d, (), ConnectEnd>,
+    connect: Answering<'d, StaProfile<K>, ConnectEnd>,
     disconnect: Answering<'d, (), ()>,
     standing: Answering<'d, (), Standing>,
 }
@@ -153,34 +136,35 @@ impl<K> Desk<K> {
     /// The places, empty.
     pub const fn new() -> Self {
         Self {
-            network: Exchange::new(),
             connect: Exchange::new(),
             disconnect: Exchange::new(),
             standing: Exchange::new(),
         }
     }
 
-    /// The application's ends and its answerer's.
-    pub fn split(&mut self) -> (Asks<'_, K>, Answers<'_, K>) {
-        let (ask_network, network) = self.network.split();
+    /// The application's handle with its watch, and the ends of the task that answers them.
+    pub fn split(&mut self) -> (Handles<'_, K>, Answers<'_, K>) {
         let (ask_connect, connect) = self.connect.split();
         let (ask_disconnect, disconnect) = self.disconnect.split();
         let (ask_standing, standing) = self.standing.split();
         (
-            Asks {
-                network: ask_network,
-                connect: ask_connect,
-                disconnect: ask_disconnect,
-                standing: ask_standing,
+            Handles {
+                station: handles::Station::new(ask_connect, ask_disconnect),
+                watch: StationWatch::new(ask_standing),
             },
             Answers {
-                network,
                 connect,
                 disconnect,
                 standing,
             },
         )
     }
+}
+
+/// What an application has of a station.
+pub struct Handles<'d, K> {
+    pub station: handles::Station<'d, K>,
+    pub watch: StationWatch<'d>,
 }
 
 impl<K> Default for Desk<K> {
@@ -376,28 +360,6 @@ pub(crate) struct Application<'t, 'p, X: Composed, W> {
     drops: &'t mut W,
 }
 
-impl<X: Composed, W> Application<'_, '_, X, W> {
-    /// Have `takes` take the network that is named, if one is, and answer.
-    pub(crate) fn names(
-        &mut self,
-        takes: impl FnOnce(StaProfile<Caps<X>>) -> Named<Caps<X>>,
-        cx: &mut Context<'_>,
-    ) {
-        if self.answers.network.poll_arrived(cx).is_ready()
-            && let Some(reply) = self.answers.network.try_next()
-        {
-            let (_, named) = reply.answer(|profile| {
-                let named = takes(profile);
-                let taken = named.is_ok();
-                (named, taken)
-            });
-            if named {
-                self.book.transition(Transition::Unsaid);
-            }
-        }
-    }
-}
-
 impl<'r, 'id, 'p, X, W, S> program::Application<'id, Alone<'r, 'id, 'p, X>, S>
     for Application<'_, 'p, X, W>
 where
@@ -426,23 +388,23 @@ where
         next
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    fn names<T, D>(
+    fn command(
         &mut self,
-        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 'p, X>, T, D>,
-        cx: &mut Context<'_>,
-    ) {
-        self.names(|profile| controller.set_profile(profile), cx);
-    }
-
-    fn command(permits: &mut Permits<'id>, next: Next) -> Option<StationAsk<'id>> {
-        Some(match next {
-            Next::Connect => StationAsk::Connect(permits.connect.take()?),
-            Next::Disconnect => StationAsk::Disconnect(permits.disconnect.take()?),
-        })
+        permits: &mut Permits<'id>,
+        next: Next,
+        takes: impl FnOnce(StationAsk<'_, 'id, Caps<X>>) -> Result<(), StationRefused<'id>>,
+    ) -> Option<Result<(), StationRefused<'id>>> {
+        match next {
+            // It lies there until it is answered, and the controller has its copy of the network.
+            Next::Connect => self.answers.connect.look(|network| {
+                let permission = permits.connect.take()?;
+                Some(takes(StationAsk::Connect(permission, network)))
+            })?,
+            Next::Disconnect => {
+                let permission = permits.disconnect.take()?;
+                Some(takes(StationAsk::Disconnect(permission)))
+            }
+        }
     }
 
     fn refused(
@@ -451,17 +413,17 @@ where
         StationRefused { ask, why }: StationRefused<'id>,
     ) {
         match ask {
-            StationAsk::Connect(permission) => {
+            StationAsked::Connect(permission) => {
                 permits.connect = Permit::Here(permission);
                 give(&mut self.answers.connect, Err(why));
             }
             // It is refused as the station goes down, which ends its link too.
-            StationAsk::Disconnect(permission) => {
+            StationAsked::Disconnect(permission) => {
                 permits.disconnect = Permit::Here(permission);
                 give(&mut self.answers.disconnect, ());
             }
             // Nobody asks for one.
-            StationAsk::Scan(_) => {}
+            StationAsked::Scan(_) => {}
         }
     }
 
@@ -495,6 +457,7 @@ where
                 self.book.link(LinkStands::GivenUp(why));
             }
             StationTold::TransitionOver => self.book.transition(Transition::Over),
+            StationTold::TransitionUnsaid => self.book.transition(Transition::Unsaid),
             StationTold::Beacons(beacons) => self.book.beacons(beacons),
             StationTold::Air(air) => self.book.air(air),
             // Nobody asks for one.

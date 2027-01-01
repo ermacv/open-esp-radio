@@ -109,8 +109,8 @@ pub trait Roles<'id>: Sealed {
     type Parts;
     type Channel: InstanceChannel;
     type ArbiterPath: PoolPath;
-    /// What the application asks of them.
-    type Ask;
+    /// What the application asks of them, with what it lends for that.
+    type Ask<'a>;
     /// What was not taken, with why.
     type Refused;
     /// The application's permissions, one a kind of [`Self::Ask`].
@@ -141,7 +141,7 @@ pub trait Roles<'id>: Sealed {
     #[doc(hidden)]
     fn permissions(&self) -> Self::Permissions;
     #[doc(hidden)]
-    fn command(&mut self, ask: Self::Ask, life: Stays) -> Result<(), Self::Refused>;
+    fn command(&mut self, ask: Self::Ask<'_>, life: Stays) -> Result<(), Self::Refused>;
     /// Nobody wants any of them any more.
     #[doc(hidden)]
     fn goes_down(&mut self);
@@ -369,7 +369,7 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     /// # Errors
     ///
     /// The role does not take it: it comes back, and nothing changed. A shutdown is always taken.
-    pub fn command(&mut self, command: Command<'id, R::Ask>) -> Result<(), R::Refused> {
+    pub fn command(&mut self, command: Command<'id, R::Ask<'_>>) -> Result<(), R::Refused> {
         match command {
             Command::Role(ask) => {
                 let life = match self.life {

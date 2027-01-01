@@ -27,6 +27,7 @@ oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn" }
 oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 
 [dev-dependencies]
+embassy-futures = "0.1.2"
 oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap", features = ["test-support"] }
 oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-protocols-ieee80211-wire = { path = "../wire" }

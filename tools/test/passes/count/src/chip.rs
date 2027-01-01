@@ -170,6 +170,7 @@ pub(crate) struct Chip<'a> {
     chosen: (u32, u32),
     /// The function that asks what the air ended.
     aired: Option<u32>,
+    pauses: Vec<u32>,
     cycles: u32,
 }
 
@@ -243,6 +244,7 @@ impl<'a> Chip<'a> {
             mark: image.mark,
             chosen,
             aired,
+            pauses: image.pauses(),
             cycles: 0,
         }
     }
@@ -394,6 +396,9 @@ impl Bus for Chip<'_> {
             let ended = u32::try_from(self.airs()).unwrap_or(u32::MAX);
             registers.set(Reg::A0, ended);
             return Called::Taken;
+        }
+        if self.pauses.contains(&target.get()) {
+            return Called::Paused;
         }
         Called::NotTaken
     }

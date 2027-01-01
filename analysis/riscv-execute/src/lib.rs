@@ -16,6 +16,7 @@ mod atomic;
 mod base;
 mod float;
 mod memory;
+mod ready;
 mod runs;
 mod stack;
 #[cfg(test)]
@@ -31,10 +32,11 @@ use memory::Fault;
 use oer_analysis_riscv_decode::{
     Access, AccessKind, Computation, Csr, CsrOp, Extend, Extension, Float, Flow, Input,
     Instruction, Length, LoadWidth, LongerThan32Bits, Memory as Accesses, Operand, Target,
-    Trap as DecodedTrap, TrapReturn, Width, decode, length,
+    Trap as DecodedTrap, TrapReturn, Value, Width, decode, length,
 };
 use oer_portable_values_address_space::{Address, Image};
 use oer_portable_values_bounded::bits::U8;
+use ready::{Instructions, Ready};
 use std::collections::BTreeMap;
 
 /// Its value's bits: the low `bytes` of a word.
@@ -78,6 +80,9 @@ pub enum Stored {
 /// The bus's answer to a transfer of control.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Called {
+    /// The code at the target runs, and the run stops before it
+    /// ([`Stop::Before`]): its owner looks at it there and goes on.
+    Paused,
     /// The bus ran the callee itself, its results in the registers: the
     /// run goes on at `ra`, as after the callee's return.
     Taken,
@@ -211,6 +216,8 @@ pub enum Stop {
     AtomicOnBus { address: Address<Image> },
     /// The bus has no such control register.
     NoCsr { csr: u16 },
+    /// The bus asked to stop where control was transferred to.
+    Before,
     /// The step budget ran out.
     Budget,
 }
@@ -241,6 +248,14 @@ pub enum End {
     },
 }
 
+/// Where a run goes behind an instruction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Went {
+    On,
+    /// On, but the bus asked to stop there first.
+    ToAPause,
+}
+
 /// A sentinel that a segment holds: a return there could not be told from
 /// a jump.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -262,6 +277,8 @@ pub struct Machine {
     arrivals: BTreeMap<Address<Image>, (Address<Image>, Registers)>,
     /// The word that `lr.w` reserved.
     reserved: Option<Address<Image>>,
+    /// What it has decoded of its code.
+    instructions: Instructions,
 }
 
 impl Machine {
@@ -283,6 +300,7 @@ impl Machine {
         }
         let mut registers = Registers::new();
         registers.set(Reg::RA, sentinel.get());
+        let instructions = Instructions::of(&memory);
         Ok(Self {
             memory,
             registers,
@@ -291,6 +309,7 @@ impl Machine {
             runs,
             arrivals: BTreeMap::new(),
             reserved: None,
+            instructions,
         })
     }
 
@@ -305,11 +324,6 @@ impl Machine {
     pub fn go_on_at(&mut self, pc: Address<Image>) {
         self.arrivals.clear();
         self.pc = pc;
-    }
-
-    /// The memory, for an owner that writes into it beside the run.
-    pub const fn memory_mut(&mut self) -> &mut Memory {
-        &mut self.memory
     }
 
     /// The registers, for the entry's arguments.
@@ -345,7 +359,14 @@ impl Machine {
                 };
             }
             match self.step(bus, watch) {
-                Ok(()) => steps = steps.saturating_add(1),
+                Ok(Went::On) => steps = steps.saturating_add(1),
+                Ok(Went::ToAPause) => {
+                    return End::Stopped {
+                        pc: self.pc,
+                        stop: Stop::Before,
+                        steps: steps.saturating_add(1),
+                    };
+                }
                 Err(stop) => {
                     return End::Stopped {
                         pc: self.pc,
@@ -361,9 +382,19 @@ impl Machine {
     /// its access and its computations, each computed by the one
     /// arithmetic of the integer operations. The program counter moves
     /// only when it completes.
-    fn step(&mut self, bus: &mut impl Bus, watch: &mut impl Watch) -> Result<(), Stop> {
-        let (instruction, length, parcel) = self.fetch()?;
+    fn step(&mut self, bus: &mut impl Bus, watch: &mut impl Watch) -> Result<Went, Stop> {
         let pc = self.pc;
+        let Ready {
+            instruction,
+            flow,
+            memory,
+            value,
+            length,
+            parcel,
+        } = match self.instructions.get(pc) {
+            Some(ready) => ready,
+            None => self.fetch()?,
+        };
         watch.runs(pc, length);
         // The next instruction's address is the machine's word, wrapping
         // at 2^32 as RV32's program counter does.
@@ -376,13 +407,16 @@ impl Machine {
         if let Instruction::Wfi = instruction {
             return Err(Stop::Wfi);
         }
-        // An instruction reads its sources before it writes: they are
-        // read from the registers as they stood at its start.
-        let registers = self.registers.integers();
-        let r = |register| registers.read(register);
+        // An instruction reads its sources before it writes. What loads computes nothing but the stack's pointer, which no
+        // list of a stack form has, so the one reading beside a writing is that of a form with two computations, below.
+        macro_rules! r {
+            ($register:expr) => {
+                self.registers.read($register)
+            };
+        }
         // A returning stack form loads its list first.
         let mut returns = None;
-        match instruction.flow() {
+        match flow {
             // `unimp` is the encoding defined illegal: it ends as every
             // parcel outside the set ends.
             Flow::Trap(DecodedTrap::Illegal) => return Err(Stop::Undecoded { parcel }),
@@ -395,7 +429,7 @@ impl Machine {
                 let target = match target {
                     Target::Direct { offset } => pc.get().wrapping_add(offset.as_u32()),
                     Target::Indirect { base, offset } => {
-                        r(base)?.wrapping_add(offset.as_u32()) & !1
+                        r!(base)?.wrapping_add(offset.as_u32()) & !1
                     }
                 };
                 return self.transfer(
@@ -406,8 +440,8 @@ impl Machine {
                 );
             }
             Flow::Return { through } => {
-                if instruction.memory() == Accesses::None {
-                    return self.transfer(Address::new(r(through)? & !1), Reg::ZERO, next, bus);
+                if memory == Accesses::None {
+                    return self.transfer(Address::new(r!(through)? & !1), Reg::ZERO, next, bus);
                 }
                 returns = Some(through);
             }
@@ -417,16 +451,16 @@ impl Machine {
                 right,
                 offset,
             } => {
-                self.pc = Address::new(if comparison.evaluate(r(left)?, r(right)?) {
+                self.pc = Address::new(if comparison.evaluate(r!(left)?, r!(right)?) {
                     pc.get().wrapping_add(offset.as_u32())
                 } else {
                     next
                 });
-                return Ok(());
+                return Ok(Went::On);
             }
             Flow::Next => {}
         }
-        match instruction.memory() {
+        match memory {
             Accesses::None => {}
             Accesses::Access(Access {
                 base,
@@ -435,7 +469,7 @@ impl Machine {
             }) => {
                 // The base register's word and the displacement, wrapping:
                 // the access's address.
-                let address = Address::new(r(base)?.wrapping_add(displacement.cast_unsigned()));
+                let address = Address::new(r!(base)?.wrapping_add(displacement.cast_unsigned()));
                 let (attempt, octets) = match kind {
                     AccessKind::Load { width, .. } => (Attempt::Load, width.width().bytes()),
                     AccessKind::LoadReserved { .. } => (Attempt::Load, 4),
@@ -463,17 +497,26 @@ impl Machine {
                     AccessKind::Store {
                         from: Register::Integer(src),
                         width,
-                    } => self.store(address, width, r(src)?, bus)?,
+                    } => {
+                        let value = r!(src)?;
+                        self.store(address, width, value, bus)?;
+                    }
                     AccessKind::LoadReserved { into } => {
                         let value = self.load_reserved(address)?;
                         self.registers.set(into, value);
                     }
                     AccessKind::StoreConditional { from, result } => {
-                        let failed = self.store_conditional(address, r(from)?)?;
+                        let failed = {
+                            let value = r!(from)?;
+                            self.store_conditional(address, value)?
+                        };
                         self.registers.set(result, u32::from(failed));
                     }
                     AccessKind::Atomic { op, from, into } => {
-                        let old = self.atomic(address, op, r(from)?)?;
+                        let old = {
+                            let with = r!(from)?;
+                            self.atomic(address, op, with)?
+                        };
                         self.registers.set(into, old);
                     }
                     AccessKind::Load {
@@ -486,13 +529,16 @@ impl Machine {
                     AccessKind::Store {
                         from: Register::Float(src),
                         width,
-                    } => self.store(address, width, self.registers.read_float(src)?, bus)?,
+                    } => {
+                        let value = self.registers.read_float(src)?;
+                        self.store(address, width, value, bus)?;
+                    }
                 }
             }
             Accesses::Stack(access) => self.stack(access, bus, watch)?,
         }
         if let Instruction::Zicsr(access) = instruction {
-            self.control(access, r, bus)?;
+            self.control(access, bus)?;
         }
         if let Instruction::F(Float::Operation {
             mnemonic,
@@ -504,27 +550,34 @@ impl Machine {
         }
         // A fence has no computation: one hart, and its bus sees each
         // access in program order.
-        for Computation {
-            op,
-            dest,
-            left,
-            right,
-        } in instruction.value().computations()
-        {
+        let compute = |registers: &Registers, of: Computation| {
             let input = |input| match input {
-                Input::Register(register) => r(register),
+                Input::Register(register) => registers.read(register),
                 Input::Immediate(value) => Ok(value),
                 Input::Pc => Ok(pc.get()),
             };
-            let (left, right) = (input(left)?, input(right)?);
-            self.registers.set(dest, op.evaluate(left, right));
+            Ok((of.dest, of.op.evaluate(input(of.left)?, input(of.right)?)))
+        };
+        match value {
+            Value::None => {}
+            Value::One(one) => {
+                let (dest, value) = compute(&self.registers, one)?;
+                self.registers.set(dest, value);
+            }
+            Value::Two(first, second) => {
+                let first = compute(&self.registers, first)?;
+                let second = compute(&self.registers, second)?;
+                for (dest, value) in [first, second] {
+                    self.registers.set(dest, value);
+                }
+            }
         }
         if let Some(through) = returns {
             let target = self.registers.read(through)? & !1;
             return self.transfer(Address::new(target), Reg::ZERO, next, bus);
         }
         self.pc = Address::new(next);
-        Ok(())
+        Ok(Went::On)
     }
 
     /// An access of a control register, which the bus has.
@@ -536,11 +589,10 @@ impl Machine {
             source,
             csr,
         }: Csr,
-        r: impl Fn(Reg) -> Result<u32, Stop>,
         bus: &mut impl Bus,
     ) -> Result<(), Stop> {
         let given = match source {
-            Operand::Register(register) => r(register)?,
+            Operand::Register(register) => self.registers.read(register)?,
             Operand::Immediate(value) => value,
         };
         let old = bus.read_csr(csr, self.pc).ok_or(Stop::NoCsr { csr })?;
@@ -564,8 +616,8 @@ impl Machine {
         Ok(())
     }
 
-    /// The instruction at the program counter, its length and its parcel.
-    fn fetch(&self) -> Result<(Instruction, u32, u32), Stop> {
+    /// The instruction at the program counter, which is kept as it is decoded.
+    fn fetch(&mut self) -> Result<Ready, Stop> {
         let pc = self.pc;
         if !pc.get().is_multiple_of(2) {
             return Err(Stop::Misaligned {
@@ -584,7 +636,11 @@ impl Machine {
         // A half's parcel has its upper bytes zero, past the instruction:
         // `decode` reads only the length the low bits give.
         match decode(&parcel.to_le_bytes(), self.runs.extensions()) {
-            Ok(decoded) => Ok((decoded.instruction(), u32::from(width.bytes()), parcel)),
+            Ok(decoded) => {
+                let ready = Ready::new(decoded, u32::from(width.bytes()), parcel);
+                self.instructions.put(pc, ready);
+                Ok(ready)
+            }
             Err(_) => Err(Stop::Undecoded { parcel }),
         }
     }

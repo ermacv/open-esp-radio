@@ -25,6 +25,7 @@ mod asks;
 pub mod controller;
 pub mod curve;
 pub mod data;
+pub mod handles;
 pub mod heard;
 pub mod installation;
 pub mod level;

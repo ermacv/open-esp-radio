@@ -7,7 +7,7 @@
 //! it runs.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use oer_analysis_riscv_decode::Width;
@@ -21,11 +21,12 @@ use oer_portable_values_address_space::Offset;
 
 use crate::Result;
 use crate::chip::Chip;
-use crate::copies::{self, Around, Copies, Copy};
+use crate::copies::{self, Copied, Copies, Copy};
 use crate::image::{self, At, Image};
-use oer_analysis_profile::names::{path, short};
+use oer_analysis_profile::names::path;
 
 use crate::names::{Writer, writer};
+use crate::places::{In, Places};
 use crate::programs;
 use crate::words::{Whose, Words};
 
@@ -47,9 +48,6 @@ const SENTINEL: u32 = 0xffff_fff0;
 const MOST: u64 = 400_000_000;
 /// The octets of a line of the code's cache.
 use oer_ip_espressif_cache_block::LINE_BYTES as LINE;
-
-/// The steps an instruction lies in, a bit each by its place in [`Words::steps`].
-type InSteps = u64;
 
 /// What one function had.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -92,25 +90,12 @@ pub(crate) struct Case {
     pub(crate) copies: Copies,
 }
 
-/// What an address of the program is.
-#[derive(Clone, Copy)]
-struct Place {
-    /// The function of the image that holds it, among [`Counting::placed`].
-    placed: usize,
-    octets: u32,
-    /// The innermost function around it that is no library's, if one is inlined there, among [`Counting::written`].
-    written: Option<(usize, Writer)>,
-    owner: Option<usize>,
-    steps: InSteps,
-    /// Whether the function that holds it copies memory.
-    copies: bool,
-}
-
 /// A caller that waits for its callee.
 struct Caller {
     /// Where its callee returns to.
     back: u32,
-    steps: InSteps,
+    steps: u64,
+    /// The written function that its callee is laid to where no function of its own is, with the writer.
     written: Option<(usize, Writer)>,
     owner: Option<usize>,
 }
@@ -139,6 +124,7 @@ impl Seen {
 
 struct Port<'a> {
     mark: u32,
+    pauses: Vec<u32>,
     seen: &'a Seen,
 }
 
@@ -153,6 +139,9 @@ impl Bus for Port<'_> {
 
     fn call(&mut self, target: At, registers: &mut Registers) -> Called {
         self.seen.calls(target, registers, self.mark);
+        if self.pauses.contains(&target.get()) {
+            return Called::Paused;
+        }
         Called::NotTaken
     }
 }
@@ -200,65 +189,46 @@ impl Bus for Behind<'_> {
     }
 }
 
-/// Functions by their names, and what each had. Every instruction is laid to two, so they are known by their places.
+/// What the functions of one list had, by their numbers.
 #[derive(Default)]
-struct Functions {
-    places: BTreeMap<String, usize>,
-    had: Vec<(String, Of)>,
-    /// The lines that each ran through in this go.
-    lines: Vec<BTreeSet<u32>>,
-    /// The function and the line that were told last in this go.
-    last: Option<(usize, u32)>,
+struct Had {
+    of: Vec<Of>,
+    /// By the number of a line in a function the go that ran through it last.
+    lines: Vec<u32>,
 }
 
-impl Functions {
-    /// The place of the function `name`.
-    fn of(&mut self, name: String) -> usize {
-        if let Some(at) = self.places.get(&name) {
-            return *at;
+impl Had {
+    /// An instruction ran `at` a line of a function of so many octets, in the go of this number, which is never nought.
+    fn ran(&mut self, at: In, octets: u64, go: u32) {
+        if at.function >= self.of.len() {
+            self.of.resize(at.function.saturating_add(1), Of::default());
         }
-        let at = self.had.len();
-        self.places.insert(name.clone(), at);
-        self.had.push((name, Of::default()));
-        self.lines.push(BTreeSet::new());
-        at
-    }
-
-    /// An instruction of the function at `at`, of so many octets, ran in `line`.
-    fn ran(&mut self, at: usize, octets: u64, line: u32) {
-        if let Some((_, of)) = self.had.get_mut(at) {
-            of.instructions = of.instructions.saturating_add(1);
-            of.octets = octets;
+        if at.line >= self.lines.len() {
+            self.lines.resize(at.line.saturating_add(1), 0);
         }
-        if self.last.replace((at, line)) != Some((at, line))
-            && let Some(lines) = self.lines.get_mut(at)
-        {
-            lines.insert(line);
+        let (Some(of), Some(line)) = (self.of.get_mut(at.function), self.lines.get_mut(at.line))
+        else {
+            return;
+        };
+        of.instructions = of.instructions.saturating_add(1);
+        of.octets = octets;
+        if *line != go {
+            *line = go;
+            of.lines = of.lines.saturating_add(1);
         }
     }
 
-    /// The go is over: its lines are added to what each had.
-    fn over(&mut self) {
-        self.last = None;
-        for ((_, of), lines) in self.had.iter_mut().zip(&mut self.lines) {
-            of.lines = of.lines.saturating_add(lines.len() as u64);
-            lines.clear();
-        }
-    }
-
-    /// Those that had an instruction counted.
-    fn counted(self) -> BTreeMap<String, Of> {
-        let had = self.had.into_iter();
-        had.filter(|(_, of)| of.instructions != 0).collect()
+    /// Those that had an instruction, by their numbers.
+    fn counted(self) -> impl Iterator<Item = (usize, Of)> {
+        let had = self.of.into_iter().enumerate();
+        had.filter(|(_, of)| of.instructions != 0)
     }
 }
 
 struct Counting<'a> {
     image: &'a Image,
-    /// The packages that stand around what is counted.
-    around: &'a [String],
+    places: &'a Places<'a>,
     seen: &'a Seen,
-    places: BTreeMap<u32, Place>,
     callers: Vec<Caller>,
     /// The instruction that ran last.
     last: u32,
@@ -266,19 +236,29 @@ struct Counting<'a> {
     counts: bool,
     turn: Whose,
     case: Case,
-    lines: BTreeSet<u32>,
-    placed: Functions,
-    written: Functions,
+    /// The number of the go, from one on.
+    go: u32,
+    /// The first line of the code, and by each from there the go that ran through it last.
+    first: u32,
+    lines: Vec<u32>,
+    placed: Had,
+    written: Had,
+    /// The numbers of the lines in functions that the callers named.
+    named: BTreeMap<(usize, u32), usize>,
+    /// The copies so far, and by each its place among them.
+    copied: Vec<(Copy, Copied)>,
+    known: BTreeMap<Copy, usize>,
     /// The copy whose instructions run.
-    copying: Option<Copy>,
+    copying: Option<usize>,
 }
 
 impl Counting<'_> {
     /// The case at its end.
     fn over(self) -> Case {
         Case {
-            placed: self.placed.counted(),
-            written: self.written.counted(),
+            placed: self.places.by_placed(self.placed.counted()),
+            written: self.places.by_written(self.written.counted()),
+            copies: self.copied.into_iter().collect(),
             ..self.case
         }
     }
@@ -289,56 +269,8 @@ impl Counting<'_> {
             .callers
             .iter()
             .rev()
-            .filter_map(|caller| written_at(self.image, self.around, caller.back));
+            .filter_map(|caller| written_at(self.image, self.places.around(), caller.back));
         places.take(most).collect::<Vec<String>>().join(", from ")
-    }
-
-    fn place(&mut self, pc: u32) -> Place {
-        if let Some(place) = self.places.get(&pc) {
-            return *place;
-        }
-        let function = self
-            .image
-            .function(pc)
-            .and_then(|at| self.image.functions.get(at));
-        let name = function.map_or("?", |function| function.name.as_str());
-        let mut around: Vec<String> = self
-            .image
-            .symbolizer
-            .frames(At::new(pc))
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|frame| frame.function)
-            .map(|name| path(&name))
-            .collect();
-        if around.is_empty() {
-            around.push(path(name));
-        }
-        let mut place = Place {
-            placed: self.placed.of(short(&path(name))),
-            octets: function.map_or(0, |function| function.octets),
-            written: None,
-            owner: None,
-            steps: 0,
-            copies: copies::copies(&path(name)),
-        };
-        for path in &around {
-            let by = writer(path, self.around);
-            if by == Writer::Language {
-                continue;
-            }
-            if place.owner.is_none() {
-                place.owner = self.case.words.owner(path);
-            }
-            if by == Writer::Ours {
-                place.steps |= self.case.words.steps(path);
-            }
-            if place.written.is_none() {
-                place.written = Some((self.written.of(short(path)), by));
-            }
-        }
-        self.places.insert(pc, place);
-        place
     }
 
     /// The copy that the instruction at `from` calls or jumps to.
@@ -348,17 +280,10 @@ impl Counting<'_> {
         let callers = self.callers.iter().rev().skip_while(own);
         let sites = core::iter::once(from).chain(callers.map(|caller| caller.back.wrapping_sub(2)));
         let around = sites.flat_map(|site| {
-            let frames = self.image.symbolizer.frames(At::new(site));
-            frames.unwrap_or_default().into_iter().filter_map(|frame| {
-                let file = frame.file.unwrap_or_default();
-                let file = file.rsplit('/').next().unwrap_or("");
-                Some(Around {
-                    name: frame.function?,
-                    at: format!("{file}:{}", frame.line.unwrap_or(0)),
-                })
-            })
+            let around = self.places.asking(site);
+            (0..around.len()).filter_map(move |at| around.get(at).cloned())
         });
-        copies::copy(around, self.seen.octets.get(), self.around)
+        copies::copy(around, self.seen.octets.get(), self.places.around())
     }
 
     /// The callers of the instruction at `pc`, which runs behind [`Self::last`].
@@ -369,7 +294,7 @@ impl Counting<'_> {
             && back.wrapping_sub(self.last) <= 4
             && back != self.last
         {
-            let from = self.place(self.last);
+            let from = self.places.place(self.last);
             let above = self.callers.last();
             let caller = Caller {
                 back,
@@ -377,6 +302,7 @@ impl Counting<'_> {
                 owner: from.owner.or_else(|| above.and_then(|caller| caller.owner)),
                 written: from
                     .written
+                    .map(|(at, by)| (at.function, by))
                     .or_else(|| above.and_then(|caller| caller.written)),
             };
             self.callers.push(caller);
@@ -395,48 +321,74 @@ impl Watch for Counting<'_> {
         if !self.counts {
             return;
         }
-        let place = self.place(pc);
+        let place = self.places.place(pc);
         let above = self.callers.last();
         let steps = place.steps | above.map_or(0, |caller| caller.steps);
         let owner = place
             .owner
             .or_else(|| above.and_then(|caller| caller.owner));
-        let written = place
-            .written
-            .or_else(|| above.and_then(|caller| caller.written));
-        let Some((written, Writer::Ours)) = written else {
+        let line = pc / LINE;
+        let written = match place.written {
+            Some((at, Writer::Ours)) => Some(at),
+            Some(_) => None,
+            None => match above.and_then(|caller| caller.written) {
+                Some((function, Writer::Ours)) => {
+                    let line = *self
+                        .named
+                        .entry((function, line))
+                        .or_insert_with(|| self.places.line(function, line));
+                    Some(In { function, line })
+                }
+                Some(_) | None => None,
+            },
+        };
+        let Some(written) = written else {
             self.case.around = self.case.around.saturating_add(1);
             return;
         };
         if place.copies {
-            let copy = match self.copying.take() {
-                Some(copy) => copy,
+            let at = match self.copying {
+                Some(at) => at,
                 None => {
                     let copy = self.copy(before);
-                    let times = &mut self.case.copies.entry(copy.clone()).or_default().times;
-                    *times = times.saturating_add(1);
-                    copy
+                    let next = self.copied.len();
+                    let at = *self.known.entry(copy.clone()).or_insert(next);
+                    if at == next {
+                        self.copied.push((copy, Copied::default()));
+                    }
+                    if let Some((_, copied)) = self.copied.get_mut(at) {
+                        copied.times = copied.times.saturating_add(1);
+                    }
+                    at
                 }
             };
-            if let Some(copied) = self.case.copies.get_mut(&copy) {
+            if let Some((_, copied)) = self.copied.get_mut(at) {
                 copied.instructions = copied.instructions.saturating_add(1);
             }
-            self.copying = Some(copy);
+            self.copying = Some(at);
         } else {
             self.copying = None;
         }
-        let line = pc / LINE;
-        self.lines.insert(line);
-        self.placed.ran(place.placed, place.octets.into(), line);
-        self.written.ran(written, 0, line);
+        self.placed.ran(place.placed, place.octets.into(), self.go);
+        self.written.ran(written, 0, self.go);
+        let at = usize::try_from(line.wrapping_sub(self.first)).unwrap_or(0);
+        if let Some(line) = self.lines.get_mut(at)
+            && *line != self.go
+        {
+            *line = self.go;
+            self.case.whole.lines = self.case.whole.lines.saturating_add(1);
+        }
         let whole = &mut self.case.whole;
         whole.instructions = whole.instructions.saturating_add(1);
         let charged = self.case.words.charged(owner, self.turn);
         if let Some(of) = self.case.owners.get_mut(charged) {
             *of = of.saturating_add(1);
         }
-        for (step, bit) in self.case.steps.iter_mut().zip(0_u32..) {
-            if steps >> bit & 1 != 0 {
+        let mut left = steps;
+        while left != 0 {
+            let at = usize::try_from(left.trailing_zeros()).unwrap_or(usize::MAX);
+            left &= left.wrapping_sub(1);
+            if let Some(step) = self.case.steps.get_mut(at) {
                 *step = step.saturating_add(1);
             }
         }
@@ -447,10 +399,7 @@ impl Watch for Counting<'_> {
 
 /// The file and the line of the call that returns to `back`, unless a library made it.
 fn written_at(image: &Image, around: &[String], back: u32) -> Option<String> {
-    let frames = image
-        .symbolizer
-        .frames(At::new(back.wrapping_sub(2)))
-        .ok()?;
+    let frames = image.frames(At::new(back.wrapping_sub(2)));
     frames.into_iter().find_map(|frame| {
         let by = writer(&path(frame.function.as_deref()?), around);
         let file = frame.file.filter(|_| by != Writer::Language)?;
@@ -463,7 +412,7 @@ pub(crate) fn count(
     image: &Image,
     (at, case): (u32, &image::Case),
     misaligned: MisalignedAccess,
-    (bus, words, around): (programs::Bus, &Arc<Words>, &[String]),
+    (bus, words, places): (programs::Bus, &Arc<Words>, &Places<'_>),
 ) -> Result<Case> {
     let runs = match misaligned {
         MisalignedAccess::Fast => RUNS.with_misaligned(),
@@ -483,6 +432,7 @@ pub(crate) fn count(
     let mut port = match image.enters {
         None => Behind::Model(Port {
             mark: image.mark,
+            pauses: image.pauses(),
             seen: &seen,
         }),
         Some(enters) => Behind::Chip(Box::new(Chip::new(
@@ -492,11 +442,12 @@ pub(crate) fn count(
             &seen,
         ))),
     };
+    let (first, octets) = image.code();
+    let first = first / LINE;
     let mut counting = Counting {
         image,
-        around,
+        places,
         seen: &seen,
-        places: BTreeMap::new(),
         callers: Vec::new(),
         last: 0,
         counts: false,
@@ -510,16 +461,24 @@ pub(crate) fn count(
             steps: vec![0; words.steps.len()],
             ..Case::default()
         },
-        lines: BTreeSet::new(),
-        placed: Functions::default(),
-        written: Functions::default(),
+        go: 1,
+        first,
+        lines: vec![0; usize::try_from(octets / LINE)?.saturating_add(2)],
+        placed: Had::default(),
+        written: Had::default(),
+        named: BTreeMap::new(),
+        copied: Vec::new(),
+        known: BTreeMap::new(),
         copying: None,
     };
-    for _ in 0..MOST {
-        match machine.run_watched(&mut port, &mut counting, 1) {
+    let mut left = MOST;
+    while left != 0 {
+        match machine.run_watched(&mut port, &mut counting, left) {
             End::Stopped {
-                stop: Stop::Budget, ..
-            } => {}
+                stop: Stop::Before | Stop::Budget,
+                steps,
+                ..
+            } => left = left.saturating_sub(steps),
             End::Returned { .. } => return Ok(counting.over()),
             End::Stopped { pc, stop, .. } => {
                 return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
@@ -586,10 +545,7 @@ pub(crate) fn count(
                 }
                 of.goes = of.goes.saturating_add(1);
                 of.frames = of.frames.saturating_add(case.together.into());
-                let lines = core::mem::take(&mut counting.lines).len() as u64;
-                of.whole.lines = of.whole.lines.saturating_add(lines);
-                counting.placed.over();
-                counting.written.over();
+                counting.go = counting.go.saturating_add(1);
             }
             None => {}
         }
@@ -606,28 +562,35 @@ pub(crate) fn count(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::places::Names;
 
     /// A function has each of its instructions, each line once a go however often the run comes back to it, and no row if
     /// none was counted.
     #[test]
     fn a_function_has_its_lines_by_the_go() {
-        let mut functions = Functions::default();
-        let [a, b] = ["a", "b"].map(|name| functions.of(name.to_owned()));
-        functions.of("nobody ran it".to_owned());
-        assert_eq!(functions.of("a".to_owned()), a);
-        for (of, line) in [(a, 1), (a, 1), (b, 1), (a, 1), (a, 2)] {
-            functions.ran(of, 64, line);
+        let mut names = Names::default();
+        let [a, b] = ["a", "b"].map(|name| names.of(name.to_owned()));
+        names.of("nobody ran it".to_owned());
+        assert_eq!(names.of("a".to_owned()), a);
+        let mut had = Had::default();
+        for (function, line, go) in [
+            (a, 1, 1),
+            (a, 1, 1),
+            (b, 1, 1),
+            (a, 1, 1),
+            (a, 2, 1),
+            // The next go begins in the line that the last one ended in.
+            (a, 2, 2),
+        ] {
+            let line = names.line(function, line);
+            had.ran(In { function, line }, 64, go);
         }
-        functions.over();
-        // The next go begins in the line that the last one ended in.
-        functions.ran(a, 64, 2);
-        functions.over();
         let of = |instructions, lines| Of {
             instructions,
             lines,
             octets: 64,
         };
-        let expected = [("a".to_owned(), of(5, 3)), ("b".to_owned(), of(1, 1))];
-        assert_eq!(functions.counted(), BTreeMap::from(expected));
+        let counted: Vec<_> = had.counted().map(|(at, of)| (names.name(at), of)).collect();
+        assert_eq!(counted, [(Some("a"), of(5, 3)), (Some("b"), of(1, 1))]);
     }
 }

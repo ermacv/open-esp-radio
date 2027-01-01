@@ -27,8 +27,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    Carrying, Client, EngineOfAccessPoint, FragmentContext, InterfacePolicy, NamePlace, Part,
-    PeerPlace, ReceiveRule, Turn,
+    Carrying, Client, ClientWord, EngineOfAccessPoint, FragmentContext, InterfacePolicy, NamePlace,
+    Part, PeerPlace, ReceiveRule, Turn, WatchWord,
 };
 use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
 use oer_protocols_ieee80211_core_datapath::plane::{
@@ -36,6 +36,7 @@ use oer_protocols_ieee80211_core_datapath::plane::{
 };
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
 use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::access_point::{self, LaneTickets};
@@ -52,7 +53,7 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
 use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::phy::{HtGuardInterval, HtMcs, HtRate, PpduBandwidth};
-use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
+use oer_protocols_ieee80211_wire::qos::{Priorities, Tid, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_network_core::{
     Age, Brand, Interface, Ipv4, LeaseTable, LeaseTime, Link, NetworkClaim, PrefixLength, Probe,
@@ -280,11 +281,21 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
             }
         }};
     }
+    let clients = role.1.split(of_the_role.1);
+    let mut telling = clients.send;
+    let watches = role.3.split(of_the_role.3);
+    let mut watching = watches.send;
     let mut role_lane = access_point::RadioEnd {
         bss: ends!(role.0, of_the_role.0),
-        clients: ends!(role.1, of_the_role.1),
+        clients: access_point::Receives {
+            commands: clients.receive,
+            ends: clients.raise,
+        },
         queries: ends!(role.2, of_the_role.2),
-        watches: ends!(role.3, of_the_role.3),
+        watches: access_point::Receives {
+            commands: watches.receive,
+            ends: watches.raise,
+        },
     };
     let mut told = Up::new(RadioUnits {
         desk: UnitDesk::new::<WINDOW, STAGING>(unit_ends.tickets, HEARD_SHARES),
@@ -418,10 +429,39 @@ fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
         if tids.name(WmmUserPriority::UP0, &mut turn!()).is_err() {
             panic!("a link with QoS has TIDs");
         }
+        // Its agreement begins by the controller's word, below.
+        if let Way::Timed(..) = way {
+            continue;
+        }
         let NamePlace::Named(tid) = linked.naming() else {
             panic!("nothing of the TID is on its way");
         };
         let _ = tid.tx_agreement(BlockAckWindow::constant::<{ CHAIN as u16 }>(), &mut turn!());
+    }
+    if let Way::Timed(..) = way {
+        let Some(after) = BlockAckTimeout::from_bytes([0xff; 2]).after() else {
+            panic!("it is a time");
+        };
+        let agreed = Agreed::Window(
+            BlockAckWindow::constant::<{ CHAIN as u16 }>(),
+            Idleness::After(after),
+        );
+        let clients = Index::every().zip(clients.tickets);
+        for (client, ticket) in clients.take(usize::from(linked)) {
+            let word = ClientWord::Agreement(WmmUserPriority::UP0, agreed);
+            telling.send(ticket, (Client::of_index(client), word));
+        }
+    }
+    if let Way::Watched(..) | Way::Timed(..) = way {
+        for (client, ticket) in Index::every()
+            .zip(watches.tickets)
+            .take(usize::from(linked))
+        {
+            let word = WatchWord {
+                of: Priorities::ALL,
+            };
+            watching.send(ticket, (Client::of_index(client), word));
+        }
     }
 
     // The data's level as the product serves it: a wake is a poll.
@@ -495,6 +535,9 @@ cases! {
     access_point_sent_32_with_15_clients: Way::Sent(32, 1), 15, 32_u16;
     access_point_sent_32_to_two_by_turns: Way::Sent(32, 2), 2, 32_u16;
     access_point_sent_32_to_15_by_turns: Way::Sent(32, 15), 15, 32_u16;
+    access_point_sent_32_to_15_watched: Way::Watched(32, 15), 15, 32_u16;
+    access_point_sent_32_to_15_of_a_time: Way::Timed(32, 15), 15, 32_u16;
+    access_point_sent_32_to_8_beside_7_asleep: Way::Beside(32, 8), 15, 32_u16;
     access_point_sent_32_more: Way::Kept(32), 1, 32_u16;
     access_point_sent_8_to_a_sleeper: Way::Asleep(8), 1, 8_u16;
     access_point_relayed_by_a_program: Way::Relayed, 2, 1_u16;

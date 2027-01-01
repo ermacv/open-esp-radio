@@ -22,9 +22,9 @@ use oer_protocols_ieee80211_core_roles_sta::association::HeDemand;
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
     AirStands, BackgroundScanEnd, BeaconsStand, CommandRefusal, ConnectCommand, DisconnectCommand,
-    PermitsAt, ScanCommand, StaAction, StaCommandCredit, StaCommandCredits, StaCommandOutcome,
-    StaCommandPermission, StaCommandTerminal, StaDisconnectReason, StaFinalOutput, StaInput,
-    StaLent, StaNotice, StaProfile, StaProfileRefused, StaRequest, StaRxError, StaTypes, Station,
+    GivenNetwork, OfALink, PermitsAt, ScanCommand, StaAction, StaCommandCredit, StaCommandCredits,
+    StaCommandOutcome, StaCommandPermission, StaCommandTerminal, StaDisconnectReason,
+    StaFinalOutput, StaInput, StaLent, StaNotice, StaProfile, StaRxError, StaTypes, Station,
     StationPermits,
 };
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -38,8 +38,7 @@ use crate::failing::RadioFailure;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
 use crate::{
-    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
-    stays, widens,
+    AllHome, Arbitrated, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants, stays, widens,
 };
 
 /// The application's policy of a station's attempts.
@@ -54,12 +53,21 @@ pub struct StationPolicy {
 /// What the application asks of a station.
 #[must_use = "a command holds its permission"]
 #[derive(Debug)]
-pub enum StationAsk<'id> {
-    /// It is to be linked to the network of its profile.
-    Connect(Permission<'id, kind::Connect>),
+pub enum StationAsk<'a, 'id, K> {
+    /// It is to be linked to this network. What it has is a copy.
+    Connect(Permission<'id, kind::Connect>, &'a StaProfile<K>),
     /// It is to have no link and to seek none. It is taken in every state.
     Disconnect(Permission<'id, kind::Disconnect>),
     /// A linked one is to look at every channel of its list.
+    Scan(Permission<'id, kind::Scan>),
+}
+
+/// A command of a station by its kind, with the permission that it was asked by.
+#[must_use = "it holds a permission"]
+#[derive(Debug)]
+pub enum StationAsked<'id> {
+    Connect(Permission<'id, kind::Connect>),
+    Disconnect(Permission<'id, kind::Disconnect>),
     Scan(Permission<'id, kind::Scan>),
 }
 
@@ -76,15 +84,13 @@ pub struct StationPermissions<'id> {
 #[must_use = "the refused command holds its permission"]
 #[derive(Debug)]
 pub struct StationRefused<'id> {
-    pub ask: StationAsk<'id>,
+    pub ask: StationAsked<'id>,
     pub why: StationRefusal,
 }
 
 /// Why it was not.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StationRefusal {
-    /// No profile names a network.
-    NoNetwork,
     /// The station is linked already.
     Linked,
     /// It has no link to scan beside.
@@ -153,9 +159,11 @@ pub enum StationTold<'id> {
     /// An attempt to make a link failed, and the policy makes another from then on.
     Failed { why: StationFailure, again: Instant },
     /// The network of the link says that each of its access points has WPA3: the station takes its
-    /// pre-shared key there no more, for as long as it has this profile. Who keeps the profile keeps
-    /// `StaSecurity::Wpa3` from now on, or gives the pre-shared key again with the next `set_profile`.
+    /// pre-shared key there no more, whoever connects to the same network again. Who keeps the network keeps
+    /// `StaSecurity::Wpa3` of it from now on.
     TransitionOver,
+    /// The station goes to another network, of which that was not said.
+    TransitionUnsaid,
     /// The beacons of the link are read so from now on ([`BeaconsStand`]); a new link's are open until it is said.
     Beacons(BeaconsStand),
     /// The link's network has its channel so from now on ([`AirStands`]); a new link's is open until it is said.
@@ -218,10 +226,17 @@ enum Owes {
     Tells(News),
 }
 
-/// Whether the end of the network's transition is yet to be told.
+/// What was said of the transition of the station's network, and told.
+#[derive(Clone, Copy)]
 enum Transition {
-    Owed,
-    Told,
+    /// Nothing, as the application knows.
+    Unsaid,
+    /// It is over, which is yet to be told.
+    OverOwed,
+    /// It is, and that was told.
+    Over,
+    /// Another network took the place of one that the application was told that of.
+    UnsaidOwed,
 }
 
 /// Whether the application is yet to be told how something of the link stands.
@@ -267,31 +282,10 @@ pub struct StationAlone<'r, 'id, T: StaTypes, C: InstanceChannel> {
     side: Side<'id, T, C>,
 }
 
-impl<'id, T: StaTypes, C: InstanceChannel, L, D>
-    Controller<'_, 'id, StationAlone<'_, 'id, T, C>, L, D>
-{
-    /// Name the network of the next attempt. A pause between two attempts is a time for it: the next
-    /// one joins that network.
-    ///
-    /// # Errors
-    ///
-    /// The station has a link, or an attempt is out ([`Station::set_profile`]): the profile comes back.
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    pub fn set_profile(
-        &mut self,
-        profile: StaProfile<C::Caps>,
-    ) -> Result<(), StaProfileRefused<C::Caps>> {
-        self.roles.names(profile)
-    }
-}
-
 /// What the controller holds of a station beside its machine.
 struct Side<'id, T: StaTypes, C: InstanceChannel> {
     policy: StationPolicy,
-    wish: Wish,
+    wish: Wish<StaProfile<C::Caps>>,
     stands: Stands<ConnectCredit<'id, T>>,
     disconnects: Credit<DisconnectCredit<'id, T>>,
     scans: Credit<ScanCredit<'id, T>>,
@@ -308,24 +302,9 @@ struct Side<'id, T: StaTypes, C: InstanceChannel> {
 }
 
 impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
-    /// Name the network of the next attempt.
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    pub(crate) fn names(
-        &mut self,
-        profile: StaProfile<C::Caps>,
-    ) -> Result<(), StaProfileRefused<C::Caps>> {
-        self.machine.set_profile(profile)?;
-        // It was of the profile before.
-        self.side.transition = Transition::Told;
-        Ok(())
-    }
-
     /// Whether it is at an attempt, for an access point beside it.
     pub(crate) const fn attempts(&self) -> Beside {
-        match (&self.side.stands, self.side.wish) {
+        match (&self.side.stands, &self.side.wish) {
             (Stands::Joins, _) | (Stands::Idle(_), Wish::Up { at: Tries::Now, .. }) => {
                 Beside::Attempts
             }
@@ -370,7 +349,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
         let (On::Runs, Life::Lives) = (on, &self.side.life) else {
             return false;
         };
-        match (&self.side.stands, self.side.wish) {
+        match (&self.side.stands, &self.side.wish) {
             (Stands::Joins | Stands::Linked(_), Wish::Down) => self.asks_to_leave(now),
             (Stands::Idle(_), Wish::Up { at: Tries::Now, .. }) => {
                 self.asks_to_join(now, on);
@@ -392,18 +371,29 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
     }
 
     fn asks_to_join(&mut self, now: Instant, on: On) {
-        let Stands::Idle(credit) = core::mem::replace(&mut self.side.stands, Stands::Out) else {
+        let Self { machine, side } = self;
+        let Wish::Up { network, .. } = &side.wish else {
             return;
         };
-        self.side.stands = match self.machine.command(now, StaRequest::new(0, credit)) {
-            Ok(()) => Stands::Joins,
+        let Stands::Idle(credit) = core::mem::replace(&mut side.stands, Stands::Out) else {
+            return;
+        };
+        side.stands = match machine.connect(now, 0, credit, network) {
+            Ok(GivenNetwork::TheSame) => Stands::Joins,
+            Ok(GivenNetwork::Another) => {
+                side.transition = match side.transition {
+                    Transition::Over | Transition::UnsaidOwed => Transition::UnsaidOwed,
+                    Transition::Unsaid | Transition::OverOwed => Transition::Unsaid,
+                };
+                Stands::Joins
+            }
             Err(refused) => {
                 let (_, StaCommandPermission::Connect(credit)) = refused.request.into_parts()
                 else {
                     return;
                 };
-                self.side.stands = Stands::Idle(credit);
-                self.side.failed(
+                side.stands = Stands::Idle(credit);
+                side.failed(
                     now,
                     on,
                     StationFailure::NotTaken(refused.reason),
@@ -419,7 +409,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
         let Some(credit) = self.side.disconnects.take() else {
             return false;
         };
-        let Err(refused) = self.machine.command(now, StaRequest::new(0, credit)) else {
+        let Err(refused) = self.machine.command(now, 0, OfALink::Disconnect(credit)) else {
             return true;
         };
         if let (_, StaCommandPermission::Disconnect(credit)) = refused.request.into_parts() {
@@ -438,7 +428,10 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> StationAlone<'r, 'id, T, C> {
         let Some(credit) = self.side.scans.take() else {
             return false;
         };
-        if let Err(refused) = self.machine.command(now, StaRequest::new(0, credit)) {
+        if let Err(refused) = self
+            .machine
+            .command(now, 0, OfALink::BackgroundScan(credit))
+        {
             if let (_, StaCommandPermission::BackgroundScan(credit)) = refused.request.into_parts()
             {
                 self.side.scans = Credit::Home(credit);
@@ -500,7 +493,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
                         self.wish.runs();
                         if self.connect.awaits() {
                             self.connect.ends(Connected::Linked(link));
-                        } else if self.wish != Wish::Down {
+                        } else if !self.wish.is_down() {
                             self.owes = Owes::Tells(News::Linked(link));
                         } else {
                             // It is to go: nobody is told of a link that nobody wants.
@@ -537,7 +530,7 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
             // The end of the Connect says it, behind this.
             StaNotice::Connected { .. } => return,
             StaNotice::TransitionOver => {
-                self.transition = Transition::Owed;
+                self.transition = Transition::OverOwed;
                 return;
             }
             StaNotice::Beacons(stand) => {
@@ -585,9 +578,16 @@ impl<'id, T: StaTypes, C: InstanceChannel> Side<'id, T, C> {
         }
         match core::mem::replace(&mut self.owes, Owes::Nothing) {
             // Behind the link that it came by.
-            Owes::Nothing => match core::mem::replace(&mut self.transition, Transition::Told) {
-                Transition::Owed => Some(StationTold::TransitionOver),
-                Transition::Told => {
+            Owes::Nothing => match self.transition {
+                Transition::OverOwed => {
+                    self.transition = Transition::Over;
+                    Some(StationTold::TransitionOver)
+                }
+                Transition::UnsaidOwed => {
+                    self.transition = Transition::Unsaid;
+                    Some(StationTold::TransitionUnsaid)
+                }
+                Transition::Unsaid | Transition::Over => {
                     let beacons = self.beacons.told().map(StationTold::Beacons);
                     beacons.or_else(|| self.air.told().map(StationTold::Air))
                 }
@@ -608,7 +608,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     type Parts = StationParts<'r, 'id, T, C>;
     type Channel = C;
     type ArbiterPath = T::ArbiterPath;
-    type Ask = StationAsk<'id>;
+    type Ask<'a> = StationAsk<'a, 'id, C::Caps>;
     type Refused = StationRefused<'id>;
     type Permissions = StationPermissions<'id>;
     type Told = StationTold<'id>;
@@ -643,7 +643,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
                 disconnect: Asked::Nothing,
                 scan: Asked::Nothing,
                 owes: Owes::Nothing,
-                transition: Transition::Told,
+                transition: Transition::Unsaid,
                 beacons: NewsOf::Told,
                 air: NewsOf::Told,
             },
@@ -658,24 +658,26 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
         }
     }
 
-    fn command(&mut self, ask: StationAsk<'id>, life: Stays) -> Result<(), StationRefused<'id>> {
-        let linked = matches!(self.side.stands, Stands::Linked(_)) && self.side.wish != Wish::Down;
+    fn command(&mut self, ask: Self::Ask<'_>, life: Stays) -> Result<(), StationRefused<'id>> {
+        let linked = matches!(self.side.stands, Stands::Linked(_)) && !self.side.wish.is_down();
         let why = match &ask {
             _ if life == Stays::ShutsDown => Some(StationRefusal::ShutsDown),
-            StationAsk::Connect(_) if !self.machine.has_profile() => {
-                Some(StationRefusal::NoNetwork)
-            }
-            StationAsk::Connect(_) if linked => Some(StationRefusal::Linked),
+            StationAsk::Connect(..) if linked => Some(StationRefusal::Linked),
             StationAsk::Scan(_) if !linked => Some(StationRefusal::NotLinked),
-            StationAsk::Connect(_) | StationAsk::Disconnect(_) | StationAsk::Scan(_) => None,
+            StationAsk::Connect(..) | StationAsk::Disconnect(_) | StationAsk::Scan(_) => None,
         };
         if let Some(why) = why {
+            let ask = match ask {
+                StationAsk::Connect(permission, _) => StationAsked::Connect(permission),
+                StationAsk::Disconnect(permission) => StationAsked::Disconnect(permission),
+                StationAsk::Scan(permission) => StationAsked::Scan(permission),
+            };
             return Err(StationRefused { ask, why });
         }
         match ask {
-            StationAsk::Connect(permission) => {
+            StationAsk::Connect(permission, network) => {
                 self.side.connect.asks(permission);
-                self.side.wish = Wish::UP;
+                self.side.wish = Wish::up(network.duplicate());
             }
             StationAsk::Disconnect(permission) => {
                 self.side.disconnect.asks(permission);
@@ -775,7 +777,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
     }
 
     fn radio_off(&mut self, why: RadioFailure) {
-        if self.side.wish == Wish::Down {
+        if self.side.wish.is_down() {
             return;
         }
         self.side.wish = Wish::Down;
@@ -808,7 +810,7 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
 
     fn wants(&self) -> Wants<C> {
         let home = self.machine.permits_at() != PermitsAt::Out;
-        match (&self.side.stands, self.side.wish, &self.side.life) {
+        match (&self.side.stands, &self.side.wish, &self.side.life) {
             (Stands::Idle(_), Wish::Up { at: Tries::Now, .. }, Life::Lives) if home => {
                 Wants::Run(self.machine.begins_on())
             }

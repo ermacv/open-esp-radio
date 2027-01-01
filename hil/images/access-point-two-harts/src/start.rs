@@ -10,7 +10,7 @@ use core::mem::MaybeUninit;
 use core::pin::Pin;
 
 use embassy_futures::select::select;
-use oer::access_point::{Engines, Pair};
+use oer::access_point::{ClientsWatch, Engines, NetworkWatch, Pair};
 use oer::esp32s31::access_point::{
     self, Addresses, Heard, NetPort, NetworkBrand, Random, TellsLevel as Level,
 };
@@ -35,11 +35,11 @@ use oer_portable_memory_hand_over::exchange::{Answering, Exchange};
 use oer_portable_memory_hand_over::one_context::Bell;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 
-use oer_hil_images_access_point::commands::{Commands, asked_to_restart};
+use oer_hil_images_access_point::commands::{Commands, NamedNetwork, asked_to_restart};
 use oer_hil_images_access_point::network::{self as own_network, serving};
 use oer_hil_images_access_point::services;
 use oer_hil_images_access_point::settings::start::SETTINGS;
-use oer_hil_images_access_point::stands::{AsksClients, AsksStanding, Reads, Said, Table, follow};
+use oer_hil_images_access_point::stands::{Reads, Said, follow};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -52,10 +52,10 @@ type OfLeases = Next<OfMemory>;
 /// The addresses that it leased, which hart 1 alone reaches too.
 static LEASES: Place<OfLeases, own_network::Table> =
     Place::new(own_network::Table::new(own_network::TERMS));
-type OfClients = Next<OfLeases>;
-/// Who is on it, in the place that the application lends.
-static CLIENTS: Place<OfClients, Table> = Place::new(Table::nobody());
-type OfSpeed = Next<OfClients>;
+type OfNamed = Next<OfLeases>;
+/// The network that the host named last.
+static NAMED: Place<OfNamed, NamedNetwork> = Place::new(None);
+type OfSpeed = Next<OfNamed>;
 type OfStreams = Next<OfSpeed>;
 type OfErrand = Next<OfStreams>;
 secondary::placed_static! {
@@ -158,7 +158,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (writer, rights) = rights.next();
     let (memory, rights) = rights.next();
     let (leases, rights) = rights.next();
-    let (clients, rights) = rights.next();
+    let (named, rights) = rights.next();
     let (speed, rights) = rights.next();
     let (streams, rights) = rights.next();
     let (errand, _rights) = rights.next();
@@ -167,10 +167,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         controller,
         mut controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         counted,
-        stop,
+        radio,
         network,
         net,
     } = parts;
@@ -221,8 +221,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             boot,
             last: &last,
             writer: WRITER.take(writer),
-            clients: CLIENTS.take(clients),
-            access_point: Commands::over((asks, stop), secrets, time.clock, &restarts),
+            access_point: Commands::over(
+                (handles, radio),
+                (secrets, NAMED.take(named)),
+                time.clock,
+                &restarts,
+            ),
             ends: (&restarts, chip.cores),
             moves: Moves::over(
                 counted,
@@ -243,10 +247,12 @@ struct Beside<'a, C, I> {
     boot: u64,
     last: &'a Last,
     writer: &'static mut Writer,
-    /// The place of the table of its clients.
-    clients: &'static mut Table,
     /// The host's commands, where the network stands and who is on it.
-    access_point: (Commands<'a, C>, AsksStanding, AsksClients),
+    access_point: (
+        Commands<'a, C>,
+        NetworkWatch<'static>,
+        ClientsWatch<'static, 'static, { access_point::CLIENTS }>,
+    ),
     /// What ends the program, as the host asks: the bell that says so, and the harts.
     ends: (&'a Bell, Cores),
     /// Their questions of the link.
@@ -287,8 +293,7 @@ fn users<C: Clock, I: Idles>(
         boot,
         last,
         writer,
-        clients,
-        access_point: (commands, standing, asks_clients),
+        access_point: (commands, standing, clients),
         ends: (restarts, cores),
         moves,
     } = beside;
@@ -300,7 +305,7 @@ fn users<C: Clock, I: Idles>(
         clock: &clock,
     };
     let (mut reads, mut commands) = ((NothingRead, reads), (moves, commands));
-    pinned!(follows = follow(standing, asks_clients, clients, &said));
+    pinned!(follows = follow(standing, clients, &said));
     pinned!(
         host = async {
             let mut console = console.on(&on_hart, timer).await;
