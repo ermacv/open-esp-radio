@@ -242,6 +242,7 @@ impl<'a, I: Idles> Window<'a, I> {
             us: whole(now.saturating_duration_since(self.begun)),
             idle_us: self.waited(),
             beside: None,
+            waits: [[0; 12]; 4],
             others: Others::None,
             refused: None,
             spent: None,

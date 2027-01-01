@@ -735,6 +735,10 @@ impl<M: MacPlaces> Reception for Heard<'_, M> {
         self.writes.asks(head)
     }
     fn verified(&self, header: &RxHeader, began: Reading<MacTime>) -> RxCryptoStatus {
+        if let Some(qos) = header.qos {
+            let age = self.mac.mac_local_time().since(began).count();
+            oer_portable_machine_riscv::probe::read(qos.tid().get(), age);
+        }
         self.writes
             .verified((header, began), || self.mac.mac_local_time())
     }

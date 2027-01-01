@@ -263,7 +263,10 @@ impl<
                     self.keep(Came { grant, link });
                 }
                 // It lay there before its word did: `UnitCell` alone writes the two.
-                Some(Down::Unit) => self.front = Front::Unit(NextMsdu::FIRST),
+                Some(Down::Unit) => {
+                    oer_portable_machine_riscv::probe::taken();
+                    self.front = Front::Unit(NextMsdu::FIRST);
+                }
                 Some(Down::Copy(frame)) => self.front = Front::Copied(frame),
                 Some(Down::Gone) => self.close(),
             }

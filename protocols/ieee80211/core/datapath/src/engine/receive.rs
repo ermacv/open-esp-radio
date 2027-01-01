@@ -1258,6 +1258,20 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
         C: LendsUnit<P::Lent, PEERS>,
         S: CopiesFrames,
     {
+        match &decision {
+            Decision::Refused(Kind::Unit(handle), ..) => {
+                oer_portable_machine_riscv::probe::decided(tid_of(round.unit(handle)), false);
+            }
+            Decision::Lend(handle, ..) => {
+                let tid = tid_of(round.unit(handle));
+                oer_portable_machine_riscv::probe::decided(tid, true);
+                oer_portable_machine_riscv::probe::given(tid);
+            }
+            Decision::Copy(handle, ..) => {
+                oer_portable_machine_riscv::probe::decided(tid_of(round.unit(handle)), true);
+            }
+            Decision::Kept | Decision::Refused(..) | Decision::CopyAside(..) => {}
+        }
         match decision {
             Decision::Kept => {}
             Decision::Refused(waiter, reason, msdus) => {
@@ -1298,6 +1312,12 @@ impl<'r, 'id: 'r, H, const STAGING: usize> Delivery<'r, 'id, H, STAGING> {
             Kind::Aside(msdu) => self.fragments.free(msdu),
         }
     }
+}
+
+/// MEASURE: its TID.
+fn tid_of<M>(unit: Received<'_, M>) -> u8 {
+    let qos = unit.head.header().and_then(|header| header.qos);
+    qos.map_or(0, |qos| qos.tid().get())
 }
 
 /// Copy the MSDUs of the taken unit `unit` behind the first `skip` into the network's `places`, as many as they are.

@@ -116,10 +116,15 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N,
 
     async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
         let before = self.before().await;
+        let _before = oer_portable_machine_riscv::probe::take();
         let moved = self.speed.call(asked).await.ok();
+        let waits = oer_portable_machine_riscv::probe::take();
         let (beside, refused, spent) = self.behind(before).await;
         match moved {
             Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
+                waits: core::array::from_fn(|class| {
+                    core::array::from_fn(|at| waits.get(class * 12 + at).copied().unwrap_or(0))
+                }),
                 beside,
                 refused,
                 spent,

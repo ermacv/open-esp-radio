@@ -299,6 +299,49 @@ fn one_way(
     streamed.whole
 }
 
+/// EF; CS6 where the router takes it for video.
+const VOICE: u8 = 46;
+
+fn voice_beside(cx: &mut Cx<'_>, offered: (u64, u16)) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    let mut voice = oer_hil_host_echo::link::Voice {
+        address: joined.address,
+        dscp: VOICE,
+        sent: 0,
+    };
+    let taken = to_the_device(cx, &joined.socket, offered, &mut voice)?;
+    let behind = Network::link(cx, "received-ends", joined.own)?;
+    cx.measure("voice-sent", json!(voice.sent));
+    cx.measure("received", taken.told);
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    cx.measure("the-routers-chains", radio(&joined.quiet, &behind));
+    leaves(cx)
+}
+
+pub fn voice_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    voice_beside(cx, (Wide::Mhz40.offered(), OCTETS))
+}
+
+pub fn voice_short(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    voice_beside(cx, (50_000_000, 64))
+}
+
+pub fn voice_both(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let joined = Joined::to(cx, Wide::Mhz40)?;
+    let mut voice = oer_hil_host_echo::link::Voice {
+        address: joined.address,
+        dscp: VOICE,
+        sent: 0,
+    };
+    let both = both_ways(cx, &joined.socket, FULL, &mut voice)?;
+    let behind = Network::link(cx, "both-end", joined.own)?;
+    cx.measure("voice-sent", json!(voice.sent));
+    cx.measure("both-ways", both.told);
+    cx.measure("refused", json!(format!("{:?}", both.refused)));
+    cx.measure("channel-meanwhile", channel(&joined.quiet, &behind));
+    leaves(cx)
+}
+
 /// Datagrams of 64 octets, as fast as this host and the router send them.
 pub fn ht40_short(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;

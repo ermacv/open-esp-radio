@@ -409,6 +409,7 @@ fn owners(cx: &mut Cx<'_>, spent: Option<Spent>, frames: u64) -> Result<(), Fail
 
 pub fn told(moved: &Moved) -> serde_json::Value {
     json!({
+        "waits": waits(&moved.waits),
         "datagrams": moved.datagrams,
         "octets": moved.octets,
         "us": moved.us,
@@ -419,6 +420,75 @@ pub fn told(moved: &Moved) -> serde_json::Value {
             frames(moved),
         ),
     })
+}
+
+fn waits(of: &[[u32; 12]; 4]) -> serde_json::Value {
+    let told = |of: &[u32; 12]| {
+        let [
+            read,
+            age,
+            age_most,
+            went,
+            waited,
+            wait,
+            wait_most,
+            refused,
+            lane,
+            lay,
+            lay_most,
+            _,
+        ] = *of;
+        let mean = |sum: u32, count: u32| sum.checked_div(count);
+        json!({
+            "read": read, "age_mean_us": mean(age, read), "age_most_us": age_most,
+            "went": went, "waited": waited, "waited_mean_us": mean(wait, waited),
+            "waited_most_us": wait_most, "refused": refused,
+            "lane": lane, "lane_mean_us": mean(lay, lane), "lane_most_us": lay_most,
+        })
+    };
+    let [be, bk, vi, vo] = of;
+    json!({ "be": told(be), "bk": told(bk), "vi": told(vi), "vo": told(vo) })
+}
+
+/// A hundred datagrams a second of one class, for as long as the work goes. The port is nobody's.
+pub struct Voice {
+    pub address: Ipv4Addr,
+    pub dscp: u8,
+    pub sent: u32,
+}
+
+impl Beside for Voice {
+    fn while_it_goes<T: Send>(
+        &mut self,
+        _: &mut Cx<'_>,
+        work: impl FnOnce() -> T + Send,
+    ) -> Result<T, Failure> {
+        let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(io("a socket"))?;
+        rustix::net::sockopt::set_ip_tos(&socket, self.dscp << 2)
+            .map_err(|error| io("a socket's class")(error.into()))?;
+        socket
+            .connect((self.address, 4_000))
+            .map_err(io("a socket"))?;
+        let over = std::sync::atomic::AtomicBool::new(false);
+        let (out, sent) = std::thread::scope(|scope| {
+            let goes = scope.spawn(|| {
+                let (begun, mut sent) = (Instant::now(), 0_u32);
+                while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                    // The answer that nobody has the port comes here as an error of the next.
+                    let _unused = socket.send(&[7; 160]);
+                    sent = sent.saturating_add(1);
+                    let next = Duration::from_millis(u64::from(sent).saturating_mul(10));
+                    std::thread::sleep(next.saturating_sub(begun.elapsed()));
+                }
+                sent
+            });
+            let out = work();
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
+            (out, goes.join().unwrap_or(0))
+        });
+        self.sent = sent;
+        Ok(out)
+    }
 }
 
 /// Of a thousand parts of `us`, those in which a hart did not wait.

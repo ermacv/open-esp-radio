@@ -732,6 +732,12 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         asks: impl FnOnce(&W) -> R,
         now: Instant,
     ) -> Decision<U::Lendable, U, A, T, W, R::Cell, R::Places> {
+        if let Some(head) = self.units.first(line) {
+            let waited = now.saturating_duration_since(head.since).as_micros();
+            oer_portable_machine_riscv::probe::waited(
+                u32::try_from(waited).unwrap_or(u32::MAX).max(1),
+            );
+        }
         let first = |unit: Option<u64>, aside: Option<u64>| match (unit, aside) {
             (Some(unit), Some(aside)) => unit < aside,
             (_, aside) => aside.is_none(),
@@ -843,6 +849,7 @@ impl<U: Unit<UNITS>, A: Slotted<ASIDES>, const UNITS: usize, const ASIDES: usize
         places: Places,
         now: Instant,
     ) -> Decision<U::Lendable, U, A, T, W, R::Cell, R::Places> {
+        oer_portable_machine_riscv::probe::waited(0);
         // A unit that does not decapsulate is never delivered: refused for
         // its own defect at once, whatever waits, its place and its link.
         let (data, count) = match need {

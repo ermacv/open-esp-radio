@@ -241,6 +241,7 @@ pub struct Moved {
     /// The number behind the highest.
     pub next: u32,
     pub us: u32,
+    pub waits: [[u32; 12]; 4],
     /// How long of it the network's hart waited for an interrupt; `None` in an image that keeps no account.
     pub idle_us: Option<u32>,
     /// The same of the console's hart, where the network has one of its own.

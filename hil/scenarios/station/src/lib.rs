@@ -159,7 +159,7 @@ const AT_40_TOLD: [Case; 5] = [
 ];
 
 /// Those of the figures of speed, each for an image that counts.
-const SPEED: [Case; 9] = [
+const SPEED: [Case; 12] = [
     Case {
         name: "network-stands",
         within: Duration::from_secs(240),
@@ -174,6 +174,21 @@ const SPEED: [Case; 9] = [
         name: "ht40-stream-receives",
         within: Duration::from_secs(240),
         run: measured::ht40_stream_receives,
+    },
+    Case {
+        name: "voice-receives",
+        within: Duration::from_secs(240),
+        run: measured::voice_receives,
+    },
+    Case {
+        name: "voice-short",
+        within: Duration::from_secs(240),
+        run: measured::voice_short,
+    },
+    Case {
+        name: "voice-both",
+        within: Duration::from_secs(240),
+        run: measured::voice_both,
     },
     Case {
         name: "ht40-short",

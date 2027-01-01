@@ -319,3 +319,88 @@ mod tests {
         assert_eq!(trigger::mcontrol::DMODE, 1 << (usize::BITS - 5));
     }
 }
+
+/// MEASURE (tasks/725, N): how long a received unit waits, by its access category: BE, BK, VI, VO.
+pub mod probe {
+    use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    pub const WORDS: usize = 12;
+    static OF: [AtomicU32; 4 * WORDS] = [const { AtomicU32::new(0) }; 4 * WORDS];
+    /// How long the unit that is decided waited.
+    static WAITED: AtomicU32 = AtomicU32::new(0);
+    static STAMPS: [AtomicU32; 32] = [const { AtomicU32::new(0) }; 32];
+    /// Given, taken, the first difference of the two harts' counters, the least.
+    static LANE: [AtomicU32; 4] = [const { AtomicU32::new(0) }; 4];
+    fn cycles() -> u32 {
+        #[cfg(target_arch = "riscv32")]
+        return crate::cycle32().count();
+        #[cfg(not(target_arch = "riscv32"))]
+        0
+    }
+    fn add(class: usize, at: usize, value: u32) {
+        if let Some(word) = OF.get((class % 4) * WORDS + at) {
+            word.fetch_add(value, Relaxed);
+        }
+    }
+    fn most(class: usize, at: usize, value: u32) {
+        if let Some(word) = OF.get((class % 4) * WORDS + at) {
+            word.fetch_max(value, Relaxed);
+        }
+    }
+    fn lane(at: usize) -> &'static AtomicU32 {
+        static NONE: AtomicU32 = AtomicU32::new(0);
+        LANE.get(at).unwrap_or(&NONE)
+    }
+    pub const fn class(tid: u8) -> usize {
+        match tid & 7 {
+            1 | 2 => 1,
+            4 | 5 => 2,
+            6 | 7 => 3,
+            _ => 0,
+        }
+    }
+    /// 0: read from the ring; 1, 2: the sum and the most of how long its PPDU began before, in us.
+    pub fn read(tid: u8, age: u32) {
+        add(class(tid), 0, 1);
+        add(class(tid), 1, age);
+        most(class(tid), 2, age);
+    }
+    pub fn waited(us: u32) {
+        WAITED.store(us, Relaxed);
+    }
+    /// 3: it goes to the network; 4: it waited before that; 5, 6: the sum and the most; 7: refused.
+    pub fn decided(tid: u8, goes: bool) {
+        let (class, us) = (class(tid), WAITED.load(Relaxed));
+        add(class, if goes { 3 } else { 7 }, 1);
+        if us != 0 && goes {
+            add(class, 4, 1);
+            add(class, 5, us);
+            most(class, 6, us);
+        }
+    }
+    /// A unit goes into the lane. Its class lies in the two low bits.
+    pub fn given(tid: u8) {
+        let at = lane(0).fetch_add(1, Relaxed) as usize % 32;
+        if let Some(stamp) = STAMPS.get(at) {
+            stamp.store(cycles() & !3 | class(tid) as u32, Relaxed);
+        }
+    }
+    /// 8: taken out of the lane; 9, 10: the sum and the most, in us, over the least that was seen.
+    pub fn taken() {
+        let at = lane(1).fetch_add(1, Relaxed) as usize % 32;
+        let Some(stamp) = STAMPS.get(at) else { return };
+        let stamp = stamp.load(Relaxed);
+        let apart = cycles().wrapping_sub(stamp & !3);
+        let least = lane(3).load(Relaxed);
+        if lane(2).swap(1, Relaxed) == 0 || (apart.wrapping_sub(least) as i32) < 0 {
+            lane(3).store(apart, Relaxed);
+        }
+        let us = apart.wrapping_sub(lane(3).load(Relaxed)) / 320;
+        let class = (stamp & 3) as usize;
+        add(class, 8, 1);
+        add(class, 9, us);
+        most(class, 10, us);
+    }
+    pub fn take() -> [u32; 4 * WORDS] {
+        core::array::from_fn(|at| OF.get(at).map_or(0, |word| word.swap(0, Relaxed)))
+    }
+}
