@@ -110,11 +110,89 @@ layouts = [
     "layouts/ble-direction-finding-workspace.toml",
 ]
 
+# What a hart reaches past the peripherals' buses.
+[[buses]]
+name = "HARTS"
+ranges = [{ from = 0x10000000, to = 0x20000000 }]
+sources = ["ESP_IDF_4D59230D_S31_CLIC", "ESP_PACS_3685D195_S31_CLINT"]
+
+# The modem's; its range is that of the vendor's list of its blocks.
+[[buses]]
+name = "MODEM"
+ranges = [{ from = 0x20100000, to = 0x20110000 }]
+sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
+
+# Its members are those of its access control, its ranges the manual's.
+[[buses]]
+name = "HP_PERI0"
+ranges = [{ from = 0x20300000, to = 0x2035a000 }, { from = 0x20500000, to = 0x20511800 }, { from = 0x2c000000, to = 0x2c010000 }, { from = 0x2d000000, to = 0x2d005000 }]
+sources = ["ESP_IDF_4D80C1B2_S31_HP_PERI0_PMS", "TRM_S31_V02_ADDRESS_MAP"]
+
+# As HP_PERI0.
+[[buses]]
+name = "HP_PERI1"
+ranges = [{ from = 0x20380000, to = 0x2039e000 }, { from = 0x20580000, to = 0x2058b000 }]
+sources = ["ESP_IDF_4D80C1B2_S31_HP_PERI1_PMS", "TRM_S31_V02_ADDRESS_MAP"]
+
+# The low-power side's.
+[[buses]]
+name = "LP_PERI"
+ranges = [{ from = 0x20700000, to = 0x20707000 }, { from = 0x20710000, to = 0x20716000 }, { from = 0x20800000, to = 0x2081b000 }]
+sources = ["ESP_IDF_4D80C1B2_S31_LP_PERI_PMS", "TRM_S31_V02_ADDRESS_MAP"]
+
+# What goes off as one. A block that lies in none of them is not told to: see each one's `power-domains`.
+[[power-domains]]
+name = "TOP"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_TOP_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
+[[power-domains]]
+name = "HP_ALIVE"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_HP_ALIVE_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
+[[power-domains]]
+name = "HP_CPU"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_HP_CPU_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
+[[power-domains]]
+name = "HP_CNNT"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_HP_CNNT_PD_EN"
+after = ["TOP"]
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS", "ESP_IDF_4D80C1B2_CNNT_AFTER_TOP"]
+
+[[power-domains]]
+name = "HP_MEM"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_HP_MEM_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
+[[power-domains]]
+name = "MODEM_TOP"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_MODEM_TOP_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
+[[power-domains]]
+name = "MODEM_PWR"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_MODEM_PWR_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
+[[power-domains]]
+name = "LP_PERI"
+off-in-sleep = "PMU.LP_SLEEP_LP_DIG_POWER.LP_SLEEP_PD_LP_PERI_PD_EN"
+sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
+
 [[shared-controls]]
 name = "CRYPTO_CTRL0_REG_CRYPTO_CLK_SRC_SEL"
 field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL"
 instances = ["AES", "ECC", "SHA"]
 sources = ["TRM_S31_V02_CRYPTO_CLOCKS"]
+
+[[shared-controls]]
+name = "FLASH_CTRL0_REG_FLASH_CLK_SRC_SEL"
+field = "HP_SYS_CLKRST.FLASH_CTRL0.REG_FLASH_CLK_SRC_SEL"
+instances = ["SPI0", "SPI1"]
+sources = ["ESP_IDF_4D59230D_S31_MSPI_LL_H_L202", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L203", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L205", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L206", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L208", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L209", "ESP_IDF_4D59230D_S31_MSPI_LL_H_L218"]
 
 [[shared-controls]]
 name = "FLASH_CTRL0_REG_FLASH_CORE_CLK_EN"
@@ -322,6 +400,50 @@ reason = "The Bluetooth LE timer, which has no instance here."
 sources = ["S31_MODEM_SYSCON_STRUCT", "ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK"]
 
 [[clock-sources]]
+name = "HP_ROOT"
+selector = { field = "HP_SYS_CLKRST.SOC_CLK_SEL.REG_SOC_CLK_SEL", inputs = { 0 = "XTAL", 1 = "CPLL", 2 = "RC_FAST", 3 = "PLL_F240M" } }
+sources = ["ESP_IDF_4D80C1B2_S31_ROOT_DIVIDERS"]
+
+[[clock-sources]]
+name = "CPU"
+parent = "HP_ROOT"
+divider = "HP_SYS_CLKRST.CPU_FREQ_CTRL0.REG_CPU_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_ROOT_DIVIDERS"]
+
+[[clock-sources]]
+name = "MEM"
+parent = "CPU"
+divider = "HP_SYS_CLKRST.MEM_FREQ_CTRL0.REG_MEM_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_ROOT_DIVIDERS"]
+
+[[clock-sources]]
+name = "SYS"
+parent = "CPU"
+divider = "HP_SYS_CLKRST.SYS_FREQ_CTRL0.REG_SYS_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_ROOT_DIVIDERS"]
+
+[[clock-sources]]
+name = "APB"
+parent = "SYS"
+divider = "HP_SYS_CLKRST.APB_FREQ_CTRL0.REG_APB_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_ROOT_DIVIDERS"]
+
+[[clock-sources]]
+name = "XTALX2"
+parent = "XTAL"
+sources = ["ESP_IDF_4D80C1B2_S31_REF_80M"]
+
+# The slow clock in the low-power sleep and the fast one otherwise: no field selects it.
+[[clock-sources]]
+name = "LP_DYN_FAST"
+sources = ["ESP_IDF_4D80C1B2_S31_LP_CLOCKS"]
+
+[[clock-sources]]
+name = "LP_PERI"
+parent = "LP_DYN_FAST"
+sources = ["ESP_IDF_4D80C1B2_S31_LP_CLOCKS"]
+
+[[clock-sources]]
 name = "BBPLL"
 parent = "XTAL"
 frequency-hz = 480000000
@@ -383,7 +505,8 @@ sources = ["ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L930", "ESP_IDF_4D59230D_S31_CLK_
 
 [[clock-sources]]
 name = "REF_F80M"
-sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L119", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L104", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L105", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L107", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L108", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L110", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L111"]
+selector = { field = "HP_SYS_CLKRST.REF_80M_CTRL0.REG_REF_80M_SEL", inputs = { 0 = "BBPLL", 1 = "XTALX2" } }
+sources = ["ESP_IDF_4D80C1B2_S31_REF_80M", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L119", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L104", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L105", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L107", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L108", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L110", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L111"]
 
 [[clock-sources]]
 name = "XTAL"

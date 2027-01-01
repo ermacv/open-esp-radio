@@ -55,6 +55,8 @@ pub enum ErrorKind {
     UnsafePath(String),
     #[error("include {0:?} is listed twice")]
     DuplicateInclude(String),
+    #[error("the tree of peripherals: {0}")]
+    Tree(String),
     #[error("lies in the root, which names files of instances")]
     InstanceOfRoot,
     #[error("names type {0:?}, which no included file declares")]

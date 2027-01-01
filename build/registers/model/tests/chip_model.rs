@@ -2001,6 +2001,8 @@ fn a_hart_local_instance_needs_hart_facts_sources_and_no_dim() -> TestResult {
 mod controls;
 #[path = "chip_model/facts.rs"]
 mod facts;
+#[path = "chip_model/tree.rs"]
+mod tree;
 
 /// The fixture's `timg` type with a one-bit dictionary `GATE` before its
 /// header.

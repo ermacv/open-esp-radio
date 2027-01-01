@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 use oer_build_registers_shape::mmio::{Dim, Sourced};
 use serde::Deserialize;
 
+use super::joined::{Block, Feed, Joined};
+
 /// The chip root: includes, instances, interrupts, the analog-I2C space,
 /// the devices behind command ports, RAM regions and the placement of
 /// memory layouts.
@@ -28,6 +30,12 @@ pub struct RootFile {
     pub instance_files: Vec<String>,
     #[serde(default)]
     pub instances: Vec<Instance>,
+    /// The buses, by their addresses. A root that names them states the whole tree: every
+    /// instance then says its clocks, its resets and its power domain, or why not.
+    #[serde(default)]
+    pub buses: Vec<Bus>,
+    #[serde(default)]
+    pub power_domains: Vec<PowerDomain>,
     #[serde(default)]
     pub interrupts: Vec<Interrupt>,
     pub interrupt_sources: InterruptSources,
@@ -68,23 +76,27 @@ pub struct Instance {
     #[serde(default)]
     pub dim: Option<Dim>,
     pub name: String,
+    /// Its type, or why none describes its registers.
     #[serde(rename = "type")]
-    pub block_type: String,
+    pub block: Block,
     pub base: u64,
     pub extent: Extent,
     pub sources: Vec<String>,
     #[serde(default)]
-    pub clocks: Vec<Control>,
+    pub clocks: Joined<Control>,
     /// The clocks its unit asks for that no bit of the chip shuts.
     #[serde(default)]
     pub ungated: Vec<Ungated>,
     #[serde(default)]
-    pub resets: Vec<Control>,
+    pub resets: Joined<Control>,
     #[serde(default)]
     pub muxes: Vec<Mux>,
     /// The power of its memories: a bit of another instance that takes it off as one.
     #[serde(default)]
-    pub powers: Vec<Control>,
+    pub powers: Joined<Control>,
+    /// The power domains it lies in.
+    #[serde(default)]
+    pub power_domains: Joined<Membership>,
     /// What its registers stand on that no one bit switches.
     #[serde(default)]
     pub conditions: Vec<Condition>,
@@ -92,6 +104,15 @@ pub struct Instance {
     /// address.
     #[serde(default)]
     pub hart_local: Option<Sourced>,
+}
+
+impl Instance {
+    /// The selectors before the clock `role`.
+    pub fn muxes_of(&self, role: &str) -> impl Iterator<Item = &Mux> {
+        self.muxes
+            .iter()
+            .filter(move |mux| super::stands_before(&mux.role, role))
+    }
 }
 
 /// A fixed gate or reset link to an expanded MMIO field identity.
@@ -105,6 +126,48 @@ pub struct Control {
     /// reset puts them at their reset values, and a power has them in what it feeds.
     #[serde(default)]
     pub registers: Option<RegistersBehind>,
+    /// Of a clock without a mux: the clock source that the gate lets through.
+    #[serde(default)]
+    pub feed: Option<Feed>,
+}
+
+/// A bus of the chip: the addresses that are reached through it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Bus {
+    pub name: String,
+    pub ranges: Vec<AddressRange>,
+    pub sources: Vec<String>,
+}
+
+/// The addresses from `from` on and before `to`.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AddressRange {
+    pub from: u64,
+    pub to: u64,
+}
+
+/// A part of the chip whose power goes as one.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PowerDomain {
+    pub name: String,
+    /// The field that takes it off in a sleep, a bit for each of its banks, where it can go off.
+    #[serde(default)]
+    pub off_in_sleep: Option<String>,
+    /// The domains that are off before this one may be.
+    #[serde(default)]
+    pub after: Vec<String>,
+    pub sources: Vec<String>,
+}
+
+/// An instance's place in a power domain.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Membership {
+    pub name: String,
+    pub sources: Vec<String>,
 }
 
 /// A clock of an instance that no bit shuts, so that no owner has a gate to open before the block runs. A mux may select it.
@@ -186,6 +249,9 @@ pub struct ClockSource {
     pub frequency_hz: Option<u64>,
     #[serde(default)]
     pub parent: Option<String>,
+    /// What selects it, where it has no one parent.
+    #[serde(default)]
+    pub selector: Option<Selector>,
     /// The one bit that opens the source, `INSTANCE.REGISTER.FIELD`.
     #[serde(default)]
     pub gate: Option<String>,
@@ -193,6 +259,15 @@ pub struct ClockSource {
     #[serde(default)]
     pub divider: Option<String>,
     pub sources: Vec<String>,
+}
+
+/// The field that selects a clock source and its inputs by their codes. Unlisted codes are
+/// unknown.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Selector {
+    pub field: String,
+    pub inputs: BTreeMap<String, String>,
 }
 
 /// All interrupt numbers are in `0..count`, each bound or explicitly unbound.

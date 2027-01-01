@@ -29,6 +29,7 @@ tempfile = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
+oer-build-registers-model = { path = "../model", features = ["test-support"] }
 oer-os-files = { path = "../../../os/files", features = ["test-support"] }
 
 [lints]

@@ -6,6 +6,9 @@ type = "LP_APM"
 base = 0x20706c00
 extent = { size = 0xc0, partial = true, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_APM_REG_H_L990"] }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L91"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "LP_SYS"
@@ -13,6 +16,9 @@ type = "LP_SYSTEM_REG"
 base = 0x20700000
 extent = { size = 0x168, partial = true, sources = ["ESP_IDF_4D59230D_S31_LP_SYSTEM_REG"] }
 sources = ["ESP_IDF_4D59230D_S31_LP_SYSTEM_BASE"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "LP_AON_CLKRST"
@@ -20,6 +26,9 @@ type = "LP_AONCLKRST"
 base = 0x20701000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L84", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "its name says always on; no header names where it lies" }
 
 [[instances]]
 name = "LP_ANA_PERI"
@@ -27,6 +36,11 @@ type = "LP_ANA"
 base = 0x20702000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L85", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+resets = [
+  { role = "block", field = "LP_AON_CLKRST.LP_AONCLKRST_ANAPERI.LP_AONCLKRST_LP_ANAPERI_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_LP_AON_RESETS"] },
+]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "PMU"
@@ -34,6 +48,9 @@ type = "PMU"
 base = 0x20704000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L87", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "it switches the domains and keeps its words through a reset of the harts' system (HW_S31_WARM_RESETS_PMU_20261128); no header names where it lies" }
 
 [[instances]]
 name = "LP_PERICLKRST"
@@ -41,6 +58,9 @@ type = "LP_PERI_CLKRST"
 base = 0x20710000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L92", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "EFUSE"
@@ -49,11 +69,12 @@ base = 0x20715000
 extent = { size = 0x710 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L96", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "peripheral", field = "LP_PERICLKRST.EFUSE_CTRL.LP_EFUSE_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_LP_PERI_CLKRST_STRUCT_H_L191"] },
+  { role = "peripheral", field = "LP_PERICLKRST.EFUSE_CTRL.LP_EFUSE_CLK_EN", feed = { unknown = "lp_peri_clkrst_reg.h names the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_LP_PERI_CLKRST_STRUCT_H_L191"] },
 ]
 resets = [
   { role = "block", field = "LP_PERICLKRST.EFUSE_CTRL.LP_EFUSE_RST_EN", sources = ["ESP_IDF_4D59230D_S31_LP_PERI_CLKRST_STRUCT_H_L195"] },
 ]
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "RTC_TIMER"
@@ -61,6 +82,11 @@ type = "RTC_TIMER"
 base = 0x20800000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L97", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_RTC_TIMER_REG_H"]
+resets = [
+  { role = "block", field = "LP_AON_CLKRST.LP_AONCLKRST_TIMER.LP_AONCLKRST_LP_TIMER_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_LP_AON_RESETS"] },
+]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "LP_WDT"
@@ -78,6 +104,7 @@ resets = [
 muxes = [
   { role = "slow", field = "LP_AON_CLKRST.LP_AONCLKRST_ROOT_CLK_CONF.LP_AONCLKRST_SLOW_CLK_SEL", inputs = { 0 = "RC_SLOW", 1 = "XTAL32K", 3 = "OSC_SLOW" }, sources = ["ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L930", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L931", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L933", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L934", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L936", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L937", "ESP_IDF_4D59230D_S31_BOOTLOADER_INIT_C_L94", "ESP_IDF_4D59230D_S31_BOOTLOADER_INIT_C_L95", "ESP_IDF_4D59230D_S31_BOOTLOADER_INIT_C_L97"] },
 ]
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "TRNG"
@@ -86,11 +113,12 @@ base = 0x20814000
 extent = { size = 0x100 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L107", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "peripheral", field = "LP_PERICLKRST.RNG_CTRL.LP_RNG_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_RNG_LL_H_L30"], registers = { sources = ["ESP_IDF_4D59230D_S31_RNG_LL_H_L30"] } },
+  { role = "peripheral", field = "LP_PERICLKRST.RNG_CTRL.LP_RNG_CLK_EN", feed = { unknown = "lp_peri_clkrst_reg.h names the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_RNG_LL_H_L30"], registers = { sources = ["ESP_IDF_4D59230D_S31_RNG_LL_H_L30"] } },
 ]
 resets = [
   { role = "block", field = "LP_PERICLKRST.RNG_CTRL.LP_RNG_RST_EN", sources = ["ESP_IDF_4D59230D_S31_RNG_LL_H_L38"], registers = { sources = ["HW_S31_TRNG_CLOCK_BIT_LOST_TO_RESET_20261227"] } },
 ]
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }
 
 [[instances]]
 name = "LP_TSENS"
@@ -99,8 +127,9 @@ base = 0x20818000
 extent = { size = 0x38 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L111", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "peripheral", field = "LP_PERICLKRST.TSENS_CTRL.LP_TSENS_CLK_EN", sources = ["BLOB_LIBPHY_PHY_TSENS_READ_INIT", "HW_S31_WORDS_AT_BOOT_20261224"], registers = { sources = ["ESP_IDF_4D59230D_S31_TSENS_LL_BUS_CLOCK"] } },
+  { role = "peripheral", field = "LP_PERICLKRST.TSENS_CTRL.LP_TSENS_CLK_EN", feed = "LP_PERI", sources = ["BLOB_LIBPHY_PHY_TSENS_READ_INIT", "HW_S31_WORDS_AT_BOOT_20261224"], registers = { sources = ["ESP_IDF_4D59230D_S31_TSENS_LL_BUS_CLOCK"] } },
 ]
 resets = [
   { role = "block", field = "LP_PERICLKRST.TSENS_CTRL.LP_TSENS_RST_EN", sources = ["IDF_S31_TSENS_POWER_LIFECYCLE"], registers = { sources = ["HW_S31_TSENS_CLK_CONF_LOST_20261218"] } },
 ]
+power-domains = { unknown = "LP_PERI is the one domain of the low-power side that goes off; which of its blocks stay no header says" }

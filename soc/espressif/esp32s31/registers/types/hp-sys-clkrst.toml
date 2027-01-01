@@ -639,6 +639,7 @@ reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -651,6 +652,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -663,6 +665,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -675,6 +678,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "6"
 class = "plain"
 description = "need_des"
@@ -726,12 +730,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_TOP_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -758,24 +764,28 @@ reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP2_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP3_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP4_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -1829,12 +1839,14 @@ reserved = { mask = 0xffffff81, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_ETM_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ETM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1853,6 +1865,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_SOC_ETM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"

@@ -33,18 +33,21 @@ use oer_build_registers_shape::layouts::{self, LayoutCarrier, MemoryLayout};
 mod controls;
 mod error;
 mod facts;
+mod joined;
 mod source;
 mod topology;
+mod tree;
 pub use topology::{Facts, FactsDevice, FactsMemory, Geometry};
 
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
 use error::refused;
 pub use error::{Error, ErrorKind};
+pub use joined::{Absent, Block, Feed, Joined};
 pub use source::{
-    AddressView, AnalogInstance, AnalogSpace, ClockSource, CommandPortInstance, CommandPortSpace,
-    Condition, Control, Extent, GateGroup, Instance, InstanceFile, Interrupt, InterruptSources,
-    LayoutPlacement, Mux, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl,
-    UnboundInterrupt,
+    AddressRange, AddressView, AnalogInstance, AnalogSpace, Bus, ClockSource, CommandPortInstance,
+    CommandPortSpace, Condition, Control, Extent, GateGroup, Instance, InstanceFile, Interrupt,
+    InterruptSources, LayoutPlacement, Membership, Mux, PowerDomain, RamRegion, RamRegionRow,
+    RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -221,6 +224,7 @@ impl ChipModel {
         let mut budget = ExpansionBudget::default();
         let registers = expand(context, &root, &types, &mut budget)?;
         let controls = controls::expand(context, &root, &registers, &mut budget)?;
+        tree::check(context, &root, &registers)?;
         Ok(Self {
             path: path.to_owned(),
             root,
@@ -261,11 +265,24 @@ impl ChipModel {
         self.instances()
             .iter()
             .find(|instance| instance.name == name)
-            .and_then(|instance| self.units.get(&instance.block_type))
+            .and_then(|instance| self.units.get(instance.block.type_name()?))
     }
 
     pub fn instances(&self) -> &[Instance] {
         &self.root.instances
+    }
+
+    pub fn buses(&self) -> &[Bus] {
+        &self.root.buses
+    }
+
+    /// The bus that `instance` is reached through, where the root names its buses.
+    pub fn bus_of(&self, instance: &Instance) -> Option<&Bus> {
+        tree::bus_of(&self.root.buses, instance)
+    }
+
+    pub fn power_domains(&self) -> &[PowerDomain] {
+        &self.root.power_domains
     }
 
     pub fn interrupts(&self) -> &[Interrupt] {
@@ -558,7 +575,11 @@ fn check_units(
     harts: u32,
 ) -> Result<(), Error> {
     for instance in &root.instances {
-        let Some(placed) = units.get(&instance.block_type) else {
+        let Some((of, placed)) = instance
+            .block
+            .type_name()
+            .and_then(|of| units.get(of).map(|placed| (of, placed)))
+        else {
             continue;
         };
         let context = Context {
@@ -570,13 +591,13 @@ fn check_units(
             (true, false) => {
                 return Err(fail(format!(
                     "is hart-local, and the owners of {} do not say their hart",
-                    instance.block_type
+                    of
                 )));
             }
             (false, true) => {
                 return Err(fail(format!(
                     "is every hart's, and each hart has its own of {}",
-                    instance.block_type
+                    of
                 )));
             }
             (true, true) | (false, false) => {}
@@ -614,7 +635,7 @@ fn check_units(
                 if !asked.contains(role) {
                     return Err(fail(format!(
                         "binds the {what} {role}, which {} does not ask for",
-                        instance.block_type
+                        of
                     )));
                 }
                 bound.insert(role.as_str());
@@ -622,7 +643,7 @@ fn check_units(
             if let Some(unbound) = asked.iter().find(|role| !bound.contains(role.as_str())) {
                 return Err(fail(format!(
                     "leaves the {what} {unbound} of {} unbound",
-                    instance.block_type
+                    of
                 )));
             }
         }
@@ -633,7 +654,7 @@ fn check_units(
         }) {
             return Err(fail(format!(
                 "binds the mux {} before no clock of {}",
-                mux.role, instance.block_type
+                mux.role, of
             )));
         }
         for output in placed.unit.outputs() {
@@ -648,7 +669,7 @@ fn check_units(
             if sources != 1 {
                 return Err(fail(format!(
                     "binds {sources} interrupt sources to the output {} of {}, not one",
-                    output.name, instance.block_type
+                    output.name, of
                 )));
             }
         }
@@ -666,11 +687,13 @@ fn check_units(
         let of = field
             .split_once('.')
             .map_or(field, |(instance, _)| instance);
-        if root
-            .instances
-            .iter()
-            .any(|instance| instance.name == of && units.contains_key(&instance.block_type))
-        {
+        if root.instances.iter().any(|instance| {
+            instance.name == of
+                && instance
+                    .block
+                    .type_name()
+                    .is_some_and(|name| units.contains_key(name))
+        }) {
             return Err(refused(
                 context,
                 field,
@@ -849,16 +872,23 @@ fn check_instances(
                 mmio::ErrorKind::Duplicate(format!("instance {}", instance.name)).into(),
             ));
         }
-        let block_type = types
-            .get(&instance.block_type)
-            .ok_or_else(|| fail(ErrorKind::UnknownType(instance.block_type.clone())))?;
-        if block_type.space() != Space::Mmio {
-            return Err(fail(ErrorKind::WrongSpace {
-                block_type: instance.block_type.clone(),
-                expected: Space::Mmio.label(),
-                found: block_type.space().label(),
-            }));
-        }
+        // Nothing is known of an unread one's registers, so nothing of it is checked.
+        let block_type = match &instance.block {
+            Block::Unread(_) => None,
+            Block::Type(name) => {
+                let block_type = types
+                    .get(name)
+                    .ok_or_else(|| fail(ErrorKind::UnknownType(name.to_owned())))?;
+                if block_type.space() != Space::Mmio {
+                    return Err(fail(ErrorKind::WrongSpace {
+                        block_type: name.clone(),
+                        expected: Space::Mmio.label(),
+                        found: block_type.space().label(),
+                    }));
+                }
+                Some(block_type)
+            }
+        };
         let extent = &instance.extent;
         let end = instance
             .base
@@ -884,11 +914,15 @@ fn check_instances(
             }
             context.sources(&instance.name, &hart_local.sources)?;
         }
-        if let Some(element) = block_type.elements.iter().find(|element| {
-            element
-                .end()
-                .is_none_or(|end| u64::from(end.get()) > extent.size)
-        }) {
+        if let Some(element) = block_type
+            .into_iter()
+            .flat_map(|of| &of.elements)
+            .find(|element| {
+                element
+                    .end()
+                    .is_none_or(|end| u64::from(end.get()) > extent.size)
+            })
+        {
             return Err(fail(ErrorKind::OutsideExtent(format!(
                 "{}.{}",
                 instance.name, element.name
@@ -981,12 +1015,22 @@ fn check_interrupts(
     }
     for interrupt in &root.interrupts {
         let fail = |kind: ErrorKind| refused(context, &interrupt.name, kind);
-        let block_type = root
+        context.sources(&interrupt.name, &interrupt.sources)?;
+        let instance = root
             .instances
             .iter()
             .find(|instance| instance.name == interrupt.instance)
-            .and_then(|instance| types.get(&instance.block_type))
             .ok_or_else(|| fail(ErrorKind::UnknownInstance(interrupt.instance.clone())))?;
+        // Who reads the block names its outputs: until then a source is the instance's and no more.
+        let Some(block_type) = instance.block.type_name().and_then(|of| types.get(of)) else {
+            if let Some(output) = &interrupt.output {
+                return Err(fail(ErrorKind::Output(format!(
+                    "{} is unread, so it has no output {output}",
+                    instance.name
+                ))));
+            }
+            continue;
+        };
         let outputs = &block_type.file.interrupt_outputs;
         match &interrupt.output {
             None if !outputs.is_empty() => {
@@ -1022,7 +1066,6 @@ fn check_interrupts(
             }
             _ => {}
         }
-        context.sources(&interrupt.name, &interrupt.sources)?;
     }
     for interrupt in &root.unbound_interrupts {
         if interrupt.reason.trim().is_empty() {
@@ -1262,17 +1305,17 @@ fn expand(
     let placed = root
         .instances
         .iter()
-        .map(|instance| {
-            (
+        .filter_map(|instance| {
+            Some((
                 &instance.name,
-                &instance.block_type,
+                instance.block.type_name()?,
                 Placed::Mmio(instance.base),
-            )
+            ))
         })
         .chain(root.analog_i2c.instances.iter().map(|instance| {
             (
                 &instance.name,
-                &instance.block_type,
+                instance.block_type.as_str(),
                 Placed::Analog(instance.code),
             )
         }));
@@ -1280,7 +1323,7 @@ fn expand(
     for (instance, name, _) in placed.clone() {
         let block_type = types
             .get(name)
-            .ok_or_else(|| refused(context, instance, ErrorKind::UnknownType(name.clone())))?;
+            .ok_or_else(|| refused(context, instance, ErrorKind::UnknownType(name.to_owned())))?;
         for element in &block_type.elements {
             let fail = |kind: ErrorKind| refused(context, instance, kind);
             let register = block_type
@@ -1328,7 +1371,7 @@ fn expand(
             refused(
                 context,
                 instance,
-                ErrorKind::UnknownType(block_type.clone()),
+                ErrorKind::UnknownType(block_type.to_owned()),
             )
         })?;
         for element in &block_type.elements {

@@ -8,10 +8,10 @@ base = 0x2038a000
 extent = { size = 0xa0 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L31", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L316"], registers = { sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L316"] } },
-  { role = "system", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_SYS_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L317"] },
+  { role = "bus", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L316"], registers = { sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L316"] } },
+  { role = "system", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L317"] },
   { role = "function", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L377"] },
-  { role = "pad-sleep", field = "HP_ALIVE_SYS.HP_PAD_UART0_CTRL.HP_PAD_UART0_SLP_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L1325"] },
+  { role = "pad-sleep", field = "HP_ALIVE_SYS.HP_PAD_UART0_CTRL.HP_PAD_UART0_SLP_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L1325"] },
 ]
 resets = [
   { role = "apb", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_APB_RST_EN", sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L345"], registers = { sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L345"] } },
@@ -20,6 +20,7 @@ resets = [
 muxes = [
   { role = "function", field = "HP_SYS_CLKRST.UART0_CTRL0.REG_UART0_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["ESP_IDF_4D59230D_S31_UART_LL_H_L430", "ESP_IDF_4D59230D_S31_UART_LL_H_L431", "ESP_IDF_4D59230D_S31_UART_LL_H_L433", "ESP_IDF_4D59230D_S31_UART_LL_H_L434", "ESP_IDF_4D59230D_S31_UART_LL_H_L436", "ESP_IDF_4D59230D_S31_UART_LL_H_L437", "ESP_IDF_4D59230D_S31_UART_LL_H_L444", "ESP_IDF_4D59230D_S31_CLK_TREE_DEFS_H_L299"] },
 ]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "USB_DEVICE"
@@ -28,12 +29,13 @@ base = 0x20391000
 extent = { size = 0x84 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L38", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG_LL_H_L339"], registers = { sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG_LL_H_L339"] } },
-  { role = "phy", field = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"] },
+  { role = "bus", field = "HP_SYS_CLKRST.USB_DEVICE_CTRL0.REG_USB_DEVICE_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG_LL_H_L339"], registers = { sources = ["ESP_IDF_4D59230D_S31_USB_SERIAL_JTAG_LL_H_L339"] } },
+  { role = "phy", field = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN", feed = { unknown = "the header calls it the clock of the full-speed PHY, 48 MHz, and not what it is divided from" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"] },
 ]
 resets = [
   { role = "block", field = "CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"], registers = { sources = ["HW_S31_USB_BLOCK_RESET_20261225"] } },
 ]
+power-domains = { unknown = "its clock and its reset lie in CNNT_SYS; the vendor shuts its pads for a sleep and writes nothing of it back, and says no domain" }
 
 [[instances]]
 name = "SOC_ETM"
@@ -41,6 +43,17 @@ type = "SOC_ETM"
 base = 0x20393000
 extent = { size = 0x278 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L40", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = [
+  { role = "bus", field = "HP_SYS_CLKRST.ETM_CTRL0.REG_ETM_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D80C1B2_S31_ETM_LL"] },
+  { role = "function", field = "HP_SYS_CLKRST.ETM_CTRL0.REG_SOC_ETM_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_ETM_LL"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.ETM_CTRL0.REG_ETM_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_ETM_LL"] },
+]
+muxes = [
+  { role = "function", field = "HP_SYS_CLKRST.ETM_CTRL0.REG_SOC_ETM_CLK_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["ESP_IDF_4D80C1B2_S31_ETM_LL"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "SYSTIMER"
@@ -49,7 +62,7 @@ base = 0x20399000
 extent = { size = 0x100 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L45", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.SYSTIMER_CTRL0.REG_SYSTIMER_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL_H_L69"], registers = { sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL_H_L69"] } },
+  { role = "bus", field = "HP_SYS_CLKRST.SYSTIMER_CTRL0.REG_SYSTIMER_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL_H_L69"], registers = { sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL_H_L69"] } },
   { role = "function", field = "HP_SYS_CLKRST.SYSTIMER_CTRL0.REG_SYSTIMER_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL_H_L55"] },
 ]
 resets = [
@@ -58,6 +71,7 @@ resets = [
 muxes = [
   { role = "function", field = "HP_SYS_CLKRST.SYSTIMER_CTRL0.REG_SYSTIMER_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST" }, sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL_H_L40"] },
 ]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "TIMG0"
@@ -66,10 +80,10 @@ base = 0x20580000
 extent = { size = 0x100 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L71", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L38"], registers = { sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L38"] } },
+  { role = "bus", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L38"], registers = { sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L38"] } },
   { role = "t0", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_T0_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L150"] },
   { role = "t1", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_T1_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L152"] },
-  { role = "wdt", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_WDT_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_MWDT_LL_H_L295"] },
+  { role = "wdt", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_WDT_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_4D59230D_S31_MWDT_LL_H_L295"] },
 ]
 resets = [
   { role = "group", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_RST_EN", sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L63"], registers = { sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L63"] } },
@@ -78,6 +92,7 @@ muxes = [
   { role = "t0", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_T0_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L119", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L104", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L105", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L107", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L108", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L110", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L111"] },
   { role = "t1", field = "HP_SYS_CLKRST.TIMERGRP0_CTRL0.REG_TIMERGRP0_T1_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L121", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L104", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L105", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L107", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L108", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L110", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L111"] },
 ]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "TIMG1"
@@ -86,7 +101,7 @@ base = 0x20581000
 extent = { size = 0x100 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L72", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L40"], registers = { sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L40"] } },
+  { role = "bus", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L40"], registers = { sources = ["ESP_IDF_4D59230D_S31_TIMG_LL_H_L40"] } },
   { role = "t0", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_T0_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L156"] },
   { role = "t1", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_T1_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L158"] },
   { role = "wdt", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_WDT_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_MWDT_LL_H_L297"] },
@@ -99,6 +114,7 @@ muxes = [
   { role = "t1", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_T1_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["ESP_IDF_4D59230D_S31_TIMER_LL_H_L127", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L104", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L105", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L107", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L108", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L110", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L111"] },
   { role = "wdt", field = "HP_SYS_CLKRST.TIMERGRP1_CTRL0.REG_TIMERGRP1_WDT_SRC_SEL", inputs = { 0 = "XTAL" }, sources = ["ESP_IDF_4D80C1B2_S31_MWDT_LL_H_L273"] },
 ]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "IOMUX_MSPI_PIN"
@@ -107,11 +123,12 @@ base = 0x20584000
 extent = { size = 0x48 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L76", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.MSPI_PAD_CTRL0.REG_MSPI_PAD_CTRL_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L1803"] },
+  { role = "bus", field = "HP_SYS_CLKRST.MSPI_PAD_CTRL0.REG_MSPI_PAD_CTRL_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L1803"] },
 ]
 resets = [
   { role = "block", field = "HP_SYS_CLKRST.MSPI_PAD_CTRL0.REG_MSPI_PAD_CTRL_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L1807"] },
 ]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "INTERRUPT_CORE%s"
@@ -121,11 +138,12 @@ base = 0x20585000
 extent = { size = 0x800 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L137", "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L138"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.INTRMTX_CTRL0.REG_INTRMTX_APB_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L2539"] },
+  { role = "bus", field = "HP_SYS_CLKRST.INTRMTX_CTRL0.REG_INTRMTX_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L2539"] },
 ]
 resets = [
   { role = "block", field = "HP_SYS_CLKRST.INTRMTX_CTRL0.REG_INTRMTX_RST_EN", sources = ["ESP_IDF_4D59230D_S31_HP_SYS_CLKRST_STRUCT_H_L2543"] },
 ]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "HP_SYS"
@@ -133,6 +151,9 @@ type = "HP_SYSTEM"
 base = 0x20586000
 extent = { size = 0x33c }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L78", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "HP_SYS_CLKRST"
@@ -140,6 +161,9 @@ type = "HP_SYS_CLKRST"
 base = 0x20587000
 extent = { size = 0x200 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L79", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = { unknown = "MISC_CTRL0.HP_CLKRST_APB_CLK_EN is its own, by its name, and lies in itself" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
 
 [[instances]]
 name = "HP_ALIVE_SYS"
@@ -147,3 +171,6 @@ type = "HP_ALIVE_SYS"
 base = 0x20589000
 extent = { size = 0x400 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_REG_BASE_H_L81", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "its name is the domain's, HP_ALIVE; no header says that it lies there" }

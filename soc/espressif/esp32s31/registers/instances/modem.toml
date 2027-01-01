@@ -7,13 +7,13 @@ base = 0x20100000
 extent = { size = 0xc24, partial = true, sources = ["ROM_REV0_PHY_FE_REG_INIT"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_APB_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L549"], registers = { sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L549"] } },
-  { role = "f80m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_80M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L525"] },
-  { role = "f160m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_160M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L537"] },
-  { role = "dac", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_DAC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L575"] },
-  { role = "detector", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_PWDET_ADC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L588"] },
-  { role = "adc", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_ADC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L562"] },
-  { role = "sar", field = "MODEM_SYSCON.CLK_CONF.PWDET_SAR_CLOCK_ENA", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"] },
+  { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_APB_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L549"], registers = { sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L549"] } },
+  { role = "f80m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_80M_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L525"] },
+  { role = "f160m", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_160M_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L537"] },
+  { role = "dac", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_DAC_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L575"] },
+  { role = "detector", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_PWDET_ADC_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L588"] },
+  { role = "adc", field = "MODEM_SYSCON.CLK_CONF1.CLK_FE_ADC_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L562"] },
+  { role = "sar", field = "MODEM_SYSCON.CLK_CONF.PWDET_SAR_CLOCK_ENA", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L37"] },
 ]
 # RST_FE alone puts the registers at their reset; each of the other four alone changes none of the 84 words that
 # were read.
@@ -24,6 +24,7 @@ resets = [
   { role = "adc", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_ADC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L104", "HW_S31_FRONT_END_RESET_20261229"] },
   { role = "ahb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_FE_AHB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_STRUCT_H_L105", "HW_S31_FRONT_END_RESET_20261229"] },
 ]
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "BT_MAC"
@@ -32,12 +33,13 @@ base = 0x20101000
 extent = { size = 0x1000, partial = true, sources = ["S31_MMIO_USE_20101FFC"] }
 sources = ["BLOB_LIBBTDM_SCHEDULER_REGISTERS", "BLOB_LIBBTDM_SCHEDULER_LIFECYCLE", "BLOB_LIBBTDM_SCHEDULER_HEAD_PUBLICATION", "BLOB_LIBBTDM_HAL_CONTROLLER_INIT", "BLOB_LIBBTDM_SLEEP_TIMER_REGISTERS", "BLOB_LIBBTDM_SLEEP_TIMER_SNAPSHOT", "BLOB_LIBBLE_CONTROLLER_TRANSACTION_WORDS", "BLOB_LIBBLE_MMGMT_HW_LISTS", "BLOB_LIBBLE_ISO_COEX_REGISTERS", "BLOB_LIBBLE_SCAN_HW_SNAPSHOT", "BLOB_LIBBLE_CONTROLLER_OPERATIONAL_GAPS", "BLOB_LIBBTDM_SCHEDULER_OPERATIONAL_GAPS", "PUBLIC_ESP32S31_BT_SCHEDULER_ROLES", "BLOB_LIBBTDM_SCHEDULER_WAIT_TAIL", "BLOB_LIBBLE_PHY_INIT_REGISTERS", "BLOB_LIBBTDM_CONTROLLER_IRQ", "S31_MMIO_MODEM_RADIO_CORE_LOW", "BLOB_LIBBTDM_SCHEDULER_STATUS_DIAGNOSTIC", "BLOB_LIBBLE_DIAGNOSTIC_STATUS_DUMP", "BLOB_LIBBTDM_SCHEDULER_EXECUTION_MODIFY", "BLOB_LIBBLE_ISO_SCHEDULER_NOTIFY", "BLOB_LIBBTBB_BBMAC_IDLE_FOR_SWRST", "BLOB_LIBBLE_CONTROLLER_ADDRESS_SLOTS", "BLOB_LIBBLE_SYNC_PUBLICATION", "BLOB_LIBBLE_HW_RESOLV_LIST_SET", "BLOB_LIBBLE_SCAN_BACKOFF", "BLOB_LIBBLE_SCAN_BACKOFF_READBACK", "BLOB_LIBBLE_HW_CTE_RING_CONTROL", "BLOB_LIBBLE_HW_STATUS_CLEAR", "BLOB_LIBBLE_HW_RUNTIME_CONFIG"]
 clocks = [
-  { role = "mac", field = "MODEM_SYSCON.CLK_CONF1.CLK_BTMAC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L612"] },
+  { role = "mac", field = "MODEM_SYSCON.CLK_CONF1.CLK_BTMAC_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L612"] },
 ]
 resets = [
   { role = "mac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_BTMAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L311"] },
   { role = "apb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_BTMAC_APB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L304"] },
 ]
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "BT_BB"
@@ -46,12 +48,13 @@ base = 0x20102000
 extent = { size = 0xc3c, partial = true, sources = ["BLOB_LIBBTBB_BBMAC_IDLE_FOR_SWRST"] }
 sources = ["BLOB_LIBBTBB_BT_BB_V2_ACCESSORS", "BLOB_LIBBTBB_BLE_TX_CONFIG_CHECK", "BLOB_LIBBTBB_BBMAC_IDLE_FOR_SWRST", "BLOB_LIBBTBB_CHANNEL_POWER_CONTROL", "BLOB_LIBBTBB_GAUSSIAN_COEFFICIENTS", "BLOB_LIBBTBB_BT_TX_SET", "BLOB_LIBBTBB_BT_AGC_RESTART_SET", "BLOB_LIBBTBB_SHARED_TX_TIMING_INIT", "S31_MMIO_MODEM_RADIO_CORE_LOW", "BLOB_LIBBTBB_BT_CTE_ACCESSORS", "BLOB_LIBRFTEST_ADCTRIG", "BLOB_LIBRFTEST_SET_DUMP_MODE", "BLOB_LIBRFTEST_PRINT_DUMP_DATA", "ESP_IDF_25FE69F_S31_PHY_RETENTION", "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK", "BLOB_LIBBTBB_BT_BB_V2_RX_SET_SLICE", "BLOB_LIBBTBB_BT_AGC_BASIC_RUNTIME", "BLOB_LIBBTBB_BT_RX_SETUP", "BLOB_LIBBTBB_SHARED_RX_INIT", "BLOB_LIBBTBB_BT_BB_V2_INIT"]
 clocks = [
-  { role = "baseband", field = "MODEM_SYSCON.CLK_CONF1.CLK_BTBB_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L17", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L180", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L624"] },
+  { role = "baseband", field = "MODEM_SYSCON.CLK_CONF1.CLK_BTBB_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L17", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L180", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L624"] },
 ]
 resets = [
   { role = "baseband", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_BTBB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L325"] },
   { role = "apb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_BTBB_APB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L318"] },
 ]
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "IEEE802154"
@@ -60,14 +63,15 @@ base = 0x20103000
 extent = { size = 0x184, partial = true, sources = ["ESP_IDF_7B9CC1AC_S31_IEEE802154_STRUCT", "ESP_IDF_7B9CC1AC_S31_IEEE802154_REG", "esp-idf-7b9cc1ac-ieee802154-common-ll"] }
 sources = ["S31_REG_BASE"]
 clocks = [
-  { role = "baseband", field = "MODEM_SYSCON.CLK_CONF1.CLK_BTBB_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L17", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L180", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L624"] },
-  { role = "bus", field = "MODEM_SYSCON.CLK_CONF.CLK_ZB_APB_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L97"], registers = { sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L97"] } },
-  { role = "mac", field = "MODEM_SYSCON.CLK_CONF.CLK_ZBMAC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L109"] },
+  { role = "baseband", field = "MODEM_SYSCON.CLK_CONF1.CLK_BTBB_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L17", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L180", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L624"] },
+  { role = "bus", field = "MODEM_SYSCON.CLK_CONF.CLK_ZB_APB_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L97"], registers = { sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L97"] } },
+  { role = "mac", field = "MODEM_SYSCON.CLK_CONF.CLK_ZBMAC_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L109"] },
 ]
 resets = [
   { role = "mac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_ZBMAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L346"] },
   { role = "apb", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_ZBMAC_APB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L339"] },
 ]
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "WIFI_MAC"
@@ -76,12 +80,13 @@ base = 0x20104000
 extent = { size = 0x2000, partial = true, sources = ["BLOB_MAC_BEACON_RX_MEMORY_20261103"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "mac", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIMAC_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L489"] },
-  { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFI_APB_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L501"], registers = { sources = ["HW_WIFIMAC_GATES_AND_THE_LINE_20261225"] } },
+  { role = "mac", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIMAC_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L489"] },
+  { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFI_APB_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L501"], registers = { sources = ["HW_WIFIMAC_GATES_AND_THE_LINE_20261225"] } },
 ]
 resets = [
   { role = "mac", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_WIFIMAC", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L290"], registers = { sources = ["HW_WIFIMAC_GATES_AND_THE_LINE_20261225"] } },
 ]
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "WIFI_BB"
@@ -90,16 +95,16 @@ base = 0x20107000
 extent = { size = 0x1080, partial = true, sources = ["BLOB_LIBPHY_PHY_REG_UPDATE_NEW", "ROM_REV0_PHY_LOW_RATE", "ROM_REV0_PHY_RX11BLR_CFG"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFI_APB_EN", sources = ["HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"], registers = { from = 0x1000, sources = ["HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"] } },
-  { role = "f22m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_22M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429"] },
-  { role = "f40m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_40M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L435"] },
-  { role = "f44m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_44M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L441"] },
-  { role = "f80m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80M_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L453"] },
-  { role = "f40x", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_40X_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L459"] },
-  { role = "f80x", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80X_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L465"] },
-  { role = "f40x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_40X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L471"] },
-  { role = "f80x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477"] },
-  { role = "f160x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_160X1_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"] },
+  { role = "bus", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFI_APB_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"], registers = { from = 0x1000, sources = ["HW_S31_WIFI_BB_BRX_NEEDS_WIFI_APB_20261226"] } },
+  { role = "f22m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_22M_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L429"] },
+  { role = "f40m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_40M_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L435"] },
+  { role = "f44m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_44M_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L441"] },
+  { role = "f80m", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80M_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L453"] },
+  { role = "f40x", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_40X_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L459"] },
+  { role = "f80x", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80X_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L465"] },
+  { role = "f40x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_40X1_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L471"] },
+  { role = "f80x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_80X1_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L477"] },
+  { role = "f160x1", field = "MODEM_SYSCON.CLK_CONF1.CLK_WIFIBB_160X1_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L483"] },
 ]
 # The words before the receive block's answer with every gate that a registration opens and not without the modem's power
 # state, the maps and the PMU's code that any module's first hold publishes: no source says which of them, so no field is
@@ -113,6 +118,7 @@ conditions = [
 resets = [
   { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_WIFIBB", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L283", "HW_S31_BASEBAND_RESET_AFTER_REGISTRATION_20261218"] },
 ]
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "MODEM_TIMER"
@@ -120,6 +126,9 @@ type = "MODEM_TIMER"
 base = 0x20108400
 extent = { size = 0x180, partial = true, sources = ["S31_MMIO_USE_2010857C"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "MODEM_ETM"
@@ -128,11 +137,12 @@ base = 0x20108800
 extent = { size = 0x148, partial = true, sources = ["S31_MMIO_USE_20108944"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "function", field = "MODEM_SYSCON.CLK_CONF.CLK_ETM_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L85"] },
+  { role = "function", field = "MODEM_SYSCON.CLK_CONF.CLK_ETM_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L85"] },
 ]
 resets = [
   { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_ETM", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L332"] },
 ]
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "MODEM_DATADUMP"
@@ -141,12 +151,13 @@ base = 0x20109000
 extent = { size = 0x1c, partial = true, sources = ["BLOB_LIBRFTEST_ADCTRIG"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
 clocks = [
-  { role = "function", field = "MODEM_SYSCON.CLK_CONF.CLK_DATA_DUMP_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L163"] },
-  { role = "mux", field = "MODEM_SYSCON.CLK_CONF.CLK_DATA_DUMP_MUX", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L73"] },
+  { role = "function", field = "MODEM_SYSCON.CLK_CONF.CLK_DATA_DUMP_EN", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L163"] },
+  { role = "mux", field = "MODEM_SYSCON.CLK_CONF.CLK_DATA_DUMP_MUX", feed = { unknown = "modem_syscon_reg.h and modem_lpcon_reg.h name the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L73"] },
 ]
 resets = [
   { role = "block", field = "MODEM_SYSCON.MODEM_RST_CONF.RST_DATA_DUMP", sources = ["ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L373"] },
 ]
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "BLE_ACCELERATOR"
@@ -154,6 +165,9 @@ type = "BLE_ACCELERATOR"
 base = 0x20109800
 extent = { size = 0xd4, partial = true, sources = ["BLOB_LIBBLE_PHY_INIT_REGISTERS"] }
 sources = ["BLOB_LIBBLE_PHY_INIT_REGISTERS", "BLOB_LIBBLE_HW_ENCRYPT_BLOCK", "BLOB_LIBBLE_HW_RESOLV_LIST_SEARCH", "S31_MMIO_MODEM_RADIO_CORE_LOW"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "MODEM_SYSCON"
@@ -162,12 +176,14 @@ base = 0x20109c00
 extent = { size = 0x34 }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_REG_BASE_H_L20"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.MODEM_CTRL0.REG_MODEM_CLK_EN", sources = ["HW_S31_MODEM_SYSCON_LOSES_A_STORE_BEHIND_ITS_BUS_20261229"], registers = { sources = ["HW_S31_MODEM_SYSCON_LOSES_A_STORE_BEHIND_ITS_BUS_20261229"] } },
+  { role = "bus", field = "HP_SYS_CLKRST.MODEM_CTRL0.REG_MODEM_CLK_EN", feed = { unknown = "MODEM_CONF selects the modem's clock between the crystal and PLL_F160M; that it is this one no header says" }, sources = ["HW_S31_MODEM_SYSCON_LOSES_A_STORE_BEHIND_ITS_BUS_20261229"], registers = { sources = ["HW_S31_MODEM_SYSCON_LOSES_A_STORE_BEHIND_ITS_BUS_20261229"] } },
 ]
 # The clock of the whole modem, which this block's gates share out.
 muxes = [
   { role = "modem", field = "HP_SYS_CLKRST.MODEM_CONF.MODEM_CLK_SOURCE_SEL", inputs = { 0 = "XTAL", 1 = "PLL_F160M" }, sources = ["ESP_IDF_B30AD8BA_S31_MODEM_CLOCK_SOURCE_CODES"] },
 ]
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "BTDM"
@@ -175,6 +191,9 @@ type = "BTDM"
 base = 0x2010a000
 extent = { size = 0x10f4, partial = true, sources = ["BLOB_LIBBTDM_SCHEDULER_LIFECYCLE", "BLOB_LIBBTDM_SCHEDULER_HEAD_PUBLICATION", "PUBLIC_ESP32S31_BT_SCHEDULER_ROLES"] }
 sources = ["S31_MMIO_MODEM_RADIO_CORE_MID", "BLOB_LIBBTDM_SCHEDULER_LIFECYCLE", "BLOB_LIBBTDM_SCHEDULER_HEAD_PUBLICATION", "PUBLIC_ESP32S31_BT_SCHEDULER_ROLES"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "MODEM_PWR"
@@ -202,6 +221,7 @@ muxes = [
   { role = "wifi-32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L204", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L208", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L212", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L282", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L286", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L290"] },
   { role = "timer-32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L204", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L208", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L212", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L282", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L286", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L290"] },
 ]
+power-domains = { unknown = "its name is the domain's, MODEM_PWR; no header says that it lies there" }
 
 [[instances]]
 name = "MODEM_LPCON"
@@ -210,8 +230,10 @@ base = 0x2010f000
 extent = { size = 0x5c }
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_MODEM_REG_BASE_H_L22"]
 clocks = [
-  { role = "bus", field = "HP_SYS_CLKRST.MODEM_CTRL0.REG_MODEM_CLK_EN", sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L26"], registers = { sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L26"] } },
+  { role = "bus", field = "HP_SYS_CLKRST.MODEM_CTRL0.REG_MODEM_CLK_EN", feed = { unknown = "MODEM_CONF selects the modem's clock between the crystal and PLL_F160M; that it is this one no header says" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L26"], registers = { sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L26"] } },
 ]
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = [{ name = "MODEM_TOP", sources = ["ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"] }]
 
 [[instances]]
 name = "COEX"
@@ -234,6 +256,7 @@ muxes = [
   { role = "function-xtal32k", field = "MODEM_LPCON.COEX_LP_CLK_CONF.CLK_COEX_LP_SEL_XTAL32K", inputs = { 1 = "MODEM_32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L98"] },
   { role = "function-32k", field = "MODEM_LPCON.MODEM_32K_CLK_CONF.CLK_MODEM_32K_SEL", inputs = { 0 = "XTAL32K", 1 = "RC32K", 2 = "EXT32K" }, sources = ["ESP_IDF_4D59230D_S31_MODEM_LPCON_LL_H_L164", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L18", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L20", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L243", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L247", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_HAL_C_L251"] },
 ]
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "I2C_ANA_MST"
@@ -250,6 +273,7 @@ resets = [
 muxes = [
   { role = "master", field = "MODEM_SYSCON.CLK_CONF.CLK_I2C_MST_SEL_160M", inputs = { 1 = "I2C_MST_160M" }, sources = ["ESP_IDF_4D59230D_S31_REGI2C_CTRL_LL_H_L68"] },
 ]
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
 
 [[instances]]
 name = "I2C_ANA_MST_MEM"
@@ -257,3 +281,6 @@ type = "I2C_ANA_MST_MEM"
 base = 0x2010fc00
 extent = { size = 0xb4, partial = true, sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE", "BLOB_LIBPHY_PHY_I2C"] }
 sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention of the modem does not name it" }
