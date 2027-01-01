@@ -108,7 +108,7 @@ macro_rules! has_stopped {
 pub(super) use {flowing, has_stopped, linked, stop_one};
 
 /// Our access point's open link to `client`.
-fn own_client(client: [u8; 6]) -> ClientLink {
+pub(super) fn own_client(client: [u8; 6]) -> ClientLink {
     let mut link = client_link(client);
     link.link.ends = DataLinkEnds::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
@@ -826,6 +826,35 @@ fn a_stopped_interfaces_agreement_does_not_run_out() {
             assert!(own_frames!(engine, around).is_empty());
         });
     }
+}
+
+/// The network raises what waits for a client whose link has ended, and another link begins in its place. Nothing of the
+/// first's is asked for: no buffer is lent before something is raised for the new one.
+#[test]
+fn what_was_raised_without_a_link_is_dropped() {
+    on_both(|engine, mut around| {
+        linked!(engine, 0, |client| {
+            let _ = client.unlink(&mut around.turn());
+        });
+        around.net.pace = Pace::Later;
+        around.net.raised.push((A, UP0));
+        let _ = engine.offered(&mut around.turn());
+        assert!(
+            engine
+                .queues
+                .waits()
+                .has(QueueId::new(Peer::new(A).unwrap(), UP0))
+        );
+        {
+            let mut data = flowing!(engine, access_point);
+            let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
+                panic!("the place is free");
+            };
+            let _ = free.link(own_client(CLIENT_A), Carrying::Carrying, &mut around.turn());
+        }
+        assert!(engine.queues.waits().is_empty());
+        assert!(around.net.held.is_empty());
+    });
 }
 
 /// A client's hole is open and nothing else waits: the pump is woken as its time is over, and

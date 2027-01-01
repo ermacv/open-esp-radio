@@ -49,6 +49,11 @@ impl<const COUNT: usize> PeerSet<COUNT> {
         self.0 == 0
     }
 
+    /// The same, as the places of a longer table in which these begin at `first`.
+    pub fn placed<const IN: usize>(self, first: Index<IN>) -> PeerSet<IN> {
+        PeerSet::from_bits(self.0.wrapping_shl(u32::from(first.to_u8())))
+    }
+
     /// Those of either.
     pub const fn or(self, other: Self) -> Self {
         Self(self.0 | other.0)
@@ -182,8 +187,6 @@ impl<const COUNT: usize> Finds<COUNT> {
 ///
 /// **No peer can be passed over by mistake.** Its place is changed through [`Self::change`] alone, which puts the peer in;
 /// the fields are this module's. It leaves by [`Self::find`] alone, which looks at it.
-///
-/// A table of one peer leaves nothing out: to look at it costs what it would to know that one need not.
 #[derive(Debug)]
 pub struct PeerTable<T, const COUNT: usize> {
     places: T,
@@ -192,9 +195,6 @@ pub struct PeerTable<T, const COUNT: usize> {
 }
 
 impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
-    /// Whether a look may be left out.
-    const LEAVES_OUT: bool = COUNT > 1;
-
     /// The table of `places`, at each of which a pass looks once.
     pub const fn new(places: T) -> Self {
         Self {
@@ -209,9 +209,7 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
 
     /// The place, to be changed: the peer is looked at from now on.
     pub fn change(&mut self, at: Index<COUNT>) -> &mut T::Place {
-        if Self::LEAVES_OUT {
-            self.finds.changed(at);
-        }
+        self.finds.changed(at);
         self.places.place_mut(at)
     }
 
@@ -227,9 +225,6 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
 
     /// At whom a pass looks.
     pub const fn looks(&self) -> PeerSet<COUNT> {
-        if !Self::LEAVES_OUT {
-            return PeerSet::ALL;
-        }
         self.finds.others()
     }
 
@@ -240,9 +235,6 @@ impl<T: Places<COUNT>, const COUNT: usize> PeerTable<T, COUNT> {
 
     /// Look at each of [`Self::looks`]: what `found` says is so until the peer changes.
     pub fn find(&mut self, found: impl Fn(&T::Place) -> Found) {
-        if !Self::LEAVES_OUT {
-            return;
-        }
         for at in self.looks().each() {
             self.finds.found(at, found(self.places.place(at)));
         }
@@ -298,11 +290,17 @@ mod tests {
         assert_eq!(looks(&table), [3]);
     }
 
+    /// The places of a table that lies in a longer one are there in their order, and none outside it.
     #[test]
-    fn of_a_table_of_one_nothing_is_left_out() {
-        let mut table = PeerTable::new([0_u8]);
-        table.find(|_| Found::Timed);
-        assert!(!table.looks().is_empty() && table.timed().is_empty());
+    fn a_set_has_its_places_in_a_longer_table() {
+        let mut set = PeerSet::<15>::EMPTY;
+        for place in [0, 3, 14] {
+            set.insert(Index::residue(place));
+        }
+        let placed: PeerSet<17> = set.placed(Index::residue(1));
+        assert!(placed.each().eq([1, 4, 15].map(Index::residue)));
+        let every: PeerSet<17> = PeerSet::<15>::ALL.placed(Index::residue(1));
+        assert_eq!(every.each().count(), 15);
     }
 
     #[test]
