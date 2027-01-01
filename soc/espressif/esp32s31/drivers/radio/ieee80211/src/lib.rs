@@ -111,6 +111,8 @@ pub const fn units_per_interrupt<const RING: usize, const WINDOW: usize>() -> Rx
 
 oer_soc_espressif_family_contracts_layout::uncached_static! {
     /// MEASURE: of each category how many were read, and the sum and the most of their ages.
+    pub(crate) static EMPTIED: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0), shared, in "measure_emptied";
+    /// MEASURE: the ages.
     pub(crate) static AGES: [core::sync::atomic::AtomicU32; 12] = [const { core::sync::atomic::AtomicU32::new(0) }; 12], shared, in "measure_ages";
 }
 

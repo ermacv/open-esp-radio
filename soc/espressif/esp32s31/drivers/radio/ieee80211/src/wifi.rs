@@ -738,6 +738,22 @@ impl<M: MacPlaces> Reception for Heard<'_, M> {
         if let Some(qos) = header.qos {
             let age = self.mac.mac_local_time().since(began).count();
             use core::sync::atomic::Ordering::Relaxed;
+            let span = {
+                #[cfg(target_arch = "riscv32")]
+                let now = oer_portable_machine_riscv::cycle32().count();
+                #[cfg(not(target_arch = "riscv32"))]
+                let now = 0_u32;
+                now.wrapping_sub(crate::EMPTIED.shared().load(Relaxed)) / 320
+            };
+            // In the place of background, which nobody sends: voice that began before the last round that read the ring
+            // empty; and how long ago that was.
+            if qos.tid().get() & 7 >= 6
+                && let [before, sum, most, ..] = crate::AGES.shared().get(3..).unwrap_or(&[])
+            {
+                before.fetch_add(u32::from(age > span.saturating_add(200)), Relaxed);
+                sum.fetch_add(span, Relaxed);
+                most.fetch_max(span, Relaxed);
+            }
             let class = match qos.tid().get() & 7 {
                 1 | 2 => 3,
                 4 | 5 => 6,
@@ -956,6 +972,8 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         };
         let mac = runs.mac.open();
         // Before the ring is served: what began before it lies there, or runs yet.
+        #[cfg(target_arch = "riscv32")]
+        let begins = oer_portable_machine_riscv::cycle32().count();
         let began = self.parts.writes.round_begins(|| mac.mac_local_time());
         let heard = Heard {
             writes: &self.parts.writes,
@@ -965,6 +983,12 @@ impl<'id, C: PortTypes, T, W: ReceiveSide> ReceivePort<'id> for Port<'_, 'id, C,
         };
         let served = &mut runs.served;
         let emptied = self.parts.rx.service(served, &heard, staged);
+        #[cfg(target_arch = "riscv32")]
+        if let Emptied::Yes = emptied {
+            crate::EMPTIED
+                .shared()
+                .store(begins, core::sync::atomic::Ordering::Relaxed);
+        }
         if let (Emptied::Yes, Some(began)) = (emptied, began) {
             self.parts.writes.round_emptied(began);
         }
