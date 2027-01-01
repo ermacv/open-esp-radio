@@ -334,6 +334,20 @@ const _: () = {
 
 /// The PSRAM bring-up's waits.
 pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
+    // SOURCE: ESP-IDF v6.1 `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:961`.
+    half_sleep_pulse: const {
+        match BootWait::new("psram-wake", Duration::from_micros(3)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
+    // SOURCE: ESP-IDF v6.1 `components/esp_pm/Kconfig:305-312`, the default.
+    half_sleep_exit: const {
+        match BootWait::new("psram-awake", Duration::from_micros(150)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("a boot wait has a nonzero bound"),
+        }
+    },
     // SOURCE: ESP-IDF 4d80c1b2
     // `components/esp_hw_support/port/esp32s31/Kconfig.ldo:35-38`
     // (1000 µs) and `components/esp_hw_support/ldo/esp_ldo_regulator.c:92-119`

@@ -164,6 +164,19 @@ impl<P: Placement> BootPower<P> {
         self.part.trigger_imm_hp_ck_power_1_tie_high_xpd_mpll_i2c();
     }
 
+    /// Tie the memory PLL low: its clock gate, then its power and its analog-I²C power. Nothing runs
+    /// from it.
+    ///
+    /// SOURCE: ESP-IDF 4d59230d
+    /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:213-219`
+    /// (`clk_ll_mpll_disable`).
+    pub fn untie_memory_pll(&mut self) {
+        self.part
+            .trigger_imm_hp_ck_power_1_tie_low_global_mpll_icg();
+        self.part.trigger_imm_hp_ck_power_1_tie_low_xpd_mpll();
+        self.part.trigger_imm_hp_ck_power_1_tie_low_xpd_mpll_i2c();
+    }
+
     /// Limit the PSRAM supply's current (`EXT_CUR_LIM`), or lift the limit.
     ///
     /// SOURCE: esp-hal 1f646c5 `esp-hal/src/soc/esp32s31/clocks.rs:283-351`
@@ -199,6 +212,16 @@ impl<P: Placement> BootPower<P> {
     pub fn power_psram_supply(&mut self) {
         self.part.modify_psram_cfg(|w| {
             w.set_psram_xpd();
+        });
+    }
+
+    /// Switch the PSRAM's supply off: the PSRAM loses what it holds. The memory PLL, which has the
+    /// same supply, is off before.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_PSRAM_LDO (off by the enable alone).
+    pub fn cut_psram_supply(&mut self) {
+        self.part.modify_psram_cfg(|w| {
+            w.clear_psram_xpd();
         });
     }
 }

@@ -552,6 +552,18 @@ impl Lines {
         }
     }
 
+    /// The lines of `memory`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::cover`].
+    pub fn of(start: Address<Image>, memory: &[Line]) -> Result<Self, LinesRefused> {
+        match u32::try_from(size_of_val(memory)) {
+            Ok(bytes) => Self::cover(start, Offset::new(bytes)),
+            Err(_) => Err(LinesRefused::TooLarge),
+        }
+    }
+
     /// The first line's first byte.
     pub const fn start(self) -> Address<Image> {
         self.start

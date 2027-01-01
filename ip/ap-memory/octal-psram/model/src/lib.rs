@@ -10,6 +10,10 @@
 //! - A synchronous write leaves the words sent in the memory from its
 //!   address on; a synchronous read answers the words there, zero where
 //!   nothing was written.
+//! - MR6's half sleep puts the die to sleep: it takes no command and answers none until its chip
+//!   select is held low ([`Die::chip_select_held_low`]). Its registers and its memory keep what they
+//!   hold, but for MR6, which the sleep's end leaves at 0. What a real die does with a command that comes to it asleep is not
+//!   known.
 //! - Any other command changes nothing and answers nothing.
 //!
 //! The command is told by its opcode, as the device builds it
@@ -28,7 +32,7 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use core::cell::{Cell, RefCell};
 
-use oer_ip_ap_memory_octal_psram_block::{commands, mapped};
+use oer_ip_ap_memory_octal_psram_block::{commands, mapped, registers::mr6};
 use oer_portable_bus_contracts_command_port::{Dummy, INPUT_WORDS, MappedWrite, OUTPUT_WORDS};
 
 #[cfg(test)]
@@ -76,6 +80,7 @@ impl Command {
 pub struct Die {
     memory: RefCell<BTreeMap<u32, u32>>,
     registers: [Cell<u8>; REGISTERS],
+    asleep: Cell<bool>,
 }
 
 impl Die {
@@ -84,6 +89,21 @@ impl Die {
         Self {
             memory: RefCell::new(BTreeMap::new()),
             registers: registers.map(Cell::new),
+            asleep: Cell::new(false),
+        }
+    }
+
+    /// Whether the die is in half sleep.
+    pub fn is_asleep(&self) -> bool {
+        self.asleep.get()
+    }
+
+    /// The die's chip select is held low with nothing sent: it wakes.
+    pub fn chip_select_held_low(&self) {
+        if self.asleep.replace(false)
+            && let Some(mr6) = self.registers.get(usize::from(mr6::ADDRESS.get()))
+        {
+            mr6.set(0);
         }
     }
 
@@ -102,6 +122,9 @@ impl Die {
         address: u32,
         output: &[u32; OUTPUT_WORDS],
     ) -> Option<[u32; INPUT_WORDS]> {
+        if self.asleep.get() {
+            return None;
+        }
         let [word, ..] = *output;
         let first = usize::try_from(address).ok()?;
         let second = first.checked_add(1);
@@ -114,6 +137,10 @@ impl Die {
                 }
                 if let Some(register) = register(second) {
                     register.set(high);
+                }
+                let told = mr6::HALF_SLEEP.extract(low) == mr6::HalfSleep::Enter.code().get();
+                if first == usize::from(mr6::ADDRESS.get()) && told {
+                    self.asleep.set(true);
                 }
                 None
             }

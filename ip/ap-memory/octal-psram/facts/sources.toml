@@ -24,3 +24,19 @@ description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d:
 [[sources]]
 id = "ESP_IDF_4D80C1B2_AP_OCT_PSRAM_SPEEDS"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_psram/device/esp_psram_impl_ap_oct.c sha256 72e2c111895c6631ff707377106d344c82b35540da57708d8a1db3d1cae4270b, lines 31-42: at CONFIG_SPIRAM_SPEED_250M the mapped read's dummy 2*(18-1), the mode-register read's and the mapped write's 2*(9-1), read latency 6 and write latency 3; at CONFIG_SPIRAM_SPEED_200M 2*(14-1), 2*(7-1), 4 and 1. Lines 452 and 454 write the latencies into MR0 and MR4; lines 291, 300 and 349-350 send the dummies."
+
+[[sources]]
+id = "ESP_IDF_V6_1_AP_OCT_PSRAM_HALF_SLEEP"
+description = "Official ESP-IDF v6.1: components/esp_psram/device/esp_psram_impl_ap_oct.c sha256 4a722a0f75bf03f6f85693dbc6277a79afcfa5f5868ec9549c3bbc6f9f2252db. Line 65: AP_OCT_PSRAM_ULP_MODE_HALFSLEEP 0xF0. oct_psram_mode_reg_t: MR4 pasr 2:0, rf 4:3; MR6 halfsleep 7:4. Lines 522-580: into the half sleep MR4 is read, its rf set to 3 with the comment (0:4x 1:1x 3:0.5x) and written, then 0xF0 is written at address 6; out of it the chip select is held low for 3 us (psram_ctrlr_ll_half_sleep_wakeup), the configured wait is counted from before that, and MR4 is written as it was read. components/esp_pm/Kconfig:290-312: the wait is 150 us by default, 50 to 250, the tXHS parameter of the PSRAM's datasheet. Each write carries sixteen data bits, of which his code gives the first eight."
+
+[[sources]]
+id = "HW_S31_PSRAM_MODE_REGISTERS_20261026"
+description = "SOURCE: s31-c, 2026-10-26, run hw5-20261026-density-05, our bootstrap of that day, which had not yet written MR4 of this die at its right address. The pairs as read before each write, the first register in the low byte: MR0/MR1 0x8d3b, MR4/MR5 0x0540, MR8/MR9 0x3805, MR2/MR3 0xa0dd. So MR4 stood at write latency 2, refresh rate 0 and partial refresh 0. Whether the die had lost its power before is not recorded."
+
+[[sources]]
+id = "HW_S31_PSRAM_HALF_SLEEP_20270101"
+description = "SOURCE: s31-c, 2027-01-01, run last-boot-1798799144554634678, one start, inside the bootstrap. All 16 MiB written with a pattern and the lines dropped from the cache; MR4 0x78 and MR6 0xf0, each pair's second octet 0; the eleven pads read back held; the controllers on the crystal and shut, the memory PLL off, the supply on; 500 ms. Then the PLL, the controllers, the pads let go, the chip select low for 3 us, 150 us, MR4 0x60. No word of 4194304 was wrong, and none of the complement written behind it. In took 227 us and out 234 us. The die was warm by its own start alone, temperature code 86. MR4 to MR7 read 0x60 0x0b 0x01 0x01 before and 0x60 0x0b 0x00 0x00 after: MR5 did not take the 0 that MR4's pair had for it, twice; whether it can be written at all is not shown. That MR7 went from 1 to 0 with MR6 may be the pair's second octet or the half sleep: the run does not tell them apart."
+
+[[sources]]
+id = "HW_S31_PSRAM_SUPPLY_OFF_AND_BACK_20270101"
+description = "SOURCE: s31-c, 2027-01-01, run last-boot-1798799220547912295, one start, inside the bootstrap. All 16 MiB written with a pattern; the PSRAM taken down, its eleven pads read back at their reset values and the strobe's pad without power, the memory PLL off; then PMU PSRAM_CFG.PSRAM_XPD cleared for 500 ms, and the usual bring-up, 17.1 ms. 4125998 words of 4194304 were wrong, so the array had lost its power; 68306 were still right, so half a second does not wipe it. The complement written behind it had no wrong word; the die read right from 7 to 22 and at 15, as before. MR4 to MR7 read 0x60 0x0b 0x01 0x01 before and after. No glitch detector reset the chip: it ran on, and the next reset was the software's, cause 0x03."

@@ -20,7 +20,7 @@ use std::vec::Vec;
 
 use oer_ip_ap_memory_octal_psram_block::{density_bytes, registers::mr2};
 use oer_ip_ap_memory_octal_psram_model::Command;
-use oer_ip_espressif_cache_block::{L1Cache, Line};
+use oer_ip_espressif_cache_block::{L1Cache, Line, SyncEngine};
 use oer_ip_espressif_cache_model::{self as cache, Caches};
 use oer_ip_espressif_i2c_ana_mst_block::{Fault, FieldValue, space::Request};
 use oer_ip_espressif_i2c_ana_mst_model::{
@@ -48,7 +48,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControl
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, PsramSupplyLevel};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};
 use oer_soc_espressif_esp32s31_pac::{
     analog_i2c::Address,
     dictionaries::{ClockGate, Reset},
@@ -73,6 +73,19 @@ use crate::read_point::{ReadPointTaken, ReadSearch};
 use crate::sequence::{Mmu, WINDOW, start, whole_lines};
 use crate::{MemoryPllAnalog, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits, Size};
 
+/// `body` under a boot's deadline over `log`'s time.
+macro_rules! within {
+    ($log:expr, $deadline:ident, $body:expr) => {{
+        let ticking = $log.read_time();
+        let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
+        let $deadline =
+            BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
+        $body
+    }};
+}
+
+mod rest;
+
 const MIB: u32 = 1024 * 1024;
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
@@ -89,6 +102,8 @@ const WAITS: PsramWaits = PsramWaits {
     memory_pll_transaction: wait("psram-mpll-analog", Duration::from_micros(1000)),
     transaction: wait("psram-transaction", Duration::from_micros(50)),
     cache_sync: wait("cache-sync", Duration::from_micros(50)),
+    half_sleep_pulse: wait("psram-wake", Duration::from_micros(3)),
+    half_sleep_exit: wait("psram-awake", Duration::from_micros(150)),
 };
 
 /// A field of the memory PLL's analog block, placed: what the profile
@@ -161,6 +176,8 @@ enum Stuck {
     AnalogHosts,
     /// The cache's sync command.
     CacheSync,
+    /// The PSRAM controller's transfers.
+    Transfers,
 }
 
 /// The word of the PLLs' calibrations.
@@ -190,7 +207,11 @@ struct Timed {
     changed: core::cell::Cell<bool>,
     /// The PSRAM MMU's content reads as an entry never written.
     forgets_pages: core::cell::Cell<bool>,
+    /// The command port says that a transaction runs, whatever ran.
+    port_runs: core::cell::Cell<bool>,
     writes: RefCell<Vec<(Region, Offset, u64)>>,
+    /// What the writes changed of how the PSRAM stands.
+    moved: RefCell<Vec<(rest::Moved, u64)>>,
 }
 
 /// What the pads' words say of the port's timing.
@@ -248,7 +269,11 @@ impl Timed {
                     .filter(|(region, at, _)| (*region, *at) == divider);
                 is(divider.0, divider.1) && earlier.count() == 1
             }
-            Stuck::Nothing | Stuck::Calibration | Stuck::AnalogHosts | Stuck::CacheSync => {
+            Stuck::Nothing
+            | Stuck::Calibration
+            | Stuck::AnalogHosts
+            | Stuck::CacheSync
+            | Stuck::Transfers => {
                 is(regions::pmu::REGION, offset!(OFFSET))
                     && write.value & TIE_HIGH_XPD_MPLL_MASK != 0
             }
@@ -289,6 +314,16 @@ impl Answers for Timed {
         self.synced
             .borrow_mut()
             .extend(self.caches.written(block, write));
+        let mut moved = self.moved.borrow_mut();
+        for now in rest::stands(block, write, self.model.is_asleep()) {
+            let before = moved
+                .iter()
+                .rev()
+                .find(|(one, _)| core::mem::discriminant(one) == core::mem::discriminant(&now));
+            if before.is_none_or(|(one, _)| *one != now) {
+                moved.push((now, write.now.as_micros()));
+            }
+        }
         self.writes
             .borrow_mut()
             .push((write.region, write.offset, write.now.as_micros()));
@@ -300,10 +335,21 @@ impl Answers for Timed {
         {
             return block.set(read.offset, 0);
         }
+        if read.region == regions::memspi2::REGION && read.offset == rest::QUEUES {
+            // Every queue empty, or none.
+            let empty = self.stuck != Stuck::Transfers;
+            return block.set(read.offset, if empty { u32::MAX } else { 0 });
+        }
         self.pll.read(block, read);
         self.analog.read(block, read);
         self.caches.read(block, read);
         self.model.read(block, read);
+        if self.port_runs.get()
+            && read.region == regions::memspi3::REGION
+            && read.offset == offset!(oer_ip_espressif_spi1_mem_s_block::registers::cmd::OFFSET)
+        {
+            block.set(read.offset, u32::MAX);
+        }
     }
 }
 
@@ -354,7 +400,9 @@ fn journal_heard(registers: [u8; 10], ends: HostIdle, stuck: Stuck, heard: Vec<u
         heard,
         changed: core::cell::Cell::new(false),
         forgets_pages: core::cell::Cell::new(false),
+        port_runs: core::cell::Cell::new(false),
         writes: RefCell::new(Vec::new()),
+        moved: RefCell::new(Vec::new()),
     });
     // The pads as the chip's start leaves them; every other word is zero.
     let pads = log.block(regions::iomux_mspi_pin::REGION, PADS_BEFORE);
@@ -405,69 +453,127 @@ fn lent(range: MappedRange) -> &'static mut [Line] {
     &mut aligned[..lines]
 }
 
+type On<'a, I> = Hooked<'a, Log, I>;
+
+/// The chip's devices over `log`.
+struct Bench<'a> {
+    cache: L1Cache<On<'a, instances::Cache>>,
+    clock: PsramControllerClock<On<'a, instances::HpSysClkrst>>,
+    clocks: BootClocks<On<'a, instances::HpSysClkrst>>,
+    divider: MemoryPllDivider<On<'a, instances::LpAonClkrst>>,
+    bus: Transport<On<'a, instances::I2cAnaMst>>,
+    power: BootPower<On<'a, instances::Pmu>>,
+    active: ActivePower<Plls, On<'a, instances::Pmu>>,
+    gates: PllGates<On<'a, instances::HpAliveSys>>,
+    controller: PsramController<On<'a, instances::Memspi2>>,
+    port: PsramCommandPort<On<'a, instances::Memspi3>>,
+    pads: PsramPads<On<'a, instances::IomuxMspiPin>>,
+}
+
+/// The devices of a [`Bench`], lent, and its cache's engine.
+type Lent<'b, 'a> = (
+    PsramDevices<
+        'b,
+        On<'a, instances::HpSysClkrst>,
+        On<'a, instances::Pmu>,
+        On<'a, instances::HpAliveSys>,
+        On<'a, instances::Pmu>,
+        On<'a, instances::Memspi2>,
+        On<'a, instances::Memspi3>,
+        On<'a, instances::IomuxMspiPin>,
+        On<'a, instances::I2cAnaMst>,
+        On<'a, instances::LpAonClkrst>,
+    >,
+    SyncEngine<'b, On<'a, instances::Cache>>,
+);
+
+impl<'a> Bench<'a> {
+    fn new(log: &'a Log) -> Self {
+        Self {
+            cache: L1Cache::new(Control::new(Block::hooked_at(log, instances::Cache))),
+            clock: PsramControllerClock::new(HpSysClkrstPsramClock::new(Block::hooked_at(
+                log,
+                instances::HpSysClkrst,
+            ))),
+            clocks: BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+                log,
+                instances::HpSysClkrst,
+            ))),
+            divider: MemoryPllDivider::new(LpAonClkrstMemoryPll::new(Block::hooked_at(
+                log,
+                instances::LpAonClkrst,
+            ))),
+            bus: Transport::new(Block::hooked_at(log, instances::I2cAnaMst)),
+            power: BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu))),
+            active: ActivePower::new(PmuActiveCkPower::new(Block::hooked_at(log, instances::Pmu))),
+            gates: PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
+                log,
+                instances::HpAliveSys,
+            ))),
+            controller: PsramController::new(Controller::new(Block::hooked_at(
+                log,
+                instances::Memspi2,
+            ))),
+            port: PsramCommandPort::new(CommandPort::new(Block::hooked_at(
+                log,
+                instances::Memspi3,
+            ))),
+            pads: PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
+                log,
+                instances::IomuxMspiPin,
+            ))),
+        }
+    }
+
+    fn lend(&mut self) -> Lent<'_, 'a> {
+        (
+            PsramDevices {
+                clocks: &mut self.clocks,
+                clock: &mut self.clock,
+                power: &mut self.power,
+                gates: &mut self.gates,
+                divider: &mut self.divider,
+                analog: Master::new(&mut self.bus),
+                active: &mut self.active,
+                controller: &mut self.controller,
+                port: &mut self.port,
+                pads: &mut self.pads,
+            },
+            self.cache.sync_engine(),
+        )
+    }
+}
+
 /// Bring the PSRAM up over `log`.
 fn run(log: &Log, profile: PsramProfile) -> Run {
-    let ticking = log.read_time();
-    let budget = BootBudget::below(Duration::from_millis(100), Duration::from_secs(9)).unwrap();
-    let deadline =
-        BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
-    let mut cache = L1Cache::new(Control::new(Block::hooked_at(log, instances::Cache)));
-    let mut clock = PsramControllerClock::new(HpSysClkrstPsramClock::new(Block::hooked_at(
-        log,
-        instances::HpSysClkrst,
-    )));
-    let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
-        log,
-        instances::HpSysClkrst,
-    )));
-    let mut divider = MemoryPllDivider::new(LpAonClkrstMemoryPll::new(Block::hooked_at(
-        log,
-        instances::LpAonClkrst,
-    )));
-    let mut bus = Transport::new(Block::hooked_at(log, instances::I2cAnaMst));
-    let mut power = BootPower::new(PmuBootClock::new(Block::hooked_at(log, instances::Pmu)));
-    let mut active = ActivePower::new(PmuActiveCkPower::new(Block::hooked_at(log, instances::Pmu)));
-    let mut gates = PllGates::new(HpAliveSysPllClock::new(Block::hooked_at(
-        log,
-        instances::HpAliveSys,
-    )));
-    let mut controller =
-        PsramController::new(Controller::new(Block::hooked_at(log, instances::Memspi2)));
-    let mut port =
-        PsramCommandPort::new(CommandPort::new(Block::hooked_at(log, instances::Memspi3)));
-    let mut pads = PsramPads::new(IomuxMspiPsramPins::new(Block::hooked_at(
-        log,
-        instances::IomuxMspiPin,
-    )));
+    let mut bench = Bench::new(log);
+    let (devices, cache) = bench.lend();
     let mut mapped = None;
-    let result = start(
-        PsramDevices {
-            clocks: &mut clocks,
-            clock: &mut clock,
-            power: &mut power,
-            gates: &mut gates,
-            divider: &mut divider,
-            analog: Master::new(&mut bus),
-            active: &mut active,
-            controller: &mut controller,
-            port: &mut port,
-            pads: &mut pads,
-        },
-        mmu(log),
-        cache.sync_engine(),
-        profile,
-        WAITS,
-        &deadline,
-        |range| {
-            mapped = Some(range);
-            lent(range)
-        },
+    let result = within!(
+        log,
+        deadline,
+        start(
+            devices,
+            mmu(log),
+            cache,
+            profile,
+            WAITS,
+            &deadline,
+            |range| {
+                mapped = Some(range);
+                lent(range)
+            },
+        )
     );
     let (answered, owner) = match result {
-        Ok((memory, taken)) => (
-            Ok((memory.as_ptr().addr(), size_of_val(memory))),
-            Err(taken),
-        ),
+        Ok(up) => {
+            let taken = up.read_point();
+            let memory = up.lend();
+            (
+                Ok((memory.as_ptr().addr(), size_of_val(memory))),
+                Err(taken),
+            )
+        }
         Err(not_mapped) => {
             let failure = not_mapped.failure();
             let (owner, _) = not_mapped.into_parts();

@@ -61,4 +61,28 @@ impl<P: Placement> PsramControllerClock<P> {
                 .set_reg_psram_core_clk_en(ClockGate::Enabled);
         });
     }
+
+    /// Feed the PSRAM controller from the crystal, as the reset leaves it: the memory PLL may go off.
+    ///
+    /// SOURCE: as [`Self::select_memory_pll`].
+    pub fn select_crystal(&mut self) {
+        self.part.modify_psram_ctrl0(|w| {
+            w.set_reg_psram_clk_src_sel(RegPsramClkSrcSel::Xtal.into());
+        });
+    }
+
+    /// Shut the PSRAM controller's function clocks.
+    pub fn shut_function(&mut self) {
+        self.part.modify_psram_ctrl0(|w| {
+            w.set_reg_psram_pll_clk_en(ClockGate::Disabled)
+                .set_reg_psram_core_clk_en(ClockGate::Disabled);
+        });
+    }
+
+    /// Shut the PSRAM controller's bus clock.
+    pub fn shut_bus(&mut self) {
+        self.part.modify_psram_ctrl0(|w| {
+            w.set_reg_psram_sys_clk_en(ClockGate::Disabled);
+        });
+    }
 }

@@ -405,7 +405,10 @@ pub(crate) fn psram(
         ))
     };
     match started {
-        Ok((memory, taken)) => Ok((memory, super::read_point(taken, code()?))),
+        Ok(mapped) => {
+            let taken = super::read_point(mapped.read_point(), code()?);
+            Ok((mapped.lend(), taken))
+        }
         Err(failure) => Err(super::psram_failure(failure, code)),
     }
 }
