@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oer_hil_host_air::{Joining, Refusal, block_acks, joining};
-use oer_hil_host_echo::link::{Beside, Goes, from_the_device, from_the_device_at, moved};
+use oer_hil_host_echo::link::{Beside, Goes, LASTS, from_the_device, from_the_device_at, moved};
 use oer_hil_host_echo::traffic::{ECHO, datagrams_from, stream_from};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
 use oer_hil_services_access_point::{Akm, Client, Clients, Management, Protection, Security};
@@ -16,7 +16,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use serde_json::{Value, json};
 
 use crate::network::{
-    ACCESS_POINT, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop, the_laptop_s,
+    ACCESS_POINT, KEPT, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop, the_laptop_s,
     the_router_listens,
 };
 use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
@@ -58,12 +58,9 @@ fn the_laptop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ] {
         let (network, _) = Network::named(cx, security)?;
         network.serves(cx)?;
-        let listens = the_router_listens(cx, &format!("{by:?}.pcap"))?;
+        let listens = the_router_listens(cx, &format!("{by:?}.pcap"), KEPT)?;
         let client = joins_and_leaves(cx, &network, by)?;
         let file = heard(listens)?;
-        let unread = |refusal: Refusal| {
-            Failure::NotJudged(Cause::Evidence, format!("the capture: {refusal}"))
-        };
         let (own, laptop) = (Eui48::new(stands(cx)?.own), Eui48::new(client.address));
         let joined = joining(&file, laptop).map_err(unread)?;
         cx.measure(
@@ -80,8 +77,13 @@ fn the_laptop(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ends(cx)
 }
 
+/// The capture is none.
+pub fn unread(refusal: Refusal) -> Failure {
+    Failure::NotJudged(Cause::Evidence, format!("the capture: {refusal}"))
+}
+
 /// Each message of the access point to a client with QoS that was heard is QoS Data (IEEE Std 802.11-2024, 10.2.3.2).
-fn messages_of_a_tid(joined: &Joining) -> Result<(), Failure> {
+pub fn messages_of_a_tid(joined: &Joining) -> Result<(), Failure> {
     let (of_all, of_a_tid) = (joined.eapol.to_station, joined.eapol_of_a_tid.to_station);
     if of_all == 0 {
         return Err(Failure::NotJudged(
@@ -215,7 +217,7 @@ fn a_wrong_password(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// How many came between two readings.
-fn came(before: &Clients, behind: &Clients) -> u32 {
+pub fn came(before: &Clients, behind: &Clients) -> u32 {
     behind.joined.wrapping_sub(before.joined)
 }
 
@@ -278,7 +280,7 @@ fn two_clients(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// Streams of [`STREAM`] octets there and back from `own`, one behind the other, as long as something else goes.
-struct Streams {
+pub struct Streams {
     own: Ipv4Addr,
     address: Ipv4Addr,
     took: Vec<u64>,
@@ -286,7 +288,7 @@ struct Streams {
 }
 
 impl Streams {
-    const fn new(own: Ipv4Addr, address: Ipv4Addr) -> Self {
+    pub const fn new(own: Ipv4Addr, address: Ipv4Addr) -> Self {
         Self {
             own,
             address,
@@ -295,19 +297,36 @@ impl Streams {
         }
     }
 
-    fn told(&self) -> Value {
+    /// The thousands of bits a second that went each way in the first [`LASTS`]: what the other client had goes no longer,
+    /// and behind it the streams have the air for themselves.
+    fn kbit_per_s(&self) -> Option<u64> {
+        let whole = u64::try_from(LASTS.as_millis()).unwrap_or(u64::MAX);
+        let (count, ms) = self
+            .took
+            .iter()
+            .scan((0_u64, 0_u64), |(count, ms), took| {
+                (*count, *ms) = (count.saturating_add(1), ms.saturating_add(*took));
+                (*ms <= whole).then_some((*count, *ms))
+            })
+            .last()?;
+        let bits = u64::try_from(STREAM).unwrap_or(u64::MAX).saturating_mul(8);
+        count.saturating_mul(bits).checked_div(ms)
+    }
+
+    pub fn told(&self) -> Value {
         let mut took = self.took.clone();
         took.sort_unstable();
         json!({
             "octets": STREAM,
             "count": took.len(),
+            "kbit_per_s_each_way": self.kbit_per_s(),
             "median_ms": took.get(took.len() / 2),
             "longest_ms": took.last(),
         })
     }
 
     /// One went at the least, and none broke.
-    fn went(self) -> Result<(), Failure> {
+    pub fn went(self) -> Result<(), Failure> {
         match self.fault {
             Some(fault) => Err(fault),
             None => check(
@@ -436,12 +455,16 @@ impl Pulses {
     }
 }
 
+/// The thousands of bits a second of texts of `octets`, one each `period`.
+pub fn rate_of(octets: u16, period: Duration) -> Option<u32> {
+    let ms = u32::try_from(period.as_millis()).ok()?;
+    u32::from(octets).saturating_mul(8).checked_div(ms)
+}
+
 /// The device sends to the laptop at `own` while `beside` goes.
 fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Result<Pulses, Failure> {
     let socket = connected(own, ACCESS_POINT)?;
     let to = oer_hil_host_echo::link::opens(&socket)?;
-    let bits = u64::from(PULSE).saturating_mul(8);
-    let each = u64::try_from(EACH.as_millis()).unwrap_or(u64::MAX);
     let posted = cx.device(DUT)?.post(MoveDatagrams {
         way: Way::ToTheHost {
             address: to.ip().octets(),
@@ -449,10 +472,7 @@ fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Result<Pu
         },
         octets: PULSE,
         ms: u32::try_from(WHOLE.as_millis()).unwrap_or(u32::MAX),
-        // Bits over milliseconds.
-        kbit_per_s: bits
-            .checked_div(each)
-            .and_then(|rate| u32::try_from(rate).ok()),
+        kbit_per_s: rate_of(PULSE, EACH),
     })?;
     let came = beside.while_it_goes(cx, || numbered(&socket))?;
     let moved = moved(cx.device(DUT)?.wait(posted, WHOLE)?)?;

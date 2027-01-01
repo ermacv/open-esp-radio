@@ -2402,6 +2402,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-access-point-phone"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-access-point",
+]
+
+[[package]]
 name = "oer-hil-scenarios-access-point-two-harts"
 version = "0.1.0"
 dependencies = [

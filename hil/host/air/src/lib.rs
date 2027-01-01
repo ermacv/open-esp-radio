@@ -18,6 +18,7 @@ mod overlap;
 mod pcap;
 pub mod radiotap;
 mod sequence;
+mod sleep;
 mod tally;
 mod widening;
 
@@ -27,6 +28,7 @@ pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};
 pub use overlap::{Overlap, Report};
 pub use pcap::{Record, Records, Refusal};
 pub use radiotap::Fcs;
+pub use sleep::{Sleep, behind_the_beat};
 pub use tally::{Count, End, Listened, Rate, Row, Station, Table, Touch, judge};
 pub use widening::{Wide, Widening};
 

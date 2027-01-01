@@ -77,6 +77,7 @@ impl<S: Shell> Phone<S> {
         let mut typed = false;
         let mut closed = 0_u32;
         let mut tapped: Option<Duration> = None;
+        let (mut taps, mut shown) = (Vec::new(), Sought::default());
         while self.shell.now().saturating_sub(began) < JOINS {
             if let PhoneWifi::Ours(link) = self.asks(&owed)?
                 && link.ssid == name.as_str()
@@ -94,6 +95,7 @@ impl<S: Shell> Phone<S> {
             } else {
                 self.settings(name)?
             };
+            shown = sought;
             match (sought.key, passphrase) {
                 // The list moves as networks come and go, and a tap may have met another's row: nothing is typed
                 // where our name does not stand.
@@ -117,6 +119,7 @@ impl<S: Shell> Phone<S> {
                 {
                     let row = self.finds(name)?;
                     self.does("a tap on our network", &script::tap(row.middle()), SHORT)?;
+                    taps.push(row);
                     left = left.saturating_sub(1);
                     tapped = Some(self.shell.now());
                 }
@@ -126,7 +129,7 @@ impl<S: Shell> Phone<S> {
         }
         Err(format!(
             "the phone has no address of our network in {} s ({}; dialogs closed that did not name it: \
-             {closed})",
+             {closed}; taps on our row at {taps:?}; then the screen had {shown:?})",
             JOINS.as_secs(),
             if typed {
                 "the passphrase was typed"
