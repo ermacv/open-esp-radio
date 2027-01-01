@@ -9,34 +9,29 @@
 //! radio off: the network is named anew, and a Connect makes the whole start.
 
 use core::convert::Infallible;
-use core::future::{pending, poll_fn};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::num::NonZeroU32;
-use core::task::{Context, Poll};
+use core::task::Context;
 
 use oer_portable_crypto_contracts_engine::curve::{Completion, Operation, Question};
 use oer_portable_crypto_contracts_engine::engines::Engines;
 use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange, LetGo};
-use oer_portable_memory_placement::{Ground, pinned};
+use oer_portable_memory_placement::Ground;
 use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    ArbiterPool, FrameRoom, InstanceChannel, Signal, SignalMetadata,
-};
-use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy};
+use oer_protocols_ieee80211_contracts_lower_mac::{FrameRoom, InstanceChannel, SignalMetadata};
+use oer_protocols_ieee80211_core_arbiter::{Arbiter, CheckedArbiterPolicy, StationPlaces};
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
 use oer_protocols_ieee80211_core_controller::permission::kind;
 use oer_protocols_ieee80211_core_controller::station::{
-    Connected, Link, StationAlone, StationAsk, StationFailure, StationParts, StationPolicy,
-    StationRefusal, StationRefused, StationTold,
+    Connected, Link, StationAlone, StationAsk, StationFailure, StationParts, StationPermissions,
+    StationPolicy, StationRefusal, StationRefused, StationTold,
 };
-use oer_protocols_ieee80211_core_controller::{
-    Command, Controller, Permissions, PortChannel, Retired,
-};
+use oer_protocols_ieee80211_core_controller::{Controller, PortChannel};
 use oer_protocols_ieee80211_core_datapath::engine::{
     EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, StationTickets,
 };
@@ -48,15 +43,15 @@ use oer_protocols_ieee80211_core_roles_sta::machine::{
 };
 use oer_protocols_ieee80211_core_security_rsn::RoundsATurn;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
-use oer_protocols_radio_contracts_installation::{Child, LocalId, Root, branded};
+use oer_protocols_radio_contracts_installation::Child;
 
-use crate::asks::{InWork, Permit, give, woken_or};
-use crate::controller::{Above, Beside, StationLanes, turn};
+use crate::asks::{InWork, Permit, give};
+use crate::controller::StationLanes;
 use crate::heard::ControllerUnits;
+use crate::program::{self, Installation, Installed, Path, Whole};
 use crate::radio::{self, RadioTicket};
 use crate::secret::{self, Making};
 use crate::station::{self, StationTicket};
-use crate::turns::give_way;
 
 /// Whether a station took its network's name and secret; else they come back.
 pub type Named<K> = Result<(), StaProfileRefused<K>>;
@@ -149,10 +144,15 @@ pub struct Asks<'d, K> {
 
 /// The ends of the task that answers it.
 pub struct Answers<'d, K> {
+    station: OfStation<'d, K>,
+    stop: Answering<'d, (), ()>,
+}
+
+/// Those of the station.
+struct OfStation<'d, K> {
     network: Answering<'d, StaProfile<K>, Named<K>>,
     connect: Answering<'d, (), ConnectEnd>,
     disconnect: Answering<'d, (), ()>,
-    stop: Answering<'d, (), ()>,
     standing: Answering<'d, (), Standing>,
 }
 
@@ -184,11 +184,13 @@ impl<K> Desk<K> {
                 standing: ask_standing,
             },
             Answers {
-                network,
-                connect,
-                disconnect,
+                station: OfStation {
+                    network,
+                    connect,
+                    disconnect,
+                    standing,
+                },
                 stop,
-                standing,
             },
         )
     }
@@ -199,10 +201,6 @@ impl<K> Default for Desk<K> {
         Self::new()
     }
 }
-
-/// The pools of the controller's installation: the arbiter's, and the station's configuration.
-type Pools = (ArbiterPool, ());
-type Installation<'id> = Root<LocalId<'id>>;
 
 /// What a composition is over: the types that its controller's side names.
 pub trait Composed: 'static {
@@ -235,7 +233,7 @@ pub type Down<'p, X> = Asking<'p, <X as Composed>::Down, ()>;
 pub struct Types<'id, 'p, X>(PhantomData<fn(&'id X) -> &'id X>, PhantomData<&'p ()>);
 
 impl<'id, 'p, X: Composed> StaTypes for Types<'id, 'p, X> {
-    type ArbiterPath = Child<Installation<'id>, 0>;
+    type ArbiterPath = Path<'id>;
     type ConfigurationPath = Child<Installation<'id>, 1>;
     type Ticket = StationTicket<X::OfStation>;
     type Block = X::Block;
@@ -247,7 +245,7 @@ type Alone<'r, 'id, 'p, X> = StationAlone<'r, 'id, Types<'id, 'p, X>, <X as Comp
 type Ticket<X> = RadioTicket<<X as Composed>::OfRadio>;
 type PermitsOf<'id, 'p, X> = StationPermits<Types<'id, 'p, X>, Caps<X>>;
 /// What lies in the place of the arbiter.
-pub type ArbiterOf<'id, X> = Arbiter<'id, <X as Composed>::Channel, Child<Installation<'id>, 0>>;
+pub type ArbiterOf<'id, X> = Arbiter<'id, <X as Composed>::Channel, Path<'id>>;
 /// What lies in the place of the station's machine.
 pub type MachineOf<'r, 'id, 'p, X> =
     StationRoom<'r, 'id, Types<'id, 'p, X>, <X as Composed>::Channel>;
@@ -301,11 +299,10 @@ enum Say {
     Owed,
 }
 
-/// What the application has of one controller.
-struct Side<'id> {
+/// What the application has of one station.
+struct Permits<'id> {
     connect: Permit<'id, kind::Connect>,
     disconnect: Permit<'id, kind::Disconnect>,
-    stop: Permit<'id, kind::Shutdown>,
 }
 
 /// What it is told of where the station stands, over all of them.
@@ -367,62 +364,88 @@ impl Book {
     }
 }
 
-/// What the application asks next.
+/// What the application asks next of the station.
 #[derive(Clone, Copy)]
 enum Next {
-    Nothing,
     Connect,
     Disconnect,
-    Stop,
 }
 
-/// Whether the controller goes on.
-enum Life<'id, T, P, D> {
-    Serves,
-    Retired(Retired<'id, T, P, D>),
-}
-
-/// The application's level around the controller, for one turn.
-struct Around<'t, 'c, 'd, 'p, 'id, X: Composed, W> {
-    answers: &'t mut Answers<'d, Caps<X>>,
-    side: &'t mut Side<'id>,
+/// What the application asks of a station, and is told of it.
+struct Application<'t, 'p, X: Composed, W> {
+    answers: &'t mut OfStation<'p, Caps<X>>,
     book: &'t mut Book,
-    next: Next,
     curve: &'t mut InWork<'p, Question<StationAsker>, Completion<StationAsker>>,
-    under: &'t mut InWork<'p, X::Down, ()>,
-    down: X::Down,
     drops: &'t mut W,
-    life: &'t mut Life<'id, Ticket<X>, PermitsOf<'id, 'p, X>, Down<'p, X>>,
-    cx: &'t mut Context<'c>,
 }
 
-impl<'r, 'id, 'p, X, W, S> Above<'id, Alone<'r, 'id, 'p, X>, Ticket<X>, S>
-    for Around<'_, '_, '_, 'p, 'id, X, W>
+impl<'r, 'id, 'p, X, W, S> program::Application<'id, Alone<'r, 'id, 'p, X>, S>
+    for Application<'_, 'p, X, W>
 where
     X: Composed,
     W: EventSink<StaRxError<S>>,
     S: Copy,
 {
-    type Down = Down<'p, X>;
+    type Permits = Permits<'id>;
+    type Next = Next;
 
-    fn command(&mut self) -> Option<Command<'id, StationAsk<'id>>> {
-        Some(match core::mem::replace(&mut self.next, Next::Nothing) {
-            Next::Nothing => return None,
-            Next::Connect => Command::Role(StationAsk::Connect(self.side.connect.take()?)),
-            Next::Disconnect => Command::Role(StationAsk::Disconnect(self.side.disconnect.take()?)),
-            Next::Stop => Command::ShutDown(self.side.stop.take()?),
+    fn permits(permissions: StationPermissions<'id>) -> Permits<'id> {
+        Permits {
+            connect: Permit::Here(permissions.connect),
+            disconnect: Permit::Here(permissions.disconnect),
+        }
+    }
+
+    fn asked(&mut self, permits: &Permits<'id>, cx: &mut Context<'_>) -> Option<Next> {
+        let mut next = None;
+        if permits.connect.is_here() && self.answers.connect.poll_arrived(cx).is_ready() {
+            next = Some(Next::Connect);
+        }
+        if permits.disconnect.is_here() && self.answers.disconnect.poll_arrived(cx).is_ready() {
+            next = Some(Next::Disconnect);
+        }
+        next
+    }
+
+    fn names<T, D>(
+        &mut self,
+        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 'p, X>, T, D>,
+        cx: &mut Context<'_>,
+    ) {
+        if self.answers.network.poll_arrived(cx).is_ready()
+            && let Some(reply) = self.answers.network.try_next()
+        {
+            let (_, named) = reply.answer(|profile| {
+                let named = controller.set_profile(profile);
+                let taken = named.is_ok();
+                (named, taken)
+            });
+            if named {
+                self.book.transition(Transition::Unsaid);
+            }
+        }
+    }
+
+    fn command(permits: &mut Permits<'id>, next: Next) -> Option<StationAsk<'id>> {
+        Some(match next {
+            Next::Connect => StationAsk::Connect(permits.connect.take()?),
+            Next::Disconnect => StationAsk::Disconnect(permits.disconnect.take()?),
         })
     }
 
-    fn refused(&mut self, StationRefused { ask, why }: StationRefused<'id>) {
+    fn refused(
+        &mut self,
+        permits: &mut Permits<'id>,
+        StationRefused { ask, why }: StationRefused<'id>,
+    ) {
         match ask {
             StationAsk::Connect(permission) => {
-                self.side.connect = Permit::Here(permission);
+                permits.connect = Permit::Here(permission);
                 give(&mut self.answers.connect, Err(why));
             }
             // It is refused as the station goes down, which ends its link too.
             StationAsk::Disconnect(permission) => {
-                self.side.disconnect = Permit::Here(permission);
+                permits.disconnect = Permit::Here(permission);
                 give(&mut self.answers.disconnect, ());
             }
             // Nobody asks for one.
@@ -430,10 +453,10 @@ where
         }
     }
 
-    fn told(&mut self, told: StationTold<'id>) {
+    fn told(&mut self, permits: &mut Permits<'id>, told: StationTold<'id>, _now: Instant) {
         match told {
             StationTold::Connected(permission, end) => {
-                self.side.connect = Permit::Here(permission);
+                permits.connect = Permit::Here(permission);
                 match end {
                     Connected::Linked(link) => self.book.link(LinkStands::Linked(link)),
                     Connected::GivenUp(why) => {
@@ -445,7 +468,7 @@ where
                 give(&mut self.answers.connect, Ok(end));
             }
             StationTold::Disconnected(permission) => {
-                self.side.disconnect = Permit::Here(permission);
+                permits.disconnect = Permit::Here(permission);
                 self.book.link(LinkStands::None);
                 give(&mut self.answers.disconnect, ());
             }
@@ -470,27 +493,183 @@ where
         self.drops.event(why);
     }
 
-    fn compute(&mut self, (operation, end): (Operation<'_, StationAsker>, Curve<'p>)) {
-        self.curve.ask(end, Question::of(operation), self.cx);
+    fn compute(
+        &mut self,
+        (operation, end): (Operation<'_, StationAsker>, Curve<'p>),
+        cx: &mut Context<'_>,
+    ) {
+        self.curve.ask(end, Question::of(operation), cx);
     }
 
-    fn completion(&mut self) -> Option<(Completion<StationAsker>, Curve<'p>)> {
-        let (came, end) = self.curve.answer(self.cx)?;
+    fn completion(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Option<(Completion<StationAsker>, Curve<'p>)> {
+        let (came, end) = self.curve.answer(cx)?;
         let completion = came.unwrap_or_else(|LetGo(question)| question.stopped());
         Some((completion, end))
     }
 
-    fn take_down(&mut self, end: Down<'p, X>) {
-        self.under.ask(end, self.down, self.cx);
+    fn tells(&mut self, cx: &mut Context<'_>) {
+        // The next question wakes this task.
+        if self.answers.standing.poll_arrived(cx).is_ready() && self.book.say == Say::Owed {
+            give(&mut self.answers.standing, self.book.standing);
+            self.book.say = Say::Told;
+        }
+    }
+}
+
+/// What the program of a station keeps over its installations.
+struct Alones<
+    't,
+    'p,
+    X: Composed,
+    W,
+    F,
+    const UNITS: usize,
+    const GROUPS: usize,
+    const MACHINE: usize,
+> {
+    ends: &'t mut Ends<'p, X, UNITS>,
+    answers: &'t mut OfStation<'p, Caps<X>>,
+    book: Book,
+    /// It goes on over a turn, and never over an installation: that retires with its end.
+    curve: InWork<'p, Question<StationAsker>, Completion<StationAsker>>,
+    drops: &'t mut W,
+    machine: &'t mut Ground<MACHINE>,
+    config: F,
+    policies: &'t Policies<X::Channel>,
+}
+
+impl<'p, X, W, F, S, const UNITS: usize, const GROUPS: usize, const MACHINE: usize>
+    program::Program<'p, S> for Alones<'_, 'p, X, W, F, UNITS, GROUPS, MACHINE>
+where
+    X: Composed,
+    W: EventSink<StaRxError<S>>,
+    F: Fn() -> StaConfig<X::Channel>,
+    S: Copy,
+{
+    type Channel = X::Channel;
+    type OfRadio = X::OfRadio;
+    type Event = StaEvent;
+    type Rest = Rest<'p, X>;
+    type Roles<'r, 'id>
+        = Alone<'r, 'id, 'p, X>
+    where
+        Self: 'r,
+        'id: 'r;
+    type Lanes<'r, 'id>
+        = StationLanes<
+        'r,
+        'p,
+        X::OfRadio,
+        X::OfStation,
+        X::OfUnits,
+        X::Block,
+        Caps<X>,
+        X::Unit,
+        X::Meta,
+        UNITS,
+    >
+    where
+        Self: 'r,
+        'id: 'r;
+    type Application<'r, 'id>
+        = Application<'r, 'p, X, W>
+    where
+        Self: 'r,
+        'id: 'r;
+
+    fn installs<'r, 'id>(
+        &'r mut self,
+        places: StationPlaces<'id, Path<'id>>,
+        rest: Rest<'p, X>,
+    ) -> Installed<
+        StationParts<'r, 'id, Types<'id, 'p, X>, X::Channel>,
+        Self::Lanes<'r, 'id>,
+        Application<'r, 'p, X, W>,
+    >
+    where
+        'id: 'r,
+    {
+        let Rest {
+            station,
+            block,
+            link,
+            pairwise,
+            group,
+            curve,
+        } = rest;
+        let permits = StationPermits {
+            tickets: station,
+            block,
+            link,
+            pairwise,
+            group,
+            curve,
+        };
+        let (machine, credits) = Station::<'r, 'id, Types<'id, 'p, X>, X::Channel>::build(
+            self.machine.lay(),
+            (self.config)(),
+            StationResources { places, permits },
+            GroupCapacity::<GROUPS>::new(),
+        );
+        Installed {
+            parts: StationParts {
+                machine,
+                credits,
+                policy: self.policies.station,
+            },
+            lanes: StationLanes {
+                radio: &mut self.ends.radio,
+                station: &mut self.ends.station,
+                units: &mut self.ends.units,
+            },
+            application: Application {
+                answers: self.answers,
+                book: &mut self.book,
+                curve: &mut self.curve,
+                drops: self.drops,
+            },
+        }
     }
 
-    fn is_down(&mut self) -> Option<Down<'p, X>> {
-        self.under.answer(self.cx).map(|(_, end)| end)
+    fn rests<'r, 'id>(permits: PermitsOf<'id, 'p, X>) -> Rest<'p, X>
+    where
+        Self: 'r,
+        'id: 'r,
+    {
+        let StationPermits {
+            tickets,
+            block,
+            link,
+            pairwise,
+            group,
+            curve,
+        } = permits;
+        Rest {
+            station: tickets,
+            block,
+            link,
+            pairwise,
+            group,
+            curve,
+        }
     }
 
-    fn retired(&mut self, retired: Retired<'id, Ticket<X>, PermitsOf<'id, 'p, X>, Down<'p, X>>) {
-        *self.life = Life::Retired(retired);
+    fn is_over(&mut self) {
+        self.book.stands(Book::new().standing);
     }
+}
+
+/// What a station is made with and leaves whole, of [`AtRest`].
+struct Rest<'p, X: Composed> {
+    station: StationTickets<StationTicket<X::OfStation>>,
+    block: X::Block,
+    link: EmptyLinkRoom<Caps<X>>,
+    pairwise: EmptyKeyRoom,
+    group: EmptyGroupRoom,
+    curve: Curve<'p>,
 }
 
 /// What the task has for the program's life beside its machines' grounds.
@@ -525,6 +704,7 @@ pub struct Lent<'t, E, G, V, W> {
 /// `config` is what each station is built of. This task is told by `told` of what goes up its lanes, and
 /// tells the data's level by `level`.
 pub fn serve<
+    't,
     'p,
     X,
     E,
@@ -537,10 +717,10 @@ pub fn serve<
     const MACHINE: usize,
     const CONTROLLER: usize,
 >(
-    program: Program<'_, 'p, X, UNITS>,
-    grounds: Grounds<'_, ARBITER, MACHINE, CONTROLLER>,
-    (config, policies): (impl Fn() -> StaConfig<X::Channel>, &Policies<X::Channel>),
-    lent: Lent<'_, E, G, V, W>,
+    program: Program<'t, 'p, X, UNITS>,
+    grounds: Grounds<'t, ARBITER, MACHINE, CONTROLLER>,
+    (config, policies): (impl Fn() -> StaConfig<X::Channel>, &'t Policies<X::Channel>),
+    lent: Lent<'t, E, G, V, W>,
     (told, level): (&impl QueueNotify, &impl QueueNotify),
     timer: &impl Timer,
     _capacity: GroupCapacity<GROUPS>,
@@ -554,214 +734,63 @@ where
 {
     let Program {
         ends,
-        answers,
-        mut rest,
+        answers: Answers { station, stop },
+        rest:
+            AtRest {
+                radio,
+                station: tickets,
+                block,
+                link,
+                pairwise,
+                group,
+                curve,
+                under_the_port,
+            },
         secrets: (secrets, token_curve),
         making,
         rounds,
         down,
     } = program;
-    // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
-    async move {
-        // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
-        let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
-        let mut book = Book::new();
-        // The secrets are made beside all of it, also where there is no installation.
-        let secrets = making.write(Making::new(secrets, token_curve, rounds));
-        loop {
-            rest = {
-                let (ends, answers, book) = (&mut *ends, &mut *answers, &mut book);
-                let (curve, under, secrets) = (&mut curve, &mut under, &mut *secrets);
-                let (config, policies) = (&config, policies);
-                let (engines, random, events) =
-                    (&mut *lent.engines, &mut *lent.random, &mut *lent.events);
-                let drops = &mut *lent.drops;
-                let arbiter: &mut Ground<ARBITER> = &mut *grounds.arbiter;
-                let machine: &mut Ground<MACHINE> = &mut *grounds.machine;
-                let controller: &mut Ground<CONTROLLER> = &mut *grounds.controller;
-                pinned!(
-                    installed = branded::<Pools, _>(async move |mint, _grant| {
-                        let (authority, ()) = mint.into_pools();
-                        let place: &mut MaybeUninit<ArbiterOf<'_, X>> = arbiter.lay();
-                        let (arbiter, places) = Arbiter::place(place, policies.arbiter, authority);
-                        let AtRest {
-                            radio,
-                            station,
-                            block,
-                            link,
-                            pairwise,
-                            group,
-                            curve: ask_curve,
-                            under_the_port,
-                        } = rest;
-                        let permits = StationPermits {
-                            tickets: station,
-                            block,
-                            link,
-                            pairwise,
-                            group,
-                            curve: ask_curve,
-                        };
-                        let (machine, credits) =
-                            Station::<'_, '_, Types<'_, 'p, X>, X::Channel>::build(
-                                machine.lay(),
-                                config(),
-                                StationResources { places, permits },
-                                GroupCapacity::<GROUPS>::new(),
-                            );
-                        let parts = StationParts {
-                            machine,
-                            credits,
-                            policy: policies.station,
-                        };
-                        let (mut controller, permissions) =
-                            ControllerOf::<'_, '_, '_, 'p, X>::place(
-                                controller.lay(),
-                                arbiter,
-                                parts,
-                                radio,
-                                (policies.radio, under_the_port),
-                            );
-                        let Permissions { roles, shutdown } = permissions;
-                        let mut side = Side {
-                            connect: Permit::Here(roles.connect),
-                            disconnect: Permit::Here(roles.disconnect),
-                            stop: Permit::Here(shutdown),
-                        };
-                        loop {
-                            let mut life = Life::Serves;
-                            let turned = poll_fn(|cx| {
-                                // Before anything is looked into: what comes from here on wakes this task.
-                                told.register(cx);
-                                let next = asked(answers, &side, cx);
-                                if side.stop.is_here()
-                                    && answers.network.poll_arrived(cx).is_ready()
-                                    && let Some(reply) = answers.network.try_next()
-                                {
-                                    let (_, named) = reply.answer(|profile| {
-                                        let named = controller.set_profile(profile);
-                                        let taken = named.is_ok();
-                                        (named, taken)
-                                    });
-                                    if named {
-                                        book.transition(Transition::Unsaid);
-                                    }
-                                }
-                                let mut lanes = StationLanes {
-                                    radio: &mut ends.radio,
-                                    station: &mut ends.station,
-                                    units: &mut ends.units,
-                                };
-                                let mut above = Around {
-                                    answers,
-                                    side: &mut side,
-                                    book,
-                                    next,
-                                    curve,
-                                    under,
-                                    down,
-                                    drops,
-                                    life: &mut life,
-                                    cx,
-                                };
-                                let mut beside = Beside {
-                                    engines,
-                                    random,
-                                    events,
-                                    now: timer.now(),
-                                };
-                                Poll::Ready(turn(
-                                    &mut controller,
-                                    &mut lanes,
-                                    &mut above,
-                                    &mut beside,
-                                ))
-                            })
-                            .await;
-                            if turned.radio.is_raised() {
-                                level.notify();
-                            }
-                            if let Life::Retired(retired) = life {
-                                let StationPermits {
-                                    tickets,
-                                    block,
-                                    link,
-                                    pairwise,
-                                    group,
-                                    curve,
-                                } = retired.roles;
-                                let rest = AtRest {
-                                    radio: retired.radio,
-                                    station: tickets,
-                                    block,
-                                    link,
-                                    pairwise,
-                                    group,
-                                    curve,
-                                    under_the_port: retired.down,
-                                };
-                                return (((), ()), rest);
-                            }
-                            tells(answers, book).await;
-                            let made = poll_fn(|cx| Poll::Ready(secrets.turn(engines, cx))).await;
-                            match (turned.again, made) {
-                                // Others of this level have their turn first.
-                                (Signal::Raised, _) | (_, Signal::Raised) => give_way().await,
-                                (Signal::Quiet, Signal::Quiet) => {
-                                    woken_or(async {
-                                        match turned.until {
-                                            Some(at) => timer.wait_until(at).await,
-                                            None => pending().await,
-                                        }
-                                    })
-                                    .await;
-                                }
-                            }
-                        }
-                    })
-                );
-                installed.await
-            };
-            // An owner that is gone took all of it down as it went.
-            let asked = rest.under_the_port.ask(down);
-            let (_, end) = secrets.beside(&mut *lent.engines, asked.answered()).await;
-            rest.under_the_port = end;
-            book.stands(Book::new().standing);
-            give(&mut answers.stop, ());
-        }
-    }
-}
-
-/// What the application asks next: its Stop first, and behind that nothing of this controller. Each end
-/// whose question is not in work has this task as the one that its next question wakes.
-fn asked<K>(answers: &mut Answers<'_, K>, side: &Side<'_>, cx: &mut Context<'_>) -> Next {
-    if !side.stop.is_here() {
-        return Next::Nothing;
-    }
-    let mut next = Next::Nothing;
-    if side.connect.is_here() && answers.connect.poll_arrived(cx).is_ready() {
-        next = Next::Connect;
-    }
-    if side.disconnect.is_here() && answers.disconnect.poll_arrived(cx).is_ready() {
-        next = Next::Disconnect;
-    }
-    if answers.stop.poll_arrived(cx).is_ready() {
-        next = Next::Stop;
-    }
-    next
-}
-
-/// Tell the application where the station stands, if it asks and was not told.
-async fn tells<K>(answers: &mut Answers<'_, K>, book: &mut Book) {
-    poll_fn(|cx| {
-        // The next question wakes this task.
-        if answers.standing.poll_arrived(cx).is_ready() && book.say == Say::Owed {
-            give(&mut answers.standing, book.standing);
-            book.say = Say::Told;
-        }
-        Poll::Ready(())
-    })
-    .await;
+    program::serve(
+        Alones::<'_, '_, X, W, _, UNITS, GROUPS, MACHINE> {
+            ends,
+            answers: station,
+            book: Book::new(),
+            curve: InWork::Nothing,
+            drops: lent.drops,
+            machine: grounds.machine,
+            config,
+            policies,
+        },
+        program::AtRest {
+            radio,
+            roles: Rest {
+                station: tickets,
+                block,
+                link,
+                pairwise,
+                group,
+                curve,
+            },
+            under_the_port,
+        },
+        Whole {
+            arbiter: grounds.arbiter,
+            controller: grounds.controller,
+            stop,
+            secrets: making.write(Making::new(secrets, token_curve, rounds)),
+            down,
+            policy: &policies.arbiter,
+            failing: policies.radio,
+        },
+        program::Lent {
+            engines: lent.engines,
+            random: lent.random,
+            events: lent.events,
+        },
+        (told, level),
+        timer,
+    )
 }
 
 #[cfg(test)]
