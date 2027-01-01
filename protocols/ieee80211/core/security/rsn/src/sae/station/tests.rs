@@ -121,7 +121,7 @@ fn the_groups_that_an_access_point_names_are_the_keyseeds_salt() {
     for groups in [&[20_u8, 0][..], &[21, 0, 20, 0], &[7; 100]] {
         let committed = committed(method, &mut Curve::new(None)).unwrap();
         let peer = access_point(method);
-        let ours = *committed.values();
+        let ours = committed.values();
         let named = SaeOfferedCommit {
             values: peer.values(),
             identifier: None,
@@ -164,7 +164,7 @@ fn a_station_shares_its_keys_with_an_access_point_of_whole_points() {
         let committed = committed(method, &mut curve).unwrap();
         assert_eq!(curve.asked, own);
         let peer = access_point(method);
-        let theirs = peer.process(*committed.values()).unwrap();
+        let theirs = peer.process(committed.values()).unwrap();
         let claim = committed
             .offered(answer(peer.values()), &mut software())
             .unwrap();
@@ -223,12 +223,12 @@ fn a_commit_out_of_range_is_refused_and_ones_own_is_known() {
     let committed = committed(SaePwe::HashToElement, &mut Curve::new(None)).unwrap();
     assert_eq!(
         committed
-            .offered(answer(*committed.values()), &mut software())
+            .offered(answer(committed.values()), &mut software())
             .err(),
         Some(SaeUnread::Refused(SaeError::Reflection))
     );
     let good = access_point(SaePwe::HashToElement).values();
-    let own = *committed.values();
+    let own = committed.values();
     for half in [
         SaeCommitValues {
             scalar: own.scalar,

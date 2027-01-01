@@ -411,17 +411,22 @@ pub(super) struct OwnCommit {
     pwe: Point,
     rand: curve::Scalar,
     scalar: curve::Scalar,
-    pub values: SaeCommitValues,
+    element: Point,
 }
 
 impl OwnCommit {
+    /// What it says.
+    pub fn values(&self) -> SaeCommitValues {
+        commit_values(&self.scalar, &self.element)
+    }
+
     /// Another owner of the same, which erases itself too: for the place that comes behind this one's.
     pub fn duplicate(&self) -> Self {
         Self {
             pwe: self.pwe.duplicate(),
             rand: self.rand.duplicate(),
             scalar: self.scalar.duplicate(),
-            values: self.values,
+            element: self.element.duplicate(),
         }
     }
 }
@@ -450,15 +455,12 @@ impl OwnPart {
                 }
                 Ok(None)
             }
-            Self::Mask(masking) => {
-                let element = completion.answer(masking)?.negated();
-                Ok(Some(OwnCommit {
-                    pwe: masking.pwe.duplicate(),
-                    rand: masking.rand.duplicate(),
-                    scalar: masking.scalar.duplicate(),
-                    values: commit_values(&masking.scalar, &element),
-                }))
-            }
+            Self::Mask(masking) => Ok(Some(OwnCommit {
+                element: completion.answer(masking)?.negated(),
+                pwe: masking.pwe.duplicate(),
+                rand: masking.rand.duplicate(),
+                scalar: masking.scalar.duplicate(),
+            })),
         }
     }
 
@@ -567,7 +569,7 @@ impl KeysPart {
                     &peer.salt,
                     completion.answer(step)?.x().octets(),
                     (&own.scalar, &peer.scalar),
-                    (own.values, commit_values(&peer.scalar, &peer.point)),
+                    (own.values(), commit_values(&peer.scalar, &peer.point)),
                     engines,
                 )
                 .map(Some)

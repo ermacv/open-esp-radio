@@ -427,7 +427,7 @@ impl StaSaeAuthentication {
                     }
                 };
                 *frame = CommitFrame::Awaited(until);
-                encode_commit(committed.values(), method, token.as_deref())
+                encode_commit(&committed.values(), method, token.as_deref())
             }
             Phase::Confirming(keys, frame @ ConfirmFrame::Owed(Early::None)) => {
                 *frame = ConfirmFrame::Awaited(now.saturating_add(policy.confirm.get()));

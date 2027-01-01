@@ -65,6 +65,17 @@ impl<'a, T> Row<'a, T> {
         }
     }
 
+    /// The entries at `one` and at `other`, to change both: `None` where they are the same.
+    pub fn two(&mut self, one: RowIndex, other: RowIndex) -> Option<[&mut T; 2]> {
+        let length = self.len();
+        match (one.behind_first(length), other.behind_first(length)) {
+            (None, None) => None,
+            (None, Some(other)) => Some([self.first, self.rest.get_mut(other)?]),
+            (Some(one), None) => Some([self.rest.get_mut(one)?, self.first]),
+            (Some(one), Some(other)) => self.rest.get_disjoint_mut([one, other]).ok(),
+        }
+    }
+
     /// The index of the entry `at` places from the first, if there are so many.
     #[must_use]
     pub fn index(&self, at: usize) -> Option<RowIndex> {
@@ -210,5 +221,23 @@ mod tests {
         let mut one = [9];
         let one = Row::new(&mut one);
         assert!(long.indexed().all(|(index, _)| *one.entry(index) == 9));
+    }
+
+    /// Two entries are changed at once, whichever of them is the first, and one is not lent twice.
+    #[test]
+    fn two_entries_are_changed_together() {
+        let mut table = [1, 2, 3];
+        let mut row = Row::new(&mut table);
+        let mut all = row.indexed().map(|(index, _)| index);
+        let [first, second, third] = [(); 3].map(|()| all.next().unwrap());
+        drop(all);
+        for (one, other) in [(first, third), (third, second), (second, first)] {
+            let [one, other] = row.two(one, other).unwrap();
+            core::mem::swap(one, other);
+        }
+        for same in [first, third] {
+            assert!(row.two(same, same).is_none());
+        }
+        assert_eq!(table, [1, 3, 2]);
     }
 }

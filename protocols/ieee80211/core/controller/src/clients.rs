@@ -35,12 +35,14 @@ pub struct Clients<const CLIENTS: usize> {
 }
 
 impl<const CLIENTS: usize> Clients<CLIENTS> {
-    /// Nobody.
-    pub const EMPTY: Self = Self {
-        places: [Place::Free; CLIENTS],
-        joined: 0,
-        left: 0,
-    };
+    /// Nobody. A function, for as a constant it is copied from one.
+    pub const fn nobody() -> Self {
+        Self {
+            places: [Place::Free; CLIENTS],
+            joined: 0,
+            left: 0,
+        }
+    }
 
     /// Those that are there.
     pub fn iter(&self) -> impl Iterator<Item = &ClientStands> {
@@ -115,7 +117,7 @@ mod tests {
 
     #[test]
     fn a_table_says_who_is_there_and_that_somebody_passed() {
-        let mut clients = Clients::<3>::EMPTY;
+        let mut clients = Clients::<3>::nobody();
         let [first, second, _] = Index::<3>::array();
         clients.joins(first, client(1));
         clients.joins(second, client(2));
@@ -125,7 +127,7 @@ mod tests {
         clients.leaves(first);
         clients.leaves(first);
         assert_eq!(clients.passed(), (3, 1), "who is gone does not leave again");
-        let mut read = Clients::EMPTY;
+        let mut read = Clients::nobody();
         clients.write_to(&mut read);
         assert_eq!(clients.go(), Went::Somebody);
         assert_eq!(clients.go(), Went::Nobody);

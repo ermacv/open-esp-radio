@@ -305,12 +305,14 @@ pub struct Book<const CLIENTS: usize> {
 
 impl<const CLIENTS: usize> Book<CLIENTS> {
     /// No network and nobody.
-    pub const EMPTY: Self = Self {
-        network: NetworkStands::None,
-        say_network: Say::Owed,
-        clients: Clients::EMPTY,
-        say_clients: Say::Owed,
-    };
+    const fn nobody() -> Self {
+        Self {
+            network: NetworkStands::None,
+            say_network: Say::Owed,
+            clients: Clients::nobody(),
+            say_clients: Say::Owed,
+        }
+    }
 
     /// The network stands so. One that does not serve has nobody.
     fn stands(&mut self, network: NetworkStands) {
@@ -545,7 +547,7 @@ where
     async move {
         // What of either is in work goes on over a turn, and none over an installation: it retires with both ends.
         let (mut curve, mut under) = (InWork::Nothing, InWork::Nothing);
-        let book = book.write(Book::EMPTY);
+        let book = book.write(Book::nobody());
         // The secrets are made beside all of it, also where there is no installation.
         let secrets = making.write(Making::new(secrets, token_curve, rounds));
         loop {

@@ -258,7 +258,6 @@ impl KeyseedSalt {
 pub struct SaeKeys {
     kck: SaeKck,
     pmk: Pmk,
-    pmkid: [u8; RSN_PMKID_LEN],
     #[zeroize(skip)]
     own: SaeCommitValues,
     #[zeroize(skip)]
@@ -293,16 +292,12 @@ impl SaeKeys {
         keyseed.zeroize();
         expanded?;
         let [kck, pmk] = &keys;
-        let mut derived = Self {
+        let derived = Self {
             kck: SaeKck(*kck),
             pmk: Pmk::copy_from(pmk),
-            pmkid: [0; RSN_PMKID_LEN],
             own,
             peer,
         };
-        for (target, source) in derived.pmkid.iter_mut().zip(&context) {
-            *target = *source;
-        }
         keys.zeroize();
         Ok(derived)
     }
@@ -314,8 +309,13 @@ impl SaeKeys {
     pub const fn pmk(&self) -> &Pmk {
         &self.pmk
     }
-    pub const fn pmkid(&self) -> Pmkid {
-        Pmkid::from_octets(self.pmkid)
+    /// The first octets of the sum of both scalars, which lie here in the Commits.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 12.4.5.4.
+    pub fn pmkid(&self) -> Pmkid {
+        let [low @ .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _] =
+            curve::sum_of_numbers(&self.own.scalar, &self.peer.scalar);
+        Pmkid::from_octets(low)
     }
 
     fn confirm<E: Engines>(

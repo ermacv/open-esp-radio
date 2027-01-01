@@ -431,7 +431,7 @@ fn access_point_of<T: Once>(
         &mut Circulation::<OfClient<WatchWord, CLIENTS>, OfClient<Watched, CLIENTS>, CLIENTS>::new(
         );
     let unit_lane = &mut UnitLane::<ModelLent, ModelMeta, PEERS, UNITS>::new();
-    let mut place = Clients::EMPTY;
+    let mut place = Clients::nobody();
     let table = &mut Desk::new();
     let permits = &mut MaybeUninit::uninit();
     let (curve, down) = (&mut Exchange::new(), &mut Exchange::new());
