@@ -82,7 +82,7 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
 | A NAV by the TXOP of HE's signal field | **not had** | None is set, under the vendor's firmware neither; a departure, marked in the driver's `capabilities.rs` (`HW_WIFIMAC_NO_NAV_BY_THE_TXOP_OF_HE_20261231`, `HW_WIFIMAC_THE_VENDORS_HAS_NO_NAV_BY_THE_TXOP_OF_HE_20261231`) | Whether a setting that nobody writes does it | | |
 | The TXOP in what we send | **seen** | The software's or the MAC's own, by one bit (`HW_WIFIMAC_TXOP_OF_HE_BY_SOFTWARE_20261231`) | What the MAC says behind an RTS | | |
 | Target wake time (TWT) | **not asked** | Software over two timers of the MAC | All of it on a board | yes | no |
-| A network behind another's beacon (multiple BSSIDs) | **not asked** | The words are known (`BLOB_MAC_MBSSID_INDEX_20261104`) | All of it on a board | yes | no |
+| A network behind another's beacon (multiple BSSIDs) | **seen** | Beside HE the MAC takes the whole set for the station's: the beacons of the one that sends them, and frames of each member, which it acknowledges too. Without HE, or without the set, nothing of another member comes (`HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101`). Nothing of ours tells it yet | A station joined by HT; a Trigger; a protected beacon; what the bit does that the vendor sets for a hidden network | yes | no |
 | Spatial reuse | **none known** | The vendor reads the element and uses none of it | Whether the hardware has a threshold | no | no |
 
 ## HT, OFDM and 802.11b
