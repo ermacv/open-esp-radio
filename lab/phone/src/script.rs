@@ -117,11 +117,21 @@ pub const SETTINGS: &str = "input keyevent KEYCODE_WAKEUP </dev/null\n\
 /// The packages that the Wi-Fi settings and their dialogs are of.
 const PACKAGES: &str = "com\\.android\\.settings|com\\.oplus\\.wirelesssettings";
 
+/// The title of their dialog that says that a network refused the phone, in the language of the one phone.
+///
+/// SOURCE: the phone's owner read it out on 2027-01-01.
+const REFUSED: &str = "Соединение не установлено";
+
+/// The names that the stand gives the networks that the phone joins, by a scenario and by `cargo stand phone check`:
+/// nobody else's network has one.
+const STANDS: &str = "oer-(hil|phone|laptop)-[0-9a-f]{8}";
+
 /// What of the Wi-Fi settings is on the screen: `elsewhere`, or `settings` and a
 /// line for each thing sought: `row`, the network `name`; `named`, any text with that name in it,
 /// which is how a dialog says whose it is; `key`, where its
-/// passphrase goes; `join`, the dialog's button; `list`, what scrolls: each with
-/// its bounds. The screen is lit first: it goes dark by itself, and the shell may not
+/// passphrase goes; `join`, the dialog's button; `list`, what scrolls; `refusal`, the title of the dialog that says
+/// that a network refused the phone; `ours`, any text with a name of the stand's networks in it, of this run or of one
+/// before: each with its bounds. The screen is lit first: it goes dark by itself, and the shell may not
 /// change the setting that would keep it lit. The screen's own text is a file on the phone for that long, and
 /// what is in front is not looked into when it is not the settings.
 pub fn look(Name(name): &Name) -> String {
@@ -137,6 +147,10 @@ pub fn look(Name(name): &Name) -> String {
         "tr '>' '\\n' <\"$f\" | grep -E '[^A-Za-z0-9_-]{name}[^A-Za-z0-9_-]' \
          | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/named \\1/p'\n"
     );
+    let ours = format!(
+        "tr '>' '\\n' <\"$f\" | grep -E '[^A-Za-z0-9_-]{STANDS}[^A-Za-z0-9_-]' \
+         | sed -n -E 's/.*bounds=\"(\\[[0-9]+,[0-9]+\\]\\[[0-9]+,[0-9]+\\])\".*/ours \\1/p'\n"
+    );
     format!(
         "input keyevent KEYCODE_WAKEUP </dev/null\n\
          f=/data/local/tmp/oer-screen.xml\n\
@@ -144,13 +158,15 @@ pub fn look(Name(name): &Name) -> String {
          uiautomator dump \"$f\" </dev/null >/dev/null 2>&1 || exit 4\n\
          grep -q -E 'package=\"({PACKAGES})\"' \"$f\" || {{ echo elsewhere; exit 0; }}\n\
          echo settings\n\
-         {}{}{}{}{}\
+         {}{}{}{}{}{}{}\
          exit 0\n",
         find("row", &format!(" text=\"{name}\"")),
         named,
         find("key", " password=\"true\""),
         find("join", " resource-id=\"android:id/button1\""),
         find("list", " scrollable=\"true\""),
+        find("refusal", &format!(" text=\"{REFUSED}\"")),
+        ours,
     )
 }
 
@@ -239,7 +255,7 @@ mod tests {
                 "{line}"
             );
         }
-        assert_eq!(look.matches("<\"$f\"").count(), 5);
+        assert_eq!(look.matches("<\"$f\"").count(), 7);
         assert!(!look.contains("cat ") && look.contains("trap 'rm -f \"$f\"' EXIT"));
         let state = state(&[name]);
         assert!(!state.contains("MAC") && !state.contains("BSSID"));

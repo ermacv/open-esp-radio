@@ -8,7 +8,7 @@ use oer_lab_records::router::EchoCount;
 
 use crate::Result;
 use crate::adb::Shell;
-use crate::answer::{self, Screen, Sought};
+use crate::answer::{self, Over, Screen, Sought};
 use crate::owed::{Ledger, Owed};
 use crate::script::{self, Name, Passphrase};
 
@@ -129,6 +129,10 @@ impl<S: Shell> Phone<S> {
                 self.settings(name)?
             };
             shown = sought;
+            // One that was there before the first tap is of an earlier network, and the search closes it.
+            if tapped.is_some() {
+                self.is_not_refused(sought)?;
+            }
             match (sought.key, passphrase) {
                 // The list moves as networks come and go, and a tap may have met another's row: nothing is typed
                 // where our name does not stand.
@@ -159,6 +163,10 @@ impl<S: Shell> Phone<S> {
                 (None, _) => {}
             }
             self.shell.pause(BETWEEN)?;
+        }
+        if typed {
+            let sought = self.settings(name)?;
+            self.is_not_refused(sought)?;
         }
         Err(format!(
             "the phone has no address of our network in {} s ({}; dialogs closed that did not name it: \
@@ -265,12 +273,41 @@ impl<S: Shell> Phone<S> {
         )
     }
 
-    /// The row of the network `name`, down the list and up again.
+    /// A dialog that says that our network refused the phone is closed, and is the error.
+    fn is_not_refused(&mut self, sought: Sought) -> Result<()> {
+        let Over::Refusal(button) = sought.over() else {
+            return Ok(());
+        };
+        self.closes(button)?;
+        Err("the phone says that our network refused it".to_owned())
+    }
+
+    fn closes(&mut self, button: answer::Bounds) -> Result<()> {
+        let script = script::tap(button.middle());
+        self.does("to close the word of a refusal", &script, SHORT)?;
+        Ok(())
+    }
+
+    /// The row of the network `name`, down the list and up again. The phone's word that a network of the stand's refused
+    /// it, which an earlier lease may have left over the list, is closed; any other dialog there is a person's.
     fn finds(&mut self, name: &Name) -> Result<answer::Bounds> {
-        let mut shown = Sought::default();
+        let (mut shown, mut covered) = (Sought::default(), 0_u32);
         for draw in 0..DRAWS {
             let sought = self.settings(name)?;
             shown = sought;
+            match sought.over() {
+                Over::Nothing => covered = 0,
+                Over::Refusal(button) => self.closes(button)?,
+                Over::Another => covered = covered.saturating_add(1),
+            }
+            // One that is on its way in or out is none yet.
+            if covered == LOOKS {
+                return Err(
+                    "a dialog that is not ours lies over the phone's list of networks: a person \
+                     answers it"
+                        .to_owned(),
+                );
+            }
             if let Some(row) = sought.row {
                 return Ok(row);
             }

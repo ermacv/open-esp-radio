@@ -191,6 +191,33 @@ pub struct Sought {
     pub key: Option<Bounds>,
     pub join: Option<Bounds>,
     pub list: Option<Bounds>,
+    /// The title of the dialog that says that a network refused the phone.
+    pub refusal: Option<Bounds>,
+    /// A text that has the name of one of the stand's networks in it.
+    pub ours: Option<Bounds>,
+}
+
+/// What lies over the list of networks, if it is not the dialog that asks for a passphrase.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Over {
+    /// None that we know of.
+    Nothing,
+    /// The phone says that a network of the stand's refused it: by this button that is closed.
+    Refusal(Bounds),
+    /// Another dialog, which is a person's to answer.
+    Another,
+}
+
+impl Sought {
+    pub fn over(&self) -> Over {
+        match (self.key, self.list, self.join) {
+            (None, None, Some(button)) if self.refusal.is_some() && self.ours.is_some() => {
+                Over::Refusal(button)
+            }
+            (None, None, Some(_)) => Over::Another,
+            _ => Over::Nothing,
+        }
+    }
 }
 
 /// What [`crate::script::look`] answered.
@@ -214,6 +241,8 @@ pub fn screen(text: &str) -> Result<Screen> {
             "key" => &mut sought.key,
             "join" => &mut sought.join,
             "list" => &mut sought.list,
+            "refusal" => &mut sought.refusal,
+            "ours" => &mut sought.ours,
             _ => return Err(refused()),
         };
         // The first of a kind, from the top of the screen on. One that is scrolled out of sight has no height.
