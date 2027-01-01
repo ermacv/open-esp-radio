@@ -49,7 +49,7 @@ use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 
 use super::{Port, PortTypes, ReceiveSide, TransmitSide};
 use crate::{
-    ClosedLine, MacSeen, OpenLine, PublishedRing, RingOutcome, RingRecord, ServedRing,
+    ClosedLine, MacSeen, OpenLine, PublishedRing,
     life::Down,
     link::{self, Home, NeedsMac, NoRadio, TuneFailed},
     run::{MacRun, Run, RunUp},
@@ -192,24 +192,6 @@ enum Step {
     Waits,
     /// To rest, by the proof of it.
     Down(Why, Down),
-}
-
-/// What was served in the last run that ended, and how its service ended: a record, by which nothing
-/// is decided. Before the first it says that nothing was.
-pub struct LastRun<R: ServedRing> {
-    /// What was served.
-    pub record: RingRecord,
-    /// How the service ended.
-    pub outcome: RingOutcome<R::Control>,
-}
-
-impl<R: ServedRing> LastRun<R> {
-    pub(super) fn before_any() -> Self {
-        Self {
-            record: RingRecord::default(),
-            outcome: RingOutcome::Stopped,
-        }
-    }
 }
 
 impl<C: PortTypes, W: ReceiveSide> Radio<C, W> {
@@ -543,9 +525,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
             ring,
             edge,
             record,
-            outcome,
         } = self.parts.rx.stop(served);
-        self.parts.last = LastRun { record, outcome };
+        self.parts.last = record;
         let link::WayHome { reset, home } = way;
         let reset = reset.ask(mac.halt(&line, edge, &self.parts.counter));
         Falling::Resetting {

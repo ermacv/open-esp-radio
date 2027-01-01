@@ -23,7 +23,7 @@ use oer::esp32s31::{
 use oer::network::Eui48;
 use oer::network::core::{NetworkClaim, Server};
 use oer::time::{Clock, Timer};
-use oer_hil_agent::{Mount, Writer};
+use oer_hil_agent::{Mount, RadioTells, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::Ends;
 use oer_hil_echo::radio::{self, Made, Places};
@@ -256,7 +256,7 @@ struct Beside<'a, C, I> {
     /// What ends the program, as the host asks: the bell that says so, and the harts.
     ends: (&'a Bell, Cores),
     /// Their questions of the link.
-    moves: Moves<'static, Heard, Level, C, I>,
+    moves: Moves<'static, Heard, RadioTells, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.

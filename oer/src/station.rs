@@ -11,8 +11,8 @@ pub use oer_portable_values_power::Decibels;
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelRefused, ChannelWidth, PhyFormat, Width,
 };
-/// How visits of other channels lie beside the link.
-pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
+/// How visits of other channels lie beside the link, and why the radio's arbiter ends a link.
+pub use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, LeaveReason};
 /// What follows a failure of the radio, and one of the station.
 pub use oer_protocols_ieee80211_core_controller::{
     failing::{RadioPolicy, RadioPolicyValues},

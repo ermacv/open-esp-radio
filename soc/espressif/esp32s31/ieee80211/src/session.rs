@@ -21,7 +21,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::MacSeen;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::SessionLink;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace};
-use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
 pub use oer_soc_espressif_esp32s31_drivers_radio_session::{OnBusy, RfPolicy, Thresholds};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::TemperatureShift;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
@@ -55,7 +55,7 @@ pub(crate) type CurveAnswer<A> = Answering<'static, Question<A>, Completion<A>>;
 /// The session's side, everything off.
 pub struct Session<T: Table> {
     pub(crate) parts: SessionParts,
-    pub(crate) link: SessionLink<T::Notify>,
+    pub(crate) link: SessionLink<T::Notify, PassFailed>,
     pub(crate) release: Answering<'static, Release, ()>,
     pub(crate) policy: session::RfPolicy,
     pub(crate) cycles: CycleCounter,

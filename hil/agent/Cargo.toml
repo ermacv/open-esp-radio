@@ -8,6 +8,10 @@ repository.workspace = true
 publish = false
 description = "The HIL agent: the console, the boot evidence and the request mailbox through which a probe or a test image serves its services"
 
+[features]
+## Of an image with a radio: what the host is told of it.
+radio = ["dep:oer-hil-services-link", "dep:oer-soc-espressif-esp32s31-ieee80211"]
+
 [dependencies]
 oer-protocols-hil-agent = { path = "../../protocols/hil/agent" }
 oer-protocols-host-link-device = { path = "../../protocols/host-link/device" }
@@ -19,7 +23,9 @@ oer-protocols-host-link-wire = { path = "../../protocols/host-link/wire" }
 oer-soc-espressif-esp32s31-composition = { path = "../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-interrupt-table = { path = "../../soc/espressif/family/interrupt-table" }
+oer-hil-services-link = { path = "../services/link", optional = true }
 oer-hil-services-profile = { path = "../services/profile" }
+oer-soc-espressif-esp32s31-ieee80211 = { path = "../../soc/espressif/esp32s31/ieee80211", optional = true }
 oer-portable-machine-riscv = { path = "../../portable/machine/riscv" }
 oer-portable-time-contracts-clock = { path = "../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../portable/time/values" }

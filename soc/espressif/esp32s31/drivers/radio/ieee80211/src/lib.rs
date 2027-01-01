@@ -7,7 +7,7 @@
 //! - The ring is served as the port takes units down ([`server`]): the walk's units go through
 //!   [`walk`]'s queues.
 //! - An **anomaly** of the walk (what the hardware must not do) is kept by the server, which serves
-//!   nothing after it and asks for the port's stop; the stop's outcome tells it ([`RingOutcome`]).
+//!   nothing after it and asks for the port's stop; the port's record tells it ([`StopRecord`](life::StopRecord)).
 //! - The way to the MAC's handler is the port's: its line, closed ([`ClosedLine`]) but for as long
 //!   as a run listens ([`MacSeen::listen`]). The enables of the MAC's two banks are the MAC's own,
 //!   from its run's start to its halt. The power bank stays closed until there is a beat; its
@@ -165,15 +165,6 @@ pub struct RingRecord {
     pub down_full: u32,
     /// Services that left a unit for the walk's reason.
     pub blocked: u32,
-}
-
-/// How the service of a run ended.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RingOutcome<C> {
-    /// Its stop, with no anomaly seen.
-    Stopped,
-    /// Its stop, after the anomaly it kept: nothing was served after it.
-    AfterAnomaly(Anomaly<C>),
 }
 
 impl RingRecord {

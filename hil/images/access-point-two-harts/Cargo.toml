@@ -13,7 +13,7 @@ oer-hil-images-access-point = { path = "../access-point" }
 oer-hil-services-access-point = { path = "../../services/access-point" }
 oer-hil-services-link = { path = "../../services/link" }
 oer-hil-echo = { path = "../../echo" }
-oer-hil-agent = { path = "../../agent" }
+oer-hil-agent = { path = "../../agent", features = ["radio"] }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 embassy-futures = "0.1.2"

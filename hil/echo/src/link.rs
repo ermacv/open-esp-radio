@@ -4,8 +4,8 @@ use oer::radio::{Counted, Hears, JoinedUnits, RxRefusals, UnitsInParts};
 use oer::time::{Clock, Duration, Instant};
 use oer_hil_services_link::{
     Beside, ChainCounts, Chains, Commander, Counts, DatagramsMoved, LostFrames, Mac, MacLosses,
-    MoveDatagrams, MoveStream, Moved, Observer, ReadChains, ReadMac, ReadRefused, Refused, Spent,
-    StreamMoved, Streamed,
+    MoveDatagrams, MoveStream, Moved, Observer, OwnStopsTold, ReadChains, ReadMac, ReadOwnStops,
+    ReadRefused, Refused, Spent, StreamMoved, Streamed, TellsOwnStops,
 };
 use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_memory_hand_over::exchange::{Asking, Line};
@@ -27,19 +27,20 @@ impl Observer for NothingRead {}
 
 /// The ends that the host's questions of the link need. `N` tells the data's level.
 ///
-/// `I` is the account of the console's hart, where the network has one of its own.
-pub struct Moves<'d, H: Hears, N, C, I> {
-    counted: Line<'d, (), Counted<H>, N, Wakes>,
+/// `I` is the account of the console's hart, where the network has one of its own. `T` says what the chip's radio told of
+/// its own stops, as the host hears it.
+pub struct Moves<'d, H: Hears, T: TellsOwnStops, N, C, I> {
+    counted: Line<'d, (), Counted<H, T::Own>, N, Wakes>,
     speed: Line<'d, MoveDatagrams, DatagramsMoved, Wakes, Wakes>,
     streams: Line<'d, MoveStream, StreamMoved, Wakes, Wakes>,
     clock: C,
     beside: I,
 }
 
-impl<'d, H: Hears, N: QueueNotify, C, I> Moves<'d, H, N, C, I> {
+impl<'d, H: Hears, T: TellsOwnStops, N: QueueNotify, C, I> Moves<'d, H, T, N, C, I> {
     /// They, over the end for the radio's counts and those of the network's users.
     pub fn over(
-        counted: Asking<'d, (), Counted<H>, N>,
+        counted: Asking<'d, (), Counted<H, T::Own>, N>,
         (speed, streams): (AsksSpeed<'d>, AsksStream<'d>),
         (clock, beside): (C, I),
     ) -> Self {
@@ -53,7 +54,7 @@ impl<'d, H: Hears, N: QueueNotify, C, I> Moves<'d, H, N, C, I> {
     }
 }
 
-impl<H: Hears, N: QueueNotify, C, I> Moves<'_, H, N, C, I> {
+impl<H: Hears, T: TellsOwnStops, N: QueueNotify, C, I> Moves<'_, H, T, N, C, I> {
     /// What the radio refused since its installation began; `None` where no data flows.
     async fn refused(&mut self) -> Option<Counts> {
         let counted = self.counted.call(()).await.ok()?;
@@ -69,7 +70,7 @@ struct Before {
     idle: Option<Duration>,
 }
 
-impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Moves<'_, H, N, C, I> {
+impl<H: Hears, T: TellsOwnStops, N: QueueNotify, C: Clock, I: Idles> Moves<'_, H, T, N, C, I> {
     async fn before(&mut self) -> Before {
         let refused = self.refused().await;
         self.beside.begins();
@@ -100,7 +101,9 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Moves<'_, H, N, C, I> {
     }
 }
 
-impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N, C, I> {
+impl<H: Hears, T: TellsOwnStops, N: QueueNotify, C: Clock, I: Idles> Commander
+    for Moves<'_, H, T, N, C, I>
+{
     async fn read_refused(&mut self, ReadRefused: ReadRefused) -> Refused {
         let counted = self.counted.call(()).await.ok();
         let Some(counted) = counted else {
@@ -151,6 +154,13 @@ impl<H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Moves<'_, H, N,
             Some(counted) => H::chains(counted.heard)
                 .map_or(Chains::NotCounted, |sent| Chains::Counted(chains(&sent))),
             None => Chains::Unserved,
+        }
+    }
+
+    async fn read_own_stops(&mut self, ReadOwnStops: ReadOwnStops) -> OwnStopsTold {
+        match self.counted.call(()).await.ok() {
+            Some(counted) => OwnStopsTold::Told(T::told(&counted.own_stops)),
+            None => OwnStopsTold::Unserved,
         }
     }
 

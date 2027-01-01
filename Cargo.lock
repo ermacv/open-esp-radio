@@ -1883,6 +1883,7 @@ dependencies = [
 name = "oer-hil-agent"
 version = "0.1.0"
 dependencies = [
+ "oer-hil-services-link",
  "oer-hil-services-profile",
  "oer-portable-machine-riscv",
  "oer-portable-time-contracts-clock",
@@ -1892,6 +1893,7 @@ dependencies = [
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
  "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-ieee80211",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-runtime",
 ]

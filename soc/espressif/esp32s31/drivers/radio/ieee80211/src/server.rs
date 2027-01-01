@@ -4,7 +4,7 @@ use oer_ip_espressif_wifi_mac_receive_order::Anomaly;
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 
 use crate::walk::{Ends, Stop};
-use crate::{PortEnds, RingOutcome, RingRecord, ServedRing, Service};
+use crate::{PortEnds, RingRecord, ServedRing, Service};
 
 /// What the end of a service gives back, the server's ends as `A` ([`Ends`]).
 pub struct Ended<A, R: ServedRing> {
@@ -16,8 +16,6 @@ pub struct Ended<A, R: ServedRing> {
     pub edge: R::Edge,
     /// What was served.
     pub record: RingRecord,
-    /// How the service ended.
-    pub outcome: RingOutcome<R::Control>,
 }
 
 /// One service of the ring, counted: why it stopped.
@@ -66,8 +64,10 @@ enum Last<C> {
     /// None was made since the start, or since the MAC said that it received. It stands until one
     /// is: a look that has no free place serves nothing, and the unit has no other word.
     Owed,
-    /// With an anomaly: nothing is served after it.
+    /// With an anomaly, which the port has not asked for yet: nothing is served after it.
     Anomaly(Anomaly<C>),
+    /// The same, and the port's record has it.
+    Told,
 }
 
 impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PLACES: usize>
@@ -94,7 +94,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     pub fn came(&mut self) {
         match self.last {
             Last::Stopped(_) | Last::Owed => self.last = Last::Owed,
-            Last::Anomaly(_) => {}
+            Last::Anomaly(_) | Last::Told => {}
         }
     }
 
@@ -102,7 +102,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     /// where the last one left its end unseen.
     pub fn look(&mut self) {
         match self.last {
-            Last::Stopped(Stop::Walked) | Last::Anomaly(_) => {}
+            Last::Stopped(Stop::Walked) | Last::Anomaly(_) | Last::Told => {}
             Last::Owed
             | Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
                 self.serve();
@@ -112,7 +112,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
 
     /// The port takes units down now: the ring is served, whatever is owed.
     pub fn serve(&mut self) {
-        if let Last::Anomaly(_) = self.last {
+        if let Last::Anomaly(_) | Last::Told = self.last {
             return;
         }
         self.record.entries = self.record.entries.saturating_add(1);
@@ -127,7 +127,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
     pub fn went_up(&self) -> Rest {
         match self.last {
             // The MAC's next receive pends the port.
-            Last::Stopped(Stop::Walked) | Last::Anomaly(_) => Rest::Signal,
+            Last::Stopped(Stop::Walked) | Last::Anomaly(_) | Last::Told => Rest::Signal,
             Last::Owed
             | Last::Stopped(Stop::DownFull | Stop::NoSpare | Stop::NoPlace | Stop::Blocked(_)) => {
                 Rest::Round
@@ -141,16 +141,19 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
             Last::Stopped(Stop::NoPlace) => Signal::Raised,
             Last::Stopped(Stop::Walked | Stop::DownFull | Stop::NoSpare | Stop::Blocked(_))
             | Last::Owed
-            | Last::Anomaly(_) => Signal::Quiet,
+            | Last::Anomaly(_)
+            | Last::Told => Signal::Quiet,
         }
     }
 
-    /// Whether the walk saw what the hardware must not do. Raised, it stands until the stop, and
-    /// nothing is served.
-    pub fn needs_stop(&self) -> Signal {
+    /// What the walk saw that the hardware must not do, once: it needs the stop, and nothing is served until that.
+    pub fn anomaly(&mut self) -> Option<Anomaly<R::Control>> {
         match self.last {
-            Last::Anomaly(_) => Signal::Raised,
-            Last::Stopped(_) | Last::Owed => Signal::Quiet,
+            Last::Anomaly(anomaly) => {
+                self.last = Last::Told;
+                Some(anomaly)
+            }
+            Last::Stopped(_) | Last::Owed | Last::Told => None,
         }
     }
 
@@ -165,7 +168,7 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
             walker,
             ends: at,
             record,
-            last,
+            last: _,
         } = self;
         let edge = ring.stop(walker);
         ends.bring_home();
@@ -174,10 +177,6 @@ impl<R: ServedRing<Spares: 'static>, const L: usize, const DOWN: usize, const PL
             ring,
             edge,
             record,
-            outcome: match last {
-                Last::Stopped(_) | Last::Owed => RingOutcome::Stopped,
-                Last::Anomaly(anomaly) => RingOutcome::AfterAnomaly(anomaly),
-            },
         }
     }
 }

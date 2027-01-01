@@ -29,7 +29,7 @@ use oer::network::core::{Interface, Mtu, NetworkClaim, Server};
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
-use oer_hil_agent::{Either, Mount, Writer};
+use oer_hil_agent::{Either, Mount, RadioTells, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::{AGE, Ends};
 use oer_hil_echo::radio::{self as behind, Made, NEIGHBORS_OF_BOTH, Places};
@@ -364,7 +364,7 @@ struct Host<'a, C, I> {
     /// What ends the program, as the host asks: the bell that says so, and the harts.
     ends: (&'a Bell, Cores),
     /// The questions of the link.
-    moves: Moves<'static, Heard, Level, C, I>,
+    moves: Moves<'static, Heard, RadioTells, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.

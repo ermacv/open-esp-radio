@@ -26,7 +26,7 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "access-point"] }
-oer-hil-agent = { path = "../../agent" }
+oer-hil-agent = { path = "../../agent", features = ["radio"] }
 
 [dev-dependencies]
 oer-protocols-ieee802-wire = { path = "../../../protocols/ieee802/wire" }

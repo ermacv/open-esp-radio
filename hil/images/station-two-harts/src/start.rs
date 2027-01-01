@@ -25,7 +25,7 @@ use oer::network::core::{Interface, Mtu};
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
-use oer_hil_agent::{Mount, Writer};
+use oer_hil_agent::{Mount, RadioTells, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::{AGE, Ends};
 use oer_hil_echo::radio::{self, Made, Places};
@@ -309,7 +309,7 @@ struct Beside<'a, C, I> {
     /// The host's commands, and where the station stands.
     station: (Commands<'static, Caps, C>, StationWatch<'static>),
     /// Their questions of the link.
-    moves: Moves<'static, Heard, Level, C, I>,
+    moves: Moves<'static, Heard, RadioTells, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.

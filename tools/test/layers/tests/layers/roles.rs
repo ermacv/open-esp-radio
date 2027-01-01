@@ -469,7 +469,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // the records' types, the platform places the console and names the
         // image, and `oer-portable-machine-riscv` raises the fault a test requests.
         // It serves one service, the profile, over the platform's sampler, whose type names
-        // the image's entry of the interrupt table.
+        // the image's entry of the interrupt table. Of an image with a radio it says in the link service's
+        // words what the radio's own record has, whose types the chip's composition of that radio names.
         Role::HilChipAgent => {
             matches!(
                 to,
@@ -482,6 +483,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::Portable
             ) || (to == Role::HardwareAccess && to_path == "portable/machine/riscv")
                 || to_path == "hil/services/profile"
+                || to_path == "hil/services/link"
+                || (to == Role::Application && to_path.ends_with("/ieee80211"))
         }
         // A bridge lies above the two sides that it joins, which know nothing of each other: it
         // stands on their codecs, on the traits of the engine's border and the port's

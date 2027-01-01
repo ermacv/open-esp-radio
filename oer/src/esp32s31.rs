@@ -33,6 +33,11 @@ pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 /// The name of an end that a program or its start comes to, known where it compiles.
 pub use oer_soc_espressif_family_platform_runtime::{Name, name};
 
+/// The stops that the radio asked for itself, as [`Counted`](crate::radio::Counted) has them: what each that watches the
+/// hardware saw.
+#[cfg(any(feature = "station", feature = "access-point"))]
+pub use oer_soc_espressif_esp32s31_ieee80211::own_stops;
+
 /// The USB Serial/JTAG console.
 #[cfg(feature = "console")]
 pub mod console {
