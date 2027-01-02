@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_light_sleep::{AskRecord, Last, Request, Sleep};
-use oer_protocols_hil_protocol::GetBootStatus;
+use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
 
 const SCENARIO: Scenario = Scenario::new("light-sleep", "esp32s31-light-sleep", &[Request::KEYS]);
@@ -39,6 +39,12 @@ fn main() -> oer_hil_host_harness::Main {
 /// that did not end.
 fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.power_cycle()?;
+    let status = cx.call(GetBootStatus, ANSWER)?;
+    if status.reset_reason != ResetReason::PowerOn {
+        return Err(Failure::Fail(format!(
+            "the port does not cut the board's power: {status:?}"
+        )));
+    }
     cx.call(
         Sleep {
             times: 0,
