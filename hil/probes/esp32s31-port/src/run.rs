@@ -12,7 +12,7 @@ use core::{
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, Forged, GroupHeard, Join,
+    self as service, Agreed, Away, BroughtUp, BssStarted, ChannelWatched, Forged, GroupHeard, Join,
     Joined, Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received,
     Refusal, Reinstalled, Renew, Renewed, Settled, Stay, Stopped, StoppedBy, TakenBack, Width,
 };
@@ -43,13 +43,14 @@ use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
 use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ask::{Ask, Own, Reply, Settling, To, attempts};
+use crate::ask::{Ask, AwayFor, Own, Reply, Settling, To, Turn, attempts};
 use crate::ends::{EVERYBODY, Ends, Granted, PRIORITY};
 use crate::image::{Answer, DataNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
     Air, Caps, ENGINE_OCTETS, Fragments, Memory, PORT_OCTETS, ProbeParts, ProbePort, net_end,
 };
+use crate::nap::{Doze, Word};
 use crate::radio::{self, DataTimer, Identity, TaskTimer};
 use crate::role::{self, Engine, Layout, On, PEERS};
 
@@ -67,6 +68,8 @@ pub(crate) struct Around {
     /// The clock of the timer that `serve` waits on, by which the port says when a TSF was zero.
     pub(crate) clock: crate::LevelClock,
     pub(crate) work: Work,
+    /// Its word to the radio's session to be away.
+    pub(crate) naps: Word,
 }
 
 /// Serve the host's commands for good: the port's parts and the engine's memory in their places, and
@@ -103,6 +106,7 @@ pub(crate) fn serve(
             cycles,
             clock,
             work,
+            naps,
         } = around;
         let (sources, mac) = radio::cold(*identity);
         let Some(channel) = channel(crate::channel::CHANNEL) else {
@@ -141,6 +145,7 @@ pub(crate) fn serve(
             lines,
             waits,
             fragments,
+            naps,
         };
         let ends = Ends::place(ends.lay(), (*identity, net_end(radios)), (net, key), words);
         let mut commands = work;
@@ -194,6 +199,7 @@ struct Over<'a> {
     lines: &'a mut Lines,
     waits: &'a TaskTimer,
     fragments: &'a mut Fragments,
+    naps: &'a mut Word,
 }
 
 /// The host's word for the next installation, to be answered once this one is released.
@@ -236,6 +242,7 @@ async fn engine_over<'id, 'w>(
         lines,
         waits,
         fragments,
+        naps,
     } = over;
     let Some(mut engine) = role::place(
         (ground.lay(), fragments),
@@ -256,6 +263,7 @@ async fn engine_over<'id, 'w>(
         refusals: RxRefusals::default(),
         before: 0,
         lines,
+        naps,
     };
     let timer = DataTimer::new(waits, *cycles);
     pinned!(run = live(&mut radio, (stopped, right), work, *channel, &timer));
@@ -275,6 +283,7 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
     /// The chains' ends that the handler had counted as the counts began.
     before: u32,
     lines: &'a mut Lines,
+    naps: &'a mut Word,
 }
 
 /// The radio's life in one installation: its starts, its stops, the host's commands in between, and
@@ -414,6 +423,17 @@ async fn live<'id, 'w>(
                         run = left;
                         moved
                     }
+                    Ask::Nap {
+                        away,
+                        beats,
+                        lead_micros,
+                        behind,
+                    } => {
+                        let times = (beats, Duration::from_micros(lead_micros.into()));
+                        let (napped, left) = radio.naps(run, (away, behind), times, timer).await;
+                        run = left;
+                        napped
+                    }
                     Ask::GroupWent => radio.group_went(timer).await,
                     Ask::Relays(over) => radio.relays(over),
                     Ask::RelayWent(over) => radio.relay_went(over, timer).await,
@@ -460,6 +480,18 @@ enum OnAir<'id> {
     Moving(Retuning<'id>),
     /// Its retune failed.
     Unmoved(RetuneFailed<'id>),
+}
+
+/// So long before `at`, or the clock's beginning.
+const fn earlier(at: Instant, by: Duration) -> Instant {
+    Instant::from_micros(at.as_micros().saturating_sub(by.as_micros()))
+}
+
+/// What a nap showed but for the beacon behind it.
+#[derive(Default)]
+struct Gone {
+    shut: u32,
+    away: Option<AwayFor>,
 }
 
 /// How a pass ended.
@@ -1177,6 +1209,179 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             tuned_micros: [there, back],
         };
         (reply, run)
+    }
+
+    /// Behind what was sent, away from the last beacon until ahead of the one `beats` later, and a wait for that one.
+    async fn naps(
+        &mut self,
+        run: OnAir<'id>,
+        (away, behind): (Away, u16),
+        (beats, lead): (u8, Duration),
+        timer: &DataTimer<'_>,
+    ) -> (Reply, OnAir<'id>) {
+        if !cfg!(feature = "naps") {
+            return (Reply::Refused(Refusal::Role), run);
+        }
+        let Settling::Settled(settled) = self.settling(behind, timer).await else {
+            return (Reply::Hung, run);
+        };
+        let OnAir::Runs(running) = run else {
+            return (Reply::Refused(Refusal::NotUp), run);
+        };
+        let beat = Duration::from_micros(service::BEACON_MICROS.into());
+        // The last one may be of another nap long ago.
+        let fresh = earlier(timer.now(), beat);
+        let Some(last) = self
+            .beacon_behind(fresh, beat.saturating_mul(3), timer)
+            .await
+        else {
+            return (Reply::Hung, OnAir::Runs(running));
+        };
+        let due = last.saturating_add(beat.saturating_mul(beats.into()));
+        let until = earlier(due, lead);
+        let passes = crate::nap::passes();
+        let (gone, running) = match away {
+            Away::Runs => {
+                while timer.now() < until {
+                    if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                        return (Reply::Hung, OnAir::Runs(running));
+                    }
+                }
+                (Gone::default(), running)
+            }
+            Away::Quiet | Away::Closed => {
+                let doze = Doze {
+                    until,
+                    closes: away == Away::Closed,
+                };
+                match self.goes(running, doze, timer).await {
+                    Ok(gone) => gone,
+                    Err(run) => return (Reply::Hung, run),
+                }
+            }
+        };
+        let back = timer.now().saturating_duration_since(until).record_micros();
+        let waits = Duration::from_micros(service::NAP_WAITS_MICROS.into());
+        let within = due
+            .saturating_add(waits)
+            .saturating_duration_since(timer.now());
+        let heard = self.read_beacon(until, within, timer).await;
+        let turn = Turn {
+            shut: gone.shut,
+            away: gone.away,
+            back,
+            behind: heard.map(|at| at.saturating_duration_since(due).record_micros()),
+            passes: crate::nap::passes().wrapping_sub(passes),
+        };
+        (Reply::Napped(settled, turn), OnAir::Runs(running))
+    }
+
+    /// The gate shut, the MAC quiet, the session away for `doze`, and all of it back.
+    async fn goes(
+        &mut self,
+        running: Running<'id>,
+        doze: Doze,
+        timer: &DataTimer<'_>,
+    ) -> Result<(Gone, Running<'id>), OnAir<'id>> {
+        let Some(home) = channel(crate::channel::CHANNEL) else {
+            return Err(OnAir::Runs(running));
+        };
+        let began = timer.now();
+        let left = match self.engine.gate_now() {
+            EngineGate::Open(open) => open.leaves(&Leaves::Station, self.port, began),
+            EngineGate::Closing | EngineGate::Shut(_) => return Err(OnAir::Runs(running)),
+        };
+        let Ok(owed) = left else {
+            return Err(OnAir::Runs(running));
+        };
+        self.owed = self.owed.and(owed);
+        let bound = began.saturating_add(BOUND);
+        while !matches!(self.engine.gate_now(), EngineGate::Shut(_)) {
+            if self.pass(timer, timer.wait_until(bound)).await.ends() {
+                return Err(OnAir::Runs(running));
+            }
+        }
+        let shut = timer.now();
+        let waker = waker().await;
+        let mut cx = Context::from_waker(&waker);
+        let mut retuning = self.port.retune(running, home, shut);
+        // The first poll that waits has the MAC quiet and the channel asked. The session runs below this level, so it
+        // finds both questions.
+        let Word::Home(asks) = core::mem::replace(self.naps, Word::Out) else {
+            return Err(OnAir::Moving(retuning));
+        };
+        retuning = match self.port.poll_retune(retuning, &mut cx, timer.now()) {
+            Ok(RetunePoll::Running(running)) => return Err(OnAir::Runs(running)),
+            Ok(RetunePoll::Pending(retuning)) => retuning,
+            Err(RetuneFailure { failed, cause: _ }) => return Err(OnAir::Unmoved(failed)),
+        };
+        let asked = asks.ask(doze);
+        let running = loop {
+            if let Passed::NeedsStop = self.pass(timer, pending()).await {
+                return Err(OnAir::Moving(retuning));
+            }
+            retuning = match self.port.poll_retune(retuning, &mut cx, timer.now()) {
+                Ok(RetunePoll::Running(running)) => break running,
+                Ok(RetunePoll::Pending(retuning)) => retuning,
+                Err(RetuneFailure { failed, cause: _ }) => return Err(OnAir::Unmoved(failed)),
+            };
+        };
+        if let EngineGate::Shut(gate) = self.engine.gate_now() {
+            let (_arrived, owed) = gate.arrives(&Arrival::Home, &running, self.port, timer.now());
+            self.owed = self.owed.and(owed);
+        }
+        // The channel is answered behind the nap.
+        let Ok((Ok(Some(dozed)), asks)) = asked.try_answered() else {
+            return Err(OnAir::Runs(running));
+        };
+        *self.naps = Word::Home(asks);
+        let micros =
+            |from: Instant, to: Instant| to.saturating_duration_since(from).record_micros();
+        let gone = Gone {
+            shut: micros(began, shut),
+            away: Some(AwayFor {
+                closes: micros(shut, dozed.closed),
+                rested: micros(dozed.closed, dozed.begins),
+                late: micros(doze.until, dozed.begins),
+                wakes: micros(dozed.begins, dozed.open),
+                raised: dozed.raised,
+                raised_bits: dozed.raised_bits,
+            }),
+        };
+        Ok((gone, running))
+    }
+
+    /// The time of a beacon that was read behind `behind`, waited for so long.
+    async fn beacon_behind(
+        &mut self,
+        behind: Instant,
+        within: Duration,
+        timer: &DataTimer<'_>,
+    ) -> Option<Instant> {
+        let _read = self.read_beacon(behind, within, timer).await?;
+        let (read, late) = self.ends.told.beacon?;
+        Some(earlier(read, late))
+    }
+
+    /// When a beacon was read behind `behind`, waited for so long.
+    async fn read_beacon(
+        &mut self,
+        behind: Instant,
+        within: Duration,
+        timer: &DataTimer<'_>,
+    ) -> Option<Instant> {
+        let until = timer.now().saturating_add(within);
+        loop {
+            if let Some((read, _)) = self.ends.told.beacon.filter(|(read, _)| *read > behind) {
+                return Some(read);
+            }
+            if timer.now() >= until {
+                return None;
+            }
+            if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                return None;
+            }
+        }
     }
 
     /// The chains that the port took back in the run.

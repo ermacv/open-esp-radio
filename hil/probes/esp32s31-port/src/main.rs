@@ -17,6 +17,8 @@ mod lines;
 #[cfg(target_arch = "riscv32")]
 mod memory;
 #[cfg(target_arch = "riscv32")]
+mod nap;
+#[cfg(target_arch = "riscv32")]
 mod network;
 #[cfg(target_arch = "riscv32")]
 mod owner;
