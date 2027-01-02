@@ -139,13 +139,16 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   frames' programs, and the MAC's words, which `PreparedMac::open` and `RunQuiet::resume` write
   before the MAC runs there.
 - **The radio's life** (`wifi/radio.rs`) is one state, and a right of the contract names where its poll
-  drives it: a start to a run, a stop to rest, a move to its channel. A poll goes on from whatever it
+  drives it: a start to a run, a stop to rest, a move to its channel, a sleep to RF closed, a waking to a run. A poll goes on from whatever it
   finds, so none waits for nobody. A move leaves the MAC alone until the last chain has its end, by the
   air, by its queue's timeout or at its bound; one that has no end before the MAC's reset fails it.
+  A sleep makes the MAC quiet as a move does, has the session close RF and leaves the MAC quiet; its timers go on. A waking
+  has RF opened, the same channel tuned anew, as the board was shown to hear by
+  (`HW_S31_RF_CLOSED_UNDER_A_QUIET_MAC_20270102`), and the MAC resumed.
 - **The link** (`link`) is what the port asks of the radio's session, on the
-  level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
-  Each question is an exchange of its own. Where the session's future is let go with one, a start and a
-  move end by it (`NoRadio::LetGo`, the channel's failure), and the MAC stays the port's, which asks
+  level below: its MAC, a channel, RF closed or woken, the halted MAC's reset, and the MAC sent home.
+  Each question is an exchange of its own. Where the session's future is let go with one, a start, a
+  move, a sleep and a waking end by it (`NoRadio::LetGo`, the channel's or RF's failure), and the MAC stays the port's, which asks
   for its reset and for its home again. The session's one indication, that a
   stop is needed, is a latch the port empties when it asks for its MAC.
 - **The receive header** (`received`) is the port's to read: how a frame was

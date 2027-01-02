@@ -1935,6 +1935,12 @@ where
         }
     }
 
+    /// Whether somebody waits for the air, for whom a sleep of the radio is to end or not to begin. The network's raise
+    /// of a frame pends the data's level, whichever hart it came from, so who asks in each of its passes misses none.
+    pub fn waits(&self, port: &P) -> WhoWaits {
+        self.parts.waits(port, &self.queues)
+    }
+
     /// What a link's change lets go: a receive round, what waits for the air, the intake.
     fn goes_on<X: Surrounds<'id, P, PEERS, MSDU>>(&mut self, turn: &mut Turn<'_, P, X>) -> Rest {
         let received = self.receive_round(turn).rest;
@@ -2865,7 +2871,7 @@ impl<
         };
         *stay = match arrival {
             // Of the same primary: what was laid for this stay goes as well.
-            Arrival::There(Leaves::Widens) | Arrival::Stayed => *stay,
+            Arrival::There(Leaves::Widens | Leaves::Sleep) | Arrival::Stayed => *stay,
             Arrival::There(Leaves::Station | Leaves::Home | Leaves::Bss(_)) | Arrival::Home => {
                 stay.next()
             }
@@ -4831,7 +4837,7 @@ pub use part::{BothAddresses, Part, Parts, SaysHow, Turns};
 pub use permit::Permit;
 pub(crate) use radio::LiesFor;
 use radio::Stay;
-pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays};
+pub use radio::{Announced, Arrival, Arrived, FrameGoes, Leaves, Stays, WhoWaits};
 pub use receive::{Reading, RxRefusal, RxRefusals, UnitsInParts};
 use receive::{Receive, ReceiveRoom, Ring, Rounded};
 use room::EngineRoom;

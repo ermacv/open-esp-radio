@@ -10,6 +10,7 @@
 //! |---|---|---|
 //! | the MAC ([`NeedsMac`]) | the MAC, its block reset, RF open; or [`NoRadio`] | a start |
 //! | a channel | tuned, and the PHY's cap on its powers; or [`TuneFailed`] | the first channel, and each move |
+//! | RF closed or woken ([`RfTo`]) | it is; or [`RfFailed`] | a sleep of the radio, its MAC quiet |
 //! | the halted MAC's reset | the MAC at its reset, which is the reset's proof | every stop of a MAC whose core was open |
 //! | the MAC is home, and how its run ended ([`Home`]) | noted | the end of every run |
 //!
@@ -58,6 +59,19 @@ pub enum NoRadio {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TuneFailed;
 
+/// Where the port wants RF under its quiet MAC.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RfTo {
+    /// Closed. Nothing else is asked until it is to be woken, but the halted MAC's reset.
+    Close,
+    /// Open again. The port asks its channel behind it.
+    Wake,
+}
+
+/// RF was not closed or not woken. As [`TuneFailed`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RfFailed;
+
 /// The MAC at rest, home from its run, and how that run ended for the port.
 #[must_use = "the MAC goes home to the session"]
 pub enum Home<M: MacPlaces = ChipPlaces> {
@@ -74,6 +88,8 @@ pub type Lent<M = ChipPlaces> = Result<ResetMac<M>, NoRadio>;
 /// The answer to a channel: tuned, with the cap that the PHY puts on every power there, where it puts
 /// one.
 pub type Tuned = Result<Option<QuarterDbm>, TuneFailed>;
+/// The answer to an [`RfTo`].
+pub type RfGone = Result<(), RfFailed>;
 /// The answer to a halted MAC.
 pub type Reset<M = ChipPlaces> = ResetMac<M>;
 
@@ -83,6 +99,7 @@ pub type Reset<M = ChipPlaces> = ResetMac<M>;
 pub struct Link<N, F, M: MacPlaces = ChipPlaces> {
     mac: Exchange<NeedsMac, Lent<M>, AtomicWaker, N>,
     channel: Exchange<Ghz2_4Channel, Tuned, AtomicWaker, N>,
+    rf: Exchange<RfTo, RfGone, AtomicWaker, N>,
     reset: Exchange<HaltedMac<M>, Reset<M>, AtomicWaker, N>,
     home: Exchange<Home<M>, (), AtomicWaker, N>,
     failed: AffineSpscQueue<F, 1>,
@@ -95,6 +112,7 @@ impl<N: QueueNotify, F, M: MacPlaces> Link<N, F, M> {
         Self {
             mac: Exchange::with_notifies(AtomicWaker::new(), port()),
             channel: Exchange::with_notifies(AtomicWaker::new(), port()),
+            rf: Exchange::with_notifies(AtomicWaker::new(), port()),
             reset: Exchange::with_notifies(AtomicWaker::new(), port()),
             home: Exchange::with_notifies(AtomicWaker::new(), port()),
             failed: AffineSpscQueue::new(),
@@ -107,6 +125,7 @@ impl<N: QueueNotify, F, M: MacPlaces> Link<N, F, M> {
         let Self {
             mac,
             channel,
+            rf,
             reset,
             home,
             failed,
@@ -114,6 +133,7 @@ impl<N: QueueNotify, F, M: MacPlaces> Link<N, F, M> {
         } = self;
         let (ask_mac, mac) = mac.split();
         let (ask_channel, channel) = channel.split();
+        let (ask_rf, rf) = rf.split();
         let (ask_reset, reset) = reset.split();
         let (ask_home, home) = home.split();
         let (raise, failed) = failed.split();
@@ -121,6 +141,7 @@ impl<N: QueueNotify, F, M: MacPlaces> Link<N, F, M> {
             PortLink {
                 mac: ask_mac,
                 channel: ask_channel,
+                rf: ask_rf,
                 reset: ask_reset,
                 home: ask_home,
                 stop: StopNeeded { failed },
@@ -129,6 +150,7 @@ impl<N: QueueNotify, F, M: MacPlaces> Link<N, F, M> {
                 mac,
                 run: RunLink {
                     channel,
+                    rf,
                     reset,
                     home,
                     stop: NeedStop { raise, port },
@@ -217,10 +239,11 @@ pub(crate) fn poll_served<Q, A, N: QueueNotify>(
     }
 }
 
-/// The port's two questions of a run that goes on, each in its place.
+/// The port's three questions of a run that goes on, each in its place.
 pub(crate) struct Questions<N: 'static, M: MacPlaces + 'static> {
     pub(crate) mac: Question<NeedsMac, Lent<M>, N>,
     pub(crate) channel: Question<Ghz2_4Channel, Tuned, N>,
+    pub(crate) rf: Question<RfTo, RfGone, N>,
 }
 
 /// The way of the MAC back to the session: its two questions, nothing of them in work. Each takes the
@@ -237,6 +260,7 @@ impl<N: QueueNotify, F, M: MacPlaces> PortLink<N, F, M> {
         let Self {
             mac,
             channel,
+            rf,
             reset,
             home,
             stop,
@@ -244,6 +268,7 @@ impl<N: QueueNotify, F, M: MacPlaces> PortLink<N, F, M> {
         let questions = Questions {
             mac: Question::of(mac),
             channel: Question::of(channel),
+            rf: Question::of(rf),
         };
         (questions, WayHome { reset, home }, stop)
     }
@@ -256,6 +281,8 @@ pub struct PortLink<N: 'static, F: 'static, M: MacPlaces + 'static = ChipPlaces>
     pub mac: Ask<NeedsMac, Lent<M>, N>,
     /// For a channel, the MAC quiet or its core not open yet.
     pub channel: Ask<Ghz2_4Channel, Tuned, N>,
+    /// For RF closed or woken, the MAC quiet.
+    pub rf: Ask<RfTo, RfGone, N>,
     /// For the halted MAC's reset.
     pub reset: Ask<HaltedMac<M>, Reset<M>, N>,
     /// The MAC back at rest.
@@ -300,6 +327,8 @@ pub struct SessionLink<N: QueueNotify + 'static, F: 'static, M: MacPlaces + 'sta
 pub struct RunLink<N: QueueNotify + 'static, F: 'static, M: MacPlaces + 'static = ChipPlaces> {
     /// A channel.
     pub channel: Answers<Ghz2_4Channel, Tuned, N>,
+    /// RF closed or woken.
+    pub rf: Answers<RfTo, RfGone, N>,
     /// A halted MAC.
     pub reset: Answers<HaltedMac<M>, Reset<M>, N>,
     /// The MAC, home.

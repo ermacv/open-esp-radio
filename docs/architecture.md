@@ -504,7 +504,7 @@ consumes, so a call with a stale or a foreign one cannot be written; and what an
 operation sets up its opposite takes down, so a stop always ends and returns the port to
 its state before the start. No call refuses for a state its caller holds. What the world
 refuses comes back with its rights: a start that failed gives the stopped radio and its
-cause, a retune that failed a radio that only a stop leaves.
+cause, a retune, a sleep or a waking that failed a radio that only a stop leaves.
 
 ## Protocols
 

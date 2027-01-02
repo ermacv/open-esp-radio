@@ -8,6 +8,7 @@ use crate::wifi::radio::Stands;
 use oer_ip_espressif_wifi_mac_block::TxPowerTable;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
+use oer_protocols_ieee80211_contracts_lower_mac::{ClosePoll, WakePoll};
 use oer_protocols_ieee80211_contracts_lower_mac::{Station, ValueCommand};
 use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use suite::Harness as _;
@@ -25,6 +26,18 @@ enum EndsBy {
     FailedMove(RetuneCause),
     /// A stop while a move waits for its channel.
     StopInMove,
+    /// A stop in a sleep, in this position.
+    StopInSleep(Sleeps),
+}
+
+/// Where a sleep is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Sleeps {
+    /// RF's close is waited for.
+    Closes,
+    Asleep,
+    /// This is waited for on the way back.
+    Wakes(Question),
 }
 
 /// What a start waits for.
@@ -36,7 +49,7 @@ enum Waits {
 }
 
 /// Each end that leaves the radio stopped with a next start.
-const ENDS: [EndsBy; 10] = [
+const ENDS: [EndsBy; 15] = [
     EndsBy::Stop,
     EndsBy::FailedStart(StartFailure::Radio),
     EndsBy::FailedStart(StartFailure::Mac),
@@ -47,6 +60,11 @@ const ENDS: [EndsBy; 10] = [
     EndsBy::FailedMove(RetuneCause::Mac),
     EndsBy::FailedMove(RetuneCause::Channel),
     EndsBy::StopInMove,
+    EndsBy::FailedMove(RetuneCause::Rf),
+    EndsBy::StopInSleep(Sleeps::Closes),
+    EndsBy::StopInSleep(Sleeps::Asleep),
+    EndsBy::StopInSleep(Sleeps::Wakes(Question::Rf)),
+    EndsBy::StopInSleep(Sleeps::Wakes(Question::Channel)),
 ];
 
 /// How the last chain before a move ends.
@@ -221,11 +239,49 @@ impl<'s, 'p, 'id, H: Dma> Life<'s, 'p, 'id, H> {
                 }
                 session.edge(true);
             }
+            EndsBy::FailedMove(RetuneCause::Rf) => {
+                let running = self.runs();
+                session.stuck.set(true);
+                let port = &mut self.stand.port;
+                let closing = port.sleep(running, NOW);
+                let Err(RetuneFailure { failed, cause }) = port.poll_sleep(closing, &mut cx(), NOW)
+                else {
+                    panic!("the close fails");
+                };
+                assert_eq!(cause, RetuneCause::Rf);
+                self.stops(StopFrom::RetuneFailed(failed));
+            }
+            EndsBy::StopInSleep(at) => {
+                let running = self.runs();
+                let port = &mut self.stand.port;
+                let closing = port.sleep(running, NOW);
+                if at == Sleeps::Closes {
+                    session.holds.set(Some(Question::Rf));
+                }
+                match (port.poll_sleep(closing, &mut cx(), NOW), at) {
+                    (Ok(ClosePoll::Pending(closing)), Sleeps::Closes) => {
+                        self.stops_behind(StopFrom::Closing(closing), Question::Rf);
+                    }
+                    (Ok(ClosePoll::Asleep(asleep)), Sleeps::Asleep) => {
+                        self.stops(StopFrom::Asleep(asleep));
+                    }
+                    (Ok(ClosePoll::Asleep(asleep)), Sleeps::Wakes(question)) => {
+                        session.holds.set(Some(question));
+                        let waking = port.wake(asleep, NOW);
+                        let Ok(WakePoll::Pending(waking)) = port.poll_wake(waking, &mut cx(), NOW)
+                        else {
+                            panic!("the waking waits for {question:?}");
+                        };
+                        self.stops_behind(StopFrom::Waking(waking), question);
+                    }
+                    (other, _) => panic!("{at:?}: {other:?}"),
+                }
+            }
             EndsBy::FailedMove(at) => {
                 let running = self.runs();
                 match at {
                     RetuneCause::Mac => session.stays_busy(),
-                    RetuneCause::Channel => session.detuned.set(true),
+                    RetuneCause::Channel | RetuneCause::Rf => session.detuned.set(true),
                 }
                 let port = &mut self.stand.port;
                 let retuning = port.retune(running, numbered(1), NOW);

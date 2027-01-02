@@ -14,7 +14,7 @@ of the port's life transitions in the repository, by type: each takes a right
 that only the machine holds, and the stop takes the stop's right, which the
 step lends.
 
-A begun start, retune or stop is polled in the same turn: the port's answer to
+A begun start, retune, sleep, waking or stop is polled in the same turn: the port's answer to
 the poll is the machine's. A release's right (`Released`) goes to the controller with its end, and the
 installation's scope returns with it; what the port was made over stays in its place. The data's places stay with the data for the installation's life: at
 each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`). For its stop
@@ -50,7 +50,8 @@ one lane.
 
 Within it `mover::walk` carries one step of the [machine that walks a move of the
 radio](../core/installation/README.md#a-move-of-the-radio) over the engine's gate: it closes and opens it at
-once, and hands the retune and each end to its caller.
+once, asks the engine who waits for the air of a radio that sleeps or is to, and hands the retune, the close, the waking and
+each end to its caller.
 
 `radio` is the lane of the radio as a whole, a `Circulation` of two tickets, and its two ends. `pass` is
 a pass of the level that serves it: the port's indication, the sections of the data that have work, and
@@ -145,6 +146,7 @@ network's units. `tests/engine.rs`, over the data engine: one source ready calls
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
 its places to rest, twice alike; a buffer that the network holds comes home after the data
 stopped; a run that the port ends in the middle of an absence brings both tickets of the radio's lane
-home at once. `tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
+home at once, and so does one in the middle of a sleep; a sleep ends at its time or as the network has something.
+`tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
 ends whole. `tests/heard.rs`: a unit goes up in its order, and its ticket is home again only once the
 radio looked.

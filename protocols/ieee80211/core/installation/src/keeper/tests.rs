@@ -17,7 +17,7 @@ use std::vec::Vec;
 
 use super::*;
 use crate::mover::Window;
-use crate::{Aim, RetuneCause, StartFailure};
+use crate::{Aim, LiveAsleep, RetuneCause, StartFailure};
 use core::marker::PhantomData;
 use oer_protocols_ieee80211_contracts_lower_mac::TransmitGate;
 use oer_protocols_ieee80211_contracts_lower_mac::life::forge;
@@ -31,6 +31,7 @@ type Command = RadioCommand<&'static str, u8>;
 enum Act {
     Run,
     Move,
+    Sleep,
     Halt,
     Release,
     /// The data's level looks into its lane once.
@@ -50,6 +51,8 @@ enum Out {
     Nothing,
     Start,
     Move,
+    /// A move that closes RF.
+    Sleep,
     Halt,
     Release,
 }
@@ -90,6 +93,15 @@ fn order() -> Move<u8> {
     Move::Home { to: 6, window }
 }
 
+const fn sleep() -> Move<u8> {
+    let (not_before, back) = (Instant::from_micros(0), Instant::from_micros(9));
+    let window = Window {
+        not_before,
+        not_after: not_before,
+    };
+    Move::Sleep { window, back }
+}
+
 impl World {
     fn new() -> Self {
         let place = Box::leak(Box::new(MaybeUninit::uninit()));
@@ -114,7 +126,7 @@ impl World {
             if self.runs {
                 acts.push(Act::Run);
             }
-            acts.extend([Act::Move, Act::Halt, Act::Release]);
+            acts.extend([Act::Move, Act::Sleep, Act::Halt, Act::Release]);
         }
         if !self.down.is_empty() {
             acts.push(Act::Take);
@@ -122,10 +134,10 @@ impl World {
         match self.out {
             Out::Nothing => {}
             Out::Start => acts.extend([Act::Goes, Act::Fails]),
-            Out::Move => acts.extend([Act::Goes, Act::Fails, Act::Stays]),
+            Out::Move | Out::Sleep => acts.extend([Act::Goes, Act::Fails, Act::Stays]),
             Out::Halt | Out::Release => acts.push(Act::Goes),
         }
-        if self.running && !self.over && matches!(self.out, Out::Nothing | Out::Move) {
+        if self.running && !self.over && matches!(self.out, Out::Nothing | Out::Move | Out::Sleep) {
             acts.push(Act::Over);
         }
         acts
@@ -149,6 +161,7 @@ impl World {
                 return;
             }
             Act::Move => return self.send(RadioCommand::Move(ASKS, order())),
+            Act::Sleep => return self.send(RadioCommand::Move(ASKS, sleep())),
             Act::Halt => return self.send(RadioCommand::Halt(ASKS)),
             Act::Release => return self.send(RadioCommand::Release(ASKS, Network::Stays)),
             Act::Take => {
@@ -197,7 +210,11 @@ impl World {
                 let why = Unreached::StartFailed(StartFailure::Channel);
                 request(Err(why), stopped())
             }
-            Out::Move => Input::Moved(match act {
+            out @ (Out::Move | Out::Sleep) => Input::Moved(match act {
+                Act::Goes if out == Out::Sleep => MoveEnd::Slept {
+                    open: Instant::from_micros(9),
+                    stands: stands(),
+                },
                 Act::Goes => MoveEnd::Moved {
                     next_beacon: None,
                     stands: stands(),
@@ -234,14 +251,21 @@ impl World {
                     Aim::Run(_) => Out::Start,
                     Aim::Halt => Out::Halt,
                     Aim::Release(_) => Out::Release,
-                    Aim::Retune(_) => unreachable!("a move's is the mover's"),
+                    Aim::Retune(_) | Aim::Close | Aim::Wake => {
+                        unreachable!("a move's is the mover's")
+                    }
                 };
             }
+            Does::Walk(mover::Input::Order(Move::Sleep { .. }, _)) => self.out = Out::Sleep,
             Does::Walk(mover::Input::Order(..)) => self.out = Out::Move,
             // The mover gives the permit back at once.
             Does::Walk(mover::Input::GiveUp) => {
-                self.out = Out::Nothing;
-                let end = MoveEnd::GivenUp(stands().permit);
+                // A sleep is given up asleep, and a halt is asked by that permit too.
+                let live = match mem::replace(&mut self.out, Out::Nothing) {
+                    Out::Sleep => Live::Asleep(LiveAsleep { brand: PhantomData }),
+                    _ => Live::Running(stands().permit),
+                };
+                let end = MoveEnd::GivenUp(live);
                 let does = self.step(Input::Moved(end), up);
                 self.does(does, up);
             }
@@ -266,6 +290,7 @@ impl World {
                 let runs = match answer {
                     RadioAnswer::Started
                     | RadioAnswer::Moved { .. }
+                    | RadioAnswer::Slept { .. }
                     | RadioAnswer::NotMoved(NotMoved::Stays(_)) => true,
                     RadioAnswer::NotStarted(_)
                     | RadioAnswer::NotMoved(NotMoved::NoRun | NotMoved::Failed(_))

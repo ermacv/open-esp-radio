@@ -10,8 +10,11 @@
 //! | [`Radio::Runs`] | [`Stands::OnChannel`] | |
 //! | | [`Stands::Goes`] | the end of the last chain |
 //! | | [`Stands::Moving`] | the new channel, the MAC quiet |
+//! | | [`Stands::ToClose`] | the end of the last chain |
+//! | | [`Stands::Turns`] | RF closed or open, the MAC quiet |
+//! | | [`Stands::Asleep`] | its waking, or a stop |
 //! | | [`Stands::Unmoved`] | the stop, alone |
-//! | [`Radio::Falls`] | [`Falling::Leaving`] | the channel of the move that the stop interrupted |
+//! | [`Radio::Falls`] | [`Falling::Leaving`] | what the stop interrupted: the channel of a move, or RF's turn |
 //! | | [`Falling::Resetting`] | the MAC at its reset |
 //! | | [`Falling::Homing`] | the session's word that the MAC is home |
 //!
@@ -28,6 +31,8 @@
 //! | a start | a run | it did not come up: the start failed |
 //! | a stop | rest | it is stopped |
 //! | a move | its channel | it does not run: the move failed, and a stop follows |
+//! | a close | sleep | the same |
+//! | a waking | the channel that it slept on | the same |
 //!
 //! Behind every end the port holds what it held before its first start, and the next start is as that
 //! one.
@@ -41,9 +46,10 @@ use core::task::{Context, Poll};
 use crate::client::{HaltedMac, PreparedMac, ResetMac};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    RadioPort, Released, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RoomsHome,
-    Running, StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, SupportedChannel, UnitsHome,
+    Asleep, ClosePoll, Closing, Ieee80211Capabilities, RadioPort, Released, Retired, RetuneCause,
+    RetuneFailure, RetunePoll, Retuning, RoomsHome, Running, StartFailed, StartFailure, StartPoll,
+    Starting, StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedChannel, UnitsHome,
+    WakePoll, Waking,
 };
 use oer_protocols_ieee80211_wire::channel::Ghz2_4Channel;
 
@@ -51,7 +57,7 @@ use super::{Port, PortTypes, ReceiveSide, TransmitSide};
 use crate::{
     ClosedLine, MacSeen, OpenLine, PublishedRing,
     life::Down,
-    link::{self, Home, NeedsMac, NoRadio, TuneFailed},
+    link::{self, Home, NeedsMac, NoRadio, RfFailed, RfTo, TuneFailed},
     run::{MacRun, Run, RunUp},
     server::Ended,
     start::{Looked, Preparing},
@@ -125,6 +131,19 @@ pub(super) enum Stands<Caps> {
     Moving(SupportedChannel<Caps>, Ghz2_4Channel),
     /// Its move failed.
     Unmoved(RetuneCause),
+    /// RF is to be closed, once no chain of its is out.
+    ToClose,
+    /// RF is asked to be so, the MAC quiet.
+    Turns(RfTo),
+    /// RF is closed.
+    Asleep,
+}
+
+/// What of the session a run that ends has in work, and waits for before its MAC is halted.
+#[derive(Clone, Copy)]
+pub(super) enum Awaits {
+    Channel(Ghz2_4Channel),
+    Rf(RfTo),
 }
 
 /// A radio on its way down.
@@ -134,7 +153,7 @@ pub(super) enum Falling<C: PortTypes, W: ReceiveSide> {
         mac: MacRun<C::Mac>,
         served: W::Serving,
         way: WayHome<C>,
-        asked: Ghz2_4Channel,
+        asked: Awaits,
     },
     Resetting {
         ring: Behind<W::Ring>,
@@ -376,7 +395,10 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                 served,
                 way,
                 asked,
-            } => match self.parts.asks.channel.poll(asked, cx) {
+            } => match match asked {
+                Awaits::Channel(channel) => self.parts.asks.channel.poll(channel, cx).map(|_| ()),
+                Awaits::Rf(to) => self.parts.asks.rf.poll(to, cx).map(|_| ()),
+            } {
                 Poll::Pending => {
                     return self.waits(Radio::Falls(Falling::Leaving {
                         line,
@@ -387,7 +409,7 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
                     }));
                 }
                 // Whatever it says, the MAC goes to its reset.
-                Poll::Ready(_) => self.halts(line, mac, served, way),
+                Poll::Ready(()) => self.halts(line, mac, served, way),
             },
             Falling::Resetting {
                 ring,
@@ -499,15 +521,24 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         } = runs;
         let line = line.close();
         match stands {
-            Stands::OnChannel | Stands::Goes(_) | Stands::Unmoved(_) => {
-                self.halts(line, mac, served, way)
-            }
+            Stands::OnChannel
+            | Stands::Goes(_)
+            | Stands::Unmoved(_)
+            | Stands::ToClose
+            | Stands::Asleep => self.halts(line, mac, served, way),
             Stands::Moving(_, asked) => Falling::Leaving {
                 line,
                 mac,
                 served,
                 way,
-                asked,
+                asked: Awaits::Channel(asked),
+            },
+            Stands::Turns(to) => Falling::Leaving {
+                line,
+                mac,
+                served,
+                way,
+                asked: Awaits::Rf(to),
             },
         }
     }
@@ -539,12 +570,85 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         }
     }
 
+    /// A running radio on towards where it is to stand: on a channel or asleep. What failed, where it does not come there;
+    /// only a stop leaves that.
+    fn goes(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), RetuneCause>> {
+        // One that does not run is moved nowhere.
+        let Radio::Runs(runs, stands) = &mut self.parts.radio else {
+            return Poll::Ready(Err(RetuneCause::Mac));
+        };
+        if let Stands::Goes(_) | Stands::ToClose = *stands {
+            let quiet = match self.tx.out() {
+                AirOut::Ends => return Poll::Pending,
+                AirOut::UntilReset => false,
+                AirOut::Nothing(out) => match runs.mac.now() {
+                    Run::Up(up) => up.quiet(out, &self.parts.counter).is_ok(),
+                    Run::Quiet(_) => true,
+                    Run::Out => false,
+                },
+            };
+            *stands = match *stands {
+                _ if !quiet => Stands::Unmoved(RetuneCause::Mac),
+                Stands::Goes(to) => moving(to),
+                _ => Stands::Turns(RfTo::Close),
+            };
+        }
+        if let Stands::Turns(to) = *stands {
+            *stands = match (self.parts.asks.rf.poll(to, cx), to) {
+                (Poll::Pending, _) => return Poll::Pending,
+                (Poll::Ready(None | Some(Err(RfFailed))), _) => Stands::Unmoved(RetuneCause::Rf),
+                (Poll::Ready(Some(Ok(()))), RfTo::Close) => {
+                    *stands = Stands::Asleep;
+                    return Poll::Ready(Ok(()));
+                }
+                // RF is open again where it was closed. The channel is tuned anew as the board was shown to hear by
+                // (`HW_S31_RF_CLOSED_UNDER_A_QUIET_MAC_20270102`).
+                (Poll::Ready(Some(Ok(()))), RfTo::Wake) => moving(self.parts.channel),
+            };
+        }
+        if let Stands::Moving(to, asked) = *stands {
+            *stands = match self.parts.asks.channel.poll(asked, cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None | Some(Err(TuneFailed))) => Stands::Unmoved(RetuneCause::Channel),
+                Poll::Ready(Some(Ok(cap))) => {
+                    self.parts.channel = to;
+                    self.parts.powers.tuned(to.permitted(), cap);
+                    match runs.mac.now() {
+                        Run::Quiet(quiet) => {
+                            let RunUp { .. } = quiet.resume(self.parts.powers.table());
+                            *stands = Stands::OnChannel;
+                            return Poll::Ready(Ok(()));
+                        }
+                        Run::Up(_) | Run::Out => Stands::Unmoved(RetuneCause::Mac),
+                    }
+                }
+            };
+        }
+        Poll::Ready(Err(match *stands {
+            Stands::Unmoved(cause) => cause,
+            Stands::OnChannel
+            | Stands::Goes(_)
+            | Stands::Moving(..)
+            | Stands::ToClose
+            | Stands::Turns(_)
+            | Stands::Asleep => RetuneCause::Mac,
+        }))
+    }
+
     /// Whether every unit and every transmit buffer is home. Asked of a stopped radio, behind the
     /// last round: what it takes home it tells to none.
     fn units_home(&mut self) -> Option<UnitsHome<'id>> {
         let places = self.parts.rx.home().ok()?;
         let buffers = self.tx.home().ok()?;
         Some(self.rights.units_home(buffers, places))
+    }
+}
+
+/// On the way to the channel `to`, where this radio has its band.
+fn moving<Caps: Ieee80211Capabilities>(to: SupportedChannel<Caps>) -> Stands<Caps> {
+    match to.channel().ghz2_4_channel() {
+        Some(asked) => Stands::Moving(to, asked),
+        None => Stands::Unmoved(RetuneCause::Channel),
     }
 }
 
@@ -651,59 +755,68 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
         cx: &mut Context<'_>,
         _now: Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>> {
-        let cause = 'fails: {
-            // One that does not run is moved nowhere, and only a stop leaves that.
-            let Radio::Runs(runs, stands) = &mut self.parts.radio else {
-                break 'fails RetuneCause::Mac;
-            };
-            if let Stands::Goes(to) = *stands {
-                *stands = match self.tx.out() {
-                    AirOut::Ends => return Ok(RetunePoll::Pending(retuning)),
-                    AirOut::UntilReset => Stands::Unmoved(RetuneCause::Mac),
-                    AirOut::Nothing(out) => {
-                        let quiet = match runs.mac.now() {
-                            Run::Up(up) => up.quiet(out, &self.parts.counter).is_ok(),
-                            Run::Quiet(_) => true,
-                            Run::Out => false,
-                        };
-                        match (quiet, to.channel().ghz2_4_channel()) {
-                            (true, Some(asked)) => Stands::Moving(to, asked),
-                            // Of a band that this radio does not have.
-                            (true, None) => Stands::Unmoved(RetuneCause::Channel),
-                            (false, _) => Stands::Unmoved(RetuneCause::Mac),
-                        }
-                    }
-                };
-            }
-            if let Stands::Moving(to, asked) = *stands {
-                *stands = match self.parts.asks.channel.poll(asked, cx) {
-                    Poll::Pending => return Ok(RetunePoll::Pending(retuning)),
-                    Poll::Ready(None | Some(Err(TuneFailed))) => {
-                        Stands::Unmoved(RetuneCause::Channel)
-                    }
-                    Poll::Ready(Some(Ok(cap))) => {
-                        self.parts.channel = to;
-                        self.parts.powers.tuned(to.permitted(), cap);
-                        match runs.mac.now() {
-                            Run::Quiet(quiet) => {
-                                let RunUp { .. } = quiet.resume(self.parts.powers.table());
-                                *stands = Stands::OnChannel;
-                                return Ok(RetunePoll::Running(self.rights.retuned(retuning)));
-                            }
-                            Run::Up(_) | Run::Out => Stands::Unmoved(RetuneCause::Mac),
-                        }
-                    }
-                };
-            }
-            match *stands {
-                Stands::Unmoved(cause) => cause,
-                Stands::OnChannel | Stands::Goes(_) | Stands::Moving(..) => RetuneCause::Mac,
-            }
-        };
-        Err(RetuneFailure {
-            failed: self.rights.retune_failed(retuning),
-            cause,
-        })
+        match self.goes(cx) {
+            Poll::Pending => Ok(RetunePoll::Pending(retuning)),
+            Poll::Ready(Ok(())) => Ok(RetunePoll::Running(self.rights.retuned(retuning))),
+            Poll::Ready(Err(cause)) => Err(RetuneFailure {
+                failed: self.rights.retune_failed(retuning),
+                cause,
+            }),
+        }
+    }
+
+    /// The close is noted. The polls bring RF there.
+    ///
+    /// SOURCE: the order is the vendor's (complete pinned `libnet80211[ieee80211_ioctl.o]::wifi_rf_phy_disable`, as
+    /// `libpp[pm.o]::pm_sleep` calls it): the MAC's stop asked and waited for, then the PHY. Between the two he disables
+    /// the receive walker too, and here it stays enabled: `HW_S31_RF_CLOSED_UNDER_A_QUIET_MAC_20270102`.
+    fn sleep(&mut self, running: Running<'id>, _now: Instant) -> Closing<'id> {
+        if let Radio::Runs(_, stands @ Stands::OnChannel) = &mut self.parts.radio {
+            *stands = Stands::ToClose;
+        }
+        self.rights.close(running)
+    }
+
+    fn poll_sleep(
+        &mut self,
+        closing: Closing<'id>,
+        cx: &mut Context<'_>,
+        _now: Instant,
+    ) -> Result<ClosePoll<'id>, RetuneFailure<'id>> {
+        match self.goes(cx) {
+            Poll::Pending => Ok(ClosePoll::Pending(closing)),
+            Poll::Ready(Ok(())) => Ok(ClosePoll::Asleep(self.rights.closed(closing))),
+            Poll::Ready(Err(cause)) => Err(RetuneFailure {
+                failed: self.rights.close_failed(closing),
+                cause,
+            }),
+        }
+    }
+
+    /// The waking is noted. The polls bring RF back, and the port to its channel.
+    ///
+    /// SOURCE: as [`Self::sleep`], `wifi_rf_phy_enable` by `pm_dream`: the PHY, then the MAC's stop let go.
+    fn wake(&mut self, asleep: Asleep<'id>, _now: Instant) -> Waking<'id> {
+        if let Radio::Runs(_, stands @ Stands::Asleep) = &mut self.parts.radio {
+            *stands = Stands::Turns(RfTo::Wake);
+        }
+        self.rights.wake(asleep)
+    }
+
+    fn poll_wake(
+        &mut self,
+        waking: Waking<'id>,
+        cx: &mut Context<'_>,
+        _now: Instant,
+    ) -> Result<WakePoll<'id>, RetuneFailure<'id>> {
+        match self.goes(cx) {
+            Poll::Pending => Ok(WakePoll::Pending(waking)),
+            Poll::Ready(Ok(())) => Ok(WakePoll::Running(self.rights.woken(waking))),
+            Poll::Ready(Err(cause)) => Err(RetuneFailure {
+                failed: self.rights.wake_failed(waking),
+                cause,
+            }),
+        }
     }
 
     /// The handler's line closes first of all, where a run has it open.
