@@ -1,7 +1,7 @@
 # oer-protocols-network-wire
 
 Allocation-free VLAN tag, ARP, IPv4, IPv6, ICMPv4 echo and UDP
-header fields, TCP headers and options, DHCP messages and the Internet checksum. It depends on `oer-portable-values-wire` and the IEEE 802 wire alone.
+header fields, TCP headers and options, DHCP messages, DNS questions and answers, and the Internet checksum. It depends on `oer-portable-values-wire` and the IEEE 802 wire alone.
 
 | Module | Fields |
 | --- | --- |
@@ -14,6 +14,7 @@ header fields, TCP headers and options, DHCP messages and the Internet checksum.
 | `tcp` | A segment: its header, its options (maximum segment size, window scale, SACK) and its text, read and written; sequence numbers and windows as types |
 | `icmp` | ICMPv4 Echo and Echo Reply |
 | `dhcp` | DHCP's fixed fields, magic cookie and options, read and written |
+| `dns` | A question for the IPv4 addresses of a name, written, and the answer to it, read; names as they are typed and as they lie in a message |
 
 A parse returns a checked value over the caller's bytes or a typed refusal;
 a valid header of another kind (another EtherType, another IP protocol) is
