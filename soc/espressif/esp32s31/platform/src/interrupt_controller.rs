@@ -586,9 +586,9 @@ impl<const LINE: u8, P: Placement, W: Placement>
 /// [`Hart1Routes`] ([`Hart1Controller`]). It holds the proof of its hart
 /// and stays on it (`!Send`).
 ///
-/// ```compile_fail
+/// ```compile_fail,E0277
 /// fn send<T: Send>() {}
-/// send::<crate::InterruptController>();
+/// send::<oer_soc_espressif_esp32s31_platform::InterruptController>();
 /// ```
 #[must_use = "dropping the interrupt controller permanently loses the routes and lines"]
 pub struct InterruptController<
