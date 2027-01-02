@@ -10,6 +10,8 @@ extern crate alloc;
 #[cfg(target_arch = "riscv32")]
 mod cases;
 #[cfg(target_arch = "riscv32")]
+mod mdns;
+#[cfg(target_arch = "riscv32")]
 mod network;
 
 /// What the model keeps its queues and its records in.

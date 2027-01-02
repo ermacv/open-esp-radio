@@ -12,6 +12,8 @@ description = "What the HIL images with a network have in common: its storage an
 default = ["radio"]
 ## The echo over UDP hears the groups of hosts that the link's service names.
 groups = ["radio"]
+## The host is found by its name and its echo, by multicast DNS.
+mdns = ["radio"]
 ## The network behind a radio, by its plan, and the link service.
 radio = ["oer/radio", "dep:heapless", "dep:oer-hil-services-link", "dep:oer-portable-memory-hand-over", "oer-hil-plan/radio"]
 ## A stream has the long window, by the plan: for a network that shares no hart with the radio.
