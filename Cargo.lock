@@ -5426,6 +5426,7 @@ dependencies = [
  "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-soc-espressif-esp32s31-drivers-baseband-pll",
  "oer-soc-espressif-esp32s31-drivers-cache",

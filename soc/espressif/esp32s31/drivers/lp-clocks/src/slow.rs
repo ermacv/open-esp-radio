@@ -1,4 +1,4 @@
-//! RC_SLOW's measurement against the crystal, set up once by the bootstrap:
+//! RC_SLOW's measurement against the crystal, by the bootstrap once and by a sleep before each:
 //! timer group zero's frequency counter counts the crystal's cycles over
 //! a number of RC_SLOW's cycles.
 //!
@@ -23,12 +23,13 @@ use oer_ip_espressif_timg_block::{Count, Mode};
 pub use oer_ip_espressif_timg_block::{CountedCycles, CrystalCycles};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::Deadlines;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::Hertz;
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock;
 use oer_soc_espressif_family_boot::{
     slow_clock::{Counted, SlowClockFailure, SlowClockRate},
-    wait::{Boot, BootDeadline, BootWait, WaitFailure},
+    wait::{BootDeadline, BootWait, WaitFailure},
 };
 
 #[cfg(test)]
@@ -113,11 +114,11 @@ pub enum MeasureFailure {
 /// [`MeasureFailure::Wait`]: a wait passed its bound or the deadline;
 /// [`MeasureFailure::Count`]: the counter's own timeout, or a count that
 /// gives no rate or one above the profile's highest.
-pub fn measure<P: Placement, Q: Placement, C: Clock<Boot> + ?Sized>(
+pub fn measure<P: Placement, Q: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     counter: &mut FrequencyCounter<P>,
     clock: &mut CalibrationClock<Q>,
     profile: &Profile,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<SlowClockRate, MeasureFailure> {
     if counter.mode() == Mode::Periodic {
         counter.end_periodic();

@@ -104,6 +104,7 @@ pub(super) struct RuntimeResources {
     pub(super) sha: crate::peripherals::sha::ShaParts,
     pub(super) system_timer: ShutSystemTimer,
     pub(super) timg0_alarm: ShutAlarm<Group0, ()>,
+    pub(super) slow_clock: super::SlowClockParts,
     pub(super) timg1_alarm: ShutAlarm<Group1, ()>,
     pub(super) monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock,
     pub(super) counters: crate::peripherals::bus_monitor::Counters,
@@ -210,6 +211,8 @@ pub struct Hardware {
     pub found: HandedOver,
     /// The alarm of timer group zero, the group shut: its taker opens it.
     pub timg0_alarm: ShutAlarm0,
+    /// What the slow clock is measured by, its group opened by [`ShutAlarm0::open`].
+    pub slow_clock: super::SlowClockParts,
     /// The alarm of timer group one, the group shut.
     pub timg1_alarm: ShutAlarm1,
     /// The bus monitor's clocks, open as the program has them: the monitor records each hart that runs.
@@ -297,6 +300,7 @@ impl Unadopted {
             sha,
             system_timer,
             timg0_alarm,
+            slow_clock,
             timg1_alarm,
             monitor_clock,
             counters,
@@ -345,6 +349,7 @@ impl Unadopted {
                     system_timer: timer_gate,
                 },
                 timg0_alarm: timg0_alarm.beside(group0),
+                slow_clock,
                 timg1_alarm: timg1_alarm.beside(group1),
                 monitor_clock,
                 counters,

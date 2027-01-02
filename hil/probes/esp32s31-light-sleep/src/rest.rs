@@ -12,18 +12,18 @@ use oer_soc_espressif_esp32s31_composition::{
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::system_timer::Enables,
-    power::sleep::Depth,
+    peripherals::{system_timer::Enables, timer_group::ShutAlarm0},
+    power::sleep::{Depth, SleepRegisters},
     system::{
         boot::{BootClockTree, RunningClocks},
         cores::Cores,
         radio_parts::RadioParts,
-        root::Hart1Parts,
+        root::{Hart1Parts, SlowClockParts},
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower;
-use oer_soc_espressif_esp32s31_sleep::{self as light_sleep, Cycles, Psram, Sleeper};
+use oer_soc_espressif_esp32s31_sleep::{self as light_sleep, Cycles, Psram};
 use oer_soc_espressif_family_drivers_pmu::sleep::{
     Outcome, RejectCauses, SleepError, Slept, WakeCauses,
 };
@@ -128,7 +128,10 @@ pub struct Owners {
 
 /// What a sleep is asked by, beside what it stops.
 pub struct By {
-    pub sleeper: Sleeper,
+    pub registers: SleepRegisters,
+    pub slow_clock: SlowClockParts,
+    /// The slow clock's counter lies in its group.
+    pub timer_group: ShutAlarm0,
     /// Hart 1 was never started.
     pub hart1: Hart1Parts,
     /// The system timer's load.
@@ -181,7 +184,7 @@ impl Owners {
                 }
             }
             Asked::Sleep(sleep, by) => {
-                if let Some(mut kept) = record::Kept::new(sleep, by.sleeper.rate().get()) {
+                if let Some(mut kept) = record::Kept::new(sleep) {
                     for turn in 0..sleep.times {
                         kept.begins();
                         let pattern = written(pattern, turn.into());
@@ -194,23 +197,26 @@ impl Owners {
                             cache: lent.cache,
                             hart1: &by.hart1,
                             timer: &mut by.enables,
+                            registers: &mut by.registers,
+                            slow_clock: &mut by.slow_clock,
+                            timer_group: &mut by.timer_group,
                         };
                         let ended = light_sleep::sleep(
                             lent_to_it,
-                            &mut by.sleeper,
                             of(sleep),
                             timer,
                             by.late.clock.latch(),
                             memory_without_clock,
                         );
                         let awake = by.late.clock.count();
-                        let (outcome, reference, pll, given) = match ended {
+                        let (outcome, reference, pll, rate, given) = match ended {
                             light_sleep::Ended::Up {
                                 outcome,
                                 reference,
                                 calibrated,
+                                rate,
                                 given,
-                            } => (outcome, reference, calibrated, given),
+                            } => (outcome, reference, calibrated, rate, given),
                             light_sleep::Ended::Down { outcome, lost } => {
                                 let (how, steps) = told(outcome);
                                 kept.ended(how, steps, wrong(pattern, turn.into()));
@@ -220,6 +226,9 @@ impl Owners {
                         last = reference;
                         let (how, steps) = told(outcome);
                         kept.ended(how, steps, wrong(pattern, turn.into()));
+                        if let Some(rate) = rate {
+                            kept.measured(rate.get());
+                        }
                         kept.back(micros(pll), micros(given));
                         // The executor feeds the watchdog by the system timer, which has the slept time again.
                         waited(timer, BETWEEN).await;

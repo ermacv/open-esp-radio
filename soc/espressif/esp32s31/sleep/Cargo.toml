@@ -15,6 +15,7 @@ oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../ip/espressif/i2c-ana-mst/block" }
 oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
