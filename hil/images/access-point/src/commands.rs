@@ -3,15 +3,16 @@
 use core::future::poll_fn;
 use oer::access_point::{
     AccessPoint, ApClientLimit, ApProfile, Asker, ClientsWatch, Handles, Network, NetworkName,
-    NetworkWatch, Passphrase, Password, PersonalTransition, RsnOverriding, SaePassword,
-    ServeRefused, Shown, Ssid, Started,
+    NetworkWatch, Passphrase, Password, PersonalTransition, RemoveRefused, RsnOverriding,
+    SaePassword, ServeRefused, Shown, Ssid, Started,
 };
 
+use oer::network::{Eui48, IndividualAddress};
 use oer::radio::{Radio, Unserved};
 use oer::time::{Clock, Duration, Timer};
 use oer_hil_services_access_point::{
-    CLIENTS, Commander, EndRadio, Halt, Halted, NameNetwork, Named, RadioEnded, Restart, Restarts,
-    Security, Serve, Served,
+    CLIENTS, Commander, EndRadio, Halt, Halted, NameNetwork, Named, RadioEnded, Remove, Removed,
+    Restart, Restarts, Security, Serve, Served,
 };
 use oer_portable_memory_hand_over::one_context::Bell;
 
@@ -158,6 +159,18 @@ impl<C: Clock> OfAccessPoint<'_, C> {
         }
     }
 
+    /// Send a client away.
+    pub async fn remove(&mut self, Remove { client }: Remove) -> Removed {
+        let Some(client) = IndividualAddress::new(Eui48::new(client)) else {
+            return Removed::NotThere;
+        };
+        match self.access_point.remove(client).await {
+            Ok(()) => Removed::Leaves,
+            Err(RemoveRefused::NotThere) => Removed::NotThere,
+            Err(RemoveRefused::Unserved) => Removed::Unserved,
+        }
+    }
+
     /// Have the chip start anew.
     pub fn restart(&self, Restart: Restart) -> Restarts {
         self.restarts.ring();
@@ -184,6 +197,10 @@ impl<C: Clock> Commander for Commands<'_, C> {
 
     async fn halt(&mut self, asked: Halt) -> Halted {
         self.own.halt(asked).await
+    }
+
+    async fn remove(&mut self, asked: Remove) -> Removed {
+        self.own.remove(asked).await
     }
 
     async fn restart(&mut self, asked: Restart) -> Restarts {
