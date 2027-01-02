@@ -115,6 +115,18 @@ impl Scenario {
     /// Every choice of its lists, each with the scenario that has one number in the place of each: the first list goes the
     /// slowest. One without a list is its own one choice.
     pub(crate) fn choices(&self) -> Vec<(Choice, Self)> {
+        self.chosen(None)
+    }
+
+    /// The one choice that has `numbers` in the places of its lists, be they in the lists or not; none where it has not so
+    /// many lists.
+    pub(crate) fn choice_at(&self, numbers: &[u64]) -> Option<(Choice, Self)> {
+        let only = self.chosen(Some(numbers)).pop();
+        only.filter(|(choice, _)| choice.len() == numbers.len())
+    }
+
+    /// Every choice, or the one of the numbers that are `asked` as far as they go.
+    fn chosen(&self, asked: Option<&[u64]>) -> Vec<(Choice, Self)> {
         let mut done = Vec::new();
         let mut left = vec![(Choice::new(), self.clone())];
         while let Some((choice, scenario)) = left.pop() {
@@ -122,7 +134,12 @@ impl Scenario {
                 done.push((choice, scenario));
                 continue;
             };
-            for number in numbers.iter().rev() {
+            // The lists are taken in their order, so the next number is for this one.
+            let wanted = match asked {
+                Some(asked) => asked.get(choice.len()).map_or(Vec::new(), |one| vec![*one]),
+                None => numbers.clone(),
+            };
+            for number in wanted.iter().rev() {
                 let mut one = scenario.clone();
                 let mut choice = choice.clone();
                 if let Some(line) = one.lines().nth(line) {

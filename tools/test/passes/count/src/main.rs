@@ -11,8 +11,10 @@ use std::process::ExitCode;
 use clap::{CommandFactory as _, Parser};
 use oer_host_os_process::Parent;
 
+use crate::asked::At;
 use crate::checkout::{Asked, Read, ready};
 
+mod asked;
 mod beacon;
 mod build;
 mod calls;
@@ -82,6 +84,13 @@ struct Cli {
     /// The cases whose names hold this; every one when it is not given.
     #[arg(long, value_name = "TEXT", default_value = "")]
     case: String,
+    /// One point of what grows, a number for each of its axes, as `8` or `2,32`: it is counted as a case by itself. A
+    /// scenario is played at any number, be it in its list or not.
+    #[arg(long, value_name = "NUMBERS", requires = "case", value_parser = At::read)]
+    at: Option<At>,
+    /// Everything is printed, and not what a reader wants first alone.
+    #[arg(long)]
+    whole: bool,
     /// The functions printed of each list, the dearest first.
     #[arg(long, value_name = "NUMBER", default_value_t = 25)]
     functions: usize,
@@ -102,6 +111,7 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
         image: cli.image.as_deref(),
         elf: cli.elf.as_deref(),
         case: &cli.case,
+        at: cli.at.as_ref(),
         words: Read::Whole,
         checkouts: if cli.against.is_some() { 2 } else { 1 },
     };
@@ -121,6 +131,9 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
         (now, before)
     });
     let now = now?.ok_or_else(|| format!("{} has no program of the passes", root.display()))?;
+    if let Some(why) = checkout::nothing_asked(&now, &asked) {
+        return Err(why.into());
+    }
     let before = before.transpose()?.flatten();
     let checkouts: Vec<_> = core::iter::once(&now)
         .chain(&before)
@@ -151,10 +164,12 @@ fn run(parent: Parent, cli: &Cli) -> Result<()> {
     // What is not asked for is not said to be run by no case.
     let whole = cli.program.is_none() && cli.case.is_empty();
     let all = whole.then_some(&now.functions);
-    print!(
-        "{}",
+    let text = if cli.whole || !cli.case.is_empty() {
         report::text(&now.cases, was, all, (cli.functions, !cli.case.is_empty()))
-    );
+    } else {
+        report::screen(&now.cases, was)
+    };
+    print!("{text}");
     let of = match &cli.elf {
         Some(elf) => elf.display().to_string(),
         None => revision(parent, &root)?,

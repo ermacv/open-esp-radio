@@ -364,6 +364,28 @@ fn alike(ways: &[Way<'_>]) -> Option<Table> {
     (!whats.is_empty()).then_some(table)
 }
 
+/// A price of a way: the way with what it is the price of, before where it was there, and now.
+pub(crate) type Price = (String, Option<u64>, u64);
+
+/// The price of one more along each axis of the ways of `now`, in instructions a go, beside that of `before`.
+pub(crate) fn prices(now: &[Case], before: Option<&[Case]>) -> Vec<Price> {
+    let before = before.map(ways).unwrap_or_default();
+    let whole = |price: &i128| u64::try_from(rounded(*price)).unwrap_or(0);
+    let mut told = Vec::new();
+    for way in ways(now) {
+        let Some(prices) = way.prices() else { continue };
+        let mut was = before.iter();
+        let was = was.find(|was| was.name == way.name && was.axes() == way.axes());
+        let was = was.and_then(Way::prices);
+        for (at, (axis, price)) in way.axes().iter().zip(&prices.more).enumerate() {
+            let was = was.as_ref().and_then(|was| was.more.get(at)).map(whole);
+            let name = format!("{}, one {} more", way.name, one(axis));
+            told.push((name, was, whole(price)));
+        }
+    }
+    told
+}
+
 /// So many of the steepest call for attention.
 const CALLS: usize = 5;
 
