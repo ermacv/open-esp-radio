@@ -8,6 +8,8 @@ use core::convert::Infallible;
 use core::future::Future;
 use core::pin::Pin;
 
+#[cfg(feature = "names")]
+use embassy_futures::select::Either;
 use embassy_futures::select::select;
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::station::{
@@ -19,13 +21,13 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::{Interface, Mtu, NoServer};
-use oer::network::runtime::ConfigurationWatch;
+use oer::network::runtime::{ConfigurationWatch, Watch};
 use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, RadioTells, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::{AGE, Ends};
-use oer_hil_echo::radio::{self, Made, NEIGHBORS, Places};
+use oer_hil_echo::radio::{self, Made, NEIGHBORS, Places, ToBeFound};
 use oer_hil_echo::speed::Idles;
 use oer_hil_echo::users::{self as echo, Address};
 use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
@@ -72,12 +74,10 @@ type AsksNames = oer::network::core::NoNames;
 #[cfg(feature = "names")]
 type OfLookups = Next<OfNamed>;
 #[cfg(feature = "names")]
-use crate::names::{LooksUp, NothingAnswered, looks_up};
-#[cfg(feature = "names")]
-use oer_hil_services_names::{LookUp, LookedUp};
+use crate::names::{Answer, LooksUp, NothingAnswered, Question, looks_up};
 /// The host's questions of names, to the program that asks for them.
 #[cfg(feature = "names")]
-static LOOKUPS: Place<OfLookups, Exchange<LookUp, LookedUp>> = Place::new(Exchange::new());
+static LOOKUPS: Place<OfLookups, Exchange<Question, Answer>> = Place::new(Exchange::new());
 /// The right behind those of every build.
 #[cfg(all(oer_profile, feature = "names"))]
 type OfRest = Next<OfLookups>;
@@ -85,7 +85,7 @@ type OfRest = Next<OfLookups>;
 type OfRest = Next<OfNamed>;
 /// The program's end of those questions.
 #[cfg(feature = "names")]
-type Lookups = Answering<'static, LookUp, LookedUp>;
+type Lookups = Answering<'static, Question, Answer>;
 #[cfg(feature = "names")]
 use oer::network::runtime::Resolver;
 #[cfg(not(feature = "names"))]
@@ -419,11 +419,13 @@ fn users<C: Clock, I: Idles, X: Extra>(
     beside: Beside<'_, C, I, X>,
 ) -> Infallible {
     let Beside {
-        network: Made {
-            mut service,
-            ends,
-            names,
-        },
+        network:
+            Made {
+                mut service,
+                ends,
+                names,
+                found,
+            },
         address,
         port,
         mut speed,
@@ -448,23 +450,42 @@ fn users<C: Clock, I: Idles, X: Extra>(
         echoes = async {
             pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
             pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, timer, &idles));
-            pinned!(addresses = echo::addresses(address, &mut leased));
-            pinned!(names = names_of(names, lookups, timer));
-            select(select(datagrams, streams), select(addresses, names)).await;
+            pinned!(names = names_of((names, found), address, (lookups, &mut leased), timer));
+            select(select(datagrams, streams), names).await;
         }
     );
     consoles((radio, control, curves), (net, echoes), timer, host)
 }
 
-/// The program that asks for names.
+/// The program that asks for names, and the one that has the device found by its own. It has the network's address.
 #[cfg(feature = "names")]
-async fn names_of(mut asker: Resolver<'static>, mut asked: Lookups, timer: &impl Timer) -> ! {
-    looks_up(&mut asker, &mut asked, timer).await
+async fn names_of(
+    (mut asker, found): (Resolver<'static>, ToBeFound<NetworkBrand>),
+    address: Watch<'_>,
+    (mut asked, leased): (Lookups, &mut Answering<'_, (), Address>),
+    timer: &impl Timer,
+) -> ! {
+    let oer_hil_echo::place::ToBeFound {
+        socket,
+        mut program,
+        mut handle,
+    } = found;
+    pinned!(found = echo::found(socket, &mut program, address, timer));
+    pinned!(asks = looks_up(&mut asker, &mut handle, &mut asked, leased, timer));
+    match select(found, asks).await {
+        Either::First(()) => core::future::pending().await,
+        Either::Second(never) => never,
+    }
 }
-/// There is none.
+/// There is none: it says the network's address alone.
 #[cfg(not(feature = "names"))]
-async fn names_of((): (), (): Lookups, _: &impl Timer) -> ! {
-    core::future::pending().await
+async fn names_of(
+    ((), _): ((), ToBeFound<NetworkBrand>),
+    address: Watch<'_>,
+    ((), leased): (Lookups, &mut Answering<'_, (), Address>),
+    _: &impl Timer,
+) -> ! {
+    echo::addresses(address, leased).await
 }
 
 /// Those of the console lie here, apart from the others, so that no frame of a call has them all; and the executor runs

@@ -100,6 +100,8 @@ impl Ipv4Group {
     pub const ALL_HOSTS: Self = Self(Ipv4Address([224, 0, 0, 1]));
     /// The routers: a leave of IGMP's version 2 is for them. SOURCE: RFC 2236, 3.
     pub const ALL_ROUTERS: Self = Self(Ipv4Address([224, 0, 0, 2]));
+    /// Every host of multicast DNS. SOURCE: RFC 6762, 3.
+    pub const MULTICAST_DNS: Self = Self(Ipv4Address([224, 0, 0, 251]));
     /// Those who hear the reports of IGMP's version 3. SOURCE: RFC 9776, 4.2.15.
     pub const REPORTED_TO: Self = Self(Ipv4Address([224, 0, 0, 22]));
 

@@ -48,9 +48,19 @@ Each record remembers when the group had it last and when it is owed next. Howev
 | of one who wants a name of ours | at once, and not more often than each 250 ms |
 | for a kind that our name has not | that it has not (6.1) |
 
-Beside an answer stands what its asker is likely to ask next (RFC 6763, 12). What came to us alone from another network is not read.
+Beside an answer stands what its asker is likely to ask next (RFC 6763, 12). What came to us alone from another network is not read, and who asks
+from another port and another network gets no answer, or whoever is on the link could have us send to any address.
 
-One departure from a recommendation, marked at `Responder::answers`: what goes to one asker alone does not wait by chance.
+Two departures, marked at `Responder::answers`: that one, from a MUST (6.7), and what goes to one asker alone does not wait by
+chance, a recommendation.
+
+## What a message costs
+
+Each message is read once, whatever it asks, and its names are compared by what they come to (`Sought`), so that most are told
+apart by one number. Two bounds hold the dearest below a millisecond of a hart at 320 MHz, some 250 000 instructions: the names of
+one message are walked for 1 024 octets and four times its length, which a list of sixty services does not reach, or it is no
+message; and as many questions for our names, and records of them, are read as we have records. `cargo passes --case mdns`
+counts eight such messages.
 
 **It proves nothing.** Who is in the network can say that he is `lamp.local`, and whom a browser believes is not decided here. Who
 must know whom he talks to has TLS.

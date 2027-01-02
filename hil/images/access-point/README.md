@@ -15,6 +15,8 @@ The data's level runs beside them, below the interrupt handlers.
 `start.rs` alone names the chip. It has four functions: `start` makes everything and places it; `runs`, `users` and `consoles`
 hold the futures in their frames for good, the radio's, the network's and the console's.
 
+With the feature `mdns` it is found as `oer-echo.local`, with its echo over UDP, by multicast DNS.
+
 With the feature `groups` its echo over UDP hears three groups of hosts ([the link's service](../../services/link/src/lib.rs) names them).
 
 With the feature `short-group-keys` the keys of its group go for ten seconds and not for a day, for the cases of their change.

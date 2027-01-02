@@ -181,6 +181,11 @@ const THERE: Record<'static> = Record {
 };
 const HTTP: LocalName<'static> = LocalName::Kind(PAGES);
 
+/// Whether `told` is this record, by its name too.
+fn says(told: &Told<'_>, record: &Record<'_>) -> bool {
+    told.is_of(&Sought::of(record.name)) && told.says(record)
+}
+
 /// Hand `octets` in: what goes to the sender alone.
 fn hears<const S: usize>(
     host: &mut Responder<'_, S>,
@@ -244,7 +249,10 @@ fn kinds(message: &[u8]) -> (Vec<&'static str>, Vec<&'static str>) {
             .filter(|told| told.section == section)
             .map(|told| {
                 let found = all.iter().find(|(name, record)| {
-                    told.says(record) || (name.starts_with('-') && told.is_about(record))
+                    says(&told, record)
+                        || (name.starts_with('-')
+                            && told.is_of(&Sought::of(record.name))
+                            && told.is_of_its_kind(record))
                 });
                 found.expect("a record of ours").0
             })
@@ -280,10 +288,14 @@ fn a_name_is_asked_for_three_times_and_told_twice() {
         assert_eq!(read.purpose(), Purpose::Asks);
         let name = [HOST, SERVICE][nth % 2];
         let asked: Vec<_> = read.questions().collect();
-        assert!(asked.len() == 1 && asked[0].names(name) && asked[0].answer == Answer::ToTheAsker);
+        assert!(
+            asked.len() == 1
+                && asked[0].names(&Sought::of(name))
+                && asked[0].answer == Answer::ToTheAsker
+        );
         assert!(
             read.records()
-                .all(|told| told.is_of(name) && told.section == Section::Authorities)
+                .all(|told| told.is_of(&Sought::of(name)) && told.section == Section::Authorities)
         );
         assert_eq!(read.records().count(), 1 + nth % 2);
     }
@@ -324,7 +336,7 @@ fn a_name_that_is_another_s_gives_way_to_the_next() {
     let next = rest.iter().find(|(_, message)| {
         let read = Message::parse(message).unwrap();
         read.questions()
-            .any(|asked| asked.names(LocalName::Host(label("lamp-2"))))
+            .any(|asked| asked.names(&Sought::of(LocalName::Host(label("lamp-2")))))
     });
     assert_eq!(next.unwrap().0, at(5500));
     assert_eq!(name(&host), ("lamp-2".to_string(), Stands::Ours));
@@ -767,7 +779,10 @@ fn one_who_takes_every_name_makes_no_noise_of_us() {
             let read = Message::parse(&message).unwrap();
             let (taken, _) = host.host();
             let taken = LocalName::Host(taken.label());
-            if read.questions().any(|asked| asked.names(taken)) {
+            if read
+                .questions()
+                .any(|asked| asked.names(&Sought::of(taken)))
+            {
                 let record = Record {
                     name: taken,
                     data: Data::Address(address(66)),
@@ -863,8 +878,8 @@ fn a_host_that_is_elsewhere_begins_anew() {
     let all = goes(&mut host, at(30_000), at(40_000));
     assert_eq!(all.len(), 8);
     let read = Message::parse(&all[7].1).unwrap();
-    assert!(read.records().any(|told| told.says(&host_at(5))));
-    assert!(!read.records().any(|told| told.says(&host_at(1))));
+    assert!(read.records().any(|told| says(&told, &host_at(5))));
+    assert!(!read.records().any(|told| says(&told, &host_at(1))));
 }
 
 /// RFC 6762, 6 and 11; and our own words, which an access point may send back.
@@ -944,4 +959,54 @@ fn what_has_no_room_goes_in_the_next_message() {
     let records: usize = first.iter().map(|(_, message)| answers(message)).sum();
     assert_eq!(records, 1 + 6 * 3 + 1);
     assert_eq!(told.len(), 2 * first.len());
+}
+
+/// Who asks as of a server and says that he is of another network gets no answer, nor does the group: whoever is on the link
+/// could have us send to any address.
+#[test]
+fn nothing_goes_to_another_network() {
+    let mut host = standing();
+    let asked = asks(&[(HOST, 1, 1)], false, &[]);
+    for address in [[198, 51, 100, 7], [192, 0, 3, 1]] {
+        let who = To {
+            address: Ipv4Address::new(address),
+            port: 40_000,
+        };
+        for came in [Came::ToTheGroup, Came::ToUs] {
+            assert_eq!(hears(&mut host, at(20_000), (who, came), &asked), None);
+        }
+    }
+    assert_eq!(host.deadline(), None);
+    let near = To {
+        port: 40_000,
+        ..from(2)
+    };
+    assert!(hears(&mut host, at(20_000), (near, Came::ToTheGroup), &asked).is_some());
+}
+
+/// Of a message that has more for us than somebody means the first is read, and what an asker knows of it.
+#[test]
+fn a_message_that_says_one_thing_again_and_again_is_answered_once() {
+    let mut host = standing();
+    let asked = [(HOST, 1, 1); 100];
+    hears(
+        &mut host,
+        at(20_000),
+        (from(2), Came::ToTheGroup),
+        &asks(&asked, false, &[]),
+    );
+    assert_eq!(goes(&mut host, at(20_000), at(30_000)).len(), 1);
+    // Behind as many as we have records one more is not read.
+    let mut more = vec![(HOST, 1, 1); 7];
+    more.push((HTTP, 12, 1));
+    hears(
+        &mut host,
+        at(40_000),
+        (from(2), Came::ToTheGroup),
+        &asks(&more, false, &[]),
+    );
+    assert_eq!(
+        kinds(&goes(&mut host, at(40_000), at(50_000))[0].1).0,
+        ["A"]
+    );
 }

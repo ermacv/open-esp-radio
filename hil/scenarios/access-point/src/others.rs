@@ -114,6 +114,27 @@ fn groups(cx: &mut Cx<'_>) -> Result<(), Failure> {
     heard
 }
 
+/// Of an image that is found by its name.
+pub const FOUND: [Case; 1] = [Case {
+    name: "found-by-its-name",
+    within: Duration::from_secs(240),
+    run: found,
+}];
+
+/// The laptop is a client, and this host asks by its radio for the device by its name, as does its own resolver.
+fn found(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = Network::named(cx, Security::Wpa2AndWpa3)?;
+    network.serves(cx)?;
+    let laptop =
+        network.joined_by_the_laptop(cx, "laptop", (StationSecurity::Wpa3, StationPower::Awake))?;
+    awaits(cx, |now| now.iter().count() == 1)?;
+    let found = oer_hil_host_echo::found::by_its_name(cx, the_laptop_s()?, ACCESS_POINT);
+    laptop.leaves()?;
+    halts(cx)?;
+    ends(cx)?;
+    found
+}
+
 /// What the network echoes to the laptop, by the measures that the image of both roles has too. Told.
 fn echoed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (network, _) = Network::named(cx, Security::Wpa2AndWpa3)?;

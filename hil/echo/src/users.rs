@@ -13,6 +13,20 @@ use crate::echo::{Gone, datagram, stream};
 use crate::radio::{Tcp, Udp};
 use crate::speed::{self, Idles};
 
+/// Have the host found by its name for as long as there is a network, or until its application ends that.
+#[cfg(feature = "mdns")]
+pub async fn found<B: Brand>(
+    socket: Option<Udp<B>>,
+    program: &mut oer::network::mdns::Program<'static, 1>,
+    mut watch: Watch<'_>,
+    timer: &impl Timer,
+) {
+    if let Some(mut socket) = socket {
+        program.run(&mut socket, &mut watch, timer).await;
+    }
+    core::future::pending().await
+}
+
 /// The octets of the network's address, or none.
 pub type Address = Option<[u8; 4]>;
 

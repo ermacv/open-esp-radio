@@ -22,11 +22,13 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::Server;
+#[cfg(feature = "mdns")]
+use oer::network::runtime::{ConfigurationWatch, Watch};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, RadioTells, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::Ends;
-use oer_hil_echo::radio::{self, Made, Places};
+use oer_hil_echo::radio::{self, Made, Places, ToBeFound};
 use oer_hil_echo::speed::Idles;
 #[cfg(oer_cpu_load)]
 use oer_hil_echo::speed::{Edge, WholeHart};
@@ -62,6 +64,9 @@ static SPEED: Place<OfSpeed, Exchange<MoveDatagrams, DatagramsMoved>> = Place::n
 type OfStreams = Next<OfSpeed>;
 /// Those for a stream, to the owner of the server's seat.
 static STREAMS: Place<OfStreams, Exchange<MoveStream, StreamMoved>> = Place::new(Exchange::new());
+/// The network's address, as it says it.
+#[cfg(feature = "mdns")]
+static ADDRESS: Place<Next<OfStreams>, ConfigurationWatch> = Place::new(ConfigurationWatch::new());
 /// The link's service and the access point's.
 type Requests = oer_hil_agent::Either<oer_hil_services_link::Request, Request>;
 
@@ -132,7 +137,11 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (leases, rights) = rights.next();
     let (named, rights) = rights.next();
     let (speed, rights) = rights.next();
-    let (streams, _rights) = rights.next();
+    let (streams, rights) = rights.next();
+    #[cfg(feature = "mdns")]
+    let address = ADDRESS.take(rights.next().0);
+    #[cfg(not(feature = "mdns"))]
+    let (address, _rights) = ((), rights);
     let access_point::Parts {
         session,
         controller,
@@ -186,6 +195,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         &timer,
         Beside {
             network: made,
+            address,
             port: net,
             speed,
             streams,
@@ -217,9 +227,16 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     ) {}
 }
 
+/// Where the network says its address, for who has the device found.
+#[cfg(feature = "mdns")]
+type AddressPlace = &'static mut ConfigurationWatch;
+#[cfg(not(feature = "mdns"))]
+type AddressPlace = ();
+
 /// What the users of the radio have.
 struct Beside<'a, C, I> {
     network: Made<NetworkBrand, NetPort, Server<'static>>,
+    address: AddressPlace,
     port: &'static mut NetPort,
     /// The host's questions for datagrams.
     speed: Answering<'static, MoveDatagrams, DatagramsMoved>,
@@ -277,9 +294,14 @@ fn users<C: Clock, I: Idles>(
     beside: Beside<'_, C, I>,
 ) -> Infallible {
     let Beside {
-        network: Made {
-            mut service, ends, ..
-        },
+        network:
+            Made {
+                mut service,
+                ends,
+                found,
+                ..
+            },
+        address,
         port,
         mut speed,
         streams: mut asked_streams,
@@ -288,6 +310,10 @@ fn users<C: Clock, I: Idles>(
     let Ends { mut udp, mut tcp } = ends;
     let on_hart = host.runner.hart.on_hart();
     let idles = || idle_of(&on_hart).map(|account| account.idle);
+    #[cfg(feature = "mdns")]
+    let watch = service.watch(address);
+    #[cfg(not(feature = "mdns"))]
+    let (watch, ()) = ((), address);
     pinned!(
         net = async {
             // Nobody stops it: whatever ends a run, the next goes on.
@@ -300,10 +326,27 @@ fn users<C: Clock, I: Idles>(
         echoes = async {
             pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
             pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, timer, &idles));
-            select(datagrams, streams).await;
+            pinned!(found = is_found(found, watch, timer));
+            select(select(datagrams, streams), found).await;
         }
     );
     consoles((radio, control, curves), (net, echoes), timer, host)
+}
+
+/// Have the device found by its name.
+#[cfg(feature = "mdns")]
+async fn is_found(found: ToBeFound<NetworkBrand>, address: Watch<'_>, timer: &impl Timer) {
+    let oer_hil_echo::place::ToBeFound {
+        socket,
+        mut program,
+        ..
+    } = found;
+    echo::found(socket, &mut program, address, timer).await;
+}
+/// It is not.
+#[cfg(not(feature = "mdns"))]
+async fn is_found(_: ToBeFound<NetworkBrand>, (): (), _: &impl Timer) {
+    core::future::pending().await
 }
 
 /// Those of the console lie here, apart from the others, so that no frame of a call has them all; and the executor runs

@@ -13,8 +13,8 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Index;
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dns::multicast::{
-    Answer, Asked, Data, Full, KeptLabel, LONGEST, Letter, Life, LocalName, Message, More, Only,
-    PORT, Purpose, Readers, Record, Section, Told, Whose,
+    Answer, Data, Full, KeptLabel, LONGEST, Letter, Life, LocalName, Message, More, Only, PORT,
+    Purpose, Readers, Record, Section, Sought, Told, Whose,
 };
 
 use crate::found::{Found, Number};
@@ -225,18 +225,21 @@ enum Id<const SERVICES: usize> {
 
 impl<const SERVICES: usize> Id<SERVICES> {
     fn every() -> impl Iterator<Item = Self> + Clone {
-        let of = |at| {
-            [
-                Self::There(at),
-                Self::At(at),
-                Self::Texts(at),
-                Self::ServiceOnly(at),
-                Self::Kind(at),
-            ]
-        };
-        [Self::Address, Self::HostOnly]
-            .into_iter()
-            .chain(Index::every().flat_map(of))
+        core::iter::successors(Some(Self::Address), Self::next)
+    }
+
+    /// The one behind it: the host's first, and then each service's.
+    #[inline(never)]
+    fn next(&self) -> Option<Self> {
+        match *self {
+            Self::Address => Some(Self::HostOnly),
+            Self::HostOnly => Index::new(0).ok().map(Self::There),
+            Self::There(at) => Some(Self::At(at)),
+            Self::At(at) => Some(Self::Texts(at)),
+            Self::Texts(at) => Some(Self::ServiceOnly(at)),
+            Self::ServiceOnly(at) => Some(Self::Kind(at)),
+            Self::Kind(at) => at.next().map(Self::There),
+        }
     }
 
     /// The service that it is of; `None`: the host.
@@ -254,6 +257,11 @@ impl<const SERVICES: usize> Id<SERVICES> {
     /// Whether it says what there is not: it answers alone where no other does.
     const fn is_of_nothing(self) -> bool {
         matches!(self, Self::HostOnly | Self::ServiceOnly(_))
+    }
+
+    /// Whether its name is not one host's alone.
+    const fn is_shared(self) -> bool {
+        matches!(self, Self::There(_) | Self::Kind(_))
     }
 
     /// Whether who is told `self` is likely to ask for `other` next. SOURCE: RFC 6763, 12; RFC 6762, 6.2.
@@ -304,6 +312,7 @@ impl<T: Copy, const SERVICES: usize> Each<T, SERVICES> {
         }
     }
 
+    #[inline(never)]
     fn get(&self, id: Id<SERVICES>) -> T {
         match id {
             Id::Address => self.address,
@@ -316,6 +325,7 @@ impl<T: Copy, const SERVICES: usize> Each<T, SERVICES> {
         }
     }
 
+    #[inline(never)]
     fn get_mut(&mut self, id: Id<SERVICES>) -> &mut T {
         match id {
             Id::Address => &mut self.address,
@@ -326,6 +336,124 @@ impl<T: Copy, const SERVICES: usize> Each<T, SERVICES> {
             Id::ServiceOnly(at) => &mut at.slot(&mut self.services).only,
             Id::Kind(at) => &mut at.slot(&mut self.services).kind,
         }
+    }
+}
+
+/// One of our names, by what it is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Which<const SERVICES: usize> {
+    Host,
+    EveryKind,
+    Service(Index<SERVICES>),
+    /// Of the service here, which is the first of its kind.
+    Kind(Index<SERVICES>),
+}
+
+impl<const SERVICES: usize> Which<SERVICES> {
+    /// Whether it is one host's alone: its own, or a service's.
+    const fn is_claimed(self) -> bool {
+        matches!(self, Self::Host | Self::Service(_))
+    }
+
+    /// The service whose name alone it is.
+    const fn service(self) -> Option<Index<SERVICES>> {
+        match self {
+            Self::Service(at) => Some(at),
+            Self::Host | Self::EveryKind | Self::Kind(_) => None,
+        }
+    }
+}
+
+/// How the records that another would have of a name stand to ours, which are one or two: what of them was seen.
+///
+/// SOURCE: RFC 6762, 8.2.1.
+#[derive(Clone, Copy, Debug, Default)]
+struct Theirs {
+    /// Before the first of ours, as it, and behind it but before our second.
+    before: Seen,
+    first: Seen,
+    between: Seen,
+    /// As our second, and behind our last.
+    second: Seen,
+    behind: Seen,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Seen {
+    #[default]
+    No,
+    Yes,
+}
+
+impl Theirs {
+    fn sees(&mut self, told: &Told<'_>, first: &Record<'_>, second: Option<&Record<'_>>) {
+        let place = match (told.stands_to(first), second) {
+            (Ordering::Less, _) => &mut self.before,
+            (Ordering::Equal, _) => &mut self.first,
+            (Ordering::Greater, None) => &mut self.behind,
+            (Ordering::Greater, Some(second)) => match told.stands_to(second) {
+                Ordering::Less => &mut self.between,
+                Ordering::Equal => &mut self.second,
+                Ordering::Greater => &mut self.behind,
+            },
+        };
+        *place = Seen::Yes;
+    }
+
+    /// Whether any was seen: another would have the name.
+    fn any(self) -> bool {
+        [
+            self.before,
+            self.first,
+            self.between,
+            self.second,
+            self.behind,
+        ]
+        .contains(&Seen::Yes)
+    }
+
+    /// Whether theirs are the later ones: the first pair that differs says it, and else who has one more.
+    const fn are_later(self, ours: Ours) -> bool {
+        let more = matches!(self.behind, Seen::Yes);
+        match (self.before, self.first, ours) {
+            (Seen::Yes, _, _) => false,
+            (Seen::No, Seen::No, _) => {
+                more || matches!(self.between, Seen::Yes) || matches!(self.second, Seen::Yes)
+            }
+            (Seen::No, Seen::Yes, Ours::One) => more,
+            (Seen::No, Seen::Yes, Ours::Two) => matches!(self.between, Seen::No) && more,
+        }
+    }
+}
+
+/// How a name was lost that we asked for or had.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Lost {
+    /// Another has it, whatever record of it he tells: the next name is asked for (RFC 6762, 8.1).
+    Taken,
+    /// Another tells it with other data: it is asked for again, and who has it then keeps it (RFC 6762, 9).
+    Doubted,
+}
+
+/// How many records of a name are ours alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Ours {
+    One,
+    Two,
+}
+
+/// What a message that asks has for us, read once: however many questions and records it has, each of our records is asked
+/// for or not, and known or not.
+struct Gathered<const SERVICES: usize> {
+    asked: Each<Option<Answer>, SERVICES>,
+    known: Each<Seen, SERVICES>,
+    host: Theirs,
+    services: [Theirs; SERVICES],
+}
+
+impl<const SERVICES: usize> Gathered<SERVICES> {
+    fn theirs(&self, service: Option<Index<SERVICES>>) -> Theirs {
+        service.map_or(self.host, |at| *at.entry(&self.services))
     }
 }
 
@@ -353,6 +481,33 @@ enum Speaks {
 struct Names<const SERVICES: usize> {
     host: KeptLabel,
     services: [KeptLabel; SERVICES],
+}
+
+/// Our names as those of a message are compared with them.
+struct AllSought<'n, const SERVICES: usize> {
+    host: Sought<'n>,
+    every_kind: Sought<'n>,
+    services: [Sought<'n>; SERVICES],
+    kinds: [Sought<'n>; SERVICES],
+}
+
+impl<const SERVICES: usize> AllSought<'_, SERVICES> {
+    /// The first that `is` says yes to.
+    fn which(&self, is: impl Fn(&Sought<'_>) -> bool) -> Option<Which<SERVICES>> {
+        if is(&self.host) {
+            return Some(Which::Host);
+        }
+        if is(&self.every_kind) {
+            return Some(Which::EveryKind);
+        }
+        let of = |names: &[Sought<'_>; SERVICES]| {
+            Index::every()
+                .zip(names)
+                .find_map(|(at, name)| is(name).then_some(at))
+        };
+        let service = of(&self.services).map(Which::Service);
+        service.or_else(|| of(&self.kinds).map(Which::Kind))
+    }
 }
 
 /// A host that has a name and services in its local network.
@@ -447,6 +602,12 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
             said.owed = said.last.map(|_| (now, Why::Answers(Waits::Several)));
         }
         self.changed();
+    }
+
+    /// Whether its end was asked for: it says its farewell, or has.
+    #[must_use]
+    pub const fn is_ending(&self) -> bool {
+        !matches!(self.speaks, Speaks::Yes)
     }
 
     /// Whether it went: nothing follows.
@@ -711,14 +872,25 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
                 Ok(None)
             }
             Purpose::Asks => {
-                self.gives_way(now, here, &message);
-                self.knows(here, from.address, &message);
+                let names = self.names();
+                let gathered = self.gather(&names, here, &message);
+                self.gives_way(now, &gathered);
+                if message.questions().next().is_none() {
+                    self.knows(from.address, &gathered);
+                    return Ok(None);
+                }
                 let alone = match (is_near, came) {
                     (true, Came::ToUs) => Alone::Each,
                     (true, Came::ToTheGroup) => Alone::WhereAsked,
                     (false, _) => Alone::Never,
                 };
-                Ok(self.answers(now, here, (from, alone), &message, into))
+                Ok(self.answers(
+                    now,
+                    here,
+                    (from, alone),
+                    (&message, &names, &gathered),
+                    into,
+                ))
             }
         }
     }
@@ -726,82 +898,183 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
     /// Another says what it has.
     fn hears(&mut self, now: Instant, here: Here, message: &Message<'_>) {
         let names = self.names();
+        let sought = self.sought(&names);
+        let (mut lost, mut told_for_us) = (None, Each::of(Seen::No));
+        let mut left = Self::MEANT;
         for told in message.records().filter(|told| told.life != Life::GONE) {
-            for service in every_name() {
-                if !told.is_of(self.name(&names, service)) {
-                    continue;
-                }
-                let of_it = || Id::every().filter(move |id| id.service() == service);
-                let as_ours = of_it().any(|id| told.says(&self.record(&names, here, id)));
-                let another = of_it().any(|id| {
-                    let record = self.record(&names, here, id);
-                    !id.is_of_nothing() && record.whose() == Whose::Own && told.is_about(&record)
-                });
-                let named = self.named(service);
-                let claim = if as_ours {
-                    continue;
-                } else if named.is_asked_for() {
-                    // SOURCE: RFC 6762, 8.1: any record of the name, of whatever kind, is another's who has it.
-                    let next = named.number.next();
-                    self.named_mut(service).number = next;
-                    asks_at(now.saturating_add(TAKEN))
-                } else if named.is_ours() && another {
-                    // SOURCE: RFC 6762, 9: the name is asked for again, and who has it then keeps it.
-                    asks_at(now.saturating_add(self.chance.within(ASKS_EACH)))
-                } else {
-                    continue;
-                };
-                self.named_mut(service).claim = claim;
-                for id in Id::every().filter(|id| id.service() == service) {
-                    self.said.get_mut(id).owed = None;
-                }
-                self.changed();
+            let Some(which) = sought.which(|name| told.is_of(name)) else {
+                continue;
+            };
+            let Some(rest) = left.checked_sub(1) else {
+                break;
+            };
+            left = rest;
+            let service = which.service();
+            if which.is_claimed()
+                && let Some(how) = self.loses(here, &names, service, &told)
+            {
                 // Its name is another now, or its records are no answer: the rest of the message is of the one before.
-                return;
+                lost = Some((service, how));
+                break;
             }
             // SOURCE: RFC 6762, 7.4: another said it for us.
-            for id in Id::every() {
+            for id in Id::every().filter(|id| self.is_of(*id, which)) {
                 let record = self.record(&names, here, id);
                 if self.has(id) && told.life >= record.life() && told.says(&record) {
-                    self.said.get_mut(id).went(now);
+                    *told_for_us.get_mut(id) = Seen::Yes;
                 }
             }
         }
+        for id in Id::every().filter(|id| told_for_us.get(*id) == Seen::Yes) {
+            self.said.get_mut(id).went(now);
+        }
+        let Some((service, how)) = lost else { return };
+        let wait = match how {
+            Lost::Taken => TAKEN,
+            Lost::Doubted => self.chance.within(ASKS_EACH),
+        };
+        let named = self.named_mut(service);
+        if how == Lost::Taken {
+            named.number = named.number.next();
+        }
+        named.claim = asks_at(now.saturating_add(wait));
+        for id in Id::every().filter(|id| id.service() == service) {
+            self.said.get_mut(id).owed = None;
+        }
+        self.changed();
+    }
+
+    /// Whether the name of `service`, or the host's, is not to be kept as it is, since another has `told` a record of it.
+    fn loses(
+        &self,
+        here: Here,
+        names: &Names<SERVICES>,
+        service: Option<Index<SERVICES>>,
+        told: &Told<'_>,
+    ) -> Option<Lost> {
+        let of_it = || Id::every().filter(move |id| id.service() == service && !id.is_shared());
+        if of_it().any(|id| told.says(&self.record(names, here, id))) {
+            return None;
+        }
+        let another = of_it()
+            .any(|id| !id.is_of_nothing() && told.is_of_its_kind(&self.record(names, here, id)));
+        let named = self.named(service);
+        if named.is_asked_for() {
+            Some(Lost::Taken)
+        } else if named.is_ours() && another {
+            Some(Lost::Doubted)
+        } else {
+            None
+        }
+    }
+
+    /// How many questions for our names one message has that somebody means, and how many records of them: as many as we have
+    /// records. The rest is not read, so that the dearest message costs less than a millisecond.
+    const MEANT: usize = SERVICES.saturating_mul(5).saturating_add(2);
+
+    /// Read a message that asks, its questions and its records each once, [`Self::MEANT`] of each for us.
+    fn gather(
+        &self,
+        names: &Names<SERVICES>,
+        here: Here,
+        message: &Message<'_>,
+    ) -> Gathered<SERVICES> {
+        let sought = self.sought(names);
+        let mut all = Gathered {
+            asked: Each::of(None),
+            known: Each::of(Seen::No),
+            host: Theirs::default(),
+            services: [Theirs::default(); SERVICES],
+        };
+        let mut left = Self::MEANT;
+        for asked in message.questions() {
+            let Some(which) = sought.which(|name| asked.names(name)) else {
+                continue;
+            };
+            let Some(rest) = left.checked_sub(1) else {
+                break;
+            };
+            left = rest;
+            let ours = || Id::every().filter(|id| self.is_of(*id, which) && self.has(*id));
+            let mut answered = Seen::No;
+            for id in ours().filter(|id| !id.is_of_nothing()) {
+                if asked.asks_for(&self.record(names, here, id)) {
+                    answered = Seen::Yes;
+                    // The first question for it says how it is answered.
+                    let asks = all.asked.get_mut(id);
+                    *asks = asks.or(Some(asked.answer));
+                }
+            }
+            // SOURCE: RFC 6762, 6.1: what says that there is nothing answers where no other record of ours does.
+            if answered == Seen::No {
+                for id in ours().filter(|id| id.is_of_nothing()) {
+                    // The first question for it says how it is answered.
+                    let asks = all.asked.get_mut(id);
+                    *asks = asks.or(Some(asked.answer));
+                }
+            }
+        }
+        let mut left = Self::MEANT;
+        for told in message.records() {
+            let Some(which) = sought.which(|name| told.is_of(name)) else {
+                continue;
+            };
+            let Some(rest) = left.checked_sub(1) else {
+                break;
+            };
+            left = rest;
+            match told.section {
+                // SOURCE: RFC 6762, 7.1.
+                Section::Answers => {
+                    for id in Id::every().filter(|id| self.is_of(*id, which)) {
+                        let record = self.record(names, here, id);
+                        if told.life.is_half_of(record.life()) && told.says(&record) {
+                            *all.known.get_mut(id) = Seen::Yes;
+                        }
+                    }
+                }
+                // SOURCE: RFC 6762, 6: it is what the asker would say, if the name were his.
+                Section::Authorities => match which {
+                    Which::Host => {
+                        let ours = self.record(names, here, Id::Address);
+                        all.host.sees(&told, &ours, None);
+                    }
+                    Which::Service(at) => at.slot(&mut all.services).sees(
+                        &told,
+                        &self.record(names, here, Id::Texts(at)),
+                        Some(&self.record(names, here, Id::At(at))),
+                    ),
+                    Which::EveryKind | Which::Kind(_) => {}
+                },
+                Section::Additionals => {}
+            }
+        }
+        all
     }
 
     /// Another asks for a name that we ask for at this time. Whose records are the later ones has it.
     ///
     /// SOURCE: RFC 6762, 8.2 and 8.2.1.
-    fn gives_way(&mut self, now: Instant, here: Here, message: &Message<'_>) {
-        let names = self.names();
+    fn gives_way(&mut self, now: Instant, gathered: &Gathered<SERVICES>) {
         for service in every_name() {
-            if !self.named(service).is_asked_for() {
-                continue;
-            }
-            let name = self.name(&names, service);
-            let wants = || {
-                let records = message.records();
-                records.filter(|told| told.section == Section::Authorities && told.is_of(name))
+            let ours = match service {
+                Some(_) => Ours::Two,
+                None => Ours::One,
             };
-            let ours = wanted(service).map(|id| self.record(&names, here, id));
-            if stand(wants, ours) == Ordering::Greater {
+            if self.named(service).is_asked_for() && gathered.theirs(service).are_later(ours) {
                 self.named_mut(service).claim = asks_at(now.saturating_add(GIVES_WAY));
             }
         }
     }
 
-    /// One who waits for a record says that he knows it, behind his question.
+    /// One who waits for records says that he knows some, behind his question.
     ///
     /// SOURCE: RFC 6762, 7.2.
-    fn knows(&mut self, here: Here, from: Ipv4Address, message: &Message<'_>) {
-        if message.questions().next().is_some() {
-            return;
-        }
-        let names = self.names();
-        for id in Id::every() {
-            let waits = matches!(self.said.get(id).owed, Some((_, Why::Answers(Waits::One(who)))) if who == from);
-            if waits && is_known(message, &self.record(&names, here, id)) {
-                self.said.get_mut(id).owed = None;
+    fn knows(&mut self, from: Ipv4Address, gathered: &Gathered<SERVICES>) {
+        for id in Id::every().filter(|id| gathered.known.get(*id) == Seen::Yes) {
+            let said = self.said.get_mut(id);
+            if matches!(said.owed, Some((_, Why::Answers(Waits::One(who)))) if who == from) {
+                said.owed = None;
             }
         }
     }
@@ -810,37 +1083,40 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
     ///
     /// DEPARTURE: RFC 6762, 6 with 5.4, has an answer wait by chance to one asker too where others may answer him, a SHOULD.
     /// Here one to him alone goes at once: what waits is a record for the group, and nothing is kept of who asked what.
+    ///
+    /// DEPARTURE: RFC 6762, 6.7, a MUST, has who asks from another port answered at his address. Here he is not where that is
+    /// of another network: whoever is on the link could have us send to any address.
     fn answers(
         &mut self,
         now: Instant,
         here: Here,
         (from, alone): (To, Alone),
-        message: &Message<'_>,
+        (message, names, gathered): (&Message<'_>, &Names<SERVICES>, &Gathered<SERVICES>),
         into: &mut [u8],
     ) -> Option<Out> {
-        let names = self.names();
+        if from.port != PORT && alone == Alone::Never {
+            return None;
+        }
         let waits = self.waits(message);
         let (mut parts, mut defends) = (Each::of(In::Not), false);
         for id in Id::every() {
-            let Some(asked) = self.asks_for(&names, here, id, message) else {
+            let Some(asked) = gathered.asked.get(id) else {
                 continue;
             };
-            let record = self.record(&names, here, id);
-            if is_known(message, &record) {
+            if gathered.known.get(id) == Seen::Yes {
                 continue;
             }
+            let record = self.record(names, here, id);
             let said = self.said.get(id);
             let goes = if from.port != PORT {
                 // SOURCE: RFC 6762, 6.7: who asks from another port is no host of multicast DNS.
                 Goes::Alone
-            } else if record.whose() == Whose::Own
-                && is_wanted(message, self.name(&names, id.service()))
-            {
+            } else if record.whose() == Whose::Own && gathered.theirs(id.service()).any() {
                 // SOURCE: RFC 6762, 6 and 8.1: at once, as the other has the name in 750 ms; and so that our defending is no
                 // louder than each 250 ms, whoever asks.
                 let last = self.named(id.service()).defended;
                 let again = last.map(|last| last.saturating_add(DEFENDED_EACH));
-                if alone.may(asked.answer) && again.is_none_or(|again| again <= now) {
+                if alone.may(asked) && again.is_none_or(|again| again <= now) {
                     Goes::Defending
                 } else {
                     Goes::ToTheGroup(now, Why::Defends)
@@ -849,7 +1125,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
                 // SOURCE: RFC 6762, 5.4: where the group had it of late.
                 let quarter = record.life().span().divided::<4>();
                 let of_late = said.again(quarter).is_some_and(|until| now < until);
-                if alone.may(asked.answer) && of_late && message.more() == More::Nothing {
+                if alone.may(asked) && of_late && message.more() == More::Nothing {
                     Goes::Alone
                 } else {
                     let wait = match record.whose() {
@@ -874,14 +1150,12 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
                 let of_it = Id::every().filter(|id| id.service() == service);
                 let mut own =
                     of_it.filter(|id| matches!(id, Id::Address | Id::At(_) | Id::Texts(_)));
-                if is_wanted(message, self.name(&names, service))
-                    && own.any(|id| parts.get(id) == In::Answers)
-                {
+                if gathered.theirs(service).any() && own.any(|id| parts.get(id) == In::Answers) {
                     self.named_mut(service).defended = Some(now);
                 }
             }
         }
-        self.to_one(here, &names, from, message, &mut parts, into)
+        self.to_one(here, names, from, message, &mut parts, into)
     }
 
     /// Write the answers of `parts` to the one who asked by `message`, and what he is likely to ask next. One who is no host of
@@ -946,32 +1220,8 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         AnswersWait { own, shared }
     }
 
-    /// The question of `message` that the record `id` answers, if its name is ours. What says that there is nothing answers
-    /// where no other record does.
-    ///
-    /// SOURCE: RFC 6762, 6 and 6.1.
-    fn asks_for<'m>(
-        &self,
-        names: &Names<SERVICES>,
-        here: Here,
-        id: Id<SERVICES>,
-        message: &Message<'m>,
-    ) -> Option<Asked<'m>> {
-        if !self.has(id) {
-            return None;
-        }
-        let answers = |asked: &Asked<'_>, id| asked.is_answered_by(&self.record(names, here, id));
-        message.questions().find(|asked| {
-            if !id.is_of_nothing() {
-                return answers(asked, id);
-            }
-            let mut others = Id::every().filter(|other| other.service() == id.service());
-            asked.names(self.name(names, id.service()))
-                && !others.any(|other| !other.is_of_nothing() && answers(asked, other))
-        })
-    }
-
     /// Whether the record `id` is one that we may tell now: its name is ours, and it speaks for its kind alone.
+    #[inline(never)]
     fn has(&self, id: Id<SERVICES>) -> bool {
         let speaks = match id {
             Id::Kind(at) => self.found.is_first(at),
@@ -999,6 +1249,30 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         }
     }
 
+    /// All our names, to be compared with.
+    fn sought<'n>(&'n self, names: &'n Names<SERVICES>) -> AllSought<'n, SERVICES> {
+        AllSought {
+            host: Sought::of(self.name(names, None)),
+            every_kind: Sought::of(LocalName::EveryKind),
+            services: Index::array().map(|at| Sought::of(self.name(names, Some(at)))),
+            kinds: Index::array().map(|at: Index<SERVICES>| {
+                Sought::of(LocalName::Kind(at.entry(&self.found.services).kind))
+            }),
+        }
+    }
+
+    /// Whether the record `id` is of the name `which`.
+    #[inline(never)]
+    fn is_of(&self, id: Id<SERVICES>, which: Which<SERVICES>) -> bool {
+        let kind = |at: Index<SERVICES>| at.entry(&self.found.services).kind;
+        match which {
+            Which::Host => id.service().is_none(),
+            Which::EveryKind => matches!(id, Id::Kind(_)),
+            Which::Service(at) => id.service() == Some(at) && !id.is_shared(),
+            Which::Kind(at) => matches!(id, Id::There(of) if kind(of).is(kind(at))),
+        }
+    }
+
     /// The name of `service`, or the host's.
     fn name<'n>(
         &'n self,
@@ -1015,6 +1289,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
     }
 
     /// The record `id` as it is now.
+    #[inline(never)]
     fn record<'n>(
         &'n self,
         names: &'n Names<SERVICES>,
@@ -1099,58 +1374,6 @@ fn wanted<const SERVICES: usize>(
         None => [Some(Id::Address), None],
     };
     of_it.into_iter().flatten()
-}
-
-/// Whether the asker of `message` would have `name`: it says what it would tell of it. SOURCE: RFC 6762, 6.
-fn is_wanted(message: &Message<'_>, name: LocalName<'_>) -> bool {
-    message
-        .records()
-        .any(|told| told.section == Section::Authorities && told.is_of(name))
-}
-
-/// Whether the asker of `message` knows `record`. SOURCE: RFC 6762, 7.1.
-fn is_known(message: &Message<'_>, record: &Record<'_>) -> bool {
-    message.records().any(|told| {
-        told.section == Section::Answers && told.life.is_half_of(record.life()) && told.says(record)
-    })
-}
-
-/// How the records of another, `theirs`, stand to `ours`, both by their order: the first that differ say it, and else who
-/// has one more. Of another who says none there is nothing to compare.
-///
-/// SOURCE: RFC 6762, 8.2.1.
-fn stand<'o, 't, I: Iterator<Item = Told<'t>>>(
-    theirs: impl Fn() -> I,
-    ours: impl Iterator<Item = Record<'o>>,
-) -> Ordering {
-    if theirs().next().is_none() {
-        return Ordering::Less;
-    }
-    let mut last: Option<Record<'o>> = None;
-    for record in ours {
-        // Of theirs that are behind the last one of ours the first.
-        let behind = || {
-            theirs()
-                .filter(|told| last.is_none_or(|last| told.stands_to(&last) == Ordering::Greater))
-        };
-        if behind().any(|told| told.stands_to(&record) == Ordering::Less) {
-            return Ordering::Less;
-        }
-        if !behind().any(|told| told.stands_to(&record) == Ordering::Equal) {
-            return match behind().next() {
-                Some(_) => Ordering::Greater,
-                None => Ordering::Less,
-            };
-        }
-        last = Some(record);
-    }
-    let more =
-        theirs().any(|told| last.is_some_and(|last| told.stands_to(&last) == Ordering::Greater));
-    if more {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
 }
 
 #[cfg(test)]

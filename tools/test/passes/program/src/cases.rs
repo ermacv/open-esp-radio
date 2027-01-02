@@ -47,6 +47,7 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
+use crate::mdns::{self, Comes};
 use crate::network::{self, Stream};
 const LENT: usize = 32;
 /// A whole aggregate lies in the port at once.
@@ -460,6 +461,14 @@ macro_rules! grows {
 }
 
 cases! {
+    mdns_hears_a_question: mdns::run(Comes::OneQuestion), 1_u16;
+    mdns_hears_a_known_answer: mdns::run(Comes::KnownAnswer), 1_u16;
+    mdns_hears_questions_for_nobody: mdns::run(Comes::Questions), 1_u16;
+    mdns_hears_questions_for_us: mdns::run(Comes::QuestionsForUs), 1_u16;
+    mdns_hears_records: mdns::run(Comes::Records), 1_u16;
+    mdns_hears_records_of_ours: mdns::run(Comes::RecordsOfOurs), 1_u16;
+    mdns_hears_a_long_name: mdns::run(Comes::LongName), 1_u16;
+    mdns_hears_far_names: mdns::run(Comes::FarNames), 1_u16;
     relayed_with_2_clients: run(Way::Relayed, 2), 1_u16;
     relayed_with_15_clients: run(Way::Relayed, 15), 1_u16;
     streamed_with_2_clients: run(Way::Streamed, 2), 1_u16;

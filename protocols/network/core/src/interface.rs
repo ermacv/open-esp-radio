@@ -168,7 +168,7 @@ impl Ipv4 {
 
     /// The network's mask: the prefix's leading ones. A prefix of zero has
     /// none, as a shift by the whole width gives no bits.
-    pub(crate) const fn mask(&self) -> Ipv4Address {
+    pub const fn mask(&self) -> Ipv4Address {
         let hosts = 32_u32.wrapping_sub(self.prefix.to_u32());
         Ipv4Address::from_bits(match u32::MAX.checked_shl(hosts) {
             Some(mask) => mask,
