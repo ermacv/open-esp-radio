@@ -66,6 +66,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
             producer: (),
             diagnostics: (),
             seats: (),
+            names: (),
         },
     );
     service.copy_into(copies, PLACES);

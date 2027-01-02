@@ -312,6 +312,7 @@ impl Scenario<'_> {
                     producer: (),
                     diagnostics: (),
                     seats: (),
+                    names: (),
                 },
             ),
             stop,

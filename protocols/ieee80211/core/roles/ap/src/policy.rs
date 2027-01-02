@@ -55,6 +55,20 @@ pub struct ApPolicyValues {
     pub stranger: NonZeroDuration,
     /// Whether it negotiates agreements for what it sends to its clients.
     pub agreements: ClientAgreements,
+    /// When a network that protects its links changes its group's keys.
+    pub group_renewal: GroupRenewal,
+}
+
+/// When the keys of a network's group change: who was a member knows them.
+///
+/// A change costs two frames for each client that is open, so the time behind a leave is also what
+/// bounds them where a client comes and goes without end: there is no more than one change in each.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GroupRenewal {
+    /// How long behind a client that left: who leaves until then is of the same change.
+    pub behind_a_leave: NonZeroDuration,
+    /// How long the same keys go at the most.
+    pub every: NonZeroDuration,
 }
 
 /// The application's numbers, checked: a client is not given up while it sleeps for as long as it may.
@@ -113,6 +127,10 @@ mod tests {
         },
         stranger: NonZeroDuration::constant::<1_000_000>(),
         agreements: ClientAgreements::Nothing,
+        group_renewal: GroupRenewal {
+            behind_a_leave: NonZeroDuration::constant::<500_000>(),
+            every: NonZeroDuration::constant::<86_400_000_000>(),
+        },
     };
 
     /// A client that sleeps for as long as it may would be given up for its silence.

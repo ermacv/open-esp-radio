@@ -44,6 +44,7 @@ fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
             producer: (),
             diagnostics: (),
             seats,
+            names: (),
         };
         let lanes = SocketLanes::place(Box::leak(Box::new_uninit()));
         let room: &mut RoomOf<Placed<'_, _>> = Box::leak(Box::default());

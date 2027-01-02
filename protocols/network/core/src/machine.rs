@@ -643,7 +643,7 @@ pub struct FirstSocket<B> {
     group: Group<B>,
 }
 
-impl<B> CoreBrand<B> {
+impl<B, N> CoreBrand<B, N> {
     /// The socket that this brand's core will be made with, whose datagrams carry `dscp` and whose
     /// received ones count toward `group`. It is open once the core is made with it
     /// ([`NetworkOwner::with_first`](crate::NetworkOwner::with_first)); without, its handle is

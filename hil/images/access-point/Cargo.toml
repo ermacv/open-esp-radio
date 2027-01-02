@@ -11,6 +11,8 @@ description = "The HIL image of a Wi-Fi access point: it serves the network that
 [features]
 ## For the figures of a pass: what hart 0 did in a measurement, its waits among it.
 speed = []
+## The group's keys go for ten seconds and not for a day.
+short-group-keys = []
 
 [dependencies]
 oer = { path = "../../../oer", features = ["access-point"] }

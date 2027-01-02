@@ -655,7 +655,8 @@ fn time_ends_what_nobody_answers() {
     check(
         "the next deadline",
         [
-            "=",
+            // By the day's end.
+            "the group goes under 2",
             "0: deauthentication 2 -> leaving",
             // Its response is still out.
             "-> leaving",
@@ -663,7 +664,8 @@ fn time_ends_what_nobody_answers() {
             "=",
             "0: m3 #3",
             "0: disassociation 4, then more -> leaving",
-            "=",
+            // Behind who leaves.
+            "the group goes under 2",
         ],
         |bench, _| {
             let Some(due) = bench.ap.poll_deadline() else {

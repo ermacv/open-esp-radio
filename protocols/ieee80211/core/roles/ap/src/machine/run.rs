@@ -6,34 +6,22 @@
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::IndividualAddress;
-use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_core_datapath::engine::NotStarted;
 use oer_protocols_ieee80211_core_security_rsn::{
-    Pmk,
-    frames::{RsnGtk, RsnIgtk},
-    pmksa::PmksaCache,
-    sae::anti_clogging::SaeTokenKey,
-    sae::computation::SaeCredential,
+    Pmk, pmksa::PmksaCache, sae::anti_clogging::SaeTokenKey, sae::computation::SaeCredential,
     sae::responder::SaeResponder,
 };
 use oer_protocols_ieee80211_wire::ap::profile::ApChannel;
 
 use crate::profile::ApSecurity;
-use oer_protocols_ieee80211_wire::bip::IgtkKeyId;
-use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::security::SaePwe;
 use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use super::admission::{Admission, SaeAdmission};
+use super::renewal::{Group, NetworkKey, NetworkKeys};
 use super::{ApNotServing, ApNotice, ApStartRefused};
 use crate::security_policy::{ApSecurityPolicy, RsnOverriding};
-
-/// The Key ID of the one group key of a run.
-const GROUP_KEY_ID: GroupKeyId = match GroupKeyId::new(1) {
-    Some(id) => id,
-    None => panic!("1 is a group key's identifier"),
-};
 
 /// The network's security, its run and what that run holds.
 pub(super) enum Security {
@@ -58,24 +46,6 @@ pub(super) enum Security {
 
 /// What a run of an open network holds.
 pub(super) struct NoKeys;
-
-/// The group's keys of a run that protects its links.
-pub(super) struct NetworkKeys {
-    pub gtk: RsnGtk,
-    /// The one owner of the IGTK. Each client that protects its management frames is told of it in
-    /// its Message 3, and the access point sends no group-addressed frame under it: none of
-    /// its packet numbers is ever used.
-    pub igtk: RsnIgtk,
-}
-
-impl NetworkKeys {
-    fn draw<R: RandomSource>(random: &mut R) -> Result<Self, RandomRefused> {
-        Ok(Self {
-            gtk: RsnGtk::draw(GROUP_KEY_ID, random)?,
-            igtk: RsnIgtk::draw(IgtkKeyId::Four, random)?,
-        })
-    }
-}
 
 /// What a run of a network that offers SAE holds.
 pub(super) struct SaeKeys {
@@ -164,10 +134,16 @@ pub(super) enum Phase {
 pub(super) trait RunKeys {
     /// `None` of an open network's.
     fn group(&self) -> Option<&NetworkKeys>;
+    /// The same, to change them.
+    fn group_mut(&mut self) -> Option<&mut NetworkKeys>;
 }
 
 impl RunKeys for NoKeys {
     fn group(&self) -> Option<&NetworkKeys> {
+        None
+    }
+
+    fn group_mut(&mut self) -> Option<&mut NetworkKeys> {
         None
     }
 }
@@ -176,18 +152,20 @@ impl RunKeys for NetworkKeys {
     fn group(&self) -> Option<&NetworkKeys> {
         Some(self)
     }
+
+    fn group_mut(&mut self) -> Option<&mut NetworkKeys> {
+        Some(self)
+    }
 }
 
 impl RunKeys for SaeKeys {
     fn group(&self) -> Option<&NetworkKeys> {
         Some(&self.group)
     }
-}
 
-/// The key of a protected network's group.
-pub(super) struct NetworkKey {
-    pub key_id: GroupKeyId,
-    pub key: Ccmp128Key,
+    fn group_mut(&mut self) -> Option<&mut NetworkKeys> {
+        Some(&mut self.group)
+    }
 }
 
 /// What a run owes before anything else.
@@ -201,7 +179,7 @@ pub(super) enum RunStep<const CLIENTS: usize> {
 #[derive(Clone, Copy)]
 pub(super) struct Serves<'m> {
     /// The group's keys, of which a client is told.
-    pub group: Option<&'m NetworkKeys>,
+    pub group: Option<Group<'m>>,
     /// Of a network that offers SAE: the credential with which its exchanges compute, and what a client that
     /// came by it is told of the whole network.
     pub sae: Option<(&'m SaeCredential, PersonalTransition)>,
@@ -343,12 +321,7 @@ impl<S: RunKeys> Run<S> {
         match self {
             Self::Keyed(keys, step @ Keyed::Start, _) if may_start == MayStart::Yes => {
                 *step = Keyed::Starting;
-                Some(RunStep::Start(keys.group().map(
-                    |NetworkKeys { gtk, .. }| NetworkKey {
-                        key_id: gtk.key_id(),
-                        key: gtk.install_key(),
-                    },
-                )))
+                Some(RunStep::Start(keys.group().map(NetworkKeys::first)))
             }
             &mut Self::Keyed(_, ref mut step @ Keyed::Opening(zero), _) => {
                 *step = Keyed::Serving;
@@ -359,6 +332,14 @@ impl<S: RunKeys> Run<S> {
                 Some(RunStep::Notify(ApNotice::NotStarted(why)))
             }
             Self::Idle | Self::Keyed(..) | Self::Stopping(..) => None,
+        }
+    }
+
+    /// The group's, to change them while it serves.
+    fn changing(&mut self) -> Option<&mut NetworkKeys> {
+        match self {
+            Self::Keyed(keys, Keyed::Serving, _) => keys.group_mut(),
+            Self::Idle | Self::Keyed(..) | Self::Stopping(..) | Self::Refused(_) => None,
         }
     }
 
@@ -485,15 +466,25 @@ impl Security {
         of_run!(self, run => run.step(may_start))
     }
 
+    /// The keys of its group while a network that protects its links serves, to change them.
+    pub(super) fn group_keys(&mut self) -> Option<&mut NetworkKeys> {
+        of_run!(self, run => run.changing())
+    }
+
+    /// When those keys next need a step without an input.
+    pub(super) fn renewal_deadline(&self) -> Option<Instant> {
+        of_run!(self, run => run.serving().and_then(RunKeys::group).and_then(NetworkKeys::deadline))
+    }
+
     /// What the steps of a network that serves need; `None` of one that does not.
     pub(super) fn serves(&self) -> Option<Serves<'_>> {
         Some(match self {
             Self::Open(run) => Serves {
-                group: run.serving()?.group(),
+                group: run.serving()?.group().map(NetworkKeys::now),
                 sae: None,
             },
             Self::Wpa2 { run, .. } => Serves {
-                group: run.serving()?.group(),
+                group: run.serving()?.group().map(NetworkKeys::now),
                 sae: None,
             },
             Self::Wpa2AndWpa3 {
@@ -507,7 +498,7 @@ impl Security {
                 credential,
                 transition,
             } => Serves {
-                group: run.serving()?.group(),
+                group: run.serving()?.group().map(NetworkKeys::now),
                 sae: Some((credential, *transition)),
             },
         })

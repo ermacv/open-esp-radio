@@ -1008,18 +1008,19 @@ fn an_association_response_names_the_place_and_the_members_protection() {
 }
 
 /// The clients' states, for the pull request's table: a client's place is its
-/// largest state, the handshake.
+/// largest state, the open port with what the group's next key goes under.
 #[test]
-fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
+fn a_client_s_place_is_its_open_port_and_holds_no_frame_and_no_network_key() {
     use core::mem::size_of;
     let place = size_of::<Place>();
     std::println!(
-        "place {place}, handshake {}, machine of 15 {}, of one {}",
+        "place {place}, open {}, handshake {}, machine of 15 {}, of one {}",
+        size_of::<Authorized>(),
         size_of::<RsnApHandshake>(),
         size_of::<AccessPointRoom<'_, '_, Types, ModelCaps, 15, 4>>(),
         size_of::<AccessPointRoom<'_, '_, Types, ModelCaps, 1, 4>>(),
     );
-    assert!(place <= size_of::<RsnApHandshake>() + 104, "{place}");
+    assert!(place <= size_of::<Authorized>() + 16, "{place}");
 }
 
 /// A serving network's switch goes to the engine, one at a time, the last order in the place of
