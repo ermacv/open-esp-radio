@@ -85,8 +85,9 @@ fn to_the_group(port: u16, data: &[u8]) -> Vec<u8> {
     frame
 }
 
+/// And the network's routers are told: a frame of the service's goes to those of version 3.
 #[test]
-fn a_socket_hears_the_group_that_it_joined() {
+fn a_socket_hears_the_group_that_it_joined_and_the_routers_hear_of_it() {
     with_local_network(|right| {
         let (mut service, mut socket, stop) = hearing(right);
         service.join_group(&socket, group()).unwrap();
@@ -105,6 +106,11 @@ fn a_socket_hears_the_group_that_it_joined() {
         };
         let mut port = wire.clone();
         run_tasks(&clock, service.run(&mut port, &clock, &mut ()), drive);
+        let sent = &wire.0.borrow().sent;
+        assert!(
+            sent.iter()
+                .any(|frame| frame[..6] == [0x01, 0, 0x5E, 0, 0, 22])
+        );
     });
 }
 

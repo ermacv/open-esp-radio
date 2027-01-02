@@ -8,6 +8,8 @@ use oer_portable_values_wire::{Error, Reader, Writer};
 
 use crate::address::Ipv4Address;
 
+pub mod multicast;
+
 /// RFC 1035, 4.2.1: where a server hears questions.
 pub const SERVER_PORT: u16 = 53;
 /// RFC 1035, 4.1.1: the header.
@@ -54,6 +56,7 @@ oer_portable_values_wire::bitfield! {
         id, with_id: {u16} = 80..96;
         response, with_response: bool = 79..80;
         opcode, with_opcode: u8 = 75..79;
+        authoritative, with_authoritative: bool = 74..75;
         truncated, with_truncated: bool = 73..74;
         recursion_desired, with_recursion_desired: bool = 72..73;
         code, with_code: u8 = 64..68;
@@ -553,6 +556,7 @@ fn alike<'a, 'b>(
 }
 
 /// The labels of a name, which ends where it is broken.
+#[derive(Clone)]
 struct Labels<'a> {
     name: PlacedName<'a>,
     at: usize,

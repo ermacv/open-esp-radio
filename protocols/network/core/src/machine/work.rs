@@ -46,6 +46,10 @@ pub(super) enum Work {
         /// As a datagram's.
         found: Holds,
     },
+    /// What the routers are told of the groups that are heard here.
+    Membership {
+        serial: Serial,
+    },
     /// A question for the addresses of a name.
     Question {
         serial: Serial,
@@ -118,6 +122,7 @@ impl<B> Demand<B> {
             | Work::Dhcp { .. }
             | Work::Leasing { .. }
             | Work::Echo { .. }
+            | Work::Membership { .. }
             | Work::Question { .. } => None,
         }
     }

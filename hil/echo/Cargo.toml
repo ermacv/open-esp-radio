@@ -10,9 +10,9 @@ description = "What the HIL images with a network have in common: its storage an
 
 [features]
 default = ["radio"]
-## The network behind a radio, by its plan, and the link service.
 ## The echo over UDP hears the groups of hosts that the link's service names.
 groups = ["radio"]
+## The network behind a radio, by its plan, and the link service.
 radio = ["oer/radio", "dep:heapless", "dep:oer-hil-services-link", "dep:oer-portable-memory-hand-over", "oer-hil-plan/radio"]
 ## A stream has the long window, by the plan: for a network that shares no hart with the radio.
 long-window = ["radio", "oer-hil-plan/long-window"]

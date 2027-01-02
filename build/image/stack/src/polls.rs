@@ -19,9 +19,9 @@
 //! `lr` and `sc` does neither: it goes round only where the word [changed](Turns::Change)
 //! since the turn before read it, so a word that stands still is read twice.
 //!
-//! Of a loop that counts it is asked besides how often the load reads at the most ([`Counted`]). That is proven of a
-//! register which one instruction of the loop moves by a constant, from constants to a constant that one branch compares it
-//! with, both on every way round. Any other loop counts without a bound.
+//! Of each it is asked besides how often the load is read at the most, and that by what the hart does and not by the form of
+//! the loop ([`Count`]): the ways are followed with the values that a register has on them, from the constants that it is given.
+//! A load that no way comes to twice with one value is [proven](Turns::CountTo) to be read so often and no more.
 //!
 //! Not seen: a poll through a function that is not inlined, since its call
 //! ends the search, and a loop over an indirect jump the value analysis did
@@ -414,24 +414,11 @@ impl Whole {
     /// where another value may stand there: a way back to the function's start, a write that is
     /// no constant, a call that may lose the register.
     fn constants(&self, code: &Code, register: Reg, at: Address<Image>) -> Option<Values> {
-        let given = self.given(code, register, at, None)?;
-        Some(given.into_values().collect())
-    }
-
-    /// The writes that give `register` what it holds at `at`, each with its constant, as [`Self::constants`]. The write at
-    /// `but` is passed as if it were none: what stood there before it is asked.
-    fn given(
-        &self,
-        code: &Code,
-        register: Reg,
-        at: Address<Image>,
-        but: Option<Address<Image>>,
-    ) -> Option<BTreeMap<Address<Image>, u32>> {
         if !self.closed {
             return None;
         }
         let kept = CallAbi::RiscvInteger.preserved().contains(&register);
-        let mut values = BTreeMap::new();
+        let mut values = Values::new();
         let mut seen = BTreeSet::from([at]);
         let mut work = vec![at];
         while let Some(to) = work.pop() {
@@ -440,9 +427,9 @@ impl Whole {
             }
             for &from in self.backward.get(&to)? {
                 let &instruction = code.get(&from)?;
-                if Some(from) != but && writes(instruction).any(|written| written == register) {
+                if writes(instruction).any(|written| written == register) {
                     let computation = instruction.value().single()?;
-                    values.insert(from, without_zero(computation).constant(from)?);
+                    values.insert(without_zero(computation).constant(from)?);
                 } else if !kept && calls(instruction) {
                     return None;
                 } else if seen.insert(from) {
@@ -771,151 +758,245 @@ impl Ring<'_> {
     }
 }
 
-/// The most turns that a count is followed for. One that goes on behind them is no small one.
-const TURNS: u32 = 1024;
+/// The most pairs of a place and a value that a count is followed through ([`Count`]).
+const PAIRS: usize = 16_384;
 
-/// A loop that one register counts: the instruction at `step` adds `by` to it, and the branch at `branch` compares it with
-/// what never changes.
-struct Counted {
-    step: Address<Image>,
-    by: u32,
-    branch: Address<Image>,
+/// A place, and what the counting register holds as the hart comes there; none where that is not known, or where nobody asks
+/// it again before it is written anew.
+type Pair = (Address<Image>, Option<u32>);
+
+/// What the hart does of a count: the ways of a function, each turned by the values of one register that it has on them.
+///
+/// The form of the loop is not asked. A write of a constant gives the register a value, an addition of a constant the next one,
+/// and any other write none that is known. A branch that compares a known value with constants leads only where that
+/// comparison does; every other branch leads both ways.
+struct Count<'a> {
+    code: &'a Code,
+    whole: &'a Whole,
+    register: Reg,
+    /// The places from which the load is reached before a write gives the register a value that is not made of its own: where it
+    /// matters what it holds.
+    asks: BTreeSet<Address<Image>>,
+    /// Where a branch of the count leads at which it compares the register, by what stands on the other side.
+    against: BTreeMap<Address<Image>, Option<Values>>,
 }
 
-impl Counted {
-    /// How often a load at `site` reads at the most before the hart is out of its loop, where the branch at `branch` proves it:
-    ///
-    /// - on the ways round from the load to itself past `plain` nodes alone a register has one write, which adds a constant to
-    ///   it; and every other write of it that reaches the branch gives a constant;
-    /// - between two of those writes the addition and the branch come by turns, and no way round through the load goes past
-    ///   the branch;
-    /// - with the values that it then sees by turns, the branch leads where the load is not reached again before such a write.
-    ///
-    /// The ways are those of the whole function, past stores and calls too, for these move no count.
-    fn bound(
-        code: &Code,
-        whole: &Whole,
-        plain: &BTreeSet<Address<Image>>,
-        site: Address<Image>,
-        branch: Address<Image>,
-    ) -> Option<u32> {
-        let &Flow::Branch {
-            comparison,
-            left,
-            right,
-            offset,
-        } = &code.get(&branch)?.flow()
-        else {
-            return None;
+impl<'a> Count<'a> {
+    fn of(code: &'a Code, whole: &'a Whole, register: Reg, site: Address<Image>) -> Self {
+        let mut count = Self {
+            code,
+            whole,
+            register,
+            asks: BTreeSet::from([site]),
+            against: BTreeMap::new(),
         };
-        let taken = Address::new(branch.get().wrapping_add(offset.as_u32()));
-        let (&after, _) = code
-            .range((Bound::Excluded(branch), Bound::Unbounded))
-            .next()?;
-        let one_of = |register| {
-            if register == Reg::ZERO {
-                return Some(0);
-            }
-            let values = whole.constants(code, register, branch)?;
-            values.first().copied().filter(|_| values.len() == 1)
-        };
-        [(left, right), (right, left)]
-            .into_iter()
-            .filter_map(|(register, against)| {
-                let counted = Self::of(code, plain, register, branch)?;
-                let given = whole.given(code, register, branch, Some(counted.step))?;
-                let within = |at: Address<Image>| !given.contains_key(&at);
-                counted.alternates(whole, site, &within).then_some(())?;
-                let bound = one_of(against)?;
-                let leads_back = |value: u32| {
-                    let holds = if register == left {
-                        comparison.evaluate(value, bound)
-                    } else {
-                        comparison.evaluate(bound, value)
-                    };
-                    let to = if holds { taken } else { after };
-                    to == site || reached(&whole.forward, to, &within).contains(&site)
-                };
-                let mut most = 0;
-                for (&at, &value) in &given {
-                    most = most.max(counted.passes(whole, (at, value), &within, &leads_back)?);
+        let mut work = vec![site];
+        while let Some(at) = work.pop() {
+            for &from in whole.backward.get(&at).into_iter().flatten() {
+                if !count.writes_anew(from) && count.asks.insert(from) {
+                    work.push(from);
                 }
-                Some(most)
-            })
-            .min()
+            }
+        }
+        for &at in &count.asks {
+            let Some(Flow::Branch { left, right, .. }) = code.get(&at).map(|at| at.flow()) else {
+                continue;
+            };
+            let other = match (left == register, right == register) {
+                (true, false) => right,
+                (false, true) => left,
+                _ => continue,
+            };
+            let values = match other {
+                Reg::ZERO => Some([0].into()),
+                other => whole.constants(code, other, at),
+            };
+            count.against.insert(at, values);
+        }
+        count
     }
 
-    /// The count of `register` that the nodes `plain` have: one addition of a constant.
-    fn of(
-        code: &Code,
-        plain: &BTreeSet<Address<Image>>,
-        register: Reg,
-        branch: Address<Image>,
-    ) -> Option<Self> {
-        let mut steps = plain.iter().filter_map(|&at| {
-            let instruction = *code.get(&at)?;
-            writes(instruction)
-                .any(|written| written == register)
-                .then_some((at, instruction))
-        });
-        let (step, instruction) = steps.next().filter(|_| steps.next().is_none())?;
+    /// What the addition at `at` adds to the register, where the instruction is one.
+    fn step(&self, instruction: Instruction) -> Option<u32> {
         let computation = instruction.value().single()?;
+        let own = writes(instruction).any(|written| written == self.register);
         match (computation.op, computation.left, computation.right) {
-            (IntegerOp::Add, Input::Register(from), Input::Immediate(by)) if from == register => {
-                Some(Self { step, by, branch })
+            (IntegerOp::Add, Input::Register(from), Input::Immediate(by))
+                if own && from == self.register =>
+            {
+                Some(by)
             }
             _ => None,
         }
     }
 
-    /// Whether the addition and the branch come by turns on every way past the nodes that `within` lets through, and none
-    /// leads round through `site` past the branch.
-    fn alternates(
-        &self,
-        whole: &Whole,
-        site: Address<Image>,
-        within: &impl Fn(Address<Image>) -> bool,
-    ) -> bool {
-        let round = |at, past| {
-            let open = |to| within(to) && to != past;
-            reached(&whole.forward, at, &open).contains(&at)
-        };
-        !round(site, self.branch)
-            && !round(self.step, self.branch)
-            && !round(self.branch, self.step)
+    /// Whether the instruction at `at` gives the register a value that is not made of its own.
+    fn writes_anew(&self, at: Address<Image>) -> bool {
+        self.code.get(&at).is_none_or(|&instruction| {
+            let kept = CallAbi::RiscvInteger.preserved().contains(&self.register);
+            let writes = writes(instruction).any(|written| written == self.register);
+            (writes && self.step(instruction).is_none()) || (!kept && calls(instruction))
+        })
     }
 
-    /// How often the hart comes to the load at the most once the write at `given.0` has put `given.1` into the register: once
-    /// before the branch, and once behind each time that it leads back. None where the count does not end in time.
-    fn passes(
-        &self,
-        whole: &Whole,
-        given: (Address<Image>, u32),
-        within: &impl Fn(Address<Image>) -> bool,
-        leads_back: &impl Fn(u32) -> bool,
-    ) -> Option<u32> {
-        let (at, value) = given;
-        let first = |to: Address<Image>, past: Address<Image>| {
-            let open = |node| within(node) && node != past;
-            reached(&whole.forward, at, &open).contains(&to)
-        };
-        // What the branch sees first: the value as it was given, or behind one addition; or either, by the way.
-        let sees = [
-            first(self.branch, self.step).then_some(value),
-            first(self.step, self.branch).then_some(value.wrapping_add(self.by)),
-        ];
-        let mut most = 1;
-        for first in sees.into_iter().flatten() {
-            let mut value = first;
-            let turns = (1..=TURNS).find(|_| {
-                let ends = !leads_back(value);
-                value = value.wrapping_add(self.by);
-                ends
-            });
-            most = most.max(turns?);
+    /// What the register holds behind the instruction at `at`.
+    fn behind(&self, (at, value): Pair) -> Option<u32> {
+        let &instruction = self.code.get(&at)?;
+        if let Some(by) = self.step(instruction) {
+            return value.map(|value| value.wrapping_add(by));
         }
-        Some(most)
+        if !self.writes_anew(at) {
+            return value;
+        }
+        let written = writes(instruction).any(|written| written == self.register);
+        let computation = instruction.value().single().filter(|_| written)?;
+        without_zero(computation).constant(at)
     }
+
+    /// Whether the hart goes from `from` to `to` with `value` in the register before it.
+    fn leads(&self, (from, value): Pair, to: Address<Image>) -> bool {
+        let (Some(value), Some(Some(others))) = (value, self.against.get(&from)) else {
+            return true;
+        };
+        let Some(Flow::Branch {
+            comparison,
+            left,
+            offset,
+            ..
+        }) = self.code.get(&from).map(|at| at.flow())
+        else {
+            return true;
+        };
+        let taken = Address::new(from.get().wrapping_add(offset.as_u32()));
+        let after = self
+            .code
+            .range((Bound::Excluded(from), Bound::Unbounded))
+            .next()
+            .map(|(&after, _)| after);
+        others.iter().any(|&other| {
+            let holds = if left == self.register {
+                comparison.evaluate(value, other)
+            } else {
+                comparison.evaluate(other, value)
+            };
+            (holds && to == taken) || (!holds && Some(to) == after)
+        })
+    }
+
+    /// The pairs that the hart comes to behind `pair`.
+    fn next(&self, pair: Pair) -> impl Iterator<Item = Pair> {
+        let behind = self.behind(pair);
+        let ways = self.whole.forward.get(&pair.0).into_iter().flatten();
+        ways.filter(move |&&to| self.leads(pair, to))
+            .map(move |&to| (to, behind.filter(|_| self.asks.contains(&to))))
+    }
+
+    /// What the register holds each time that the hart comes to `site`, by every way from the writes that give it a value, past
+    /// stores and calls too. None where there are more than [`PAIRS`].
+    fn at(&self, site: Address<Image>) -> Option<BTreeSet<Pair>> {
+        if !self.whole.closed {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let mut work = Vec::new();
+        if self.asks.contains(&self.whole.start) {
+            work.push((self.whole.start, None));
+        }
+        let anew = self.asks.iter().flat_map(|at| self.whole.backward.get(at));
+        for &at in anew.flatten().filter(|at| !self.asks.contains(at)) {
+            work.extend(
+                self.next((at, None))
+                    .filter(|(to, _)| self.asks.contains(to)),
+            );
+        }
+        while let Some(pair) = work.pop() {
+            if seen.len() >= PAIRS {
+                return None;
+            }
+            if seen.insert(pair) {
+                work.extend(self.next(pair).filter(|(to, _)| self.asks.contains(to)));
+            }
+        }
+        seen.retain(|(at, _)| *at == site);
+        Some(seen)
+    }
+
+    /// How often the load at `site` is met at the most on one way through the places `plain`. None where a way comes to it
+    /// again with the same value, for then it may do so for good.
+    fn most(&self, site: Address<Image>, plain: &BTreeSet<Address<Image>>) -> Option<u32> {
+        let met = self.at(site)?;
+        // From each time that it is met the next ones, and how many come before each.
+        let mut ways: BTreeMap<Pair, BTreeSet<Pair>> = BTreeMap::new();
+        let mut before: BTreeMap<Pair, usize> = met.iter().map(|&pair| (pair, 0)).collect();
+        let mut passed = 0_usize;
+        for &pair in &met {
+            let mut seen = BTreeSet::new();
+            let mut work = vec![pair];
+            while let Some(from) = work.pop() {
+                for to in self.next(from).filter(|(to, _)| plain.contains(to)) {
+                    if !seen.insert(to) {
+                        continue;
+                    }
+                    passed = passed.saturating_add(1);
+                    if passed >= PAIRS {
+                        return None;
+                    }
+                    if to.0 == site {
+                        let count = before.get_mut(&to)?;
+                        *count = count.saturating_add(1);
+                        ways.entry(pair).or_default().insert(to);
+                    } else {
+                        work.push(to);
+                    }
+                }
+            }
+        }
+        let mut most: BTreeMap<Pair, u32> = BTreeMap::new();
+        let mut work: Vec<(Pair, u32)> = before
+            .iter()
+            .filter(|(_, before)| **before == 0)
+            .map(|(&pair, _)| (pair, 1))
+            .collect();
+        while let Some((pair, times)) = work.pop() {
+            most.insert(pair, times);
+            for &to in ways.get(&pair).into_iter().flatten() {
+                let far = most.entry(to).or_default();
+                *far = (*far).max(times.saturating_add(1));
+                let left = before.get_mut(&to)?;
+                *left = left.saturating_sub(1);
+                if *left == 0 {
+                    work.push((to, *far));
+                }
+            }
+        }
+        // What is still behind another lies on a round.
+        let ends = before.values().all(|before| *before == 0);
+        most.into_values().max().filter(|_| ends)
+    }
+}
+
+/// How often the load at `site` is met at the most on one way through the places `plain`, by the count of any register that a
+/// branch there compares and that is written there.
+fn most(
+    code: &Code,
+    whole: &Whole,
+    plain: &BTreeSet<Address<Image>>,
+    site: Address<Image>,
+) -> Option<u32> {
+    let instructions = || plain.iter().filter_map(|at| code.get(at)).copied();
+    let written: BTreeSet<Reg> = instructions().flat_map(writes).collect();
+    let compared: BTreeSet<Reg> = instructions()
+        .filter_map(|at| match at.flow() {
+            Flow::Branch { left, right, .. } => Some([left, right]),
+            _ => None,
+        })
+        .flatten()
+        .filter(|register| written.contains(register))
+        .collect();
+    compared
+        .into_iter()
+        .filter_map(|register| Count::of(code, whole, register, site).most(site, plain))
+        .min()
 }
 
 /// What ends the loops through `site` past the nodes `open` lets through, or nothing where
@@ -1028,10 +1109,9 @@ pub(crate) fn polls(
                 .is_some_and(|&at| !writes(at).any(|register| register == base))
         };
         if let Some(mut turns) = turns(&code, &forward, &backward, &whole, site, &stays) {
-            if turns == Turns::Count {
+            if turns != Turns::Change {
                 let plain = cycle(&forward, &backward, site, &|_| true);
-                let bound = |&at| Counted::bound(&code, &whole, &plain, site, at);
-                if let Some(most) = plain.iter().filter_map(bound).min() {
+                if let Some(most) = most(&code, &whole, &plain, site) {
                     turns = Turns::CountTo(most);
                 }
             }

@@ -23,8 +23,8 @@ use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Alike, Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
     Eviction, FillFailed, FirstSocket, Flow, Grant, JoinRefused, LinkNews, NetEvent, OpenRefused,
-    Outcome, Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
-    TimeToLive, Undelivered, Went, WorkId,
+    Outcome, Queued, Remote, SendRefusal, SendRefused, SentTo, SocketEnd, SocketId, StaleSocket,
+    TagState, TimeToLive, Undelivered, Went, WorkId,
 };
 use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
@@ -70,6 +70,7 @@ pub struct LentDatagram<'m, B, H> {
     /// Its socket's, as [`SocketId::flow`] names it.
     pub flow: Flow,
     pub remote: Remote,
+    pub to: SentTo,
     /// Where the datagram's data lies in the frame's Ethernet payload.
     pub data: core::ops::Range<usize>,
     pub frame: H,
@@ -672,6 +673,7 @@ impl<
             (Taken::Kept(frame), Some((to, loan))) => Intake::Lent(LentDatagram {
                 flow: to.flow,
                 remote: to.remote,
+                to: to.to,
                 data: to.data,
                 frame,
                 loan,
@@ -831,6 +833,18 @@ impl<
         group: Group<B>,
     ) -> Result<SocketId<B>, OpenRefused> {
         self.core.open_in(port, dscp, group)
+    }
+
+    /// See [`Core::to_hosts_within`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn to_hosts_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        self.core.to_hosts_within(socket, time)
     }
 
     /// See [`Core::to_groups_within`].

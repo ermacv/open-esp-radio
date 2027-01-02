@@ -14,7 +14,9 @@ use oer_protocols_network_wire::checksum::Checksum;
 use oer_protocols_network_wire::dhcp;
 use oer_protocols_network_wire::dns::Question;
 use oer_protocols_network_wire::icmp::{self, Echo};
-use oer_protocols_network_wire::ip::{DsField, Dscp, IPV4_HEADER_LEN, Ipv4Fields};
+use oer_protocols_network_wire::ip::{
+    ALERTING_HEADER_LEN, DsField, Dscp, IPV4_HEADER_LEN, Ipv4Fields,
+};
 use oer_protocols_network_wire::transport::{Ports, UDP_HEADER_LEN};
 use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 
@@ -32,7 +34,7 @@ use oer_protocols_network_contracts_ethernet::Slot;
 use super::groups::{TimeToLive, station_of_all};
 use super::sockets::{DatagramSize, Socket};
 use super::work::{Declined, Grant, Work, WorkId};
-use super::{BEST_EFFORT, Core, Remote};
+use super::{BEST_EFFORT, Core, INTERNETWORK_CONTROL, Remote};
 
 /// RFC 1122, 3.2.1.7: a default time to live large enough for the Internet.
 ///
@@ -40,7 +42,7 @@ use super::{BEST_EFFORT, Core, Remote};
 /// is this number for whatever goes: 64 is what hosts have, nobody asks for
 /// another, and each composition would have a field more to fill. The owner's
 /// word, 2027-01-02.
-const TIME_TO_LIVE: u8 = 64;
+const TIME_TO_LIVE: u8 = TimeToLive::OF_A_HOST.get();
 
 /// Headers before a datagram's data.
 pub(super) const HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + UDP_HEADER_LEN;
@@ -50,6 +52,8 @@ pub(super) const ARP_FRAME: usize = ethernet::HEADER_LEN + arp::PACKET_LEN;
 
 /// Ethernet and IPv4 headers: an echo reply's, and a segment's.
 const IP_HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN;
+/// The same with the option by which routers look.
+const ALERTING_HEADERS: usize = ethernet::HEADER_LEN + ALERTING_HEADER_LEN;
 
 /// A frame ready to write, as values: any but a datagram's, which is written from its place
 /// ([`Core::write_datagram`]).
@@ -276,15 +280,18 @@ pub(super) struct Through<const NEIGHBORS: usize> {
     /// The station, its address and the socket's port.
     pub(super) from: (Eui48, Ipv4Address, u16),
     pub(super) services: DsField,
-    /// Of its socket: for a group alone.
-    pub(super) to_groups: TimeToLive,
+    pub(super) lives: TimeToLive,
 }
 
-/// How long a datagram to `remote` lives: one to a group as its socket says.
-fn lives(remote: Ipv4Address, to_groups: TimeToLive) -> u8 {
+/// How long a datagram to `remote` lives, by what its socket says of each.
+pub(super) fn lives(
+    remote: Ipv4Address,
+    to_hosts: TimeToLive,
+    to_groups: TimeToLive,
+) -> TimeToLive {
     match Ipv4Group::new(remote) {
-        Some(_) => to_groups.get(),
-        None => TIME_TO_LIVE,
+        Some(_) => to_groups,
+        None => to_hosts,
     }
 }
 
@@ -301,7 +308,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             hop,
             from: (hardware, source, port),
             services,
-            to_groups,
+            lives,
         } = *self;
         let found = match hop {
             Some((_, at)) => {
@@ -319,7 +326,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             services,
             total_length: 0,
             identification: 0,
-            time_to_live: lives(remote.address, to_groups),
+            time_to_live: lives.get(),
             protocol: IpProtocol::UDP,
             source,
             destination: remote.address,
@@ -453,6 +460,9 @@ impl<
         if let Work::Segment { which, found } = &grant.0.work {
             return self.write_segment(now, *which, (grant.0.peer, found.as_ref()), slot);
         }
+        if let Work::Membership { serial } = grant.0.work {
+            return self.write_membership(now, serial, grant.0.peer, slot);
+        }
         let frame = self.frame(now, grant)?;
         let length = frame.length();
         let written = frame.write(slot);
@@ -487,7 +497,7 @@ impl<
                 )
             }
             // They are written from their places.
-            Work::Datagram { .. } | Work::Segment { .. } => None,
+            Work::Datagram { .. } | Work::Segment { .. } | Work::Membership { .. } => None,
             Work::Dhcp { serial } => self.dhcp_frame(now, serial, grant.0.peer),
             Work::Leasing { serial } => self.leasing_frame(serial),
             Work::Echo { serial, found } => self.echo_frame(now, serial, grant.0.peer, &found),
@@ -671,6 +681,50 @@ impl<
             reply: request.header(icmp::MessageType::EchoReply),
             data: request.data,
         })
+    }
+
+    /// Write what the routers are told under `serial` from the memberships. It lives for one network, and has its precedence
+    /// and its option (RFC 9776, 4).
+    #[cold]
+    #[inline(never)]
+    fn write_membership(
+        &self,
+        now: Instant,
+        serial: Serial,
+        peer: Eui48,
+        slot: &mut Slot<'_>,
+    ) -> Option<Result<Filled, FillFailed>> {
+        let (owed, report) = self.groups.owed()?;
+        if owed != serial || report.to().station().get() != peer {
+            return None;
+        }
+        let message = self.groups.length(report);
+        let ip = Ipv4Fields {
+            services: INTERNETWORK_CONTROL.field(),
+            total_length: u16::try_from(ALERTING_HEADER_LEN.saturating_add(message)).ok()?,
+            identification: self.identification,
+            time_to_live: TimeToLive::THIS_NETWORK.get(),
+            protocol: IpProtocol::IGMP,
+            source: self.usable(now)?.address(),
+            destination: report.to().address(),
+        };
+        let ethernet = EthernetHeader {
+            destination: peer,
+            source: self.station.hardware,
+            ether_type: EtherType::IPV4,
+        };
+        let written = slot
+            .octets()
+            .split_first_chunk_mut::<ALERTING_HEADERS>()
+            .and_then(|(head, rest)| {
+                let mut writer = Writer::new(head);
+                ethernet.write(&mut writer).ok()?;
+                writer.write(&ip.to_bytes_alerting()).ok()?;
+                self.groups.write(report, rest).ok()
+            });
+        let length = ALERTING_HEADERS.saturating_add(message);
+        let filled = written.and_then(|()| slot.filled(length));
+        Some(filled.ok_or(FillFailed::SlotTooShort))
     }
 
     #[cold]
@@ -857,7 +911,7 @@ impl<
                 services: open.dscp.field(),
                 total_length: 0,
                 identification: self.identification,
-                time_to_live: lives(remote.address, open.to_groups),
+                time_to_live: lives(remote.address, open.to_hosts, open.to_groups).get(),
                 protocol: IpProtocol::UDP,
                 source,
                 destination: remote.address,
