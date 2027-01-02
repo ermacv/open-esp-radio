@@ -34,7 +34,7 @@ pub use beacons::beacons_late;
 pub use block_ack::block_acks;
 pub use comeback::{Heard, Step, between};
 pub use ends::{Ended, open_ends};
-pub use farewells::{Farewell, behind_a_waking, farewells, farewells_again};
+pub use farewells::{Farewell, Receiver, farewells, farewells_again, receivers};
 pub use group_key::{UnderAKey, group_keys};
 pub use joining::{Joining, Request, Response, Ways, joining};
 pub use levels::{AtARate, Kind, Levels, Rates, Sent, Way, levels, sent_by};

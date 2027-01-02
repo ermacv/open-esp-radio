@@ -71,6 +71,11 @@ impl Kept {
         Some(Self(words))
     }
 
+    /// A sleep of both harts' run, as it is asked for: its length in microseconds.
+    pub fn of_both(&mut self, length: u32) {
+        write_volatile(&mut self.0.shortest, length);
+    }
+
     /// The slow clock had this rate ahead of a sleep, in hertz.
     pub fn measured(&mut self, rate: u32) {
         let words = &mut *self.0;

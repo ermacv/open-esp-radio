@@ -21,7 +21,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::{
         boot::{BootClockTree, CpuProfile},
         radio_parts::RadioParts,
-        root::{Hart1Parts, SlowClockParts},
+        root::SlowClockParts,
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reference160Open;
@@ -35,7 +35,7 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
 };
 
 use crate::{
-    SLOW_CLOCK, TRIES, missed,
+    Other, Piece, SLOW_CLOCK, TRIES, missed,
     psram::{Lent, Psram},
 };
 
@@ -46,7 +46,7 @@ pub struct Owners<'a> {
     pub radio: &'a mut RadioParts,
     pub psram: &'a mut Psram,
     pub cache: &'a mut L1Cache,
-    pub hart1: &'a Hart1Parts,
+    pub other: Other<'a>,
     /// The system timer's load.
     pub timer: &'a mut Enables,
     /// The power unit's words of a sleep, and the LP timer's.
@@ -61,7 +61,7 @@ pub struct Owners<'a> {
 pub struct Asked {
     pub depth: Depth,
     /// From here to the wake.
-    pub length: Duration,
+    pub length: Piece,
     /// How long past the wake the power unit may be silent before it is told so.
     pub late: Duration,
 }
@@ -126,7 +126,7 @@ pub fn sleep<K: Clock>(
             radio,
             psram,
             cache,
-            hart1: _,
+            other: _,
             timer,
             registers,
             slow_clock,
@@ -151,7 +151,7 @@ pub fn sleep<K: Clock>(
         let slow = asleep::now(sleep);
         let began = clock.now();
         let request = |sleep: &mut Sleep<'_>| {
-            let wake_at = asleep::now(sleep).after(rate.ticks_up(asked.length));
+            let wake_at = asleep::now(sleep).after(rate.ticks_up(asked.length.length()));
             SleepRequest {
                 wake_at,
                 give_up_after: wake_at.after(rate.ticks_up(asked.late)),

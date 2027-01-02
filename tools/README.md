@@ -17,6 +17,8 @@ tools/
   test/       the layer test (names, roots, unsafe boundary), the runner of the
               compile-fail cases, and `cargo passes`: what a pass of the data engine
               costs in instructions
+  interop/    `cargo interop`: our roles against hostapd and wpa_supplicant over simulated
+              radios of this computer's kernel
   lint/       `cargo lint`: Clippy over the three lists: all code and all tests, all code
               without its tests, an image's code alone
   vendor/     the ROM and library copies, provenance and the PHY archive audit; cli/ is

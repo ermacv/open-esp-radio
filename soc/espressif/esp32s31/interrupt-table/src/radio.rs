@@ -112,7 +112,7 @@ const _: () = shared::checks_the_network_s_place::<Table, role::NetPort<Table>>(
 const _: () = shared::checks_the_network_s_place::<role::Ours<Table>, role::OursNetPort<Table>>();
 const ENGINE: usize = role::engine_octets::<Table>();
 const PORT: usize = size_of::<role::Parts<'static, Table>>();
-type Places = role::Places<Table, ENGINE>;
+type Places = role::Places<Table, ENGINE, PORT>;
 
 type OfPlaces = role::OfPlaces;
 type OfRing = Next<OfPlaces>;
@@ -156,7 +156,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 
 /// What the data's level is started with. It never ends.
 pub(crate) struct RadioStart {
-    start: role::Start<Table, ENGINE, PORT>,
+    start: Occupied<'static, role::Start<Table, ENGINE, PORT>>,
     line: Line<WifiToken>,
     alarm: Timg0LevelAlarm<DataAlarmToken>,
     clock: SystemClock,
@@ -221,8 +221,8 @@ pub struct Devices {
 pub struct Parts {
     pub session: shared::Session<Table>,
     pub controller: role::Controller<Table>,
-    /// What its future borrows.
-    pub controller_ends: role::ControllerEnds,
+    /// What its future borrows, in its place.
+    pub controller_ends: &'static mut role::ControllerEnds,
     pub curve: Curve,
     /// What the application has of its role.
     pub handles: role::Handles,

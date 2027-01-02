@@ -36,6 +36,13 @@ every context reads, the counter and each hart's line, each in a cell that one r
 root fills, and the one `static` waker vtable. An
 image links one binding.
 
+## A hart that may be held still
+
+A hart takes the chip to sleep, and the PSRAM has no clock meanwhile. So the other hart has to stand still, in the SRAM, for that time. `Resting` is a
+form of what an executor waits by (`WaitsBy`), around `Own` or `NoWaits`: its wait for an interrupt is also its word that it rests until its next deadline
+(`oer-portable-memory-hand-over`, `Standstill`), and runs from the SRAM, as does the hart's stack. Asked, the hart looks once more whether a task was woken, and then reads that
+word until it is let go. An image whose harts are never held names `Own` alone and has none of it. `Timer::woken` is the same look for the hart that asks.
+
 ## A level's task
 
 `level` holds a level's one task: an `async fn` declared with its entry by
