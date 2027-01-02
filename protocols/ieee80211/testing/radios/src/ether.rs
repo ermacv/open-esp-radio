@@ -1,5 +1,5 @@
-//! One air and one clock for two radios of ours: each says when it wants its next turn, the nearest instant of
-//! all is everybody's, and what one sends the other hears a moment later. A test may have one frame lost behind
+//! One air and one clock for two radios of ours: each says when it wants its next turn and has it then, or as a frame comes,
+//! and what one sends the other hears a moment later. A test may have one frame lost behind
 //! its acknowledgement, heard twice, or late.
 
 use std::cell::RefCell;
@@ -12,6 +12,7 @@ use core::task::{Context, Poll, Waker};
 
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::Channel;
+use oer_protocols_ieee80211_testing_model::{HeldGroup, HeldPairwise, InterfaceState};
 
 /// From a frame's sending to its hearing.
 const AIRTIME: Duration = Duration::from_micros(100);
@@ -45,15 +46,44 @@ pub struct Went {
     pub frame: Vec<u8>,
 }
 
+/// The keys that a radio's port holds. The model of a port marks a frame as sealed and seals nothing, so who has real
+/// ciphers at the other end of the air does it with these.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Keys {
+    pub pairwise: Vec<HeldPairwise>,
+    pub groups: Vec<HeldGroup>,
+}
+
+impl Keys {
+    /// Those of the interfaces of `states`.
+    pub(crate) fn of(states: &[InterfaceState]) -> Self {
+        let pairwise = states.iter().flat_map(|state| &state.pairwise);
+        let groups = states.iter().flat_map(|state| &state.groups);
+        Self {
+            pairwise: pairwise.flatten().copied().collect(),
+            groups: groups.flatten().copied().collect(),
+        }
+    }
+}
+
+/// A frame as it comes, with the keys that its sender's port held as it went.
+#[derive(Clone, Debug)]
+pub struct Comes {
+    pub on: Channel,
+    pub frame: Vec<u8>,
+    pub keys: Keys,
+}
+
 struct Flies {
     at: Instant,
     to: usize,
-    on: Channel,
-    frame: Vec<u8>,
+    comes: Comes,
 }
 
 struct Ether {
     sides: [Side; 2],
+    /// What each side's port holds.
+    keys: [Keys; 2],
     flies: Vec<Flies>,
     /// The frames but for the beacons so far.
     went: Vec<Went>,
@@ -84,12 +114,16 @@ impl End {
                 .filter(|(which, _)| which + 1 == ether.went.len())
                 .map(|(_, trouble)| trouble)
         };
+        let keys = ether.keys[self.side].clone();
         let mut flies = |behind: Duration| {
             ether.flies.push(Flies {
                 at: now.saturating_add(AIRTIME).saturating_add(behind),
                 to: 1 - self.side,
-                on,
-                frame: frame.to_vec(),
+                comes: Comes {
+                    on,
+                    frame: frame.to_vec(),
+                    keys: keys.clone(),
+                },
             });
         };
         match trouble {
@@ -104,14 +138,24 @@ impl End {
     }
 
     /// What is heard at `now`.
-    pub fn hears(&self, now: Instant) -> Vec<(Channel, Vec<u8>)> {
+    pub fn hears(&self, now: Instant) -> Vec<Comes> {
         let mut ether = self.ether.borrow_mut();
         let mine = |flies: &mut Flies| flies.to == self.side && flies.at <= now;
         ether
             .flies
             .extract_if(.., mine)
-            .map(|flies| (flies.on, flies.frame))
+            .map(|flies| flies.comes)
             .collect()
+    }
+
+    /// This side's port holds `keys` from now on.
+    pub fn holds(&self, keys: Keys) {
+        self.ether.borrow_mut().keys[self.side] = keys;
+    }
+
+    /// What the other side's port holds.
+    pub fn others_keys(&self) -> Keys {
+        self.ether.borrow().keys[1 - self.side].clone()
     }
 
     /// Rest until something comes, or `wants` at the latest: what time it is then.
@@ -145,6 +189,7 @@ pub fn meet<A, B>(
 ) -> (A, B, Vec<Went>) {
     let ether = Rc::new(RefCell::new(Ether {
         sides: [Side::Runs; 2],
+        keys: [Keys::default(), Keys::default()],
         flies: Vec::new(),
         went: Vec::new(),
         trouble,
@@ -185,8 +230,15 @@ pub fn meet<A, B>(
         });
         let now = wants.chain(ether.flies.iter().map(|flies| flies.at)).min();
         let now = now.expect("somebody lives, and wants something");
-        for side in &mut ether.sides {
-            if let Side::Waits(_) = side {
+        // Who wants nothing yet, and for whom nothing comes, rests on.
+        let comes: [bool; 2] = core::array::from_fn(|side| {
+            let mut flies = ether.flies.iter();
+            flies.any(|flies| flies.to == side && flies.at <= now)
+        });
+        for (side, comes) in ether.sides.iter_mut().zip(comes) {
+            if let Side::Waits(wants) = *side
+                && (comes || wants <= now)
+            {
                 *side = Side::Wakes(now);
             }
         }

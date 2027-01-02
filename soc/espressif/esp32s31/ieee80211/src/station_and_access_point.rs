@@ -237,7 +237,10 @@ struct OfOurs {
 
 /// All that the radio has in memory that a cache may stand before, in one static of the image's. `ENGINE` is
 /// [`engine_octets`].
-pub struct Places<T: TableOfBoth, const ENGINE: usize> {
+pub struct Places<T: TableOfBoth, const ENGINE: usize, const PORT: usize> {
+    level: MaybeUninit<Start<T, ENGINE, PORT>>,
+    controller_ends: MaybeUninit<ControllerEnds>,
+    controller_at_rest: MaybeUninit<ControllerAtRest<T>>,
     radio: RadioPlaces<T>,
     its_net: NetPlaces<T>,
     own_net: NetPlaces<Ours<T>>,
@@ -252,10 +255,13 @@ pub struct Places<T: TableOfBoth, const ENGINE: usize> {
     controller: Ground<CONTROLLER>,
 }
 
-impl<T: TableOfBoth, const ENGINE: usize> Places<T, ENGINE> {
+impl<T: TableOfBoth, const ENGINE: usize, const PORT: usize> Places<T, ENGINE, PORT> {
     /// The places, empty.
     pub const fn new() -> Self {
         Self {
+            level: MaybeUninit::uninit(),
+            controller_ends: MaybeUninit::uninit(),
+            controller_at_rest: MaybeUninit::uninit(),
             radio: RadioPlaces::new(),
             its_net: NetPlaces::new(),
             own_net: NetPlaces::new(),
@@ -293,7 +299,7 @@ impl<T: TableOfBoth, const ENGINE: usize> Places<T, ENGINE> {
     }
 }
 
-impl<T: TableOfBoth, const ENGINE: usize> Default for Places<T, ENGINE> {
+impl<T: TableOfBoth, const ENGINE: usize, const PORT: usize> Default for Places<T, ENGINE, PORT> {
     fn default() -> Self {
         Self::new()
     }
@@ -369,10 +375,11 @@ pub type Nets<T> = Each<&'static mut NetPort<T>, &'static mut OursNetPort<T>>;
 /// The radio, put together: each part for its task.
 pub struct Made<T: TableOfBoth, const ENGINE: usize, const PORT: usize> {
     /// For [`data_level`].
-    pub level: Start<T, ENGINE, PORT>,
+    pub level: Occupied<'static, Start<T, ENGINE, PORT>>,
     pub session: Session<T>,
     pub controller: Controller<T>,
-    pub controller_ends: ControllerEnds,
+    /// In its place, which the controller's future borrows.
+    pub controller_ends: &'static mut ControllerEnds,
     /// The questions for the curve's engine, for [`curve`](crate::curve).
     pub curve: CurveAnswers,
     /// What the application has of its roles.
@@ -394,8 +401,11 @@ pub struct ControllerEnds {
     stops: RadioStopAnswers<'static>,
 }
 
-/// The controller's side.
-pub struct Controller<T: Table> {
+/// The controller's side, in its place.
+pub struct Controller<T: Table>(Occupied<'static, ControllerAtRest<T>>);
+
+/// What the controller's future is made of.
+struct ControllerAtRest<T: Table> {
     rest: AtRest<'static, Both, CLIENTS>,
     secrets: (secret::Answers<'static>, secret::Curve<'static>),
     making: &'static mut MaybeUninit<secret::Making<'static>>,
@@ -437,7 +447,7 @@ fn ends<G: Single + 'static, W, E, const CELLS: usize>(
 /// data's level.
 pub fn place<T: TableOfBoth, const ENGINE: usize, const PORT: usize>(
     rights: LaneRights,
-    places: &'static mut Places<T, ENGINE>,
+    places: &'static mut Places<T, ENGINE, PORT>,
     uncached: Uncached<T, PORT>,
     dma: Dma,
     found: Found,
@@ -479,6 +489,7 @@ pub fn place<T: TableOfBoth, const ENGINE: usize, const PORT: usize>(
         stops,
     } = laid(
         &mut places.radio,
+        &mut places.level,
         Laying {
             uncached,
             engine: &mut places.engine,
@@ -537,7 +548,7 @@ pub fn place<T: TableOfBoth, const ENGINE: usize, const PORT: usize>(
     Made {
         level,
         session,
-        controller_ends: ControllerEnds {
+        controller_ends: places.controller_ends.write(ControllerEnds {
             ends: Ends {
                 radio: radio::ControllerEnd {
                     commands: lane.send,
@@ -560,38 +571,41 @@ pub fn place<T: TableOfBoth, const ENGINE: usize, const PORT: usize>(
                 access_point: own_answers,
             },
             stops,
-        },
-        controller: Controller {
-            rest: AtRest {
-                radio: RadioTickets::of(lane.tickets),
-                station: its_asks::Rest {
-                    station: StationTickets::of(of_the_station.tickets),
-                    block,
-                    link: &mut places.station.facts,
-                    pairwise: &mut places.station.key,
-                    group: &mut places.station.group,
-                    curve: ask_its_curve,
+        }),
+        controller: Controller(Occupied::fill(
+            &mut places.controller_at_rest,
+            ControllerAtRest {
+                rest: AtRest {
+                    radio: RadioTickets::of(lane.tickets),
+                    station: its_asks::Rest {
+                        station: StationTickets::of(of_the_station.tickets),
+                        block,
+                        link: &mut places.station.facts,
+                        pairwise: &mut places.station.key,
+                        group: &mut places.station.group,
+                        curve: ask_its_curve,
+                    },
+                    access_point: permits,
+                    under_the_port,
                 },
-                access_point: permits,
-                under_the_port,
+                secrets: (secret_answers, ask_token),
+                making,
+                book: &mut places.ours.told,
+                grounds: Grounds {
+                    arbiter: &mut places.arbiter,
+                    station: &mut places.station_s,
+                    access_point: &mut places.access_point_s,
+                    controller: &mut places.controller,
+                },
+                told,
+                level: notify(),
+                settings,
+                addresses: Each {
+                    station: OwnAddress::new(identity.addresses.station()),
+                    access_point: identity.addresses.access_point(),
+                },
             },
-            secrets: (secret_answers, ask_token),
-            making,
-            book: &mut places.ours.told,
-            grounds: Grounds {
-                arbiter: &mut places.arbiter,
-                station: &mut places.station_s,
-                access_point: &mut places.access_point_s,
-                controller: &mut places.controller,
-            },
-            told,
-            level: notify(),
-            settings,
-            addresses: Each {
-                station: OwnAddress::new(identity.addresses.station()),
-                access_point: identity.addresses.access_point(),
-            },
-        },
+        )),
         curve: (its_curve, (own_curve, (token, ()))),
         handles: Each {
             station: its_ends,
@@ -621,7 +635,8 @@ impl<T: Table> Controller<T> {
         random: &mut impl RandomSource,
         timer: &impl Timer,
     ) -> impl Future<Output = ()> {
-        let Self {
+        let (at_rest, _place) = self.0.vacate();
+        let ControllerAtRest {
             rest,
             secrets,
             making,
@@ -631,7 +646,7 @@ impl<T: Table> Controller<T> {
             level,
             settings,
             addresses,
-        } = self;
+        } = at_rest;
         async move {
             let policies = Policies {
                 arbiter: settings.arbiter,

@@ -19,6 +19,8 @@ test-support = [
 ]
 
 [dependencies]
+oer-soc-espressif-esp32s31-ip-rtc-timer-block = { path = "../ip/rtc-timer/block" }
+oer-soc-espressif-esp32s31-ip-trng-block = { path = "../ip/trng/block" }
 oer-soc-espressif-esp32s31-layout = { path = "../layout" }
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
@@ -32,7 +34,6 @@ oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/bl
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-ip-espressif-systimer-block = { path = "../../../../ip/espressif/systimer/block" }
-oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }

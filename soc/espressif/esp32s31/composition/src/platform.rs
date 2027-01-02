@@ -1,25 +1,23 @@
 //! The entropy an application's image draws from.
-use oer_soc_espressif_esp32s31_hal::peripherals as hw;
+use oer_soc_espressif_esp32s31_drivers_entropy::{self as driver, EntropyError, EntropyRegisters};
 
 /// The unique entropy owner, which draws the image's seeds at boot.
-pub struct Entropy(
-    hw::entropy::Entropy<oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>,
-);
+pub struct Entropy(driver::Entropy<oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>);
 impl Entropy {
     pub fn new(
-        registers: hw::entropy::EntropyRegisters,
+        registers: EntropyRegisters,
         counter: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
     ) -> Self {
-        Self(hw::entropy::Entropy::new(registers, counter))
+        Self(driver::Entropy::new(registers, counter))
     }
     /// How many draws the generator refused since the program's start, for a health test that failed.
     pub const fn failures(&self) -> u32 {
         self.0.failures()
     }
-    pub fn random(&mut self) -> Result<u32, hw::entropy::EntropyError> {
+    pub fn random(&mut self) -> Result<u32, EntropyError> {
         self.0.random()
     }
-    pub fn fill(&mut self, bytes: &mut [u8]) -> Result<(), hw::entropy::EntropyError> {
+    pub fn fill(&mut self, bytes: &mut [u8]) -> Result<(), EntropyError> {
         self.0.fill(bytes)
     }
 }
