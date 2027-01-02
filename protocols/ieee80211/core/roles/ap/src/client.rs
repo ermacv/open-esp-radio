@@ -24,7 +24,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Width};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientReading, Done, FrameEnd, LastHeard, Then, Unsent, Watched,
+    ClientReading, Done, FrameEnd, LastHeard, Then, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
@@ -1497,11 +1497,8 @@ impl Place {
                 };
                 let reached = match end {
                     FrameEnd::Delivered => Reached::Yes,
-                    // It never went: its client slept for all its time. No attempt was missed, and it goes again.
-                    FrameEnd::NotSent(Unsent::Over) => {
-                        *told = ToldOfGroup::Hears(Exchanging::Send(attempt));
-                        return;
-                    }
+                    // One that waited for its whole time for a client that sleeps had its chance: the beacons of a Listen
+                    // Interval said that it is there.
                     FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => Reached::No,
                 };
                 let until = now.saturating_add(window(attempt, reached, policy));

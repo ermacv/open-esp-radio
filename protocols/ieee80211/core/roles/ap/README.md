@@ -117,7 +117,8 @@ table, run through the public calls.
     and goes without end causes one change in each such time at the most.
   - Who does not answer is told again as often as of a message of the four-way handshake, and leaves with the reason 16
     (`ApLeaveCause::GroupKeyTimeout`). The engine keeps a message for a client that sleeps, its time the longest that a
-    client may sleep and a frame's own; its window begins behind its end on the air, and one that never went was no attempt.
+    client may sleep and a frame's own; its window begins behind its end, and one that waited for all its time is
+    an attempt that nobody answered: every beacon of a Listen Interval said that it is there.
     Two clients are told at once, which leaves two blocks for who joins.
   - A Message 3 names the key in use. A client that was told the last one is told the next once its port is open. While the
     engine changes the key no Message 3 goes, for it says a packet number of the key that it names.

@@ -269,29 +269,43 @@ fn a_client_that_does_not_answer_leaves_and_the_key_changes() {
     assert_eq!(bench.at(now + BEHIND), "1: protected g1 #4");
 }
 
-/// A client that slept for all the time of its message missed no attempt: it is told again, as if for the first time, however
-/// often that is.
+/// A client says that it sleeps and is never heard again: each message waits for its whole time, which is an attempt that nobody
+/// answered. It leaves behind them, and the key changes without it, and once more behind it. The other is told of each once,
+/// and the group's key is the one that it has all the while.
 #[test]
-fn a_message_that_never_went_was_no_attempt() {
+fn a_client_that_fell_silent_asleep_leaves_by_the_attempts() {
     let mut slot = MaybeUninit::uninit();
-    let (mut bench, [mut gone, mut sleeper]) = with::<2>(&mut slot, Client::new);
+    let (mut bench, [mut gone, mut stays, _silent]) = with::<3>(&mut slot, Client::new);
     bench.leaves(&mut gone, 0);
-    assert_eq!(bench.at(BEHIND), "1: protected g1 #3");
+    assert_eq!(bench.at(BEHIND), "1: protected g1 #3, 2: protected g1 #3");
+    bench.end_of(1, Delivered);
+    assert_eq!(bench.hears(&stays.group_answer(3)).1, "");
     // Its Listen Interval is ten beacons of 100 time units.
-    let waits = POLICY
-        .frame
-        .get()
-        .saturating_add(Duration::from_micros(10 * 100 * 1024));
+    let sleeps = Duration::from_micros(10 * 100 * 1024);
+    let waits = POLICY.frame.get().saturating_add(sleeps);
     assert_eq!(bench.order.unwrap().until, at(BEHIND).saturating_add(waits));
-    for counter in 4..12 {
+    let over = FrameEnd::NotSent(Unsent::Over);
+    let windows = [100_000, 1_000_000, 1_000_000, 1_000_000];
+    let leaves = "the group goes under 2, 2: deauthentication 16, then its link's end";
+    let then = [
+        "2: protected g1 #4",
+        "2: protected g1 #5",
+        "2: protected g1 #6",
+        leaves,
+    ];
+    for (window, then) in windows.into_iter().zip(then) {
         bench.now += waits.as_micros();
-        let over = FrameEnd::NotSent(Unsent::Over);
-        assert_eq!(bench.end_of(1, over), format!("1: protected g1 #{counter}"));
+        assert_eq!(bench.end_of(2, over), "");
+        assert_eq!(bench.at(bench.now + window), then);
     }
+    let took = bench.now - BEHIND;
+    assert_eq!(took, 4 * waits.as_micros() + 3_100_000);
+    assert_eq!(bench.end_of(2, NotAcknowledged), "2: left GroupKeyTimeout");
+    assert_eq!(bench.at(bench.now + BEHIND), "1: protected g1 #4");
     bench.end_of(1, Delivered);
     assert_eq!(
-        bench.hears(&sleeper.group_answer(11)).1,
-        "the group goes under 2"
+        bench.hears(&stays.group_answer(4)).1,
+        "the group goes under 1"
     );
 }
 
