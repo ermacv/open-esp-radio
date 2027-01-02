@@ -232,9 +232,15 @@ pub fn sleep<K: Clock>(
         });
         let calibrated = clock.now().saturating_duration_since(calibrating);
         let passed = asleep::now(sleep).since(slow);
-        let counted =
-            Duration::from_micros(clock.now().saturating_duration_since(began).as_micros());
-        let stood = missed(rate, passed, counted);
+        let stood = match asked.depth {
+            // The system timer's gate is open: it has counted the sleep itself, and what the slow clock says beside it is the
+            // error of its measure. SOURCE: HW_S31_ONE_GATE_KEEPS_THE_TIME_IN_A_SLEEP_20270102.
+            Depth::Shallow => Duration::ZERO,
+            Depth::Deep => {
+                let counted = clock.now().saturating_duration_since(began).as_micros();
+                missed(rate, passed, Duration::from_micros(counted))
+            }
+        };
         let given = match timer.forward(latch, stood) {
             Forwarded::Moved => stood,
             Forwarded::TooShort => Duration::ZERO,

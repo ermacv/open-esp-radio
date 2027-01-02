@@ -29,6 +29,10 @@ oer-portable-time-model = { path = "../../portable/time/model" }
 [lints]
 workspace = true
 
+[package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "station", sram = 10240 }
+
 # What it chooses of its radio's memory; the rest follows from it. The least that has run.
 [package.metadata.open-radio.radio]
 receive-window = 4

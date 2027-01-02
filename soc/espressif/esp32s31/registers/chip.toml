@@ -1137,7 +1137,7 @@ gates = [
 [[sleep-maps]]
 name = "FUNCTION"
 fields = ["PMU.HP_SLEEP_ICG_HP_FUNC.HP_SLEEP_DIG_ICG_FUNC_EN", "PMU.HP_SLEEP_ICG_HP_FUNC1.HP_SLEEP_DIG_ICG_FUNC1_EN"]
-sources = ["ESP_IDF_4D80C1B2_S31_SLEEP_MAPS"]
+sources = ["ESP_IDF_4D80C1B2_S31_SLEEP_MAPS", "HW_S31_ONE_GATE_KEEPS_THE_TIME_IN_A_SLEEP_20270102"]
 gates = [
   { bit = 0, name = "USB_OTG_HS", of = ["USB_OTGHS"] },
   { bit = 1, name = "SDMMC", of = ["SDMMC"] },
