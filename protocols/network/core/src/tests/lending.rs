@@ -38,6 +38,7 @@ fn a_lendable_datagram_stays_in_the_port_s_buffer_under_a_loan() {
             panic!("a lendable datagram is lent");
         };
         assert_eq!(lent.flow, socket.flow());
+        assert_eq!(lent.to, crate::SentTo::Us);
         assert_eq!(
             lent.remote,
             Remote {

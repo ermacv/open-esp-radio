@@ -5,6 +5,7 @@ use crate::dns::NoNames;
 use crate::groups::NoGroups;
 use crate::interface::Mtu;
 use crate::loans::{Loans, LoansBack};
+use crate::machine::SentTo;
 use crate::serial::Serials;
 use core::cell::Cell;
 use core::marker::PhantomData;
@@ -230,6 +231,7 @@ struct Placed<'m, const SIZE: usize> {
     /// that nothing is between it and the octets.
     length: Length<SIZE>,
     group: Index<GROUPS>,
+    to: SentTo,
     begins: u16,
     bytes: [u8; SIZE],
 }
@@ -483,6 +485,19 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
             ..span
         });
         sum.copied(octets, bytes).map_err(|_| BlockTooShort)
+    }
+
+    /// It has a datagram that was sent `to` them.
+    pub(crate) const fn came(&mut self, to: SentTo) {
+        if let Some(place) = &mut self.place {
+            place.to = to;
+        }
+    }
+
+    /// To whom the datagram was sent that it had last.
+    pub(crate) fn came_to(&self) -> SentTo {
+        let place = self.place.as_ref();
+        place.map_or(SentTo::Us, |place| place.to)
     }
 
     /// The block holds `length` octets from its `begins`th on.
@@ -791,6 +806,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: SHARED,
+                to: SentTo::Us,
                 begins: 0,
                 bytes: [0; SIZE],
             }));

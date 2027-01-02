@@ -13,7 +13,9 @@ use oer_protocols_network_wire::ip::Ipv4Header;
 use super::{
     Dropped, Hearing, LOCAL, OUR_IP, at, best_effort, filled, run_hearing, send_next, udp_frame,
 };
-use crate::{JoinRefused, NetEvent, Remote, SocketId, StaleSocket, TimeToLive};
+use oer_protocols_network_wire::arp::Operation;
+
+use crate::{JoinRefused, NetEvent, Remote, SentTo, SocketId, StaleSocket, TimeToLive};
 
 const PORT: u16 = 5000;
 const MDNS: [u8; 4] = [224, 0, 0, 251];
@@ -101,6 +103,66 @@ fn a_datagram_to_a_group_goes_at_once_to_the_group_s_station_address() {
         stack.to_groups_within(&socket, TimeToLive::MOST).unwrap();
         goes(stack, &socket, (MDNS, 5353), (MDNS_STATION, 255));
         goes(stack, &socket, ([255; 4], 7), ([0xFF; 6], 64));
+        // The time of what goes to hosts is another's, and a socket opened anew has the first ones.
+        stack.to_hosts_within(&socket, TimeToLive::MOST).unwrap();
+        stack
+            .to_groups_within(&socket, TimeToLive::new(7).unwrap())
+            .unwrap();
+        goes(stack, &socket, ([255; 4], 7), ([0xFF; 6], 255));
+        goes(stack, &socket, (MDNS, 5353), (MDNS_STATION, 7));
+        let closing = stack.close(socket).unwrap();
+        stack.closed(closing);
+        // Both places, the one that it had among them.
+        for port in [PORT, PORT + 1] {
+            let next = stack.open(port, best_effort()).unwrap();
+            goes(stack, &next, ([255; 4], 7), ([0xFF; 6], 64));
+            goes(stack, &next, (MDNS, 5353), (MDNS_STATION, 1));
+        }
+    });
+}
+
+/// RFC 1122, 4.1.4: a datagram to one host lives as long as its socket says, by what the one before prepared too.
+#[test]
+fn a_datagram_to_a_host_lives_as_its_socket_says() {
+    run_hearing::<0>(|stack| {
+        let socket = stack.open(PORT, best_effort()).unwrap();
+        let arp = super::arp_frame(Operation::Reply, (super::PEER, super::PEER_IP), OUR_IP);
+        let to = (super::PEER_IP, 7);
+        // Nobody is known yet: the question goes first.
+        let block = filled(stack.pool(), b"?");
+        let _command = stack.send(at(0), &socket, super::peer(), block).unwrap();
+        send_next(stack, at(0)).unwrap();
+        assert_eq!(input!(stack, arp), []);
+        send_next(stack, at(0)).unwrap();
+        stack.port_mut().sent.clear();
+        goes(stack, &socket, to, (super::PEER, 64));
+        stack.to_hosts_within(&socket, TimeToLive::MOST).unwrap();
+        goes(stack, &socket, to, (super::PEER, 255));
+        goes(stack, &socket, to, (super::PEER, 255));
+    });
+}
+
+/// RFC 1122, 4.1.3.5: who receives a datagram is told to which address it came, by whatever frame.
+#[test]
+fn a_datagram_says_to_whom_it_came() {
+    run_hearing::<2>(|stack| {
+        let socket = stack.open(PORT, best_effort()).unwrap();
+        for address in [MDNS, OTHER] {
+            stack.join_group(&socket, group(address)).unwrap();
+        }
+        for (station, destination, to) in [
+            (LOCAL, OUR_IP, SentTo::Us),
+            ([0xFF; 6], [255; 4], SentTo::Everybody),
+            ([0xFF; 6], [192, 0, 2, 255], SentTo::Everybody),
+            (MDNS_STATION, MDNS, SentTo::Group(group(MDNS))),
+            (OTHER_STATION, OTHER, SentTo::Group(group(OTHER))),
+            (LOCAL, MDNS, SentTo::Group(group(MDNS))),
+        ] {
+            assert_eq!(input!(stack, frame(station, destination, 1)), []);
+            let arrived = super::datagram(stack.receive(&socket).unwrap().unwrap());
+            assert_eq!(arrived.to(), to);
+            stack.pool().give(arrived.block);
+        }
     });
 }
 

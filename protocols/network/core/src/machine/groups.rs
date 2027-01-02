@@ -21,6 +21,8 @@ pub struct TimeToLive(NonZeroU8);
 impl TimeToLive {
     /// Not past this network: what a datagram to a group has where nobody says otherwise. SOURCE: RFC 1112, 6.1.
     pub const THIS_NETWORK: Self = Self(NonZeroU8::MIN);
+    /// What a datagram to a host has where nobody says otherwise. SOURCE: RFC 1122, 3.2.1.7.
+    pub const OF_A_HOST: Self = Self(NonZeroU8::MIN.saturating_add(63));
     /// The longest: with it a receiver tells that no router passed the datagram on. SOURCE: RFC 6762, 11.
     pub const MOST: Self = Self(NonZeroU8::MAX);
 
@@ -114,6 +116,23 @@ impl<
     G: Hears,
 > Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
+    /// What `socket` sends to one host or to everybody from here on lives for `time`: [`TimeToLive::OF_A_HOST`] until this
+    /// is called (RFC 1122, 4.1.4).
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal.
+    pub fn to_hosts_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        let open = self.open_of(socket)?;
+        open.to_hosts = time;
+        // The headers that it has ready say the time of before.
+        open.remembered.forget();
+        Ok(())
+    }
+
     /// What `socket` sends to a group from here on lives for `time`: [`TimeToLive::THIS_NETWORK`] until this is called.
     /// What it sends to one host is not changed.
     ///

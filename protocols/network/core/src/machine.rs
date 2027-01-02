@@ -60,7 +60,7 @@ pub(crate) use demands::Alike;
 use frames::ARP_FRAME;
 pub use frames::FillFailed;
 pub use groups::{JoinRefused, TimeToLive};
-pub use received::{LendTo, Undelivered, WhyUndelivered};
+pub use received::{LendTo, SentTo, Undelivered, WhyUndelivered};
 pub use sockets::{
     Arrival, Datagram, DatagramSize, Ends, Evicted, Eviction, FirstSocket, Flow, OpenRefused,
     Outcome, Queued, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState, Went,

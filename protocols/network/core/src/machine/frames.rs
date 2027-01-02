@@ -42,7 +42,7 @@ use super::{BEST_EFFORT, Core, INTERNETWORK_CONTROL, Remote};
 /// is this number for whatever goes: 64 is what hosts have, nobody asks for
 /// another, and each composition would have a field more to fill. The owner's
 /// word, 2027-01-02.
-const TIME_TO_LIVE: u8 = 64;
+const TIME_TO_LIVE: u8 = TimeToLive::OF_A_HOST.get();
 
 /// Headers before a datagram's data.
 pub(super) const HEADERS: usize = ethernet::HEADER_LEN + IPV4_HEADER_LEN + UDP_HEADER_LEN;
@@ -280,15 +280,18 @@ pub(super) struct Through<const NEIGHBORS: usize> {
     /// The station, its address and the socket's port.
     pub(super) from: (Eui48, Ipv4Address, u16),
     pub(super) services: DsField,
-    /// Of its socket: for a group alone.
-    pub(super) to_groups: TimeToLive,
+    pub(super) lives: TimeToLive,
 }
 
-/// How long a datagram to `remote` lives: one to a group as its socket says.
-fn lives(remote: Ipv4Address, to_groups: TimeToLive) -> u8 {
+/// How long a datagram to `remote` lives, by what its socket says of each.
+pub(super) fn lives(
+    remote: Ipv4Address,
+    to_hosts: TimeToLive,
+    to_groups: TimeToLive,
+) -> TimeToLive {
     match Ipv4Group::new(remote) {
-        Some(_) => to_groups.get(),
-        None => TIME_TO_LIVE,
+        Some(_) => to_groups,
+        None => to_hosts,
     }
 }
 
@@ -305,7 +308,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             hop,
             from: (hardware, source, port),
             services,
-            to_groups,
+            lives,
         } = *self;
         let found = match hop {
             Some((_, at)) => {
@@ -323,7 +326,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             services,
             total_length: 0,
             identification: 0,
-            time_to_live: lives(remote.address, to_groups),
+            time_to_live: lives.get(),
             protocol: IpProtocol::UDP,
             source,
             destination: remote.address,
@@ -908,7 +911,7 @@ impl<
                 services: open.dscp.field(),
                 total_length: 0,
                 identification: self.identification,
-                time_to_live: lives(remote.address, open.to_groups),
+                time_to_live: lives(remote.address, open.to_hosts, open.to_groups).get(),
                 protocol: IpProtocol::UDP,
                 source,
                 destination: remote.address,
