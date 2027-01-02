@@ -21,21 +21,28 @@ use oer::esp32s31::{
 };
 use oer::network::Eui48;
 use oer::network::core::NetworkClaim;
+use oer::network::core::{Interface, Mtu};
 use oer::network::runtime::ConfigurationWatch;
-use oer::station::{Engines, Pair};
+use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
-use oer_hil_agent::{Mount, Writer};
-use oer_hil_services_station::{DatagramsMoved, MoveDatagrams, MoveStream, Request, StreamMoved};
+use oer_hil_agent::{Mount, RadioTells, Writer};
+use oer_hil_echo::link::{Moves, NothingRead};
+use oer_hil_echo::place::{AGE, Ends};
+use oer_hil_echo::radio::{self, Made, Places};
+use oer_hil_echo::speed::Idles;
+use oer_hil_echo::users::{self as echo, Address};
+use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
+use oer_hil_services_station::Request;
+use oer_portable_crypto_contracts_engine::random::RandomSource;
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Exchange};
 use oer_portable_memory_hand_over::one_context::Latest;
 use oer_portable_memory_placement::{Next, Place, Right, pinned, zeroed::zeroed};
 
-use oer_hil_images_station::commands::{AsksStanding, Commands};
-use oer_hil_images_station::place::{self, Ends, Made, Places};
+use oer_hil_images_station::commands::{Commands, NamedNetwork};
+use oer_hil_images_station::random::Watched;
+use oer_hil_images_station::services;
 use oer_hil_images_station::settings::start::{PHY, SETTINGS};
-use oer_hil_images_station::speed::Idles;
-use oer_hil_images_station::stands::{Address, NOTHING, Reads, follow};
-use oer_hil_images_station::{echo, services};
+use oer_hil_images_station::stands::{NOTHING, Reads, follow};
 
 /// The console's state: only the console's future touches it.
 static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
@@ -60,6 +67,10 @@ secondary::placed_static! {
     /// What hart 1 is lent.
     static ERRAND: Place<OfErrand, MaybeUninit<Errand>> = Place::new(MaybeUninit::uninit()), in critical_data "errand";
 }
+
+type OfNamed = Next<OfErrand>;
+/// The network that the host named last.
+static NAMED: Place<OfNamed, NamedNetwork<Caps>> = Place::new(None);
 
 /// What hart 1 is lent.
 enum Errand {
@@ -91,7 +102,7 @@ use oer_hil_services_profile::sampler as profile;
 #[cfg(oer_profile)]
 sampler::placed_static! {
     /// The samples of the program counter, until the host has them.
-    static SAMPLER: Place<Next<OfErrand>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+    static SAMPLER: Place<Next<OfNamed>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
 }
 
 /// What an image of the class `profile` serves beside its own: the sampler.
@@ -99,10 +110,12 @@ sampler::placed_static! {
 type Sampler<'a> = Opened<'a, SampleToken, SAMPLES>;
 #[cfg(not(oer_profile))]
 type Sampler<'a> = core::marker::PhantomData<&'a ()>;
+/// The link's service and the station's.
+type Own = oer_hil_agent::Either<oer_hil_services_link::Request, Request>;
 #[cfg(oer_profile)]
-type Requests = oer_hil_agent::Either<profile::Request, Request>;
+type Requests = oer_hil_agent::Either<profile::Request, Own>;
 #[cfg(not(oer_profile))]
-type Requests = Request;
+type Requests = Own;
 
 /// Nothing of the profile is a command.
 #[cfg(oer_profile)]
@@ -137,10 +150,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm1);
     let mut entropy = Entropy::new(chip.entropy, chip.cycles);
+    let random_failures = Latest::new(0);
     let boot = oer_hil_agent::boot_identity(&mut entropy)?;
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
+    let (level_alarm, _group) = chip.timg0_alarm.take();
     let (station, rights) = station::start(
         &hart,
         chip.rights,
@@ -154,7 +169,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             radio: chip.radio,
             reference: shares.radio,
             mac_events: chip.mac_events,
-            alarm: chip.timg0_alarm.take(),
+            alarm: level_alarm,
             ecc: chip.ecc,
             pend_lines: chip.pend_lines,
             cycles: chip.cycles,
@@ -168,7 +183,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             time.clock,
         ),
         &SETTINGS,
-    )?;
+    );
     let (writer, rights) = rights.next();
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
@@ -176,26 +191,25 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (streams, rights) = rights.next();
     let (lease, rights) = rights.next();
     let (errand, rights) = rights.next();
+    let (named, rights) = rights.next();
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
         let both = Harts::Both(hart1.counter(chip.counters));
-        sampler::sampler(
-            SAMPLER.take(memory),
-            chip.timg1_alarm.take(),
-            sample,
-            (&hart, both),
-        )
+        let (ticking, _group) = chip.timg1_alarm.take();
+        sampler::sampler(SAMPLER.take(memory), ticking, sample, (&hart, both))
     };
     #[cfg(not(oer_profile))]
     drop(rights);
-    let station::Station {
+    let station::Parts {
         session,
         controller,
+        controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         counted,
+        radio,
         network,
         net,
     } = station;
@@ -207,7 +221,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let _running = hart1.run(ERRAND.take(errand).write(Errand::Network(Parts {
         network,
         memory,
-        own: (addresses.station.get(), u64::from(seed)),
+        own: (addresses.station().get(), u64::from(seed)),
         port: net,
         address,
         speed,
@@ -234,8 +248,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let lines = chip.software_interrupts;
     pinned!(curves = curve.run(clocks.ecc, curve_timer));
     match runs(
-        (session, controller, curves),
-        (&mut engines, &mut Random(entropy)),
+        (session, (controller, controller_ends), curves),
+        (
+            &mut engines,
+            &mut Watched {
+                source: Random(entropy),
+                count: |random: &Random| random.0.failures(),
+                failures: &random_failures,
+            },
+        ),
         &timer,
         Beside {
             runner: Runner {
@@ -246,7 +267,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 wake,
                 irq: lines.irq0,
             },
-            own: addresses.station.get(),
+            random_failures: &random_failures,
+            own: addresses.station().get(),
             clock: time.clock,
             console,
             boot,
@@ -255,10 +277,14 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             lease: ask_lease,
             sampler,
             station: Commands::over(
-                asks,
-                secrets,
-                (counted, ask_speed, ask_streams),
+                (handles, radio),
+                (secrets, NAMED.take(named)),
                 PHY,
+                time.clock,
+            ),
+            moves: Moves::over(
+                counted,
+                (ask_speed, ask_streams),
                 (time.clock, || idle_of(&on_hart).map(|account| account.idle)),
             ),
         },
@@ -268,6 +294,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
 /// What the console has.
 struct Beside<'a, C, I> {
     runner: Runner<'a>,
+    /// How often the random source was refused by its own health tests.
+    random_failures: &'a Latest<u32>,
     /// The station's address.
     own: Eui48,
     clock: C,
@@ -279,25 +307,24 @@ struct Beside<'a, C, I> {
     lease: Asking<'static, (), Address>,
     sampler: Sampler<'a>,
     /// The host's commands, and where the station stands.
-    station: (
-        Commands<'static, Caps, Heard, Level, C, I>,
-        AsksStanding<'static>,
-    ),
+    station: (Commands<'static, Caps, C>, StationWatch<'static>),
+    /// Their questions of the link.
+    moves: Moves<'static, Heard, RadioTells, Level, C, I>,
 }
 
 /// The radio's futures lie here, and none of them ends.
 fn runs<C: Clock, I: Idles>(
-    (session, controller, curves): (
+    (session, (controller, ends), curves): (
         station::Session,
-        station::Controller,
+        (station::Controller, &mut station::ControllerEnds),
         Pin<&mut impl Future<Output = ()>>,
     ),
-    (engines, random): (&mut impl Engines, &mut Random),
+    (engines, random): (&mut impl Engines, &mut impl RandomSource),
     timer: &impl Timer,
     beside: Beside<'_, C, I>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
-    pinned!(control = controller.run(engines, random, timer));
+    pinned!(control = controller.run(ends, engines, random, timer));
     users((radio, control, curves), timer, beside)
 }
 
@@ -313,6 +340,7 @@ fn users<C: Clock, I: Idles>(
 ) -> Infallible {
     let Beside {
         runner,
+        random_failures,
         own,
         clock,
         mut console,
@@ -322,21 +350,27 @@ fn users<C: Clock, I: Idles>(
         lease,
         sampler,
         station: (commands, standing),
+        moves,
     } = beside;
     let on_hart = runner.hart.on_hart();
     let stands = Latest::new(NOTHING);
     let reads = Reads {
         stands: &stands,
+        random_failures,
         own,
         clock: &clock,
     };
     #[cfg(oer_profile)]
     let (mut reads, mut commands) = (
-        (oer_hil_agent::profile::served(sampler), reads),
-        (NoCommand, commands),
+        (
+            oer_hil_agent::profile::served(sampler),
+            (NothingRead, reads),
+        ),
+        (NoCommand, (moves, commands)),
     );
     #[cfg(not(oer_profile))]
-    let (core::marker::PhantomData, mut reads, mut commands) = (sampler, reads, commands);
+    let (core::marker::PhantomData, mut reads, mut commands) =
+        (sampler, (NothingRead, reads), (moves, commands));
     pinned!(follows = follow(standing, lease, &clock, &stands));
     pinned!(
         host = async {
@@ -383,7 +417,11 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         mut lease,
         alarm,
     } = parts;
-    let Made { mut service, ends } = place::network(network, NETWORK.take(memory), own);
+    let (own, seed) = own;
+    let interface = Interface::dhcp(own, Mtu::ETHERNET, AGE, seed);
+    let Made {
+        mut service, ends, ..
+    } = radio::network(network, NETWORK.take(memory), interface, seed);
     let Ends { mut udp, mut tcp } = ends;
     let address = service.watch(ADDRESS.take(address));
     let waits = Waits::new();

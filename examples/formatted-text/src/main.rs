@@ -18,3 +18,5 @@ fn main() {}
 
 #[cfg(any(target_arch = "riscv32", test))]
 mod line;
+#[cfg(any(target_arch = "riscv32", test))]
+mod whole;

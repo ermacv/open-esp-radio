@@ -1,6 +1,6 @@
 //! The RF-init prefix's analog procedures on the journal of register
 //! accesses, over the analog master's model: each order against the
-//! vendor's, written out as HAL operations on a second journal; the poll
+//! vendor's, written out as the blocks' operations on a second journal; the poll
 //! each runs and its record, the fault at each command and each bound,
 //! read from the model, the record and the timer.
 

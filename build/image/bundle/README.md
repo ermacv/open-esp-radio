@@ -21,7 +21,9 @@ An `ImageBundle` is one directory with a `bundle.json` and these files:
 | `bootstrap-loader.txt` | Encoded mapped-segment count required by the chip's loader, when specified |
 | `runtime-frames.txt`, `bootstrap-frames.txt` | Every recorded frame of at least 1 024 B or above the move limit, exceptions with ceilings and spare bytes, and what the check refuses |
 | `interrupt-placement.txt` | Interrupt code placement, paths to cached functions, static data references and objects, and free SRAM |
-| `image-linker.toml`, `image.x`, `link.x`, `strict-placement.toml` | Runtime linker analysis inputs, the image's and the final link's parts of the runtime's link (its hot levels; its stacks and the strict code and data it selects) and the functions and data moved with their input sections |
+| `role-path.json`, `runtime-path.txt` | Of an image that asks for its role's path: what its runner told, and what the image has of it |
+| `path-in-sram.x`, `path-in-order.x` | The functions of that path as the final link takes them; empty without one |
+| `image-linker.toml`, `link.x`, `strict-placement.toml` | Runtime linker analysis inputs, the final link's part of the runtime's link (its stacks and the strict code and data it selects) and the functions and data moved with their input sections |
 | `large-values.json`, `large-values.txt` | Compiler values above the move limit and workspace coverage |
 | `taken.json` | The image's taken-address fact: every unit's coverage, the bodies read and their direct calls, the callees without a body, targets, indirect calls, retypings and refusals, and the bodiless functions read in the toolchain's archives |
 | `report.json` | The image's record: provenance, each ELF's memory, each requested check's verdict (a check's result is `CheckResult`, of an ELF `CheckedElf`) and the warnings ([image record](../report/README.md)) |

@@ -1,0 +1,16 @@
+scenario a-beacon-for-a-sleeper
+of access point
+
+there
+  clients 1 15
+  beacons with DTIM 1
+
+# A telephone with its screen off: what comes for it waits until a beacon names it, it wakes, and has it.
+go
+  client 1 sleeps
+  program sends 1 datagram to client 1
+  102400 us pass
+  air ends
+  expect a beacon that names client 1
+  client 1 wakes
+  air ends

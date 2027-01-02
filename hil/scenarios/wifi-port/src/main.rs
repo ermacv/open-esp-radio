@@ -4,9 +4,11 @@
 #![forbid(unsafe_code)]
 
 mod behind_a_beacon;
+mod disturbed;
 mod ear;
 mod he;
 mod he_bounds;
+mod naps;
 mod nav;
 mod queue_octet;
 mod rates;
@@ -36,11 +38,9 @@ const ROLES: &[Role] = &[
     Role::new("b", IMAGE, &[Request::KEYS]),
     Role::new("c", IMAGE, &[Request::KEYS]),
 ];
-const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES)
-    .using_air_exclusively()
-    .visited_by(oer_hil_scenarios_station::turns::VENDORS);
+const SCENARIO: Scenario = Scenario::with_roles("wifi-port", ROLES).using_air_exclusively();
 
-const CASES: [Case; 20] = [
+const CASES: [Case; 22] = [
     Case {
         name: "bring-up",
         within: Duration::from_secs(120),
@@ -131,7 +131,17 @@ const CASES: [Case; 20] = [
         within: Duration::from_secs(120),
         run: a_trap_in_the_data_s_level,
     },
-    // The last two: they end the runs of all three.
+    Case {
+        name: "timeouts",
+        within: Duration::from_secs(180),
+        run: disturbed::timeouts,
+    },
+    // The last three: they end the runs of all three.
+    Case {
+        name: "stop-without-an-end",
+        within: Duration::from_secs(900),
+        run: disturbed::stop_without_an_end,
+    },
     Case {
         name: "second-start",
         within: Duration::from_secs(120),
@@ -260,8 +270,8 @@ fn main() -> oer_hil_host_harness::Main {
             nav::CASES,
             nav::ON_BOTH,
             nav::WITH_AN_ACCESS_POINT,
-            nav::BESIDE_THE_VENDORS,
             Group::built(&[(AP, &["access-point"]), ("b", &["both"])], &BOTH),
+            naps::CASES,
         ],
     )
 }

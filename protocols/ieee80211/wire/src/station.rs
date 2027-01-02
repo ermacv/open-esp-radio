@@ -13,7 +13,7 @@ use crate::{
     extensions::wmm::{WmmParameterSet, parse_wmm_parameter_element},
     management::{MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN},
     qos::WmmUserPriority,
-    scan::ScanRecord,
+    scan::JoinRecord,
     security::LinkProtection,
     sequence::SequenceNumber,
 };
@@ -37,7 +37,7 @@ const ASSOCIATION_FIXED_BODY_LEN: usize = 4;
 const SUPPORTED_RATES_ELEMENT_CAPACITY: usize = 8;
 const SELECTED_RSN_IE_LEN: usize = 22;
 /// The RSN element, a PMKID's list, the group management cipher and the RSNXE.
-const SELECTED_SECURITY_IES_CAPACITY: usize =
+pub const SELECTED_SECURITY_IES_CAPACITY: usize =
     SELECTED_RSN_IE_LEN + PMKID_LIST_LEN + 4 + crate::security::RSNXE_CAPACITY;
 /// A PMKID list naming one PMKID.
 const PMKID_LIST_LEN: usize = 2 + 16;

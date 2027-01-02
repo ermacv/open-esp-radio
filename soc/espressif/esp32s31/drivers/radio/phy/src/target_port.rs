@@ -25,9 +25,7 @@ mod domain;
 pub use domain::register_state;
 
 mod radio_lifecycle;
-pub use radio_lifecycle::{
-    execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal, power_off_rf,
-};
+pub use radio_lifecycle::{execute_rf_close, execute_rf_wake, observe_temperature, power_off_rf};
 #[cfg(test)]
 mod journal_tests;
 

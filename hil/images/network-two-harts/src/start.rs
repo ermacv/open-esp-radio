@@ -9,11 +9,12 @@ use oer::esp32s31::{
 };
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer_hil_agent::{Mount, Writer};
+use oer_hil_echo::place::Ends;
 use oer_hil_images_network::{
     cable::{self, Cable},
     channel::{Channel, Half, Notify},
     echo,
-    place::{self, Ends, Made, Places, SEED},
+    place::{self, Made, Places, SEED},
     port::HostPort,
     services,
 };
@@ -151,7 +152,12 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         memory,
         alarm,
     } = parts;
-    let Made { mut service, ends } = place::network(
+    let (
+        Made {
+            mut service, ends, ..
+        },
+        counts,
+    ) = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
         Cycles,
@@ -172,13 +178,9 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         );
         pinned!(
             users = async {
-                let Ends {
-                    mut udp,
-                    mut tcp,
-                    counts,
-                } = ends;
-                pinned!(datagrams = echo::datagrams(&mut udp));
-                pinned!(streams = echo::streams(&mut tcp, &timer));
+                let Ends { mut udp, mut tcp } = ends;
+                pinned!(datagrams = oer_hil_echo::echo::datagrams(&mut udp));
+                pinned!(streams = oer_hil_echo::echo::streams(&mut tcp, &timer));
                 pinned!(work = echo::work(asked.here(), counts));
                 echo::until_the_network_ends(datagrams, streams, work).await;
             }

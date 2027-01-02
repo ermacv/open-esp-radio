@@ -11,7 +11,7 @@ description = "A radio of the laboratory's as the client of an access point, whi
 [dependencies]
 oer-lab-capture = { path = "../capture" }
 oer-lab-records = { path = "../records" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-process = { path = "../../host-os/process" }
 serde = { workspace = true, features = ["derive"] }
 
 [lints]

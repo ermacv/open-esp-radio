@@ -1,5 +1,5 @@
 //! The transmit device over the journal of register accesses, the MAC's
-//! queues answered by the HAL's model of them: how an aggregate's frames are
+//! queues answered by the unit's model of them: how an aggregate's frames are
 //! linked, what a chain's end reads as, what an anomaly does, and what the MAC's reset ends.
 
 extern crate std;
@@ -37,7 +37,7 @@ use oer_protocols_ieee80211_wire::phy::{
     PpduBandwidth, SpatialStreams,
 };
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
-use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntry;
+use oer_soc_espressif_esp32s31_root::layouts::WifiTxMetadataEntry;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// The placement of these tests' MAC: the journal over the queues' model.
@@ -82,8 +82,8 @@ macro_rules! stock {
     ($count:literal) => {{
         oer_portable_memory_placement::own_series! { Series; }
         oer_portable_memory_dma::arena! {
-            Tx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count $count, size 192, floor 56,
-                placed by oer_soc_espressif_esp32s31_hal::dma_static in block "transmit_test",
+            Tx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count $count, size 192, floor 56,
+                placed by oer_soc_espressif_esp32s31_root::dma_static in block "transmit_test",
                 for oer_portable_memory_placement::Own<Series>;
         }
         $crate::transmit::tests::Stock::<Tx, { $count * $crate::transmit::tests::SIZE }>::claim()
@@ -237,11 +237,12 @@ fn he_rate() -> PhyRate {
 
 /// The indications raised.
 #[derive(Default)]
-struct Raised(usize);
+struct Raised(usize, Option<TxAnomalyRecord>);
 
 impl TxIndication for Raised {
-    fn raise(&mut self) {
+    fn raise(&mut self, observed: TxAnomalyRecord) {
         self.0 += 1;
+        self.1 = Some(observed);
     }
 }
 
@@ -799,7 +800,7 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
             );
             assert!(
                 matches!(
-                    bench.air.anomaly(),
+                    bench.raised.1,
                     Some(TxAnomalyRecord {
                         queue: QUEUE,
                         observed: TxAnomaly::Completion(_),
@@ -819,31 +820,29 @@ fn what_the_hardware_must_not_give_raises_one_indication_and_holds_the_chain() {
                 TxOutcome::Indeterminate(IndeterminateCause::Aborted),
                 "{name}"
             );
-            assert!(bench.air.anomaly().is_some(), "{name}: the record stays");
         });
     }
 }
 
-/// The diagnostic keeps the last anomaly with its queue; the queue of the
+/// Each anomaly is told with its queue; the queue of the
 /// earlier one still holds its chain.
 #[test]
-fn the_diagnostic_is_the_last_anomaly_and_decides_nothing() {
+fn each_anomaly_is_told_with_its_queue_and_decides_nothing() {
     bench!(|bench| {
         let second = Index::<TX_QUEUES>::constant::<1>();
-        assert_eq!(bench.air.anomaly(), None);
         bench.send::<Station>(QUEUE, FIRST, None, ACKED, 1);
         bench.send::<Station>(second, Index::constant::<1>(), None, ACKED, 2);
         let refused = status(4, 16);
         bench.queues.take_on_air(MODEL_QUEUE);
         bench.queues.end_with(MODEL_QUEUE, refused.0, refused.1);
         assert_eq!(bench.end(), Ending::Unsettled);
-        assert_eq!(bench.air.anomaly().unwrap().queue, QUEUE);
+        assert_eq!(bench.raised.1.unwrap().queue, QUEUE);
         bench.queues.take_on_air(MacTxQueueIndex::One);
         bench
             .queues
             .end_with(MacTxQueueIndex::One, refused.0, refused.1);
         assert_eq!(bench.end(), Ending::Unsettled);
-        assert_eq!(bench.air.anomaly().unwrap().queue, second);
+        assert_eq!(bench.raised.1.unwrap().queue, second);
         assert_eq!(bench.end(), Ending::Nothing, "the first is still held");
         assert_eq!(bench.raised.0, 2, "one indication each");
     });
@@ -1019,7 +1018,7 @@ fn a_chain_on_the_air_without_an_end_stops_the_radio() {
                 queue: QUEUE,
                 observed: TxAnomaly::NoEnd,
             };
-            assert_eq!(bench.air.anomaly(), Some(record));
+            assert_eq!(bench.raised.1, Some(record));
             assert_eq!(bench.air.deadline(), None, "the reset's from now on");
             assert_eq!(bench.end(), Ending::Nothing);
             bench.air.ended_by_reset(bench.reset);

@@ -10,13 +10,14 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPointReceive, ManagementTxPlan, ReceiveRule as Receives, SupportedFilter,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
-use oer_protocols_ieee80211_core_upper_mac::block_ack::Agreed;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
 use oer_protocols_ieee80211_wire::ccmp::GroupKeyId;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::management_protection::{SaQuery, SaQueryTransaction};
 use oer_protocols_ieee80211_wire::protection::ApBssProtection;
 use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::security::Spp;
+use oer_protocols_ieee80211_wire::tsf::NonZeroTimeUnits;
 use std::vec;
 
 const VOICE: WmmAccessCategory = WmmAccessCategory::Voice;
@@ -38,6 +39,8 @@ pub(super) enum End {
     Started(Option<NotStarted>),
     Protected(Done),
     Switches(Switches),
+    GroupKeyed(Done),
+    Closes,
     Stopped,
     Linked(u8, Done),
     Released(u8, Done),
@@ -179,6 +182,8 @@ pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> 
             BssEndWord::Started(Starts::Refused(why, _), _) => End::Started(Some(why)),
             BssEndWord::Protected(done) => End::Protected(done),
             BssEndWord::Switches(switches) => End::Switches(switches),
+            BssEndWord::GroupKeyed(done, _) => End::GroupKeyed(done),
+            BssEndWord::Closes => End::Closes,
             BssEndWord::Stopped(_) => End::Stopped,
         });
     }
@@ -224,6 +229,15 @@ pub(super) fn keys() -> BssKeys {
         key_id: GroupKeyId::new(1).unwrap(),
         key: Occupied::fill(leaked(), Ccmp128Key::new(&[3; 16])),
     }
+}
+
+/// Another key of the group's.
+pub(super) fn group_key(id: u8) -> BssCommand<(), ModelBlock, ModelCaps, 2> {
+    BssCommand::GroupKey(
+        tickets().group_key,
+        GroupKeyId::new(id).unwrap(),
+        Occupied::fill(leaked(), Ccmp128Key::new(&[id; 16])),
+    )
 }
 
 /// The link of `client`, protected.
@@ -442,6 +456,232 @@ fn a_question_waits_for_a_client_that_sleeps() {
         let unheard = [End::Asked(0, FrameEnd::NotAcknowledged)];
         assert_eq!(ends(engine, &mut around), unheard, "its plan is two");
     });
+}
+
+/// A message of EAPOL that the controller gives for client A, tagged `tag`.
+fn message<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, tag: u8, until: u64) {
+    let class = FrameClass::Eapol(WmmUserPriority::UP7, PeerQos::Qos);
+    let order = FrameOrder {
+        until: Instant::from_micros(until),
+        ..order(class, OPEN)
+    };
+    let frame = frame(around, order, tag);
+    give(engine, around, (0, FrameTo::Client(A)), frame);
+}
+
+/// A message of EAPOL is an MSDU, so it is kept for a client that sleeps as its data is (IEEE Std 802.11-2024, 11.2.3.6):
+/// the beacon says so, and a poll brings it, or the waking. Its time ends it.
+#[test]
+fn a_controllers_message_waits_for_a_client_that_sleeps() {
+    for wakes in [false, true] {
+        on_clients(|engine, mut around| {
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            message(engine, &mut around, 5, 1_000_000);
+            let _ = engine.round(&mut around.turn());
+            assert!(sent(&around).is_empty(), "it sleeps");
+            assert!(waits(engine, &around));
+            assert!(ends(engine, &mut around).is_empty());
+            if wakes {
+                let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+                let _ = engine.round(&mut around.turn());
+            } else {
+                polls(engine, &mut around);
+            }
+            assert_eq!(sent(&around), [5]);
+            answers(engine, &mut around, Air::Ack);
+            let delivered = [End::Frame(0, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), delivered);
+            assert!(!waits(engine, &around));
+
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            message(engine, &mut around, 6, 1_500);
+            around.micros = 1_600;
+            let _ = engine.due(&mut around.turn());
+            let over = [End::Frame(0, FrameEnd::NotSent(Unsent::Over))];
+            assert_eq!(ends(engine, &mut around), over);
+            assert_eq!(sent(&around), [5]);
+            assert!(!waits(engine, &around));
+        });
+    }
+}
+
+/// The network takes a sleeper's data as buffers are short, all of it if need be, and not the controller's message, whose
+/// buffer is not its own.
+#[test]
+fn a_message_that_waits_is_not_given_up_for_a_buffer() {
+    on_clients(|engine, mut around| {
+        for client in [0, 1] {
+            super::clients::agree(engine, &mut around, client, 64);
+        }
+        // Its data fills the port, and it falls asleep over it.
+        for id in 1..40 {
+            around.net.offer(id, UP0, CLIENT_A);
+        }
+        let _ = engine.offered(&mut around.turn());
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        message(engine, &mut around, 5, 1_000_000);
+        for id in 101..200 {
+            around.net.offer(id, UP0, CLIENT_B);
+            let _ = engine.offered(&mut around.turn());
+        }
+        let lost = Event::Lost(DataLoss::HeldTooLong);
+        assert!(around.seen.0.contains(&lost), "the buffers are short");
+        assert!(ends(engine, &mut around).is_empty());
+        polls(engine, &mut around);
+        assert!(sent(&around).contains(&5));
+    });
+}
+
+/// The client falls asleep while the message is on the air and does not hear it: it waits from then on, and the poll brings
+/// it again.
+#[test]
+fn a_message_that_its_client_slept_through_waits_for_it() {
+    on_clients(|engine, mut around| {
+        message(engine, &mut around, 5, 1_000_000);
+        assert_eq!(sent(&around), [5]);
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        answers(engine, &mut around, Air::NoAck);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(sent(&around), [5], "it sleeps");
+        assert!(waits(engine, &around));
+        assert!(ends(engine, &mut around).is_empty());
+        polls(engine, &mut around);
+        assert_eq!(sent(&around), [5, 5]);
+        answers(engine, &mut around, Air::Ack);
+        let delivered = [End::Frame(0, FrameEnd::Delivered)];
+        assert_eq!(ends(engine, &mut around), delivered);
+    });
+}
+
+/// The two farewells to client A, tagged 7 and 8, at the places 0 and 1: the second is given as the first ended.
+fn farewell<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, tag: u8, until: u64) {
+    let (at, then) = match tag {
+        7 => (0, Then::Farewell),
+        _ => (1, Then::Unlink),
+    };
+    let order = FrameOrder {
+        until: Instant::from_micros(until),
+        ..order(FrameClass::Management, OPEN)
+    };
+    let frame = frame(around, order, tag).then(then);
+    give(engine, around, (at, FrameTo::Client(A)), frame);
+}
+
+fn closes<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+    let _ = engine.bss(BssCommand::Closes(tickets().closes), &mut around.turn());
+}
+
+/// What brings a farewell to a client that sleeps.
+#[derive(Clone, Copy)]
+enum Brings {
+    APoll,
+    TheWaking,
+    AReturn,
+}
+
+/// A farewell is bufferable (IEEE Std 802.11-2024, 11.2.2), and waits for a client that sleeps in no list of the port's, so
+/// another client's goes past it. The beacon says so; a poll brings it, before the data, or the waking, or the client's own
+/// wish to come back. It says that another follows, and that one goes at once. Behind it the link ends.
+#[test]
+fn a_farewell_waits_for_a_client_that_sleeps() {
+    for brings in [Brings::APoll, Brings::TheWaking, Brings::AReturn] {
+        on_clients(|engine, mut around| {
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            farewell(engine, &mut around, 7, 1_000_000);
+            around.net.offer(1, UP0, CLIENT_A);
+            let _ = engine.offered(&mut around.turn());
+            let other = frame(&mut around, order(FrameClass::Management, OPEN), 9);
+            give(engine, &mut around, (2, FrameTo::Client(B)), other);
+            assert_eq!(sent(&around), [9], "it waits, and the other's does not");
+            assert!(waits(engine, &around));
+            answers(engine, &mut around, Air::Ack);
+            let passed = [End::Frame(2, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), passed);
+
+            match brings {
+                Brings::APoll => polls(engine, &mut around),
+                Brings::TheWaking => {
+                    let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+                }
+                Brings::AReturn => {
+                    let mut authentication = vec![0xb0, 0, 0, 0];
+                    for address in [ACCESS_POINT_ADDRESS, CLIENT_A, ACCESS_POINT_ADDRESS] {
+                        authentication.extend(address);
+                    }
+                    authentication.extend([0x50, 0, 0, 0, 1, 0, 0, 0]);
+                    around.port.land(&authentication, meta());
+                    let _ = engine.received(&mut around.turn());
+                }
+            }
+            assert!(ends(engine, &mut around).is_empty());
+            assert_eq!(sent(&around), [9, 7]);
+            let first = around.port.published().last().unwrap().frames[0].clone();
+            let listens = matches!(brings, Brings::TheWaking);
+            assert_eq!(first[1] & 0x20 == 0, listens, "another follows");
+            answers(engine, &mut around, Air::Ack);
+            let said = [End::Frame(0, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), said);
+            farewell(engine, &mut around, 8, 1_000_000);
+            assert!(ends(engine, &mut around).is_empty());
+            assert_eq!(sent(&around), [9, 7, 8], "at once");
+            answers(engine, &mut around, Air::Ack);
+            let said = [End::Frame(1, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), said);
+            assert!(engine.parts.0.unlinked(A));
+        });
+    }
+}
+
+/// The time of a farewell ends it though its client sleeps on, and what follows it follows.
+#[test]
+fn a_farewell_that_waited_for_its_whole_time_ends_the_link() {
+    on_clients(|engine, mut around| {
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        farewell(engine, &mut around, 8, 1_500);
+        assert_eq!(engine.deadline(), Some(Instant::from_micros(1_500)));
+        around.micros = 1_400;
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(ends(engine, &mut around), []);
+        around.micros = 1_500;
+        let _ = engine.due(&mut around.turn());
+        let over = [End::Frame(1, FrameEnd::NotSent(Unsent::Over))];
+        assert_eq!(ends(engine, &mut around), over);
+        assert!(sent(&around).is_empty());
+        assert!(engine.parts.0.unlinked(A));
+    });
+}
+
+/// A network that closes waits for nobody: what waits for a client that sleeps goes at the word, a farewell or a message, and
+/// what comes behind it is not kept. The client's data is.
+#[test]
+fn nothing_waits_in_a_network_that_closes() {
+    for message_waits in [false, true] {
+        on_clients(|engine, mut around| {
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            around.net.offer(1, UP0, CLIENT_A);
+            let _ = engine.offered(&mut around.turn());
+            if message_waits {
+                message(engine, &mut around, 7, 1_000_000);
+            } else {
+                farewell(engine, &mut around, 7, 1_000_000);
+            }
+            assert!(sent(&around).is_empty());
+            closes(engine, &mut around);
+            assert_eq!(ends(engine, &mut around), [End::Closes]);
+            assert_eq!(sent(&around), [7]);
+            for _ in 0..2 {
+                answers(engine, &mut around, Air::NoAck);
+            }
+            let unheard = [End::Frame(0, FrameEnd::NotAcknowledged)];
+            assert_eq!(ends(engine, &mut around), unheard, "by its plan of two");
+            farewell(engine, &mut around, 8, 1_000_000);
+            assert!(ends(engine, &mut around).is_empty());
+            assert_eq!(sent(&around), [7, 7, 8]);
+        });
+    }
 }
 
 /// The question that a poll was to bring is over in the poll's own section: the data answers it there.
@@ -736,6 +976,61 @@ fn a_watch_is_of_one_client() {
         assert_eq!(
             ends(engine, &mut around),
             [End::Unlinked(1), End::Watched(1, Watched::Over)]
+        );
+    });
+}
+
+/// A client whose agreement has a time, and nothing else, is asked for its time alone; at that time its watch says
+/// so, and as it is changed meanwhile it is looked at again.
+#[test]
+fn a_client_with_a_time_alone_is_asked_for_its_time() {
+    on_clients(|engine, mut around| {
+        let mut data = ap_flowing(engine);
+        let PeerPlace::Linked(mut linked) = data.client(A) else {
+            panic!("the client is linked");
+        };
+        let NamePlace::Unnamed(tids) = linked.naming() else {
+            panic!("no TID is named");
+        };
+        let _ = tids.name(UP0, &mut around.turn()).unwrap();
+        let after = Idleness::After(NonZeroTimeUnits::constant::<50>());
+        let window = Agreed::Window(BlockAckWindow::constant::<8>(), after);
+        let began = Instant::from_micros(around.micros);
+        tell(engine, &mut around, A, ClientWord::Agreement(UP0, window));
+        assert_eq!(ends(engine, &mut around), [End::Agreed(0)]);
+        let of = Priorities::EMPTY.with(UP0);
+        engine.watch(WatchCommand {
+            client: A,
+            ticket: (),
+            word: WatchWord { of },
+        });
+        let _ = engine.clients_follow(&mut around.turn());
+        // Once to see the watch, and once to have found it.
+        let asked = |engine: &Two<'_, '_>| {
+            let part = &engine.parts.0;
+            (part.looks().has(A.index()), part.times().has(A.index()))
+        };
+        for _ in 0..2 {
+            let _ = engine.round(&mut around.turn());
+        }
+        assert_eq!(asked(engine), (false, true));
+        let until = engine.deadline().unwrap();
+        assert!(until >= began.saturating_add(Duration::from_micros(51_200)));
+
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(asked(engine), (true, true), "it sleeps");
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+        for _ in 0..2 {
+            let _ = engine.round(&mut around.turn());
+        }
+        assert_eq!(asked(engine), (false, true));
+
+        around.micros = until.as_micros();
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(
+            ends(engine, &mut around),
+            [End::Watched(0, Watched::Idle(of))]
         );
     });
 }

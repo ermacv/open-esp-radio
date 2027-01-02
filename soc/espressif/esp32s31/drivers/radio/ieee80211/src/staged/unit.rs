@@ -7,7 +7,7 @@ use crate::walk::Place;
 use oer_portable_memory_dma::arena::{Held, Home, Loan};
 use oer_portable_values_bounded::Length;
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room;
+use oer_protocols_ieee80211_transmit_book::Room;
 
 use crate::received::HEADER;
 
@@ -45,6 +45,10 @@ impl<const L: usize> LongHeld<L> {
 
 impl<const L: usize> Drop for LongHeld<L> {
     fn drop(&mut self) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "its destructor gives the place away"
+        )]
         if let Some(place) = self.place.take() {
             place.hand_in();
         }

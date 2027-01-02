@@ -44,7 +44,7 @@ fn test_support_breaches(
     let entries = dependency_entries(manifest, workspace);
     for (alias, package, _) in &entries {
         // A host tool reaches no image: it takes test support as a normal
-        // dependency (`tools/vendor/run` runs the HAL's models).
+        // dependency (`tools/vendor/run` runs the root's models).
         if !matches!(
             role_of_package(package),
             Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
@@ -129,7 +129,7 @@ fn no_product_package_takes_test_support() {
     for from in [
         Role::Facts,
         Role::Pac,
-        Role::Hal,
+        Role::Root,
         Role::HardwareDriver,
         Role::ChipAdapter,
         Role::CoreSidePolicy,
@@ -143,6 +143,7 @@ fn no_product_package_takes_test_support() {
         Role::HilBinding,
         Role::HilChipAgent,
         Role::HilImage,
+        Role::HilPlan,
         Role::Bridge,
         Role::TestSupport,
     ] {
@@ -155,8 +156,8 @@ fn no_product_package_takes_test_support() {
     ));
     assert!(!role_allows(
         Role::TestSupport,
-        Role::Hal,
-        "soc/espressif/esp32s31/hal"
+        Role::Root,
+        "soc/espressif/esp32s31/root"
     ));
 }
 
@@ -164,7 +165,7 @@ fn no_product_package_takes_test_support() {
 fn a_test_support_edge_or_feature_outside_tests_is_refused() {
     let workspace = toml::Value::Table(toml::Table::new());
     let role_of = |name: &str| (name == "support").then_some(Role::TestSupport);
-    let hal = "soc/espressif/esp32s31/hal";
+    let hal = "soc/espressif/esp32s31/root";
     let breaches = |path: &str, source: &str| {
         let manifest: toml::Value = toml::from_str(source).expect("manifest");
         test_support_breaches(path, &manifest, &workspace, role_of)
@@ -219,7 +220,7 @@ below = { path = "b", features = ["test-support"] }
 below = { path = "b", features = ["test-support"] }
 "#
         ),
-        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/root: below is taken with test-support"]
     );
     assert_eq!(
         breaches(
@@ -234,8 +235,8 @@ below = { path = "b" }
 "#
         ),
         [
-            "soc/espressif/esp32s31/hal: default contains test-support",
-            "soc/espressif/esp32s31/hal: feature host enables below/test-support"
+            "soc/espressif/esp32s31/root: default contains test-support",
+            "soc/espressif/esp32s31/root: feature host enables below/test-support"
         ]
     );
     let inherited = toml::Value::Table(
@@ -246,7 +247,7 @@ below = { path = "b" }
         toml::from_str("[build-dependencies]\nbelow = { workspace = true }").expect("manifest");
     assert_eq!(
         test_support_breaches(hal, &manifest, &inherited, role_of),
-        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/root: below is taken with test-support"]
     );
     // A host tool and a test-support package take a dependency's
     // test-support; a product package with the same entry does not.
@@ -267,7 +268,7 @@ below = { path = "b", features = ["test-support"] }
     assert!(breaches("portable/machine/model", takes).is_empty());
     assert_eq!(
         breaches(hal, takes),
-        ["soc/espressif/esp32s31/hal: below is taken with test-support"]
+        ["soc/espressif/esp32s31/root: below is taken with test-support"]
     );
     assert_eq!(
         breaches("portable/machine/mmio", takes),
@@ -336,7 +337,7 @@ fn enables_feature_where(
 ///
 /// - a right of the radio's life is made only by the port contract's key,
 ///   which only an installation's mint hands out; the door is `forge`;
-/// - a parent of a child process is only what `oer-os-process`'s
+/// - a parent of a child process is only what `oer-host-os-process`'s
 ///   `route` hands a tool's `main`; the door is `Parent::test_owner`, and
 ///   `declared_dependencies.rs` finds no name of it outside test code.
 ///
@@ -351,7 +352,7 @@ fn a_right_is_forged_only_by_tests() {
             "oer-protocols-ieee80211-contracts-lower-mac",
             "test-support",
         ),
-        ("oer-os-process", "test-support"),
+        ("oer-host-os-process", "test-support"),
     ];
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
@@ -460,7 +461,7 @@ fn features_reaching(
     }
 }
 
-/// The HAL's `test-support` feature is the door of its host constructors,
+/// The root's `test-support` feature is the door of its host constructors,
 /// `RadioAccess::modelled` among them, which make what only an
 /// operation on the hardware may make. No normal or build dependency of
 /// any package turns it on, directly or through a feature of its own that
@@ -472,18 +473,18 @@ fn features_reaching(
 /// ([`reaches_the_image`]).
 #[test]
 fn the_hals_host_constructors_are_reached_only_by_tests() {
-    const HAL: &str = "oer-soc-espressif-esp32s31-hal";
+    const ROOT: &str = "oer-soc-espressif-esp32s31-root";
     const FEATURE: &str = "test-support";
     let root = root();
     let image = ImageTarget::of(&root);
     let workspace = read_toml(&root.join("Cargo.toml"));
     let workspace = &workspace["workspace"];
     let packages = packages(&root);
-    let reaching = features_reaching(&packages, (HAL, FEATURE));
+    let reaching = features_reaching(&packages, (ROOT, FEATURE));
     let mut found = Vec::new();
     let mut tests = 0;
     for (path, manifest) in &packages {
-        // A host tool runs the HAL's models on the host and reaches no
+        // A host tool runs the root's models on the host and reaches no
         // image (`tools/vendor/run`).
         let tool = role(path) == Some(Role::Tool);
         for (package, feature) in &reaching {
@@ -509,17 +510,17 @@ fn the_hals_host_constructors_are_reached_only_by_tests() {
                     !defaults.is_some_and(|defaults| defaults
                         .iter()
                         .any(|f| f.as_str() == Some(feature.as_str()))),
-                    "{package} turns {feature}, which reaches the HAL's {FEATURE}, on by default"
+                    "{package} turns {feature}, which reaches the root's {FEATURE}, on by default"
                 );
             }
         }
     }
     found.sort();
     found.dedup();
-    assert!(tests > 0, "no test turns the HAL's host constructors on");
+    assert!(tests > 0, "no test turns the root's host constructors on");
     assert!(
         found.is_empty(),
-        "a product reaches the HAL's host constructors: {found:?}"
+        "a product reaches the root's host constructors: {found:?}"
     );
 }
 

@@ -28,7 +28,7 @@ pub fn owner(path: &str) -> Option<Owner> {
 pub enum Group {
     /// The data engine's, and its protocol's.
     Engine,
-    /// The driver's, with the block, the ring's order, the book, the HAL and the interrupt's entry.
+    /// The driver's, with the block, the ring's order, the book, the blocks and the interrupt's entry.
     Driver,
     /// The bridge's between the engine and the network.
     Bridge,
@@ -45,7 +45,12 @@ pub fn group(path: &str) -> Option<Group> {
     let of = |beginnings: &[&str]| beginnings.iter().any(|of| path.starts_with(of));
     if of(&["oer_soc_espressif_family_platform_"]) {
         Some(Group::Platform)
-    } else if of(&["oer_soc_", "oer_ip_"]) {
+    } else if of(&[
+        "oer_soc_",
+        "oer_ip_",
+        // What every port keeps, on the port's side.
+        "oer_protocols_ieee80211_transmit_book",
+    ]) {
         Some(Group::Driver)
     } else if of(&["oer_protocols_bridges_"]) {
         Some(Group::Bridge)
@@ -75,7 +80,7 @@ mod tests {
     fn what_several_use_is_of_whoever_called_it() {
         for (path, of) in [
             (
-                "oer_soc_espressif_family_radio_ieee80211_transmit_book::Book::take",
+                "oer_protocols_ieee80211_transmit_book::Book::take",
                 Some(Group::Driver),
             ),
             (

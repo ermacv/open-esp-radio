@@ -21,6 +21,9 @@ pub(crate) enum ProtocolRole {
     /// owner of what a protocol installs and a backend programs.
     Contract,
     Port,
+    /// What the ports of a protocol keep alike whatever the chip, over the port and the
+    /// codec alone: a driver uses it, and no core knows it.
+    PortPart,
     Core,
     /// A backend conformance suite under `testing/`: cases and observation
     /// checks over the port, which backends and models run.
@@ -43,6 +46,7 @@ fn protocol_role(path: &str) -> Option<ProtocolRole> {
         // chip's driver or a host model fulfils.
         (Some("contracts"), "lower-mac") => return Some(ProtocolRole::Port),
         (Some("contracts"), _) => return Some(ProtocolRole::Contract),
+        (Some(_), "transmit-book") => return Some(ProtocolRole::PortPart),
         (Some("testing"), "conformance") => return Some(ProtocolRole::Conformance),
         (Some("testing"), "radios") => return Some(ProtocolRole::Radios),
         _ => {}
@@ -67,8 +71,11 @@ pub(crate) enum Role {
     Facts,
     /// The generated register model and its one claim.
     Pac,
-    /// Owners, partitions, typestate and single hardware atoms over the PAC.
-    Hal,
+    /// What a chip's code runs on: its harts, their interrupts, its clock and its reset, as the family's
+    /// contract asks for them. It stands on blocks and is given its parts by the root, above it.
+    ChipPlatform,
+    /// The chip's one claim and its split, and the blocks joined with what the chip has around them.
+    Root,
     /// `soc/<vendor>/<soc>/ip/*/block`: one IP block's devices and their atoms, each
     /// device over one PAC partition. It names no other block.
     ChipBlock,
@@ -86,17 +93,19 @@ pub(crate) enum Role {
     UnitDriver,
     /// A chip driver on `ip` alone: its sequence, waits and failure over its
     /// blocks' devices, given every wanted value by its caller. It names no
-    /// HAL item.
+    /// item of the root.
     IpDriver,
     /// The operations of a block or subsystem: sequences, waits, errors and
-    /// recovery, over a register port or HAL atoms. Family or chip.
+    /// recovery, over a register port or a block's atoms. Family or chip.
     HardwareDriver,
     /// A chip's implementation of a protocol port or a family engine contract
-    /// over its HAL: the protocol's backend on this chip.
+    /// over its root: the protocol's backend on this chip.
     ChipAdapter,
+    /// What joins a chip's drivers into one operation of the whole chip, which is no device's: its sleep.
+    ChipOperation,
     /// Family policy that sits above the backend with the protocol cores.
     CoreSidePolicy,
-    /// Family platform contracts that the HAL implements or names: the
+    /// Family platform contracts that a chip's platform implements or names: the
     /// platform port, the interrupt table and the staged layout.
     PlatformContract,
     /// Startup order, staging, entry, executor and the board's platform data.
@@ -120,6 +129,10 @@ pub(crate) enum Role {
     /// The HIL agent over the chip's composition: the console, the boot evidence and
     /// the boot's identity of an image and of a probe.
     HilChipAgent,
+    /// `hil/echo`: what the HIL images with a network have in common, over `oer`. It names no chip.
+    HilLibrary,
+    /// `hil/plan`: the numbers of the network of those images. It knows the network and no entry, no chip and no image.
+    HilPlan,
     /// A HIL test image.
     HilImage,
     Protocol(ProtocolRole),
@@ -209,19 +222,21 @@ pub(crate) fn role(path: &str) -> Option<Role> {
             Role::PlatformContract
         }
         // One chip.
-        ["soc", _, _, "knowledge"] => Role::Facts,
+        ["soc", _, _, "knowledge" | "layout"] => Role::Facts,
         ["soc", _, _, "pac"] => Role::Pac,
-        ["soc", _, _, "hal"] => Role::Hal,
-        // The radio's drivers stand on the HAL until its blocks have
+        ["soc", _, _, "platform"] => Role::ChipPlatform,
+        ["soc", _, _, "root"] => Role::Root,
+        // The radio's drivers stand on the root until its blocks have
         // devices; what serves a protocol's port is an adapter.
         ["soc", _, _, "drivers", "radio", "clocks" | "phy"] => Role::HardwareDriver,
         ["soc", _, _, "drivers", "radio", ..] => Role::ChipAdapter,
         ["soc", _, _, "drivers", _] => Role::IpDriver,
         ["soc", _, _, "composition"] => Role::Composition,
+        ["soc", _, _, "sleep"] => Role::ChipOperation,
         ["soc", _, _, "bootstrap"] => Role::Image,
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
-        ["soc", _, _, "platform", _] => Role::Platform,
+        ["soc", _, "family", "platform", _] | ["soc", _, _, "board"] => Role::Platform,
         // A protocol's name in a chip's root: the chip's side of it, joined over the composition.
         ["soc", _, _, "interrupt-table" | "ieee80211"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
@@ -237,10 +252,15 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["portable", group, ..] if PORTABLE_GROUPS.contains(group) => Role::Portable,
         ["hil", "agent"] => Role::HilChipAgent,
         ["hil", "services", _] => Role::HilBinding,
+        ["hil", "echo"] => Role::HilLibrary,
+        ["hil", "plan"] => Role::HilPlan,
         ["hil", "images", _] => Role::HilImage,
         ["hil", "probes", _] | ["examples", ..] => Role::Image,
         ["hil", "scenarios" | "host", _]
-        | ["tools" | "build" | "analysis" | "board" | "lab" | "os", ..] => Role::Tool,
+        | [
+            "tools" | "build" | "analysis" | "board" | "lab" | "host-os",
+            ..,
+        ] => Role::Tool,
         _ => return None,
     })
 }
@@ -249,7 +269,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
 /// the workspace package at `to_path` of role `to`. Roles outside `soc/`
 /// and HIL keep their own rules and are not limited here.
 pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
-    use ProtocolRole::{Cipher, Contract, Core, Port, Runtime, Wire};
+    use ProtocolRole::{Cipher, Contract, Core, Port, PortPart, Runtime, Wire};
     let family_driver = to == Role::HardwareDriver && to_path.starts_with("soc/espressif/family/");
     // What a driver or an adapter stands on.
     // What a line of the log is and the frame that carries it: formats, without the link.
@@ -260,7 +280,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         );
     let below_a_driver = matches!(
         to,
-        Role::Hal
+        Role::Root
+            | Role::ChipPlatform
             | Role::ChipBlock
             | Role::HardwareDriver
             | Role::PlatformContract
@@ -268,7 +289,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::ObservationContract
             | Role::SharedVocabulary
             | Role::Portable
-            | Role::Protocol(Wire | Port | Cipher | Contract)
+            | Role::Protocol(Wire | Port | PortPart | Cipher | Contract)
     );
     // A driver written over the places of its blocks names the chip's (`ChipPlaces`), its types' default.
     let names_its_places = to_path == "portable/machine/mmio";
@@ -276,7 +297,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     // the chip's drivers on its IP blocks among them.
     let assembled = matches!(
         to,
-        Role::Hal
+        Role::Root
+            | Role::ChipPlatform
             | Role::HardwareDriver
             | Role::UnitDriver
             | Role::IpDriver
@@ -317,7 +339,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::Unit => matches!(to, Role::Portable | Role::HardwareAccess | Role::UnitOrder),
         // A unit's driver knows its block alone.
         Role::UnitDriver => matches!(to, Role::Portable | Role::HardwareAccess | Role::Unit),
-        // A block stands on its PAC partitions alone: no other block, no HAL.
+        // A block stands on its PAC partitions alone: no other block, no root.
         Role::ChipBlock => matches!(
             to,
             Role::Pac | Role::Facts | Role::Portable | Role::HardwareAccess
@@ -337,6 +359,22 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::HardwareAccess
                 )
         }
+        // It knows the chip's drivers, and they do not know it. No radio's driver, no protocol and no platform.
+        Role::ChipOperation => {
+            family_driver
+                || matches!(
+                    to,
+                    Role::Root
+                        | Role::ChipPlatform
+                        | Role::IpDriver
+                        | Role::ChipBlock
+                        | Role::Unit
+                        | Role::UnitOrder
+                        | Role::Facts
+                        | Role::Portable
+                        | Role::HardwareAccess
+                )
+        }
         // The early writer's contract takes a line of the host link.
         Role::PlatformContract => {
             says_a_line
@@ -345,13 +383,25 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
                 )
         }
-        // The HAL implements the register ports of the family drivers; it
+        // It reaches its blocks by their atoms, and no driver, no root and no protocol.
+        Role::ChipPlatform => matches!(
+            to,
+            Role::Pac
+                | Role::ChipBlock
+                | Role::Unit
+                | Role::PlatformContract
+                | Role::Facts
+                | Role::Portable
+                | Role::HardwareAccess
+        ),
+        // The root implements the register ports of the family drivers; it
         // runs no chip driver and no protocol.
-        Role::Hal => {
+        Role::Root => {
             family_driver
                 || matches!(
                     to,
                     Role::Pac
+                        | Role::ChipPlatform
                         | Role::ChipBlock
                         | Role::Unit
                         | Role::PlatformContract
@@ -438,8 +488,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::HardwareAccess
                 )
         }
-        // A unit's block is reached through the HAL; the order over it names no register.
-        Role::Composition => assembled || to == Role::UnitOrder,
+        // A unit's block is reached through the root; the order over it names no register.
+        Role::Composition => assembled || matches!(to, Role::UnitOrder | Role::ChipOperation),
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
         // The table's rows hold what their handlers read, a unit's events among it. A protocol on the
@@ -449,6 +499,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 || matches!(
                     to,
                     Role::Composition
+                        | Role::ChipOperation
                         | Role::Application
                         | Role::Unit
                         | Role::ChipBlock
@@ -463,7 +514,8 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // the records' types, the platform places the console and names the
         // image, and `oer-portable-machine-riscv` raises the fault a test requests.
         // It serves one service, the profile, over the platform's sampler, whose type names
-        // the image's entry of the interrupt table.
+        // the image's entry of the interrupt table. Of an image with a radio it says in the link service's
+        // words what the radio's own record has, whose types the chip's composition of that radio names.
         Role::HilChipAgent => {
             matches!(
                 to,
@@ -476,11 +528,17 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     | Role::Portable
             ) || (to == Role::HardwareAccess && to_path == "portable/machine/riscv")
                 || to_path == "hil/services/profile"
+                || to_path == "hil/services/link"
+                || (to == Role::Application && to_path.ends_with("/ieee80211"))
         }
         // A bridge lies above the two sides that it joins, which know nothing of each other: it
         // stands on their codecs, on the traits of the engine's border and the port's
         // contract, and on the hand-over between their contexts. No role's machine, no core of the
         // network's and no runtime is below it.
+        Role::Protocol(PortPart) => matches!(
+            to,
+            Role::Protocol(Wire | Port) | Role::SharedVocabulary | Role::Portable
+        ),
         Role::Bridge => match to {
             Role::Protocol(Wire | Port) | Role::Portable => true,
             Role::Protocol(Core) => to_path == "protocols/ieee80211/core/datapath",
@@ -514,8 +572,19 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::HilAgent
                 | Role::HilProtocol
                 | Role::HostLink
+                | Role::HilLibrary
                 | Role::Portable
         ),
+        // Of what they have in common the entry and what the host asks of it.
+        Role::HilLibrary => matches!(
+            to,
+            Role::Application | Role::HilBinding | Role::HilPlan | Role::Portable
+        ),
+        // The network's core, its runtime and its formats, of all that the protocols share.
+        Role::HilPlan => {
+            to == Role::Portable
+                || (to == Role::SharedVocabulary && to_path.starts_with("protocols/network/"))
+        }
         Role::Protocol(_)
         | Role::SharedVocabulary
         | Role::HostLink
@@ -533,12 +602,14 @@ fn keeps_the_backend_rule(role: Role) -> bool {
         role,
         Role::Facts
             | Role::Pac
-            | Role::Hal
+            | Role::Root
+            | Role::ChipPlatform
             | Role::ChipBlock
             | Role::UnitDriver
             | Role::IpDriver
             | Role::HardwareDriver
             | Role::ChipAdapter
+            | Role::ChipOperation
             | Role::PlatformContract
             | Role::Platform
             | Role::ObservationContract
@@ -635,7 +706,7 @@ fn a_role_follows_from_the_path_alone() {
         "protocols/network/wire",
         "protocols/bridges/ieee80211-ethernet",
         "portable/values/wire",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
     ] {
         assert_eq!(protocol_role(path), None, "{path}");
     }
@@ -667,9 +738,15 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::CoreSidePolicy),
         ),
         (
-            "soc/espressif/family/radio/ieee80211/transmit-book",
+            "protocols/ieee80211/transmit-book",
+            Some(Role::Protocol(ProtocolRole::PortPart)),
+        ),
+        (
+            "soc/espressif/family/radio/coex",
             Some(Role::HardwareDriver),
         ),
+        ("soc/espressif/esp32s31/board", Some(Role::Platform)),
+        ("soc/espressif/esp32s31/layout", Some(Role::Facts)),
         (
             "soc/espressif/family/radio/policy",
             Some(Role::HardwareDriver),
@@ -684,11 +761,13 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::Platform),
         ),
         ("portable/time/model", Some(Role::TestSupport)),
-        ("os/process", Some(Role::Tool)),
+        ("host-os/process", Some(Role::Tool)),
         // A folder no rule knows gives no role, whatever its last word is.
         ("soc/espressif/esp32s31/new/driver", None),
         ("portable/new/wire", None),
         ("new/hal", None),
+        ("hil/echo", Some(Role::HilLibrary)),
+        ("hil/plan", Some(Role::HilPlan)),
         ("hil/images/aes", Some(Role::HilImage)),
         ("hil/new", None),
         ("hil/probes/esp32s31-hart-1", Some(Role::Image)),
@@ -837,10 +916,10 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
         &[
             (Role::SharedVocabulary, "protocols/radio/regulatory", true),
             (Role::Portable, "portable/memory/placement", true),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/transmit-book",
+                "soc/espressif/family/radio/coex",
                 false,
             ),
             (
@@ -857,10 +936,10 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/transmit-book",
+                "soc/espressif/family/radio/coex",
                 false,
             ),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
         ],
     );
     assert_role_cases(
@@ -877,17 +956,56 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
                 "soc/espressif/family/platform/runtime",
                 false,
             ),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
         ],
     );
 }
 
 #[test]
-fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
+fn what_the_code_runs_on_stands_on_blocks_and_knows_no_root() {
+    assert_eq!(
+        role("soc/espressif/esp32s31/platform"),
+        Some(Role::ChipPlatform)
+    );
     assert_role_cases(
-        Role::Hal,
+        Role::ChipPlatform,
         &[
             (Role::Pac, "soc/espressif/esp32s31/pac", true),
+            (
+                Role::ChipBlock,
+                "soc/espressif/esp32s31/ip/interrupt-core/block",
+                true,
+            ),
+            (Role::Unit, "ip/riscv/clic/block", true),
+            (
+                Role::PlatformContract,
+                "soc/espressif/family/contracts/platform",
+                true,
+            ),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
+            (
+                Role::IpDriver,
+                "soc/espressif/esp32s31/drivers/cache",
+                false,
+            ),
+            (Role::HardwareDriver, "soc/espressif/family/boot", false),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/executor",
+                false,
+            ),
+            (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
+        ],
+    );
+}
+
+#[test]
+fn the_root_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
+    assert_role_cases(
+        Role::Root,
+        &[
+            (Role::Pac, "soc/espressif/esp32s31/pac", true),
+            (Role::ChipPlatform, "soc/espressif/esp32s31/platform", true),
             (
                 Role::PlatformContract,
                 "soc/espressif/family/contracts/platform",
@@ -940,12 +1058,36 @@ fn the_early_writer_takes_a_line_and_no_link() {
 }
 
 #[test]
-fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
+fn a_port_s_part_knows_the_port_and_no_chip() {
+    assert_role_cases(
+        Role::Protocol(ProtocolRole::PortPart),
+        &[
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                true,
+            ),
+            (PROTOCOL_WIRE, "protocols/ieee80211/wire", true),
+            (Role::Portable, "portable/memory/dma", true),
+            (PROTOCOL_CORE, "protocols/ieee80211/core/datapath", false),
+            (Role::Unit, "ip/espressif/wifi-mac/block", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
+        ],
+    );
+}
+
+#[test]
+fn drivers_and_adapters_stand_on_the_root_and_the_port_never_above_it() {
     let below = [
-        (Role::Hal, "soc/espressif/esp32s31/hal", true),
+        (Role::Root, "soc/espressif/esp32s31/root", true),
         (
             Role::HardwareDriver,
-            "soc/espressif/family/radio/ieee80211/transmit-book",
+            "soc/espressif/family/radio/coex",
+            true,
+        ),
+        (
+            Role::Protocol(ProtocolRole::PortPart),
+            "protocols/ieee80211/transmit-book",
             true,
         ),
         (
@@ -1000,13 +1142,13 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
 }
 
 #[test]
-fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() {
+fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_root() {
     assert_role_cases(
         Role::CoreSidePolicy,
         &[
             (PROTOCOL_CORE, "protocols/ieee80211/core/upper-mac", true),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
         ],
     );
     assert_role_cases(
@@ -1023,7 +1165,7 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
                 "soc/espressif/esp32s31/drivers/radio/phy",
                 false,
             ),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
             (
                 Role::ChipAdapter,
                 "soc/espressif/esp32s31/drivers/radio/ieee80211",
@@ -1036,6 +1178,59 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
             ),
         ],
     );
+}
+
+#[test]
+fn an_operation_of_the_chip_joins_its_drivers_and_no_radio_stands_on_it() {
+    assert_eq!(
+        role("soc/espressif/esp32s31/sleep"),
+        Some(Role::ChipOperation)
+    );
+    assert_role_cases(
+        Role::ChipOperation,
+        &[
+            (Role::Root, "soc/espressif/esp32s31/root", true),
+            (Role::IpDriver, "soc/espressif/esp32s31/drivers/psram", true),
+            (Role::ChipBlock, "soc/espressif/esp32s31/ip/pmu/block", true),
+            (Role::UnitOrder, "ip/espressif/systimer/access-order", true),
+            (Role::HardwareDriver, "soc/espressif/family/boot", true),
+            (Role::Pac, "soc/espressif/esp32s31/pac", false),
+            (
+                Role::HardwareDriver,
+                "soc/espressif/esp32s31/drivers/radio/phy",
+                false,
+            ),
+            (
+                Role::ChipAdapter,
+                "soc/espressif/esp32s31/drivers/radio/session",
+                false,
+            ),
+            (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/executor",
+                false,
+            ),
+            (
+                Role::Composition,
+                "soc/espressif/esp32s31/composition",
+                false,
+            ),
+        ],
+    );
+    const SLEEP: &str = "soc/espressif/esp32s31/sleep";
+    for from in [Role::Composition, Role::Application] {
+        assert!(role_allows(from, Role::ChipOperation, SLEEP), "{from:?}");
+    }
+    for from in [
+        Role::ChipAdapter,
+        Role::HardwareDriver,
+        Role::IpDriver,
+        Role::Root,
+        Role::Platform,
+    ] {
+        assert!(!role_allows(from, Role::ChipOperation, SLEEP), "{from:?}");
+    }
 }
 
 #[test]
@@ -1065,7 +1260,7 @@ fn only_a_composition_assembles_runtimes_and_backends() {
     for keeps in [
         Role::Facts,
         Role::Pac,
-        Role::Hal,
+        Role::Root,
         Role::HardwareDriver,
         Role::ChipAdapter,
         Role::PlatformContract,
@@ -1110,7 +1305,7 @@ fn an_observation_contract_names_values_and_no_owner() {
             (PROTOCOL_WIRE, "protocols/ieee80211/wire", true),
             (PROTOCOL_CORE, "protocols/ieee80211/core/roles/sta", false),
             (PROTOCOL_RUNTIME, "protocols/ieee80211/runtime", false),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
             (
                 Role::ChipAdapter,
                 "soc/espressif/esp32s31/drivers/radio/ieee80211",
@@ -1137,7 +1332,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
                 "protocols/ieee80211/contracts/lower-mac",
                 false,
             ),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
         ],
     );
     assert_role_cases(
@@ -1172,7 +1367,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
             (Role::HardwareAccess, "portable/machine/riscv", true),
             (Role::HardwareAccess, "portable/machine/mmio", false),
             (Role::HilBinding, "hil/services/example", false),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
         ],
     );
     assert_role_cases(
@@ -1183,7 +1378,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
             (Role::Portable, "portable/memory/placement", true),
             (Role::Portable, "portable/time/values", true),
             (Role::Portable, "portable/time/contracts/clock", false),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
             (
                 Role::ChipAdapter,
                 "soc/espressif/esp32s31/drivers/radio/ieee80211",
@@ -1192,9 +1387,27 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
         ],
     );
     assert_role_cases(
+        Role::HilPlan,
+        &[
+            (Role::SharedVocabulary, "protocols/network/core", true),
+            (Role::SharedVocabulary, "protocols/network/runtime", true),
+            (Role::SharedVocabulary, "protocols/radio/regulatory", false),
+            (Role::Portable, "portable/time/values", true),
+            (Role::Application, "oer", false),
+            (Role::HilLibrary, "hil/echo", false),
+            (
+                Role::Composition,
+                "soc/espressif/esp32s31/composition",
+                false,
+            ),
+        ],
+    );
+    assert_role_cases(Role::HilLibrary, &[(Role::HilPlan, "hil/plan", true)]);
+    assert_role_cases(
         Role::HilImage,
         &[
             (Role::Application, "oer", true),
+            (Role::HilPlan, "hil/plan", false),
             (Role::HilBinding, "protocols/ieee80211/hil", true),
             (Role::HilChipAgent, "hil/agent", true),
             (
@@ -1212,7 +1425,7 @@ fn hil_roles_keep_radio_out_of_the_framework_and_images_on_oer() {
                 "protocols/radio/instrumentation",
                 false,
             ),
-            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (Role::Root, "soc/espressif/esp32s31/root", false),
             (Role::Pac, "soc/espressif/esp32s31/pac", false),
             (
                 Role::HardwareDriver,
@@ -1256,8 +1469,8 @@ adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211", vers
 "#,
             ),
             ..member(
-                "soc/espressif/esp32s31/hal",
-                "oer-soc-espressif-esp32s31-hal",
+                "soc/espressif/esp32s31/root",
+                "oer-soc-espressif-esp32s31-root",
                 Built::Library,
                 &[],
             )
@@ -1284,7 +1497,7 @@ adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211", vers
             "hil/images/aes",
             "oer-firmware-hil-esp32s31",
             Built::Executable,
-            &["oer-soc-espressif-esp32s31-hal"],
+            &["oer-soc-espressif-esp32s31-root"],
         ),
         // A package without a listed role is the completeness rule's failure,
         // not an allowed edge.
@@ -1300,10 +1513,10 @@ adapter = { package = "oer-soc-espressif-esp32s31-drivers-radio-ieee80211", vers
         forbidden_edges(&members, outside_its_role),
         BTreeSet::from([
             edge(
-                "soc/espressif/esp32s31/hal",
+                "soc/espressif/esp32s31/root",
                 "soc/espressif/esp32s31/drivers/radio/phy"
             ),
-            edge("hil/images/aes", "soc/espressif/esp32s31/hal"),
+            edge("hil/images/aes", "soc/espressif/esp32s31/root"),
         ])
     );
 }
@@ -1330,7 +1543,7 @@ fn a_bridge_stands_on_the_borders_of_its_two_sides_and_on_neither_side() {
         "protocols/ieee80211/runtime",
         "protocols/network/core",
         "protocols/network/runtime",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
         "soc/espressif/family/interrupt-table",
         "soc/espressif/family/platform/executor",
         "soc/espressif/esp32s31/composition",

@@ -25,11 +25,13 @@ use oer_protocols_ieee80211_wire::security::LinkProtection;
 use super::keys::PeerKey;
 use super::part::BothAddresses;
 use super::{
-    Carriage, Carrying, GroupKey, HeldFor, Kept, NamedBss, Readers, Retrieval, Silence, Sleep,
+    Carriage, Carrying, GroupKey, HeldFor, Kept, Letter, NamedBss, Readers, Retrieval, Silence,
+    Sleep,
 };
 use crate::names::PeerOf;
 use crate::plane::{AsksAgain, DataPlane, Linked, TxWindow, is_here};
 use oer_protocols_ieee80211_contracts_lower_mac::RxMetadata;
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerTable;
 use oer_protocols_ieee80211_wire::channel::Channel;
 
 /// The linked peers of an interface, as a receive round reads them.
@@ -44,8 +46,10 @@ pub(super) struct Senders<
     const GROUPS: usize,
 > {
     pub(super) at: At,
+    /// The BSS that a station's receive rule names. Lent: a copy of it a round is some 500 instructions.
+    pub(super) bss: Option<&'a NamedBss>,
     pub(super) plane: &'a mut DataPlane<'r, K, Kept<Pace>, I, COUNT>,
-    pub(super) keys: &'a mut [Occupied<'r, PeerKey<'id, I>>; COUNT],
+    pub(super) keys: &'a mut PeerTable<[Occupied<'r, PeerKey<'id, I>>; COUNT], COUNT>,
     pub(super) groups: &'a mut [Occupied<'r, GroupPlace<'id, I, GroupKey>>; GROUPS],
 }
 
@@ -288,6 +292,12 @@ impl OwnAddresses {
         };
         let header = match view.head {
             RxHead::Frame(header) => header,
+            // An access point's alone, and nobody's who says that he is we.
+            RxHead::Keyless(header) => {
+                let to_ours = access_point(header.receiver) && header.control.ds() == 1;
+                return (to_ours && ours(header.transmitter).is_none())
+                    .then_some(Readers::One(VifRole::AccessPoint));
+            }
             RxHead::Control(_) => {
                 let polled =
                     PsPoll::parse(view.bytes).map(|poll| (poll.receiver, poll.transmitter));
@@ -350,8 +360,6 @@ fn is_public(header: &RxHeader, octets: &[u8]) -> bool {
 #[derive(Clone, Copy)]
 pub(super) struct At {
     pub(super) own: IndividualAddress,
-    /// The BSS that a station's receive rule names.
-    pub(super) bss: NamedBss,
     /// What that rule is, which says how the interface's links are protected.
     pub(super) rule: RuleIs,
 }
@@ -423,9 +431,17 @@ where
             carriage: &mut linked.kept.carriage,
             let_go: &mut linked.let_go,
             windows: &mut linked.link.windows,
-            pairwise: &mut *peer.index().slot(self.keys),
+            pairwise: &mut *self.keys.change(peer.index()),
             groups: self.groups,
         })
+    }
+
+    /// Nothing, or that `address` has no link.
+    fn stranger(&mut self, address: Eui48) -> Option<Hears> {
+        match self.plane.at_mut(address) {
+            Some(_) => None,
+            None => IndividualAddress::new(address).map(Hears::Stranger),
+        }
     }
 
     /// What a frame says of its sender, beside its own way: of a client where it is, and of a station's
@@ -445,8 +461,16 @@ where
         let own = self.at.own();
         let header = match view.head {
             RxHead::Frame(header) => header,
+            // In the name of one that has a link it says nothing: it may be forged, or the first under a key that is
+            // not installed yet.
+            RxHead::Keyless(header) => return self.stranger(header.transmitter),
             RxHead::Control(_) => {
-                let poll = PsPoll::parse(view.bytes).filter(|poll| poll.receiver == own)?;
+                let Some(poll) = PsPoll::parse(view.bytes).filter(|poll| poll.receiver == own)
+                else {
+                    return parse_compressed_block_ack_request(view.bytes)
+                        .filter(|request| request.receiver == own)
+                        .and_then(|request| self.stranger(request.transmitter));
+                };
                 return match self.plane.at_mut(poll.transmitter) {
                     Some((peer, linked)) => {
                         linked.kept.heard = now;
@@ -480,6 +504,9 @@ where
         // frame to an access point that its sender is not associated with the
         // bit is reserved (9.2.4.1.7), and who asks to join says that it is not.
         if header.control.more_fragments() || asks_to_join(header.control.fields()) {
+            if asks_to_join(header.control.fields()) {
+                linked.kept.asks_to_join();
+            }
             return None;
         }
         match (
@@ -490,6 +517,7 @@ where
                 linked.kept.sleep = Sleep::Asleep {
                     since: now,
                     poll: Retrieval::Nothing,
+                    letter: Letter::Nothing,
                 };
                 None
             }
@@ -498,7 +526,11 @@ where
                 linked.goes_from(now);
                 Some(Hears::Goes)
             }
-            (true, Sleep::Asleep { .. }) | (false, Sleep::Awake) => None,
+            (true, Sleep::Asleep { .. }) => {
+                linked.kept.sleeps_on();
+                None
+            }
+            (false, Sleep::Awake) => None,
         }
     }
 }
@@ -507,7 +539,7 @@ where
 pub(super) enum Hears {
     /// It woke, or polled, or our access point is where the station went: something may go.
     Goes,
-    /// Data or a PS-Poll came from an address that has no link.
+    /// Data, a PS-Poll or a BlockAckReq came from an address that has no link.
     Stranger(IndividualAddress),
 }
 

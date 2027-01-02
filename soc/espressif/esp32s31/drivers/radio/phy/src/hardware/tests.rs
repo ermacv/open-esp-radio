@@ -36,7 +36,7 @@ fn image<const N: usize>() -> Image<N> {
     }
 }
 
-/// The entries of [`image`] from the memory's entry `first`, by the HAL's operation.
+/// The entries of [`image`] from the memory's entry `first`, by the block's operation.
 fn vendor_bank(
     hardware: &mut impl crate::registers::access::SharedPhyAccess,
     first: u8,
@@ -492,7 +492,7 @@ fn the_transmit_capacitance_is_command_slot_one_to_txrf_register_2() {
         |hardware| {
             crate::registers::analog_bus(hardware).write_command_slot(
                 oer_portable_values_bounded::Index::constant::<1>(),
-                oer_soc_espressif_esp32s31_hal::analog_i2c::Address::new(0x6b, 2),
+                oer_soc_espressif_esp32s31_root::analog_i2c::Address::new(0x6b, 2),
                 0x9c,
             );
         },

@@ -28,9 +28,13 @@ pub enum Asks {
     Unlinks,
     Is(StationIs),
     /// What the engine keeps until there is something to say.
+    /// It waits for the air to rest.
+    Idles,
     Watches,
     /// The same of a client of our network.
     WatchesAClient,
+    /// A frame, which waits for a client that sleeps.
+    ToAClient,
     Another,
 }
 
@@ -39,7 +43,9 @@ pub enum Asks {
 pub enum EndOf {
     Is(FrameEnd),
     Watched,
+    Idle,
     WatchedAClient,
+    ToAClient,
     Another,
 }
 
@@ -57,7 +63,16 @@ enum Radio {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Whose {
     Station,
+    /// It stays on its channel with RF closed.
+    Sleeps,
     All,
+}
+
+/// How the clients of a network of ours are in a meeting.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Clients {
+    Listen,
+    Sleep,
 }
 
 /// Where the access point believes the station to be.
@@ -80,6 +95,11 @@ pub struct Rules {
     out: usize,
     /// A watch among them did not end: it may wait for as long as its link.
     watches: bool,
+    /// The engine waits for the air to rest, for some milliseconds: no rest of a turn ends it.
+    idles: bool,
+    /// Whether the clients of our network sleep, and the frames of its controller that wait for one.
+    clients: Clients,
+    kept: usize,
     /// The same of our network's clients.
     of_clients: usize,
     links: bool,
@@ -98,6 +118,8 @@ pub struct Seen {
     pub halts: usize,
     /// The moves of a station that has a link.
     pub leaves: usize,
+    /// The sleeps that were ordered.
+    pub slept: usize,
     /// Those of them that ended without the radio having been there.
     pub stayed: usize,
     /// The runs that ended with a move.
@@ -105,13 +127,16 @@ pub struct Seen {
 }
 
 impl Rules {
-    pub fn new(tickets: usize) -> Self {
+    pub fn new(tickets: usize, clients: Clients) -> Self {
         Self {
             given: (0, 0),
             tickets,
             radio: Radio::Off,
             out: 0,
             watches: false,
+            idles: false,
+            clients,
+            kept: 0,
             of_clients: 0,
             links: false,
             sleep: Sleep::Awake,
@@ -170,7 +195,12 @@ impl Rules {
                     Radio::Runs,
                     "M1 a move beside another, or without a run"
                 );
-                if let Move::Station { .. } = to {
+                if let Move::Sleep { .. } = to {
+                    let heard = Sleep::Told(FrameEnd::Delivered);
+                    assert_eq!(self.sleep, heard, "M4 nobody heard that the radio sleeps");
+                    self.seen.slept += 1;
+                    Radio::Moves(Whose::Sleeps)
+                } else if let Move::Station { .. } = to {
                     if self.links {
                         let heard = Sleep::Told(FrameEnd::Delivered);
                         assert_eq!(self.sleep, heard, "M2 nobody heard that the station leaves");
@@ -199,7 +229,9 @@ impl Rules {
         let was = self.radio;
         self.radio = match ended {
             RadioAnswer::Started => Radio::Runs,
-            RadioAnswer::Moved { .. } | RadioAnswer::NotMoved(NotMoved::Stays(_)) => Radio::Runs,
+            RadioAnswer::Moved { .. }
+            | RadioAnswer::Slept { .. }
+            | RadioAnswer::NotMoved(NotMoved::Stays(_)) => Radio::Runs,
             RadioAnswer::NotStarted(_) | RadioAnswer::NotMoved(_) | RadioAnswer::Halted => {
                 Radio::Off
             }
@@ -244,7 +276,9 @@ impl Rules {
                 self.sleep = Sleep::Says(is);
             }
             Asks::Watches => self.watches = true,
+            Asks::Idles => self.idles = true,
             Asks::WatchesAClient => self.of_clients += 1,
+            Asks::ToAClient => self.kept += 1,
             Asks::Another => {}
         }
     }
@@ -261,7 +295,9 @@ impl Rules {
                 };
             }
             EndOf::Watched => self.watches = false,
+            EndOf::Idle => self.idles = false,
             EndOf::WatchedAClient => self.of_clients -= 1,
+            EndOf::ToAClient => self.kept -= 1,
             EndOf::Another => {}
         }
     }
@@ -270,8 +306,18 @@ impl Rules {
     pub fn rest(&self, runs: bool) {
         let on = matches!(self.radio, Radio::Runs | Radio::Moves(_));
         assert_eq!(on, runs, "C5 they differ of the radio: {self:?}");
-        let watches = usize::from(self.watches && self.links) + self.of_clients;
-        assert_eq!(self.out, watches, "C5 a command did not end: {self:?}");
+        let watches = usize::from(self.watches && self.links)
+            + usize::from(self.idles && self.links)
+            + self.of_clients;
+        let kept = match self.clients {
+            Clients::Listen => 0,
+            Clients::Sleep => self.kept,
+        };
+        let waits = watches..=watches + kept;
+        assert!(
+            waits.contains(&self.out),
+            "C5 a command did not end: {self:?}"
+        );
         if self.radio == Radio::Runs {
             assert!(
                 matches!(self.sleep, Sleep::Awake | Sleep::Told(FrameEnd::Delivered)),

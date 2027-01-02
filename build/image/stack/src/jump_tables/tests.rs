@@ -104,6 +104,65 @@ fn a_table_of_one_function_is_accepted_whatever_reads_it() {
     assert_eq!(refused(&view, &analysis(Dispatcher::default())), None);
 }
 
+/// The view of the table whose address the other function makes too, by `symbol` at `value`.
+fn also_made_by_another(symbol: Option<LinkedSymbol<'_>>, value: u32) -> View {
+    let mut made = vec![(MADE, TABLE)];
+    if makes_an_address(Role::AbsoluteHigh, symbol.as_ref(), at(value)) {
+        made.push((OTHER + 8, value));
+    }
+    view(Some(ARMS.to_vec()), made)
+}
+
+fn symbol(name: &str, section: Option<oer_analysis_elf::SectionIndex>) -> LinkedSymbol<'_> {
+    LinkedSymbol {
+        index: oer_analysis_elf::SymbolIndex::new(1),
+        name,
+        address: TABLE.into(),
+        size: 0,
+        kind: oer_analysis_elf::SymbolKind::Unknown,
+        defined: true,
+        global: section.is_none(),
+        weak: false,
+        section,
+    }
+}
+
+/// A region that begins with a table: its copy names the region's start, at the table's address.
+#[test]
+fn a_bound_of_the_layout_on_a_tables_first_word_is_no_use_of_the_table() {
+    let bound = symbol("__runtime_critical_data_start", None);
+    let view = also_made_by_another(Some(bound), TABLE);
+    assert_eq!(refused(&view, &analysis(Dispatcher::default())), None);
+}
+
+#[test]
+fn a_table_that_another_function_names_is_refused() {
+    let in_section = Some(oer_analysis_elf::SectionIndex::new(2));
+    let bound = symbol("__runtime_critical_data_start", None);
+    let section = LinkedSymbol {
+        kind: oer_analysis_elf::SymbolKind::Section,
+        ..symbol("", in_section)
+    };
+    let unknown = LinkedSymbol {
+        defined: false,
+        ..symbol("elsewhere", None)
+    };
+    for (what, symbol, value) in [
+        ("its label", Some(symbol(".LJTI0_0", in_section)), TABLE),
+        ("its section", Some(section), TABLE),
+        ("what is not defined", Some(unknown), TABLE),
+        ("a place behind a bound", Some(bound), TABLE + 4),
+        ("nothing", None, TABLE),
+    ] {
+        let view = also_made_by_another(symbol, value);
+        let detail = refused(&view, &analysis(Dispatcher::default()));
+        assert!(
+            detail.is_some_and(|detail| detail.contains("outside `dispatcher`")),
+            "{what}"
+        );
+    }
+}
+
 #[test]
 fn a_table_whose_words_are_not_read_only_is_refused() {
     let view = view(None, vec![(MADE, TABLE)]);

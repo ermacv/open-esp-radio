@@ -544,7 +544,7 @@ impl<'w, 'id> World<'w, 'id> {
         }
         self.keys_told = key_ends(&self.around).len();
         // A key that waited and does not come is written by nobody.
-        if self.engine.parts.0.keys[0].is() != KeyIs::Writing {
+        if self.engine.parts.0.keys.place(Index::residue(0)).is() != KeyIs::Writing {
             self.keying = Awaited::No;
         }
         let named = self.engine.parts.0.number_of(PeerOf::ACCESS_POINT);

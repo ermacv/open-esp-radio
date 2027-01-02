@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-use crate::hot::Place;
+use crate::sram_reach::Place;
 
 /// The listed items of a kind the interrupt stack's report prints at most.
 pub const SHOWN: usize = 10;

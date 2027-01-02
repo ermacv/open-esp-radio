@@ -4,6 +4,8 @@
 //!
 //! What is out says what is on its way: the machine keeps no second record of it.
 
+use core::mem::MaybeUninit;
+
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length};
@@ -22,7 +24,7 @@ use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::AP_FRAME_CAPACITY;
-use super::run::NetworkKey;
+use super::renewal::NetworkKey;
 use crate::client::{Lies, Ready, Told};
 
 /// What an access point shares with its engine.
@@ -45,27 +47,26 @@ pub(super) type QueryTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPoin
 /// Of a watch.
 pub(super) type WatchTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Watch;
 
-/// The tickets of a client's place and the places in which its link and its key cross.
-pub struct ClientPermits<T: AccessPointTypes> {
-    pub word: ClientTicket<T>,
-    pub query: QueryTicket<T>,
-    pub watch: WatchTicket<T>,
-    pub link: EmptyClientRoom,
-    pub key: EmptyKeyRoom,
+/// The tickets of the three lanes of the clients, one a client in each.
+pub struct ClientTickets<T: AccessPointTypes, const CLIENTS: usize> {
+    pub words: [ClientTicket<T>; CLIENTS],
+    pub queries: [QueryTicket<T>; CLIENTS],
+    pub watches: [WatchTicket<T>; CLIENTS],
 }
 
-/// The tickets of an access point's lanes, the blocks of its frames and the places of what crosses,
-/// which lie in statics: the composition gives them with the lanes, and an idle access point gives
-/// them back ([`AccessPoint::give`](super::AccessPoint::give)).
-pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+/// The places in which a client's link and its key cross, one of each a client.
+pub struct ClientRooms<const CLIENTS: usize> {
+    pub links: [EmptyClientRoom; CLIENTS],
+    pub keys: [EmptyKeyRoom; CLIENTS],
+}
+
+/// What an access point is given of the BSS's: the tickets of its lane, the blocks of its frames, for the program's
+/// life, the places in which its facts and the key of its group cross, and the right to ask the curve's engine.
+pub struct BssPermits<T: AccessPointTypes, K: 'static> {
     pub tickets: BssTickets<BssTicket<T>>,
-    /// The blocks of its frames, the access point's for the program's life.
     pub blocks: [T::Block; GIVEN_FRAMES],
     pub bss: EmptyBssRoom<K>,
-    /// The place in which the key of its group crosses.
     pub key: EmptyBssKeyRoom,
-    pub clients: [ClientPermits<T>; CLIENTS],
-    /// The right to ask the curve's engine.
     pub curve: T::Curve,
 }
 
@@ -95,6 +96,15 @@ struct OfClient<T: AccessPointTypes> {
 }
 
 impl<T: AccessPointTypes> OfClient<T> {
+    /// Nothing was given yet.
+    const AWAY: Self = Self {
+        word: Permit::Out(()),
+        query: Permit::Out(()),
+        watch: Permit::Out(()),
+        link: Permit::Out(()),
+        key: Permit::Out(()),
+    };
+
     const fn is_home(&self) -> bool {
         self.word.is_home()
             && self.query.is_home()
@@ -102,30 +112,13 @@ impl<T: AccessPointTypes> OfClient<T> {
             && self.link.is_home()
             && self.key.is_home()
     }
-
-    /// Everything, of a client whose commands ended.
-    fn give(self) -> Option<ClientPermits<T>> {
-        match self {
-            Self {
-                word: Permit::Home(word),
-                query: Permit::Home(query),
-                watch: Permit::Home(watch),
-                link: Permit::Home(link),
-                key: Permit::Home(key),
-            } => Some(ClientPermits {
-                word,
-                query,
-                watch,
-                link,
-                key,
-            }),
-            _ => None,
-        }
-    }
 }
 
-/// What the commands wait on, a place a ticket.
-pub(super) struct Permits<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+/// What the commands of an access point wait on: the tickets of its lanes, the blocks of its frames and the places of
+/// what crosses, each here or out with a command. It lies in a place of the program's for its life, as large as the clients
+/// make it. An access point has its handle ([`Occupied`]) from its making until every one of them is home again
+/// ([`AccessPoint::give`](super::AccessPoint::give)); so who has the handle knows that nothing is out.
+pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     frames: [Permit<Block<T>, TxTag<CLIENTS>>; GIVEN_FRAMES],
     start: Permit<Ticket<bss_kind::Start, T>, ()>,
     /// The engine has it from the start until the stop.
@@ -133,15 +126,135 @@ pub(super) struct Permits<T: AccessPointTypes, K: 'static, const CLIENTS: usize>
     bss_key: Permit<EmptyBssKeyRoom, ()>,
     protection: Permit<Ticket<bss_kind::Protection, T>, ()>,
     switch: Permit<Ticket<bss_kind::Switch, T>, ()>,
+    group_key: Permit<Ticket<bss_kind::GroupKey, T>, ()>,
+    closes: Permit<Ticket<bss_kind::Closes, T>, ()>,
     stop: Permit<Ticket<bss_kind::Stop, T>, ()>,
     clients: [OfClient<T>; CLIENTS],
     /// The right to ask the curve's engine: out with an operation, back with its completion.
     curve: Permit<T::Curve, ()>,
 }
 
-/// The commands of an access point.
-pub(super) enum Courier<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
-    Holds(Permits<T, K, CLIENTS>),
+impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIENTS> {
+    /// Nothing was given yet.
+    const AWAY: Self = Self {
+        frames: [const { Permit::Out(TxTag::Reply) }; GIVEN_FRAMES],
+        start: Permit::Out(()),
+        facts: Permit::Out(()),
+        bss_key: Permit::Out(()),
+        protection: Permit::Out(()),
+        switch: Permit::Out(()),
+        group_key: Permit::Out(()),
+        closes: Permit::Out(()),
+        stop: Permit::Out(()),
+        clients: [const { OfClient::AWAY }; CLIENTS],
+        curve: Permit::Out(()),
+    };
+
+    /// All of them in `place`, one after another: nothing of their size is made elsewhere.
+    pub fn place(
+        place: &mut MaybeUninit<Self>,
+        bss: BssPermits<T, K>,
+        tickets: ClientTickets<T, CLIENTS>,
+        rooms: ClientRooms<CLIENTS>,
+    ) -> Occupied<'_, Self> {
+        let mut permits = Occupied::fill(place, Self::AWAY);
+        let BssPermits {
+            tickets: lane,
+            blocks,
+            bss,
+            key,
+            curve,
+        } = bss;
+        for (frame, given) in permits
+            .frames
+            .iter_mut()
+            .zip(lane.frames.into_iter().zip(blocks))
+        {
+            *frame = Permit::Home(given);
+        }
+        permits.start = Permit::Home(lane.start);
+        permits.facts = Permit::Home(bss);
+        permits.bss_key = Permit::Home(key);
+        permits.protection = Permit::Home(lane.protection);
+        permits.switch = Permit::Home(lane.switch);
+        permits.group_key = Permit::Home(lane.group_key);
+        permits.closes = Permit::Home(lane.closes);
+        permits.stop = Permit::Home(lane.stop);
+        permits.curve = Permit::Home(curve);
+        let ClientTickets {
+            words,
+            queries,
+            watches,
+        } = tickets;
+        for (client, word) in permits.clients.iter_mut().zip(words) {
+            client.word = Permit::Home(word);
+        }
+        for (client, query) in permits.clients.iter_mut().zip(queries) {
+            client.query = Permit::Home(query);
+        }
+        for (client, watch) in permits.clients.iter_mut().zip(watches) {
+            client.watch = Permit::Home(watch);
+        }
+        for (client, link) in permits.clients.iter_mut().zip(rooms.links) {
+            client.link = Permit::Home(link);
+        }
+        for (client, key) in permits.clients.iter_mut().zip(rooms.keys) {
+            client.key = Permit::Home(key);
+        }
+        permits
+    }
+}
+
+/// What a test takes of the permits to put the lanes together again.
+#[cfg(any(test, feature = "test-support"))]
+pub struct Apart<T: AccessPointTypes, const CLIENTS: usize> {
+    pub tickets: BssTickets<BssTicket<T>>,
+    pub blocks: [T::Block; GIVEN_FRAMES],
+    pub clients: ClientTickets<T, CLIENTS>,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIENTS> {
+    /// All of the tickets and the blocks, of permits that an access point gave.
+    pub fn apart(&mut self) -> Option<Apart<T, CLIENTS>> {
+        let mut frames = heapless::Vec::<_, GIVEN_FRAMES>::new();
+        let mut blocks = heapless::Vec::<_, GIVEN_FRAMES>::new();
+        for frame in &mut self.frames {
+            let (ticket, block) = frame.take(TxTag::Reply)?;
+            frames.push(ticket).ok()?;
+            blocks.push(block).ok()?;
+        }
+        let mut words = heapless::Vec::<_, CLIENTS>::new();
+        let mut queries = heapless::Vec::<_, CLIENTS>::new();
+        let mut watches = heapless::Vec::<_, CLIENTS>::new();
+        for client in &mut self.clients {
+            words.push(client.word.take(())?).ok()?;
+            queries.push(client.query.take(())?).ok()?;
+            watches.push(client.watch.take(())?).ok()?;
+        }
+        Some(Apart {
+            tickets: BssTickets {
+                frames: frames.into_array().ok()?,
+                start: self.start.take(())?,
+                protection: self.protection.take(())?,
+                switch: self.switch.take(())?,
+                group_key: self.group_key.take(())?,
+                closes: self.closes.take(())?,
+                stop: self.stop.take(())?,
+            },
+            blocks: blocks.into_array().ok()?,
+            clients: ClientTickets {
+                words: words.into_array().ok()?,
+                queries: queries.into_array().ok()?,
+                watches: watches.into_array().ok()?,
+            },
+        })
+    }
+}
+
+/// The permits of an access point, as it has them.
+pub(super) enum Courier<'p, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+    Holds(Occupied<'p, AccessPointPermits<T, K, CLIENTS>>),
     /// The access point gave its permits back.
     Empty,
 }
@@ -181,45 +294,15 @@ impl<T: AccessPointTypes, const CLIENTS: usize> Made<T, CLIENTS> {
     }
 }
 
-impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
-    pub(super) fn new(permits: AccessPointPermits<T, K, CLIENTS>) -> Self {
-        let AccessPointPermits {
-            tickets,
-            blocks,
-            bss,
-            key,
-            clients,
-            curve,
-        } = permits;
-        let [first, second, third, fourth] = blocks;
-        let [one, two, three, four] = tickets.frames;
-        Self::Holds(Permits {
-            frames: [(one, first), (two, second), (three, third), (four, fourth)].map(Permit::Home),
-            start: Permit::Home(tickets.start),
-            facts: Permit::Home(bss),
-            bss_key: Permit::Home(key),
-            protection: Permit::Home(tickets.protection),
-            switch: Permit::Home(tickets.switch),
-            stop: Permit::Home(tickets.stop),
-            clients: clients.map(|client| OfClient {
-                word: Permit::Home(client.word),
-                query: Permit::Home(client.query),
-                watch: Permit::Home(client.watch),
-                link: Permit::Home(client.link),
-                key: Permit::Home(client.key),
-            }),
-            curve: Permit::Home(curve),
-        })
-    }
-
-    const fn permits(&self) -> Option<&Permits<T, K, CLIENTS>> {
+impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS> {
+    fn permits(&self) -> Option<&AccessPointPermits<T, K, CLIENTS>> {
         match self {
             Self::Holds(permits) => Some(permits),
             Self::Empty => None,
         }
     }
 
-    const fn permits_mut(&mut self) -> Option<&mut Permits<T, K, CLIENTS>> {
+    fn permits_mut(&mut self) -> Option<&mut AccessPointPermits<T, K, CLIENTS>> {
         match self {
             Self::Holds(permits) => Some(permits),
             Self::Empty => None,
@@ -267,9 +350,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             has.start.is_home()
                 && has.facts.is_home()
                 && has.bss_key.is_home()
+                && has.closes.is_home()
                 && has.stop.is_home()
                 && has.protection.is_home()
                 && has.switch.is_home()
+                && has.group_key.is_home()
                 && has
                     .clients
                     .iter()
@@ -283,6 +368,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
             has.frames.iter().all(Permit::is_home)
                 && has.protection.is_home()
                 && has.switch.is_home()
+                && has.group_key.is_home()
                 && has.clients.iter().all(OfClient::is_home)
         })
     }
@@ -387,6 +473,25 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
     pub(super) fn switch(&mut self, switch: BssSwitch) -> Option<Command<T, K, CLIENTS>> {
         let ticket = self.permits_mut()?.switch.take(())?;
         Some(BssCommand::Switch(ticket, switch))
+    }
+
+    /// Tell it the group's next key.
+    pub(super) fn group_key(&mut self, key: NetworkKey) -> Option<Command<T, K, CLIENTS>> {
+        let NetworkKey { key_id, key } = key;
+        let has = self.permits_mut()?;
+        let room = has.bss_key.take(())?;
+        let ticket = has.group_key.take(())?;
+        Some(BssCommand::GroupKey(
+            ticket,
+            key_id,
+            Occupied::fill(room, key),
+        ))
+    }
+
+    /// Tell it that the network closes: nothing waits for a client that sleeps any more.
+    pub(super) fn closes(&mut self) -> Option<Command<T, K, CLIENTS>> {
+        let ticket = self.permits_mut()?.closes.take(())?;
+        Some(BssCommand::Closes(ticket))
     }
 
     /// Leave the interface empty, the last command of a run.
@@ -523,6 +628,11 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
         has.start.back(ticket).map(|()| starts)
     }
 
+    /// The word that the network closes ended.
+    pub(super) fn closed(&mut self, ticket: Ticket<bss_kind::Closes, T>) -> Option<()> {
+        self.permits_mut()?.closes.back(ticket)
+    }
+
     /// The word of the members' protection ended.
     pub(super) fn protected(&mut self, ticket: Ticket<bss_kind::Protection, T>) -> Option<()> {
         self.permits_mut()?.protection.back(ticket)
@@ -531,6 +641,17 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
     /// The word of a switch ended.
     pub(super) fn switches(&mut self, ticket: Ticket<bss_kind::Switch, T>) -> Option<()> {
         self.permits_mut()?.switch.back(ticket)
+    }
+
+    /// The word of the group's new key ended, and brought the key's place.
+    pub(super) fn group_keyed(
+        &mut self,
+        ticket: Ticket<bss_kind::GroupKey, T>,
+        room: EmptyBssKeyRoom,
+    ) -> Option<()> {
+        let has = self.permits_mut()?;
+        let _: Option<()> = has.bss_key.back(room);
+        has.group_key.back(ticket)
     }
 
     /// The stop ended, and brought the place of the BSS's facts.
@@ -601,53 +722,21 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
     }
 
     /// Everything, once nothing is on its way.
-    pub(super) fn give(&mut self) -> Option<AccessPointPermits<T, K, CLIENTS>> {
+    pub(super) fn give(&mut self) -> Option<Occupied<'p, AccessPointPermits<T, K, CLIENTS>>> {
         let asks = self.permits().is_some_and(|has| has.curve.is_home());
         if !(self.quiet() && self.may_start() && asks) {
             return None;
         }
-        let Self::Holds(Permits {
-            frames:
-                [
-                    Permit::Home((one, first)),
-                    Permit::Home((two, second)),
-                    Permit::Home((three, third)),
-                    Permit::Home((four, fourth)),
-                ],
-            start: Permit::Home(start),
-            facts: Permit::Home(bss),
-            bss_key: Permit::Home(key),
-            protection: Permit::Home(protection),
-            switch: Permit::Home(switch),
-            stop: Permit::Home(stop),
-            clients,
-            curve: Permit::Home(curve),
-        }) = core::mem::replace(self, Self::Empty)
-        else {
-            // Everything is home, or was given.
-            return None;
-        };
-        let clients: heapless::Vec<_, CLIENTS> =
-            clients.into_iter().filter_map(OfClient::give).collect();
-        Some(AccessPointPermits {
-            tickets: BssTickets {
-                frames: [one, two, three, four],
-                start,
-                protection,
-                switch,
-                stop,
-            },
-            blocks: [first, second, third, fourth],
-            bss,
-            key,
-            clients: clients.into_array().ok()?,
-            curve,
-        })
+        match core::mem::replace(self, Self::Empty) {
+            Self::Holds(permits) => Some(permits),
+            // They were given.
+            Self::Empty => None,
+        }
     }
 }
 
 #[cfg(test)]
-impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<T, K, CLIENTS> {
+impl<T: AccessPointTypes, K, const CLIENTS: usize> Courier<'_, T, K, CLIENTS> {
     /// Which frame is on its way with the ticket of `at`.
     pub(super) fn tag(&self, at: Index<GIVEN_FRAMES>) -> Option<TxTag<CLIENTS>> {
         match at.entry(&self.permits()?.frames) {

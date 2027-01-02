@@ -11,9 +11,7 @@ use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
-    AlarmInterrupt, AlarmOn, Group0, Target,
-};
+use oer_soc_espressif_esp32s31_root::timer_group::{AlarmInterrupt, AlarmOn, Group0, Target};
 use oer_soc_espressif_family_interrupt_table::Leaves;
 
 oer_soc_espressif_family_platform_runtime::placed_static! {

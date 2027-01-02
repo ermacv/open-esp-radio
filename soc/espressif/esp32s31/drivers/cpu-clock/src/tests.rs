@@ -23,9 +23,13 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
 use oer_soc_espressif_esp32s31_testing_models::pll::CPU_PLL_CALIBRATED;
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{
+    BootBudget, BootDeadline, BootWait, TICK, Tries, WaitFailure,
+};
 
-use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up};
+use super::{
+    Back, ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, OnCrystal, bring_up, take_down,
+};
 use model::{ClockTree, PMU, Pair, Seen, Selector, Staged, Tie};
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
@@ -107,6 +111,23 @@ enum Found {
 struct Run {
     log: JournalLog<ClockTree>,
     answered: Result<ClockStart, CpuClockFailure>,
+    /// What the take-down behind it answered, and the bring-up behind that, where asked.
+    again: Option<(
+        Result<(), CpuClockFailure>,
+        Result<ClockStart, CpuClockFailure>,
+    )>,
+}
+
+/// What is asked behind the bring-up.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Then {
+    Nothing,
+    /// The clock down, and brought up again.
+    DownAndUp,
+    /// On the crystal for the life of the guard, whose end loses so many calibrations.
+    OnCrystal {
+        lost: u32,
+    },
 }
 
 impl Run {
@@ -124,13 +145,13 @@ impl Run {
             .collect()
     }
 
-    /// The bring-up's first five writes are the PMU's active state: the system
+    /// The bring-up's first six writes are the PMU's active state: the analog I²C's power, the system
     /// clock's gate, the C channel and the bias on, then the supplies, the harts' and
     /// the LP system's: the vendor's code 26, driving regulators that are on. What it
     /// writes after them.
     fn after_the_active_state(&self) -> Vec<Access> {
         let writes = self.writes();
-        let Some((state, rest)) = writes.split_first_chunk::<5>() else {
+        let Some((state, rest)) = writes.split_first_chunk::<6>() else {
             panic!("the active state is written");
         };
         assert!(state.iter().all(|write| write.region == PMU));
@@ -139,6 +160,11 @@ impl Run {
         let stored = |by: fn(&Probe) -> bool| {
             assert_eq!(state.iter().find_map(|write| write.by(by)), Some(true));
         };
+        stored(|at| {
+            Active::new(Block::hooked(at))
+                .read_hp_active_hp_ck_power()
+                .hp_active_xpd_bb_i2c()
+        });
         stored(|at| {
             Active::new(Block::hooked(at))
                 .read_hp_active_sysclk()
@@ -234,9 +260,13 @@ fn leave(log: &JournalLog<ClockTree>, found: Found) {
 /// Leave the clock as `found`, then bring it up over
 /// the models.
 fn run(tree: ClockTree, found: Found) -> Run {
+    run_then(tree, found, Then::Nothing)
+}
+
+fn run_then(tree: ClockTree, found: Found, then: Then) -> Run {
     let log = JournalLog::new(tree);
     leave(&log, found);
-    let answered = {
+    let (answered, again) = {
         let log = &log;
         let mut clocks = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
             log,
@@ -261,23 +291,53 @@ fn run(tree: ClockTree, found: Found) -> Run {
             .expect("below the watchdog");
         let deadline =
             BootDeadline::<_, oer_soc_espressif_family_boot::wait::Boot>::start(&ticking, budget);
-        bring_up(
-            CpuClockDevices {
-                clocks: &mut clocks,
-                divider: &mut divider,
-                gates: &mut gates,
-                power: &mut power,
-                active: &mut active,
-                supply: &mut supply,
+        macro_rules! devices {
+            () => {
+                CpuClockDevices {
+                    clocks: &mut clocks,
+                    divider: &mut divider,
+                    gates: &mut gates,
+                    power: &mut power,
+                    active: &mut active,
+                    supply: &mut supply,
+                }
+            };
+        }
+        macro_rules! up {
+            () => {
+                bring_up(devices!(), ROOT, DIVIDERS, Some(PAIR), WAITS, &deadline)
+            };
+        }
+        let answered = up!();
+        let back = Back {
+            root: ROOT,
+            dividers: DIVIDERS,
+            pll: Some(PAIR),
+            tries: Tries {
+                times: core::num::NonZeroU8::MIN.saturating_add(2),
+                each: budget,
             },
-            ROOT,
-            DIVIDERS,
-            Some(PAIR),
-            WAITS,
-            &deadline,
-        )
+        };
+        let again = match then {
+            Then::Nothing => None,
+            Then::DownAndUp => {
+                let down = take_down(devices!(), WAITS, &deadline);
+                Some((down, up!()))
+            }
+            Then::OnCrystal { lost } => {
+                let level = OnCrystal::of(devices!(), back, &ticking)
+                    .unwrap_or_else(|not| panic!("on the crystal: {not:?}"));
+                log.answers().calibration.loses(lost);
+                Some((Ok(()), level.end().map(|()| ClockStart::SetUp)))
+            }
+        };
+        (answered, again)
     };
-    Run { log, answered }
+    Run {
+        log,
+        answered,
+        again,
+    }
 }
 
 fn tree(update: HostIdle, calibration: HostIdle) -> ClockTree {
@@ -309,6 +369,52 @@ fn assert_set_up(seen: &[Seen]) {
     };
     assert!(*settled >= WAITS.calibration_settle.bound(), "{settled:?}");
     assert_eq!(*applied, WANTED);
+}
+
+/// The harts are on the crystal before the PLL loses anything, and what comes back is the first
+/// set-up's, step for step.
+#[test]
+fn a_clock_taken_down_comes_back_as_the_first_time() {
+    for (found, then) in [Found::Rom, Found::Loader]
+        .into_iter()
+        .flat_map(|found| [Then::DownAndUp, Then::OnCrystal { lost: 0 }].map(|then| (found, then)))
+    {
+        let run = run_then(tree(UPDATE, CALIBRATION), found, then);
+        assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
+        let seen = run.seen();
+        let (first, rest) = seen.split_at(10);
+        let (down, second) = rest.split_at(6);
+        let xtal = Some(RegSocClkSel::Xtal);
+        assert_set_up(first);
+        assert_eq!(
+            down,
+            [
+                Seen::Update(RESET),
+                Seen::CpuUntied(Tie::ClockGate, xtal),
+                Seen::CpuUntied(Tie::Power, xtal),
+                Seen::CpuUntied(Tie::AnalogI2c, xtal),
+                Seen::CpllGateShut,
+                Seen::CpllReleased,
+            ]
+        );
+        assert_set_up(second);
+    }
+}
+
+/// A root that stays away from the crystal keeps its PLL.
+#[test]
+fn a_pll_that_the_harts_may_run_from_is_not_switched_off() {
+    let tree = ClockTree::new(UPDATE, CALIBRATION, Selector::StuckAtPll);
+    let run = run_then(tree, Found::Loader, Then::DownAndUp);
+    assert_eq!(
+        run.again.map(|(down, _)| down),
+        Some(Err(CpuClockFailure::Readback))
+    );
+    assert!(
+        !run.seen()
+            .iter()
+            .any(|seen| matches!(seen, Seen::CpuUntied(..) | Seen::CpllGateShut))
+    );
 }
 
 #[test]
@@ -429,4 +535,28 @@ fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
             .iter()
             .any(|seen| matches!(seen, Seen::Update(..)))
     );
+}
+
+/// A PLL whose first calibration is lost is back at the second try; one that never calibrates is told after the last, the
+/// harts on the crystal.
+#[test]
+fn a_cpu_pll_comes_back_at_a_later_try_or_is_told() {
+    let run = run_then(
+        tree(UPDATE, CALIBRATION),
+        Found::Loader,
+        Then::OnCrystal { lost: 1 },
+    );
+    assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
+    let run = run_then(
+        tree(UPDATE, CALIBRATION),
+        Found::Loader,
+        Then::OnCrystal { lost: 3 },
+    );
+    let Some((Ok(()), Err(CpuClockFailure::Wait(WaitFailure::TimedOut(_))))) = run.again else {
+        panic!("told: {:?}", run.again);
+    };
+    assert!(!run.seen().iter().rev().take(2).any(|seen| matches!(
+        seen,
+        Seen::Update(staged) if staged.root != RegSocClkSel::Xtal
+    )));
 }

@@ -282,10 +282,7 @@ impl Negotiator {
     /// Nothing but the peer's own DELBA changes a TID while it says nothing, and one that a DELBA
     /// ended is among them: its next data is said.
     pub fn watch(&self) -> Option<Priorities> {
-        if self.negotiation != Negotiation::Nothing
-            || self.delba().is_some()
-            || self.untold != Priorities::EMPTY
-        {
+        if self.is_busy() {
             return None;
         }
         let mut of = Priorities::EMPTY;
@@ -487,6 +484,13 @@ impl Negotiator {
             Stands::Unusable => Stands::Closed,
             other => other,
         };
+    }
+
+    /// Whether anything is negotiated or owed, to the peer or to the engine.
+    pub fn is_busy(&self) -> bool {
+        self.negotiation != Negotiation::Nothing
+            || self.delba().is_some()
+            || self.untold != Priorities::EMPTY
     }
 
     /// When [`Self::tick`] is due.

@@ -14,12 +14,23 @@ oer_protocols_host_link_wire::messages! {
     endpoint LeaveUsb = "last-boot/leave-usb" => Leaving;
     endpoint AskConsole = "last-boot/console" => Console;
     endpoint AskBrownout = "last-boot/brownout" => Brownout;
+    endpoint Shut = "last-boot/shut" => Shutting;
+    endpoint AskGates = "last-boot/gates" => Gates;
+    endpoint AskHarts = "last-boot/harts" => HartsClock;
+    endpoint TurnBaseband = "last-boot/baseband" => Turning;
+    endpoint ReadBaseband = "last-boot/baseband-read" => Turning;
+    endpoint AskBaseband = "last-boot/baseband-record" => BasebandRecord;
     topic Ending = "last-boot/ending";
     topic Well = "last-boot/said-well";
     topic Started = "last-boot/started";
     topic Leaving = "last-boot/leaving-usb";
     topic Console = "last-boot/console-is";
     topic Brownout = "last-boot/brownout-is";
+    topic Shutting = "last-boot/shutting";
+    topic Gates = "last-boot/gates-are";
+    topic HartsClock = "last-boot/harts-clock";
+    topic Turning = "last-boot/turning";
+    topic BasebandRecord = "last-boot/baseband-was";
 }
 
 /// End the program.
@@ -177,6 +188,188 @@ pub enum Detector {
     Neither,
 }
 
+/// Shut one gate for [`SHUT_FOR_MS`], and open it again. A program that hears nobody in that time, or
+/// as long behind it, stops feeding its watchdog, which resets the chip.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Shut(pub Gate);
+
+/// A gate that a start leaves open.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Gate {
+    /// The 160 MHz reference's. The voltage's loop, which runs from it, is stopped before, for
+    /// the rest of the program.
+    Reference160,
+    /// The 240 MHz reference's, by the end of the crypto clocks that run from it. Nobody opens it
+    /// behind that.
+    Reference240,
+    /// The bus monitor's two.
+    BusMonitor,
+    /// The CPU PLL whole, the harts on the crystal meanwhile. The voltage's loop is stopped before and
+    /// started again behind.
+    CpuPll,
+}
+
+/// How long a gate is shut, in milliseconds: the console leaves the bus and comes back in it.
+pub const SHUT_FOR_MS: u32 = 12_000;
+
+/// The gate is shut once this answer had its time to leave.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Shutting;
+
+/// Ask how the gates stand.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskGates;
+
+/// How a gate stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Stands {
+    Open,
+    Shut,
+}
+
+/// Who drives the regulators of the harts and of the LP system.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Drives {
+    /// The voltage monitor's loop, on a chip that carries its calibration.
+    Loop,
+    /// The PMU's register.
+    Register,
+}
+
+/// The gates as the program read them behind its last write of one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Gates {
+    /// The gate that is shut now for the host's sake.
+    pub shut: Option<Gate>,
+    /// The gate of each reference.
+    pub reference_160m: Stands,
+    pub reference_240m: Stands,
+    /// The bus monitor's clocks, a hart's each.
+    pub monitor: [Stands; 2],
+    /// Who drives the regulators.
+    pub voltage: Drives,
+}
+
+/// Ask how the harts' clock stands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskHarts;
+
+/// The harts' clock behind the program's last write of it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct HartsClock {
+    /// What the hart counts in a millisecond of the system timer, which runs from the crystal.
+    pub cycles_per_ms: u32,
+    pub root: Root,
+    /// By how much each branch divides, less one: the CPU's, the memory's, the system's, the APB's.
+    pub dividers: [u8; 4],
+    /// The PLL's feedback and its reference.
+    pub pair: [u8; 2],
+    /// The PLL's 300 MHz gate, its power in the active state and that of its analog-I2C interface.
+    pub pll: [Stands; 3],
+    /// What went wrong on the way, if anything did.
+    pub trouble: Option<Trouble>,
+}
+
+/// What feeds the harts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Root {
+    Crystal,
+    CpuPll,
+    Another,
+}
+
+/// Which step of the harts' way did not end as it should.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Trouble {
+    /// To the crystal: the PLL is on.
+    Down,
+    /// Back to the PLL.
+    Up,
+    /// The start of the voltage's loop: the register drives.
+    Voltage,
+}
+
+/// Switch the 480 MHz PLL off for [`OFF_FOR_MS`] and bring it back, the console taken off USB before. What
+/// runs from the PLL is at rest meanwhile: the voltage's loop, the crypto clocks, both references, and the
+/// flash, which stays on the crystal for the rest of the program.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct TurnBaseband;
+
+/// Read the PLL's words into a new record, as [`BasebandRecord::before`], and change nothing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ReadBaseband;
+
+/// It is begun; for a turn, the console leaves once this answer had its time to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Turning;
+
+/// How long the PLL is off, in milliseconds.
+pub const OFF_FOR_MS: u32 = 3_000;
+
+/// Ask for the record of the last turn, of this start or of one before it: the memory that holds it outlives a
+/// reset, and not a cut of the power.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskBaseband;
+
+/// How far a turn came, and what the PLL's words were.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BasebandRecord {
+    /// None where the memory holds no record.
+    pub reached: Option<Reached>,
+    /// Before anything was taken down.
+    pub before: Baseband,
+    /// While the PLL was off: its switches alone, since the analog bus runs from it.
+    pub off: u8,
+    /// Behind the way back.
+    pub back: Baseband,
+    /// From the first tie to the calibration's end, in microseconds; zero for one that did not end.
+    pub calibrated_us: u32,
+}
+
+/// The last step that a turn ended.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Reached {
+    /// The words before are kept.
+    Kept,
+    /// The console is off USB, and its clocks closed.
+    ConsoleOff,
+    /// The flash runs from the crystal.
+    FlashOnTheCrystal,
+    /// The PLL is off.
+    Off,
+    /// The PLL is on and calibrated.
+    On,
+    /// All of it but the flash runs from the PLL again; the console is asked back.
+    Back,
+    /// The host was heard behind it.
+    Heard,
+}
+
+/// The words of the PLL.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Baseband {
+    /// By [`GATE_480M`] and the others behind it.
+    pub switches: u8,
+    /// The registers of its analog block at [`ANALOG`]; none where a transaction of the bus did not end.
+    pub analog: Option<[u8; ANALOG.len()]>,
+}
+
+/// The bits of [`Baseband::switches`]: the 480 MHz gate, the two power bits of the active state, the gate of the
+/// 160 MHz reference, and the calibration's end and its stop.
+pub const GATE_480M: u8 = 1;
+pub const POWER: u8 = 2;
+pub const POWER_I2C: u8 = 4;
+pub const REFERENCE_160M: u8 = 8;
+pub const CALIBRATED: u8 = 16;
+pub const CALIBRATION_STOPPED: u8 = 32;
+
+/// The registers of the analog block `BBPLL` that are kept: all that the register model has.
+pub const ANALOG: [u8; 10] = [0, 1, 2, 3, 4, 5, 6, 8, 9, 0xa];
+/// The one of them that the hardware writes: the calibration's flags and the PLL's lock, bit 7.
+pub const ANALOG_FLAGS: u8 = 8;
+/// The lock's bit there.
+pub const LOCKED: u8 = 1 << 7;
+
 oer_protocols_host_link_device::service! {
     /// The requests of the last-boot service.
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
@@ -186,5 +379,11 @@ oer_protocols_host_link_device::service! {
         LeaveUsb(LeaveUsb) => command leave_usb,
         AskConsole(AskConsole) => command ask_console,
         AskBrownout(AskBrownout) => command ask_brownout,
+        Shut(Shut) => command shut,
+        AskGates(AskGates) => command ask_gates,
+        AskHarts(AskHarts) => command ask_harts,
+        TurnBaseband(TurnBaseband) => command turn_baseband,
+        ReadBaseband(ReadBaseband) => command read_baseband,
+        AskBaseband(AskBaseband) => command ask_baseband,
     }
 }

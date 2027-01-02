@@ -10,9 +10,9 @@ fn refused(declared: &Value) -> String {
 /// A key beside the table's own is refused, whatever it lies beside, and the refusal says what there is.
 #[test]
 fn a_key_that_nobody_knows_is_refused_with_the_keys_that_there_are() {
-    let error = refused(&json!({ "hot": 1, "hots": 1 }));
+    let error = refused(&json!({ "console": "text", "consoles": 1 }));
     assert!(
-        error.starts_with("image: `package.metadata.open-radio` has no key `hots`; it has "),
+        error.starts_with("image: `package.metadata.open-radio` has no key `consoles`; it has "),
         "{error}"
     );
     for key in [
@@ -21,7 +21,6 @@ fn a_key_that_nobody_knows_is_refused_with_the_keys_that_there_are() {
         "features",
         "harts",
         "sections",
-        "hot",
         "installed-trap",
         "cached-polls",
         "flash-window",
@@ -79,9 +78,9 @@ fn a_key_that_nobody_knows_is_refused_at_every_depth() {
             "bootstrap",
         ),
         (
-            json!({ "panic-budget": { "runtime": { "haal": 1 } } }),
-            "haal",
-            "hal",
+            json!({ "panic-budget": { "runtime": { "socc": 1 } } }),
+            "socc",
+            "soc",
         ),
         (
             json!({ "instrumentation": ["traces"] }),
@@ -99,10 +98,10 @@ fn a_key_that_nobody_knows_is_refused_at_every_depth() {
 /// What is no table is no declaration, and a package without one declares nothing.
 #[test]
 fn a_package_declares_a_table_or_nothing() {
-    assert!(refused(&json!(["hot"])).contains("is a table"));
+    assert!(refused(&json!(["console"])).contains("is a table"));
     let nothing = Declared::of("image", None).expect("nothing is declared");
     assert_eq!(nothing.console, console::Console::Text);
-    assert!(nothing.harts.is_none() && nothing.budget.is_none() && nothing.radio.is_none());
+    assert!(nothing.harts.is_none() && nothing.radio.is_none());
 }
 
 /// What a package that no pipeline builds says of itself is known by name.

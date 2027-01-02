@@ -14,7 +14,7 @@ of the port's life transitions in the repository, by type: each takes a right
 that only the machine holds, and the stop takes the stop's right, which the
 step lends.
 
-A begun start, retune or stop is polled in the same turn: the port's answer to
+A begun start, retune, sleep, waking or stop is polled in the same turn: the port's answer to
 the poll is the machine's. A release's right (`Released`) goes to the controller with its end, and the
 installation's scope returns with it; what the port was made over stays in its place. The data's places stay with the data for the installation's life: at
 each stop's end they are lent the radio's `Stopped` and rest (`Parties::rest`). For its stop
@@ -33,9 +33,11 @@ waits. The installation machine's inputs are not in it:
 its caller joins them.
 
 `station` is a station's lane, a `Circulation` of a ticket a kind of command, and its two ends. The
-radio's (`RadioEnd`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
+radio's (`RadioEnd`) has the two operations by which a level serves the lanes of whatever roles its engine has
+(`level::RolesLanes`): `take_commands` gives the engine what lies in it, and `give_ends`, behind each
 section, lets it do what follows a frame that ended and
-gives each end up with its ticket. The station's (`ControllerEnd`), whose
+gives each end up with its ticket. An access point's (`access_point`) has them over four lanes, and who has both roles
+is made of the two. The station's (`ControllerEnd`), whose
 composition names every ticket of the lane by its kind (`StationTickets`). A command goes through
 the lane parted from its ticket, and only here are the two joined
 again. What wakes either side is the composition's.
@@ -48,14 +50,15 @@ one lane.
 
 Within it `mover::walk` carries one step of the [machine that walks a move of the
 radio](../core/installation/README.md#a-move-of-the-radio) over the engine's gate: it closes and opens it at
-once, and hands the retune and each end to its caller.
+once, asks the engine who waits for the air of a radio that sleeps or is to, and hands the retune, the close, the waking and
+each end to its caller.
 
 `radio` is the lane of the radio as a whole, a `Circulation` of two tickets, and its two ends. `pass` is
 a pass of the level that serves it: the port's indication, the sections of the data that have work, and
 behind them the installation's machine and a move under way have their turn. Then it takes the commands, as the [keeper](../core/installation/README.md#the-radios-end-of-the-controllers-lane)
 decides, and gives the ends up. It is the party of the engine to `installation::drive`: at a start's end it
 lets the data flow and opens the gate, and only then the controller is told. The network, the binding and
-who takes what the engine gives back at its end are its caller's (`Others`). No image serves one yet.
+who takes what the engine gives back at its end are its caller's (`Others`).
 
 `controller::turn` is the turn of the application's level: what lies in the lanes of the [radio's
 controller](../core/controller/README.md) goes to it one input at a time, and each of its steps is carried out before the
@@ -67,16 +70,40 @@ and with whoever takes down what is under the port of a radio that [keeps failin
 A turn gives a lane as many commands at the most as it has tickets, since none comes back but
 by the reads that a turn begins with.
 
-`station_alone` is a radio with a station alone, as the two tasks of a program that has one. `level::serve` is the
-data's level for one installation: a `pass` over the lanes, the port and the engine, and the wait for the next one,
-until the installation is released. `application::serve` is the task that has the controller, for good: it answers the
-application, which has an exchange a kind of question (`Asks`: name the network, connect, disconnect, stop, where the
-station stands), and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
+`level::serve` is the data's level of a program for one installation, whatever its roles are: a `pass` over their lanes, the
+port and the engine, and the wait for the next one, until the installation is released.
+
+`program::serve` is the task that has the controller, whatever the roles are: one installation behind the other, and in each the
+one order of a turn (what the application asks, the turn, what it is told, the secret, the wait).
+What is a role's is its `Program`: what it keeps over the installations and what it makes of that for each. What the
+application asks of the role is the `Application` of that. **The stop of the radio is this task's own question and no role's**
+(`RadioStop`): it ends whatever roles run and takes down all under the port, while a Disconnect and a halt end their role alone
+and leave the radio to the other. It goes before what is asked with it, and while it is out no role begins anything: that waits
+for the next installation.
+
+`handles` is what an application has of it, whatever its roles are: a `Station`, an `AccessPoint` and the `Radio`, each
+command a method, and a watch of what stands (`StationWatch`, `NetworkWatch`, `ClientsWatch`), each with one wait, `changed`, whose
+first word is how it stands now. A Connect and a Serve are lent their network. **No wait that is let go loses a handle
+or a word**, and each method says what goes on then: a Connect does, so another is refused (`GoesOn`) until a Disconnect. Why a
+command came to nothing its answer alone says; a watch may have the word of the one before.
+
+`station_alone` is what a program with a station alone has beside it. `application::serve` is the task that has the controller, for good: it answers the
+application, whose handle and watch (`Handles`) have an exchange a kind of question, the network lent from its place there to the
+controller, and hands the curve's operations to their owner. The controller has the asking end of that owner's exchange, and of
 the one's of all under the port: each goes out with a question and back with its answer, so nothing is asked twice. **The lanes outlive an installation**: their places
 are split once in the program's life. A stop brings every ticket home, all under the port is taken down, and the next
 installation begins with the same ends, all the tickets and the station's block, which is the program's one (`AtRest`). The
-controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both, each task polled for its own waker alone, over a start,
+controller waits for nothing of the level's: what it commands before the next port is there lies in its lane. `tests/station_alone.rs` runs both tasks, each polled for its own waker alone, over a start,
 a stop and a second start.
+
+`access_point_alone` is the same for a program with an access point alone: serve, halt, where the network
+stands, and its clients. **The table of the clients is written where its watch has it** (`Clients`): the question lends its place
+and the answer gives it back, once somebody came or went since the last answer, with the counts of both, by which a reader sees
+that somebody did both in between. How many clients there are places for is the composition's constant. What a role's questions share is in `asks`.
+
+`station_and_access_point` is both on one radio, made of the two and deciding nothing: each role is asked as one that has the
+radio alone. A turn takes one command, so of two questions that came together the station's goes first and the access point's lies
+in its place for the next turn. `tests/station_and_access_point.rs` has the station's network and a client of ours on one air.
 
 `chains` is what a program hears of the engine's decisions (`Hears`): a type that its composition names. `Chains` counts
 how many chains the station sent, how long each was and how it ended, and each frame of the network's that did not go,
@@ -119,6 +146,7 @@ network's units. `tests/engine.rs`, over the data engine: one source ready calls
 deadline that stands is not lost by a later section; the machine stops the engine's data and lays
 its places to rest, twice alike; a buffer that the network holds comes home after the data
 stopped; a run that the port ends in the middle of an absence brings both tickets of the radio's lane
-home at once. `tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
+home at once, and so does one in the middle of a sleep; a sleep ends at its time or as the network has something.
+`tests/station.rs`: a command comes back with its ticket over data that rests, and the lane
 ends whole. `tests/heard.rs`: a unit goes up in its order, and its ticket is home again only once the
 radio looked.

@@ -1,12 +1,12 @@
 //! What the start of each image of a station gives the radio of the ESP32-S31: these settings as its chip takes them.
 
-use oer::esp32s31::station::{self, Caps, On, RfPolicy, Scan, Settings};
+use oer::esp32s31::station::{self, Caps, Numbers, On, RfPolicy, Scan, Settings};
 use oer::station::{
-    ArbiterPolicy, Decibels, Mbm, ScanEnds, StaPhyRequest, StationListenInterval, Width,
+    ArbiterPolicy, Decibels, Mbm, PowerSave, ScanEnds, StaPhyRequest, StationListenInterval, Width,
 };
 use oer::time::Duration;
 
-use crate::place;
+use oer_hil_echo::radio::COPIES;
 
 /// The most that is sent: what the domain, the board and the PHY allow, and with the feature `near` 3 dBm.
 ///
@@ -33,26 +33,29 @@ static WIDE: [On; super::WIDE.len()] = match station::wide(&super::DOMAIN, super
 
 /// The numbers of the radio's composition, none of them tuned.
 pub static SETTINGS: Settings = Settings {
-    scan: match SCAN.lent() {
-        Some(scan) => scan,
-        None => panic!("there is one"),
-    },
-    wide_channels: &WIDE,
-    first: SCAN.first(),
     rf: RfPolicy::vendor(Duration::from_secs(1)),
     failing: &super::FAILING,
-    station: super::STATION,
     arbiter: match ArbiterPolicy::DEFAULT.alone::<Caps>() {
         Ok(policy) => policy,
         Err(_) => panic!("the times fit together"),
     },
-    dwell: Duration::from_millis(120),
-    scan_ends: ScanEnds::BehindTheLast,
-    skipped_absences: 3,
-    access_point_margin: Decibels::new(10),
-    listen_interval: StationListenInterval::DEFAULT,
-    block_ack: &super::BLOCK_ACK,
-    joins: super::JOINS,
+    role: Numbers {
+        scan: match SCAN.lent() {
+            Some(scan) => scan,
+            None => panic!("there is one"),
+        },
+        wide_channels: &WIDE,
+        first: SCAN.first(),
+        station: super::STATION,
+        dwell: Duration::from_millis(120),
+        scan_ends: ScanEnds::BehindTheLast,
+        skipped_absences: 3,
+        access_point_margin: Decibels::new(10),
+        power_save: PowerSave::Awake,
+        listen_interval: StationListenInterval::DEFAULT,
+        block_ack: &super::BLOCK_ACK,
+        joins: super::JOINS,
+    },
 };
 
 /// The formats that the station asks for: each that the image's set has, HE before the others, and HT at 40 MHz
@@ -63,7 +66,7 @@ pub const PHY: StaPhyRequest<Caps> = match StaPhyRequest::new(station::FORMATS, 
 };
 
 const _: () = {
-    if place::COPIES != station::COPIES {
+    if COPIES != station::COPIES {
         panic!("the pool has a block for each place that the data's level copies into");
     }
 };

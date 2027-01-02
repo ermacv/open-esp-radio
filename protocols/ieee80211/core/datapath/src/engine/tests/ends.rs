@@ -57,6 +57,11 @@ impl Rooms {
                 }
             }
             AccessPointEnd::Bss(BssEnd::Stopped(_, Some(room))) => self.came(room),
+            AccessPointEnd::Bss(BssEnd::Closes(_)) => {}
+            AccessPointEnd::Bss(BssEnd::GroupKeyed(_, done, room)) => {
+                assert_eq!(done, Done::Stopped);
+                self.came(room);
+            }
             AccessPointEnd::Client(ClientEnd {
                 word: ClientEndWord::Linked(_, room),
                 ..
@@ -236,7 +241,7 @@ fn the_ends_that_nobody_asked_for_come_with_the_engines() {
     });
 }
 
-/// The rooms that a BSS brings: its facts, its group's key, a client's link and a frame's keys;
+/// The rooms that a BSS brings: its facts, its group's key and the next one, a client's link and a frame's keys;
 /// whether its stop was asked for or not.
 #[test]
 fn an_access_points_engine_gives_every_room_back() {
@@ -259,7 +264,7 @@ fn an_access_points_engine_gives_every_room_back() {
             for room in others {
                 rooms.room(room);
             }
-            rooms.are_home(5, stops);
+            rooms.are_home(6, stops);
         });
     }
 }
@@ -286,6 +291,11 @@ where
     }
     let start = BssCommand::Start(clients::tickets().start, facts, keys);
     let _ = engine.bss(start, &mut around.turn());
+    let next = clients::group_key(2);
+    if let BssCommand::GroupKey(_, _, key) = &next {
+        rooms.gave(&**key);
+    }
+    let _ = engine.bss(next, &mut around.turn());
     let link = clients::protected(CLIENT_A);
     rooms.gave(&*link);
     let link = ClientCommand {

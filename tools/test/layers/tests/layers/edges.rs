@@ -6,7 +6,7 @@ use crate::tree::{
     Built, Member, member, normal_dependencies, packages, read_toml, root, scoped_dependencies,
     workspace_members, workspace_package_paths,
 };
-use oer_os_files::Host;
+use oer_host_os_files::Host;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An edge a structure rule forbids, from the dependent's path to the
@@ -70,21 +70,49 @@ fn with_build_edges(members: Vec<Member>) -> Vec<Member> {
 
 /// The one image another may take: `hil/images/<image>-two-harts`, `hil/images/<image>-small` and
 /// `hil/images/<image>-he` are the image of its name in another form, since the number of harts, the memory of a
-/// radio and its highest format are words of the manifest, and what they start is the library of the first.
+/// radio and its highest format are words of the manifest, and what they start is the library of the first. And
+/// `hil/images/<one>-and-<other>` is both images on one radio, which takes what each has of its role.
 pub(crate) fn a_form_of_the_same_image(from: &str, to: &str) -> bool {
     to.starts_with("hil/images/")
         && ["-two-harts", "-small", "-he"]
             .into_iter()
             .any(|form| from.strip_suffix(form) == Some(to))
+        || to.starts_with("hil/images/")
+            && from
+                .strip_prefix("hil/images/")
+                .and_then(|name| name.split_once("-and-"))
+                .is_some_and(|(one, other)| {
+                    to.strip_prefix("hil/images/")
+                        .is_some_and(|to| to == one || to == other)
+                })
+}
+
+/// A probe over an image takes that image's library, whose start it is: what it asks is asked of the image as it is.
+pub(crate) fn a_probe_over_an_image(from: &str, to: &str) -> bool {
+    from.starts_with("hil/probes/") && to.starts_with("hil/images/")
 }
 
 fn image_or_program(from: &Member, to: &Member) -> bool {
-    (image_path(&to.path) && !a_form_of_the_same_image(&from.path, &to.path))
+    (image_path(&to.path)
+        && !a_form_of_the_same_image(&from.path, &to.path)
+        && !a_probe_over_an_image(&from.path, &to.path))
         || (on_the_developers_machine(&to.path) && to.executable)
 }
 
 #[test]
-fn an_image_is_taken_by_its_forms_alone() {
+fn an_image_is_taken_by_its_forms_and_a_probe_alone() {
+    assert!(a_probe_over_an_image(
+        "hil/probes/example",
+        "hil/images/example"
+    ));
+    assert!(!a_probe_over_an_image(
+        "hil/probes/example",
+        "hil/probes/other"
+    ));
+    assert!(!a_probe_over_an_image(
+        "hil/scenarios/example",
+        "hil/images/example"
+    ));
     let image = "hil/images/example";
     for form in [
         "hil/images/example-two-harts",
@@ -93,6 +121,12 @@ fn an_image_is_taken_by_its_forms_alone() {
     ] {
         assert!(a_form_of_the_same_image(form, image), "{form}");
     }
+    let both = "hil/images/example-and-another";
+    for one in [image, "hil/images/another"] {
+        assert!(a_form_of_the_same_image(both, one), "{one}");
+    }
+    assert!(!a_form_of_the_same_image(both, "hil/images/third"));
+    assert!(!a_form_of_the_same_image(image, both));
     for from in [
         "hil/images/other-two-harts",
         "hil/images/other-small",
@@ -158,7 +192,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         member("analysis/elf", &[]),
         member("hil/scenarios/aes", &["analysis/elf"]),
         member(
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             &["portable/machine/model", tool],
         ),
         member("portable/time/values", &["analysis/elf"]),
@@ -169,7 +203,7 @@ fn the_tool_rule_refuses_an_edge_from_a_product_and_takes_one_between_tools() {
         forbidden_edges(&members, product_reaches_a_tool),
         BTreeSet::from(
             [
-                ("soc/espressif/esp32s31/hal", tool),
+                ("soc/espressif/esp32s31/root", tool),
                 ("portable/time/values", "analysis/elf"),
                 ("portable/machine/model", "analysis/elf"),
                 ("examples/example", "hil/scenarios/aes"),
@@ -244,7 +278,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
     let members = [
         // A recipe on a tool alone, whose closure is tools and portable/.
         member(
-            "soc/espressif/esp32s31/platform/layout",
+            "soc/espressif/esp32s31/layout",
             &["soc/espressif/family/contracts/layout"],
             &["build/chip/render"],
         ),
@@ -266,9 +300,9 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
         member("hil/probes/port", &[], &["build/link/script"]),
         // A recipe on a product crate directly, and on `oer`.
         member(
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             &[],
-            &["soc/espressif/esp32s31/platform/layout"],
+            &["soc/espressif/esp32s31/layout"],
         ),
         member("examples/blink", &[], &["oer"]),
         member("oer", &["portable/memory/placement"], &[]),
@@ -281,11 +315,11 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
             [
                 ("hil/probes/port", "soc/espressif/family/contracts/layout"),
                 (
-                    "soc/espressif/esp32s31/hal",
-                    "soc/espressif/esp32s31/platform/layout"
+                    "soc/espressif/esp32s31/root",
+                    "soc/espressif/esp32s31/layout"
                 ),
                 (
-                    "soc/espressif/esp32s31/hal",
+                    "soc/espressif/esp32s31/root",
                     "soc/espressif/family/contracts/layout"
                 ),
                 ("examples/blink", "oer"),
@@ -300,7 +334,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
 /// host's half of the checks on hardware.
 pub(crate) fn on_the_developers_machine(path: &str) -> bool {
     [
-        "os/",
+        "host-os/",
         "tools/",
         "build/",
         "analysis/",
@@ -369,11 +403,11 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     let paths: BTreeMap<String, String> = [
         ("oer-analysis-elf", "analysis/elf"),
         ("oer-portable-time-values", "portable/time/values"),
-        ("oer-os-files", "os/files"),
+        ("oer-host-os-files", "host-os/files"),
         ("oer-tools-test-layers", "tools/test/layers"),
         (
-            "oer-soc-espressif-esp32s31-hal",
-            "soc/espressif/esp32s31/hal",
+            "oer-soc-espressif-esp32s31-root",
+            "soc/espressif/esp32s31/root",
         ),
         ("oer-build-chip-facts", "build/chip/facts"),
         ("oer-build-pins-artifacts", "build/pins/artifacts"),
@@ -404,13 +438,13 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     for table in ["dependencies", "build-dependencies", "dev-dependencies"] {
         assert!(of("analysis/riscv-execute", manifest(table, &own)).is_empty());
         for refused in [
-            "oer-soc-espressif-esp32s31-hal",
+            "oer-soc-espressif-esp32s31-root",
             "oer-build-chip-facts",
             "oer-build-pins-artifacts",
             "oer-tools-vendor-run",
             "oer-build-chip-profile",
             "oer-tools-test-layers",
-            "oer-os-files",
+            "oer-host-os-files",
         ] {
             assert_eq!(
                 of("analysis/riscv-execute", manifest(table, &[refused])).len(),
@@ -433,21 +467,21 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     assert!(
         of(
             "tools/vendor/run",
-            manifest("dependencies", &["oer-soc-espressif-esp32s31-hal"])
+            manifest("dependencies", &["oer-soc-espressif-esp32s31-root"])
         )
         .is_empty()
     );
 }
 
-/// The computer's system is under all host code but the analyzer's: a package of `os/` knows
-/// nothing of the repository but `portable/` and `os/`, by any edge.
+/// The computer's system is under all host code but the analyzer's: a package of `host-os/` knows
+/// nothing of the repository but `portable/` and `host-os/`, by any edge.
 #[test]
 fn the_computers_system_takes_portable_alone() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let found = root_breaches(
-        "os/",
-        |path| path.starts_with("os/") || path.starts_with("portable/"),
+        "host-os/",
+        |path| path.starts_with("host-os/") || path.starts_with("portable/"),
         &packages(&root),
         &workspace["workspace"],
         &workspace_package_paths(),
@@ -465,7 +499,7 @@ pub(crate) const ROOTS: [&str; 13] = [
     "soc",
     "oer",
     "examples",
-    "os",
+    "host-os",
     "analysis",
     "build",
     "board",
@@ -502,7 +536,7 @@ fn a_package_uses_its_own_root_and_those_before_it() {
     let edges = [
         member("portable/a", "a", Built::Library, &["b"]),
         member("soc/b", "b", Built::Library, &["a", "c"]),
-        member("os/c", "c", Built::Library, &["a"]),
+        member("host-os/c", "c", Built::Library, &["a"]),
         member("tools/d", "d", Built::Library, &["a", "b", "c", "e"]),
         member("lab/e", "e", Built::Library, &["d"]),
     ];
@@ -511,7 +545,7 @@ fn a_package_uses_its_own_root_and_those_before_it() {
         BTreeSet::from(
             [
                 ("portable/a", "soc/b"),
-                ("soc/b", "os/c"),
+                ("soc/b", "host-os/c"),
                 ("lab/e", "tools/d")
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
@@ -686,7 +720,7 @@ fn a_board_needs_no_laboratory() {
     for refused in [
         "lab/model",
         "hil/host/harness",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
         "oer",
     ] {
         assert!(!board_may_take(refused), "{refused}");
@@ -697,7 +731,7 @@ fn a_board_needs_no_laboratory() {
 /// `path`: what an image is made with stands on the analyzer, the computer's
 /// system, `portable/` and the form of a program's lines; its tests also on the compile-fail cases' runner.
 fn build_may_take(path: &str) -> bool {
-    ["build/", "analysis/", "portable/", "os/"]
+    ["build/", "analysis/", "portable/", "host-os/"]
         .iter()
         .any(|root| path.starts_with(root))
         // How a program's texts lie in its ELF, of which the build makes their tables.
@@ -708,7 +742,7 @@ fn build_may_take(path: &str) -> bool {
 /// The edges from `build/` into a chip's code: a test that holds what the tool
 /// renders against what the chip's code has.
 const BUILD_ON_A_CHIP: [&str; 3] = [
-    "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-platform-layout (soc/espressif/esp32s31/platform/layout)",
+    "build/chip/profile [dev-dependencies]: oer-soc-espressif-esp32s31-layout (soc/espressif/esp32s31/layout)",
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-contracts-layout (soc/espressif/family/contracts/layout)",
     "build/chip/profile [dev-dependencies]: oer-soc-espressif-family-memory-map (soc/espressif/family/memory-map)",
 ];
@@ -751,7 +785,7 @@ fn what_an_image_is_made_with_stands_below_every_program() {
         "board/host-link",
         "tools/fw",
         "tools/vendor/run",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
     ] {
         assert!(!build_may_take(refused), "{refused}");
     }
@@ -815,7 +849,7 @@ fn a_library_of_portable_lies_in_a_group() {
 /// What a recipe may not reach: what fetches from a network, reads a vendor's
 /// file or starts a program.
 fn no_recipe_reaches(path: &str) -> bool {
-    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "os/process"
+    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "host-os/process"
 }
 
 /// The recipes of `members` against their rule: a recipe of a package that is
@@ -878,12 +912,12 @@ fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
         with("ip/c", &[], &["build/registers/shape"]),
         with("tools/fw", &[], &["tools/vendor/run"]),
         with("build/chip/render", &["build/chip/facts"], &[]),
-        with("build/chip/facts", &["os/files"], &[]),
+        with("build/chip/facts", &["host-os/files"], &[]),
         with("build/registers/shape", &["build/registers/model"], &[]),
         with("build/registers/model", &["build/pins/artifacts"], &[]),
-        with("build/pins/artifacts", &["os/process"], &[]),
-        with("os/process", &[], &[]),
-        with("os/files", &[], &[]),
+        with("build/pins/artifacts", &["host-os/process"], &[]),
+        with("host-os/process", &[], &[]),
+        with("host-os/files", &[], &[]),
         with("tools/vendor/run", &[], &[]),
     ];
     assert_eq!(
@@ -892,7 +926,7 @@ fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
             [
                 ("soc/b", "tools/vendor/run"),
                 ("ip/c", "build/pins/artifacts"),
-                ("ip/c", "os/process"),
+                ("ip/c", "host-os/process"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )
@@ -941,7 +975,7 @@ fn the_edge_rules_see_optional_target_and_aliased_dependencies_and_judge_by_path
             dependencies: manifest(
                 r#"
 [dependencies]
-hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1", optional = true }
+hal = { package = "oer-soc-espressif-esp32s31-root", version = "1", optional = true }
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 app = { package = "oer-hil-probes-esp32s31-flash-reset", version = "1" }
 [dev-dependencies]
@@ -956,8 +990,8 @@ tool = { package = "oer-tool-pins", version = "1" }
             )
         },
         member(
-            "soc/espressif/esp32s31/hal",
-            "oer-soc-espressif-esp32s31-hal",
+            "soc/espressif/esp32s31/root",
+            "oer-soc-espressif-esp32s31-root",
             Built::Library,
             &[],
         ),
@@ -986,7 +1020,7 @@ tool = { package = "oer-tool-pins", version = "1" }
             Built::Library,
             &[
                 "oer-protocols-ieee80211-wire",
-                "oer-soc-espressif-esp32s31-hal",
+                "oer-soc-espressif-esp32s31-root",
             ],
         ),
         member(
@@ -1011,14 +1045,14 @@ tool = { package = "oer-tool-pins", version = "1" }
         forbidden_edges(&members, family_reaches_a_chip),
         BTreeSet::from([edge(
             "soc/espressif/family/platform/executor",
-            "soc/espressif/esp32s31/hal"
+            "soc/espressif/esp32s31/root"
         )])
     );
     assert_eq!(
         forbidden_edges(&members, portable_reaches_a_protocol_or_a_chip),
         BTreeSet::from([
             edge("portable/time/values", "protocols/ieee80211/wire"),
-            edge("portable/time/values", "soc/espressif/esp32s31/hal"),
+            edge("portable/time/values", "soc/espressif/esp32s31/root"),
         ])
     );
 }
@@ -1032,9 +1066,9 @@ port = { package = "oer-soc-espressif-family-contracts-platform", version = "1" 
 [build-dependencies]
 facts = { package = "oer-build-chip-facts", version = "1" }
 [target.'cfg(unix)'.build-dependencies]
-layout = { package = "oer-soc-espressif-esp32s31-platform-layout", version = "1", optional = true }
+layout = { package = "oer-soc-espressif-esp32s31-layout", version = "1", optional = true }
 [dev-dependencies]
-hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
+hal = { package = "oer-soc-espressif-esp32s31-root", version = "1" }
 "#,
     )
     .expect("manifest");
@@ -1063,14 +1097,14 @@ hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
             &[],
         ),
         member(
-            "soc/espressif/esp32s31/platform/layout",
-            "oer-soc-espressif-esp32s31-platform-layout",
+            "soc/espressif/esp32s31/layout",
+            "oer-soc-espressif-esp32s31-layout",
             Built::Library,
             &[],
         ),
         member(
-            "soc/espressif/esp32s31/hal",
-            "oer-soc-espressif-esp32s31-hal",
+            "soc/espressif/esp32s31/root",
+            "oer-soc-espressif-esp32s31-root",
             Built::Library,
             &[],
         ),
@@ -1080,7 +1114,7 @@ hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1" }
         forbidden_edges(&with_build_edges(members), family_reaches_a_chip),
         BTreeSet::from([(
             "soc/espressif/family/platform/runtime".to_owned(),
-            "soc/espressif/esp32s31/platform/layout".to_owned()
+            "soc/espressif/esp32s31/layout".to_owned()
         )])
     );
 }

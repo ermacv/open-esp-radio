@@ -8,7 +8,7 @@ unsafe code and has the values of this chip's start, their waits, each checked a
 budget where it compiles, and the steps (`profile::steps`). What a start says and how it ends is the family's
 ([`oer-soc-espressif-family-platform-bootstrap`](../../family/platform/bootstrap/README.md)).
 LP-fast comes from the tracked chip facts, generated with the register model's
-named source. Neither the HAL nor chip knowledge depends on this crate.
+named source. Neither the root nor chip knowledge depends on this crate.
 
 ## The order
 
@@ -24,7 +24,7 @@ retained words and takes the console, which the chip compares with what is wante
 sets up where it differs (`console <kept|set-up>` says which).
 Before that it looks whether the program that ended asked for the widest reset
 (`stage_word::asked`), and makes it at once (`watchdog::reset_all`).
-It then selects LP-fast, contains secondary harts and initializes APM/TRNG,
+It then selects LP-fast, contains secondary harts and opens the APM filters,
 takes over watchdogs with RTC still armed, sets the bias reference
 (`steps::bias_reference`: the code that the chip's maker measured, or the
 reference's own calibration, made anew where it failed;
@@ -40,8 +40,9 @@ under one suspended fetch, controllers that differ are reset and set up and
 a clock that differs is written, so the flash leaves any PLL before one is
 set up; `flash controllers <kept|set-up>, flash clock <kept|set-up>`
 says which), brings up the CPU PLL with the regulators of the harts and of the LP system
-at their known code first, holds the PLL that the flash, the console and the radio run from, with the references that it feeds
-(`steps::hold_shared_pll`), gives those regulators to the voltage monitor's loop on a chip
+at their known code first, brings up the PLL that the flash, the console and the radio run from, with the references that it feeds
+(`steps::shared_pll`: one set-up whether that PLL ran or not, its calibration awaited; one that does not end
+refuses the start), gives those regulators to the voltage monitor's loop on a chip
 that carries its calibration (`steps::automatic_voltage`;
 `core voltage <fixed|automatic>` says which, with the codes and the count a
 millisecond behind the start, from which the loop moves on; the hand-off leaves the loop

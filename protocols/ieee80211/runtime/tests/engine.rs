@@ -48,7 +48,7 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{
     Keeper, NotMoved, RadioAnswer, RadioCommand, RadioEnded, RadioTickets,
 };
-use oer_protocols_ieee80211_core_installation::mover::{Move, Mover, Window};
+use oer_protocols_ieee80211_core_installation::mover::{Move, Mover, NotBegun, Window};
 use oer_protocols_ieee80211_core_installation::{
     End, Ended, Input, Live, Network, Order, Permit, Request, Tell, Unreached, Waited,
 };
@@ -60,7 +60,7 @@ use oer_protocols_ieee80211_runtime::radio::{
 };
 use oer_protocols_ieee80211_testing_model::{
     Air, Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
-    ModelCaps, ModelLent, ModelPort, ModelRoom, Programmed, StationModel,
+    ModelCaps, ModelLent, ModelPort, ModelRoom, Programmed, StationModel, Switched,
 };
 use oer_protocols_ieee80211_wire::address::{Bssid, OwnAddress};
 use oer_protocols_ieee80211_wire::data::{DataHeaderTemplate, DataLinkEnds, MsduParts, PeerQos};
@@ -219,13 +219,11 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
 
     fn linked(&mut self, _peer: Peer<1>, _station: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _peer: Peer<1>) {}
-    fn raised(&mut self) -> QueueSet<1> {
+    fn raised(&mut self, into: &mut QueueSet<1>) {
         self.asked += 1;
-        let mut raised = QueueSet::EMPTY;
         if core::mem::take(&mut self.raised) {
-            raised.insert(QueueId::of_tid(WmmUserPriority::UP0));
+            into.insert(QueueId::of_tid(WmmUserPriority::UP0));
         }
-        raised
     }
     type Way<'n>
         = &'n mut Self
@@ -406,6 +404,8 @@ impl<'id> Parties<'id, Port<'id>> for Radio<'_, 'id> {
                 }
                 self.permit = Some(permit);
                 self.heard.push(match end {
+                    // This installation's machine is asked for no sleep.
+                    Ok(End::Asleep) => unreachable!("no sleep is asked"),
                     Ok(End::Started) => Heard::Started,
                     Ok(End::Halted) => Heard::Halted,
                     Err(_) if self.fails => Heard::Failed,
@@ -833,6 +833,40 @@ fn a_wake_that_stands_is_not_lost_by_a_later_section() {
         let _ = radio.pass(port, owed);
         assert_eq!(radio.engine.deadline(), None, "it is refused late");
         assert_eq!((radio.net.received, port.places_held()), (0, 0));
+    });
+}
+
+/// A unit waits for the network, and something comes before every wait for its time: the pass over what came ends its wait all
+/// the same, as its time has come.
+#[test]
+fn a_deadline_is_met_though_no_wait_was_for_it() {
+    running(|_, port, radio| {
+        radio.net.copy_room = 0;
+        port.land(&frame(1), RxMeta::unavailable(channel()));
+        let _ = radio.pass(port, Rest::Event);
+        let late = radio.now.checked_add(LATE).unwrap();
+        let half = Duration::from_micros(LATE.as_micros() / 2);
+        for left in [1, 0] {
+            radio.now = radio.now.checked_add(half).unwrap();
+            radio.net.offer();
+            let clock = VirtualClock::<4>::starting_at(radio.now);
+            let came = {
+                let mut wait = pin!(data::wait(
+                    &radio.engine,
+                    port,
+                    &mut radio.net,
+                    Rest::Event,
+                    &clock
+                ));
+                let Poll::Ready(came) = wait.as_mut().poll(&mut cx()) else {
+                    panic!("the network sends");
+                };
+                came
+            };
+            let _ = data::turn(&mut radio.engine, Rest::Event, came, lent!(radio, port));
+            let waits = radio.engine.deadline();
+            assert_eq!(waits, (left == 1).then_some(late));
+        }
     });
 }
 
@@ -1357,6 +1391,111 @@ fn a_linked_station_goes_away_and_the_radio_comes_home() {
         assert_eq!(tuned(lane.port).last(), Some(&channel()));
         assert_eq!(lane.port.published().len(), 2, "what waited goes");
         assert_eq!(lane.port.counts().gates_used_open, 0);
+        over(lane.asked(RadioCommand::Halt(asks)), |answer| {
+            answer == RadioAnswer::Halted
+        })
+    });
+}
+
+/// The sleep of a station whose access point heard of it, from `now` until `back`.
+fn asleep(now: Instant, back: Instant) -> Move<LaneChannel> {
+    Move::Sleep {
+        window: Window {
+            not_before: now,
+            not_after: now,
+        },
+        back,
+    }
+}
+
+/// Whether RF was closed or opened last.
+fn rf(port: &Port<'_>) -> Option<Switched> {
+    port.record().iter().rev().find_map(|step| match step {
+        Programmed::Rf(to) => Some(*to),
+        _ => None,
+    })
+}
+
+/// The radio sleeps to its time over a quiet air, with nothing for its station, and its gate is shut all the while. A frame
+/// that the network lays meanwhile ends the sleep in the pass that it pends, and one that lay there before keeps RF open.
+#[test]
+fn a_radio_sleeps_to_its_time_or_until_the_network_has_something() {
+    on_the_lane(|lane, tickets| {
+        let asks = lane.runs(tickets);
+        lane.radio.net.copy_room = 8;
+        lane.radio.links(lane.port);
+        let back = Instant::from_micros(5_000);
+        let sleeps = asleep(lane.radio.now, back);
+        assert!(lane.asked(RadioCommand::Move(asks, sleeps)).is_empty());
+        assert_eq!(lane.until, Some(back));
+        assert_eq!(rf(lane.port), Some(Switched::Off));
+        assert!(matches!(lane.radio.engine.gate_now(), EngineGate::Shut(_)));
+        lane.radio.now = back;
+        let Ok([RadioEnded::Answer(asks, RadioAnswer::Slept { open })]) =
+            <[_; 1]>::try_from(lane.passes())
+        else {
+            panic!("the radio is awake");
+        };
+        assert_eq!((open, rf(lane.port)), (back, Some(Switched::On)));
+        assert!(matches!(lane.radio.engine.gate_now(), EngineGate::Open(_)));
+
+        // It comes while RF is closed.
+        let sleeps = asleep(back, Instant::from_micros(50_000));
+        assert!(lane.asked(RadioCommand::Move(asks, sleeps)).is_empty());
+        assert_eq!(rf(lane.port), Some(Switched::Off));
+        let soon = Instant::from_micros(9_000);
+        lane.radio.now = soon;
+        lane.radio.net.offer();
+        let Ok([RadioEnded::Answer(asks, RadioAnswer::Slept { open })]) =
+            <[_; 1]>::try_from(lane.passes())
+        else {
+            panic!("the radio is awake before its time");
+        };
+        assert_eq!(open, soon);
+        assert_eq!(lane.port.published().len(), 1, "what came goes");
+
+        // It lies there as the gate is found shut.
+        let turned = lane.port.record().len();
+        lane.port.set_air(BEST_EFFORT, Air::Hold);
+        lane.radio.net.offer();
+        lane.radio.net.offer();
+        assert!(lane.passes().is_empty());
+        let sleeps = asleep(soon, Instant::from_micros(50_000));
+        let mut came = lane.asked(RadioCommand::Move(asks, sleeps));
+        lane.port.set_air(BEST_EFFORT, Air::Ack);
+        came.extend(lane.passes());
+        let Some(RadioEnded::Answer(asks, answer)) = came.pop() else {
+            panic!("the sleep does not begin");
+        };
+        let wanted = NotMoved::Stays(NotBegun::Wanted);
+        assert_eq!(answer, RadioAnswer::NotMoved(wanted));
+        let turns = lane.port.record()[turned..].iter();
+        assert_eq!(
+            turns
+                .filter(|step| matches!(step, Programmed::Rf(_)))
+                .count(),
+            0
+        );
+        over(lane.asked(RadioCommand::Halt(asks)), |answer| {
+            answer == RadioAnswer::Halted
+        })
+    });
+}
+
+/// The port needs a stop while the radio sleeps: both tickets are home long before its time, and it runs again by them.
+#[test]
+fn a_run_that_ends_in_a_sleep_brings_both_tickets_home_at_once() {
+    on_the_lane(|lane, tickets| {
+        let asks = lane.runs(tickets);
+        let sleeps = asleep(lane.radio.now, Instant::from_micros(50_000));
+        assert!(lane.asked(RadioCommand::Move(asks, sleeps)).is_empty());
+        assert_eq!(rf(lane.port), Some(Switched::Off));
+        lane.port.raise(Anomaly::MacFatal);
+        let interrupted = NotMoved::Failed(Unreached::Interrupted);
+        let tickets = over(lane.passes(), |answer| {
+            answer == RadioAnswer::NotMoved(interrupted)
+        });
+        let asks = lane.runs(tickets);
         over(lane.asked(RadioCommand::Halt(asks)), |answer| {
             answer == RadioAnswer::Halted
         })

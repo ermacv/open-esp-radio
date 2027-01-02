@@ -74,34 +74,43 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
     // channel say who tells whom; the other files name the type alone. Counting uses
     // also catches another raw field added to a previously reviewed file.
     let expected = [
+        ("hil/echo/src/link.rs", 1),
         ("hil/images/network/src/channel.rs", 2),
-        // The console and the controller ask each other, both on the application's level.
-        ("hil/images/station/src/commands.rs", 1),
         ("hil/probes/esp32s31-hart-1/src/harts.rs", 3),
         // Hart 0's task asks hart 1: neither interrupts the other.
         ("soc/espressif/esp32s31/composition/src/secondary.rs", 2),
         ("hil/probes/esp32s31-hart-1/src/image.rs", 2),
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
-        // The console's root and the network's ask each other, both on the application's level.
-        ("hil/probes/esp32s31-port/src/image.rs", 3),
+        ("hil/probes/esp32s31-light-sleep/src/image.rs", 2),
+        // A task of hart 0 and one of hart 1 tell each other: neither interrupts the other.
+        ("hil/probes/esp32s31-light-sleep/src/second.rs", 2),
+        // The console's root and the network's ask each other, both on the application's level. The session waits there
+        // too, and the radio's level, above it, tells it of a nap.
+        ("hil/probes/esp32s31-port/src/image.rs", 4),
+        // The same nap's types.
+        ("hil/probes/esp32s31-port/src/nap.rs", 4),
         // The network waits on the application's level; the radio's, above it, tells.
         ("hil/probes/esp32s31-port/src/memory.rs", 2),
         // The root that ends the program is told by the console's, both on the application's level.
         ("hil/probes/esp32s31-port/src/owner.rs", 3),
         ("soc/espressif/esp32s31/drivers/radio/session/src/lib.rs", 2),
         // The controller and the network wait on the application's level; the radio's, above it, tells.
-        ("soc/espressif/esp32s31/ieee80211/src/level.rs", 2),
-        ("soc/espressif/esp32s31/ieee80211/src/memory.rs", 9),
-        ("soc/espressif/esp32s31/ieee80211/src/station.rs", 6),
+        ("soc/espressif/esp32s31/ieee80211/src/access_point.rs", 2),
+        ("soc/espressif/esp32s31/ieee80211/src/port.rs", 15),
+        (
+            "soc/espressif/esp32s31/ieee80211/src/station_and_access_point.rs",
+            2,
+        ),
+        ("soc/espressif/esp32s31/ieee80211/src/station.rs", 2),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
-            12,
+            14,
         ),
         // A question's asker is a task of the application's; a worker on another level is told by
         // its line's pend.
-        ("protocols/hil/agent/src/lent.rs", 11),
-        ("protocols/hil/agent/src/line.rs", 3),
+        ("protocols/hil/agent/src/lent.rs", 10),
         ("portable/memory/hand-over/src/exchange.rs", 13),
+        ("portable/memory/hand-over/src/exchange/line.rs", 3),
         ("portable/memory/hand-over/src/lib.rs", 1),
         ("portable/memory/hand-over/src/lossy.rs", 5),
         ("portable/memory/hand-over/src/waking.rs", 16),

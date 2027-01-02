@@ -8,8 +8,8 @@ use oer_hil_services_hart_1::ReadBy;
 use oer_ip_espressif_systimer_access_order::{Count, CounterLatch, read};
 use oer_portable_machine_riscv::{HartCycles, cycle32, fence};
 use oer_portable_time_values::CounterRate;
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerCounter;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::CPLL;
+use oer_soc_espressif_esp32s31_platform::counter::SystimerCounter;
 
 /// The hart's cycles of one count: both clocks are made of one crystal.
 const CYCLES_A_COUNT: u32 = {

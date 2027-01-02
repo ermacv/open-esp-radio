@@ -10,7 +10,7 @@ use crate::interrupts::{InterruptPlacement, InterruptStacks, interrupt_stacks_of
 use crate::stack::{Image, StackAudit};
 use crate::uncached::Uncached;
 use oer_build_chip_profile::policy::StackPolicy;
-use oer_os_files::inputs::Inputs;
+use oer_host_os_files::inputs::Inputs;
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
 
 pub(crate) mod data;
@@ -22,11 +22,11 @@ pub use fingerprint::Fingerprint;
 pub const SPEC_ENV: &str = "OER_IMAGE_INTERRUPTS";
 pub const SPEC_FILE: &str = "image-linker.toml";
 /// The parts of the runtime's link the image linker writes beside its
-/// specification before each link, in its order: the image's and the
-/// link's (`oer_build_chip_render::parts`).
-pub const PARTS: [&str; 2] = [
-    oer_build_chip_render::parts::IMAGE,
+/// specification before each link (`oer_build_chip_render::parts`).
+pub const PARTS: [&str; 3] = [
     oer_build_chip_render::parts::LINK,
+    oer_build_chip_render::parts::list(oer_build_chip_facts::sections::PathList::PathInSram),
+    oer_build_chip_render::parts::list(oer_build_chip_facts::sections::PathList::PathInOrder),
 ];
 pub const PLACEMENT: &str = "strict-placement.toml";
 
@@ -44,9 +44,6 @@ pub struct Spec {
     /// Where the image says that its sections lie.
     #[serde(default)]
     pub sections: oer_build_chip_profile::image_sections::ImageSections,
-    /// The highest hot level the image takes (`hot`); absent, none.
-    #[serde(default)]
-    pub hot: Option<super::hot::Level>,
     /// The trap entries the image installs in place of the chip's
     /// (`installed-trap`).
     #[serde(default)]
@@ -54,11 +51,14 @@ pub struct Spec {
     /// The image's reviews of its own assembly (`stack-reviews`).
     #[serde(default)]
     pub stack_reviews: Vec<crate::stack::CoverageReview>,
+    /// The path of the image's role; none where the image asks for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<super::path::Asked>,
 }
 
 impl Spec {
     pub fn read(
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         path: &Path,
         inputs: &mut Inputs,
     ) -> Result<Self> {
@@ -67,8 +67,8 @@ impl Spec {
 
     fn image(
         &self,
-        parent: oer_os_process::Parent,
-        fs: &dyn oer_os_files::FileSystem,
+        parent: oer_host_os_process::Parent,
+        fs: &dyn oer_host_os_files::FileSystem,
         elf: &Path,
         inputs: &mut Inputs,
     ) -> Result<Option<(Image, oer_build_chip_profile::Profile, StackPolicy)>> {
@@ -216,6 +216,9 @@ pub struct Placement {
     /// image's declaration.
     #[serde(default)]
     pub stacks: Vec<super::stack::Allocation>,
+    /// What the image has of its role's path; none where it asks for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<oer_build_image_path::record::Record>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<Fingerprint>,
 }
@@ -223,7 +226,7 @@ pub struct Placement {
 impl Placement {
     /// No selection metadata means this image did not use automatic placement.
     /// The record is read in `fs`.
-    pub fn read(fs: &dyn oer_os_files::FileSystem, directory: &Path) -> Result<Self> {
+    pub fn read(fs: &dyn oer_host_os_files::FileSystem, directory: &Path) -> Result<Self> {
         match fs.read(&directory.join(PLACEMENT)) {
             Ok(bytes) => Ok(toml::from_str(&String::from_utf8(bytes).map_err(
                 |error| std::io::Error::new(std::io::ErrorKind::InvalidData, error),
@@ -319,6 +322,7 @@ impl Placement {
             unplaced: Vec::new(),
             isr_stacks: Vec::new(),
             stacks: Vec::new(),
+            path: None,
             fingerprint: None,
         })
     }
@@ -511,8 +515,8 @@ pub(super) fn script_name(name: &str, function: &str, file: bool) -> Result<()> 
 /// output) before the stacks are sized, so that a refusal leaves them for
 /// whoever reads it.
 pub(super) fn analyze(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     spec: &Spec,
     directory: &Path,
     output: &Path,
@@ -544,6 +548,10 @@ pub(super) fn analyze(
     // read: a bound that reaches a function of unknown frame is not proven.
     let reviews = crate::stack::CoveragePolicy::of_image(&profile.facts.id, &spec.stack_reviews)?;
     let audit = StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks())?;
+    let roots: Vec<_> = uncached.roots().iter().map(|root| root.root).collect();
+    super::stack::beside_uncached(&audit, &policy, &roots, memory.stacks, |function| {
+        image.function_at(function)
+    })?;
     let isr_stacks = super::isr_stacks::report_and_select(
         fs,
         directory,
@@ -798,8 +806,8 @@ pub(crate) fn uncached_tables(
 /// no cached data that an input section holds: what it reaches there is
 /// only what no section holds, which is the record's.
 pub(super) fn verify(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     spec: &Spec,
     output: &Path,
     placement: &mut Placement,
@@ -846,7 +854,7 @@ pub(super) fn verify(
 
 /// Finish the selection record after at most one additional link.
 pub(super) fn save(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     mut placement: Placement,
     directory: &Path,
     output: &Path,

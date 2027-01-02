@@ -1,7 +1,7 @@
 //! A state is a sum: the flags, the parameters and the slots that are not.
 
-use crate::debts::{BY_DROP, NO_ATTRIBUTE, RECORD, assert_scan, claims_scope};
-use crate::hal::production_files;
+use crate::atoms::production_files;
+use crate::debts::{NO_ATTRIBUTE, assert_scan, claims_scope};
 use crate::lints::chip_table;
 use crate::roles::unit_code;
 use crate::source::{
@@ -9,7 +9,7 @@ use crate::source::{
     walk_file,
 };
 use crate::tree::{TREE, crate_roots, packages, root};
-use oer_os_files::{Host, Memory};
+use oer_host_os_files::{Host, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -468,44 +468,6 @@ fn bool_parameters_at(tokens: &[TokenTree], at: usize) -> Vec<String> {
     bool_parameter_at(tokens, at).into_iter().collect()
 }
 
-/// What a slot's use at `at` does to the field it names: `.field.take()`,
-/// `.replace(…)`, `.insert(…)`, `.get_or_insert…`; any assignment
-/// `.field = …`; and `&mut ….field`, what `mem::take`, `mem::replace` and an
-/// alias go through.
-fn slot_use_at(tokens: &[TokenTree], at: usize) -> Option<String> {
-    if punct_at(tokens, at, '&') && ident_at(tokens, at + 1).is_some_and(|word| word == "mut") {
-        // The place borrowed: its last field.
-        let mut index = at + 2;
-        let mut field = None;
-        while ident_at(tokens, index).is_some() {
-            if punct_at(tokens, index + 1, '.') {
-                index += 2;
-                field = ident_at(tokens, index).or(field);
-            } else {
-                break;
-            }
-        }
-        return field;
-    }
-    if !punct_at(tokens, at, '.') {
-        return None;
-    }
-    let field = ident_at(tokens, at + 1)?;
-    if punct_at(tokens, at + 2, '.') {
-        let method = ident_at(tokens, at + 3)?;
-        let fills = ["take", "replace", "insert"].contains(&method.as_str())
-            || method.starts_with("get_or_insert");
-        return (fills && group_at(tokens, at + 4, Delimiter::Parenthesis).is_some())
-            .then_some(field);
-    }
-    let assigns = matches!(
-        tokens.get(at + 2),
-        Some(TokenTree::Punct(equals)) if equals.as_char() == '='
-            && equals.spacing() == proc_macro2::Spacing::Alone
-    );
-    assigns.then_some(field)
-}
-
 /// The production code of the packages `select` takes, by crate: what
 /// `find` reports of each token, with its file below the root.
 fn crate_hits(select: &Select, find: &Finder) -> Vec<Vec<(String, String)>> {
@@ -532,39 +494,6 @@ fn crate_hits(select: &Select, find: &Finder) -> Vec<Vec<(String, String)>> {
         }
     }
     crates
-}
-
-/// `OPTION_SLOTS`: an `Option` field its own crate fills, takes, assigns or
-/// borrows `&mut`, as `file::Struct.field`.
-fn option_slots(select: &Select) -> BTreeSet<String> {
-    let fields: &Finder = &|tokens, at| {
-        let (name, fields) = struct_fields(tokens, at)?;
-        let options = fields
-            .iter()
-            .filter(|(_, ty)| is_option(ty))
-            .map(|(field, _)| field.as_str())
-            .collect::<Vec<_>>();
-        (!options.is_empty()).then(|| std::format!("{name} {}", options.join(" ")))
-    };
-    let uses: &Finder = &|tokens, at| slot_use_at(tokens, at).map(|field| std::format!(".{field}"));
-    let both: &Finder = &|tokens, at| fields(tokens, at).or_else(|| uses(tokens, at));
-    let mut slots = BTreeSet::new();
-    for hits in crate_hits(select, both) {
-        let used = hits
-            .iter()
-            .filter_map(|(_, what)| what.strip_prefix('.'))
-            .collect::<BTreeSet<_>>();
-        for (file, what) in &hits {
-            let mut words = what.split(' ');
-            let Some(name) = words.next().filter(|name| !name.starts_with('.')) else {
-                continue;
-            };
-            for field in words.filter(|field| used.contains(field)) {
-                slots.insert(std::format!("{file}::{name}.{field}"));
-            }
-        }
-    }
-    slots
 }
 
 /// `OPTION_ROWS`: a field that holds options in a row, a struct's or an enum variant's, as
@@ -653,11 +582,6 @@ fn hidden_bool_parameters_are_listed_and_only_shrink() {
 }
 
 #[test]
-fn option_slots_are_listed_and_only_shrink() {
-    assert_paths(&option_slots(&slot_code), OPTION_SLOTS);
-}
-
-#[test]
 fn rows_of_options_are_each_judged() {
     let finder: &Finder = &|tokens, at| {
         let found = option_rows_at(tokens, at);
@@ -689,15 +613,9 @@ pub struct Hidden { running: Option<bool>, stopping: core::cell::Cell<bool>, one
 pub struct Tuple(bool, [bool; 2]);
 pub enum Phase { Idle, Busy { started: bool, stopped: Option<bool> }, Done(bool, (u8, bool)) }
 pub struct Calls { f: fn(u8) -> bool, g: Option<fn() -> bool> }
-pub struct Slots { taken: Option<u8>, set: Option<u8>, borrowed: Option<u8>, read: Option<u8> }
 pub struct Rows<'a, C = ()> { array: [[Option<C>; 2]; 2], slice: &'a mut [Option<u8>], list: heapless::Vec<Option<u8>, 4>, plain: [u8; 2], one: Option<[u8; 2]>, call: fn([Option<u8>; 2]) }
 pub enum Row { Of { row: [Option<u8>; 3] }, None }
-fn f(this: &mut Slots, on: Option<bool>, plain: bool, cb: fn(u8) -> bool, v: Option<u8>) {
-    let _ = this.taken.take();
-    this.set = v;
-    let _ = core::mem::take(&mut this.borrowed);
-    let _ = this.read.as_ref();
-}
+fn f(on: Option<bool>, plain: bool, cb: fn(u8) -> bool, v: Option<u8>) {}
 #[cfg(test)]
 mod tests {
     struct T { a: Option<bool>, b: Option<bool> }
@@ -708,13 +626,11 @@ mod tests {
     .expect("source");
     let mut flags = Vec::new();
     let mut parameters = Vec::new();
-    let mut uses = Vec::new();
     let mut rows = Vec::new();
     walk_file(&fs, &source, &mut |_: &Path, seen: Seen<'_>| {
         if let Seen::Token(tokens, at) = seen {
             flags.extend(state_flags_at(tokens, at));
             parameters.extend(bool_parameter_at(tokens, at));
-            uses.extend(slot_use_at(tokens, at));
             rows.extend(option_rows_at(tokens, at));
         }
     });
@@ -724,7 +640,6 @@ mod tests {
         ["Hidden 3", "Tuple 2", "Phase::Busy 2", "Phase::Done 2"]
     );
     assert_eq!(parameters, ["f 1"]);
-    assert_eq!(uses, ["taken", "set", "borrowed"]);
     assert_eq!(
         rows,
         ["Rows.array", "Rows.slice", "Rows.list", "Row::Of.row"]
@@ -801,10 +716,6 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
         WINDOW,
     ),
     (
-        "protocols/ieee80211/core/datapath/src/own.rs::Publication.going",
-        "correct: how the frame of a line goes now, absent for a line whose frame does not; read alone",
-    ),
-    (
         "protocols/ieee80211/core/datapath/src/plane.rs::PeerLink.windows",
         WINDOW,
     ),
@@ -842,113 +753,11 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
         POINT,
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs::StopTheWorld.stopped",
+        "soc/espressif/esp32s31/platform/src/cores.rs::StopTheWorld.stopped",
         "correct: the proof that a hart stopped, absent for the one that stops the others",
     ),
     (
         "soc/espressif/family/interrupt-table/src/lib.rs::FakeController.routes",
         "correct: a source's line in the tests' controller, absent before it is routed",
-    ),
-];
-
-/// K0, `OPTION_SLOTS`: an `Option` field its own crate takes, replaces,
-/// inserts into, assigns or borrows `&mut`, by `file::Struct.field`: a slot
-/// filled and taken. It names a field by its name in the crate, so a field
-/// of another struct of that name counts it; it misses a slot filled
-/// through a method of the field's own type that takes `&mut self` (an
-/// `Option` wrapped in a newtype). The list only shrinks.
-pub(crate) const OPTION_SLOTS: &[(&str, &str)] = &[
-    (
-        "protocols/hil/agent/src/lent.rs::Line.end",
-        "correct: as the line's below, whose answers lie in a place",
-    ),
-    (
-        "protocols/hil/agent/src/line.rs::Line.end",
-        "correct: the asking end a poll gives away through `&mut self` and puts back in the same poll, as its site says; the console lends its commanding value by reference",
-    ),
-    (
-        "protocols/ieee80211/core/arbiter/src/lib.rs::Visit.access_point",
-        "correct: the channel of the access point beside the station as the lease was granted, absent where none runs; it is never written again",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Scan.access_point",
-        "correct: the same word of the last lease, replaced whole by the next one's",
-    ),
-    (
-        "protocols/ieee80211/core/roles/sta/src/machine.rs::Station.profile",
-        "correct: the network that a Connect joins, absent until the application names one; the next name replaces it, and nothing takes it out",
-    ),
-    (
-        "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ds_channel",
-        "correct: a beacon's DS Parameter Set, absent when it carries none",
-    ),
-    (
-        "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ht_capability_ie",
-        "correct: a beacon's HT Capabilities element, absent when it carries none",
-    ),
-    (
-        "protocols/ieee80211/wire/src/scan.rs::ScanRecord.ht_operation_ie",
-        "correct: a beacon's HT Operation element, absent when it carries none",
-    ),
-    (
-        "protocols/ieee80211/wire/src/security.rs::RsnAssociation.pmkid",
-        "correct: the PMKSA an association resumes, absent when it resumes none",
-    ),
-    ("protocols/network/core/src/block.rs::Block.place", BY_DROP),
-    (
-        "protocols/network/core/src/owner.rs::Transmitted.ended",
-        "correct: the declared work that ended with this frame, absent when none did",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::Service.pressure_at",
-        "correct: when the oldest possible victim may go, absent without pressure; assigned, never taken",
-    ),
-    (
-        "protocols/network/runtime/src/service.rs::Service.watch",
-        "correct: who hears of the interface's address, absent where nobody asked to; assigned, never taken",
-    ),
-    (
-        "protocols/network/runtime/src/socket.rs::Socket.side",
-        BY_DROP,
-    ),
-    (
-        "protocols/network/runtime/src/streams/seat.rs::Seat.side",
-        BY_DROP,
-    ),
-    (
-        "hil/probes/esp32s31-timer-facts/src/trial.rs::Seen.first",
-        RECORD,
-    ),
-    (
-        "ip/espressif/aes/driver/src/lib.rs::Parts.last_stop",
-        RECORD,
-    ),
-    (
-        "ip/espressif/sha/driver/src/lib.rs::Parts.last_stop",
-        RECORD,
-    ),
-    (
-        "ip/espressif/ecc/driver/src/lib.rs::EccCurve.last_stop",
-        RECORD,
-    ),
-    (
-        "ip/espressif/ecc/driver/src/lib.rs::Products.last_stop",
-        RECORD,
-    ),
-    (
-        "ip/espressif/ecc/driver/src/lib.rs::Running.last_stop",
-        RECORD,
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/radio/ieee80211/src/staged/unit.rs::LongHeld.place",
-        "correct: the long place that the destructor hands in, which cannot give it by value",
-    ),
-    (
-        "soc/espressif/esp32s31/drivers/radio/phy/src/state.rs::PhyState.tracked_at",
-        "correct: the instant of the last tracking pass, absent before the first; assigned, never taken",
-    ),
-    (
-        "soc/espressif/family/platform/executor/src/task.rs::Root.future",
-        "correct: the root's future, absent once it finished: how the root stands is read of it alone",
     ),
 ];

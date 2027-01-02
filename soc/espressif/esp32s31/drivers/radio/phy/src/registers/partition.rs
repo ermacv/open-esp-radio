@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use oer_portable_machine_mmio::{ChipPlaces, Shut};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::{
+use oer_soc_espressif_esp32s31_root::radio_parts::{
     AnalogBusPeripherals, CoexistencePeripherals, RadioPhyPeripherals, SharedRadioPeripherals,
 };
 

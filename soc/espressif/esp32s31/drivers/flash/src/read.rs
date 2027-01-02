@@ -16,7 +16,7 @@ use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Deadlines;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_knowledge::devices::FLASH_CHIP_SELECT;
+use oer_soc_espressif_esp32s31_layout::devices::FLASH_CHIP_SELECT;
 use oer_soc_espressif_family_boot::{
     BootFailure, FlashFailure, WaitFailure,
     mmu::Flash,

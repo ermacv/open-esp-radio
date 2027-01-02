@@ -157,7 +157,7 @@ its MAC, so an edge of one halts no other:
 
 The chip's code holds these states with what lies outside the block: on the ESP32-S31 the
 MAC's timers and the baseband's gate (`OpenMac` and its
-neighbours of the HAL), and it writes back after a pulse what the block's other owners
+neighbours), and it writes back after a pulse what the block's other owners
 keep in it.
 
 So a pulse of `RST_WIFIMAC` follows a clocking or a stop request, and a
@@ -174,7 +174,7 @@ were copied in place with every byte as sent
 left with `OWNER` set, no `RX_DONE` and `LENGTH` equal to `SIZE`
 (`HW_RX_CHAIN_CONTINUATION_WORD_20261120`), so the ring reads no length of
 a continuation and takes its bytes as `SIZE`. The records are in
-[`hw-rx-radio.toml`](../../../../soc/espressif/esp32s31/registers/evidence/hw-rx-radio.toml).
+[`sources.toml`](../facts/sources.toml).
 
 ## The transmit half
 
@@ -205,7 +205,7 @@ start replaces both with the PPDU's explicit mode while the queue is idle. The h
 keeps the CTS and the spacing; the HE part of the cold start clears the CTS and keeps the RTS and
 the spacing. The arguments, those of the HE threshold in octets, of its disable and of the cold
 start's reset among them, are those of
-[the vendor's calls](../../../../soc/espressif/esp32s31/registers/evidence/vendor-libpp.toml). The
+[the vendor's calls](../facts/sources.toml) (`BLOB_LIBPP_TX_PROTECTION_ARGUMENTS`). The
 pinned vendor never asks for a CTS-to-self, so that request has no vendor to compare with: what it
 does on the air comes from captures. `BLOB_LIBPP_ORDINARY_TX_OWNERSHIP_EDGES` names the vendor's
 bodies of the publication, the acknowledgement and the disable. They do not establish that the DMA

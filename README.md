@@ -4,7 +4,7 @@ Source-only `no_std` radio stack in Rust for Espressif chips, today Wi-Fi on
 the ESP32-S31, without the vendor's radio binaries. The stand's ESP-IDF peers run on the ESP32-C5.
 
 **Status.** The tree contains portable protocol cores and runtimes, host
-reference models and tests, the S31 register model, PAC, HAL, PHY and drivers
+reference models and tests, the S31 register model, PAC, blocks, PHY and drivers
 for Wi-Fi. Of Bluetooth LE and IEEE 802.15.4 it holds the register model's
 facts. Application images, HIL scenarios
 and ESP-IDF peers exercise those components; their implemented scope is
@@ -64,11 +64,11 @@ knows, and what knows less is used by what knows more, never the reverse
 | `portable/` | nothing outside: how a value is said, memory lent, a processor spoken to ([groups](docs/repository-layout.md#the-groups-of-portable)) |
 | `ip/` | one piece of hardware, whatever carries it: a SoC's block or a part beside it, with its facts, code and model |
 | `protocols/` | a standard or an agreement of two sides, sans-IO: Wi-Fi, what the radios share, network, HIL |
-| `soc/` | a chip: `<vendor>/<soc>/` its register model, PAC, HAL, PHY, drivers, bootstrap and what an image starts with; `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts) |
+| `soc/` | a chip: `<vendor>/<soc>/` its register model, PAC, root, PHY, drivers, bootstrap and what an image starts with; `<vendor>/family/` what every chip of the vendor's family shares (staged boot, executor, facts) |
 | `oer/` | what an application may name (`oer`), its chip selected by the build |
 | `examples/` | one application each |
 | **On the developer's computer** | |
-| `os/` | this computer's system: files, programs, a serial port, waits, a command line ([os](os/README.md)) |
+| `host-os/` | this computer's system: files, programs, a serial port, waits, a command line ([host-os](host-os/README.md)) |
 | `analysis/` | binaries, bound to no vendor and no chip ([Blobray](analysis/blobray-README.md)) |
 | `build/` | how an image is made of facts and code ([build](build/README.md)) |
 | `board/` | one board plugged into this computer ([board](board/README.md)) |
@@ -85,10 +85,10 @@ The toolchain is pinned in `rust-toolchain.toml`.
 ```console
 cargo test
 cargo lint
-cargo check -p oer-soc-espressif-esp32s31-hal --target riscv32imafc-unknown-none-elf
+cargo check -p oer-soc-espressif-esp32s31-root --target riscv32imafc-unknown-none-elf
 ```
 
-The S31 workspace uses its own PAC, HAL, reset entry and staged runtime.
+The S31 workspace uses its own PAC, root, reset entry and staged runtime.
 Host `espflash` encodes and flashes images; no esp-* platform crate is linked.
 
 ## License

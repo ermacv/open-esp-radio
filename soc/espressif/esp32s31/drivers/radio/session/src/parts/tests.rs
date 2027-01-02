@@ -1,6 +1,6 @@
 use super::{reunite, split};
 use oer_portable_machine_model::{JournalLog, Unmarked};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked::{parts, reference};
+use oer_soc_espressif_esp32s31_root::radio_parts::hooked::{parts, reference};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 /// The split and its reunion, twice round: the parts and the share of the reference that come back are

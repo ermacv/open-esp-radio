@@ -14,7 +14,7 @@ oer-hil-services-flash-reset = { path = "../../services/flash-reset" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
-oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
+oer-portable-memory-uncached = { path = "../../../portable/memory/uncached" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-hil-agent = { path = "../../agent" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
@@ -31,7 +31,8 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
@@ -50,11 +51,3 @@ console = "hil"
 # The page that it reads through the cache lies in the flash's window.
 flash-window = "open"
 harts = { boot = {} }
-# The reset's pulse and the reads after it (`#[hot(1)]`) run from SRAM.
-hot = 1
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

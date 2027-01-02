@@ -6,10 +6,12 @@ use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, StationHe, StationReceive};
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
-    GivenFrame, GroupWord, Keys, LetGo, LinkFacts, NewKey, Permit, SaysHow, StationCommand,
+    GivenFrame, GroupWord, Idles, Keys, LetGo, LinkRoom, NewKey, Permit, SaysHow, StationCommand,
     StationEnd, StationIs, StationTickets, Then, TicketOf, Watched, kind,
 };
+use oer_protocols_ieee80211_core_datapath::quiet::QuietInterval;
 use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, AgreementAsk};
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 
 use super::{StaTxTag, StaTypes};
@@ -71,7 +73,10 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     /// present one.
     receive: Permit<Ticket<kind::Receive, T>, LinkEpoch>,
     he: Permit<Ticket<kind::He, T>, ()>,
+    power: Permit<Ticket<kind::Power, T>, ()>,
+    quiet: Permit<Ticket<kind::Quiet, T>, ()>,
     is: Permit<Ticket<kind::Is, T>, StationIs>,
+    idles: Permit<Ticket<kind::Idles, T>, LinkEpoch>,
     stop: Permit<Ticket<kind::Stop, T>, ()>,
     /// It goes with the block once the station gave its permits.
     /// The places of keys: they are out with a frame that brings any.
@@ -110,7 +115,10 @@ impl<T: StaTypes, K> Courier<T, K> {
             rest: Permit::Home(tickets.rest),
             receive: Permit::Home(tickets.receive),
             he: Permit::Home(tickets.he),
+            power: Permit::Home(tickets.power),
+            quiet: Permit::Home(tickets.quiet),
             is: Permit::Home(tickets.is),
+            idles: Permit::Home(tickets.idles),
             stop: Permit::Home(tickets.stop),
             pairwise: Permit::Home(pairwise),
             group: Permit::Home(group),
@@ -260,10 +268,13 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::Watch(ticket, of))
     }
 
-    /// Tell the engine `facts` of the link; `None` while a word of it is on its way.
-    pub(super) fn link(&mut self, facts: LinkFacts<K>) -> Option<Command<T, K>> {
+    /// Tell the engine of the link what `fill` lays in the room that it goes in; `None` while a word of it is on its way.
+    pub(super) fn link(
+        &mut self,
+        fill: impl FnOnce(EmptyLinkRoom<K>) -> LinkRoom<K>,
+    ) -> Option<Command<T, K>> {
         let (ticket, room) = self.permits_mut()?.link.take(())?;
-        Some(StationCommand::Link(ticket, Occupied::fill(room, facts)))
+        Some(StationCommand::Link(ticket, fill(room)))
     }
 
     /// End the link; `None` while its end is on its way.
@@ -301,10 +312,28 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::He(ticket, he))
     }
 
+    /// Send at no more than the network lets the station.
+    pub(super) fn power(&mut self, limit: NetworkPower) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.power.take(())?;
+        Some(StationCommand::Power(ticket, limit))
+    }
+
+    /// The network is silent in `next` next, or in no interval that is known.
+    pub(super) fn quiet(&mut self, next: Option<QuietInterval>) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.quiet.take(())?;
+        Some(StationCommand::Quiet(ticket, next))
+    }
+
     /// Say where the station `is`.
     pub(super) fn is(&mut self, is: StationIs, how: SaysHow) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.is.take(is)?;
         Some(StationCommand::Is(ticket, is, how))
+    }
+
+    /// Have the engine say when `of` is so, of the connection `epoch`; `None` while it is asked for another.
+    pub(super) fn idles(&mut self, epoch: LinkEpoch, of: Idles) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.idles.take(epoch)?;
+        Some(StationCommand::Idles(ticket, of))
     }
 
     /// Leave the interface empty, the last word of a connection.
@@ -341,7 +370,10 @@ impl<T: StaTypes, K> Courier<T, K> {
             StationEnd::Rested(ticket, _) => has.rest.back(ticket).map(|()| Ended::Told),
             StationEnd::Receives(ticket, _) => has.receive.back(ticket).map(Ended::Receives),
             StationEnd::He(ticket, _) => has.he.back(ticket).map(|()| Ended::Told),
+            StationEnd::Power(ticket, _) => has.power.back(ticket).map(|()| Ended::Told),
+            StationEnd::Quiet(ticket, _) => has.quiet.back(ticket).map(|()| Ended::Told),
             StationEnd::Is(ticket, end) => has.is.back(ticket).map(|is| Ended::Is(is, end)),
+            StationEnd::Idle(ticket) => has.idles.back(ticket).map(Ended::Idle),
             StationEnd::Stopped(ticket) => has.stop.back(ticket).map(|()| Ended::Stopped),
         }
     }
@@ -361,7 +393,10 @@ impl<T: StaTypes, K> Courier<T, K> {
                 rest: Permit::Home(_),
                 receive: Permit::Home(_),
                 he: Permit::Home(_),
+                power: Permit::Home(_),
+                quiet: Permit::Home(_),
                 is: Permit::Home(_),
+                idles: Permit::Home(_),
                 stop: Permit::Home(_),
                 pairwise: Permit::Home(_),
                 group: Permit::Home(_),
@@ -385,7 +420,10 @@ impl<T: StaTypes, K> Courier<T, K> {
                 rest: Permit::Home(rest),
                 receive: Permit::Home(receive),
                 he: Permit::Home(he),
+                power: Permit::Home(power),
+                quiet: Permit::Home(quiet),
                 is: Permit::Home(is),
+                idles: Permit::Home(idles),
                 stop: Permit::Home(stop),
                 pairwise: Permit::Home(pairwise),
                 group: Permit::Home(group),
@@ -402,7 +440,10 @@ impl<T: StaTypes, K> Courier<T, K> {
                     rest,
                     receive,
                     he,
+                    power,
+                    quiet,
                     is,
+                    idles,
                     stop,
                 },
                 block,
@@ -446,6 +487,8 @@ pub(super) enum Ended {
     Receives(LinkEpoch),
     /// The access point was told so far where the station is.
     Is(StationIs, FrameEnd),
+    /// What the engine was asked to wait for, of this connection, is so.
+    Idle(LinkEpoch),
     /// The link's data goes, or the link is over.
     Released(Done),
     /// The interface is empty.

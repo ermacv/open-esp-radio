@@ -12,10 +12,7 @@ use oer_protocols_host_link_wire::{Table, Text};
 use oer_soc_espressif_esp32s31_drivers_flash::Flash;
 use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast;
 use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot,
-    root::{Bootstrap, Root},
-};
+use oer_soc_espressif_esp32s31_root::{Bootstrap, Root, boot};
 use oer_soc_espressif_family_boot::{BootFailure, boot_clock::BootClock, mmu, wait::BootDeadline};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_memory_map::Layout;
@@ -66,6 +63,7 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     // contract, and no other code of the image begins a series.
     let rights = unsafe { Rights::begin() };
     let Bootstrap {
+        rest: _rest,
         rights,
         mut console,
         mut lp_core,
@@ -185,7 +183,11 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     );
     staged::cpu_clock_started(console, start);
     // On every chip: the flash's sweep below runs from it, and the console does already.
-    let (mut clock, pll) = steps::hold_shared_pll(clock, &mut active_power);
+    let (mut clock, mut pll) = checked(
+        console,
+        text!("shared-pll"),
+        steps::shared_pll(clock, &mut active_power, deadline),
+    );
     // The loop runs from here on, and the hand-off leaves it to the runtime. The vendor starts
     // it before the CPU's clock is raised; here the harts run at their full rate already, at
     // the regulators' known code, which `cpu_clock` wrote first.
@@ -193,7 +195,7 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     let (driven, driving) = checked(
         console,
         text!("core-voltage"),
-        steps::automatic_voltage(&mut core_voltage, pll, deadline),
+        steps::automatic_voltage(&mut core_voltage, &mut pll, deadline),
     );
     staged::voltage_driven(console, driving);
     staged::reached(console, BootStage::Init, Line::Init);
@@ -220,7 +222,7 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     let (memory, taken) = checked(console, text!("psram"), started);
     staged::psram_read_at(console, taken);
     // The analog bus's last use, the PSRAM's, is over.
-    radio_power.rest(&mut active_power);
+    radio_power.rest();
     let flash_image = mmu::FlashImage {
         start: resources.flash_image,
     };

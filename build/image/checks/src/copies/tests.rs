@@ -77,7 +77,7 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
         },
     ];
     let image = image(&program, &[]);
-    let sites = sites(&image, &[], None);
+    let sites = sites(&image, None);
     let sizes: Vec<(String, Option<u32>)> = sites
         .iter()
         .map(|site| {
@@ -95,7 +95,7 @@ fn constant_and_variable_copies_are_reported_by_size_and_caller() {
             ("oer_net::copy_payload".to_owned(), None),
         ]
     );
-    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None)
+    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(
@@ -150,11 +150,18 @@ fn two_roots() -> (Image, Vec<Root>) {
 #[test]
 fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
     let (image, roots) = two_roots();
-    let sites = sites(&image, &[], Some(&roots));
+    let sites = sites(&image, Some(&roots));
     assert_eq!(sites.len(), 3);
-    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots))
-        .unwrap()
-        .render();
+    let report = copies(
+        &image,
+        &sites,
+        &Nowhere,
+        Path::new("/root"),
+        Some(&roots),
+        512,
+    )
+    .unwrap()
+    .render();
     assert!(
         report.contains("\t0x0000103c\toer_station::poll_action\thart0-P2\t"),
         "{report}"
@@ -175,8 +182,16 @@ fn each_site_and_each_root_s_totals_name_the_roots_that_reach_it() {
 #[test]
 fn a_root_s_longest_path_names_its_copies_and_how_often_it_passes_them() {
     let (image, roots) = two_roots();
-    let sites = sites(&image, &[], Some(&roots));
-    let mut found = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots)).unwrap();
+    let sites = sites(&image, Some(&roots));
+    let mut found = copies(
+        &image,
+        &sites,
+        &Nowhere,
+        Path::new("/root"),
+        Some(&roots),
+        512,
+    )
+    .unwrap();
     let entry = |name: &str| image.symbol(name).unwrap();
     found.paths = paths(
         &image,
@@ -217,8 +232,16 @@ fn a_root_s_longest_path_names_its_copies_and_how_often_it_passes_them() {
 #[test]
 fn the_machine_readable_sites_hold_return_addresses_code_ranges_and_roots() {
     let (image, roots) = two_roots();
-    let sites = sites(&image, &[], Some(&roots));
-    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), Some(&roots)).unwrap();
+    let sites = sites(&image, Some(&roots));
+    let copies = copies(
+        &image,
+        &sites,
+        &Nowhere,
+        Path::new("/root"),
+        Some(&roots),
+        512,
+    )
+    .unwrap();
     assert_eq!(
         copies.roots.as_deref(),
         Some(&["hart0-P2".to_owned(), "hart0 task".to_owned()][..])
@@ -302,7 +325,7 @@ fn a_copy_entry_behind_an_alias_that_sorts_first_is_still_one() {
         image.names.label(Address::new(SMALL)),
         Some("aaa_shared_body")
     );
-    let sites = sites(&image, &[], None);
+    let sites = sites(&image, None);
     assert_eq!(
         sites
             .iter()
@@ -358,18 +381,14 @@ fn looping(name: &'static str, at: u32, target: u32) -> Code {
     }
 }
 
-/// The one site's marks of `program`, the hot code being `hot`.
-fn marks(program: &[Code], hot: &[(u32, u32)]) -> (Repeated, Option<Hot>) {
+/// Whether the path of `program`'s one site repeats.
+fn repeated(program: &[Code]) -> Repeated {
     let image = image(program, &[]);
-    let hot: Vec<_> = hot
-        .iter()
-        .map(|&(start, end)| (Address::new(start), Address::new(end)))
-        .collect();
-    let sites = sites(&image, &hot, None);
+    let sites = sites(&image, None);
     let [site] = &sites[..] else {
         panic!("one site: {sites:?}")
     };
-    (site.repeated, site.hot)
+    site.repeated
 }
 
 #[test]
@@ -393,15 +412,12 @@ fn a_copy_in_a_loop_of_its_own_function_is_repeated_there() {
         memcpy(),
     ];
     assert_eq!(
-        marks(&program, &[]),
-        (
-            Repeated::Yes {
-                function: Address::new(TEXT),
-                head: Address::new(TEXT + 12),
-                calls: 0
-            },
-            None
-        )
+        repeated(&program),
+        Repeated::Yes {
+            function: Address::new(TEXT),
+            head: Address::new(TEXT + 12),
+            calls: 0
+        }
     );
 }
 
@@ -418,27 +434,12 @@ fn a_copy_called_from_a_loop_two_calls_above_names_that_loop() {
         memcpy(),
     ];
     assert_eq!(
-        marks(&program, &[]).0,
+        repeated(&program),
         Repeated::Yes {
             function: Address::new(WAIT),
             head: Address::new(WAIT + 8),
             calls: 2
         }
-    );
-    // Hot: the nearest function in the hot code, here the middle one.
-    assert_eq!(
-        marks(&program, &[(POLL, BOOK)]).1,
-        Some(Hot {
-            function: Address::new(POLL),
-            calls: 1
-        })
-    );
-    assert_eq!(
-        marks(&program, &[(BOOK, MEMCPY)]).1,
-        Some(Hot {
-            function: Address::new(BOOK),
-            calls: 0
-        })
     );
 }
 
@@ -452,7 +453,7 @@ fn a_copy_reached_only_outside_loops_is_not_repeated() {
         caller("book", BOOK, li_a2(300), MEMCPY),
         memcpy(),
     ];
-    assert_eq!(marks(&program, &[]), (Repeated::No, None));
+    assert_eq!(repeated(&program), Repeated::No);
 }
 
 #[test]
@@ -479,7 +480,7 @@ fn a_way_through_a_jump_not_followed_is_unknown_not_no() {
         memcpy(),
     ];
     assert_eq!(
-        marks(&program, &[]).0,
+        repeated(&program),
         Repeated::Unknown {
             function: Address::new(DISPATCH),
             calls: 1
@@ -498,27 +499,24 @@ fn the_report_lists_the_copies_one_call_below_a_loop_whatever_their_size_from_64
         memcpy(),
     ];
     let image = image(&program, &[]);
-    let sites = sites(&image, &[], None);
-    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None)
+    let sites = sites(&image, None);
+    let report = copies(&image, &sites, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(
-        report.contains("300\t0x00001028\tsmall_book\tloop wait@0x00001008 +1\t-\t?\t"),
+        report.contains("300\t0x00001028\tsmall_book\tloop wait@0x00001008 +1\t?\t"),
         "{report}"
     );
-    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), None).unwrap();
+    let copies = copies(&image, &sites, &Nowhere, Path::new("/root"), None, 512).unwrap();
     let json = serde_json::to_value(&copies.sites[0]).unwrap();
     assert_eq!(
-        (&json["repeated"], &json["hot"]),
-        (
-            &serde_json::json!({
-                "kind": "yes",
-                "function": { "name": "wait", "address": WAIT },
-                "head": WAIT + 8,
-                "calls": 1
-            }),
-            &serde_json::Value::Null
-        )
+        json["repeated"],
+        serde_json::json!({
+            "kind": "yes",
+            "function": { "name": "wait", "address": WAIT },
+            "head": WAIT + 8,
+            "calls": 1
+        })
     );
 }
 
@@ -535,7 +533,7 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
         memcpy(),
     ];
     let image = image(&program, &[]);
-    let cold = sites(&image, &[], None);
+    let cold = sites(&image, None);
     assert!(matches!(
         cold[..],
         [Site {
@@ -543,19 +541,10 @@ fn a_copy_two_calls_below_its_nearest_loop_is_marked_but_not_listed() {
             ..
         }]
     ));
-    let report = copies(&image, &cold, &Nowhere, Path::new("/root"), None)
+    let report = copies(&image, &cold, &Nowhere, Path::new("/root"), None, 512)
         .unwrap()
         .render();
     assert!(!report.contains("\tbook\tloop"), "{report}");
-    // Hot one call above: listed.
-    let hot = sites(&image, &[(Address::new(POLL), Address::new(BOOK))], None);
-    let report = copies(&image, &hot, &Nowhere, Path::new("/root"), None)
-        .unwrap()
-        .render();
-    assert!(
-        report.contains("\tbook\tloop wait@0x00001008 +2\thot poll +1\t"),
-        "{report}"
-    );
 }
 
 /// A site of `bytes` in `caller`, reached from `roots`.
@@ -582,7 +571,7 @@ fn a_copy_that_ends_its_function_has_its_size() {
         },
     ];
     let image = image(&program, &[]);
-    let found: Vec<_> = sites(&image, &[], None)
+    let found: Vec<_> = sites(&image, None)
         .into_iter()
         .map(|site| (site.bytes.map(Offset::get), site.tail))
         .collect();
@@ -603,21 +592,18 @@ fn recorded_site(caller: &str, bytes: Option<u32>, roots: &[&str]) -> recorded::
         source: vec!["library.rs:7".into(), "image.rs:3".into()],
         roots: roots.iter().map(|root| (*root).to_owned()).collect(),
         repeated: recorded::Repeated::No,
-        hot: None,
     }
 }
 
 /// Held to 512 octets.
 fn held_to_the_limit(sites: Vec<recorded::CopySite>) -> Result<()> {
-    held(
-        &recorded::Copies {
-            entries: Vec::new(),
-            roots: Some(vec!["CPU0".into()]),
-            sites,
-            paths: Vec::new(),
-        },
-        512,
-    )
+    held(&recorded::Copies {
+        entries: Vec::new(),
+        roots: Some(vec!["CPU0".into()]),
+        limit: 512,
+        sites,
+        paths: Vec::new(),
+    })
 }
 
 #[test]

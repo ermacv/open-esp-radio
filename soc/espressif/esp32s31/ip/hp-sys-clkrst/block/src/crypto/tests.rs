@@ -9,7 +9,7 @@ use oer_portable_machine_model::{JournalLog, Probe};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 
 use super::*;
-use crate::{BootClocks, HpSysClkrstBootClock};
+use crate::{HpSysClkrstBootClock, Trunk};
 use crypto_ctrl0::RegCryptoClkSrcSel;
 
 type Log = JournalLog<FromFacts>;
@@ -17,7 +17,7 @@ type Log = JournalLog<FromFacts>;
 /// The word a store left, by the fields these tests ask for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Step {
-    ReferenceOpen,
+    Reference(ClockGate),
     System(ClockGate),
     Bus(ClockGate),
     Source(RegCryptoClkSrcSel),
@@ -48,11 +48,10 @@ fn steps(
             instances::HpSysClkrst,
         ))),
     );
-    let (_trunk, shares) = BootClocks::new(HpSysClkrstBootClock::new(Block::hooked_at(
+    let (_trunk, shares) = Trunk::handed_over(HpSysClkrstBootClock::new(Block::hooked_at(
         &log,
         instances::HpSysClkrst,
-    )))
-    .share_out();
+    )));
     body(words.sharing(shares.crypto));
     /// The two words that the operations store.
     enum Stored {
@@ -75,8 +74,7 @@ fn steps(
     for (_, stored) in told {
         found.push(match stored {
             Stored::Reference(gate) => {
-                assert_eq!(gate, ClockGate::Enabled, "the reference is only opened");
-                std::vec![Step::ReferenceOpen]
+                std::vec![Step::Reference(gate)]
             }
             Stored::Crypto(is) => changes(core::mem::replace(&mut was, is), is),
         });
@@ -86,13 +84,6 @@ fn steps(
 
 /// What changed between two values of the crypto clocks' word.
 fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
-    let gate = |open: bool| {
-        if open {
-            ClockGate::Enabled
-        } else {
-            ClockGate::Disabled
-        }
-    };
     let mut steps = Vec::new();
     let mut step = |changed: bool, step: Step| {
         if changed {
@@ -101,11 +92,11 @@ fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
     };
     step(
         was.reg_crypto_sys_clk_en() != is.reg_crypto_sys_clk_en(),
-        Step::System(gate(is.reg_crypto_sys_clk_en())),
+        Step::System(is.reg_crypto_sys_clk_en()),
     );
     step(
         was.reg_crypto_sec_clk_en() != is.reg_crypto_sec_clk_en(),
-        Step::Bus(gate(is.reg_crypto_sec_clk_en())),
+        Step::Bus(is.reg_crypto_sec_clk_en()),
     );
     step(
         was.reg_crypto_clk_src_sel() != is.reg_crypto_clk_src_sel(),
@@ -157,7 +148,10 @@ fn changes(was: crypto_ctrl0::R, is: crypto_ctrl0::R) -> Vec<Step> {
             Step::EcdsaReleased,
         ),
     ] {
-        assert!(!is || was, "no other block's reset is asserted");
+        assert!(
+            (was, is) != (Reset::Released, Reset::Asserted),
+            "no other block's reset is asserted"
+        );
         step(was != is, released);
     }
     steps
@@ -176,9 +170,9 @@ fn off() -> [Vec<Step>; 3] {
 }
 
 /// The clocks go on from the reference, behind its gate, and off at the guard's end, the
-/// source before the gates; the reference stays open. What is on behind that is as the first.
+/// source before the gates and the reference last. What is on behind that is as the first.
 #[test]
-fn a_guard_opens_the_reference_before_it_is_the_source_and_its_end_leaves_it_open() {
+fn a_guard_opens_the_reference_before_it_is_the_source_and_shuts_it_last() {
     let on = [
         std::vec![Step::System(Enabled)],
         std::vec![Step::Bus(Enabled)],
@@ -191,13 +185,12 @@ fn a_guard_opens_the_reference_before_it_is_the_source_and_its_end_leaves_it_ope
             drop(clocks.on(CryptoSource::Reference240));
         }
     });
-    let [first, second] = [0, 8].map(|from| &steps[from..from + 8]);
-    assert_eq!(
-        (steps.len(), &first[0]),
-        (16, &std::vec![Step::ReferenceOpen])
-    );
+    let [first, second] = [0, 9].map(|from| &steps[from..from + 9]);
+    assert_eq!(steps.len(), 18);
     for steps in [first, second] {
-        assert_eq!((&steps[1..5], &steps[5..]), (&on[..], &off()[..]));
+        assert_eq!(steps[0], [Step::Reference(Enabled)]);
+        assert_eq!((&steps[1..5], &steps[5..8]), (&on[..], &off()[..]));
+        assert_eq!(steps[8], [Step::Reference(Disabled)]);
     }
 }
 

@@ -3,7 +3,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_esp32s31_pac::pmu::{PmuRadio, rf_pwc, rf_pwc::XpdRfCircuit};
 
-use crate::{ActivePower, ModemGating, Placed, Plls};
+use crate::{ModemGating, Placed};
 
 #[cfg(test)]
 mod tests;
@@ -69,14 +69,12 @@ impl<P: Placement> RadioSupply<P> {
     }
 
     /// Put the radio's power at its power-on value, whatever it held: the RF
-    /// circuits off (`RF_PWC`), the baseband's analog bus off (a bit of `active`'s
-    /// word), the modem's gates by the code of a modem that sleeps (`gating`'s). No wait. A program that leaves
+    /// circuits off (`RF_PWC`), the modem's gates by the code of a modem that sleeps (`gating`'s). No wait. A program that leaves
     /// the radio off runs without it then.
     ///
     /// The software reset keeps the PMU's words, the watchdog's does not
     /// (`HW_S31_WARM_RESETS_PMU_20261128`): after a reset with RF open the sixteen
-    /// RF circuits stay powered, the baseband's analog bus with them, and the modem's
-    /// gates stand by the code of an active modem.
+    /// RF circuits stay powered, and the modem's gates stand by the code of an active modem.
     ///
     /// It comes after the bootstrap's last use of the analog bus. Under this code
     /// the clock maps of a sleeping modem count, and they are empty, the bus
@@ -86,20 +84,19 @@ impl<P: Placement> RadioSupply<P> {
     /// the active code in its place.
     ///
     /// A departure from the vendor: its start never writes the RF circuits' word, and
-    /// its `pmu_init` switches the other two on at every start, radio or not. Ours
-    /// leaves both to the radio, which takes them when it starts: the code with the
-    /// first hold of a modem clock, the analog bus with the PHY's registration.
+    /// its `pmu_init` writes the code of an active modem at every start, radio or not. Ours
+    /// leaves the code to the radio, which writes it with its first hold of a modem clock. The analog I²C's power
+    /// is the active state's, on with a radio or none ([`ActivePower::set_state`](crate::ActivePower::set_state)).
     ///
     /// SOURCE: the register model (`pmu.toml`, each reset 0);
-    /// `HW_S31_RADIO_POWER_ON_WORDS_20261128`, the three after a power cycle;
-    /// `HW_S31_WARM_RESETS_PMU_20261128`, the three kept by three of three software
-    /// resets; `HW_S31_RADIO_POWER_AT_REST_20261224`, the three at rest after this
+    /// `HW_S31_RADIO_POWER_ON_WORDS_20261128`, the two after a power cycle;
+    /// `HW_S31_WARM_RESETS_PMU_20261128`, the two kept by three of three software
+    /// resets; `HW_S31_RADIO_POWER_AT_REST_20261224`, the two at rest after this
     /// step, whatever reset came before; ESP-IDF 0c0ba6b1 for the later loader; ESP-IDF 4d80c1b2
-    /// `components/esp_hw_support/port/esp32s31/pmu_param.c:42,133` (`xpd_bb_i2c = 1`,
-    /// `icg_modem.code = PMU_HP_ICG_MODEM_CODE_ACTIVE`).
-    pub fn rest(&mut self, active: &mut ActivePower<Plls, P>, gating: &mut ModemGating<P>) {
+    /// `components/esp_hw_support/port/esp32s31/pmu_param.c:133`
+    /// (`icg_modem.code = PMU_HP_ICG_MODEM_CODE_ACTIVE`).
+    pub fn rest(&mut self, gating: &mut ModemGating<P>) {
         self.cut_rf_circuits();
-        active.rest_baseband_i2c();
         gating.gate_as_asleep();
     }
 

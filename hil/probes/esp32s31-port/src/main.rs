@@ -1,6 +1,5 @@
 #![cfg_attr(target_arch = "riscv32", no_std, no_main)]
 #![cfg_attr(target_arch = "riscv32", feature(type_alias_impl_trait))]
-#![forbid(unsafe_code)]
 
 //! The ESP32-S31's Wi-Fi port on the stand, with the data engine over it: frames each way
 //! between an access point and its stations, how each chain settled, and a second start. See the README.
@@ -18,6 +17,8 @@ mod lines;
 #[cfg(target_arch = "riscv32")]
 mod memory;
 #[cfg(target_arch = "riscv32")]
+mod nap;
+#[cfg(target_arch = "riscv32")]
 mod network;
 #[cfg(target_arch = "riscv32")]
 mod owner;
@@ -27,6 +28,12 @@ mod radio;
 mod role;
 #[cfg(target_arch = "riscv32")]
 mod run;
+#[cfg(target_arch = "riscv32")]
+#[expect(
+    unsafe_code,
+    reason = "the probe writes a word that is the port's, and looks at memory that nobody holds"
+)]
+mod watch;
 #[cfg(target_arch = "riscv32")]
 mod work;
 

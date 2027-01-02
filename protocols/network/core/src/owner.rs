@@ -3,23 +3,28 @@
 use crate::block::{CopyPlaces, PlaceOfBlocks};
 use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::Index;
+use oer_portable_values_bounded::{Index, RowIndex};
 use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
-    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Taken, Way,
+    Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Reaches, Taken, Way,
 };
+use oer_protocols_network_wire::address::Ipv4Group;
+use oer_protocols_network_wire::dns::Name;
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::block::{Block, CoreBrand, Group, Pool};
 use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::{Count, counted};
+use crate::dns::{Asker, Looked, Looks, Names, NoNames};
+use crate::groups::Hears;
+use crate::groups::{Memberships, NoGroups};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
-    Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
-    Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused, Outcome,
-    Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
-    Undelivered, Went, WorkId,
+    Alike, Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
+    Eviction, FillFailed, FirstSocket, Flow, Grant, JoinRefused, LinkNews, NetEvent, OpenRefused,
+    Outcome, Queued, Remote, SendRefusal, SendRefused, SentTo, SocketEnd, SocketId, StaleSocket,
+    TagState, TimeToLive, Undelivered, Went, WorkId,
 };
 use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
@@ -65,6 +70,7 @@ pub struct LentDatagram<'m, B, H> {
     /// Its socket's, as [`SocketId::flow`] names it.
     pub flow: Flow,
     pub remote: Remote,
+    pub to: SentTo,
     /// Where the datagram's data lies in the frame's Ethernet payload.
     pub data: core::ops::Range<usize>,
     pub frame: H,
@@ -127,6 +133,17 @@ fn is_for<P: FramePort>(asked: Asked, (destination, dscp): (Eui48, Dscp)) -> boo
     asked.has(destination, P::priority(dscp))
 }
 
+/// Where a walk over the works that may go goes on.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Onward {
+    /// Behind the last one, if there was one.
+    Here,
+    /// Behind this datagram at the first of each other neighbor's in its socket, and then at the next source.
+    NextWay(Option<(RowIndex, RowIndex)>),
+    /// At the next source's first.
+    NextSource,
+}
+
 /// The sole owner of a core and its pool: the core takes and gives
 /// values, and one method joins a frame, the port's buffer and the
 /// core's commitment, so no frame leaves unknown to the core.
@@ -142,8 +159,10 @@ pub struct NetworkOwner<
     T = (),
     S = NoServer,
     X = NoTcp,
+    N = NoNames,
+    G = NoGroups,
 > {
-    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
     pool: Pool<'m, B, SIZE>,
 }
 
@@ -157,12 +176,14 @@ impl<
     const NEIGHBORS: usize,
     T: Copy,
     S: Serves,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
+    N: Looks,
+    G: Hears,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, NoTcp, N, G>
 {
     /// The owner of `brand`'s core, which carries no connections.
     pub fn new(
-        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
-        brand: CoreBrand<B>,
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
     ) -> Self {
@@ -181,13 +202,54 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, Memberships<'m>>
+{
+    /// See [`Core::join_group`].
+    ///
+    /// # Errors
+    /// [`JoinRefused`].
+    pub fn join_group(
+        &mut self,
+        socket: &SocketId<B>,
+        group: Ipv4Group,
+    ) -> Result<(), JoinRefused> {
+        self.core.join_group(socket, group)
+    }
+
+    /// See [`Core::leave_group`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn leave_group(
+        &mut self,
+        socket: &SocketId<B>,
+        group: Ipv4Group,
+    ) -> Result<(), StaleSocket> {
+        self.core.leave_group(socket, group)
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    S: Serves,
+    X: Streams<'m, B, SIZE>,
+    N: Looks,
+    G: Hears,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
     pub fn with_tcp(
-        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
-        brand: CoreBrand<B>,
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
@@ -204,8 +266,8 @@ impl<
     /// port is the caller's to know ([`Serves::PORT`]).
     #[inline(always)]
     pub fn with_first(
-        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, T>,
-        brand: CoreBrand<B>,
+        room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
@@ -258,34 +320,47 @@ impl<
             return None;
         }
         loop {
-            let mut first = None;
-            let mut nowhere = None;
             let mut demands = core.demands(now, count);
+            // Leave the next that may go in `into`, and tell the port of it: its way, and none
+            // behind the last.
+            let mut follows = |into: &mut Option<Grant<B>>, onward: Onward| {
+                match onward {
+                    Onward::Here => {}
+                    Onward::NextWay(last) => demands.next_way(last),
+                    Onward::NextSource => demands.next_source(),
+                }
+                loop {
+                    *into = None;
+                    demands.step(into);
+                    let grant = into.as_ref()?;
+                    if goes(grant.demand()) {
+                        return Some(raised(port, grant));
+                    }
+                }
+            };
+            let mut first = None;
+            let mut other = None;
+            let mut way = follows(&mut first, Onward::Here)?;
             loop {
-                let mut next = None;
-                demands.step(&mut next);
-                let Some(grant) = next else { break };
-                if !goes(grant.demand()) {
-                    continue;
-                }
-                let way = raised(port, &grant);
-                if way == Way::Nowhere {
-                    nowhere = Some(grant);
-                    break;
-                }
-                first.get_or_insert(grant);
-                match way {
+                let onward = match way {
                     // All that waits belongs there, or waits for the one link.
-                    Way::Raised(asked) if asked.is_any() => break,
-                    Way::Later => break,
-                    Way::Raised(_) if tells == Tells::Firsts => demands.next_source(),
-                    Way::Raised(_) | Way::Nowhere => {}
-                }
+                    Way::Raised(asked) if asked.is_any() => return first,
+                    Way::Later => return first,
+                    Way::Raised(_) if tells == Tells::Firsts => Onward::NextSource,
+                    Way::Raised(_) => {
+                        Onward::NextWay(other.as_ref().or(first.as_ref()).and_then(Grant::datagram))
+                    }
+                    Way::Nowhere => break,
+                };
+                let Some(next) = follows(&mut other, onward) else {
+                    return first;
+                };
+                way = next;
             }
-            match nowhere {
-                // Each pass ends one work, so the walk behind it is shorter.
-                Some(grant) => core.reject(now, &grant, Outcome::Unreachable, pool),
-                None => return first,
+            // The one that no link reaches is the last that was left. Each pass ends one work, so
+            // the walk behind it is shorter.
+            if let Some(grant) = other.or(first) {
+                core.reject(now, &grant, Outcome::Unreachable, pool);
             }
         }
     }
@@ -315,12 +390,14 @@ impl<
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
     ) -> Result<Transmitted<T, CREDITS>, Unsent> {
-        let another = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-                       asked: Asked,
-                       next: &mut Option<Grant<B>>| {
-            let takes = |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-            core.first(now, takes, count, next);
-        };
+        let another =
+            |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
+             asked: Asked,
+             next: &mut Option<Grant<B>>| {
+                let takes =
+                    |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
+                core.first(now, (asked.reaches, None), takes, count, next);
+            };
         self.fill(port, now, (next, another), produce, (&goes, &behind), count)
     }
 
@@ -346,7 +423,7 @@ impl<
             *next = None;
             return Err(Unsent::Nowhere);
         }
-        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
                     _,
                     next: &mut Option<Grant<B>>| *next = None;
         self.fill(port, now, (next, none), produce, (&goes, &|_| 0), count)
@@ -361,7 +438,7 @@ impl<
         (next, another): (
             &mut Option<Grant<B>>,
             impl FnOnce(
-                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
                 Asked,
                 &mut Option<Grant<B>>,
             ),
@@ -390,14 +467,29 @@ impl<
                 Some(Ok(frame)) => {
                     counted(count, Count::materialised);
                     let (flow, (_, dscp)) = (grant.flow(), grant.goes_to());
+                    let near = match asked.reaches {
+                        Reaches::Station(_) => core.way(grant),
+                        _ => None,
+                    };
                     let ended = core.commit(now, grant, pool);
                     sent = Ok(Transmitted { ended, dscp });
                     let takes =
                         |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-                    core.first(now, takes, count, next);
-                    let runs = next.as_ref().map_or(0, |next| core.source_of(next));
+                    core.first(now, (asked.reaches, near), takes, count, next);
                     let of = next.as_ref().map_or(flow, Grant::flow);
-                    let lies = u8::try_from(of.map_or(0, &behind)).unwrap_or(u8::MAX);
+                    let (runs, alike) = match (next.as_ref(), asked.reaches) {
+                        (Some(next), Reaches::Everyone) => (core.source_of(next), Alike::All),
+                        (Some(next), _) => core.waits_as(next),
+                        (None, Reaches::Everyone) => (0, Alike::All),
+                        (None, _) => (0, of.map_or(Alike::All, |of| core.rests(of))),
+                    };
+                    // What lies on its way to a socket is for nobody yet: it is counted while all that the socket has
+                    // is for this buffer's.
+                    let lies = match alike {
+                        Alike::All => of.map_or(0, &behind),
+                        Alike::Some => 0,
+                    };
+                    let lies = u8::try_from(lies).unwrap_or(u8::MAX);
                     let more = More::of(runs.saturating_add(lies));
                     return Answer::Written { frame, more };
                 }
@@ -581,6 +673,7 @@ impl<
             (Taken::Kept(frame), Some((to, loan))) => Intake::Lent(LentDatagram {
                 flow: to.flow,
                 remote: to.remote,
+                to: to.to,
                 data: to.data,
                 frame,
                 loan,
@@ -665,7 +758,7 @@ impl<
     }
 
     /// The writes of the neighbors until now.
-    pub const fn neighbor_writes(&self) -> NeighborWrites {
+    pub fn neighbor_writes(&self) -> NeighborWrites {
         self.core.neighbor_writes()
     }
 
@@ -742,6 +835,30 @@ impl<
         self.core.open_in(port, dscp, group)
     }
 
+    /// See [`Core::to_hosts_within`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn to_hosts_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        self.core.to_hosts_within(socket, time)
+    }
+
+    /// See [`Core::to_groups_within`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn to_groups_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        self.core.to_groups_within(socket, time)
+    }
+
     /// See [`Core::queued`].
     pub fn queued(&self) -> impl Iterator<Item = Queued<B>> + '_ {
         self.core.queued()
@@ -788,8 +905,54 @@ impl<
     const NEIGHBORS: usize,
     T: Copy,
     S: Serves,
+    X: Streams<'m, B, SIZE>,
+    G: Hears,
+>
+    NetworkOwner<
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        T,
+        S,
+        X,
+        &'m mut Names<'m, B>,
+        G,
+    >
+{
+    /// See [`Core::look_up`].
+    pub fn look_up(&mut self, now: Instant, asker: &Asker<B>, name: Name<'_>) {
+        self.core.look_up(now, asker, name);
+    }
+
+    /// See [`Core::looked`].
+    pub fn looked(&mut self, asker: &Asker<B>) -> Option<Looked> {
+        self.core.looked(asker)
+    }
+
+    /// See [`Core::look_no_more`].
+    pub fn look_no_more(&mut self, asker: &Asker<B>) {
+        self.core.look_no_more(asker);
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    S: Serves,
     X: Connects<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+    N: Looks,
+    G: Hears,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// The end of a connection behind [`Self::ends`], which gave it one if nothing else had:
     /// [`Ending::Retired`](crate::Ending::Retired). A peer's close is said only if all before it was

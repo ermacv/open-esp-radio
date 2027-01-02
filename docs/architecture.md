@@ -59,7 +59,9 @@ composition          how the chip's parts are joined
   contracts          what two sides agree on, so that neither knows the other
   drivers            sequences: PHY, Wi-Fi's MAC, flash, PSRAM, clocks, console
   platform           boot order, entry and traps, interrupt table, executor
-  HAL                owners and hardware atoms over the PAC
+  root               the chip's claim and its split, blocks joined with what
+                     the chip has around them
+  a chip's platform  its harts, their interrupts, its clock and its reset
   blocks, units      one block's devices and atoms: the chip's own, or bound to
                      no chip
   PAC                the exact register model, generated, and the one claim
@@ -75,9 +77,10 @@ layer tests hold it ([roles](../tools/test/layers/README.md#roles)).
 | Facts | values, tables and pure functions with their `SOURCE:` | hardware access, waits, operation order |
 | Unit | a block's registers and divisions, rendered from its own facts, its devices, typestate and atoms, generic over the place of its instance | a chip, its PAC or its facts, another block, waits, policy |
 | PAC | generated accessors, the one claim, owned parts, the units' instances; its policy holds the catalogue of named transactions | hand-written sequences, polls, policy |
-| HAL | the root and its partitions, owners, typestate, routing, atoms, the drivers' register ports and the platform's contracts, typed DMA addresses | waits, polls, deadlines, `async`, retries, error policy, membership, algorithms, startup order |
+| Root | the chip's one claim, its split into owned parts and their reunion, the joining of a block with its clock and power, the statics of the DMA window, the names that what lies above may not take of the PAC | waits, polls, deadlines, `async`, retries, error policy, membership, algorithms, startup order |
+| A chip's platform | the harts' words, each hart's interrupt grant and controller, the stop and the reset of a fatal path, the counters of time and of a settle, the family's platform contract | a driver, the root that gives it its parts, waits, policy |
 | Driver | sequences over register ports, blocks or atoms, waits that yield, typed errors, stop and recovery, calibration and scheduling algorithms | the PAC, raw pointers, protocol cores and runtimes |
-| Platform | startup order, the boot deadline, hand-off and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; a chip's knowledge past its contract |
+| Platform | startup order, the boot deadline, hand-off and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past a chip's platform and blocks; a chip's knowledge past its contract |
 | Protocol core | frames, completions and time in as values; actions and the next deadline out | waiting, an executor, a clock, an engine it owns, unsafe code, a panic |
 | Composition | the chip's side of an image: it joins a protocol's runtime with its backend | the PAC, a second claim, diagnostic counters in a product API |
 | What an image may name | the names of its start, of the time and of the network, and the interrupt table of the images on it | register access, a policy, a step of the start |
@@ -87,11 +90,11 @@ layer tests hold it ([roles](../tools/test/layers/README.md#roles)).
 typestate transition matching one such write, or a fixed, sourced vendor write
 series without a wait, a branch on a read value or an error. A loop on status, a
 deadline, a retry, a reference count or a decision on a read value is a driver's
-([HAL](../soc/espressif/esp32s31/hal/README.md)).
+([root](../soc/espressif/esp32s31/root/README.md)).
 
 **Dependencies turn at a contract.** The family stands above the platform's
-contract and the chip implements it, so no family crate depends on a chip's. A
-family driver declares its register port and the chip's HAL implements it. A
+contract and the chip's platform implements it, so no family crate depends on a chip's. A
+family driver declares its register port and the chip's block implements it. A
 protocol's backend depends on the protocol's contract, formats and security
 values, never on a core. Only the composition sees both sides.
 
@@ -102,7 +105,7 @@ clock and timer come through `portable/time/contracts/clock`. A crate is sans-IO
 when its manifest says so (`layer = "sans-io"`): every package under `protocols/`,
 every one under `portable/` but the homes of `unsafe` and the models, each package of
 a unit beside a SoC, and any other that forbids unsafe code and whose ordinary
-dependencies reach no PAC, no HAL, no MMIO and not `oer-portable-machine-riscv`. The
+dependencies reach no PAC, no root, no MMIO and not `oer-portable-machine-riscv`. The
 manifests are the one list, and the rules on unsafe code and panics cover each crate
 on it.
 
@@ -269,7 +272,7 @@ state is a sum, a level is a guard, a device is lent. What they come to:
   it prevents.
 - **Memory the hardware reaches** has a fixed place, a generated layout and, where the
   hardware writes it, a custody that is a value: lent, a buffer gives no bytes until
-  the HAL atom that observed the hardware's end gives it back
+  the atom of the block that observed the hardware's end gives it back
   ([hardware memory](hardware-memory.md)).
 - **What crosses a task is a datum**: a command, an answer, a buffer's handle, a part
   at rest. An operation on hardware is awaited to its end by the task that owns its
@@ -367,7 +370,7 @@ nothing, and DMA safety holds under a leaked owner.
 ## Fatal decisions and reset
 
 A **handled error** is a typed outcome for reachable input or a refused
-operation. A **terminal decision** is the image's or the HAL owner's decision to
+operation. A **terminal decision** is the image's or the platform's decision to
 end execution when safe continuation is not established; it does not make the
 error impossible and does not use `panic!`. A **retained record** is diagnostic
 data for a later boot, no owner and no proof of the physical reset cause.
@@ -394,7 +397,7 @@ cited at its site as `HW_PANIC_SOURCE: <name>`.
 | `rust-panic` | An existing Rust panic path, subject to the no-growth rule and zero target. |
 
 A class describes the cause, not the permission to reset. An error first crosses a
-library's boundary as a typed value, and only the image or the HAL's owner chooses a
+library's boundary as a typed value, and only the image or the platform chooses a
 reset. The policy:
 
 - An error is handled at its own level and never travels up the stack to end in a
@@ -435,7 +438,7 @@ What the mechanisms guarantee today, which is less than the policy asks, says
 ## Hardware
 
 - **One root at reset.** An image's entry begins the program's rights, once. The PAC's
-  `take` gives the chip for the first of them, and the HAL's `Root` splits it for the
+  `take` gives the chip for the first of them, and the `Root` splits it for the
   bootstrap or for the runtime. Only these owned partitions
   grant access. The workspace holds no `esp-*` platform crate; `espflash` and what it
   brings are host tools.
@@ -448,12 +451,13 @@ What the mechanisms guarantee today, which is less than the policy asks, says
   not in the chip's model, and its code is generic over the place of its instance.
 - **A device is lent.** A peripheral has two types, off and on, the second made from
   the first and switching it off at its end. The composition owns the device and lends
-  it; its user keeps no record that it is on. A block has every word of its own interrupts, and the
+  it; its user keeps no record that it is on. Where a block's clock, reset or power is another's to take away, the
+  operation that needs it takes that owner's proof. A block has every word of its own interrupts, and the
   right to its handler is the enable byte of its line, one value
   ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). A field of a shared word has one writer:
   there is no owner of common power, and what the radio's modules share is written by
   the modem clock's accounting at its first hold and its last release
-  ([modem clock](../soc/espressif/family/radio/modem-clock/README.md)).
+  ([the radio's clocks](../soc/espressif/esp32s31/drivers/radio/clocks/README.md)).
 - **Harts.** The chip's facts name them. The bootstrap holds each secondary hart; an
   image declares the ones it runs, and one it does not declare stays contained
   ([facts](../soc/espressif/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).
@@ -504,7 +508,7 @@ consumes, so a call with a stale or a foreign one cannot be written; and what an
 operation sets up its opposite takes down, so a stop always ends and returns the port to
 its state before the start. No call refuses for a state its caller holds. What the world
 refuses comes back with its rights: a start that failed gives the stopped radio and its
-cause, a retune that failed a radio that only a stop leaves.
+cause, a retune, a sleep or a waking that failed a radio that only a stop leaves.
 
 ## Protocols
 

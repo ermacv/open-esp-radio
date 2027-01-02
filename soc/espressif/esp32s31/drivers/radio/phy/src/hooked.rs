@@ -1,5 +1,5 @@
 //! The PHY over a hook, for the tests of this package and of those above it: the root's partitions over the same
-//! ([`oer_soc_espressif_esp32s31_hal::system::radio_parts::hooked`]), and of it the PHY's own values, put together by their constructors.
+//! ([`oer_soc_espressif_esp32s31_root::radio_parts::hooked`]), and of it the PHY's own values, put together by their constructors.
 //! This is their one maker.
 
 use oer_ip_espressif_tsens_block::RangeSince;
@@ -7,15 +7,15 @@ use oer_portable_machine_mmio::hook::{Hook, HookedPlaces};
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{
     WithCalibration, every_clock_of_the_phy, hooked::clocks,
 };
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::{self, Reader, Sensor, SensorSupply, ShutSensor},
-    system::radio_parts::hooked::parts,
+use oer_soc_espressif_esp32s31_root::{
+    radio_parts::hooked::parts,
+    temperature_sensor::{self, Reader, Sensor, SensorSupply, ShutSensor},
 };
 
 use crate::registers::{PhyHardware, PhyModule, PhyPartition, PhyRegisters, SensedHardware};
 
 /// Where the sensor lies over a hook.
-type SensorPlace<'l, H> = <HookedPlaces<'l, H> as oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlaces>::Sensor;
+type SensorPlace<'l, H> = <HookedPlaces<'l, H> as oer_soc_espressif_esp32s31_root::temperature_sensor::SensorPlaces>::Sensor;
 
 /// The PHY's registers over `log`.
 pub fn registers<H: Hook>(log: &H) -> PhyRegisters<HookedPlaces<'_, H>> {

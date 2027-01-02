@@ -9,7 +9,7 @@ use oer_build_image_esp_idf as idf;
 
 /// `cargo fw idf list`: image, chip, project and last build.
 pub fn list(root: &Path) -> Result<()> {
-    for entry in entries(&oer_os_files::Host, root)? {
+    for entry in entries(&oer_host_os_files::Host, root)? {
         let built = std::fs::read(idf::output(root, &entry.project(root)).join("build.json"))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<idf::Build>(&bytes).ok())
@@ -33,7 +33,7 @@ pub fn list(root: &Path) -> Result<()> {
 
 /// Refuse `seed` for an image of the catalog, whose build has none; any other image passes.
 pub fn refuse_seed(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     root: &Path,
     image: &str,
     seed: std::num::NonZeroU32,
@@ -50,8 +50,8 @@ pub fn refuse_seed(
 
 /// `cargo fw idf build IMAGE`: build against the pinned ESP-IDF and print
 /// the image, its digest and its file.
-pub fn build(parent: oer_os_process::Parent, root: &Path, image: &str) -> Result<()> {
-    let entries = entries(&oer_os_files::Host, root)?;
+pub fn build(parent: oer_host_os_process::Parent, root: &Path, image: &str) -> Result<()> {
+    let entries = entries(&oer_host_os_files::Host, root)?;
     let entry = entry(&entries, image)?;
     let build = catalog::build(parent, root, image)?;
     let (path, digest) = catalog::product(&build);
@@ -66,7 +66,7 @@ mod tests {
     #[test]
     fn a_seed_is_refused_for_an_image_of_the_catalog_alone() {
         let root = Path::new("/repository");
-        let fs = oer_os_files::Memory::new();
+        let fs = oer_host_os_files::Memory::new();
         fs.put(
             &root.join("lab/peers/esp32c5-wifi-injector/firmware.toml"),
             include_bytes!("../../../lab/peers/esp32c5-wifi-injector/firmware.toml"),

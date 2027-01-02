@@ -3,18 +3,22 @@
 use std::time::Duration;
 
 use oer_hil_host_air::{Request as Asked, Response};
+use oer_hil_host_echo::link::own_chains;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
-use oer_hil_services_station::{HeDemand, Request, Security};
+use oer_hil_services_station::{HeDemand, Security};
 use oer_lab_records::router::{
     HeBasicSet, RouterChannelWidth, RouterFormat, RouterSecurity, RouterStation,
 };
 use oer_lab_records::station_link::RateFormat;
-use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
-use crate::measured::{Joined, Went, one_after_the_other, own_chains};
+use crate::KEYS;
+use crate::a_set;
+use crate::many;
+use crate::measured::{FLOOD, Joined, Went, Wide, one_after_the_other};
 use crate::network::{Listens, NEEDS, Network};
+use crate::pings;
 use crate::station::{joins, leases, names, stands};
 use crate::{LINK, leaves, traffic};
 
@@ -47,11 +51,14 @@ const CASES: [Case; 5] = [
 ];
 
 pub fn main() -> Main {
-    let scenario =
-        Scenario::new("station-he", "hil-station-he", &[Request::KEYS]).using_air_exclusively();
+    let scenario = Scenario::new("station-he", "hil-station-he", &KEYS).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS)],
+        &[
+            Group::built(&[("dut", &["speed"])], &CASES).leasing(&NEEDS),
+            Group::built(&[("dut", &["speed"])], &a_set::CASES).leasing(&NEEDS),
+            Group::built(&[("dut", &[])], &many::OF_HE).leasing(&NEEDS),
+        ],
     )
 }
 
@@ -186,12 +193,13 @@ fn joined_by(
     let address = leased?;
 
     let joined = Joined::at(cx, "", address, 20)?;
-    traffic::answers(cx, "pings", joined.address)?;
+    pings::answers(cx, "pings", joined.address)?;
     let echoed = traffic::datagrams(joined.address)?;
     cx.measure("datagrams", json!(echoed));
     check(echoed >= 9, format!("{echoed} of 10 datagrams came back"))?;
     let before = stands(cx)?;
-    let [sent, received] = one_after_the_other(cx, &joined)?;
+    let [sent, received] =
+        one_after_the_other(cx, &joined, if he { FLOOD } else { Wide::Mhz20.offered() })?;
     let now = stands(cx)?;
     leaves(cx)?;
     check(

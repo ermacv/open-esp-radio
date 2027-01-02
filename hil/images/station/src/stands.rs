@@ -3,10 +3,11 @@
 use embassy_futures::select::{Either, select};
 use oer::network::Eui48;
 use oer::station::{
-    self, BeaconRefusals, BeaconsStand, Link, LinkSecurity, StaDisconnectReason, StaSaeFailure,
-    StationFailure,
+    self, BeaconRefusals, BeaconsStand, Failures, LeaveReason, Link, LinkSecurity,
+    StaDisconnectReason, StaSaeFailure, StationFailure, StationWatch,
 };
 use oer::time::{Clock, Instant};
+use oer_hil_echo::users::Address;
 use oer_hil_services_station::{
     Akm, Beacons, HeDemand, LinkStands, Linked, Management, Observer, Protection, Read, Refusals,
     Stands, Transition, Why,
@@ -22,62 +23,29 @@ pub const NOTHING: Stands = Stands {
     own: [0; 6],
     link: LinkStands::None,
     interrupted: 0,
+    failures: 0,
+    last_failure: None,
+    random_failures: 0,
     address: None,
     linked_us: 0,
     leased_us: 0,
     now_us: 0,
 };
 
-/// The octets of the network's address, or none.
-pub type Address = Option<[u8; 4]>;
-
 /// Say in `stands` what the station and the network say, for good, or until the controller is gone.
 pub async fn follow(
-    mut asks: Asking<'_, (), station::Standing>,
+    mut station: StationWatch<'_>,
     addresses: Asking<'_, (), Address>,
     clock: &impl Clock,
     stands: &Latest<Stands>,
 ) {
     let mut now = NOTHING;
-    let (mut standing, mut address) = (asks.ask(()), addresses.ask(()));
+    let mut address = addresses.ask(());
     loop {
-        match select(standing.arrived(), address.arrived()).await {
-            Either::First(()) => match standing.try_answered() {
-                Ok((Ok(said), end)) => {
-                    asks = end;
-                    now.link = match said.link {
-                        station::LinkStands::None => LinkStands::None,
-                        station::LinkStands::Linked(link) => {
-                            now.linked_us = clock.now().as_micros();
-                            LinkStands::Linked(linked(&link))
-                        }
-                        station::LinkStands::Interrupted { why: reason, .. } => {
-                            if matches!(now.link, LinkStands::Linked(_)) {
-                                now.interrupted = now.interrupted.saturating_add(1);
-                            }
-                            LinkStands::Interrupted(why(reason))
-                        }
-                        station::LinkStands::GivenUp(reason) => LinkStands::GivenUp(why(reason)),
-                    };
-                    let beacons = match said.beacons {
-                        BeaconsStand::Open => Beacons::Open,
-                        BeaconsStand::Proven => Beacons::Proven,
-                        BeaconsStand::Refused(refused) => Beacons::Refused(refusals(refused)),
-                    };
-                    now.transition = match said.transition {
-                        station::Transition::Unsaid => Transition::Unsaid,
-                        station::Transition::Over => Transition::Over,
-                    };
-                    if beacons != now.beacons {
-                        now.beacons = beacons;
-                        now.beacon_news = now.beacon_news.saturating_add(1);
-                    }
-                    standing = asks.ask(());
-                }
-                // The controller is gone, and nothing more is said.
-                Ok((Err(_), _)) => return,
-                Err(waits) => standing = waits,
-            },
+        match select(station.changed(), address.arrived()).await {
+            Either::First(Some(said)) => news(&mut now, &said, clock),
+            // The controller is gone, and nothing more is said.
+            Either::First(None) => return,
             Either::Second(()) => match address.try_answered() {
                 Ok((Ok(leased), end)) => {
                     now.address = leased;
@@ -95,9 +63,46 @@ pub async fn follow(
     }
 }
 
+/// What the station said, into `now`.
+fn news(now: &mut Stands, said: &station::Standing, clock: &impl Clock) {
+    now.link = match said.link {
+        station::LinkStands::None => LinkStands::None,
+        station::LinkStands::Linked(link) => {
+            now.linked_us = clock.now().as_micros();
+            LinkStands::Linked(linked(&link))
+        }
+        station::LinkStands::Interrupted { why: reason, .. } => {
+            if matches!(now.link, LinkStands::Linked(_)) {
+                now.interrupted = now.interrupted.saturating_add(1);
+            }
+            LinkStands::Interrupted(why(reason))
+        }
+        station::LinkStands::GivenUp(reason) => LinkStands::GivenUp(why(reason)),
+    };
+    if let Failures::Some { count, last } = said.failures {
+        now.failures = count.get();
+        now.last_failure = Some(why(last));
+    }
+    let beacons = match said.beacons {
+        BeaconsStand::Open => Beacons::Open,
+        BeaconsStand::Proven => Beacons::Proven,
+        BeaconsStand::Refused(refused) => Beacons::Refused(refusals(refused)),
+    };
+    now.transition = match said.transition {
+        station::Transition::Unsaid => Transition::Unsaid,
+        station::Transition::Over => Transition::Over,
+    };
+    if beacons != now.beacons {
+        now.beacons = beacons;
+        now.beacon_news = now.beacon_news.saturating_add(1);
+    }
+}
+
 /// The console's answer.
 pub struct Reads<'a, C> {
     pub stands: &'a Latest<Stands>,
+    /// How often the random source was refused by its own health tests.
+    pub random_failures: &'a Latest<u32>,
     pub own: Eui48,
     pub clock: C,
 }
@@ -108,6 +113,7 @@ impl<C: Clock> Observer for Reads<'_, C> {
         Stands {
             own: self.own.octets(),
             now_us: now.as_micros(),
+            random_failures: self.random_failures.read(),
             ..self.stands.read()
         }
     }
@@ -142,13 +148,16 @@ pub fn linked(link: &Link) -> Linked {
 pub fn why(failure: StationFailure) -> Why {
     match failure {
         StationFailure::Radio(_) | StationFailure::RadioOff(_) => Why::Radio,
-        StationFailure::NotTaken(_) => Why::Other,
+        StationFailure::NotTaken(_) => Why::NotTaken,
         StationFailure::Station(reason) => match reason {
             StaDisconnectReason::NotFound { .. } => Why::NotFound,
             StaDisconnectReason::HandshakeFailed => Why::Handshake,
             StaDisconnectReason::Sae(StaSaeFailure::Rejected { status_code }) => Why::SaeRefused {
                 status: status_code.value(),
             },
+            StaDisconnectReason::NoRandom | StaDisconnectReason::Sae(StaSaeFailure::NoRandom) => {
+                Why::NoRandom
+            }
             StaDisconnectReason::Sae(_) => Why::Sae,
             StaDisconnectReason::NoHashToElement { .. } => Why::NoHashToElement,
             StaDisconnectReason::AuthenticationFailed => Why::Authentication,
@@ -160,7 +169,18 @@ pub fn why(failure: StationFailure) -> Why {
             StaDisconnectReason::BeaconsRefused(refused) => Why::BeaconsRefused(refusals(refused)),
             StaDisconnectReason::BeaconContradicts(_) => Why::BeaconContradicts,
             StaDisconnectReason::Requested => Why::Requested,
-            _ => Why::Other,
+            StaDisconnectReason::SaQueryTimeout => Why::SaQueryTimeout,
+            StaDisconnectReason::NoAdmittedFormat { .. }
+            | StaDisconnectReason::NotAMember { .. }
+            | StaDisconnectReason::HeWithoutHtCapabilities { .. }
+            | StaDisconnectReason::UnsupportedEdca
+            | StaDisconnectReason::NoAdmittedAccessCategory => Why::NotAdmitted,
+            StaDisconnectReason::HeNotGranted | StaDisconnectReason::HtNotGranted => {
+                Why::FormatNotGranted
+            }
+            StaDisconnectReason::TransmitRefused(_) => Why::TransmitRefused,
+            StaDisconnectReason::Arbiter(LeaveReason::PortFailed) => Why::PortFailed,
+            StaDisconnectReason::Refused(_) | StaDisconnectReason::Arbiter(_) => Why::Arbiter,
         },
     }
 }
@@ -181,6 +201,7 @@ mod tests {
     use core::task::{Context, Waker};
 
     use oer_portable_memory_hand_over::exchange::Exchange;
+    use oer_protocols_ieee80211_runtime::station_alone::application::Desk;
 
     use super::*;
 
@@ -196,11 +217,11 @@ mod tests {
     /// another hart, and what they are not asked they do not say.
     #[test]
     fn an_address_is_said_and_the_next_one_asked_for() {
-        let (mut standing, mut lease) = (Exchange::new(), Exchange::<(), Address>::new());
-        let (asks, _controller) = standing.split();
+        let (mut desk, mut lease) = (Desk::<()>::new(), Exchange::<(), Address>::new());
+        let (handles, _controller) = desk.split();
         let (addresses, mut users) = lease.split();
         let (clock, stands) = (At(7), Latest::new(NOTHING));
-        let mut follows = pin!(follow(asks, addresses, &clock, &stands));
+        let mut follows = pin!(follow(handles.watch, addresses, &clock, &stands));
         let mut cx = Context::from_waker(Waker::noop());
         for (address, leased_us) in [(Some([192, 0, 2, 7]), 7), (None, 7)] {
             assert!(follows.as_mut().poll(&mut cx).is_pending());

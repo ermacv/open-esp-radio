@@ -7,8 +7,29 @@ set of the held modules, eight octets, and passes by value.
 
 ## The accounting
 
-Each module holds the clocks that the vendor lists for it, and a clock is on while any holder lists it
-([`modem-clock`](../../../../family/radio/modem-clock/README.md)).
+Each module holds the clocks that the vendor lists for it (`modules`: which module needs which clock, and the clocks' order,
+from ESP-IDF's `modem_clock_impl.c`), and a clock is on while any holder lists it (`held`).
+
+Radio modules (Wi-Fi, the PHY, its calibration, ...) request fixed sets of
+modem clock dependencies. `ModemClocks` keeps which modules are held, a place
+for each, and derives every dependency's edge from that: a module's acquire
+has the edges of the dependencies it lists that no other held module lists,
+its release the same, visiting them lowest vendor device first. Each hold is a guard of the
+chip's, so a module is held once and released once, and the accounting has no answer for
+anything else. For every
+module held once this is the vendor's count of each dependency, the
+analog-I2C master's (which the vendor keeps in another owner) included. The
+vendor's other exception, the Wi-Fi clock dependencies kept on while Wi-Fi is
+initialized (`modem_clock_configure_wifi_status`), is not carried: in the
+vendor Wi-Fi is initialized only while its own module holds every one of
+those dependencies, so the rule changes no edge.
+
+The accounting cannot refuse, and keeps no count, lease, slot or identity:
+the set has a place for every module. The modem's power state is the edge of
+"any holder": the set leaving empty publishes it, and the set reaching empty
+withdraws it to known idle values. The publication opens the modem's register bus and gives the
+chip's proof of it, which lies beside the set for as long as anything is held: each edge is lent
+it, and the withdrawal takes it. Nothing found before a publication is kept.
 
 No owner of common power exists. Wi-Fi's power-up, written only while its
 module's clocks are held, is its own two things:
@@ -21,7 +42,7 @@ clock, the active ICG code and the ICG maps are its edge of "any holder"; the
 analog-I2C master's source select goes with that master's gate; every gate of
 `CLK_CONF1` and `MODEM_CONF` is its device's. A gate's last release
 writes its known value at rest. The 160 MHz reference that the PLL's source comes from is not
-the radio's: the bootstrap opens its gate, with the PLL (`hold_baseband_pll`), and nobody closes it.
+the radio's: the bootstrap opens its gate, with the PLL (`drivers/baseband-pll`), and closes for this share and the voltage's loop's alone.
 The radio runs by its share of it (`Reference`), which `RadioClocks::new` takes
 and `into_parts` gives back.
 Wi-Fi's low-power clock is the 32 kHz crystal where the RTC's slow clock runs from it, and the slow

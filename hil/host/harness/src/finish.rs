@@ -102,7 +102,7 @@ pub(crate) fn finish(
     ending: Ending,
     waits: Waits,
 ) -> Cleanup {
-    if oer_os_process::cancellation_requested() {
+    if oer_host_os_process::cancellation_requested() {
         return Cleanup::Cancelled;
     }
     let Some(link) = link else {

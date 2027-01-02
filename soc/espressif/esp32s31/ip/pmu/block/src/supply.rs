@@ -37,6 +37,15 @@ pub struct CoreSupply<P: Placement = At<instances::Pmu>> {
     part: PmuCoreSupply<P>,
 }
 
+/// Who drives the regulators of the harts' domain and of the LP system.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Drive {
+    /// The PMU's register, at the code that stands in it.
+    Register,
+    /// The voltage monitor's loop.
+    Loop,
+}
+
 impl<P: Placement> CoreSupply<P> {
     /// The device over its partition.
     pub const fn new(part: PmuCoreSupply<P>) -> Self {
@@ -101,6 +110,19 @@ impl<P: Placement> CoreSupply<P> {
         self.part.modify_hp_active_hp_regulator0(|w| {
             w.clear_dig_regulator0_dbias_sel();
         });
+    }
+
+    /// Who drives the two regulators now. Writes nothing.
+    pub fn driven_by(&self) -> Drive {
+        if self
+            .part
+            .read_hp_active_hp_regulator0()
+            .dig_regulator0_dbias_sel()
+        {
+            Drive::Register
+        } else {
+            Drive::Loop
+        }
     }
 
     /// The codes that the loop has now, for a diagnostic record. Writes nothing.

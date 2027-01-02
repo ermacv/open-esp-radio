@@ -203,14 +203,16 @@ by its kind (`Unheard`). The MAC acknowledged it, so nobody sends it again.
 
 | Kind | Which | Out at the most |
 |---|---|---|
-| `Stranger` | of somebody who joins our access point, or overheard; EAPOL to a station without a link, of the access point that its rule names; the word that an address without a link sent data or a PS-Poll to our access point | two, one an address |
+| `Stranger` | of somebody who joins our access point, or overheard | two with the next, one an address |
+| `Lost` | the word that an address without a link sent to our access point what only a client may | one over all addresses |
 | `Open` | in the open, in the name of a linked peer or of the access point whose BSS the station's rule names | three with those, one a client, two of a station's access point |
 | `Beacon` | the same, a beacon | one of the station's two |
-| `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always | all four, one a peer |
+| `Handshake` | EAPOL in the open: of a client that does not carry yet, and of a station's access point always, before the link too where its rule names that one | all four, one a peer |
 | `Proven` | verified under its peer's key | all four, one a peer |
 
 - **The word of a stranger** (`Told::stranger`) goes up in the order of the frames, with an address and a ticket and no frame: it
-  takes no place of the port's. Without a ticket it is dropped, and counted with the strangers' frames.
+  takes no place of the port's. Without a ticket it is dropped, and counted with the strangers' frames. One is out at a time,
+  so a flood of them leaves the other ticket of the strangers to who joins.
 - So no management frame that anybody can send takes the last unit. Forged EAPOL can, for a
   handshake's messages come before there is a key; it holds no verified frame of its peer up.
 - The price of the kept beacon: with it and one more open frame unread, a Deauthentication that is
@@ -253,9 +255,32 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
   `Rest` ends with its release, with the move, whose silence takes its place, or with the link. The silence behind a
   move ends with any frame of the access point's that came on the new channel, or with the link. What waits in either
   ends by its own time.
+- **A station is silent in its network's quiet intervals** (`QuietInterval`; IEEE Std 802.11-2024, 11.8.3). Its controller names
+  the next one before it begins, and a later word takes the place of the one before. It is no state of the link: up to its
+  beginning all goes that ends by it, with what goes ahead of it and with its answer. One question is asked where a chain
+  begins, of data, of a chain that was ready behind another and of an own frame, and its answer is a time: how long the chain
+  may wait for the air, which is rounded down and becomes its lifetime in the port (`Ends::waits`). An aggregate is as long as
+  that time lets it be. What the port takes back at the beginning made no attempt, and goes again behind the end with the
+  window as it was; an MSDU grows old meanwhile, and an own frame ends by its time. The engine asks for a look at the end of each
+  interval, whether something waits or not. **The beginning that it is told lies before the network's own** by more than a pass
+  lasts, for a chain is reckoned from the beginning of its pass: the station's role keeps one TU in hand there
+  (`IN_HAND`), which covers that and how late a beacon was read. The interval is of the network's channel: a probe on another goes, and our access point beside the station is
+  another network. What comes is taken, and **the MAC goes on answering it**, by Ack, BlockAck and CTS: a NAV, which is what the
+  clause asks for, holds none of these back. A chain that lay in the port before the interval was told waits by the lifetime
+  that it has.
+- **A station that leaves for a while takes what still comes** (`HeldFor::Leaves`). From its controller's `StationIs::Away` on
+  its own data rests; its word that it sleeps goes behind what is on the air, and the access point sends until it has heard
+  that. The MAC acknowledges those frames, so one that was refused would be sent by nobody again and would be a hole of its
+  agreement. A link that was held before refuses on, and one that is held behind it refuses from then. Behind the word nothing
+  of the engine's goes until the station is back: each frame of it would say that the station is awake (IEEE Std 802.11-2024,
+  11.2.3.2).
 - **A wider channel of the same primary is no other place** (`Leaves::Widens`). The gate shuts for the retune, so a chain on
   the air ends first; behind it nobody is silent, a BSS of ours runs on, and what was laid for the stay goes. Links, numbers
   and agreements are as they were. How wide a frame goes from there on is the BSS's rules' to say (`BssData::widest`).
+- **A sleep is no other place either** (`Leaves::Sleep`): the radio stays on its channel with RF closed and the gate shut. A
+  radio with a BSS of ours does not sleep (`Stays::Listens`), for its clients send as they like. `Engine::waits` says whether
+  somebody waits for the air: data for the access point, in the network's storage or in the port, a reply, a question or a
+  frame of the station's, its word where it is, its stop, data that came to it behind a sleep though the access point was told of it, for that word was not read, or a BSS of ours, one that starts during the sleep too. What is on the air does not wait: the shutting gate does for it.
 - **A stay has a name** (`Stay`), which is the engine's alone: what it wrote for one stay is over behind it.
 - **A BSS leaves its channel by its own word alone.** `Leaves::Bss` takes the `Announced` that its last
   switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are
@@ -374,8 +399,9 @@ key before:
   its queue it is withdrawn and told as left behind.
 
 **What an access point is told of its clients** beside their frames is a stranger alone
-(`Told::stranger`), before the frame's own way: data or a PS-Poll came from an address that has no
-link. That a client fell asleep, listens again or polls the engine reads from the ring and acts on
+(`Told::stranger`), before the frame's own way: data, a PS-Poll or a BlockAckReq came from an address that has no
+link. Data that is sealed says it too: the port has no key for it and gives its header alone (`RxHead::Keyless`), which comes
+to nobody and tells nothing of a client that has a link. That a client fell asleep, listens again or polls the engine reads from the ring and acts on
 itself. A poll that names another identifier than the client's own is ignored.
 
 When a client was last heard is read by the client's command (`ClientWord::Reads`), and the answer has
@@ -608,8 +634,9 @@ and agreements.
 `upper-mac`'s `RxBlockAckStorage`: a station's one peer is its access point,
 an access point's are its clients. An agreement names its peer and its TID
 (`RxLane`), and orders their frames alone. Its banks are the port's slots, a
-count of the composition's, and `InterfacePolicy::agreements` says how many of
-them one peer may have; a request past that, or with no bank free, is
+count of the composition's, and `InterfacePolicy::agreements` says which of
+them one peer may have: so many of any TID, or two of which one is TID 0's alone, the other had
+only while enough banks are free. A request past that, or with no bank free, is
 declined, and its peer sends without aggregation. Each agreement is granted
 the whole window: the units all of them retain, of both interfaces, are one pool, the
 port's staging places with what is lent and what waits.
@@ -764,6 +791,21 @@ once.
 over the peers that have a link (`DataPlane::links`), those of whose key a write waits, or the accounts
 that owe something; none goes over a whole table of peers. With two clients on a board a pass of an access
 point of fifteen places costs what one of four does.
+
+**A client that is silent costs a pass nothing.** Of nearly all clients nearly always the plain is so: its data goes, it
+listens, it is owed nothing and has no time. Each pass looks at the others alone (`Part::looks`), of whom something else may
+be so. What is kept of a peer lies in three tables of one type, its link, its key and the replies that it is owed
+([`PeerTable`](../upper-mac/src/peers.rs)).
+
+- **The set decides nothing.** It says where a look may be left out, and never what is there: who is in it may be plain as well.
+- **Nobody can be passed over by mistake of a place that changes it.** A table gives a peer's place to be changed by one call,
+  which puts the peer in, and its fields are closed. Who is in it leaves by one call, `Part::finds_plain`, once a pass.
+- **Three things can be found of a client, and it is said once which**, in `Part::finds_plain`: it is plain; it is plain but for
+  a time at which its watch will have something to say; or something else may be so of it. The first is asked by no walk, the
+  second by the first deadline and the watch alone (`Part::times`), the third by every one. A new state that a pass has to
+  notice by itself is added there. In the tests each walk asks those too that it left out.
+- A watch has a time where an agreement ends when it is idle. Our access point's image names none, but a client's answer may
+  (IEEE Std 802.11-2024, 11.5.4).
 
 **The air of a category is shared by those that ask for it** (`TxQueues`). A queue asks
 while its data may go and something is still to go: something waits for it at the network and
@@ -967,9 +1009,11 @@ from then on it has one end, which brings the ticket back.
 | `Frame` | sends an MPDU that the controller encoded in a block of the port, in the clear and without its numbers | `Delivered`, `NotAcknowledged` or `NotSent` with why, and a block for the next |
 | `Ask` | from the moment on at which the request may go, its link open and its peer awake, the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the number that is the TID's next then | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
+| `Idles` | keeps when the link had data last and when the group's frames were over last | as the link had none for so long and none waits; or as a frame to the group said that no more follows, or its time came; or the link is over. A beacon, our own Nulls and a frame to the group are no data, and a frame to the group counts that is dropped for its key |
 | `Watch` | watches the TIDs that it names | as there is something to say (`Watched`): data was laid for some that have no agreement, and a request may go; agreements had no BlockAck for as long as each may be idle; or the link is over |
 | `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
 | `Rest` | nothing of the station's goes on its channel: the link's data, the controller's frames, what the engine writes | at once |
+| `Quiet` | the network is silent in the interval that it names next, or in none that is known, and in nothing that was said before | at once |
 | `Release` | the link's data goes: now, or as the access point shows that it has our Message 4; or a `Rest` is over, and nothing else (`LetGo`) | as the link is open, whatever opened it, or over. The wait lies with the link, and the command keeps none of its own |
 | `Unlink` | ends the link | once none of its keys is installed or being written |
 | `Receive` | sets the interface's receive rule, and how its data is protected, both ways | at once |
@@ -1019,7 +1063,7 @@ from then on it has one end, which brings the ticket back.
 
 | Lane | Its tickets | Commands |
 |---|---|---|
-| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
+| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, one of its group's key, one that it closes, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `GroupKey` changes the key of the group's frames and ends once none goes under the last one; `Closes` has nothing of the controller's wait for a client that sleeps any more; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
 | the clients' | one a client | `Link`, held; `Release`; `Agreement`, as a station's; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
 | the questions' | one a client | a `Question`, whose end is what its frame came to: an SA Query Request, the ADDBA Request that a station's `Ask` is, or the DELBA that ends an agreement of ours |
 | the watches' | one a client | the `Watch` of a station, of this client's TIDs |
@@ -1027,6 +1071,18 @@ from then on it has one end, which brings the ticket back.
 - **A question waits for a client that sleeps** until its time. An SA Query Request and a DELBA are said by the
   beacon and brought by a poll. An ADDBA Request serves nobody that sleeps: it waits for the waking, and until then
   its TID's data goes, by polls too.
+- **A frame of EAPOL waits for a client that sleeps** as its data does, for it is an MSDU and lies among them: the beacon
+  says so, and a poll or the waking brings it (IEEE Std 802.11-2024, 11.2.3.6). The controller says nothing of that and
+  gives the time alone, by which the frame ends; its block waits with it, and is not taken for the network's want of
+  buffers. On a link that is held it goes: a handshake is what opens that.
+- **A management frame waits for a client that sleeps** too: a Deauthentication, a Disassociation and an Action are
+  bufferable (11.2.2). All clients share one list of such frames in the port, so it waits unlaid in its own place, with its
+  block, draws no number and holds up nobody's. The beacon says so; a poll brings it before the data, and the waking does, or
+  the client's own request to be taken in, for who asks that listens for the answer. Its time ends it, which the deadline
+  has. The link's data rests as a farewell goes and not as it is taken, so the second of two goes at once behind the first,
+  which says by More Data that it comes.
+- **A network that closes waits for nobody** (`Closes`): what waits goes at the word, and nothing is kept from then on. The
+  data that is kept stays so until its link ends. The next start keeps again.
 - **A frame has a place, and not its client**: the controller has as many tickets of frames as blocks,
   so two clients' frames lie beside each other, and each ends by its own fate and its own time. One
   that is over behind another in the interface's list is given up there, as behind data.
@@ -1039,7 +1095,12 @@ from then on it has one end, which brings the ticket back.
   `Then::Unlink`).
 - **What a BSS is made of stays in the place in which it came** (`BssFacts`) and is read there: it
   comes back with the stop's end, or with the start's when that is refused (`Starts::Refused`). The
-  group's key crosses in a place of its own, which the start's end brings back erased.
+  group's key crosses in a place of its own, which the start's end brings back erased, and so does each later
+  one (`BssCommand::GroupKey`).
+- **The group's key changes between two frames.** The one before leaves as the group's last frame under it is off
+  the air, and the next is written in its slot: one is enough, for an access point only sends under it. What is laid stays
+  and draws its number under the next key, as it is published. A key of a BSS that stops, of an open one or of stopped
+  data does not go, and its place comes back erased.
 - **The group's frames go behind the beacon that announced them**, once the beacon went, before any
   frame of a client.
 - The stop's end is told behind every end of the four lanes. No other order holds between two lanes.
@@ -1085,7 +1146,7 @@ lost with their fate unknown (`DataLoss::Indeterminate`), and withdraws
 what rests behind it, so every frame laid is accounted for once.
 
 The plane over the product's book of buffers is tested with the book
-(`tests/plane.rs` of `oer-soc-espressif-family-radio-ieee80211-transmit-book`),
+(`tests/plane.rs` of `oer-protocols-ieee80211-transmit-book`),
 which knows both.
 
 **What goes ahead of a chain** the upper MAC's `ProtectionPolicy` selects by the protection of the

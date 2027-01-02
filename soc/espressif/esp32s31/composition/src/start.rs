@@ -36,36 +36,32 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Right, pinned};
 use oer_protocols_host_link_line::early_line;
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
+use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        bus_monitor::BusMonitor,
-        reset_cause::ResetCauses,
-        software_interrupt::{FromCpu0, FromCpu0Irq, WakeLine},
-        system_timer::{
-            Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
-            SystimerCounter,
-        },
-    },
-    system::{
-        cores::Cores,
-        platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
-        root::{
-            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, PlatformParts, ProgramMemory,
-            Root as ChipRoot, SystemTimerParts,
-        },
-    },
+use oer_soc_espressif_esp32s31_platform::{
+    BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port,
+    cores::Cores,
+    counter::SystimerCounter,
+    rights::Cpu0Line,
+    software_interrupt::{FromCpu0, FromCpu0Irq, WakeLine},
+};
+use oer_soc_espressif_esp32s31_root::{
+    BusMonitor, Gate, HandedOver, Hardware, Hart1Parts, Kept, PlatformParts, ResetCauses,
+    Root as ChipRoot, SystemTimerParts,
+    system_timer::{Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2},
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
+use oer_soc_espressif_family_boot::wait::WaitFailure;
 use oer_soc_espressif_family_contracts_platform::{EarlyLog as _, HartLine};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
     self as executor, Executor, Fault, HartAlarm, Root, Roots, RowAlarm, Waits, Wake,
     publish_counter,
 };
+use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, Entered, Handoff, diagnostics, fatal, last, panic, stacks::isr_stack_bytes, starts,
 };
@@ -85,7 +81,7 @@ use crate::{
 };
 
 /// The program's first right to a place of its own.
-pub type First = oer_soc_espressif_esp32s31_hal::system::root::ProgramRight;
+pub type First = oer_soc_espressif_esp32s31_root::ProgramRight;
 
 /// A timer that hart 0's [`Own`] lends its tasks.
 pub type Timer<'t> = executor::Timer<'t, Esp32s31, 0>;
@@ -163,7 +159,7 @@ impl Last {
     pub fn of(causes: ResetCauses, monitor: &BusMonitor) -> Self {
         Self {
             causes,
-            stood: stood(|hart| monitor.lockup(hart)),
+            stood: stood(|hart| monitor.lockup(hart.index())),
             end: end(),
             starts: count(causes),
         }
@@ -267,8 +263,20 @@ impl Chip {
     /// # Errors
     /// The bootstrap left no rate of the slow clock, or the image has no interrupt stack.
     pub fn adopt<T: Table>(self, table: T) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
-        let (hardware, (tokens, _own), hart, _hart1) = self.ground(table)?;
+        let (hardware, tokens, hart, _hart1) = self.adopt_with_hart1_held(table)?;
         Ok((hardware, tokens, hart))
+    }
+
+    /// [`Self::adopt`], with what hart 1 is started by: who has it knows that the hart was never started.
+    ///
+    /// # Errors
+    /// As [`Self::adopt`].
+    pub fn adopt_with_hart1_held<T: Table>(
+        self,
+        table: T,
+    ) -> Result<(Hardware, T::Tokens, Hart0<T>, Hart1Parts), StartFault> {
+        let (hardware, (tokens, _own), hart, hart1) = self.ground(table)?;
+        Ok((hardware, tokens, hart, hart1))
     }
 
     /// [`Self::adopt`] for an image that runs hart 1 too: the hart is up as this returns,
@@ -296,7 +304,7 @@ impl Chip {
             interrupts,
             table: right,
             mut hart1,
-            psram: memory,
+            kept,
         } = self
             .root
             .into_runtime(
@@ -320,25 +328,13 @@ impl Chip {
             .leave_lock_ups_to_the_watchdog()
             .map_err(|_| StartFault::Named(name!("cores-not-free"; 32)))?;
         // What the bootstrap opened for this start and it found shut: opened by now, and the bootstrap's fault.
-        let HandedOver {
-            system_timer,
-            random,
-        } = hardware.found;
+        let HandedOver { system_timer } = hardware.found;
         if system_timer == Gate::Shut {
             exception::tell(
                 &mut early::Booting::of(&mut hardware),
                 &early_line!(
                     Error,
                     "the bootstrap left the system timer's clock shut: its count begins anew"
-                ),
-            );
-        }
-        if random == Gate::Shut {
-            exception::tell(
-                &mut early::Booting::of(&mut hardware),
-                &early_line!(
-                    Error,
-                    "the bootstrap left the random generator's clock shut: the first draw starts it"
                 ),
             );
         }
@@ -354,15 +350,15 @@ impl Chip {
         }
         // What the next start is told of this hart, by the loader's word already; what is
         // relied on is written here.
-        hart1.monitor_clock.open();
-        hart1.permit.monitor().record(BOOT_HART);
+        hardware.monitor_clock.open();
+        hart1.permit.monitor().record(BOOT_HART.index());
         exception::report_stack_guard(&mut early::Booting::of(&mut hardware));
         Ok((
             hardware,
             table.tokens(right),
             Hart0 {
                 adopted,
-                _memory: memory,
+                _kept: kept,
             },
             hart1,
         ))
@@ -392,8 +388,8 @@ type BringUpClock = BootClock<SystimerCounter>;
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {
     adopted: Adopted<InterruptController, T>,
-    /// The memory the program runs from: kept with the hart that runs, and lent to nobody.
-    _memory: ProgramMemory,
+    /// What the program has no hand in: kept with the hart that runs, and lent to nobody.
+    _kept: Kept,
 }
 
 impl<T: Table> Hart0<T> {
@@ -529,6 +525,27 @@ pub fn program_fault(_: Cores, reason: Name<32>) -> ! {
     fatal::program_fault::<Port>(reason)
 }
 
+/// The way out of a program whose PSRAM has no clock: record what did not come, and reset the chip. The next start
+/// tells it. All of it lies in the SRAM, and no name is read: the record has the address of the failed wait's, which the
+/// image tells.
+///
+/// HW_PANIC_SOURCE: psram-without-its-clock
+pub fn memory_without_clock(failure: PsramStartFailure) -> ! {
+    let named = |step: u32, wait: &'static str| {
+        let at = u32::try_from(wait.as_ptr().addr()).unwrap_or(0);
+        [step, at, u32::try_from(wait.len()).unwrap_or(0), 0]
+    };
+    let observed = match failure {
+        PsramStartFailure::Wait(WaitFailure::TimedOut(wait) | WaitFailure::ZeroBound(wait)) => {
+            named(1, wait)
+        }
+        PsramStartFailure::Wait(WaitFailure::DeadlineExceeded(wait)) => named(2, wait),
+        PsramStartFailure::Analog(_) => [3, 0, 0, 0],
+        _ => [4, 0, 0, 0],
+    };
+    panic::reset_fault::<Port>(FaultReason::MemoryWithoutClock, observed)
+}
+
 /// Why a start did not come to its end.
 #[derive(Clone, Copy)]
 pub enum StartFault {
@@ -585,7 +602,7 @@ impl From<Hart1Failure> for StartFault {
 /// What [`entry!`](crate::entry) calls below the program.
 #[doc(hidden)]
 pub mod __entry {
-    pub use oer_soc_espressif_esp32s31_hal::system::platform::Port;
+    pub use oer_soc_espressif_esp32s31_platform::Port;
     pub use oer_soc_espressif_family_platform_runtime::{Handoff, entry};
 }
 

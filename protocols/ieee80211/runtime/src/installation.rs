@@ -9,7 +9,7 @@
 //! only the machine holds, and the stop takes the stop's right the step
 //! lends.
 //!
-//! A begun start, retune or stop is polled in the same turn: the port's
+//! A begun start, retune, close, waking or stop is polled in the same turn: the port's
 //! answer to the poll is the machine's. A release's right goes to the controller
 //! with its end ([`Ended::Released`]), and the installation's scope returns with it.
 //!
@@ -28,7 +28,8 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_datapath::engine::Rest as DataRest;
 use oer_protocols_ieee80211_core_installation::{
-    Ended, Input, Live, Machine, Permit, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell, Waited,
+    CloseAsk, Ended, Input, Live, Machine, Permit, Rest, RetuneAsk, StartAsk, Step, StopAsk, Tell,
+    Waited, WakeAsk,
 };
 
 /// The installation machine of port `P`.
@@ -107,6 +108,20 @@ pub fn drive<'id, P: RadioPort<'id>>(
                 };
                 resume.answer(port.poll_retune(retuning, cx, now))
             }
+            Step::Close(ask, resume) => {
+                let closing = match ask {
+                    CloseAsk::Begin(running) => port.sleep(running, now),
+                    CloseAsk::Going(closing) => closing,
+                };
+                resume.answer(port.poll_sleep(closing, cx, now))
+            }
+            Step::Wake(ask, resume) => {
+                let waking = match ask {
+                    WakeAsk::Begin(asleep) => port.wake(asleep, now),
+                    WakeAsk::Going(waking) => waking,
+                };
+                resume.answer(port.poll_wake(waking, cx, now))
+            }
             Step::Stop(ask, mut resume) => {
                 let stopping = match ask {
                     StopAsk::Starting(starting) => {
@@ -121,6 +136,11 @@ pub fn drive<'id, P: RadioPort<'id>>(
                     StopAsk::RetuneFailed(failed) => {
                         port.stop(resume.right(), StopFrom::RetuneFailed(failed))
                     }
+                    StopAsk::Closing(closing) => {
+                        port.stop(resume.right(), StopFrom::Closing(closing))
+                    }
+                    StopAsk::Asleep(asleep) => port.stop(resume.right(), StopFrom::Asleep(asleep)),
+                    StopAsk::Waking(waking) => port.stop(resume.right(), StopFrom::Waking(waking)),
                     StopAsk::Going(stopping) => stopping,
                 };
                 resume.answer(port.poll_stop(stopping, cx, now))
@@ -153,7 +173,10 @@ pub fn drive<'id, P: RadioPort<'id>>(
             Step::Ended(ended, resume) => {
                 let running = match &ended {
                     Ended::Request(_, Permit::Live(Live::Running(permit))) => resume.live(permit),
-                    Ended::Request(_, Permit::Live(Live::Stopped(_)) | Permit::Spent(_))
+                    Ended::Request(
+                        _,
+                        Permit::Live(Live::Stopped(_) | Live::Asleep(_)) | Permit::Spent(_),
+                    )
                     | Ended::Released(_) => None,
                 };
                 parties.ended(ended, running, port);

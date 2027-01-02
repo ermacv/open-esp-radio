@@ -96,7 +96,7 @@ fn run_ours<'c>(
         log,
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,
         |mac| {
-            mac.transmit::<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow>()
+            mac.transmit::<oer_soc_espressif_esp32s31_root::layouts::DmaWindow>()
                 .configure_edca(
                     QUEUE,
                     MacAifsn::slots(aifsn),

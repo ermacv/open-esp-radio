@@ -18,8 +18,8 @@
 use crate::{
     Artifact, CACHE, FetchedSource, Manifest, Origin, Source, SourceKind, cache_directory,
 };
-use oer_os_files::{FileSystem, Host, Kind};
-use oer_os_process::{Parent, Program, owned::Child};
+use oer_host_os_files::{FileSystem, Host, Kind};
+use oer_host_os_process::{Parent, Program, owned::Child};
 use std::path::{Path, PathBuf};
 
 pub mod project;
@@ -33,7 +33,7 @@ pub const STORE_ENV: &str = "OER_VENDOR_CACHE";
 /// snapshot and image build shares: `$OER_VENDOR_CACHE`, else
 /// `open-esp-radio/vendor` in the user's cache directory.
 pub fn store() -> Result<PathBuf> {
-    oer_os_files::xdg::overridable(STORE_ENV, oer_os_files::xdg::Base::Cache, "vendor")
+    oer_host_os_files::xdg::overridable(STORE_ENV, oer_host_os_files::xdg::Base::Cache, "vendor")
 }
 
 /// Makes `root`'s `target/vendor` a link to `store`, merging a former
@@ -71,7 +71,11 @@ fn link_store_in(fs: &dyn FileSystem, root: &Path, store: &Path) -> Result<()> {
 /// `directory` and every missing ancestor in `fs`, as `create_dir_all`
 /// makes them: nothing is synced.
 fn create_directories(fs: &dyn FileSystem, directory: &Path) -> Result<()> {
-    oer_os_files::create_directories(fs, directory, oer_os_files::jsonl::Durability::Cached)?;
+    oer_host_os_files::create_directories(
+        fs,
+        directory,
+        oer_host_os_files::jsonl::Durability::Cached,
+    )?;
     Ok(())
 }
 
@@ -142,7 +146,7 @@ pub fn verified(path: &Path, expected: &str) -> Result<bool> {
 
 /// [`verified`] in `fs`.
 fn verified_in(fs: &dyn FileSystem, path: &Path, expected: &str) -> Result<bool> {
-    Ok(crate::is_file(fs, path) && oer_os_files::sha256_file(fs, path)? == expected)
+    Ok(crate::is_file(fs, path) && oer_host_os_files::sha256_file(fs, path)? == expected)
 }
 
 /// `https://github.com/<owner>/<repo>` as `<owner>/<repo>`.
@@ -224,7 +228,7 @@ fn fetch(
                     &format!("{repository}/releases/download/{revision}/{asset}"),
                     &tarball,
                 )?;
-                let actual = oer_os_files::sha256_file(fs, &tarball)?;
+                let actual = oer_host_os_files::sha256_file(fs, &tarball)?;
                 if actual != expected {
                     return Err(format!("{asset}: sha256 {actual}, pinned {expected}").into());
                 }
@@ -241,7 +245,7 @@ fn fetch(
             }
         }
     }
-    let actual = oer_os_files::sha256_file(fs, &destination)?;
+    let actual = oer_host_os_files::sha256_file(fs, &destination)?;
     if actual != pin {
         return Err(format!("{}: fetched sha256 {actual}, pinned {pin}", artifact.id).into());
     }
@@ -346,7 +350,7 @@ pub fn ensure(
         root,
         chip,
         id,
-        &mut oer_os_files::inputs::Inputs::default(),
+        &mut oer_host_os_files::inputs::Inputs::default(),
     )
 }
 
@@ -357,7 +361,7 @@ pub fn ensure_with_inputs(
     root: &Path,
     chip: &str,
     id: &str,
-    inputs: &mut oer_os_files::inputs::Inputs,
+    inputs: &mut oer_host_os_files::inputs::Inputs,
 ) -> Result<PathBuf> {
     link_store_in(fs, root, &store()?)?;
     let manifest = Manifest::load_in(fs, root, chip, inputs)?;
@@ -501,8 +505,8 @@ pub(crate) const ROOT: &str = "/repository";
 /// A repository at [`ROOT`] holding the tracked chip files and the pins of
 /// the chips with them.
 #[cfg(test)]
-pub(crate) fn repository() -> oer_os_files::Memory {
-    let fs = oer_os_files::Memory::new();
+pub(crate) fn repository() -> oer_host_os_files::Memory {
+    let fs = oer_host_os_files::Memory::new();
     for (path, text) in oer_build_chip_facts::tracked::FILES.iter().copied().chain([
         (
             "soc/espressif/esp32c5/vendor/artifacts.toml",
@@ -526,14 +530,14 @@ pub(crate) fn repository() -> oer_os_files::Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn a_missing_or_cut_artifact_is_refused_naming_the_fetch_that_writes_it_again() {
         let fs = Memory::new();
         let path = Path::new("/store/s/libphy.a");
         let bytes = b"the pinned bytes";
-        let pin = oer_os_files::sha256_bytes(bytes);
+        let pin = oer_host_os_files::sha256_bytes(bytes);
         let refusal = |fs: &Memory| {
             fetched_as_pinned(fs, path.to_owned(), "esp32s31", "libphy", &pin)
                 .unwrap_err()
@@ -637,7 +641,7 @@ mod tests {
              [[artifact]]\nid = \"fetched\"\nsource = \"vendor\"\npath = \"lib.a\"\nsha256 = \"{}\"\n\
              [[artifact]]\nid = \"missing\"\nsource = \"vendor\"\npath = \"other.a\"\nsha256 = \"00\"\n\
              [[artifact]]\nid = \"unbuilt\"\nsource = \"build\"\npath = \"out.elf\"\n",
-            oer_os_files::sha256_bytes(b"pinned")
+            oer_host_os_files::sha256_bytes(b"pinned")
         );
         let manifest = Manifest::parse(&manifest).unwrap();
         let unbuilt = manifest.artifact("unbuilt").unwrap();

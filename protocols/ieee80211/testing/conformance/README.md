@@ -10,7 +10,7 @@ portable support alone.
 
 A backend's test implements `Harness<L>` for each layout it serves (its
 port, a channel, frames landed on the receive ring, the anomalies it can
-raise, a MAC held busy, a start that fails, a start, a move or a stop held and released, a
+raise, a MAC held busy, a start, RF or a channel that fails, a start, a move, a sleep or a stop held and released, a
 wait by the clock, the air held and released, a role's frame sent on
 a category and its chain settled, a transmit buffer lent to a writer and
 given back, the chains a category's queue carries,
@@ -30,7 +30,8 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `a_stop_takes_every_place_in_any_state` | Keys, an agreement and the rule written, the gate open, an anomaly or none: each place rests from the stopped radio and the hardware holds what it held before the start |
 | `the_indication_holds_until_the_stop` | An anomaly raises "the port needs a stop" in the facts, with no payload, until the stop is asked; none stands from there to the next start, whatever is seen meanwhile |
 | `a_failed_start_answers_its_indication` | An indication that rose between a start and its failure stands no longer, nor any other fact or deadline; the hardware is as before the start, and the next run is as the first |
-| `a_stop_begins_from_each_of_its_places` | From a start under way, a running radio, a move under way and a move that failed, by the hardware's refusal and by a MAC that does not go idle, the stop leaves the hardware as before the start, and the run behind it is as the first |
+| `a_stop_begins_from_each_of_its_places` | From a start under way, a running radio, a move under way, each place of a sleep and a move that failed, by the hardware's refusal and by a MAC that does not go idle, the stop leaves the hardware as before the start, and the run behind it is as the first |
+| `a_radio_sleeps_and_wakes_as_it_was` | RF is closed under a shut gate and woken, three times: a frame goes over the gate that each waking opens, and behind each sleep but the first the hardware holds what it held before |
 | `the_hardware_holds_what_it_is_given` | Another peer, key, Key ID, TID or starting number is another state of the hardware, and the same value the same one; the window of an agreement is not asked |
 | `a_round_is_handed_what_a_rule_admits` | With no rule a round is handed nothing; a member of a BSS its own frames, its BSS's group's and beacons, and nothing of a stranger's; outside a BSS a station gets every beacon and Probe Response, and no more |
 | `the_ring_holds_no_more_than_the_port_says` | With units landing past it, no more than `ReceivePort::RING` are handed afterwards |
@@ -53,6 +54,7 @@ port's answers against them; it reads no bookkeeping of the port's.
 | `what_lands_is_handed_as_it_landed` | A data frame, a management frame and a BlockAckReq of three lengths are handed in the ring's order, each with its own octets and head; a unit that is taken keeps its octets while the ring goes round behind it |
 | `a_buffer_being_written_keeps_the_memory_out` | A transmit buffer lent in a run stays its writer's past the radio's stop, which waits for none; the memory is home once it came back. A block keeps nothing out: it is its holder's |
 | `a_sealed_frame_is_not_said_to_be_verified` | A protected frame that the port did not open, of data or of management, has no evidence of a key, also while another peer's key is there |
+| `a_frame_without_a_key_is_its_header_alone` | Sealed Data to an access point's own address whose key the port lacks is handed as its header without an octet where the rule asks for it, never so by another rule, and not at all to another address |
 | `a_unit_says_whether_its_key_is_still_there` | A frame that began before its key was replaced, or lay in the ring meanwhile, is told as verified under an earlier key; one that began after the write under the present one; after a removal alone, an earlier key's; a group key put in under the ID it had is the same |
 | `a_dropped_unit_keeps_its_place_until_the_stop` | A taken unit whose owner is dropped brings its buffer home by itself; its place is the stop's to free |
 | `a_round_services_the_ring_once` | A round services the ring once and hands what that service staged |

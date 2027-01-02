@@ -33,3 +33,7 @@ description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.esp
 id = "HW_S31_GLITCH_DETECTOR_NO_RESET_BY_THRESHOLD_20261231"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c rev0, 2026-12-31, a probe of a measuring branch (tasks/709), run last-boot-1798719196829201658. The detectors as the vendor's loader sets them, which leaves one part's power on, POWER_GLITCH_XPD_VDET_VDDPST, and all four resets enabled: LP_ANA_PG_GLITCH_CNTL 0x3c000000, LP_ANA_FIB_ENABLE 0xffffffc1. That part's threshold, POWER_GLITCH_DREF_VDET_VDDPST, at each of its eight values, in either state of its MODE bit, 0.7 s each: no reset. The analog bytes read back as written. A detector that sees a pulse alone is not fired by a threshold that stands, so whether it works is not shown."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LP_ANAPERI_RESET"
+description = "SOURCE(esp32s31): ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/lp_aonclkrst_reg.h: LP_AONCLKRST_ANAPERI_REG.LP_ANAPERI_RST_EN, the block's reset by its name alone: nothing of the vendor's writes it."

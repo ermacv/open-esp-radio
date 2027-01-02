@@ -28,11 +28,11 @@ use oer_portable_time_contracts_settle::{SettleCounter, SettleLimit};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_protocols_radio_regulatory::QuarterDbm;
-use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
+use oer_soc_espressif_esp32s31_root::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 
 use super::asks::{Asks, Events};
-use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
+use crate::link::{Home, Link, NoRadio, PortLink, RfFailed, SessionLink, TuneFailed};
 
 /// The memory that its receive walker reaches is of another arena in each test.
 pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>, Air>;
@@ -58,6 +58,7 @@ impl SettleCounter for OfNow {
 pub(super) enum Question {
     Mac,
     Channel,
+    Rf,
     Reset,
     Home,
 }
@@ -69,8 +70,11 @@ pub(super) enum Went {
     NotReady,
 }
 
+/// What failed in the session's pass.
+pub(super) const PASS: &str = "a pass";
+
 pub(super) struct Session {
-    link: RefCell<SessionLink<Asks, Mac>>,
+    link: RefCell<SessionLink<Asks, &'static str, Mac>>,
     /// The MAC's registers: a run's own, since the block's reset leaves nothing of the last.
     log: &'static Cell<&'static Log>,
     radio: RefCell<Option<ClocksAndPhy<Mac>>>,
@@ -96,6 +100,8 @@ pub(super) struct Session {
     pub(super) cap: Cell<Option<QuarterDbm>>,
     /// The next channel is not tuned.
     pub(super) detuned: Cell<bool>,
+    /// The next turn of RF fails.
+    pub(super) stuck: Cell<bool>,
     /// How each MAC came home.
     pub(super) went: RefCell<Vec<Went>>,
 }
@@ -118,7 +124,7 @@ impl Wake for Asked {
 
 impl Session {
     /// The session and the port's ends of its link.
-    pub(super) fn new(memory: Rc<dyn Reached>) -> (Rc<Self>, PortLink<Asks, Mac>) {
+    pub(super) fn new(memory: Rc<dyn Reached>) -> (Rc<Self>, PortLink<Asks, &'static str, Mac>) {
         let link = Box::leak(Box::new(Link::new(|| Asks)));
         let (port, session) = link.split();
         let log = registers(Rc::clone(&memory));
@@ -137,6 +143,7 @@ impl Session {
             refuses: Cell::new(false),
             cap: Cell::new(None),
             detuned: Cell::new(false),
+            stuck: Cell::new(false),
             went: RefCell::new(Vec::new()),
         });
         OF_TEST.set(Some(Rc::clone(&session)));
@@ -189,7 +196,7 @@ impl Session {
 
     /// The PHY failed under the run: the port is told that a stop is needed.
     pub(super) fn needs_stop(&self) {
-        self.link.borrow().run.stop.raise();
+        self.link.borrow_mut().run.stop.raise(PASS);
     }
 
     /// Whether the MAC's ready edge comes from now on.
@@ -254,6 +261,19 @@ impl Session {
                 reply.give(match self.detuned.take() {
                     true => Err(TuneFailed),
                     false => Ok(self.cap.get()),
+                });
+            }
+            if !self.holds(Question::Rf)
+                && let core::task::Poll::Ready(reply) = pin!(run.rf.next()).poll(&mut cx)
+            {
+                if self.let_go(Question::Rf) {
+                    drop(reply);
+                    continue;
+                }
+                answered = true;
+                reply.give(match self.stuck.take() {
+                    true => Err(RfFailed),
+                    false => Ok(()),
                 });
             }
             if !self.holds(Question::Reset)

@@ -27,8 +27,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Chip ownership.** The S31 workspace contains no esp-* platform crates
   or bridges. Host `espflash` and its two transitive dependencies,
   `esp-idf-part` (the image format) and `esp-metadata-generated` (its chip
-  metadata), are host tools. The PAC's single `take()` claims the chip; the HAL's
-  `Root::take` splits it through `into_bootstrap` or `into_runtime`.
+  metadata), are host tools. The PAC's single `take()` claims the chip; the
+  chip's root (`Root::take`) splits it through `into_bootstrap` or `into_runtime`.
   Only these owned partitions grant register access.
 - **Compile time first.** Every check that can run at compile time runs there;
   a runtime check stands only where that proof is impossible, and their number
@@ -162,7 +162,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   good (a descriptor, a receive header) are read through the layout's
   volatile accessors and never lie under a slice. Above the block there is no
   address: pools, spares and what to do under pressure are policy there. A
-  block's atoms lie in its unit, and in the HAL until it has one. An
+  block's atoms lie in its unit. An
   existing pool or state machine of a buffer's custody in
   `portable/memory/dma` or in a block's DMA modules is debt to remove, never
   a precedent to repeat.
@@ -254,9 +254,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   must be on for another is borrowed by that other's guard. Where the
   order of its users cannot be known at compile time, one owner holds
   the set of its named holders, each with a proof it gives back; when
-  to switch off what idles is the application's policy value. The HAL
+  to switch off what idles is the application's policy value. A block
   gives a device and its atoms; a procedure with a table or a
-  decision is a driver's, never the HAL's. A field of a shared word
+  decision is a driver's, never the block's. A block whose clock,
+  reset or power another owner can take away does not say that it is
+  on: the operation that needs it on takes the proof from that owner,
+  so that a write without it does not build. A field of a shared word
   has one writer. A block has every word of its own interrupts. Their enable
   is its owner's alone: one constant at its start for every channel it lends,
   zero at its end. Raw, status and clear are its owner's and its handler's,
@@ -271,6 +274,22 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   writers, a record that a device is on and a value outside a device
   that stands for its state are debt to remove, never a precedent to
   repeat.
+- **An application has handles.** A program is three things. Its start alone
+  names the chip: it takes the devices, gives the memory and puts the parts
+  together, and has no logic. The machinery (a radio's session and controller,
+  a network's service, the console) is given to the executor by the start, and
+  the application does not see it. The application names no chip and is lent
+  handles. A command is a method, `async fn(&mut self)`, that answers one
+  `Result` of an outcome or a refusal; the exchange that carries it is the
+  handle's own. Each says what becomes of it when its wait is dropped, and no
+  handle is lost by that. What stands is read by one form everywhere, now and
+  as it changes. What a command needs is its argument, so the order of calls
+  is its type's. A handle is a concrete type; a trait stands where there are
+  several implementations. The times of a protocol have a `DEFAULT` that is
+  seen in its source; what the application decides (the country, the channels,
+  the attempts, the memory) has none. An application that holds an end of an
+  exchange, and an application's logic in a start, are debt to remove, never a
+  precedent to repeat.
 - **Runtime panics.** Runtime code has zero panics; a change adds no runtime
   panic site. Compile-time panics and test assertions are allowed; a
   compile-time check is `const { if !cond { panic!("…") } }` as a const item
@@ -279,8 +298,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `wrapping_` or `saturating_` operations. A removed panic leaves its owners
   kept, the operation's outcome correct and progress assured; the panic count
   is a secondary measure. Remove existing runtime panics from image crates,
-  probes and HIL included; image panic budgets report counts against a
-  target of 0 and are not build gates.
+  probes and HIL included; a panic that an image's roots reach refuses the
+  image, at either level of the optimiser; only a probe whose subject is a
+  panic states how many it has.
 - **Sans-IO crates** (the layer in `docs/architecture.md`) start with
   `#![forbid(unsafe_code)]` and contain no runtime panic paths: `panic!`,
   `unreachable!`, `todo!`, `unimplemented!`, `assert*`, `debug_assert*`,
@@ -299,8 +319,11 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `disallowed_methods` and `disallowed_types` are never allowed or
   expected at a crate root or for a module: a site expects one only at the
   method's or the type's own home, with its reason, and a site of debt
-  expects it at the site, naming the request that removes it. The root
-  `clippy.toml` holds the bans; there is no other. A table is read by its index
+  expects it at the site, naming the request that removes it. The methods
+  that fill or empty an `Option` are banned with them, and a site expects
+  that ban, with its reason, where an owner is given away by a destructor
+  or a poll, or where the `Option` is a place of a store of fixed size. The
+  root `clippy.toml` holds the bans; there is no other. A table is read by its index
   through `oer_portable_values_bounded::Index`, whose read reduces the index below
   the table's length where it reads: it is the one site that expects
   `clippy::indexing_slicing`, with that proof as its reason, and no crate
@@ -327,7 +350,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   anomaly is an indication**). What no stop can take down (a CPU exception,
   an invalid hart, a peripheral whose own reset a stand run refuted)
   returns a named fault retaining its source observations, and the image or
-  HAL owner calls safe `fatal::reset_recording`, without `panic!`. A
+  the platform calls safe `fatal::reset_recording`, without `panic!`. A
   watchdog is not this mechanism. That sequence is no license to
   quarantine. A quarantine (a
   peripheral, an installation, an owner or a buffer left unusable until reset:
@@ -478,12 +501,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `SOURCE:` does so.
 - **Hardware dictionaries and geometry.** Field codes and opcodes are named
   values in the register model, including analog-I2C and hardware-consumed
-  memory layouts; HAL selects the generated names. Field widths, maxima,
+  memory layouts; the block or its driver selects the generated names. Field widths, maxima,
   register-array counts and block geometry come from generated constants.
-  Sequence settings remain HAL constants with `SOURCE:`. An observed image
+  Sequence settings remain its constants with `SOURCE:`. An observed image
   without an established code meaning stays cited configuration, not a model
-  dictionary entry. The HAL publishes a generated name its API takes and
-  never writes it again: a HAL enum beside a generated one is narrower or
+  dictionary entry. Who takes a generated name in its API publishes it and
+  never writes it again: an enum of its own beside a generated one is narrower or
   means something else, and has one translation.
 - **Air formats** use the `oer-portable-values-wire` field macro and its bounded
   cursor; each field names its clause of the standard. No hand-written masks
@@ -529,9 +552,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   <dir>`, and for a unit `cargo registers unit --path ip/<vendor>/<unit>
   --print <dir>`, write them into a directory for a review to diff; the printed
   PAC is 18 MB, so it is grepped, never read whole. The family's link rows
-  (`[link]` of `soc/espressif/family/facts/layers/family.toml`) are the one source of
+  (`[link]` of `soc/espressif/family/decisions/layers/link.toml`) are the one source of
   every input section name the code writes but two, each its own macro's:
-  `#[hot]`'s, which is `oer-portable-memory-hot`'s, and that of the text of a
+  `#[uncached]`'s, which is `oer-portable-memory-uncached`'s, and that of the text of a
   line, which is `oer-protocols-host-link-line`'s. What a tool extracts from a vendor's files lies
   under `target/`, made by the tool that reads it; what it is made from is
   named in the tree once, by its pin or by the tool's README. In the tree stay
@@ -593,7 +616,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   this rule: what each root, group and word means, units and recipes, and the
   known deviations with what ends each. This half:
   - The order of the roots is `portable`, `ip`, `protocols`, `soc`, `oer`,
-    `examples`, `os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
+    `examples`, `host-os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
     package uses its own root and those before it, in its tests too (but for
     the runner of compile-fail cases, `tools/test/ui-cases`), and no code of a
     chip, that of `hil/` among it, uses the computer's.

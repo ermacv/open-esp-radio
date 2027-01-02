@@ -5,14 +5,14 @@
 //! the images on one, and what every start gives the radio.
 
 pub mod commands;
-pub mod echo;
+#[cfg(feature = "names")]
+pub mod names;
 #[cfg(all(target_arch = "riscv32", feature = "one-hart"))]
 pub mod one_hart {
     //! What the images on one hart begin with.
     pub mod start;
 }
-pub mod place;
+pub mod random;
 pub mod services;
 pub mod settings;
-pub mod speed;
 pub mod stands;

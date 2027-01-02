@@ -1,7 +1,7 @@
 //! The runtime's memory copy call sites as the record holds them: every
 //! direct call or tail jump into `memcpy` or `memmove`, its bytes where
-//! they are exact, the roots that reach it, whether it repeats or lies in
-//! hot code, and its source ([`Copies::render`]). A report: it decides
+//! they are exact, the roots that reach it, whether it repeats,
+//! and its source ([`Copies::render`]). A report: it decides
 //! nothing.
 
 use serde::{Deserialize, Serialize};
@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 pub const REPORT_BYTES: u32 = 128;
 
 /// Sites of a constant size of at least this many bytes, and variable ones,
-/// are listed one by one when they repeat or lie in hot code.
+/// are listed one by one when they repeat.
 pub const MARKED_BYTES: u32 = 64;
 
-/// Sites are listed one by one when their nearest loop, or their nearest
-/// hot function, lies at most this many calls above them.
+/// Sites are listed one by one when their nearest loop lies at most this many
+/// calls above them.
 pub const NEAREST_CALLS: u32 = 1;
 
 /// One ELF's copy sites, with the copy entries' code.
@@ -26,6 +26,9 @@ pub struct Copies {
     pub entries: Vec<Code>,
     /// The labels of the analysed roots; none when none were.
     pub roots: Option<Vec<String>>,
+    /// The largest copy of a constant size that a function a root reaches may make, in octets
+    /// (`max_copy_bytes` of the stack policy).
+    pub limit: u32,
     pub sites: Vec<CopySite>,
     /// The longest path of each root that has one (`runtime-stretches.txt`),
     /// by the copies on it.
@@ -105,7 +108,6 @@ pub struct CopySite {
     /// The labels of the roots whose bound reaches the caller.
     pub roots: Vec<String>,
     pub repeated: Repeated,
-    pub hot: Option<Hot>,
 }
 
 /// Whether a site lies on a path that repeats.
@@ -126,30 +128,16 @@ pub enum Repeated {
     Unknown { function: Function, calls: u32 },
 }
 
-/// The nearest function in the hot code on a site's way up: its own, at
-/// `calls` 0, or a caller's.
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Hot {
-    pub function: Function,
-    pub calls: u32,
-}
-
 impl CopySite {
-    /// Whether its nearest loop, or its nearest hot function, lies at most
+    /// Whether its nearest loop lies at most
     /// [`NEAREST_CALLS`] calls above it.
     fn near(&self) -> bool {
-        let repeated = match &self.repeated {
+        match &self.repeated {
             Repeated::Yes { calls, .. } | Repeated::Unknown { calls, .. } => {
                 *calls <= NEAREST_CALLS
             }
             Repeated::No => false,
-        };
-        repeated
-            || self
-                .hot
-                .as_ref()
-                .is_some_and(|hot| hot.calls <= NEAREST_CALLS)
+        }
     }
 }
 
@@ -366,7 +354,7 @@ impl Copies {
         });
         push_line!(
             out,
-            "\nrepeated or hot at most {NEAREST_CALLS} calls above, constant >= {MARKED_BYTES} B or variable (bytes, site, caller, nearest loop and calls above, hot function and calls above, roots, source innermost first):"
+            "\nrepeated at most {NEAREST_CALLS} calls above, constant >= {MARKED_BYTES} B or variable (bytes, site, caller, nearest loop and calls above, roots, source innermost first):"
         );
         for site in marked {
             let repeated = match &site.repeated {
@@ -380,13 +368,9 @@ impl Copies {
                     format!("unknown {} +{calls}", function.name)
                 }
             };
-            let hot = site.hot.as_ref().map_or_else(
-                || "-".to_owned(),
-                |hot| format!("hot {} +{}", hot.function.name, hot.calls),
-            );
             push_line!(
                 out,
-                "{}\t{:#010x}\t{}\t{repeated}\t{hot}\t{}\t{}",
+                "{}\t{:#010x}\t{}\t{repeated}\t{}\t{}",
                 site.bytes
                     .map_or_else(|| "variable".to_owned(), |bytes| bytes.to_string()),
                 site.site,

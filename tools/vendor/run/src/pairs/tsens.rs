@@ -1,5 +1,5 @@
 //! The pair of `phy_tsens_temp_read`: the ROM's sensor read against ours
-//! (`observe_temperature_with_hal`), from the same models: the DAC the
+//! (`observe_temperature`), from the same models: the DAC the
 //! sensor's field holds and the code the sensor reads.
 //!
 //! The vendor's start ([`super::Start::RomInLibrary`]): through
@@ -19,12 +19,10 @@ use oer_ip_espressif_tsens_model::SensorOutput;
 use oer_ip_espressif_tsens_model::TemperatureSensor;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::fault::PhyFault;
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{
-    PhyConfig, PhyState, observe_temperature_with_hal,
-};
-use oer_soc_espressif_esp32s31_hal::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyConfig, PhyState, observe_temperature};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::Range;
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -71,7 +69,7 @@ const CASES: [Case; 12] = [
 pub const PAIR: Pair<Case> = Pair {
     name: "tsens-temp-read",
     vendor: "phy_tsens_temp_read",
-    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::observe_temperature_with_hal",
+    ours: "oer_soc_espressif_esp32s31_drivers_radio_phy::observe_temperature",
     start: Start::RomInLibrary,
     first: None,
     arguments: |_| Vec::new(),
@@ -131,7 +129,7 @@ fn run_ours<'c>(
     oer_soc_espressif_esp32s31_drivers_radio_phy::hooked::with_sensed_hardware(log, |hardware| {
         match (
             Range::of_dac(case.dac),
-            observe_temperature_with_hal(counter, hardware, &mut state),
+            observe_temperature(counter, hardware, &mut state),
         ) {
             (Some(_), Ok(())) | (None, Err(PhyFault)) => Ok(()),
             (_, ended) => Err(format!("{ended:?}")),

@@ -12,12 +12,12 @@
 use std::path::{Path, PathBuf};
 
 use oer_build_registers_model::{
-    Chip, RegisterEvidenceSet,
+    Chip,
     chip_model::{ChipModel, ControlKind, Location},
     chip_policy::{ChipPolicy, Claim, Holder},
 };
 use oer_build_registers_shape::mmio::FieldClass;
-use oer_os_files::{FileSystem as _, Host, Memory};
+use oer_host_os_files::{FileSystem as _, Host, Memory};
 
 /// The checkout this test is built from.
 fn root() -> PathBuf {
@@ -33,10 +33,6 @@ fn registers() -> PathBuf {
 /// The chip's evidence catalogs and root, as the generator loads them.
 fn chip() -> Chip {
     Chip::load(&Host, &root(), "esp32s31").expect("the chip's register model loads")
-}
-
-fn evidence() -> RegisterEvidenceSet {
-    chip().evidence
 }
 
 fn model() -> ChipModel {
@@ -98,9 +94,8 @@ fn a_model_that_disagrees_with_its_facts_does_not_load() {
 
 #[test]
 fn the_bootstrap_soc_owner_holds_filters_and_trng_configuration() {
-    let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model)
         .expect("the SoC initialization policy loads");
     let owner = |word: &str| {
         let Some(Claim::Whole(Holder::Part(id))) = policy.claim(word) else {
@@ -119,14 +114,13 @@ fn the_bootstrap_soc_owner_holds_filters_and_trng_configuration() {
         assert_eq!(owner(&format!("{instance}.FUNC_CTRL")), "soc");
     }
     for word in [
+        "TRNG.INT_RAW",
+        "TRNG.CRC_SYNC_DATA",
         "TRNG.CONF",
         "TRNG.DEBUG_CONF",
         "TRNG.DATE",
         "LP_PERICLKRST.RNG_CTRL",
     ] {
-        assert_eq!(owner(word), "soc", "{word}");
-    }
-    for word in ["TRNG.INT_RAW", "TRNG.CRC_SYNC_DATA"] {
         assert_eq!(owner(word), "entropy", "{word}");
     }
     let entropy = policy
@@ -187,7 +181,8 @@ fn the_existing_uart0_contract_consumer_has_an_imported_interrupt_owner() {
         .iter()
         .find(|instance| instance.name == "UART0")
         .expect("the PAC soc_tests UART0 consumer is in the import boundary");
-    assert!(!model.types()[&uart.block_type].elements.is_empty());
+    let of = uart.block.type_name().expect("UART0 is read");
+    assert!(!model.types()[of].elements.is_empty());
     assert!(
         model
             .interrupts()
@@ -342,9 +337,8 @@ fn unestablished_facts_stay_unestablished() {
 
 #[test]
 fn the_esp32s31_policy_loads_over_the_root() {
-    let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     // The interrupt handler's side holds the event word.
     let Some(Claim::Whole(Holder::Part(irq))) = policy.claim("IEEE802154.EVENT_STATUS") else {
@@ -537,18 +531,19 @@ fn root_controls_keep_policy_dependencies_and_unestablished_relations_absent() {
         .iter()
         .filter(|link| link.instance == "SPI1")
         .collect::<Vec<_>>();
-    // Three gates of the vendor's, and the two resets that a stand run showed to clear
-    // both controllers' words.
+    // Three gates of the vendor's, the selector before the core's, and the two resets that a
+    // stand run showed to clear both controllers' words.
     let source = |kind| match kind {
         ControlKind::Clock => "ESP_IDF_4D59230D_S31_SPIMEM_FLASH_LL_H_L810",
+        ControlKind::Mux => "ESP_IDF_4D59230D_S31_MSPI_LL_H_L202",
         _ => "HW_S31_FLASH_RESET_WORDS_20261221",
     };
     let count = |kind| spi1.iter().filter(|link| link.kind == kind).count();
     assert_eq!(
-        (count(ControlKind::Clock), count(ControlKind::Reset)),
-        (3, 2)
+        [ControlKind::Clock, ControlKind::Mux, ControlKind::Reset].map(count),
+        [3, 1, 2]
     );
-    assert_eq!(spi1.len(), 5);
+    assert_eq!(spi1.len(), 6);
     for link in spi1 {
         assert!(link.sources.iter().any(|cited| cited == source(link.kind)));
         let shared = model
@@ -558,6 +553,40 @@ fn root_controls_keep_policy_dependencies_and_unestablished_relations_absent() {
             .expect("the established FLASH control has explicit users");
         assert_eq!(shared.instances, ["SPI0", "SPI1"]);
     }
+}
+
+/// A field that the vendor names as a gate or a reset says so by its dictionary, in each block that
+/// keeps the clocks and the resets of others: then the model refuses the one that nobody is bound
+/// to. A bit that forces a clock on, or that keeps a block out of a reset, is neither.
+#[test]
+fn every_switch_of_a_keeper_says_what_it_is() {
+    let model = model();
+    let silent = model
+        .registers()
+        .iter()
+        .filter(|register| {
+            [
+                "HP_SYS_CLKRST",
+                "LP_PERICLKRST",
+                "LP_AON_CLKRST",
+                "CNNT_SYS",
+                "HP_ALIVE_SYS",
+                "MODEM_SYSCON",
+                "MODEM_LPCON",
+            ]
+            .contains(&register.instance.as_str())
+        })
+        .flat_map(|register| &register.fields)
+        .filter(|field| {
+            let name = field.identity.rsplit('.').next().unwrap_or_default();
+            // `CLK_EN` by itself is the gate of the block's own registers.
+            let own = ["CLK_EN", "REG_CLK_EN", "LP_AONCLKRST_CLK_EN"].contains(&name);
+            let named = name.ends_with("_CLK_EN") || name.ends_with("RST_EN");
+            named && !own && field.values.is_empty()
+        })
+        .map(|field| field.identity.as_str())
+        .collect::<Vec<_>>();
+    assert!(silent.is_empty(), "{silent:?}");
 }
 
 #[test]
@@ -654,9 +683,8 @@ fn modem_power_and_coexistence_keep_pulse_resets_and_the_common_32k_mux() {
 
 #[test]
 fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
-    let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     let rendered = oer_build_registers_model::chip_render::render(&model, &policy)
         .unwrap_or_else(|error| panic!("the thin PAC renders: {error}"));
@@ -796,4 +824,32 @@ fn the_wifi_mac_s_facts_render_its_accesses() {
     ] {
         assert!(rust.contains(item), "{item}");
     }
+}
+
+/// The unit of the CLIC says what its controller reports of itself, and the chip's facts what the images are made by:
+/// each has its source, and they name one number of lines and of control bits.
+#[test]
+fn the_clic_s_unit_and_the_chip_s_facts_name_one_geometry() {
+    let model = model();
+    let facts = model.hart_geometry.expect("the chip has its facts");
+    let clic = &model.types()["CLIC"];
+    let value = clic.templates["INT_INFO"]
+        .reset
+        .as_ref()
+        .expect("the header gives the word's reset")
+        .value;
+    let field = |name: &str| {
+        let register = &clic.templates["INT_INFO"];
+        let field = register
+            .fields
+            .iter()
+            .find(|field| field.name == name)
+            .expect("the word has the field");
+        let (low, width) = oer_build_registers_shape::mmio::parse_bits(&field.bits).expect("bits");
+        value >> low.to_u32() & ((1 << width.to_u32()) - 1)
+    };
+    assert_eq!(
+        (field("NUM_INT"), field("CTLBITS")),
+        (facts.lines, facts.control_bits)
+    );
 }

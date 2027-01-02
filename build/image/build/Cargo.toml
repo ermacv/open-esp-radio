@@ -14,6 +14,7 @@ oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-build-image-stack = { path = "../stack" }
 oer-build-image-radio = { path = "../radio" }
+oer-build-image-path = { path = "../path" }
 oer-build-image-taken = { path = "../taken" }
 oer-build-image-bundle = { path = "../bundle" }
 oer-build-image-report = { path = "../report" }
@@ -28,9 +29,9 @@ oer-build-chip-boot-chain = { path = "../../chip/boot-chain" }
 oer-build-chip-render = { path = "../../chip/render" }
 oer-portable-values-checksum = { path = "../../../portable/values/checksum" }
 oer-build-repository-toolchain = { path = "../../repository/toolchain" }
-oer-os-files = { path = "../../../os/files" }
+oer-host-os-files = { path = "../../../host-os/files" }
 oer-protocols-host-link-line = { path = "../../../protocols/host-link/line" }
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-process = { path = "../../../host-os/process" }
 oer-portable-machine-isa = { path = "../../../portable/machine/isa" }
 espflash = { version = "4.7.0", default-features = false }
 serde = { workspace = true, features = ["derive"] }
@@ -40,9 +41,9 @@ toml = { workspace = true }
 
 [dev-dependencies]
 oer-analysis-riscv-program = { path = "../../../analysis/riscv-program" }
-oer-os-files = { path = "../../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../../host-os/files", features = ["test-support"] }
 object = { workspace = true, features = ["elf", "std", "write"] }
-oer-os-process = { path = "../../../os/process", features = ["test-support"] }
+oer-host-os-process = { path = "../../../host-os/process", features = ["test-support"] }
 # The memfds the toolchain test hands lld its inputs in.
 rustix = { workspace = true, features = ["fs"] }
 

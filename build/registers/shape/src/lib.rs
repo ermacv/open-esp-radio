@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 pub mod bits;
 pub mod byte_registers;
@@ -100,7 +100,7 @@ fn read_text(fs: &dyn FileSystem, path: &Path) -> std::io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn a_unit_s_space_is_its_type_s_and_no_space_is_mmio() {

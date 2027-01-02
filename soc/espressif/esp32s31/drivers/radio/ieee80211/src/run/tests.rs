@@ -1,4 +1,4 @@
-//! The MAC's run over the HAL's own registers, placed on a journal: the
+//! The MAC's run over the blocks' own registers, placed on a journal: the
 //! order of a stop's writes, the quiet and its release, and a MAC that does
 //! not go idle.
 

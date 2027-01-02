@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_testing_radios::engine::{Behind, MSDU};
 use oer_protocols_ieee80211_testing_radios::ether::{self, End, Trouble, Went};
 use oer_protocols_ieee80211_testing_radios::network::{Network, OWN};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, retry,
+    By, Do, FOREVER, Own, Pace, Plan, PowerSave, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_network_contracts_ethernet::CopyPlace;
@@ -98,7 +98,7 @@ type Net<'n, B, const PEERS: usize, const LANE: usize> = Service<
     2,
     4,
     4,
-    2,
+    4,
     Port<'n, Away<'n, B, SIZE>, PEERS, LANE>,
     NoTcp,
     (),
@@ -279,8 +279,8 @@ where
     fn left(&mut self, peer: Peer<PEERS>) {
         self.radio.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.radio.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.radio.raised(into);
     }
     type Way<'n>
         = <Radio<'net, C, PEERS, LANE> as Sends<ModelRoom, PEERS, MSDU>>::Way<'n>
@@ -393,6 +393,7 @@ fn network<'n, B: Brand + 'n, const PEERS: usize, const LANE: usize>(
         producer: (),
         diagnostics: (),
         seats: (),
+        names: (),
     };
     let room: &'n mut RoomOf<Net<'n, B, PEERS, LANE>> = Box::leak(Box::default());
     let mut service = Service::place(room, opening);
@@ -467,6 +468,7 @@ fn meets(
         silence: FOREVER,
         // Both have QoS and ask for agreements.
         talks: 1,
+        power_save: PowerSave::Awake,
     };
     let terms = Terms::<2>::new(Serving {
         address: Ipv4::new(
@@ -650,12 +652,11 @@ fn a_station_lives_from_its_start_until_its_keys_are_erased() {
             | Network::TransitionOver
             | Network::Wpa3 => &[1, 0, 1, 0, 1, 0, 1, 0],
         };
-        let mut said = handshakes(went);
+        let said = handshakes(went);
         if network != Network::Open {
             // Both protect their management frames, by WPA2 too. The access point says that the old link is gone,
-            // takes the station and begins the handshake, all at once. The desk has two tickets for frames of strangers, so its Message 1 is said twice.
-            assert_eq!(station.unheard, 1);
-            said.dedup();
+            // takes the station and begins the handshake, all at once, and the station hears all three.
+            assert_eq!(station.unheard, 0);
         }
         assert_eq!(said, messages, "{network:?}");
         let sealed = |went: &&Went| went.frame[0] == QOS_DATA && went.frame[1] & PROTECTED != 0;

@@ -116,6 +116,8 @@ mod pac_authority {
     use std::path::Path;
 
     /// It reads hart 1's own words beside their owner.
+    /// What the chip's code runs on: the harts' words, given by the root.
+    const PLATFORM: &str = "soc/espressif/esp32s31/platform";
     const HART_1: &str = "hil/probes/esp32s31-hart-1";
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
@@ -132,6 +134,10 @@ mod pac_authority {
     /// voltage monitor's and its clocks' partitions over the register journal
     /// (a dev-dependency; its code names no PAC item).
     const AUTOMATIC_VOLTAGE: &str = "soc/espressif/esp32s31/drivers/automatic-voltage";
+    const ENTROPY: &str = "soc/espressif/esp32s31/drivers/entropy";
+    /// The 480 MHz PLL's driver: its tests place the clock tree's partitions over the
+    /// register journal (a dev-dependency; its code names no PAC item).
+    const BASEBAND_PLL: &str = "soc/espressif/esp32s31/drivers/baseband-pll";
     /// The low-power clocks' driver: its tests place the counter's, its
     /// target word's and LP-fast's selector's partitions over the register
     /// journal (a dev-dependency; its code names no PAC item).
@@ -178,27 +184,30 @@ mod pac_authority {
                         .get("package")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
-                    let admitted = matches!(owner, "soc/espressif/esp32s31/hal" | HART_1)
-                        || matches!(
-                            super::role(owner),
-                            Some(
-                                super::Role::ChipBlock
-                                    | super::Role::ChipModels
-                                    | super::Role::BlockModel
+                    let admitted =
+                        matches!(owner, "soc/espressif/esp32s31/root" | PLATFORM | HART_1)
+                            || matches!(
+                                super::role(owner),
+                                Some(
+                                    super::Role::ChipBlock
+                                        | super::Role::ChipModels
+                                        | super::Role::BlockModel
+                                )
                             )
-                        )
-                        || (matches!(
-                            owner,
-                            CPU_CLOCK
-                                | AUTOMATIC_VOLTAGE
-                                | BIAS_REFERENCE
-                                | BROWNOUT
-                                | LP_CLOCKS
-                                | CACHE
-                                | WATCHDOG
-                                | PSRAM
-                                | FLASH
-                        ) && key == "dev-dependencies");
+                            || (matches!(
+                                owner,
+                                CPU_CLOCK
+                                    | AUTOMATIC_VOLTAGE
+                                    | ENTROPY
+                                    | BASEBAND_PLL
+                                    | BIAS_REFERENCE
+                                    | BROWNOUT
+                                    | LP_CLOCKS
+                                    | CACHE
+                                    | WATCHDOG
+                                    | PSRAM
+                                    | FLASH
+                            ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }
@@ -210,7 +219,8 @@ mod pac_authority {
     }
 
     #[test]
-    fn only_the_hal_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac() {
+    fn only_the_root_the_platform_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac()
+     {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let workspace: toml::Value =
             toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
@@ -236,7 +246,7 @@ mod pac_authority {
         let spec: toml::Value = toml::from_str("[target.'cfg(test)'.dependencies]\nrenamed = { package = 'oer-soc-espressif-esp32s31-pac', path = 'pac' }\n").unwrap();
         for owner in [
             HART_1,
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             "soc/espressif/esp32s31/ip/pmu/block",
         ] {
             let mut found = Vec::new();
@@ -292,7 +302,7 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
         assert_eq!(role(part), None, "{part}");
     }
     let unit = "ip/espressif/timg/block";
-    for from in [Role::Pac, Role::Hal, Role::IpDriver, Role::ChipAdapter] {
+    for from in [Role::Pac, Role::Root, Role::IpDriver, Role::ChipAdapter] {
         assert!(role_allows(from, Role::Unit, unit), "{from:?}");
     }
     assert!(role_allows(
@@ -307,7 +317,7 @@ fn a_unit_is_bound_to_no_chip_and_the_chip_stands_on_it() {
     ));
     for (to, path) in [
         (Role::Pac, "soc/espressif/esp32s31/pac"),
-        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Root, "soc/espressif/esp32s31/root"),
         (Role::ChipBlock, "soc/espressif/esp32s31/ip/pmu/block"),
         (Role::Unit, unit),
         (Role::Facts, "soc/espressif/esp32s31/knowledge"),
@@ -348,7 +358,7 @@ fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
     for (to, path) in [
         (Role::HardwareAccess, "portable/machine/mmio"),
         (Role::Unit, "ip/espressif/wifi-mac/block"),
-        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Root, "soc/espressif/esp32s31/root"),
     ] {
         assert!(!role_allows(Role::UnitOrder, to, path), "{path}");
     }
@@ -360,11 +370,11 @@ fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
 fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
     let driver = "ip/espressif/ecc/driver";
     assert_eq!(role(driver), Some(Role::UnitDriver));
-    // A chip's drivers know more than it and take it as it is; the HAL gives what it stands on.
+    // A chip's drivers know more than it and take it as it is; the root gives what it stands on.
     for from in [Role::HardwareDriver, Role::ChipAdapter] {
         assert!(role_allows(from, Role::UnitDriver, driver), "{from:?}");
     }
-    assert!(!role_allows(Role::Hal, Role::UnitDriver, driver));
+    assert!(!role_allows(Role::Root, Role::UnitDriver, driver));
     for (to, path) in [
         (Role::Unit, "ip/espressif/ecc/block"),
         (Role::Portable, "portable/crypto/contracts/engine"),
@@ -374,7 +384,7 @@ fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
     }
     for (to, path) in [
         (Role::Pac, "soc/espressif/esp32s31/pac"),
-        (Role::Hal, "soc/espressif/esp32s31/hal"),
+        (Role::Root, "soc/espressif/esp32s31/root"),
         (Role::ChipBlock, "soc/espressif/esp32s31/ip/hp-sys/block"),
         (Role::Facts, "soc/espressif/esp32s31/knowledge"),
         (Role::HardwareDriver, "soc/espressif/family/boot"),
@@ -384,7 +394,7 @@ fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
         assert!(!role_allows(Role::UnitDriver, to, path), "{path}");
     }
     assert!(role_allows(Role::Composition, Role::UnitDriver, driver));
-    for from in [Role::Unit, Role::Pac, Role::Hal, Role::HilImage] {
+    for from in [Role::Unit, Role::Pac, Role::Root, Role::HilImage] {
         assert!(!role_allows(from, Role::UnitDriver, driver), "{from:?}");
     }
 }

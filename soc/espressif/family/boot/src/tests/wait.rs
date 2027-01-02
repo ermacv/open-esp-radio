@@ -93,6 +93,24 @@ fn a_carried_state_never_advanced_fails_as_a_poll_does() {
 }
 
 #[test]
+fn a_state_that_never_advances_comes_back_as_it_was_last_refused() {
+    let virtual_clock = VirtualClock::new();
+    let clock = Ticking::new(&virtual_clock);
+    for (whole, failure) in [
+        (1_000, WaitFailure::TimedOut("test-wait")),
+        (20, WaitFailure::DeadlineExceeded("test-wait")),
+    ] {
+        let deadline = BootDeadline::<_, Boot>::start(&clock, budget(whole));
+        let mut attempts = 0_u32;
+        let refused = deadline.carry_or_return(WAIT, 0_u32, |state| {
+            attempts += 1;
+            Err::<(), _>(state + 1)
+        });
+        assert_eq!(refused, Err((failure, attempts)));
+    }
+}
+
+#[test]
 fn a_wait_past_its_bound_fails_with_its_name() {
     let virtual_clock = VirtualClock::new();
     let clock = Ticking::new(&virtual_clock);

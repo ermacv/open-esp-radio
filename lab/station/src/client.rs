@@ -2,21 +2,25 @@
 //! address there and the way to the access point.
 
 use core::net::Ipv4Addr;
+use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::process::ChildStdout;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use oer_host_os_process::deadline::Deadline;
+use oer_host_os_process::owned::Child;
 use oer_lab_capture::Machine;
 use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned};
 use oer_lab_records::router::RouterChannelWidth;
 use oer_lab_records::station::{
-    StationAddress, StationJoined, StationLeft, StationProfile, StationSecurity,
+    StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
+    StationTells, StationTried,
 };
-use oer_os_process::deadline::Deadline;
-use oer_os_process::owned::Child;
 
 use crate::Result;
+
+pub mod crowd;
 
 /// How long it may take to join: the network may have come up a moment ago.
 const JOINS: Duration = Duration::from_secs(30);
@@ -37,6 +41,8 @@ pub struct Client {
     channel: Ghz2_4Channel,
     security: StationSecurity,
     address: StationAddress,
+    power: StationPower,
+    tells: StationTells,
 }
 
 impl core::fmt::Debug for Client {
@@ -57,6 +63,8 @@ impl Client {
             channel,
             security,
             address,
+            power,
+            tells,
         } = profile;
         if !(1..=32).contains(&ssid.len()) {
             return Err(format!("the SSID is {} bytes, not 1 to 32", ssid.len()));
@@ -74,7 +82,10 @@ impl Client {
                         .to_owned(),
                 );
             }
-            if *security == StationSecurity::Wpa2 {
+            if matches!(
+                security,
+                StationSecurity::Wpa2 | StationSecurity::Wpa2Unprotected
+            ) {
                 return Err("a password has an identifier in SAE alone".to_owned());
             }
         }
@@ -102,6 +113,8 @@ impl Client {
             channel,
             security: *security,
             address: *address,
+            power: *power,
+            tells: *tells,
         })
     }
 
@@ -123,11 +136,14 @@ impl Client {
         // SOURCE: `wpa_supplicant` 2.12, `wpa_supplicant.conf`, `rsn_overriding`: 0 is its default.
         let overriding = match self.security {
             StationSecurity::Wpa3Overriding => "rsn_overriding=2\n",
-            StationSecurity::Wpa2 | StationSecurity::Wpa3 => "",
+            StationSecurity::Wpa2 | StationSecurity::Wpa2Unprotected | StationSecurity::Wpa3 => "",
         };
         let joins = match self.security {
             StationSecurity::Wpa2 => {
                 format!("key_mgmt=WPA-PSK WPA-PSK-SHA256\npsk=\"{passphrase}\"\nieee80211w=1")
+            }
+            StationSecurity::Wpa2Unprotected => {
+                format!("key_mgmt=WPA-PSK\npsk=\"{passphrase}\"\nieee80211w=0")
             }
             StationSecurity::Wpa3 | StationSecurity::Wpa3Overriding => {
                 let identifier = match &self.password_identifier {
@@ -181,12 +197,21 @@ impl Place {
              test \"$1\" != bound || echo \"bound $ip/$mask $serverid\"\nOER_LEASE\nchmod 700 {directory}/lease\n\
              iw phy \"$phy\" interface add {interface} type managed\n\
              echo 1 > /proc/sys/net/ipv6/conf/{interface}/disable_ipv6\n\
-             ip link set {interface} up\niw dev {interface} set power_save off\n\
-             echo $$ > {directory}/pid\nexec wpa_supplicant -i {interface} -c {directory}/client.conf\n",
+             ip link set {interface} up\niw dev {interface} set power_save {power}\n\
+             echo $$ > {directory}/pid\nexec wpa_supplicant{tells} -i {interface} -c {directory}/client.conf\n",
             phy = self.phy,
             directory = self.directory,
             interface = self.interface,
             file = client.configuration(),
+            // Its debug level, at which it says each key by its identifier, and `[REMOVED]` in a key's place.
+            tells = match client.tells {
+                StationTells::Events => "",
+                StationTells::Keys => " -d",
+            },
+            power = match client.power {
+                StationPower::Awake => "off",
+                StationPower::Saves => "on",
+            },
         )
     }
 
@@ -333,25 +358,45 @@ fn refusals(said: &[String]) -> Vec<String> {
 /// The program, and the reader of its lines, which ends with it.
 struct Program {
     child: Child,
-    said: JoinHandle<(u32, Vec<String>)>,
+    said: JoinHandle<Told>,
 }
 
-/// The joins among the program's lines, and its last lines.
-fn read(output: ChildStdout) -> (u32, Vec<String>) {
-    let (mut joins, mut said) = (0_u32, std::collections::VecDeque::new());
+/// What the program's lines told.
+#[derive(Default)]
+struct Told {
+    /// The joins of each interface.
+    joins: BTreeMap<String, u32>,
+    /// The Key ID of the last IGTK.
+    igtk: Option<u8>,
+    /// Its last lines.
+    said: Vec<String>,
+}
+
+/// The Key ID of the IGTK that the program says in `line` that it was given.
+///
+/// SOURCE: `wpa_supplicant` 2.12: `WPA: IGTK keyid %d pn %02x...`, at its debug level, as Message 3 or a renewal of the group's keys
+/// has one. That its driver refused it is another line, and ends the association.
+fn igtk_of(line: &str) -> Option<u8> {
+    let (_, behind) = line.split_once("WPA: IGTK keyid ")?;
+    behind.split_once(" pn ")?.0.parse().ok()
+}
+
+fn read(output: ChildStdout) -> Told {
+    let mut told = Told::default();
+    let mut said = std::collections::VecDeque::new();
     for line in BufReader::new(output)
         .lines()
         .map_while(core::result::Result::ok)
     {
-        if line.contains("CTRL-EVENT-CONNECTED") {
-            joins = joins.saturating_add(1);
-        }
+        crowd::joined_by(&mut told.joins, &line);
+        told.igtk = igtk_of(&line).or(told.igtk);
         if said.len() >= SAID {
             said.pop_front();
         }
         said.push_back(line);
     }
-    (joins, said.into())
+    told.said = said.into();
+    told
 }
 
 impl Program {
@@ -372,7 +417,7 @@ impl Program {
     }
 
     /// Behind [`Place::leave_script`]: what it said.
-    fn end(mut self) -> Result<(u32, Vec<String>)> {
+    fn end(mut self) -> Result<Told> {
         let ended = self
             .child
             .wait_until(Deadline::after(Instant::now(), ENDS))
@@ -389,6 +434,12 @@ impl Program {
             .map_err(|_| "the reader of the client's lines panicked".to_owned())?;
         ended.and(stopped).map(|()| said)
     }
+}
+
+fn of_all(joins: &BTreeMap<String, u32>) -> u32 {
+    joins
+        .values()
+        .fold(0, |all, joins| all.saturating_add(*joins))
 }
 
 /// What a client does for the whole of its membership, and asks meanwhile.
@@ -415,7 +466,7 @@ pub fn join<M: Machine>(
     let stayed = stays(machine, place, client, &mut program, member);
     let left = machine.run(&place.leave_script());
     let ended = program.end();
-    let (joins, said) = match (&stayed, left, ended) {
+    let told = match (&stayed, left, ended) {
         (_, Ok(_), Ok(told)) => told,
         (stayed, left, ended) => {
             let whys = [
@@ -429,15 +480,46 @@ pub fn join<M: Machine>(
     };
     match stayed {
         Ok((sent, received)) => Ok(StationLeft {
-            joins,
+            joins: of_all(&told.joins),
             sent,
             received,
+            igtk: told.igtk,
         }),
-        Err(why) => match refusals(&said) {
+        Err(why) => match refusals(&told.said) {
             told if told.is_empty() => Err(why),
             told => Err(format!("{why}; the client told of {}", told.join(", "))),
         },
     }
+}
+
+/// Try to join by `client` at `place` of `machine`, whose radio is free, for `lasts` or until `cancelled`, and leave. That
+/// it was refused is the result.
+///
+/// # Errors
+/// Its program did not run, or something of it is left.
+pub fn tries<M: Machine>(
+    machine: &mut M,
+    place: &Place,
+    client: &Client,
+    lasts: Duration,
+    cancelled: impl Fn() -> bool,
+) -> Result<StationTried> {
+    let mut program = Program::start(machine, &place.start_script(client))?;
+    let began = Instant::now();
+    let ran = loop {
+        match program.ended() {
+            Ok(false) if began.elapsed() < lasts && !cancelled() => std::thread::sleep(POLL),
+            Ok(false) => break Ok(()),
+            Ok(true) => break Err("the client's program ended by itself".to_owned()),
+            Err(why) => break Err(why),
+        }
+    };
+    let left = machine.run(&place.leave_script()).map(drop);
+    let ended = program.end();
+    ran.and(left).and(ended).map(|told| StationTried {
+        joins: of_all(&told.joins),
+        refusals: refusals(&told.said),
+    })
 }
 
 /// From the program's start until it is to end: the packets sent and received since it joined.

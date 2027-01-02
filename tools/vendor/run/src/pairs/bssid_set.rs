@@ -86,8 +86,8 @@ fn run_ours<'c>(
     _: &crate::ours::Counting<'c, Devices>,
     log: &'c JournalLog<Devices, Mark>,
 ) -> Result<Made, String> {
-    let set = MacBssidSet::new(case.indicator, case.index, case.transmitted)
-        .ok_or("the set has the network")?;
+    let network = case.transmitted.wrapping_add(case.index);
+    let set = MacBssidSet::new(case.indicator, network, case.transmitted);
     with_open(
         log,
         oer_soc_espressif_esp32s31_testing_models::regions::wifi_mac::Instance,

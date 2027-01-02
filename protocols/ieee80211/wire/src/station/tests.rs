@@ -859,6 +859,7 @@ fn wmm_is_accepted_by_a_wmm_element_ht_or_he_alone() {
         wmm_element,
         wmm_parameters: None,
         association_comeback: None,
+        max_idle: None,
     };
     let he = ResponseHeElements::new(&[255, 4, 35, 0, 0, 0], &[]).unwrap();
     assert!(!response(None, Absent, ResponseHeElements::NONE).wmm());
@@ -884,6 +885,7 @@ fn a_response_matches_its_security_by_privacy() {
         wmm_element: Absent,
         wmm_parameters: None,
         association_comeback: None,
+        max_idle: None,
     };
     assert!(response(true).matches_security(LinkProtection::Ccmp));
     assert!(!response(true).matches_security(LinkProtection::Open));
@@ -942,25 +944,33 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     let with_he = AssociationPhyElements::He {
         ht_capability: ht,
         he_capability: &he,
-        power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
         he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
     };
-    let carried = |phy, elements: &AssociationCapabilities| {
+    let carried_to = |record: &crate::scan::ScanRecord, phy, elements: &AssociationCapabilities| {
         let mut output = [0; ASSOCIATION_REQUEST_CAPACITY];
         let frame = AssociationRequest {
             source: crate::address::OwnAddress::new(
                 oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
             ),
-            access_point: &record,
+            ssid: record.ssid_bytes(),
+            access_point: &JoinRecord::of(record),
             sequence_number: seq(2),
             listen_interval: crate::management::ListenInterval::new(10),
             phy,
+            power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+            channels: crate::spectrum::SupportedChannels::new(
+                crate::channel::Channel::ALL.iter().copied(),
+            ),
             operates: of_every_class(),
             security: &SelectedRsn::OPEN,
             selection: None,
         }
         .encode(&mut output, elements)
         .unwrap();
+        assert_eq!(
+            frame[25] & 1 != 0,
+            record.capability_info.spectrum_management()
+        );
         let mut carried = std::vec::Vec::new();
         let mut rest = &frame[28..];
         while let [id, length, ..] = *rest {
@@ -974,6 +984,7 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
         let ids = carried.iter().map(|(id, _)| *id);
         ids.collect::<std::vec::Vec<_>>()
     };
+    let carried = |phy, elements: &AssociationCapabilities| carried_to(&record, phy, elements);
     let non_ht = carried(AssociationPhyElements::NonHt, &elements);
     assert_eq!(ids(&non_ht), [0, 1, 59, 127]);
     assert_eq!(non_ht[3].1, [0x04]);
@@ -983,7 +994,16 @@ fn every_association_request_says_that_it_follows_an_extended_switch() {
     assert_eq!(ht[4].1, [0x04]);
     let he = carried(with_he, &elements);
     assert_eq!(ids(&he), [0, 1, 33, 59, 45, 255, 255, 127, 221]);
-    assert_eq!(he[7].1, [0x04]);
+    // It finds a network of a set by another's beacon, and answers a request to go to another network.
+    assert_eq!(he[7].1, [0x04, 0, 0x48]);
+    // A network that manages the spectrum is told the powers by each station, which sets the bit too.
+    let mut managed = record;
+    managed.capability_info = managed.capability_info.with_spectrum_management(true);
+    let non_ht = carried_to(&managed, AssociationPhyElements::NonHt, &elements);
+    assert_eq!(ids(&non_ht), [0, 1, 33, 36, 59, 127]);
+    assert_eq!(non_ht[2].1, [0, 20]);
+    let he = carried_to(&managed, with_he, &elements);
+    assert_eq!(ids(&he), [0, 1, 33, 36, 59, 45, 255, 255, 127, 221]);
 }
 
 /// An Open, non-HT Association Request: its header, Capability Information
@@ -1010,10 +1030,15 @@ fn an_association_request_writes_its_fixed_fields_and_its_length() {
         source: crate::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        access_point: &record,
+        ssid: record.ssid_bytes(),
+        access_point: &JoinRecord::of(&record),
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::NonHt,
+        power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+        channels: crate::spectrum::SupportedChannels::new(
+            crate::channel::Channel::ALL.iter().copied(),
+        ),
         operates: of_every_class(),
         security: &SelectedRsn::OPEN,
         selection: None,
@@ -1045,6 +1070,7 @@ fn the_longest_association_request_has_its_capacity() {
         crate::tsf::BeaconInterval::new(crate::tsf::TimeUnits::new(100)).unwrap(),
     );
     record.set_ssid(&[b'a'; 32]).unwrap();
+    record.capability_info = record.capability_info.with_spectrum_management(true);
     record.set_supported_rates(&[0x82; 8]).unwrap();
     record.set_extended_supported_rates(&[0x0c; 16]).unwrap();
     let protection = crate::security::ManagementProtection::Required;
@@ -1065,19 +1091,28 @@ fn the_longest_association_request_has_its_capacity() {
         he: [0; 24],
         wmm: [0; 9],
     };
+    // Every other channel, so that none follows another: the most groups.
+    let apart = crate::channel::Channel::ALL.iter().copied();
+    let apart = apart.filter(|channel| match channel.number() {
+        number @ 0..=14 => number % 2 == 1,
+        number @ 15..=148 => number % 8 == 4,
+        number => number % 8 == 5,
+    });
     let request = AssociationRequest {
         source: crate::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        access_point: &record,
+        ssid: record.ssid_bytes(),
+        access_point: &JoinRecord::of(&record),
         sequence_number: seq(2),
         listen_interval: crate::management::ListenInterval::new(10),
         phy: AssociationPhyElements::He {
             ht_capability: [0; 28],
             he_capability: &elements.he,
-            power_capability: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
             he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
         },
+        power: StaPowerCapability::new(Dbm::new(0), Dbm::new(20)).unwrap(),
+        channels: crate::spectrum::SupportedChannels::new(apart),
         operates: of_every_class(),
         security: &security,
         selection: Some(crate::security::overriding::RsnVariant::RsneOverride2),

@@ -63,21 +63,22 @@ use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregateWent, Agreement, AgreementAt,
-    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BeforePayload, Behind,
+    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, Asleep, BeforePayload, Behind,
     BlockAckReport, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel,
-    Contention, ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames, Front, FrontLength,
-    GatePort, GroupAt, GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause,
-    InstalledGroup, InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection,
-    InterfaceRole, Joins, Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu,
-    LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
-    PortRates, PortWake, Ppdu, Prepared, Protection, Publish, Published, QueueNow, RadioLayout,
-    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Released, Rest, Retired,
-    RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead,
-    RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd, SingleOutcome, SinglePhy,
-    SingleResponse, SingleWent, SoundingReport, Staged, StagedPlaces, Start, StartFailed,
-    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
-    Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
-    TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
+    ClosePoll, Closing, Contention, ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames,
+    Front, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities,
+    IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceCounts, InterfaceLayout,
+    InterfaceProtection, InterfaceRole, Joins, Laying, LayingBlock, Layout, LayoutRights,
+    LinkCommands, LongestAmpdu, LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot,
+    PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu, Prepared, Protection, Publish,
+    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
+    Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits,
+    RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd,
+    SingleOutcome, SinglePhy, SingleResponse, SingleWent, SoundingReport, Staged, StagedPlaces,
+    Start, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning,
+    TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome,
+    ValueCommand, VifRole, WakePoll, Waking,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -88,6 +89,7 @@ use oer_protocols_ieee80211_wire::ccmp::{CcmpHeader, CcmpKeyId, GroupKeyId};
 use oer_protocols_ieee80211_wire::frame::sequence_control;
 use oer_protocols_ieee80211_wire::frame::{DecodedHeader, MacHeader, QosAckPolicy};
 use oer_protocols_ieee80211_wire::he::BssColor;
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
@@ -154,7 +156,9 @@ pub const MODEL_CAPABILITIES: LowerMacCapabilities = LowerMacCapabilities {
         MODEL_MAX_MPDU,
     >(),
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
-    access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
+    access_point_receive_filters: ReceiveRule::BSS_MEMBER
+        .union(ReceiveRule::ProbeRequests.set())
+        .union(ReceiveRule::Keyless.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
     rx_block_ack_max_window: Some(
         oer_protocols_ieee80211_wire::block_ack::frame::BlockAckWindow::constant::<64>(),
@@ -351,6 +355,8 @@ pub enum Switched {
 pub enum Programmed {
     /// The channel a start or a retune tuned.
     Channel(Channel),
+    /// RF closed for a sleep, or open again.
+    Rf(Switched),
     /// The interrupts unmasked or masked.
     Interrupts(Switched),
     /// The transmit queues enabled or disabled.
@@ -375,6 +381,8 @@ pub enum Programmed {
     He,
     /// How the station's reports of a sounding go, set.
     SoundingReport,
+    /// The most that the station's network lets it send at, set.
+    Power,
     /// The MAC's block reset, in which every stop ends.
     BlockReset,
 }
@@ -389,6 +397,7 @@ impl Programmed {
             | Self::Receive(role, ..) => Some(role),
             Self::Tsf(_) => Some(VifRole::AccessPoint),
             Self::Channel(_)
+            | Self::Rf(_)
             | Self::Interrupts(_)
             | Self::Queues(_)
             | Self::Walker(_)
@@ -396,6 +405,7 @@ impl Programmed {
             | Self::Gate(_)
             | Self::He
             | Self::SoundingReport
+            | Self::Power
             | Self::BlockReset => None,
         }
     }
@@ -540,6 +550,8 @@ pub struct Values {
     pub he: Option<StationHe>,
     /// How its reports of a sounding go.
     pub report: Option<SoundingReport>,
+    /// What the station's network lets it send at.
+    pub power: oer_protocols_ieee80211_wire::network_power::NetworkPower,
 }
 
 /// A pairwise key as the hardware holds it.
@@ -602,7 +614,7 @@ pub struct HeldRule {
     /// The interface's own address.
     pub address: IndividualAddress,
     /// The BSS it is in, when it is in one.
-    pub bssid: Option<IndividualAddress>,
+    pub bss: Option<NamedBss>,
     /// What it receives.
     pub filter: ReceiveFilter,
     /// What is done with its protected frames.
@@ -616,16 +628,18 @@ impl HeldRule {
         rule: &I::Receive<ModelCaps>,
         protection: InterfaceProtection,
     ) -> Self {
-        let (bssid, filter) = match I::receives(rule) {
+        let (bss, filter) = match I::receives(rule) {
             Receives::Station(StationReceive::OtherBssManagement) => {
                 (None, ReceiveRule::OtherBssManagement.set())
             }
-            Receives::Station(StationReceive::Bss { bssid, filter }) => (Some(bssid), filter.get()),
-            Receives::AccessPoint(rule) => (Some(address), rule.filter.get()),
+            Receives::Station(StationReceive::Bss { network, filter }) => {
+                (Some(network), filter.get())
+            }
+            Receives::AccessPoint(rule) => (NamedBss::alone(address), rule.filter.get()),
         };
         Self {
             address,
-            bssid,
+            bss,
             filter,
             protection,
         }
@@ -633,8 +647,7 @@ impl HeldRule {
 
     /// Whether it admits a frame of `head`.
     fn admits(&self, head: &RxHead) -> bool {
-        let bssid = self.bssid.map(IndividualAddress::get);
-        let by = ReceiveRule::admitting(head, self.address.get(), bssid);
+        let by = ReceiveRule::admitting(head, self.address.get(), self.bss.as_ref());
         !self.filter.intersection(by).is_empty()
     }
 }
@@ -691,6 +704,9 @@ enum Phase {
     Running,
     Retuning,
     RetuneFailed,
+    Closing,
+    Asleep,
+    Waking,
     Stopping,
 }
 
@@ -1566,7 +1582,12 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
 
     /// Land `bytes` as they came over the air on `on`: a protected MPDU is verified when a key of its address
     /// and key ID is installed now, and proves nothing without one.
+    ///
+    /// A radio whose RF is closed hears nothing.
     pub fn hear(&mut self, bytes: &[u8], on: Channel) {
+        if let Phase::Closing | Phase::Asleep | Phase::Waking = self.phase {
+            return;
+        }
         let mut meta = RxMeta::unavailable(on);
         if self.decrypts(bytes).is_some() {
             meta.crypto =
@@ -1720,7 +1741,19 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
         self.start_failure = Some(failure);
     }
 
-    /// Make the next retune fail: its channel is not tuned.
+    /// What of a move, a close or a waking fails now, if anything does: the MAC, which goes quiet before anything else is
+    /// touched, or `behind` it, what the move is for.
+    fn unmoved(&mut self, behind: RetuneCause) -> Option<RetuneCause> {
+        let busy = self.parts.has(Part::Busy).then_some(RetuneCause::Mac);
+        let detuned = self.parts.has(Part::Detuned).then_some(behind);
+        let cause = busy.or(detuned)?;
+        self.parts.off(Part::Detuned);
+        // The radio does not run; its stop takes it down.
+        self.phase = Phase::RetuneFailed;
+        Some(cause)
+    }
+
+    /// Make the next retune fail, or the next close or waking: its channel is not tuned, or RF does not turn.
     pub const fn fail_retune(&mut self) {
         self.parts.on(Part::Detuned);
     }
@@ -2434,16 +2467,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             self.waits(cx);
             return Ok(RetunePoll::Pending(retuning));
         }
-        // The MAC goes quiet before the channel is touched.
-        let busy = self.parts.has(Part::Busy).then_some(RetuneCause::Mac);
-        let detuned = self
-            .parts
-            .has(Part::Detuned)
-            .then_some(RetuneCause::Channel);
-        if let Some(cause) = busy.or(detuned) {
-            self.parts.off(Part::Detuned);
-            // The radio does not run; its stop takes it down.
-            self.phase = Phase::RetuneFailed;
+        if let Some(cause) = self.unmoved(RetuneCause::Channel) {
             return Err(RetuneFailure {
                 failed: self.key.retune_failed(retuning),
                 cause,
@@ -2451,6 +2475,64 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         }
         self.phase = Phase::Running;
         Ok(RetunePoll::Running(self.key.retuned(retuning)))
+    }
+
+    fn sleep(&mut self, running: Running<'id>, _now: Instant) -> Closing<'id> {
+        self.call();
+        self.gate_used();
+        self.phase = Phase::Closing;
+        self.key.close(running)
+    }
+
+    fn poll_sleep(
+        &mut self,
+        closing: Closing<'id>,
+        cx: &mut Context<'_>,
+        _now: Instant,
+    ) -> Result<ClosePoll<'id>, RetuneFailure<'id>> {
+        self.call();
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return Ok(ClosePoll::Pending(closing));
+        }
+        if let Some(cause) = self.unmoved(RetuneCause::Rf) {
+            return Err(RetuneFailure {
+                failed: self.key.close_failed(closing),
+                cause,
+            });
+        }
+        self.phase = Phase::Asleep;
+        self.program(Programmed::Rf(Switched::Off));
+        Ok(ClosePoll::Asleep(self.key.closed(closing)))
+    }
+
+    fn wake(&mut self, asleep: Asleep<'id>, _now: Instant) -> Waking<'id> {
+        self.call();
+        self.gate_used();
+        self.phase = Phase::Waking;
+        self.key.wake(asleep)
+    }
+
+    fn poll_wake(
+        &mut self,
+        waking: Waking<'id>,
+        cx: &mut Context<'_>,
+        _now: Instant,
+    ) -> Result<WakePoll<'id>, RetuneFailure<'id>> {
+        self.call();
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return Ok(WakePoll::Pending(waking));
+        }
+        if let Some(cause) = self.unmoved(RetuneCause::Rf) {
+            return Err(RetuneFailure {
+                failed: self.key.wake_failed(waking),
+                cause,
+            });
+        }
+        self.phase = Phase::Running;
+        self.program(Programmed::Rf(Switched::On));
+        Ok(WakePoll::Running(self.key.woken(waking)))
     }
 
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
@@ -2461,9 +2543,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         }
         self.due = None;
         self.left = match (self.has(Fault::StopTakesARunAlone), &from) {
-            (true, StopFrom::Starting(_) | StopFrom::Retuning(_) | StopFrom::RetuneFailed(_)) => {
-                Left::AsItWas
-            }
+            (
+                true,
+                StopFrom::Starting(_)
+                | StopFrom::Retuning(_)
+                | StopFrom::RetuneFailed(_)
+                | StopFrom::Closing(_)
+                | StopFrom::Asleep(_)
+                | StopFrom::Waking(_),
+            ) => Left::AsItWas,
             _ => Left::TakenDown,
         };
         self.phase = Phase::Stopping;
@@ -3196,6 +3284,15 @@ impl<'id, L: Served, const PLACES: usize, R: Copy, Q: TxQueue, const BUFFERS: us
             write(record, &mut frame.mpdu);
         }
     }
+
+    fn rewrite_head(&mut self, queue: Q, write: impl FnOnce(&mut R, &mut [u8])) {
+        let mut write = Some(write);
+        self.rewrite(queue, |record, mpdu| {
+            if let Some(write) = write.take() {
+                write(record, mpdu);
+            }
+        });
+    }
 }
 
 impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> LinkCommands<'id>
@@ -3363,14 +3460,30 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> C
         self.writes();
         let programmed = match values {
             ValueCommand::SetHe(he) => {
-                self.values.he = Some(he);
-                // The leave has the start's report again, and an association writes some of it anew.
-                self.values.report = None;
+                if let StationHe::Color(color) = he {
+                    // The rest of what the MAC holds of the BSS stands, and the report with it.
+                    self.values.he = self.values.he.map(|held| match held {
+                        StationHe::Bss { set, .. } => StationHe::Bss { color, set },
+                        StationHe::He { association, set } => StationHe::He {
+                            association: association.in_color(color),
+                            set,
+                        },
+                        StationHe::Off | StationHe::Color(_) => held,
+                    });
+                } else {
+                    self.values.he = Some(he);
+                    // The leave has the start's report again, and an association writes some of it anew.
+                    self.values.report = None;
+                }
                 Programmed::He
             }
             ValueCommand::SetSoundingReport(report) => {
                 self.values.report = Some(report);
                 Programmed::SoundingReport
+            }
+            ValueCommand::SetPower(limit) => {
+                self.values.power = limit;
+                Programmed::Power
             }
         };
         self.program(programmed);
@@ -3535,7 +3648,20 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
                 });
             }
             self.counts.decodes = self.counts.decodes.saturating_add(1);
-            let head = RxHead::of(&bytes).filter(|head| self.asked(head));
+            let mut head = RxHead::of(&bytes);
+            let mut bytes = bytes;
+            // Of sealed data whose key it lacks the port says the header alone, where the access point's rule asks for it.
+            if meta.crypto == RxEvidence::Unavailable
+                && let Some(mut sealed) = head
+                && sealed.without_key().is_some()
+                && self
+                    .access_point
+                    .receive
+                    .is_some_and(|rule| rule.admits(&sealed))
+            {
+                (head, bytes) = (Some(sealed), Vec::new());
+            }
+            let head = head.filter(|head| self.asked(head));
             let Some(head) = head else {
                 self.counts.dropped = self.counts.dropped.saturating_add(1);
                 if self.has(Fault::DropKeepsPlace) {

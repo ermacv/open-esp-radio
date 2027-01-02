@@ -9,8 +9,8 @@ use oer_ip_espressif_wifi_bb_block::registers::{clocks as baseband, conditions::
 use oer_ip_espressif_wifi_mac_block::registers::clocks as mac;
 use oer_portable_machine_mmio::Places;
 use oer_portable_machine_mmio::StandsOn;
-use oer_soc_espressif_esp32s31_hal::instances;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::clocks as low_power;
+use oer_soc_espressif_esp32s31_root::instances;
 
 mod sealed {
     /// A proof of this module's, which it alone makes.

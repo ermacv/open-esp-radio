@@ -11,6 +11,11 @@
 //! number of messages the last of each kind is answered, in the order in which the two came, which is that of their
 //! counters: the two kinds share the supplicant's one replay frontier.
 //!
+//! **Keys are installed from where they wait**, and leave their place in the step that owes their answer. So a message
+//! that comes while an installation is under way finds one of two things. Before that step the keys of its kind wait
+//! yet: it takes their place, and they are never installed. Behind it the place is free: the message waits there
+//! until the answer has ended, and is installed then.
+//!
 //! The vendor checks the increasing replay counter in
 //! [`wpa.c:2238`], sends each new group response in [`wpa.c:1847`], and handles
 //! the group TX callback in [`wpa.c:3072–3076`]. It processes a new frame
@@ -42,51 +47,76 @@ pub(super) struct Arrived {
     pub(super) protection: EapolProtection,
 }
 
-/// The two places. They end with their link.
-pub(super) enum WaitingKeys {
+/// A kind of message that brings group keys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Kind {
+    Message3,
+    GroupMessage1,
+}
+
+/// Where the keys of one kind of message wait.
+pub(super) enum Place {
     Empty,
-    Message3(Arrived),
-    GroupMessage1(Arrived),
-    Both { message3: Arrived, group: Arrived },
+    Waits(Arrived),
+}
+
+/// The two places. They end with their link.
+pub(super) struct WaitingKeys {
+    message3: Place,
+    group: Place,
 }
 
 impl WaitingKeys {
-    fn out(&mut self) -> Self {
-        core::mem::replace(self, Self::Empty)
+    /// Whether none waits.
+    pub(super) const fn is_empty(&self) -> bool {
+        matches!((&self.message3, &self.group), (Place::Empty, Place::Empty))
+    }
+
+    /// Nothing waits. A function and no constant, so that the places are marked and no empty ones copied.
+    pub(super) const fn nothing() -> Self {
+        Self {
+            message3: Place::Empty,
+            group: Place::Empty,
+        }
+    }
+
+    /// What waits is of no use any more.
+    pub(super) fn clear(&mut self) {
+        self.message3 = Place::Empty;
+        self.group = Place::Empty;
     }
 
     /// The keys of a Message 3 that came again, in the place of the last one's.
     pub(super) fn message3(&mut self, message3: Arrived) {
-        *self = match self.out() {
-            Self::Empty | Self::Message3(_) => Self::Message3(message3),
-            Self::GroupMessage1(group) | Self::Both { group, .. } => Self::Both { message3, group },
-        };
+        self.message3 = Place::Waits(message3);
     }
 
     /// The keys of a Group Message 1, in the place of the last one's.
     pub(super) fn group(&mut self, group: Arrived) {
-        *self = match self.out() {
-            Self::Empty | Self::GroupMessage1(_) => Self::GroupMessage1(group),
-            Self::Message3(message3) | Self::Both { message3, .. } => {
-                Self::Both { message3, group }
-            }
-        };
+        self.group = Place::Waits(group);
     }
 
-    /// Those that came first, taken out.
-    pub(super) fn next(&mut self) -> Option<Arrived> {
-        let (next, rest) = match self.out() {
-            Self::Empty => return None,
-            Self::Message3(keys) | Self::GroupMessage1(keys) => (keys, Self::Empty),
-            Self::Both { message3, group } => {
+    /// Those that came first of what waits.
+    pub(super) fn first(&self) -> Option<(Kind, &Arrived)> {
+        match (&self.message3, &self.group) {
+            (Place::Empty, Place::Empty) => None,
+            (Place::Waits(keys), Place::Empty) => Some((Kind::Message3, keys)),
+            (Place::Empty, Place::Waits(keys)) => Some((Kind::GroupMessage1, keys)),
+            (Place::Waits(message3), Place::Waits(group)) => {
                 if group.keys.replay_counter() < message3.keys.replay_counter() {
-                    (group, Self::Message3(message3))
+                    Some((Kind::GroupMessage1, group))
                 } else {
-                    (message3, Self::GroupMessage1(group))
+                    Some((Kind::Message3, message3))
                 }
             }
-        };
-        *self = rest;
-        Some(next)
+        }
+    }
+
+    /// The place of `kind`.
+    pub(super) const fn of(&mut self, kind: Kind) -> &mut Place {
+        match kind {
+            Kind::Message3 => &mut self.message3,
+            Kind::GroupMessage1 => &mut self.group,
+        }
     }
 }

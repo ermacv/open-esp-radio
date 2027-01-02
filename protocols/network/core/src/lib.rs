@@ -107,7 +107,9 @@ mod block;
 mod brand;
 mod dhcp;
 mod diagnostics;
+mod dns;
 mod echo;
+mod groups;
 mod interface;
 mod loans;
 mod machine;
@@ -130,14 +132,19 @@ pub use dhcp::server::{
 };
 pub use dhcp::{DNS_SERVERS, DhcpDrop, DhcpState, Lease, LeaseFault, Servers};
 pub use diagnostics::Count;
+pub use dns::{
+    ADDRESSES, Addresses, Asker, Looked, Looks, NameStorage, Names, NoAddresses, NoNames,
+};
 pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
+pub use groups::{Hears, MembershipPlaces, MembershipStorage, Memberships, NoGroups, QueryDrop};
 pub use interface::{Age, Interface, Ipv4, Ipv4Refused, Mtu, PrefixLength, ServingMtu};
 pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
 pub use machine::{
     AddressState, Arrival, Class, Configuration, Core, CoreRoom, Datagram, DatagramSize, Declined,
-    Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, LendTo, LinkNews,
-    NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused, SocketEnd,
-    SocketId, StaleSocket, TagState, Undelivered, Went, WhyUndelivered, WorkId,
+    Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, JoinRefused, LendTo,
+    LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused,
+    SentTo, SocketEnd, SocketId, StaleSocket, TagState, TimeToLive, Undelivered, Went,
+    WhyUndelivered, WorkId,
 };
 pub use neighbor::NeighborWrites;
 pub use owner::{Intake, LentDatagram, NetworkOwner, Tells, Told, Transmitted, Unsent};

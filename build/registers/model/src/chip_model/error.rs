@@ -55,6 +55,10 @@ pub enum ErrorKind {
     UnsafePath(String),
     #[error("include {0:?} is listed twice")]
     DuplicateInclude(String),
+    #[error("the tree of peripherals: {0}")]
+    Tree(String),
+    #[error("lies in the root, which names files of instances")]
+    InstanceOfRoot,
     #[error("names type {0:?}, which no included file declares")]
     UnknownType(String),
     #[error("type {block_type} is a {found} type, not a {expected} one")]
@@ -63,6 +67,8 @@ pub enum ErrorKind {
         expected: &'static str,
         found: &'static str,
     },
+    #[error("sources: {0}")]
+    Sources(String),
     #[error("unit: {0}")]
     Unit(String),
     #[error("extent: {0}")]

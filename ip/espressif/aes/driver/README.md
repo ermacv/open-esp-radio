@@ -11,7 +11,7 @@ AesBlocks::new(accelerator, supply, counter)   off
 ```
 
 - **What it is given.** The accelerator's registers, shut and lent, and its `Supply`: the interface by which the block
-  asks its chip for the gate and the reset. On the S31 it is the HAL's `AesSupply`, over AES's view
+  asks its chip for the gate and the reset. On the S31 it is the root's `AesSupply`, over AES's view
   of the crypto clocks; the composition's `crypto::aes_engine` builds the engine in the task that
   owns them. The engine runs on the hart its composition places the AES owner on and never yields.
 - **A key** switches the accelerator on from its reset: the interrupt, DMA and the pseudo-rounds

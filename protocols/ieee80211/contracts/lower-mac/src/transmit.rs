@@ -536,7 +536,7 @@ pub trait TxTypes {
     /// One of its buffers, lent for no queue: whoever encodes a frame whole holds it from one
     /// frame to the next. Its front is empty, since the MPDU begins at its first octet. A type of
     /// its own, so that neither loan is taken for the other.
-    type Block: FrameRoom;
+    type Block: FrameRoom + 'static;
     /// The evidence of a single's acknowledgement.
     type Ack;
     /// The evidence of an aggregate's BlockAck.
@@ -700,4 +700,7 @@ pub trait TxPort<
     /// told of it ([`Publish::key`]). What the hardware reads is not touched, the
     /// frames of a chain out: so it is never refused, whatever is on the air.
     fn rewrite(&mut self, queue: Q, write: impl FnMut(&mut R, &mut [u8]));
+
+    /// Lend the first of those alone, as [`Self::rewrite`] lends each; nothing where none waits.
+    fn rewrite_head(&mut self, queue: Q, write: impl FnOnce(&mut R, &mut [u8]));
 }

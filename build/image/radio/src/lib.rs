@@ -43,6 +43,9 @@ pub struct Numbers {
     units_over_buffers: u16,
     /// What the radio is at the most.
     highest_format: HighestFormat,
+    /// The places for the clients of an access point; an image without one names none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    clients: Option<u8>,
 }
 
 impl Numbers {
@@ -92,7 +95,7 @@ pub fn handed(numbers: Option<Numbers>) -> Result<String, toml::ser::Error> {
     numbers.map_or_else(|| Ok(NONE.to_owned()), |numbers| toml::to_string(&numbers))
 }
 
-/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN`, `RING` and `LONG`, and two types:
+/// The constants of the numbers that `variable` carries: `WINDOW`, `CHAIN`, `RING`, `LONG` and `CLIENTS`, and two types:
 /// `Gathers`, which is `BesideTheAir` or `BehindTheAir` of the code that includes them, and `Highest`, its
 /// `HighestHt` or `HighestHe`.
 ///
@@ -122,8 +125,14 @@ pub fn rendered(variable: Option<&str>) -> Result<String, String> {
          /// The places where a received unit over several buffers is joined.\n\
          pub const LONG: usize = {};\n\
          /// What the radio is at the most.\n\
-         pub type Highest = {highest};\n",
-        numbers.receive_window, numbers.longest_chain, numbers.ring, numbers.units_over_buffers
+         pub type Highest = {highest};\n\
+         /// The places for the clients of an access point, of an image that has one.\n\
+         pub const CLIENTS: Option<usize> = {:?};\n",
+        numbers.receive_window,
+        numbers.longest_chain,
+        numbers.ring,
+        numbers.units_over_buffers,
+        numbers.clients
     ))
 }
 
@@ -135,6 +144,16 @@ pub fn rendered(variable: Option<&str>) -> Result<String, String> {
 /// As [`rendered`].
 pub fn longest_chain(variable: Option<&str>) -> Result<u16, String> {
     Numbers::carried(variable).map(|numbers| numbers.longest_chain)
+}
+
+/// The places for the clients of an access point, of the numbers that `variable` carries, for an image's network, which has
+/// a neighbor for each; none of an image without an access point.
+///
+/// # Errors
+///
+/// As [`rendered`].
+pub fn clients(variable: Option<&str>) -> Result<Option<u8>, String> {
+    Numbers::carried(variable).map(|numbers| numbers.clients)
 }
 
 #[cfg(test)]
@@ -157,7 +176,19 @@ mod tests {
         ] {
             assert!(constants.contains(constant), "{constant} in {constants}");
         }
+        assert!(
+            constants.contains("CLIENTS: Option<usize> = None;"),
+            "{constants}"
+        );
+        let with_clients = format!("{TABLE}clients = 15\n");
+        let constants = rendered(Some(&with_clients)).unwrap();
+        assert!(
+            constants.contains("CLIENTS: Option<usize> = Some(15);"),
+            "{constants}"
+        );
         assert_eq!(longest_chain(Some(TABLE)), Ok(7));
+        assert_eq!(clients(Some(TABLE)), Ok(None));
+        assert_eq!(clients(Some(&with_clients)), Ok(Some(15)));
     }
 
     #[test]

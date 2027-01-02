@@ -11,7 +11,7 @@ use oer_ip_ap_memory_octal_psram_block::{
     write_pair,
 };
 use oer_ip_espressif_cache_block::{Discarded, Line, SyncEngine};
-use oer_ip_espressif_i2c_ana_mst_block::write_field;
+use oer_ip_espressif_i2c_ana_mst_block::{Master, write_field};
 use oer_ip_espressif_spi_mem_s_block::{self as controller, EntryIndex, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::{self as memspi3, Ended, PsramCommandPort};
 use oer_portable_bus_contracts_command_port::{
@@ -22,9 +22,13 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Divider, ReferenceDividers, Reset};
-use oer_soc_espressif_esp32s31_ip_pmu_block::CurrentLimit;
-use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
+use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
+    BootClocks, Divider, ReferenceDividers, Reset,
+};
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CurrentLimit, Plls};
+use oer_soc_espressif_esp32s31_layout::{devices::PSRAM_CHIP_SELECT, memory};
 use oer_soc_espressif_family_boot::{
     mmu::{self, MappedRange, MmuRegisters, MmuWindow, Psram},
     wait::{Boot, BootDeadline, BootWait, WaitFailure},
@@ -33,9 +37,10 @@ use oer_soc_espressif_family_boot::{
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::{PsramPads, ReadPoint};
 
 use crate::{
-    MEMORY_PLL, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile, PsramStartFailure, PsramWaits,
-    Size, WINDOW_BASE,
+    MEMORY_PLL, MemoryPllAnalog, NotMapped, PSRAM_CLOCK, PsramDevices, PsramProfile,
+    PsramStartFailure, PsramWaits, Size, WINDOW_BASE,
     read_point::{BLOCK_BYTES, ReadPointTaken, ReadSearch, data, longest},
+    rest::Mapped,
 };
 
 /// The divisor from the memory PLL to the PSRAM's clock: the PLL's rate a
@@ -69,7 +74,7 @@ pub(crate) const PORT_CLOCK: memspi3::ClockDivider = const {
 /// read and of the cache's mapped read and write. The row is the die's
 /// facts' (`ip/ap-memory/octal-psram/facts/type.toml`, `[[speeds]]`); the
 /// driver chooses it by its clock.
-const SPEED: Speed = const {
+pub(crate) const SPEED: Speed = const {
     if PSRAM_CLOCK.get() != 250_000_000 {
         panic!("the die's row is the 250-MHz clock's");
     }
@@ -204,7 +209,7 @@ impl<P: Placement> MmuRegisters<{ controller::ENTRIES }, { controller::PAGE_BITS
 }
 
 /// Bring the board's octal PSRAM up cold, map it into its window from its
-/// first page and lend its bytes, once: `mmu` is retired with the loan. It
+/// first page: [`Mapped`] has its bytes and `mmu`, which ends as the bytes are lent for good. It
 /// takes the chip's own devices alone, never one placed elsewhere: the loan
 /// rests on what they did.
 ///
@@ -221,8 +226,8 @@ pub fn bring_up<K: Clock<Boot> + ?Sized>(
     profile: PsramProfile,
     waits: PsramWaits,
     deadline: &BootDeadline<'_, K>,
-) -> Result<(&'static mut [u8], ReadPointTaken), NotMapped> {
-    let (memory, taken) = start(devices, mmu, cache, profile, waits, deadline, |range| {
+) -> Result<Mapped, NotMapped> {
+    start(devices, mmu, cache, profile, waits, deadline, |range| {
         #[expect(
             unsafe_code,
             reason = "the PSRAM's driver lends the bytes it mapped, once"
@@ -236,9 +241,11 @@ pub fn bring_up<K: Clock<Boot> + ?Sized>(
         // down to whole lines. `start` calls this once and holds the PSRAM
         // MMU's one owner (the PAC's single claim issues its words once, and
         // this function takes the concrete fixed-place type by value): it
-        // maps nothing after this call and ends the owner before it gives the
-        // memory out; where it fails the memory is gone before the owner
-        // comes back. No reference into the window was made before this one.
+        // maps nothing after this call, and the owner goes into `Mapped` with the
+        // memory, whose fields are this crate's. Out of it comes the memory for
+        // good, and the owner ends (`lend`), or the owner, and the memory ends
+        // (`take_down`); where `start` fails the memory is gone before the owner
+        // comes back. So of two calls the first's memory is gone. No reference into the window was made before this one.
         // Every `Line` bit pattern is valid. The data cache may still answer
         // for the window with lines from before the mapping: `start` gives
         // the memory to the cache's engine, and nobody reads it before its
@@ -249,8 +256,7 @@ pub fn bring_up<K: Clock<Boot> + ?Sized>(
                 whole_lines(range),
             )
         }
-    })?;
-    Ok((bytemuck::must_cast_slice_mut(memory), taken))
+    })
 }
 
 /// The whole lines of the bytes `range` shows.
@@ -264,11 +270,11 @@ pub(crate) fn whole_lines(range: MappedRange) -> usize {
 
 /// What [`start`] ends with: the PSRAM's memory and the point it is read at, or the failure with the
 /// MMU's owner given back.
-pub(crate) type Started<P> = Result<(&'static mut [Line], ReadPointTaken), NotMapped<PsramMmu<P>>>;
+pub(crate) type Started<P> = Result<Mapped<P>, NotMapped<PsramMmu<P>>>;
 
 /// Steps 1 to 8: the PSRAM up and mapped, its memory made by `lend` from what
 /// the window shows and its lines dropped from the data cache, the MMU's
-/// owner ended.
+/// owner beside it.
 pub(crate) fn start<A, B, C, D, E, F, G, N, Q, S, K, P>(
     devices: PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
     mmu: PsramMmu<P>,
@@ -305,12 +311,9 @@ where
         Ok((memory, taken))
     });
     match memory {
-        Ok(memory) => {
-            // The MMU's one owner ends before the loan: nothing maps the
-            // window again while the slice lives.
-            drop(mmu);
-            Ok(memory)
-        }
+        // The MMU's one owner goes with the loan: nothing maps the window again while
+        // the slice lives.
+        Ok((memory, taken)) => Ok(Mapped { memory, mmu, taken }),
         Err(failure) => Err(NotMapped { mmu, failure }),
     }
 }
@@ -318,12 +321,12 @@ where
 /// The end of step 7: the lines of `memory` dropped from the data cache, which
 /// served the window before the mapping.
 ///
-/// A wait that runs out keeps the memory: it ends with the engine's state,
-/// since the engine may still drop its lines, and the boot fails.
+/// A wait that runs out ends the start, and the memory with the engine's state: the engine may
+/// still drop its lines. The reset gives it to the next start.
 ///
 /// SOURCE: esp-hal 1f646c5 `esp-hal/src/psram/esp32s31.rs:136-187` (the
 /// mapping after the density, then the cache's invalidation).
-fn drop_lines<S, K>(
+pub(crate) fn drop_lines<S, K>(
     cache: SyncEngine<'_, S>,
     memory: &'static mut [Line],
     wait: BootWait,
@@ -401,53 +404,24 @@ where
 
     power.limit_psram_supply_current(CurrentLimit::Limited);
     power.set_psram_supply_level(profile.supply());
-    power.enable_psram_supply_detector();
+    power.suppress_psram_supply_ripple();
     power.power_psram_supply();
     power.limit_psram_supply_current(CurrentLimit::Unlimited);
     deadline.hold(waits.supply_settle)?;
 
-    clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
-    // The calibration let run before the PLL has its power: the stop below outlives a
-    // reset of the harts alone, and would hold the next start's first calibration.
-    clocks.start_memory_pll_calibration();
-    power.tie_memory_pll();
-    gates.open_mpll_500m();
-    active.keep_memory_pll();
-    // The first calibration, which the PLL makes by itself as it gets its power. That it
-    // does not end stops nothing: the values that follow are the vendor's cure for a PLL
-    // that does not calibrate from the cold, and whether it did is asked after them.
-    match deadline.poll(waits.memory_pll_calibration, || {
-        clocks.memory_pll_calibrated().then_some(())
-    }) {
-        Ok(()) | Err(WaitFailure::TimedOut(_)) => {}
-        Err(past) => return Err(past.into()),
-    }
-    let mut analog = analog;
-    let values = profile.memory_pll_analog();
-    let mut set = |value| {
-        write_field(
-            analog.renew(),
-            value,
-            deadline.bounded(waits.memory_pll_transaction),
-        )
-        .map_err(PsramStartFailure::Analog)
-    };
-    set(values.capacitor)?;
-    set(values.enable)?;
-    divider.set_feedback(FEEDBACK_AT_SET_UP);
-    set(values.reference)?;
-    set(values.disable)?;
-    clocks.start_memory_pll_calibration();
-    divider.set_feedback(FEEDBACK);
-    // Once it stands, "calibrated" stands through all that is written here, so whether the
-    // PLL calibrates again it does not say (HW_S31_MPLL_START_20261224).
-    deadline.poll(waits.memory_pll_calibration, || {
-        clocks.memory_pll_calibrated().then_some(())
-    })?;
-    clocks.stop_memory_pll_calibration();
-    // The divider went from 24 to 9 and back, and no word says when the PLL is at its rate
-    // again.
-    deadline.hold(waits.memory_pll_rate)?;
+    memory_pll_on(
+        MemoryPll {
+            clocks,
+            power,
+            gates,
+            divider,
+            active,
+            analog,
+        },
+        profile.memory_pll_analog(),
+        waits,
+        deadline,
+    )?;
     clock.open_function();
 
     controller.set_clock(CONTROLLER_CLOCK);
@@ -490,6 +464,92 @@ where
     let taken = search(port, pads, profile.search(), wait)?;
     controller.configure_cache_access(&ACCESS);
     Ok(taken)
+}
+
+/// The devices of the memory PLL.
+pub(crate) struct MemoryPll<
+    'a,
+    'b,
+    A: Placement,
+    B: Placement,
+    C: Placement,
+    D: Placement,
+    N: Placement,
+    Q: Placement,
+> {
+    pub(crate) clocks: &'a mut BootClocks<A>,
+    pub(crate) power: &'a mut BootPower<B>,
+    pub(crate) gates: &'a mut PllGates<C>,
+    pub(crate) divider: &'a mut MemoryPllDivider<Q>,
+    pub(crate) active: &'a mut ActivePower<Plls, D>,
+    pub(crate) analog: Master<'b, N>,
+}
+
+/// Step 3: the memory PLL on, at its rate. Its supply has settled.
+pub(crate) fn memory_pll_on<A, B, C, D, N, Q, K>(
+    pll: MemoryPll<'_, '_, A, B, C, D, N, Q>,
+    values: MemoryPllAnalog,
+    waits: PsramWaits,
+    deadline: &BootDeadline<'_, K>,
+) -> Result<(), PsramStartFailure>
+where
+    A: Placement,
+    B: Placement,
+    C: Placement,
+    D: Placement,
+    N: Placement,
+    Q: Placement,
+    K: Clock<Boot> + ?Sized,
+{
+    let MemoryPll {
+        clocks,
+        power,
+        gates,
+        divider,
+        active,
+        mut analog,
+    } = pll;
+    clocks.set_memory_pll_references(REFERENCE_DIVIDERS);
+    // The calibration let run before the PLL has its power: the stop below outlives a
+    // reset of the harts alone, and would hold the next start's first calibration.
+    clocks.start_memory_pll_calibration();
+    power.tie_memory_pll();
+    gates.open_mpll_500m();
+    active.keep_memory_pll();
+    // The first calibration, which the PLL makes by itself as it gets its power. That it
+    // does not end stops nothing: the values that follow are the vendor's cure for a PLL
+    // that does not calibrate from the cold, and whether it did is asked after them.
+    match deadline.poll(waits.memory_pll_calibration, || {
+        clocks.memory_pll_calibrated().then_some(())
+    }) {
+        Ok(()) | Err(WaitFailure::TimedOut(_)) => {}
+        Err(past) => return Err(past.into()),
+    }
+    let mut set = |value| {
+        write_field(
+            analog.renew(),
+            value,
+            deadline.bounded(waits.memory_pll_transaction),
+        )
+        .map_err(PsramStartFailure::Analog)
+    };
+    set(values.capacitor)?;
+    set(values.enable)?;
+    divider.set_feedback(FEEDBACK_AT_SET_UP);
+    set(values.reference)?;
+    set(values.disable)?;
+    clocks.start_memory_pll_calibration();
+    divider.set_feedback(FEEDBACK);
+    // Once it stands, "calibrated" stands through all that is written here, so whether the
+    // PLL calibrates again it does not say (HW_S31_MPLL_START_20261224).
+    deadline.poll(waits.memory_pll_calibration, || {
+        clocks.memory_pll_calibrated().then_some(())
+    })?;
+    clocks.stop_memory_pll_calibration();
+    // The divider went from 24 to 9 and back, and no word says when the PLL is at its rate
+    // again.
+    deadline.hold(waits.memory_pll_rate)?;
+    Ok(())
 }
 
 /// The mapped write of [`ACCESS`].

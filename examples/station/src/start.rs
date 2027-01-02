@@ -5,11 +5,12 @@
 
 use core::convert::Infallible;
 use core::future::Future;
+use core::mem::MaybeUninit;
 use core::pin::Pin;
 
 use oer::esp32s31::aes::{CryptoSource, aes_engine};
 use oer::esp32s31::host_link::{Image, Mount, SaysWell, boot_identity, serve};
-use oer::esp32s31::station::{self, Addresses, Asks, NetPort, NetworkBrand, Random};
+use oer::esp32s31::station::{self, Addresses, Caps, Handles, NetPort, NetworkBrand, Random};
 use oer::esp32s31::{
     Chip, Entropy, InterruptTable, Interrupts, Root, Runner, StartFault, Time, Waits, Well,
     console, name,
@@ -45,6 +46,9 @@ type OfLink = Next<OfAddress>;
 static LINK: Place<OfLink, LanePlace<LINES>> =
     Place::new(LanePlace::new(Logs::FromTheStart(Level::Info)));
 type OfLease = Next<OfLink>;
+type OfKept = Next<OfLease>;
+/// The program's network with its secret, which each Connect is lent.
+static KEPT: Place<OfKept, MaybeUninit<StaProfile<Caps>>> = Place::new(MaybeUninit::uninit());
 /// That of the task that says the address.
 static LEASE: Place<OfLease, LanePlace<LINES>> =
     Place::new(LanePlace::new(Logs::FromTheStart(Level::Info)));
@@ -85,6 +89,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let seed = entropy.random().map_err(|_| name!("entropy"; 32))?;
     let addresses = Addresses::read(chip.efuse).map_err(|_| name!("address"; 32))?;
     let (_clocks, shares) = chip.clocks.running();
+    let (level_alarm, _group) = chip.timg0_alarm.take();
     let (made, rights) = station::start(
         &hart,
         chip.rights,
@@ -98,7 +103,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             radio: chip.radio,
             reference: shares.radio,
             mac_events: chip.mac_events,
-            alarm: chip.timg0_alarm.take(),
+            alarm: level_alarm,
             ecc: chip.ecc,
             pend_lines: chip.pend_lines,
             cycles: chip.cycles,
@@ -112,26 +117,30 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             time.clock,
         ),
         &SETTINGS,
-    )?;
+    );
     let (writer, rights) = rights.next();
     let (memory, rights) = rights.next();
     let (address, rights) = rights.next();
     let (of_link, rights) = rights.next();
-    let (of_lease, _rights) = rights.next();
-    let station::Station {
+    let (of_lease, rights) = rights.next();
+    let (of_kept, _rights) = rights.next();
+    let station::Parts {
         session,
         controller,
+        controller_ends,
         curve,
-        asks,
+        handles,
         secrets,
         network: right,
         net,
         counted: _,
+        // It never stops its radio.
+        radio: _,
     } = made;
     let service = network::network(
         right,
         MEMORY.take(memory),
-        (addresses.station.get(), u64::from(seed)),
+        (addresses.station().get(), u64::from(seed)),
     );
     let mut clocks = chip.crypto_clocks.sharing(shares.crypto);
     let mut clocks = clocks.on(CryptoSource::Reference240);
@@ -149,7 +158,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let lines = chip.software_interrupts;
     pinned!(curves = curve.run(clocks.ecc, curve_timer));
     match runs(
-        (session, controller, curves),
+        (session, (controller, controller_ends), curves),
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
@@ -169,7 +178,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             network: service,
             port: net,
             address: ADDRESS.take(address),
-            asks,
+            handles,
+            kept: KEPT.take(of_kept),
             secrets,
             lanes: (link, lease),
         },
@@ -187,16 +197,17 @@ struct Beside<'a, C> {
     network: Occupied<'static, Net<NetworkBrand, NetPort>>,
     port: &'static mut NetPort,
     address: &'static mut ConfigurationWatch,
-    asks: Asks,
+    handles: Handles,
+    kept: &'static mut MaybeUninit<StaProfile<Caps>>,
     secrets: Asker<'static>,
     lanes: (Lane<'static, C, LINES>, Lane<'static, C, LINES>),
 }
 
 /// The radio's futures lie here, and none of them ends.
 fn runs<C: Clock>(
-    (session, controller, curves): (
+    (session, (controller, ends), curves): (
         station::Session,
-        station::Controller,
+        (station::Controller, &mut station::ControllerEnds),
         Pin<&mut impl Future<Output = ()>>,
     ),
     (engines, random): (&mut impl Engines, &mut Random),
@@ -204,7 +215,7 @@ fn runs<C: Clock>(
     beside: Beside<'_, C>,
 ) -> Infallible {
     pinned!(radio = session.run(timer));
-    pinned!(control = controller.run(engines, random, timer));
+    pinned!(control = controller.run(ends, engines, random, timer));
     users((radio, control, curves), timer, beside)
 }
 
@@ -228,7 +239,8 @@ fn users<C: Clock>(
         network: mut service,
         port,
         address,
-        asks,
+        mut handles,
+        kept,
         mut secrets,
         lanes: (mut link_lane, mut lease_lane),
     } = beside;
@@ -272,16 +284,13 @@ fn users<C: Clock>(
                 log!(link_lane, Error, "the network's secret was not made");
                 return;
             };
-            let profile = StaProfile {
+            let network = kept.write(StaProfile {
                 ssid,
                 security: secret.into(),
                 phy: PHY,
-            };
-            let (Ok(Ok(())), _) = asks.network.ask(profile).answered().await else {
-                log!(link_lane, Error, "the station does not take the network");
-                return;
-            };
-            link::stays(asks.connect, asks.standing, timer, |stands| match stands {
+            });
+            let Handles { station, watch } = &mut handles;
+            link::stays(station, watch, network, timer, |stands| match stands {
                 LinkStands::None => {
                     log!(link_lane, Info, "no link");
                 }

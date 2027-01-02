@@ -5,10 +5,10 @@ use super::{CompileInput, Compiled};
 use crate::encode::stage_two::pack_runtime;
 use crate::{Result, strict};
 use oer_build_image_bundle::{ImageBundle, files};
-use oer_os_files::Host;
+use oer_host_os_files::Host;
 
 pub(crate) fn cargo(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     input: &CompileInput<'_>,
     bundle: &mut ImageBundle,
 ) -> Result<Compiled> {
@@ -24,8 +24,8 @@ pub(crate) fn cargo(
         cached_polls,
         own_reviews,
         panics,
-        hot,
         radio,
+        path,
         output,
         previous_link,
         log,
@@ -44,6 +44,17 @@ pub(crate) fn cargo(
     let mut sizes = crate::sizes::record(parent, spec, profile, instrumentation)?;
     crate::test_support::refuse(parent, root, &spec.application.package, target)?;
 
+    let path = path
+        .map(|asked| {
+            let image = crate::role::Image {
+                root,
+                chip: &spec.chip,
+                package: &spec.application.package,
+                output,
+            };
+            crate::role::told(parent, image, asked, log, &mut laps)
+        })
+        .transpose()?;
     // Every image uplifts into the same `<target>/firmware` of the
     // checkout's cache: each build holds it until its ELF and dependency information
     // are copied out.
@@ -71,9 +82,9 @@ pub(crate) fn cargo(
             stack_policy: spec.stack_policy.clone(),
             harts: harts.to_vec(),
             sections,
-            hot,
             installed_traps: installed.to_vec(),
             stack_reviews: own_reviews.to_vec(),
+            path: path.clone(),
         };
         let specification = strict::configure(&Host, &mut runtime, &analysis, output, strict)?;
         crate::cargo::ensure_fetched(parent, root)?;
@@ -139,13 +150,21 @@ pub(crate) fn cargo(
             files::RUNTIME_ELF,
         )?;
         {
-            use oer_build_image_checks::linker::strict::{PARTS, PLACEMENT, SPEC_FILE};
+            use oer_build_image_checks::linker::strict::{PARTS, PLACEMENT, Placement, SPEC_FILE};
             let parts = if strict { &PARTS[..] } else { &[] };
             for file in parts.iter().copied().chain([PLACEMENT, SPEC_FILE]) {
                 if !output.join(file).is_file() {
                     return Err(format!("the runtime linker did not produce {file}").into());
                 }
                 bundle.reports.push(file.to_owned());
+            }
+            // What the image has of its role's path; the linker recorded it.
+            if let Some(path) = Placement::read(&Host, output)?.path {
+                let part = oer_build_image_report::Part::Path { path };
+                crate::write_new(&Host, &output.join(part.file()), part.render().as_bytes())?;
+                bundle.reports.push(part.file().into());
+                bundle.reports.push(crate::role::PATH_FILE.to_owned());
+                oer_build_image_report::place(&mut sizes.analyzed.parts, part);
             }
         }
         if let Some(line) = runtime_cache
@@ -203,7 +222,7 @@ pub(crate) fn cargo(
                 parent,
                 &crate::CheckInput {
                     // The compile's outputs are cargo's, on the host.
-                    fs: &oer_os_files::Host,
+                    fs: &oer_host_os_files::Host,
                     root,
                     profile,
                     policy,

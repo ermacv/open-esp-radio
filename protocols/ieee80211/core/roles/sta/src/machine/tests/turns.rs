@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 fn connected_of<'w, 'id>(world: &'w mut World<'id>) -> &'w mut Connected<Ours> {
     match &mut world.station.state {
         State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
             ..
         }) => connected,
         _ => panic!("it is connected"),
@@ -134,7 +134,7 @@ enum Ends {
 /// association as it was and where it was: its link alone is another.
 #[test]
 fn a_handshake_ends_with_its_association_or_leaves_it_in_its_place() {
-    fn lies<'w, 'id>(world: &'w World<'id>) -> Option<&'w Membership<Types<'id>, Ours>> {
+    fn lies<'w, 'id>(world: &'w World<'id>) -> Option<&'w Membership<Ours>> {
         match &world.station.state {
             State::Associated(associated) => Some(&associated.member),
             _ => None,
@@ -175,9 +175,9 @@ fn a_handshake_ends_with_its_association_or_leaves_it_in_its_place() {
 }
 
 /// What tells one association from another.
-fn facts(member: &Membership<Types<'_>, Ours>) -> impl PartialEq + core::fmt::Debug + use<> {
+fn facts(member: &Membership<Ours>) -> impl PartialEq + core::fmt::Debug + use<> {
     (
-        (member.bssid, member.channel, member.rate),
+        (member.network.bssid(), member.channel, member.rate),
         (member.association_id, member.qos, member.bss),
     )
 }
@@ -200,13 +200,13 @@ fn a_handshake_has_all_of_its_time() {
                 (&world.station.state, confirms),
                 (
                     State::Associated(Associated {
-                        link: Link::Handshake(_),
+                        link: Link::Rsn(_, RsnStep::Handshake(_)),
                         ..
                     }),
                     false
                 ) | (
                     State::Associated(Associated {
-                        link: Link::Connected(_),
+                        link: Link::Open(_) | Link::Rsn(_, RsnStep::Connected(..)),
                         ..
                     }),
                     true
@@ -482,15 +482,15 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         let rooms = |world: &World<'_>| {
             let station = &*world.station;
             let State::Associated(Associated {
-                link: Link::Connected(connected),
-                ..
+                link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
+                member,
             }) = &station.state
             else {
                 panic!("it is connected");
             };
             (
-                frame_room(connected, &station.absence, &station.courier),
-                agreements_room(connected, &station.absence, &station.courier),
+                frame_room((member, connected), &station.absence, &station.courier),
+                agreements_room((member, connected), &station.absence, &station.courier),
             )
         };
         let (free, blocked) = (SendRoom::Free, SendRoom::Blocked);
@@ -534,14 +534,14 @@ fn a_frame_has_room_where_nothing_stands_in_its_way() {
         world.out(TxPurpose::Connected(Sending::SaQuery));
         let station = &*world.station;
         let State::Associated(Associated {
-            link: Link::Connected(connected),
-            ..
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
+            member,
         }) = &station.state
         else {
             panic!("it is connected");
         };
         assert_eq!(
-            frame_room(connected, &station.absence, &station.courier),
+            frame_room((member, connected), &station.absence, &station.courier),
             SendRoom::Blocked,
             "its block is out"
         );

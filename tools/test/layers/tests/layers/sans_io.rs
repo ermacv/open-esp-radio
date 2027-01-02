@@ -109,7 +109,9 @@ fn every_protocol_part_and_portable_package_above_the_boundary_declares_it_is_sa
 /// (`no_product_package_reaches_a_host_tool`).
 fn forbidden_dependency(name: &str) -> bool {
     name.split('-')
-        .any(|part| ["fatal", "reset", "hal", "pac", "mmio"].contains(&part))
+        .any(|part| ["fatal", "reset", "pac", "mmio"].contains(&part))
+        || (name.starts_with("oer-soc-")
+            && (name.ends_with("-root") || name.ends_with("-platform")))
         || name.contains("retained-record")
         || name == "oer-portable-machine-riscv"
 }
@@ -237,7 +239,8 @@ fn a_sans_io_package_reaches_the_isa_reader_and_neither_the_instructions_nor_a_r
     );
     // The other parts still refuse.
     for name in [
-        "oer-soc-espressif-esp32s31-hal",
+        "oer-soc-espressif-esp32s31-root",
+        "oer-soc-espressif-esp32s31-platform",
         "oer-portable-machine-mmio",
         "oer-soc-espressif-family-fatal",
     ] {

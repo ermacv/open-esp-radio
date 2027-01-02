@@ -46,43 +46,18 @@ fn a_name_that_is_not_ours_is_in_no_answer_and_no_error() {
         format!("ours {HOME}\n"),
         format!("{JOINED}SSID: \"{HOME}\"\n"),
         format!("{JOINED}{HOME}\n"),
-        format!("settings\n{HOME}\n"),
-        format!("settings\nrow {HOME}\n"),
-        format!("settings\n{HOME}: [0,0][1,1]\n"),
+        format!("offered\n{HOME}\n"),
         format!("PING {HOME}\n10 packets transmitted, 9 received\n"),
     ];
     for text in &texts {
         let said = [
             format!("{:?}", state(text, &ours())),
-            format!("{:?}", screen(text)),
             format!("{:?}", echoes(text, EchoCount::Ten)),
-            format!("{:?}", saved(text)),
+            format!("{:?}", offered(text)),
         ];
         for said in said {
             assert!(!said.contains("Neighbour"), "{said}");
         }
-    }
-}
-
-#[test]
-fn a_screen_gives_the_first_place_of_each_kind() {
-    assert_eq!(screen("elsewhere\n"), Ok(Screen::Elsewhere));
-    assert_eq!(
-        screen("settings\n"),
-        Ok(Screen::Settings(Sought::default()))
-    );
-    let text = "settings\nrow [0,0][0,0]\nrow [40,1000][1000,1100]\nrow [40,2000][1000,2100]\n\
-                list [0,300][1080,2300]\n";
-    let Ok(Screen::Settings(sought)) = screen(text) else {
-        panic!("the settings are there");
-    };
-    assert_eq!(sought.row.unwrap().middle(), Spot { x: 520, y: 1050 });
-    assert_eq!((sought.key, sought.join), (None, None));
-    let list = sought.list.unwrap();
-    assert_eq!(list.at(3, 4), Spot { x: 540, y: 1800 });
-    assert_eq!(list.at(1, 4), Spot { x: 540, y: 800 });
-    for other in ["", "settings\nrow\n", "settings\nwindow [0,0][1,1]\n"] {
-        assert!(screen(other).is_err(), "{other:?}");
     }
 }
 
@@ -106,8 +81,31 @@ fn echoes_have_the_time_of_each_answer() {
 }
 
 #[test]
-fn a_saved_network_has_one_number() {
-    assert_eq!(saved(""), Ok(None));
-    assert_eq!(saved("12\n"), Ok(Some(12)));
-    assert!(saved("12\n13\n").is_err());
+fn a_country_is_two_letters_or_digits() {
+    for code in ["DE", "00"] {
+        assert_eq!(country(&format!("{code}\n")).unwrap().code, code);
+    }
+    for text in ["", "D\n", "DEU\n", "D \n"] {
+        assert!(country(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_network_is_heard_at_its_nearest_access_point_or_not() {
+    assert_eq!(hears(""), Ok(PhoneHears::Nothing));
+    let nearest = PhoneHears::It {
+        frequency_mhz: 2_472,
+        dbm: -45,
+    };
+    assert_eq!(hears("2412 -70\n2472 -45\n"), Ok(nearest));
+    for text in ["2472\n", "a name -45\n", "2472 x\n"] {
+        assert!(hears(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn a_network_is_offered_or_not() {
+    assert_eq!(offered(""), Ok(false));
+    assert_eq!(offered("offered\n"), Ok(true));
+    assert!(offered("offered\noffered\n").is_err());
 }

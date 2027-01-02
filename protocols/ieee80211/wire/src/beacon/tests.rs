@@ -29,6 +29,7 @@ pub(crate) fn bss(security: &BssSecurityElements) -> ApBss<'static> {
     static SSID: std::sync::LazyLock<Ssid> =
         std::sync::LazyLock::new(|| Ssid::new(b"open-radio-ap").unwrap());
     ApBss {
+        he: None,
         advertisement: &TEST_ADVERTISEMENT,
         access_point: Eui48::new(AP),
         ssid: &SSID,
@@ -478,7 +479,9 @@ fn the_longest_beacon_fills_its_capacity() {
     const RSNXE: [u8; RSNXE_CAPACITY] = [244; RSNXE_CAPACITY];
     const OVERRIDING: [u8; OVERRIDING_CAPACITY] = [221; OVERRIDING_CAPACITY];
     let ssid = Ssid::new(&[b'a'; MAX_SSID_LEN]).unwrap();
+    let network = crate::he::tests::ADVERTISED.network(crate::he::BssColor::new(1).unwrap());
     let longest = ApBss {
+        he: Some(&network),
         ssid: &ssid,
         country: &crate::country::tests::LONGEST_OF_2_4_GHZ,
         security: BssSecurityElements::new(&RSNE, &RSNXE)
@@ -498,6 +501,9 @@ fn the_longest_beacon_fills_its_capacity() {
     assert_eq!(country, (5 + 3 * 36_usize).next_multiple_of(2));
     let shorter = COUNTRY_ELEMENT_CAPACITY - country + 16 - 4;
     assert_eq!(beacon.len(), AP_BEACON_CAPACITY - shorter);
+    // The two elements of HE go behind the RSNXE and before what is a vendor's.
+    let he = [&RSNXE[..], network.elements(), &[221]].concat();
+    assert!(beacon.windows(he.len()).any(|octets| octets == he));
     // An extended announcement is no longer.
     assert_eq!(
         ChannelSwitch {

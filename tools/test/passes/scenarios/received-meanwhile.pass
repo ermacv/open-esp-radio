@@ -1,0 +1,7 @@
+scenario received-meanwhile
+of station
+
+# The level cuts into the network's turn with as many again.
+go
+  peer 1 sends 8 datagrams, and 8 as the network takes the first
+  program reads

@@ -2520,6 +2520,12 @@ code = "25f77af3255fa3ae45c48c3f6140dd45c725a1444ae66890e00a265707b3e9b4"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_he.o"
+symbol = "cnx_sta_color_change_fn_process"
+code = "f87cf0fbacebcc628a9b71fa6cbd87ff6b7899363f8910e7ef127883bf8b86fd"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_he.o"
 symbol = "esp_wifi_enable_htc_uph"
 code = "4bd41a77ad030882129fece74f2119339d17f283d8769a5b8adb3cf61e5fc471"
 
@@ -2822,6 +2828,18 @@ artifact = "libnet80211"
 member = "ieee80211_ioctl.o"
 symbol = "wifi_reset_mac"
 code = "4d4f5442fa12af75ef2e5812397498dc48790a1b212b83e057d734b17062b05a"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_rf_phy_disable"
+code = "58790bb0677eb88037625a914156ea7db604a9e7b3c9ec060cf99bd08c288bbf"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_rf_phy_enable"
+code = "414b1d736e7ba5f7adba1dee6d1475a31dc9b53562006a0c7be73905264e9126"
 
 [[function]]
 artifact = "libnet80211"
@@ -6090,6 +6108,12 @@ code = "e71bfa5137c477a298d5cc3b809e1d18b260f762bb9ca4d084df49fe7b05fa20"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
+symbol = "g_pm_cfg"
+code = "d2a9aa461d84f300b8b15cfc8d409ebed21a1424fce3252862b8b03ed27340d0"
+
+[[function]]
+artifact = "libpp"
+member = "pm.o"
 symbol = "hal_pm_unblock_txq"
 code = "93f098c8babefb300a9df9275540812a2bc6b2248557886314c285f2426f164a"
 
@@ -6120,6 +6144,12 @@ code = "45a597d4b8ad933909d03e6d52425ec28f3fc4933fc7c985110e25c32ef219ec"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
+symbol = "pm_dream"
+code = "833aaf803dfc928e1cd123963fec356cc7f0ba028a2753f9d9f3153156ba22d9"
+
+[[function]]
+artifact = "libpp"
+member = "pm.o"
 symbol = "pm_get_tx_blocks_retention_mask"
 code = "1d73e2b676e1bfe2e3a8ac9a8755742d368d658634e35265951bb822b22cfee2"
 
@@ -6146,6 +6176,12 @@ artifact = "libpp"
 member = "pm.o"
 symbol = "pm_on_tbtt"
 code = "7aef2e82858b1bb222cfccd44fa716be5c285a620caf739799a072191d0726f0"
+
+[[function]]
+artifact = "libpp"
+member = "pm.o"
+symbol = "pm_sleep"
+code = "d08907be823d7bc2f28e604e88acffc65054c26554ea1758f722f40757eccd1d"
 
 [[function]]
 artifact = "libpp"
@@ -6254,6 +6290,18 @@ artifact = "libpp"
 member = "pp.o"
 symbol = "ppCheckTxAMPDUlength"
 code = "b8a2bc2641b9235ee8f25ce2c5e634fa3563f4c9180b6adaa54c969f6e0b506a"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
+symbol = "ppDequeueRxq_Locked"
+code = "148876a63704e2b867cd227a71a19d5f88da3473461988d92a3925da9d0a1005"
+
+[[function]]
+artifact = "libpp"
+member = "pp.o"
+symbol = "ppEnqueueRxq"
+code = "43274e7eed16ea8a20ec6160b84c2c75bd5a84317c505303b430476f0aa4c9f4"
 
 [[function]]
 artifact = "libpp"

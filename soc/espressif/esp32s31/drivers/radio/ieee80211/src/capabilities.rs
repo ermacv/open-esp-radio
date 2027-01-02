@@ -91,6 +91,23 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
         // HW_WIFIMAC_ANSWER_WIDTH_HAS_NO_BIT_20261230,
         // HW_WIFIMAC_THE_VENDORS_ANSWERS_40_MHZ_IN_THE_PRIMARY_CHANNEL_20261231.
         ht: Width::Mhz20.set().union(Width::Mhz40.set()),
+        // DEPARTURE: IEEE Std 802.11-2024, 26.2.4: an HE station shall update its NAV by the TXOP field of
+        // HE-SIG-A where the PPDU gave it no frame with a Duration. The MAC sets none, whatever the PPDU's
+        // color. Under the vendor's firmware it sets none either, and no switch for it was found by the names
+        // and texts of the vendor's `libpp`. By the owner's word (2026-12-31) HE stays. A PPDU whose frame
+        // is read reserves by that frame's Duration as ever; the price is a chain of ours into an exchange of
+        // which only a broken PPDU was heard, and it is not measured.
+        // SOURCE(esp32s31): HW_WIFIMAC_NO_NAV_BY_THE_TXOP_OF_HE_20261231,
+        // HW_WIFIMAC_THE_VENDORS_HAS_NO_NAV_BY_THE_TXOP_OF_HE_20261231.
+        // DEPARTURE: IEEE Std 802.11-2024, 26.11.4: while the use of the BSS's color is disabled a station
+        // shall send every HE PPDU by the color that its access point names all the same. What the engine
+        // sends does. The MAC's own answers to a Trigger carry zero then: they take their color from the
+        // MAC's word, whose enable is clear, and the vendor writes the word so. By the owner's word
+        // (2026-12-31) the word stays the vendor's: with the enable set the MAC would go on telling PPDUs
+        // apart by a color that tells nobody any more whose they are. The price: such an answer goes
+        // without a color. The clause has nobody discard an HE SU or MU PPDU for that and names no answer to
+        // a Trigger; whether an access point leaves one out is not measured.
+        // SOURCE(esp32s31): HW_WIFIMAC_COLOR_OF_AN_ANSWER_TO_A_TRIGGER_20261231.
         he: Width::Mhz20.set(),
     },
     rates: RateSupport {
@@ -123,7 +140,9 @@ pub const CAPS: LowerMacCapabilities = LowerMacCapabilities {
     // SOURCE(esp32s31): HW_WIFIMAC_SCAN_RULE_WITHOUT_A_BSSID_20261228.
     station_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::OtherBssManagement.set()),
     // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
-    access_point_receive_filters: ReceiveRule::BSS_MEMBER.union(ReceiveRule::ProbeRequests.set()),
+    access_point_receive_filters: ReceiveRule::BSS_MEMBER
+        .union(ReceiveRule::ProbeRequests.set())
+        .union(ReceiveRule::Keyless.set()),
     rx_block_ack_max_tid: Tid::constant::<7>(),
     rx_block_ack_max_window: Some(BlockAckWindow::constant::<64>()),
     rx_amsdu_in_ampdu: crate::RX_AMSDU_IN_AMPDU,

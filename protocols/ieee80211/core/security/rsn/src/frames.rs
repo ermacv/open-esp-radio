@@ -63,7 +63,7 @@ pub use key_data::{
 };
 pub use security_ies::OwnedAssociationSecurityIes;
 pub use transmit::{RsnSigned, RsnUnwritten, SecureBit};
-pub(crate) use transmit::{group_message2, message1, message2, message3, message4};
+pub(crate) use transmit::{group_message1, group_message2, message1, message2, message3, message4};
 #[cfg(any(test, feature = "test-support"))]
 pub use tx_frame::RsnTxFrame;
 

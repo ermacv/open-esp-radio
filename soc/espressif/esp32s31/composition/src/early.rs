@@ -4,13 +4,8 @@ use oer_ip_espressif_systimer_access_order::{CounterLatch as _, count};
 use oer_protocols_host_link_device::lanes::stamp;
 use oer_protocols_host_link_line::{EarlyLine, Line};
 use oer_protocols_host_link_wire::{Before, CrashStack, Level, Stage, Stamp, Table, Turn};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::system_timer::SystimerCounter,
-    system::{
-        boot::EarlyConsole,
-        root::{ConsoleAtStart, Hardware},
-    },
-};
+use oer_soc_espressif_esp32s31_platform::counter::SystimerCounter;
+use oer_soc_espressif_esp32s31_root::{ConsoleAtStart, Hardware, boot::EarlyConsole};
 use oer_soc_espressif_family_contracts_layout::texts;
 use oer_soc_espressif_family_contracts_platform::{EarlyFrames as _, EarlyLog, EndLog, Written};
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;

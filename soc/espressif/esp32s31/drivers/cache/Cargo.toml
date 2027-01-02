@@ -16,6 +16,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 
 [dev-dependencies]
+bytemuck = { version = "1.25.2", default-features = false }
 oer-ip-espressif-cache-model = { path = "../../../../../ip/espressif/cache/model" }
 oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }

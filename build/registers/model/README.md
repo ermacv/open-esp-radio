@@ -140,7 +140,7 @@ sources = ["IDF_TIMG_REG_H"]
 Hardware pointer and complete value-domain facts belong to the field in its
 block type; the ownership policy carries no second encoding, value list or
 domain. A domain narrower than an entire field's representable range
-remains in the HAL.
+remains with the block's code.
 
 ```toml
 [[registers.fields]]
@@ -284,7 +284,7 @@ description = "Bytes per cache line."
 ```
 
 These positive quantities generate constants in the block type's module.
-HAL derives bounds and wrapping moduli from this geometry.
+The block's code derives bounds and wrapping moduli from this geometry.
 
 Type-local `[[interrupt-pairs]]` state `status`, `clear` and `sources`.
 Both register keys exist and have matching widths and repetition; every
@@ -469,6 +469,7 @@ interrupt-sources = { count = 169, sources = ["IDF_INTERRUPTS_H"] }
 types = ["types/uart.toml", "types/bbpll.toml"]   # relative to the root
 units = ["ip/espressif/timg"]     # relative to the checkout
 layouts = ["layouts/rx-descriptor.toml"]
+# or `instance-files = ["instances/modem.toml"]`, each a list of `[[instances]]`
 
 [[instances]]
 name = "TIMG0"
@@ -576,11 +577,17 @@ is taken whole: bits outside every part are not stored, and the layout's
 description says so with its `SOURCE:`. It has no image, no setter and no
 word.
 
+The instances stand in the root, or in the files that `instance-files` names, one file a bus; a root that
+names files has none of its own, and a row that is refused is told with its file.
+
 Loading expands every instance: each register element and field gets an
 absolute address (an `AnalogAddress` in the analog space) and the identity
 `INSTANCE.REGISTER.FIELD`, with `%s` replaced by the `dim` or group index
-(`TIMG0.T1.CONFIG.EN`). Every `sources` entry must exist in the evidence
-catalogs. Every check here runs on load and fails with a typed
+(`TIMG0.T1.CONFIG.EN`). Every `sources` entry of the chip must be a record of
+its evidence catalogs or of a unit the root names, a unit's one of its own
+([shape](../shape/README.md#a-units-directory)). A record has one place: an ID
+that a catalog and a unit both hold is refused, and so is one that two units
+hold with two texts. Every check here runs on load and fails with a typed
 `chip_model::Error` that names the file and the entity.
 
 A type lies in one of two places. A block of the chip's own, and one that
@@ -596,7 +603,75 @@ loading refuses one that
 - has a mux before no clock of the unit: a mux has the name of the clock it stands before, or
   `<clock>-<source>` where several select that clock's source (`wifi-osc-slow`, `wifi-32k`);
 - has a field that gates, resets or selects another block's input;
-- is hart-local.
+- is hart-local where the unit is not, or is not where the unit is.
+
+A unit of which each hart has its own block says `hart-local = true`. Its instance then is hart-local
+too, and binds each role once for each hart, by the role's name with the hart's number behind it (the
+unit asks for `core`, the instance binds `core0` and `core1`). A `shared` division of it takes its
+hart's proof with each store, and its only stores are the unit's `[[images]]`: whole bytes of an array
+that it holds, one method an image.
+
+### The tree of the peripherals
+
+A root that names its `[[buses]]` states the whole tree: what each peripheral of the chip hangs from,
+with our code for it or without.
+
+```toml
+[[buses]]
+name = "HP_PERI1"
+ranges = [{ from = 0x20380000, to = 0x2039e000 }]   # `to` is the first address behind it
+sources = [..]
+
+[[power-domains]]
+name = "HP_CNNT"
+off-in-sleep = "PMU.HP_SLEEP_DIG_POWER.HP_SLEEP_PD_HP_CNNT_PD_EN"   # where it can go off
+after = ["TOP"]                                     # goes off only behind these
+sources = [..]
+
+[[instances]]
+name = "PULSE"
+type = { unread = "no code touches it" }            # in the place of a type's name
+base = 0x2038f000
+extent = { size = 0x1000 }
+sources = [..]
+clocks = [{ role = "bus", field = "..", feed = "APB", sources = [..] }]
+resets = { none = [..] }                            # these sources show that there is none
+power-domains = { unknown = "what was searched" }   # no source says it
+```
+
+- **An instance is of a type or unread.** Of an unread one the PAC has nothing and no policy claims a
+  word; its interrupts name no output. Once its registers are read, the type's name takes the place of the reason.
+- **`clocks`, `resets` and `power-domains` are rows, or why there is none**: an empty list is refused, for it
+  would not tell "has none" from "was not looked at". A clock in `ungated` is a row too.
+- **A clock says what feeds it**: a mux before it does, or its `feed`, a clock source or
+  `{ unknown = ".." }`; never both.
+- **The bus is not said but follows**: an instance lies whole in one range of one bus. Ranges do not overlap,
+  and the order of the power domains has no ring.
+
+Two lists of the root go with it:
+
+```toml
+[[dma-requests]]
+controller = "DMA2D"
+number = 2
+direction = "in"                # only where the number means another thing in the other way
+instance = "PPA"
+part = "blend"                  # only where more than one of the instance asks
+sources = [..]
+
+[[sleep-maps]]
+name = "BUS"
+fields = ["PMU.HP_SLEEP_ICG_HP_APB.HP_SLEEP_DIG_ICG_APB_EN"]   # its lowest bits first
+sources = [..]
+gates = [{ bit = 0, name = "PWM0", of = ["MCPWM0"] }]          # every bit from 0 on
+```
+
+A number of a controller stands for one thing in one way. A map has a row for each bit from 0 to its last, whose `of`
+is instances, `none` or `unknown`. A number that may be another says so in `doubt`; two rows of one bit stand only where
+both do.
+
+A root without buses has no row of this kind. `cargo registers tree --chip <chip>` prints the tree, `--by clock`,
+`power`, `reset` or `sleep` too, and `--of <instance>` all of one with its sources; its last line counts what is not told.
 
 ### Fixed clocks, resets and selectors
 
@@ -666,6 +741,9 @@ second source, as `cargo vendor-check check interrupts` is for the interrupts' n
 cycles and unknown parents are errors; unknown frequencies stay absent. A frequency is the chip's:
 a PLL that a program sets to a rate names its parent alone.
 
+A source that a field selects has a `selector = { field = "..", inputs = { 0 = "XTAL" } }` in the place of its parent;
+each input is a source that does not come of it.
+
 A source that one bit opens names it by `gate`, a clock gate as an instance's is: a gate is an
 instance's, a group's or a source's, one alone. A source that divides its parent names by `divider`
 the `plain` field that holds the divisor less one. Where the parent's frequency, the source's and
@@ -682,13 +760,12 @@ sources share the chip expansion budget. Copied identities, roles, input
 names and source-string slots count toward its text limit. Budget checks
 precede relation expansion; parent-chain validation visits each clock once.
 
-There are no power-domain or instance `parents` fields: the root states no S31
-subsystem's members and no reset that holds several blocks. Where a source establishes
-such a reset, the owner of its word says so (`CRYPTO_CTRL0`'s three, in
+There are no instance `parents`: a reset that holds several blocks is not stated by the root. Where a
+source establishes such a reset, the owner of its word says so (`CRYPTO_CTRL0`'s three, in
 `soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/crypto.rs`).
 Known common controls use explicit field links and shared controls.
 Reference counts, module dependency sets, enable/reset order, writers,
-retention and fixed write sequences belong to HAL or PAC policy. In-block
+retention and fixed write sequences belong to the block's code or to the PAC's policy. In-block
 register-clock fields and interrupt status/acknowledgement banks belong to
 the block type.
 
@@ -841,7 +918,7 @@ and numeric mux inputs. `gate_groups()` returns resolved fields and sources;
 
 ### Ownership policy
 
-`chip_policy::ChipPolicy::load(path, model, evidence)` reads the ownership
+`chip_policy::ChipPolicy::load(path, model)` reads the ownership
 policy over a loaded `ChipModel`.
 
 The policy holds ownership and the transactions the PAC renders only. A **part** is the words
@@ -917,7 +994,7 @@ sources = ["IDF_IEEE802154_ETM"]
 
 Each rendered fixed-register image also exposes `<NAME>_IMAGE: u32` in
 the block type's module, with its sources. The generated method uses that
-constant for its fixed payload; HAL policy can use the same image without
+constant for its fixed payload; the block's code can use the same image without
 reconstructing its lanes. Preserved bits remain outside the fixed payload.
 
 A part selects words of its `instance` by `registers` (element names
@@ -992,7 +1069,7 @@ Transactions name `INSTANCE.REGISTER` and `INSTANCE.REGISTER.FIELD` of the
 root, a template key for every element (`MODEM_ETM.CH%s_EVENT.ID`), and take
 no `peripheral` or `exposure`. Each renders a method no field accessor
 expresses ("The thin PAC", "Owners, names and policy items"); every other
-write is a sequence of field accessors and belongs to the HAL, which keeps no
+write is a sequence of field accessors and belongs to the block's code, which keeps no
 record of it. The kinds:
 
 | Kind | What it renders |
@@ -1000,7 +1077,7 @@ record of it. The kinds:
 | `interrupt-snapshots` (`status`, optional `events`) | a sample of the status word into an affine token and its acknowledgement |
 | `zero-based-field-writes` (`fields`, `whole-word-bits`) | a write from zero of the fields beside the vendor's fixed ones |
 | `fixed-register-images` | a `whole-word` image, an acknowledgement with its proof (`masks` or `consumed-event`), or a configuration of a readable hardware-updated word without a modify accessor |
-| `fixed-register-sequences` | each step's whole-word image, one method a step; the HAL orders them |
+| `fixed-register-sequences` | each step's whole-word image, one method a step; the block's code orders them |
 | `field-or-modifies` (`field`) | the vendor's OR of a typed reference's image into a fresh read of one pointer field |
 | `vendor-narrowings` (`field`, `value`, `from`, `arithmetic`, `description`) | the vendor's fitting of a number of its own into one field: a setter `name` on the field's register writer |
 
@@ -1315,18 +1392,18 @@ What a write does with the lanes it does not set:
   another lists. Two blocks share one word only as disjoint bytes of it.
   An observed shared byte is no claim: its shared part's block lists it.
 - **Hart-local claims.** A part or division on a `hart-local` instance is
-  claimed once per hart: its partition member is
-  `[Owner; super::HARTS]`, element `h` hart `h`'s own copy, accessed only
-  on hart `h`. `Claims` lists its claim once per hart, hart 0 first. The
+  claimed once per hart, and each owner of it is one type a hart,
+  `Owner<H>`: its partition member is a tuple, `(Owner<0>, Owner<1>,)`,
+  element `h` hart `h`'s own copy, accessed only on hart `h`. So what waits
+  for one hart's part takes no other's, whether one owner holds it or every
+  context. `Claims` lists its claim once per hart, hart 0 first. The
   ownership module then has one `disjoint_blocks` check per hart context,
   over every other block and that hart's hart-local blocks, so two harts'
   copies at one address are never compared. A `shared` part on a
   hart-local instance names the proof of a hart its stores take
   (`hart-proof`, a type path generic over the hart, such as
   `oer_portable_machine_riscv::OnHart`), and is refused without one; a proof on any
-  other part is refused. Its owner is one type a hart (`Owner<H>`), its
-  partition member a tuple of each hart's copy, `(Owner<0>, Owner<1>,)`.
-  It reads nothing and has no generic store: its only stores are its
+  other part is refused. It reads nothing and has no generic store: its only stores are its
   `whole-word` fixed images of a byte array it holds whole, one method an
   image, `name(&self, index, &Proof<H>)`, each storing the whole byte
   through `&self` (the CLIC's pending bytes, `pend_line` and
@@ -1334,7 +1411,7 @@ What a write does with the lanes it does not set:
 - **Policy items.** The policy holds only items field accessors cannot
   express, and each renders: `whole-word` fixed images, each step of a
   fixed sequence
-  (one method per image, `<sequence>_<element>`; the HAL orders the
+  (one method per image, `<sequence>_<element>`; the block's code orders the
   steps), an element range (one method named after its sequence that
   stores every element of the range in ascending order through an indexed
   word array of exactly those elements, its order and count from the
@@ -1348,7 +1425,7 @@ What a write does with the lanes it does not set:
   pointer field (a typed reference's image ORed
   into a fresh read).
   Each becomes a method of the part that owns it; every
-  other write is HAL code over the accessors, with no policy record.
+  other write is the block's code over the accessors, with no policy record.
 
 ## Byte-register spaces
 
@@ -1401,7 +1478,7 @@ type.
 
 | Crate | Reads | Depends on |
 | --- | --- | --- |
-| `oer-build-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/values/bounded`, `portable/values/address-space`, `os/files`, `build/registers/evidence`: no chip, no `build/chip` crate |
+| `oer-build-registers-shape` | a block type's text, its symbols resolved; a device's directory (`facts/type.toml`, `facts/sources.toml`); byte registers by index, their fields and dictionaries, a device's commands, its mapped access, its chip select's times and its speed rows; their render | `portable/values/bounded`, `portable/values/address-space`, `host-os/files`, `build/registers/evidence`: no chip, no `build/chip` crate |
 | `oer-build-registers-model` | a chip's register model and facts, and the devices its facts name, through the shape | the shape, `build/chip/*` |
 | a unit's block crate recipe (`ip/<vendor>/<unit>/block/build.rs`), a block's or a part's beside the SoC | its own directory | the shape alone |
 

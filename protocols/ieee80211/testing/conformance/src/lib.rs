@@ -28,18 +28,19 @@ use std::vec::Vec;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AgreementIs, AgreementNext, AgreementPlace, AgreementSlot, AgreementWritten,
-    ControlCommands, Facts, GateIs, GateNow, GroupIs, GroupPlace, GroupSlot, Ieee80211Capabilities,
-    InterfaceLayout, InterfaceProtection, InterfaceRights, InterfaceRole, KeyIs, KeyNow, KeyPlace,
-    KeyStays, KeyWritten, Layout, LayoutRights, Lendable, LinkCommands, NewGroup, NewPairwise,
-    PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort, ReceivePort, ReceiveRule, Released,
-    Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning, Round, RuleIs, RuleNow, RulePlace,
-    Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata, Signal, SoundingReport, StartFailed,
-    StartPoll, Starting, Station, StationHe, StationReceive, StopFrom, StopPoll, StopRight,
-    Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow, TsfPlace, UnitHandle,
-    ValueCommand,
+    Asleep, ClosePoll, Closing, ControlCommands, Facts, GateIs, GateNow, GroupIs, GroupPlace,
+    GroupSlot, Ieee80211Capabilities, InterfaceLayout, InterfaceProtection, InterfaceRights,
+    InterfaceRole, KeyIs, KeyNow, KeyPlace, KeyStays, KeyWritten, Layout, LayoutRights, Lendable,
+    LinkCommands, NewGroup, NewPairwise, PairwiseSlot, PortBase, PortWake, RadioLayout, RadioPort,
+    ReceivePort, ReceiveRule, Released, Rest, RetuneCause, RetuneFailure, RetunePoll, Retuning,
+    Round, RuleIs, RuleNow, RulePlace, Running, RxCryptoStatus, RxEvidence, RxHead, RxMetadata,
+    Signal, SoundingReport, StartFailed, StartPoll, Starting, Station, StationHe, StationReceive,
+    StopFrom, StopPoll, StopRight, Stopped, Stopping, SupportedFilter, TransmitGate, TsfIs, TsfNow,
+    TsfPlace, UnitHandle, ValueCommand, WakePoll, Waking,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
 use oer_protocols_ieee80211_wire::ccmp::{CcmpKeyId, GroupKeyId};
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmAccessCategory};
 use oer_protocols_ieee80211_wire::security::Spp;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
@@ -97,6 +98,8 @@ pub trait Harness<'id, L: Layout> {
     fn fail_start(&mut self);
     /// The channel of the next move is not tuned.
     fn fail_retune(&mut self);
+    /// The next turn of RF fails, its close or its waking.
+    fn fail_rf(&mut self);
     /// What a start, a move or a stop asked of the hardware does not end before
     /// [`Self::release_life`]: until then the port answers "not yet".
     fn hold_life(&mut self);
@@ -339,6 +342,46 @@ where
     )
 }
 
+/// The end of `closing`.
+fn close_ends<'id, H, L: Layout>(
+    harness: &mut H,
+    closing: Closing<'id>,
+) -> Result<Asleep<'id>, RetuneFailure<'id>>
+where
+    H: Harness<'id, L>,
+{
+    ends(
+        harness,
+        "a close",
+        closing,
+        |port, closing, cx, now| match port.poll_sleep(closing, cx, now) {
+            Ok(ClosePoll::Asleep(asleep)) => Ok(Ok(asleep)),
+            Ok(ClosePoll::Pending(again)) => Err(again),
+            Err(failed) => Ok(Err(failed)),
+        },
+    )
+}
+
+/// The end of `waking`.
+fn wake_ends<'id, H, L: Layout>(
+    harness: &mut H,
+    waking: Waking<'id>,
+) -> Result<Running<'id>, RetuneFailure<'id>>
+where
+    H: Harness<'id, L>,
+{
+    ends(
+        harness,
+        "a waking",
+        waking,
+        |port, waking, cx, now| match port.poll_wake(waking, cx, now) {
+            Ok(WakePoll::Running(running)) => Ok(Ok(running)),
+            Ok(WakePoll::Pending(again)) => Err(again),
+            Err(failed) => Ok(Err(failed)),
+        },
+    )
+}
+
 /// A QoS Data header of 26 octets, from the DS: from the access point to the station.
 pub const QOS_DATA: [u8; 26] = [
     0x88, 0x02, 0, 0, 2, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0,
@@ -551,8 +594,8 @@ fn member<K: Ieee80211Capabilities>() -> (IndividualAddress, StationReceive<K>) 
     let one = |address| IndividualAddress::new(address).expect("one station's address");
     let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER)
         .expect("every port receives by the rules of a BSS's member");
-    let bssid = one(PEER);
-    (one(OWN), StationReceive::Bss { bssid, filter })
+    let network = NamedBss::alone(one(PEER)).expect("an access point's address");
+    (one(OWN), StationReceive::Bss { network, filter })
 }
 
 /// The station's rights while its rule is set: the rule's place, and the others.
@@ -714,6 +757,9 @@ fn data_run<'id, H, const G: usize, const A: usize>(
     harness
         .port()
         .set_values(ValueCommand::SetSoundingReport(SoundingReport::Ofdm6M));
+    harness.port().set_values(ValueCommand::SetPower(
+        oer_protocols_ieee80211_wire::network_power::NetworkPower::Unlimited,
+    ));
     close_gate(harness, &mut rights.gate);
     rights.data = Some(StationRights {
         tsf: (),
@@ -1429,6 +1475,44 @@ pub fn a_retune_begins_under_a_gate_the_port_shut<'id, H, const G: usize, const 
     let _released = retire_whole(harness, rights);
 }
 
+/// **A radio sleeps and wakes as it was**: behind a shut gate RF is closed, and woken where it was. A frame goes again
+/// over the gate that the waking opens, and behind each later sleep the hardware holds what it held before it. The
+/// first one's is not compared: a MAC that never went quiet may say of itself that it works.
+pub fn a_radio_sleeps_and_wakes_as_it_was<'id, H, const G: usize, const A: usize>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationLayout<G, A>>,
+) where
+    H: Harness<'id, StationLayout<G, A>>,
+{
+    use WmmAccessCategory as Ac;
+    let mut running = run(harness, &mut rights);
+    open_gate(harness, &mut rights.gate, &running);
+    harness.send::<Station>(Ac::BestEffort);
+    assert!(harness.settle().is_some(), "a frame goes before");
+    for sleep in 0..3 {
+        close_gate(harness, &mut rights.gate);
+        let before = harness.state();
+        let closing = harness.port().sleep(running, NOW);
+        let Ok(asleep) = close_ends(harness, closing) else {
+            panic!("RF is closed");
+        };
+        let waking = harness.port().wake(asleep, NOW);
+        let Ok(woken) = wake_ends(harness, waking) else {
+            panic!("RF is woken");
+        };
+        running = woken;
+        if sleep > 0 {
+            assert_eq!(harness.state(), before, "it wakes as it fell asleep");
+        }
+        open_gate(harness, &mut rights.gate, &running);
+        harness.send::<Station>(Ac::BestEffort);
+        assert!(harness.settle().is_some(), "a frame goes behind the waking");
+    }
+    close_gate(harness, &mut rights.gate);
+    stop(harness, &mut rights, running);
+    let _released = retire_whole(harness, rights);
+}
+
 /// **A stop takes every place in any state**: a pairwise key, a group key,
 /// an agreement and the receive rule written, the gate open, an anomaly
 /// indicated after the writes (or none), and the data and the radio
@@ -1890,13 +1974,55 @@ enum Begins {
     Starting,
     Running,
     Retuning,
-    /// From a retune that failed at this level.
+    /// From a retune that failed at this level, or a close.
     RetuneFailed(RetuneCause),
+    /// From a waking that failed.
+    WakeFailed,
+    Closing,
+    /// From a close that the hardware works on.
+    ClosingHeld,
+    Asleep,
+    Waking,
+    WakingHeld,
+}
+
+/// The place `begins` of a stop behind the radio's falling asleep.
+fn from_asleep<'id, H, L: Layout>(
+    harness: &mut H,
+    begins: Begins,
+    asleep: Asleep<'id>,
+) -> StopFrom<'id>
+where
+    H: Harness<'id, L>,
+{
+    match begins {
+        Begins::WakeFailed => {
+            harness.fail_rf();
+            let waking = harness.port().wake(asleep, NOW);
+            let Err(RetuneFailure { failed, cause }) = wake_ends(harness, waking) else {
+                panic!("the waking fails");
+            };
+            assert_eq!(cause, RetuneCause::Rf);
+            StopFrom::RetuneFailed(failed)
+        }
+        Begins::Waking => StopFrom::Waking(harness.port().wake(asleep, NOW)),
+        Begins::WakingHeld => {
+            harness.hold_life();
+            let waking = harness.port().wake(asleep, NOW);
+            let mut cx = Context::from_waker(Waker::noop());
+            let Ok(WakePoll::Pending(waking)) = harness.port().poll_wake(waking, &mut cx, NOW)
+            else {
+                panic!("the waking is held");
+            };
+            StopFrom::Waking(waking)
+        }
+        _ => StopFrom::Asleep(asleep),
+    }
 }
 
 /// **A stop begins from each of its places**: from a start under way, from a running radio, from
 /// a move under way and from one that failed, by the hardware's own refusal and by a MAC that
-/// does not go idle. Each ends with the hardware as before the start, and the run behind it is
+/// does not go idle, and from each place of a sleep. Each ends with the hardware as before the start, and the run behind it is
 /// as the first.
 pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: usize>(
     harness: &mut H,
@@ -1914,13 +2040,20 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
         Begins::Retuning,
         Begins::RetuneFailed(RetuneCause::Channel),
         Begins::RetuneFailed(RetuneCause::Mac),
+        Begins::RetuneFailed(RetuneCause::Rf),
+        Begins::WakeFailed,
+        Begins::Closing,
+        Begins::ClosingHeld,
+        Begins::Asleep,
+        Begins::Waking,
+        Begins::WakingHeld,
     ] {
         let channel = harness.channel();
         let stopped = rights.stopped.take().expect("the radio is stopped");
         let starting = harness.port().start(stopped, channel, NOW);
         let from = match begins {
             Begins::Starting => StopFrom::Starting(starting),
-            Begins::Running | Begins::Retuning | Begins::RetuneFailed(_) => {
+            _ => {
                 let Ok(running) = start_ends(harness, starting) else {
                     panic!("the start runs the radio");
                 };
@@ -1930,9 +2063,38 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
                         let channel = harness.channel();
                         StopFrom::Retuning(harness.port().retune(running, channel, NOW))
                     }
+                    Begins::RetuneFailed(RetuneCause::Rf) => {
+                        harness.fail_rf();
+                        let closing = harness.port().sleep(running, NOW);
+                        let Err(RetuneFailure { failed, cause }) = close_ends(harness, closing)
+                        else {
+                            panic!("the close fails");
+                        };
+                        assert_eq!(cause, RetuneCause::Rf);
+                        StopFrom::RetuneFailed(failed)
+                    }
+                    Begins::Closing => StopFrom::Closing(harness.port().sleep(running, NOW)),
+                    Begins::ClosingHeld => {
+                        harness.hold_life();
+                        let closing = harness.port().sleep(running, NOW);
+                        let mut cx = Context::from_waker(Waker::noop());
+                        let Ok(ClosePoll::Pending(closing)) =
+                            harness.port().poll_sleep(closing, &mut cx, NOW)
+                        else {
+                            panic!("the close is held");
+                        };
+                        StopFrom::Closing(closing)
+                    }
+                    Begins::Asleep | Begins::Waking | Begins::WakingHeld | Begins::WakeFailed => {
+                        let closing = harness.port().sleep(running, NOW);
+                        let Ok(asleep) = close_ends(harness, closing) else {
+                            panic!("RF is closed");
+                        };
+                        from_asleep(harness, begins, asleep)
+                    }
                     Begins::RetuneFailed(at) => {
                         match at {
-                            RetuneCause::Channel => harness.fail_retune(),
+                            RetuneCause::Channel | RetuneCause::Rf => harness.fail_retune(),
                             RetuneCause::Mac => harness.hold_busy(),
                         }
                         let channel = harness.channel();
@@ -1948,6 +2110,8 @@ pub fn a_stop_begins_from_each_of_its_places<'id, H, const G: usize, const A: us
             }
         };
         let stopping = harness.port().stop(&mut rights.right, from);
+        // What the stop interrupted ends by itself.
+        harness.release_life();
         rights.stopped = Some(stop_ends(harness, stopping));
         assert_eq!(
             harness.state(),
@@ -2781,6 +2945,75 @@ pub fn a_sealed_frame_is_not_said_to_be_verified<'id, H, const G: usize, const A
     data.pairwise = [home_slot(key)];
     stop(harness, &mut rights, running);
     data.rest(&mut rights);
+}
+
+/// **What the port has no key for is its header alone**: Data to an access point's own address that says it is sealed is handed
+/// so where the rule asks for it (`ReceiveRule::Keyless`), without an octet, and by another rule never so; one to another address
+/// not at all. Nobody can take it for a frame then.
+pub fn a_frame_without_a_key_is_its_header_alone<
+    'id,
+    H,
+    const P: usize,
+    const G: usize,
+    const A: usize,
+>(
+    harness: &mut H,
+    mut rights: Rights<'id, StationAccessPointLayout<P, G, A>>,
+    settings: TwoInterfaces<<H::Port as PortBase<'id>>::Caps>,
+    asks: oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive<
+        <H::Port as PortBase<'id>>::Caps,
+    >,
+) where
+    H: Harness<'id, StationAccessPointLayout<P, G, A>>,
+{
+    const SEALED_TO_DS: [u8; 2] = [0x08, 0x41];
+    let running = run(harness, &mut rights);
+    let (station, access_point) = rights.data.take().expect("the rights are home");
+    let mut rule = RulePlace::new(access_point.receive);
+    let own = settings.access_point;
+    set_rule(harness.port(), &mut rule, own, &settings.access_point_rule);
+    let from = settings.client.get();
+    let ours = frame_to(SEALED_TO_DS, [own.get(), from, own.get()]);
+    let others = frame_to(SEALED_TO_DS, [settings.station.get(), from, own.get()]);
+    let handed = |harness: &mut H, frame: &[u8]| {
+        harness.land_sealed(frame);
+        let mut round = Round::open(harness.port(), NOW);
+        let handed = round.staged().map(|unit| {
+            let given = round.unit(&unit);
+            let told = (
+                match given.head {
+                    RxHead::Keyless(header) => Some(header.transmitter),
+                    _ => None,
+                },
+                given.head.header().is_none(),
+                given.bytes.len(),
+            );
+            round.release(unit);
+            told
+        });
+        let _ = round.close();
+        handed
+    };
+    let told = handed(harness, &ours).and_then(|(sender, ..)| sender);
+    assert_eq!(told, None, "no rule asks for it");
+    let RuleNow::Set(mut set) = rule.now() else {
+        panic!("the rule is set");
+    };
+    set.change(harness.port(), &asks, SEALED);
+    assert_eq!(
+        handed(harness, &ours),
+        Some((Some(from), true, 0)),
+        "its sender alone is told"
+    );
+    assert_eq!(handed(harness, &others), None, "it is not ours");
+    end_rule(harness.port(), &mut rule);
+    stop(harness, &mut rights, running);
+    let access_point = InterfaceRights {
+        receive: rule.into_off().expect("the rule is off"),
+        ..access_point
+    };
+    rights.data = Some((station, access_point));
+    let _released = retire_whole(harness, rights);
 }
 
 /// **A unit says whether its key is still there**: a frame that began before its

@@ -181,16 +181,21 @@ impl Memory {
         &self.segments
     }
 
+    /// The place of the one segment that may hold `address`: the last that begins at it or before.
+    fn at(&self, address: Address<Image>) -> Option<usize> {
+        let behind = self.segments.partition_point(|of| of.base <= address);
+        behind.checked_sub(1)
+    }
+
     fn segment(&self, address: Address<Image>) -> Option<(&Segment, usize)> {
-        self.segments
-            .iter()
-            .find_map(|segment| segment.offset(address).map(|offset| (segment, offset)))
+        let segment = self.segments.get(self.at(address)?)?;
+        segment.offset(address).map(|offset| (segment, offset))
     }
 
     fn segment_mut(&mut self, address: Address<Image>) -> Option<(&mut Segment, usize)> {
-        self.segments
-            .iter_mut()
-            .find_map(|segment| segment.offset(address).map(|offset| (segment, offset)))
+        let at = self.at(address)?;
+        let segment = self.segments.get_mut(at)?;
+        segment.offset(address).map(|offset| (segment, offset))
     }
 
     /// The `width` bytes at `address`, little-endian, as a fetch takes

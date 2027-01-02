@@ -92,7 +92,7 @@ fn a_probe_waits_for_the_frame_before_it() {
         let mut world = watching(mint);
         world.receive(at(1_000), &beacon());
         let State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
             ..
         }) = &mut world.station.state
         else {
@@ -105,7 +105,7 @@ fn a_probe_waits_for_the_frame_before_it() {
         assert_eq!(world.frames.len(), before);
         assert_eq!(world.station.poll_deadline(), None);
         let State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
             ..
         }) = &mut world.station.state
         else {

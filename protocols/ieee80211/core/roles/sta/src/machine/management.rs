@@ -11,8 +11,11 @@ use oer_protocols_ieee80211_core_security_rsn::{
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::bip::{IgtkKeyId, MANAGEMENT_MIC_ELEMENT_LEN};
 use oer_protocols_ieee80211_wire::channel_switch::{ChannelSwitch, parse_channel_switch_action};
+use oer_protocols_ieee80211_wire::color_change::ColorChange;
 use oer_protocols_ieee80211_wire::management::ReasonCodeField;
+use oer_protocols_ieee80211_wire::spectrum::{DialogToken, SpectrumRequest};
 use oer_protocols_ieee80211_wire::status::ReasonCode;
+use oer_protocols_ieee80211_wire::transition::transition_request;
 use oer_protocols_ieee80211_wire::{
     address::{Bssid, OwnAddress},
     frame::ManagementSubtype,
@@ -62,12 +65,18 @@ enum Query {
 }
 
 /// All management events returned here were authenticated for this BSS.
-pub(super) enum ManagementEvent {
+pub(super) enum ManagementEvent<'f> {
     Disconnect(ReasonCode),
     Query(SaQuery),
     BlockAck(oer_protocols_ieee80211_wire::block_ack::frame::BlockAckAction),
     /// The network goes to another channel.
     Switch(ChannelSwitch),
+    /// It goes to another color.
+    Color(ColorChange),
+    /// The access point asks of the station's power or of its channel.
+    Spectrum(SpectrumRequest<'f>),
+    /// The access point would have the station, and it alone, in another network: the request's number.
+    SentAway(DialogToken),
 }
 
 pub(super) struct ManagementProtection {
@@ -104,14 +113,14 @@ impl ManagementProtection {
     /// A frame to the station alone counts when the port says by `integrity` that it was opened
     /// under the pairwise key. One to the group is verified here by its MIC element, on `engine`;
     /// a refusal drops the frame like a MIC failure.
-    pub(super) fn receive<E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
+    pub(super) fn receive<'f, E: oer_portable_crypto_contracts_engine::block::Aes128Engine>(
         &mut self,
         engine: &mut E,
         integrity: Integrity,
-        management: Management<'_>,
+        management: Management<'f>,
         local: OwnAddress,
         bssid: Bssid,
-    ) -> Option<ManagementEvent> {
+    ) -> Option<ManagementEvent<'f>> {
         let (header, frame) = (management.header(), management.frame());
         let disconnect = match management.subtype() {
             ManagementSubtype::Disassociation | ManagementSubtype::Deauthentication => true,
@@ -149,12 +158,20 @@ impl ManagementProtection {
         if let Ok(Some(switch)) = parse_channel_switch_action(body) {
             return Some(ManagementEvent::Switch(switch));
         }
+        if let Some(change) = ColorChange::of_action(body) {
+            return Some(ManagementEvent::Color(change));
+        }
+        // It may go to everybody too (11.8.7).
+        if let Some(request) = SpectrumRequest::parse(body) {
+            return Some(ManagementEvent::Spectrum(request));
+        }
         // The other Actions that the station takes are of one station.
         if group {
             return None;
         }
         SaQuery::parse(body)
             .map(ManagementEvent::Query)
+            .or_else(|| transition_request(body).map(ManagementEvent::SentAway))
             .or_else(|| {
                 oer_protocols_ieee80211_wire::block_ack::frame::parse_block_ack_action(body)
                     .map(ManagementEvent::BlockAck)
@@ -257,6 +274,11 @@ impl ManagementProtection {
             SaQueryStep::Unanswered => return Err(SaQueryUnanswered),
         }
         Ok(())
+    }
+
+    /// Whether a procedure goes on, or an answer is owed.
+    pub(super) const fn is_busy(&self) -> bool {
+        !matches!((&self.answer, &self.query), (Answer::Nothing, Query::Idle))
     }
 
     fn pending(&self) -> Option<SaQuery> {

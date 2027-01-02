@@ -42,7 +42,7 @@ pub use registers::rx_csi_control::RxUnitsPerInterrupt;
 
 pub use mac::{
     AIR, ARMED, CCMP_MIC_BYTES, CHANNEL_BUSY_RATE, CONTENDS, ChannelBusy, ColdPriorities,
-    DecodeErrorStatistics, DelaySlot, FCS_BYTES, FREE, HangStatistics, LEAST, LINKED,
+    DecodeErrorStatistics, DelaySlot, FCS_BYTES, FREE, HangStatistics, Keyless, LEAST, LINKED,
     LastBufferRule, LastBufferRules, MAC_STOP_HOLD, MAC_TX_ABORT_SETTLE, MINIMUM_TX_POWER,
     MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW, Mac, MacAckLevel, MacActivity, MacAddress,
     MacAifsn, MacAssociationId, MacBackoff, MacBeamformingReportRate, MacBssid, MacBssidSet,
@@ -62,7 +62,8 @@ pub use mac::{
     MacTxEnds, MacTxFlow, MacTxKey, MacTxPowerCodes, MacTxProgram, MacTxProtection, MacTxPtiCount,
     MacTxPtiProgram, MacTxQueueAborted, MacTxQueueIndex, MacTxQueueOwnership, MacTxQueuePending,
     MacTxQueueSettings, MacTxTimedOut, MacTxTimeout, NDP, PLACE, PartialRu, PrimaryStatistics,
-    Priorities, Pti, ReceivePolicy, ReceiveStatistics, SHAPE, StationAccessPointPlan,
-    StationPolicyMode, TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES, TransmitStatistics, TxMic,
-    TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable, TxPsdu, WEAKER, WORD, interface_index,
+    Priorities, Pti, ReceiveLosses, ReceivePolicy, ReceiveStatistics, SHAPE,
+    StationAccessPointPlan, StationPolicyMode, TX_POWER_ENTRY_COUNT, TX_TAIL_BYTES,
+    TransmitStatistics, TxMic, TxPowerEntry, TxPowerIndex, TxPowerPair, TxPowerTable, TxPsdu,
+    WEAKER, WORD, interface_index,
 };

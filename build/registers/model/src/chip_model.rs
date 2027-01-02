@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 use oer_build_registers_shape::{
     mmio::{
@@ -33,17 +33,22 @@ use oer_build_registers_shape::layouts::{self, LayoutCarrier, MemoryLayout};
 mod controls;
 mod error;
 mod facts;
+mod joined;
 mod source;
 mod topology;
+mod tree;
 pub use topology::{Facts, FactsDevice, FactsMemory, Geometry};
 
 pub use controls::{ControlKind, ExpandedControl, ExpandedGateGroup, ResolvedField};
 use error::refused;
 pub use error::{Error, ErrorKind};
+pub use joined::{Absent, Block, Feed, Joined};
 pub use source::{
-    AddressView, AnalogInstance, AnalogSpace, ClockSource, CommandPortInstance, CommandPortSpace,
-    Condition, Control, Extent, GateGroup, Instance, Interrupt, InterruptSources, LayoutPlacement,
-    Mux, RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
+    AddressRange, AddressView, AnalogInstance, AnalogSpace, Bus, ClockSource, CommandPortInstance,
+    CommandPortSpace, Condition, Control, Direction, DmaRequest, Extent, GateGroup, Instance,
+    InstanceFile, Interrupt, InterruptSources, LayoutPlacement, Membership, Mux, PowerDomain,
+    RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, SleepGate, SleepMap,
+    UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -142,14 +147,15 @@ pub struct ChipModel {
     command_ports: Vec<CommandPort>,
     controls: Vec<ExpandedControl>,
     gate_groups: Vec<ExpandedGateGroup>,
+    sources: BTreeSet<String>,
 }
 
 impl ChipModel {
     /// Load the root at `path` in `fs`, the types and layouts it includes
     /// (relative to its directory) and the units it names (relative to
     /// `checkout`), check every rule and expand every
-    /// instance. Every `sources` entry must be an ID of `evidence`, a
-    /// unit's one of its own; the
+    /// instance. Every `sources` entry must be an ID of `evidence` or of a
+    /// unit the root names, a unit's one of its own; the
     /// symbols of the chip's facts and the places of its memory map a RAM
     /// region names resolve from `facts` (the default for a chip without
     /// facts).
@@ -160,20 +166,23 @@ impl ChipModel {
         evidence: &RegisterEvidenceSet,
         facts: &Facts,
     ) -> Result<Self, Error> {
-        let ids = evidence
-            .source_ids()
-            .into_iter()
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
         let text = crate::read_text(fs, path)
             .map_err(|error| Error::new(path, "", mmio::ErrorKind::Read(error)))?;
         let harts = facts.geometry;
         let resolved = topology::resolve(&text, harts, path)?;
         let mut root: RootFile = toml_edit::de::from_str(&resolved)
             .map_err(|error| Error::new(path, "", mmio::ErrorKind::Parse(error.to_string())))?;
+        // A unit's directory and its facts refuse for themselves, before any source of the chip's.
+        let nothing = BTreeSet::new();
+        let unsourced = Context {
+            path,
+            evidence: &nothing,
+        };
+        let units = load_units(fs, unsourced, checkout, &root.units)?;
+        let sources = sources(unsourced, evidence, &units)?;
         let context = Context {
             path,
-            evidence: &ids,
+            evidence: &sources,
         };
         let chip = root.chip.clone();
         if chip.is_empty()
@@ -191,10 +200,21 @@ impl ChipModel {
         }
         let base = path.parent().unwrap_or(Path::new("."));
 
-        topology::instances(&mut root, path)?;
+        load_instances(fs, context, base, harts, &mut root)?;
         let definitions = load_definitions(fs, context, base, root.definitions.as_deref())?;
         let mut types = load_types(fs, context, base, &root.types, harts, &definitions)?;
-        let units = load_units(fs, context, checkout, &root.units, &mut types)?;
+        for (name, placed) in &units {
+            if types
+                .insert(name.clone(), placed.unit.block().clone())
+                .is_some()
+            {
+                return Err(refused(
+                    context,
+                    &placed.directory,
+                    mmio::ErrorKind::Duplicate(format!("type {name}")),
+                ));
+            }
+        }
         let mut layouts = load_layouts(fs, context, base, &root.layouts)?;
         let ram_regions = resolve_ram_regions(context, &root, facts)?;
         let regions = ram_regions
@@ -209,7 +229,8 @@ impl ChipModel {
         let mut names = BTreeSet::new();
         check_instances(context, &root, &types, harts, &ram_regions, &mut names)?;
         check_interrupts(context, &root, &types)?;
-        check_units(context, &root, &units)?;
+        let count = harts.map_or(1, |geometry| geometry.harts);
+        check_units(context, &root, &units, count)?;
         check_analog(context, &root, &types, &mut names)?;
         let command_ports = check_command_ports(context, &root, facts, &mut names)?;
         place_layouts(context, &root, &regions, &mut layouts)?;
@@ -219,6 +240,7 @@ impl ChipModel {
         let mut budget = ExpansionBudget::default();
         let registers = expand(context, &root, &types, &mut budget)?;
         let controls = controls::expand(context, &root, &registers, &mut budget)?;
+        tree::check(context, &root, &registers)?;
         Ok(Self {
             path: path.to_owned(),
             root,
@@ -232,11 +254,18 @@ impl ChipModel {
             command_ports,
             controls: controls.links,
             gate_groups: controls.groups,
+            sources,
         })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The IDs the chip's root, types, layouts and policy may cite: those of its
+    /// evidence and of every unit it names.
+    pub const fn source_ids(&self) -> &BTreeSet<String> {
+        &self.sources
     }
 
     pub fn chip(&self) -> &str {
@@ -259,11 +288,32 @@ impl ChipModel {
         self.instances()
             .iter()
             .find(|instance| instance.name == name)
-            .and_then(|instance| self.units.get(&instance.block_type))
+            .and_then(|instance| self.units.get(instance.block.type_name()?))
     }
 
     pub fn instances(&self) -> &[Instance] {
         &self.root.instances
+    }
+
+    pub fn buses(&self) -> &[Bus] {
+        &self.root.buses
+    }
+
+    /// The bus that `instance` is reached through, where the root names its buses.
+    pub fn bus_of(&self, instance: &Instance) -> Option<&Bus> {
+        tree::bus_of(&self.root.buses, instance)
+    }
+
+    pub fn power_domains(&self) -> &[PowerDomain] {
+        &self.root.power_domains
+    }
+
+    pub fn dma_requests(&self) -> &[DmaRequest] {
+        &self.root.dma_requests
+    }
+
+    pub fn sleep_maps(&self) -> &[SleepMap] {
+        &self.root.sleep_maps
     }
 
     pub fn interrupts(&self) -> &[Interrupt] {
@@ -380,6 +430,37 @@ fn safe_include(
     Ok(())
 }
 
+/// The root's instances, each with the file that holds it: the root's own rows, or those of
+/// the files it names.
+fn load_instances(
+    fs: &dyn FileSystem,
+    context: Context<'_>,
+    base: &Path,
+    harts: Option<topology::Geometry>,
+    root: &mut RootFile,
+) -> Result<(), Error> {
+    if root.instance_files.is_empty() {
+        root.instances = topology::instances(std::mem::take(&mut root.instances), context.path)?;
+        return Ok(());
+    }
+    if let Some(own) = root.instances.first() {
+        return Err(refused(context, &own.name, ErrorKind::InstanceOfRoot));
+    }
+    let mut seen = BTreeSet::new();
+    for include in &root.instance_files {
+        safe_include(context, include, &mut seen)?;
+        let path = base.join(include);
+        let text = crate::read_text(fs, &path)
+            .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Read(error)))?;
+        let text = topology::resolve(&text, harts, &path)?;
+        let file: InstanceFile = toml_edit::de::from_str(&text)
+            .map_err(|error| Error::new(&path, "", mmio::ErrorKind::Parse(error.to_string())))?;
+        root.instances
+            .extend(topology::instances(file.instances, &path)?);
+    }
+    Ok(())
+}
+
 /// The chip's shared dictionaries and flag sets, each checked, every name
 /// once.
 fn load_definitions(
@@ -463,7 +544,6 @@ fn load_units(
     context: Context<'_>,
     checkout: &Path,
     directories: &[String],
-    types: &mut BTreeMap<String, BlockType>,
 ) -> Result<BTreeMap<String, PlacedUnit>, Error> {
     let mut seen = BTreeSet::new();
     let mut units = BTreeMap::new();
@@ -482,22 +562,69 @@ fn load_units(
         let unit = Unit::load(fs, &checkout.join(directory))
             .map_err(|error| refused(context, directory, ErrorKind::Unit(error.to_string())))?;
         let name = unit.name().to_owned();
-        if types.insert(name.clone(), unit.block().clone()).is_some() {
+        let placed = PlacedUnit {
+            directory: directory.clone(),
+            unit,
+        };
+        if units.insert(name.clone(), placed).is_some() {
             return Err(refused(
                 context,
                 directory,
                 mmio::ErrorKind::Duplicate(format!("type {name}")),
             ));
         }
-        units.insert(
-            name,
-            PlacedUnit {
-                directory: directory.clone(),
-                unit,
-            },
-        );
     }
     Ok(units)
+}
+
+/// The IDs of the chip's `evidence` and of the `units`' own sources. A record
+/// has one place: the chip's catalogs hold none that a unit holds. Two units
+/// do not see each other, so each may hold a copy, of one text.
+fn sources(
+    context: Context<'_>,
+    evidence: &RegisterEvidenceSet,
+    units: &BTreeMap<String, PlacedUnit>,
+) -> Result<BTreeSet<String>, Error> {
+    let fail = |id: &str, reason| refused(context, id, ErrorKind::Sources(reason));
+    let chip = evidence.source_ids();
+    let mut held = BTreeMap::new();
+    for placed in units.values() {
+        let directory = placed.directory.as_str();
+        for source in placed.unit.sources() {
+            let id = source.id.as_str();
+            if chip.contains(id) {
+                return Err(fail(
+                    id,
+                    format!("{directory} holds it, and so does the chip's evidence"),
+                ));
+            }
+            if let Some((other, text)) = held.insert(id, (directory, source))
+                && text != source
+            {
+                return Err(fail(
+                    id,
+                    format!("{other} and {directory} hold it with two texts"),
+                ));
+            }
+        }
+    }
+    let ids = chip
+        .into_iter()
+        .chain(held.into_keys())
+        .map(str::to_owned)
+        .collect::<BTreeSet<_>>();
+    for range in &evidence.ranges {
+        if let Some(id) = range.sources.iter().find(|id| !ids.contains(*id)) {
+            return Err(fail(
+                id,
+                format!(
+                    "the evidence range {} cites it, and nothing holds it",
+                    range.name
+                ),
+            ));
+        }
+    }
+    Ok(ids)
 }
 
 /// Whether the mux of `role` stands before `clock`: the clock's one selector has its name, and one
@@ -515,21 +642,56 @@ fn stands_before(role: &str, clock: &str) -> bool {
 /// An instance of a unit binds exactly what the unit asks for: each clock
 /// and reset role and the source of each interrupt output once, and a mux
 /// only before a clock it asks for. The unit's words control no other
-/// block, and every hart reaches the same ones.
+/// block. An instance is hart-local where its unit is, and nowhere else: it
+/// binds each role once for each hart, by the role's name with the hart's
+/// number behind it.
 fn check_units(
     context: Context<'_>,
     root: &RootFile,
     units: &BTreeMap<String, PlacedUnit>,
+    harts: u32,
 ) -> Result<(), Error> {
     for instance in &root.instances {
-        let Some(placed) = units.get(&instance.block_type) else {
+        let Some((of, placed)) = instance
+            .block
+            .type_name()
+            .and_then(|of| units.get(of).map(|placed| (of, placed)))
+        else {
             continue;
         };
+        let context = Context {
+            path: &instance.file,
+            ..context
+        };
         let fail = |reason: String| refused(context, &instance.name, ErrorKind::Unit(reason));
-        if instance.hart_local.is_some() {
-            return Err(fail("a unit's instance is not hart-local".to_owned()));
+        match (instance.hart_local.is_some(), placed.unit.hart_local()) {
+            (true, false) => {
+                return Err(fail(format!(
+                    "is hart-local, and the owners of {} do not say their hart",
+                    of
+                )));
+            }
+            (false, true) => {
+                return Err(fail(format!(
+                    "is every hart's, and each hart has its own of {}",
+                    of
+                )));
+            }
+            (true, true) | (false, false) => {}
         }
         let inputs = placed.unit.inputs();
+        // The roles as the instance names them.
+        let each = |roles: &[String]| -> Vec<String> {
+            if placed.unit.hart_local() {
+                roles
+                    .iter()
+                    .flat_map(|role| (0..harts).map(move |hart| format!("{role}{hart}")))
+                    .collect()
+            } else {
+                roles.to_vec()
+            }
+        };
+        let asked_clocks = each(&inputs.clocks);
         let roles = |links: &'_ [Control]| {
             links
                 .iter()
@@ -540,17 +702,17 @@ fn check_units(
         let mut clocks = roles(&instance.clocks);
         clocks.extend(instance.ungated.iter().map(|row| row.role.clone()));
         for (what, asked, links) in [
-            ("clock", &inputs.clocks, clocks),
-            ("reset", &inputs.resets, roles(&instance.resets)),
-            ("power", &inputs.powers, roles(&instance.powers)),
-            ("condition", &inputs.conditions, conditions.collect()),
+            ("clock", &asked_clocks, clocks),
+            ("reset", &each(&inputs.resets), roles(&instance.resets)),
+            ("power", &each(&inputs.powers), roles(&instance.powers)),
+            ("condition", &each(&inputs.conditions), conditions.collect()),
         ] {
             let mut bound = BTreeSet::new();
             for role in &links {
                 if !asked.contains(role) {
                     return Err(fail(format!(
                         "binds the {what} {role}, which {} does not ask for",
-                        instance.block_type
+                        of
                     )));
                 }
                 bound.insert(role.as_str());
@@ -558,19 +720,18 @@ fn check_units(
             if let Some(unbound) = asked.iter().find(|role| !bound.contains(role.as_str())) {
                 return Err(fail(format!(
                     "leaves the {what} {unbound} of {} unbound",
-                    instance.block_type
+                    of
                 )));
             }
         }
         if let Some(mux) = instance.muxes.iter().find(|mux| {
-            !inputs
-                .clocks
+            !asked_clocks
                 .iter()
                 .any(|clock| stands_before(&mux.role, clock))
         }) {
             return Err(fail(format!(
                 "binds the mux {} before no clock of {}",
-                mux.role, instance.block_type
+                mux.role, of
             )));
         }
         for output in placed.unit.outputs() {
@@ -585,7 +746,7 @@ fn check_units(
             if sources != 1 {
                 return Err(fail(format!(
                     "binds {sources} interrupt sources to the output {} of {}, not one",
-                    output.name, instance.block_type
+                    output.name, of
                 )));
             }
         }
@@ -603,11 +764,13 @@ fn check_units(
         let of = field
             .split_once('.')
             .map_or(field, |(instance, _)| instance);
-        if root
-            .instances
-            .iter()
-            .any(|instance| instance.name == of && units.contains_key(&instance.block_type))
-        {
+        if root.instances.iter().any(|instance| {
+            instance.name == of
+                && instance
+                    .block
+                    .type_name()
+                    .is_some_and(|name| units.contains_key(name))
+        }) {
             return Err(refused(
                 context,
                 field,
@@ -775,6 +938,10 @@ fn check_instances(
 ) -> Result<(), Error> {
     let mut ranges = Vec::new();
     for instance in &root.instances {
+        let context = Context {
+            path: &instance.file,
+            ..context
+        };
         let fail = |kind: ErrorKind| refused(context, &instance.name, kind);
         check_name(&instance.name, false).map_err(|kind| fail(kind.into()))?;
         if !names.insert(instance.name.clone()) {
@@ -782,16 +949,23 @@ fn check_instances(
                 mmio::ErrorKind::Duplicate(format!("instance {}", instance.name)).into(),
             ));
         }
-        let block_type = types
-            .get(&instance.block_type)
-            .ok_or_else(|| fail(ErrorKind::UnknownType(instance.block_type.clone())))?;
-        if block_type.space() != Space::Mmio {
-            return Err(fail(ErrorKind::WrongSpace {
-                block_type: instance.block_type.clone(),
-                expected: Space::Mmio.label(),
-                found: block_type.space().label(),
-            }));
-        }
+        // Nothing is known of an unread one's registers, so nothing of it is checked.
+        let block_type = match &instance.block {
+            Block::Unread(_) => None,
+            Block::Type(name) => {
+                let block_type = types
+                    .get(name)
+                    .ok_or_else(|| fail(ErrorKind::UnknownType(name.to_owned())))?;
+                if block_type.space() != Space::Mmio {
+                    return Err(fail(ErrorKind::WrongSpace {
+                        block_type: name.clone(),
+                        expected: Space::Mmio.label(),
+                        found: block_type.space().label(),
+                    }));
+                }
+                Some(block_type)
+            }
+        };
         let extent = &instance.extent;
         let end = instance
             .base
@@ -817,11 +991,15 @@ fn check_instances(
             }
             context.sources(&instance.name, &hart_local.sources)?;
         }
-        if let Some(element) = block_type.elements.iter().find(|element| {
-            element
-                .end()
-                .is_none_or(|end| u64::from(end.get()) > extent.size)
-        }) {
+        if let Some(element) = block_type
+            .into_iter()
+            .flat_map(|of| &of.elements)
+            .find(|element| {
+                element
+                    .end()
+                    .is_none_or(|end| u64::from(end.get()) > extent.size)
+            })
+        {
             return Err(fail(ErrorKind::OutsideExtent(format!(
                 "{}.{}",
                 instance.name, element.name
@@ -914,12 +1092,22 @@ fn check_interrupts(
     }
     for interrupt in &root.interrupts {
         let fail = |kind: ErrorKind| refused(context, &interrupt.name, kind);
-        let block_type = root
+        context.sources(&interrupt.name, &interrupt.sources)?;
+        let instance = root
             .instances
             .iter()
             .find(|instance| instance.name == interrupt.instance)
-            .and_then(|instance| types.get(&instance.block_type))
             .ok_or_else(|| fail(ErrorKind::UnknownInstance(interrupt.instance.clone())))?;
+        // Who reads the block names its outputs: until then a source is the instance's and no more.
+        let Some(block_type) = instance.block.type_name().and_then(|of| types.get(of)) else {
+            if let Some(output) = &interrupt.output {
+                return Err(fail(ErrorKind::Output(format!(
+                    "{} is unread, so it has no output {output}",
+                    instance.name
+                ))));
+            }
+            continue;
+        };
         let outputs = &block_type.file.interrupt_outputs;
         match &interrupt.output {
             None if !outputs.is_empty() => {
@@ -955,7 +1143,6 @@ fn check_interrupts(
             }
             _ => {}
         }
-        context.sources(&interrupt.name, &interrupt.sources)?;
     }
     for interrupt in &root.unbound_interrupts {
         if interrupt.reason.trim().is_empty() {
@@ -1195,17 +1382,17 @@ fn expand(
     let placed = root
         .instances
         .iter()
-        .map(|instance| {
-            (
+        .filter_map(|instance| {
+            Some((
                 &instance.name,
-                &instance.block_type,
+                instance.block.type_name()?,
                 Placed::Mmio(instance.base),
-            )
+            ))
         })
         .chain(root.analog_i2c.instances.iter().map(|instance| {
             (
                 &instance.name,
-                &instance.block_type,
+                instance.block_type.as_str(),
                 Placed::Analog(instance.code),
             )
         }));
@@ -1213,7 +1400,7 @@ fn expand(
     for (instance, name, _) in placed.clone() {
         let block_type = types
             .get(name)
-            .ok_or_else(|| refused(context, instance, ErrorKind::UnknownType(name.clone())))?;
+            .ok_or_else(|| refused(context, instance, ErrorKind::UnknownType(name.to_owned())))?;
         for element in &block_type.elements {
             let fail = |kind: ErrorKind| refused(context, instance, kind);
             let register = block_type
@@ -1261,7 +1448,7 @@ fn expand(
             refused(
                 context,
                 instance,
-                ErrorKind::UnknownType(block_type.clone()),
+                ErrorKind::UnknownType(block_type.to_owned()),
             )
         })?;
         for element in &block_type.elements {

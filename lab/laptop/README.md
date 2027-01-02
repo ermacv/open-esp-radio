@@ -62,7 +62,8 @@ cargo stand phone check --laptop --security wpa3
 
 `LaptopOperation::Join` is the client of an access point until the operation stops, by the same code as the router
 ([`oer-lab-station`](../station/README.md)): WPA2 or WPA3, an address by DHCP or of its own. `LaptopOperation::Ping` sends
-echoes from its address there, beside that operation.
+echoes from its address there, beside that operation. `LaptopOperation::Try` tries to join for some seconds, and that it was
+refused is its result.
 
 **The host's other ways stay.** The laptop is the stand's wired host too, whose route into the router's station network
 goes by the cable. So the client's address has a table of its own: what leaves from that address goes by the radio, and

@@ -8,14 +8,19 @@
 //!     │  └─────────────────┘                                │          RetuneFailed
 //!     │                                                     │ stop            │ stop
 //!     └──────────────── a confirmed stop ◄────────────── Stopping ◄───────────┘
+//!
+//!             close (the gate closed)            wake
+//!  Running ─────────────► Closing ───► Asleep ─────────► Waking ───► Running
+//!                            │ failed    │ stop             │ failed
+//!                       RetuneFailed  Stopping         RetuneFailed
 //! ```
 //!
 //! Each position is a right: a value of no size, branded with the
 //! installation (`'id`), neither `Copy` nor `Clone`. A call that needs a
 //! position takes its right, and no call answers an error: a start that
 //! fails answers [`Stopped`] beside its [`StartFailure`], a retune that
-//! fails answers [`RetuneFailed`], which only a stop leaves, and a stop
-//! always ends in [`Stopped`].
+//! fails answers [`RetuneFailed`], which only a stop leaves, as do a close of RF and a
+//! waking of it, and a stop always ends in [`Stopped`].
 //!
 //! Only this crate builds a right. A port makes the next one from the one
 //! it was given with its [`PortKey`], which the installation's mint gives
@@ -59,8 +64,8 @@ right!(
     Starting
 );
 right!(
-    /// The radio runs: a confirmed start or retune, and nothing else makes one. A stop and a retune take
-    /// it. Lent, it is the proof that opens the gate ([`ShutGate::open`](crate::ShutGate::open)) and
+    /// The radio runs: a confirmed start, retune or waking, and nothing else makes one. A stop, a retune and a
+    /// close take it. Lent, it is the proof that opens the gate ([`ShutGate::open`](crate::ShutGate::open)) and
     /// lets the data flow, whose writes of keys, agreements and rules a stopped radio would lose.
     Running
 );
@@ -69,9 +74,22 @@ right!(
     Retuning
 );
 right!(
-    /// A retune failed: the radio does not run, and only a stop leaves
+    /// A retune failed, or a close of RF or a waking of it: the radio does not run, and only a stop leaves
     /// it. The data stays as it was, the opening with it.
     RetuneFailed
+);
+right!(
+    /// RF is being closed, the MAC quiet.
+    Closing
+);
+right!(
+    /// The radio sleeps: RF is closed on the channel that it ran on, the MAC is quiet, and the data stays as it was.
+    /// It is no [`Running`], so nothing opens the gate: that would send over a closed RF.
+    Asleep
+);
+right!(
+    /// RF is being woken.
+    Waking
 );
 right!(
     /// A stop in progress. It always ends in [`Stopped`].
@@ -110,7 +128,7 @@ impl<'id> Retired<'id> {
 }
 
 /// Where a stop begins: a start in progress, or an opened radio (running,
-/// a retune in progress or failed).
+/// a retune in progress or failed, asleep or on its way there and back).
 #[must_use = "a stop begins from it"]
 #[derive(Debug)]
 pub enum StopFrom<'id> {
@@ -120,8 +138,14 @@ pub enum StopFrom<'id> {
     Running(Running<'id>),
     /// A retune is in progress.
     Retuning(Retuning<'id>),
-    /// A retune failed.
+    /// A retune failed, or a close or a waking.
     RetuneFailed(RetuneFailed<'id>),
+    /// RF is being closed.
+    Closing(Closing<'id>),
+    /// RF is closed.
+    Asleep(Asleep<'id>),
+    /// RF is being woken.
+    Waking(Waking<'id>),
 }
 
 /// The port's authority to make the next right from the one it was given.
@@ -171,13 +195,52 @@ impl<'id> PortKey<'id> {
         RetuneFailed { brand }
     }
 
+    /// A close of RF began: the run rests.
+    pub const fn close(&self, running: Running<'id>) -> Closing<'id> {
+        let Running { brand } = running;
+        Closing { brand }
+    }
+
+    /// A close is confirmed: the radio sleeps.
+    pub const fn closed(&self, closing: Closing<'id>) -> Asleep<'id> {
+        let Closing { brand } = closing;
+        Asleep { brand }
+    }
+
+    /// A close failed: the radio does not run, until a stop.
+    pub const fn close_failed(&self, closing: Closing<'id>) -> RetuneFailed<'id> {
+        let Closing { brand } = closing;
+        RetuneFailed { brand }
+    }
+
+    /// A waking began.
+    pub const fn wake(&self, asleep: Asleep<'id>) -> Waking<'id> {
+        let Asleep { brand } = asleep;
+        Waking { brand }
+    }
+
+    /// A waking is confirmed: the radio runs on the channel that it fell asleep on.
+    pub const fn woken(&self, waking: Waking<'id>) -> Running<'id> {
+        let Waking { brand } = waking;
+        Running { brand }
+    }
+
+    /// A waking failed: the radio does not run, until a stop.
+    pub const fn wake_failed(&self, waking: Waking<'id>) -> RetuneFailed<'id> {
+        let Waking { brand } = waking;
+        RetuneFailed { brand }
+    }
+
     /// A stop began, from the position `from` names.
     pub fn stop(&self, from: StopFrom<'id>) -> Stopping<'id> {
         match from {
             StopFrom::Starting(Starting { brand })
             | StopFrom::Running(Running { brand })
             | StopFrom::Retuning(Retuning { brand })
-            | StopFrom::RetuneFailed(RetuneFailed { brand }) => Stopping { brand },
+            | StopFrom::RetuneFailed(RetuneFailed { brand })
+            | StopFrom::Closing(Closing { brand })
+            | StopFrom::Asleep(Asleep { brand })
+            | StopFrom::Waking(Waking { brand }) => Stopping { brand },
         }
     }
 
@@ -247,7 +310,7 @@ pub enum StartFailure {
     Channel,
 }
 
-/// Which level a retune failed at. The radio's own is none of them: it is up while the radio runs,
+/// Which level a retune failed at, a close of RF or a waking of it. The radio's own is none of them: it is up while the radio runs,
 /// and what fails in it asks for a stop.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RetuneCause {
@@ -255,6 +318,8 @@ pub enum RetuneCause {
     Mac,
     /// The new channel was not tuned.
     Channel,
+    /// RF was not closed, or not woken.
+    Rf,
 }
 
 /// A start's poll.
@@ -291,7 +356,25 @@ pub enum RetunePoll<'id> {
     Running(Running<'id>),
 }
 
-/// A retune that failed: the radio is opened and no longer tuned, and only
+/// The poll of a close of RF.
+#[derive(Debug)]
+pub enum ClosePoll<'id> {
+    /// Still in progress, as in [`RetunePoll::Pending`].
+    Pending(Closing<'id>),
+    /// RF is closed.
+    Asleep(Asleep<'id>),
+}
+
+/// The poll of a waking.
+#[derive(Debug)]
+pub enum WakePoll<'id> {
+    /// Still in progress, as in [`RetunePoll::Pending`].
+    Pending(Waking<'id>),
+    /// The radio runs again, on the channel that it fell asleep on.
+    Running(Running<'id>),
+}
+
+/// A retune that failed, or a close or a waking: the radio is opened and no longer tuned, and only
 /// a stop leaves it.
 #[derive(Debug)]
 pub struct RetuneFailure<'id> {
@@ -414,6 +497,42 @@ pub trait RadioPort<'id>: PortBase<'id> {
         cx: &mut core::task::Context<'_>,
         now: oer_portable_time_values::Instant,
     ) -> Result<RetunePoll<'id>, RetuneFailure<'id>>;
+
+    /// Begin to close RF under the running radio: its MAC goes quiet and RF off, on the channel that it runs on. The gate
+    /// is shut, as for a retune, and nothing opens it before the waking's end, for there is no
+    /// [`Running`] till then. The data stays as it is: links, keys, agreements and receive rules.
+    fn sleep(
+        &mut self,
+        running: Running<'id>,
+        now: oer_portable_time_values::Instant,
+    ) -> Closing<'id>;
+
+    /// Poll the way to sleep.
+    ///
+    /// # Errors
+    ///
+    /// The close failed: the radio opened and untuned, and the cause.
+    fn poll_sleep(
+        &mut self,
+        closing: Closing<'id>,
+        cx: &mut core::task::Context<'_>,
+        now: oer_portable_time_values::Instant,
+    ) -> Result<ClosePoll<'id>, RetuneFailure<'id>>;
+
+    /// Begin to wake RF, on the channel that it was closed on, which the port knows.
+    fn wake(&mut self, asleep: Asleep<'id>, now: oer_portable_time_values::Instant) -> Waking<'id>;
+
+    /// Poll a waking.
+    ///
+    /// # Errors
+    ///
+    /// The waking failed: the radio opened and untuned, and the cause.
+    fn poll_wake(
+        &mut self,
+        waking: Waking<'id>,
+        cx: &mut core::task::Context<'_>,
+        now: oer_portable_time_values::Instant,
+    ) -> Result<WakePoll<'id>, RetuneFailure<'id>>;
 
     /// Begin the radio's stop from a start in progress or an opened radio.
     fn stop(&mut self, right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id>;

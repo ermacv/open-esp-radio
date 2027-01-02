@@ -73,10 +73,13 @@ mod first_data;
 mod gathers;
 pub(super) mod grants;
 mod group;
+mod idles;
 mod lists;
 mod moves;
 mod next;
+mod one_speaks;
 mod one_stops;
+mod quiet;
 mod rates;
 pub(super) mod receive;
 mod renewal;
@@ -445,14 +448,12 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Net<Grant<ModelRoom, 
         self.waiting = stay.into();
     }
 
-    fn raised(&mut self) -> QueueSet<PEERS> {
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
         self.took = Took::Raised;
         self.fresh.clear();
-        let mut raised = QueueSet::EMPTY;
         for (peer, priority) in self.raised.drain(..) {
-            raised.insert(QueueId::new(Peer::new(peer).unwrap(), priority));
+            into.insert(QueueId::new(Peer::new(peer).unwrap(), priority));
         }
-        raised
     }
 
     type Way<'n>
@@ -903,6 +904,10 @@ pub(super) fn access_point_address() -> IndividualAddress {
     IndividualAddress::new(Eui48::new(ACCESS_POINT_ADDRESS)).unwrap()
 }
 
+pub(super) fn access_point_network() -> NamedBss {
+    NamedBss::alone(access_point_address()).unwrap()
+}
+
 /// It reads a unit as it comes, and lets it go before the engine's next turn: one ticket is enough.
 type Desk = UnitDesk<(), 1>;
 
@@ -1282,8 +1287,18 @@ pub(super) mod rules {
         StationReceive::OtherBssManagement
     }
 
+    /// Of a station that joins the tests' access point.
+    pub fn joins() -> StationReceive<ModelCaps> {
+        StationReceive::Bss {
+            network: super::access_point_network(),
+            filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER)
+                .expect("the model receives its members"),
+        }
+    }
+
     pub fn access_point() -> AccessPointReceive<ModelCaps> {
-        let filter = SupportedFilter::new(ReceiveRule::BSS_MEMBER);
+        let rules = ReceiveRule::BSS_MEMBER.union(ReceiveRule::Keyless.set());
+        let filter = SupportedFilter::new(rules);
         AccessPointReceive {
             filter: filter.expect("the model receives its members"),
         }
@@ -1516,7 +1531,7 @@ fn remove_key<'id, const LENT: usize>(
 /// no write waits.
 fn transmit_key<const LENT: usize>(engine: &StationEngine<'_, '_, LENT>) -> bool {
     match &engine.data {
-        Data::Flowing => engine.parts.0.keys[0].is() == KeyIs::Installed,
+        Data::Flowing => engine.parts.0.keys.place(Index::residue(0)).is() == KeyIs::Installed,
         Data::Stopped | Data::Rested => false,
     }
 }
@@ -2957,7 +2972,7 @@ fn a_halt_with_a_key_installed_rests_its_place_empty_and_the_second_run_installs
         assert_eq!(key_ends(&around), [KeyWritten::Installed]);
         halt(&mut *engine, &mut around, &mut right);
         assert_eq!(
-            engine.parts.0.keys[0].is(),
+            engine.parts.0.keys.place(Index::residue(0)).is(),
             KeyIs::Empty,
             "the place rests empty"
         );

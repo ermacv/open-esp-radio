@@ -173,7 +173,8 @@ fn the_parts_stand_in_the_records_order() {
             "runtime-frames.txt",
             "interrupt-reachability.txt",
             "interrupt-stack-profile.txt",
-            "runtime-hot-reach.txt",
+            "runtime-sram-reach.txt",
+            "runtime-path.txt",
             "interrupt-stack.txt",
             "interrupt-placement.txt",
             "runtime-stack.txt",
@@ -210,6 +211,7 @@ fn copies() -> Part {
         copies: copies::Copies {
             entries: Vec::new(),
             roots: None,
+            limit: 512,
             sites: Vec::new(),
             paths: Vec::new(),
         },

@@ -17,6 +17,7 @@ use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{
     First, Gives, GivesPlaces, OnItsOwnHart, Receives as _, Sends as _,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_network_contracts_ethernet::{
     CopyPlace, FramePort, FrameSource as _, LinkState, PortWakes as _, Priority, Reaches, Way,
@@ -123,7 +124,7 @@ fn the_next_ends_know_no_link_of_the_last() {
         );
         assert_eq!(port.link().state, LinkState::Down);
         assert_eq!(port.raise(station(5), voice()), Way::Nowhere);
-        radio.linked(peer(0), Eui48::BROADCAST, Duration::ZERO);
+        radio.linked(peer(2), Eui48::BROADCAST, Duration::ZERO);
         radio.linked(peer(1), station(5), Duration::ZERO);
         let _links = port.register(&mut Context::from_waker(Waker::noop()));
         assert_eq!(port.link().state, LinkState::Up);
@@ -156,8 +157,9 @@ fn look(port: &mut Port) -> Poll<()> {
 
 /// What the engine takes at an intake: each peer and priority.
 fn raised(radio: &mut Radio) -> Vec<(u8, u8)> {
-    radio
-        .raised()
+    let mut raised = QueueSet::EMPTY;
+    radio.raised(&mut raised);
+    raised
         .each()
         .map(|queue| (queue.peer().to_u8(), queue.tid().value()))
         .collect()

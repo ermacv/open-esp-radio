@@ -4,7 +4,9 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_ieee80211_wire::element::{ElementId, ElementIdExtension, Elements};
 use oer_protocols_ieee80211_wire::frame::{AddressFields, FrameType, ManagementSubtype};
 use oer_protocols_ieee80211_wire::he::HePhyCapabilities;
+use oer_protocols_ieee80211_wire::management::{AidField, AssociationId};
 use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
+use oer_protocols_ieee80211_wire::security::rsn::{RsnCapabilities, RsnElement};
 use oer_protocols_ieee80211_wire::status::StatusCode;
 
 use crate::pcap::{Records, Refusal};
@@ -19,6 +21,8 @@ const HEADERS: [usize; 2] = [24, 26];
 const ASSOCIATION_REQUEST: usize = HEADERS[0] + 4;
 /// The octets before the status of an Association Response: its header and its capabilities (9.3.3.6).
 const RESPONSE_STATUS: usize = HEADERS[0] + 2;
+/// Those before its identifier.
+const RESPONSE_ASSOCIATION: usize = RESPONSE_STATUS + 2;
 /// Those of an Association Response: its header, its capabilities, its status and its identifier (9.3.3.6).
 const ASSOCIATION_RESPONSE: usize = HEADERS[0] + 6;
 /// SAE's Authentication Algorithm Number (IEEE Std 802.11-2024, 9.4.1.1).
@@ -40,6 +44,8 @@ pub struct Joining {
     pub open: Ways,
     /// EAPOL in the open: Messages 1 to 4 of the first handshake.
     pub eapol: Ways,
+    /// Those of them that are QoS Data.
+    pub eapol_of_a_tid: Ways,
     /// The first three octets of the Extended RSN Capabilities that its last Association Request had in an RSNXE,
     /// those that it had not as zeroes (IEEE Std 802.11-2024, 9.4.2.240); none of a request without one.
     pub asks: Option<[u8; 3]>,
@@ -47,9 +53,15 @@ pub struct Joining {
     /// Specification 4.0, 15.2.2); none of a request that names none.
     #[serde(skip)]
     pub selection: Option<RsnVariant>,
+    /// The RSN Capabilities that the RSN element of that request has (IEEE Std 802.11-2024, 9.4.2.23.4); none of a
+    /// request without the field.
+    #[serde(skip)]
+    pub capabilities: Option<RsnCapabilities>,
     /// Its last Association Request, and the last response to it.
     pub request: Option<Request>,
     pub response: Option<Response>,
+    /// The identifier that the last response that took it gave it (9.4.1.8).
+    pub association: Option<u16>,
     /// Its Association Responses that put it off: refused for now, with a time to come again
     /// (IEEE Std 802.11-2024, 11.3.5.3).
     pub put_off: usize,
@@ -70,6 +82,8 @@ pub struct Request {
     pub ul_mu_power: Option<[u8; 11]>,
 }
 
+/// The status of a response that takes the station.
+const TAKEN: u16 = StatusCode::SUCCESS.value();
 /// The status of a response that names a time to come again.
 const PUT_OFF: u16 = StatusCode::REFUSED_TEMPORARILY.value();
 
@@ -160,6 +174,9 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                 heard.request = Some(request(behind(ASSOCIATION_REQUEST)));
                 heard.selection = Elements::new(behind(ASSOCIATION_REQUEST))
                     .find_map(|element| RsnVariant::selected(element.bytes));
+                heard.capabilities = Elements::new(behind(ASSOCIATION_REQUEST))
+                    .find(|element| element.id == ElementId::RSN)
+                    .and_then(|element| RsnElement::parse(element.bytes).ok()?.capabilities());
                 heard.asks = Elements::new(behind(ASSOCIATION_REQUEST))
                     .find(|element| element.id == ElementId::RSNX)
                     .map(|element| {
@@ -177,6 +194,12 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                         status: u16::from_le_bytes(*status),
                         basic_he: basic_he(behind(ASSOCIATION_RESPONSE)),
                     });
+                if heard.response.is_some_and(|said| said.status == TAKEN) {
+                    heard.association = behind(RESPONSE_ASSOCIATION)
+                        .first_chunk()
+                        .and_then(|field| AssociationId::from_field(AidField::from_bytes(*field)))
+                        .map(AssociationId::value);
+                }
                 if heard.response.is_some_and(|said| said.status == PUT_OFF) {
                     heard.put_off = heard.put_off.saturating_add(1);
                 }
@@ -188,6 +211,9 @@ pub fn joining(octets: &[u8], station: Eui48) -> Result<Joining, Refusal> {
                         .any(|&header| behind(header).starts_with(&EAPOL)) =>
             {
                 way(&mut heard.eapol);
+                if control.qos() {
+                    way(&mut heard.eapol_of_a_tid);
+                }
             }
             _ => {}
         }

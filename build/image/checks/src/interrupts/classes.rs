@@ -28,7 +28,7 @@ pub(super) fn strict_throughout(class: Option<Class>) -> bool {
 }
 
 /// Whether a level of `class` polls tasks: its code beyond its task polls is
-/// task code, which may lie in PSRAM, its hot path in SRAM by `#[hot]`.
+/// task code, which may lie in PSRAM, what must run without the cache in SRAM by `#[uncached]`.
 pub(super) fn polls_tasks(class: Option<Class>) -> bool {
     matches!(class, Some(Class::LevelTask))
 }

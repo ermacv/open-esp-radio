@@ -3,11 +3,13 @@
 
 use std::net::Ipv4Addr;
 
-use oer_lab_records::phone::{PhoneEchoes, PhoneLink, PhoneSecurity, PhoneWifi};
+use oer_lab_records::phone::{
+    PhoneCountry, PhoneEchoes, PhoneHears, PhoneLink, PhoneSecurity, PhoneWifi,
+};
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
-use crate::script::{Name, Spot};
+use crate::script::Name;
 
 fn unread(what: &str, text: &str) -> String {
     format!(
@@ -72,115 +74,55 @@ pub fn state(text: &str, ours: &[Name]) -> Result<PhoneWifi> {
     }))
 }
 
-/// What [`crate::script::saved`] answered: the number, or that the phone has no such network.
-///
-/// # Errors
-/// It is of another form, or the phone has several of that name.
-pub fn saved(text: &str) -> Result<Option<u32>> {
-    match text.trim_end() {
-        "" => Ok(None),
-        number => number
-            .parse()
-            .map(Some)
-            .map_err(|_| unread("list of networks", text)),
-    }
-}
-
-/// A rectangle of the screen.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Bounds {
-    left: u16,
-    top: u16,
-    right: u16,
-    bottom: u16,
-}
-
-impl Bounds {
-    /// `[left,top][right,bottom]`.
-    fn read(text: &str) -> Option<Self> {
-        let (first, second) = text
-            .strip_prefix('[')?
-            .strip_suffix(']')?
-            .split_once("][")?;
-        let corner = |text: &str| {
-            let (x, y) = text.split_once(',')?;
-            Some((x.parse::<u16>().ok()?, y.parse::<u16>().ok()?))
-        };
-        let ((left, top), (right, bottom)) = (corner(first)?, corner(second)?);
-        (left < right && top < bottom).then_some(Self {
-            left,
-            top,
-            right,
-            bottom,
-        })
-    }
-
-    pub fn middle(self) -> Spot {
-        self.at(1, 2)
-    }
-
-    /// In the middle of its width, `part` of `of` down its height.
-    pub fn at(self, part: u16, of: u16) -> Spot {
-        let down = u32::from(self.bottom.abs_diff(self.top))
-            .saturating_mul(part.into())
-            .checked_div(of.into())
-            .and_then(|down| u16::try_from(down).ok())
-            .unwrap_or(0);
-        Spot {
-            x: self.left.midpoint(self.right),
-            y: self.top.saturating_add(down).min(self.bottom),
-        }
-    }
-}
-
-/// What is on the phone's screen.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Screen {
-    /// Not the Wi-Fi settings.
-    Elsewhere,
-    Settings(Sought),
-}
-
-/// Where what we look for in the settings is, if it is there.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct Sought {
-    pub row: Option<Bounds>,
-    /// A text that has our network's name in it.
-    pub named: Option<Bounds>,
-    pub key: Option<Bounds>,
-    pub join: Option<Bounds>,
-    pub list: Option<Bounds>,
-}
-
-/// What [`crate::script::look`] answered.
+/// What [`crate::script::offered`] answered.
 ///
 /// # Errors
 /// It is of another form.
-pub fn screen(text: &str) -> Result<Screen> {
-    let refused = || unread("screen", text);
-    let mut lines = text.lines().map(str::trim_end);
-    match lines.next() {
-        Some("elsewhere") => return Ok(Screen::Elsewhere),
-        Some("settings") => {}
-        Some(_) | None => return Err(refused()),
+pub fn offered(text: &str) -> Result<bool> {
+    match text.trim_end() {
+        "" => Ok(false),
+        "offered" => Ok(true),
+        _ => Err(unread("list of offers", text)),
     }
-    let mut sought = Sought::default();
-    for line in lines {
-        let (what, bounds) = line.split_once(' ').ok_or_else(refused)?;
-        let place = match what {
-            "row" => &mut sought.row,
-            "named" => &mut sought.named,
-            "key" => &mut sought.key,
-            "join" => &mut sought.join,
-            "list" => &mut sought.list,
-            _ => return Err(refused()),
-        };
-        // The first of a kind, from the top of the screen on. One that is scrolled out of sight has no height.
-        if place.is_none() {
-            *place = Bounds::read(bounds);
-        }
+}
+
+/// What [`crate::script::COUNTRY`] answered.
+///
+/// # Errors
+/// It is no code of two letters or digits.
+pub fn country(text: &str) -> Result<PhoneCountry> {
+    let code = text.trim_end();
+    if code.len() == 2 && code.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        Ok(PhoneCountry {
+            code: code.to_owned(),
+        })
+    } else {
+        Err(unread("country", text))
     }
-    Ok(Screen::Settings(sought))
+}
+
+/// What [`crate::script::hears`] answered: the nearest of its access points.
+///
+/// # Errors
+/// It is of another form.
+pub fn hears(text: &str) -> Result<PhoneHears> {
+    let refused = || unread("scan", text);
+    let heard = text
+        .lines()
+        .map(|line| {
+            let (frequency, level) = line.trim_end().split_once(' ').ok_or_else(refused)?;
+            let frequency = frequency.parse::<u16>().map_err(|_| refused())?;
+            let level = level.parse::<i16>().map_err(|_| refused())?;
+            Ok((level, frequency))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(heard
+        .into_iter()
+        .max()
+        .map_or(PhoneHears::Nothing, |(dbm, frequency_mhz)| PhoneHears::It {
+            frequency_mhz,
+            dbm,
+        }))
 }
 
 /// What [`crate::script::ping`] answered.

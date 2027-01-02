@@ -21,7 +21,8 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/settle" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
@@ -38,9 +39,3 @@ workspace = true
 console = "hil"
 instrumentation = ["profile"]
 harts = { boot = {}, 1 = {} }
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

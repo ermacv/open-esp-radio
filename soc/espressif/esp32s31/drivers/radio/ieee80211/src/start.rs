@@ -1,4 +1,4 @@
-//! The MAC's cold preparation with its wait: the HAL's three parts ([`ResetMac::begin_cold_start`],
+//! The MAC's cold preparation with its wait: the unit's three parts ([`ResetMac::begin_cold_start`],
 //! [`StartingMac::look`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::StartingMac::look),
 //! [`ReadyMac::configure`](oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ReadyMac::configure)),
 //! and between the first two the time that its caller gives the ready edge ([`Preparing`]). The port

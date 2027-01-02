@@ -12,7 +12,7 @@ use oer_portable_memory_hand_over::{AffineSpscQueue, Lending};
 use oer_protocols_ieee80211_contracts_lower_mac::{Rest, Signal};
 
 use super::{Ended as ServerEnded, Serving};
-use crate::{PortEnds, RingOutcome, ServedRing, Service};
+use crate::{PortEnds, ServedRing, Service};
 
 /// What the ring was asked, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -187,7 +187,7 @@ fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
         running.serve();
         assert_eq!(give_back(&port), 2);
         assert_eq!(running.went_up(), Rest::Signal, "none is");
-        assert_eq!(running.needs_stop(), Signal::Quiet);
+        assert_eq!(running.anomaly(), None);
         let stopped = running.stop(&port);
         assert_eq!(
             *levers.log.borrow(),
@@ -198,11 +198,9 @@ fn the_ports_task_serves_its_ring_between_a_start_and_a_stop() {
             at: rests,
             ring: rang,
             record,
-            outcome,
             ..
         } = stopped;
         assert_eq!((record.entries, record.rebound), (2, 6));
-        assert_eq!(outcome, RingOutcome::Stopped);
         (at, ring) = (rests, rang);
     }
 }
@@ -221,7 +219,7 @@ fn a_ring_that_stands_for_a_long_place_says_so_and_no_longer() {
         for _ in 0..2 {
             assert_eq!(running.wants_place(), stands, "{lacks}");
         }
-        assert_eq!(running.needs_stop(), Signal::Quiet);
+        assert_eq!(running.anomaly(), None);
         let rest = match stands {
             Signal::Raised => Rest::Round,
             Signal::Quiet => Rest::Signal,
@@ -243,8 +241,8 @@ fn a_stop_brings_home_what_nobody_read() {
     assert_eq!(give_back(&port), 0, "nothing is left to read");
 }
 
-/// After an anomaly the port's task serves nothing, asks for no round, and says until its stop that
-/// it needs one. The stop tells the anomaly, and the next run knows nothing of it.
+/// After an anomaly the port's task serves nothing and asks for no round, and hands the anomaly over once. The next run
+/// knows nothing of it.
 #[test]
 fn nothing_is_served_after_an_anomaly_until_the_next_start() {
     let levers = Levers::default();
@@ -254,24 +252,20 @@ fn nothing_is_served_after_an_anomaly_until_the_next_start() {
     running.serve();
     *levers.anomaly.borrow_mut() = false;
     *levers.pending.borrow_mut() = 1;
-    for _ in 0..2 {
+    for told in [Some(Anomaly::Length { word: 0xbad }), None] {
         // That the MAC goes on receiving forgets nothing.
         running.came();
         running.look();
         running.serve();
         assert_eq!(give_back(&port), 0);
-        assert_eq!(running.needs_stop(), Signal::Raised);
+        assert_eq!(running.anomaly(), told);
         assert_eq!(running.went_up(), Rest::Signal);
     }
     let stopped = running.stop(&port);
-    assert_eq!(
-        stopped.outcome,
-        RingOutcome::AfterAnomaly(Anomaly::Length { word: 0xbad })
-    );
     assert_eq!(stopped.record.entries, 1);
     let ServerEnded { at, ring, .. } = stopped;
     let mut running = Serving::start(at, ring, Enabled);
-    assert_eq!(running.needs_stop(), Signal::Quiet);
+    assert_eq!(running.anomaly(), None);
     running.serve();
     assert_eq!(give_back(&port), 1);
 }

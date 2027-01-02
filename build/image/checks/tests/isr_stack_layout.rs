@@ -15,7 +15,7 @@ use std::{
 };
 
 use oer_build_chip_render::parts::Purpose;
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use object::{
     Architecture, BinaryFormat, Endianness, Object as _, ObjectSection as _, ObjectSymbol as _,
@@ -64,15 +64,28 @@ fn link_stacks(
     )
 }
 
-/// [`link_stacks`] with the task stacks' guards `task_guards`, of a runtime whose code watches the guards that
-/// `watched` marks.
+/// [`link_whole`] of no function but the entries.
 fn link_guarded(
     allocations: &[u32],
     tasks: &[u32],
     guards: &[u32],
     task_guards: &[u32],
+    watched: (Purpose, &[&str]),
+    origin: u32,
+) -> Result<Vec<u8>, String> {
+    let stacks = [allocations, tasks, guards, task_guards];
+    link_whole(stacks, watched, origin, (&[], [&[], &[]]))
+}
+
+/// [`link_stacks`] with the task stacks' guards `task_guards`, of a runtime whose code watches the guards that
+/// `watched` marks.
+///
+/// It has `functions` of its own, each in its section, and the lists of a path `lists`.
+fn link_whole(
+    [allocations, tasks, guards, task_guards]: [&[u32]; 4],
     (purpose, watched): (Purpose, &[&str]),
     origin: u32,
+    (functions, lists): (&[&str], [&[String]; 2]),
 ) -> Result<Vec<u8>, String> {
     let harts = allocations.len() as u32;
     assert_eq!(tasks.len(), allocations.len());
@@ -104,9 +117,7 @@ fn link_guarded(
             .collect(),
         strict: oer_build_chip_render::parts::Strict::default(),
     };
-    // The image takes hot level 1: the fixture's level-2 function stays
-    // with ordinary code.
-    let script = runtime_link(&facts, harts, 1, &data);
+    let script = runtime_link(&facts, harts, &data, lists);
 
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text._start".to_vec(), SectionKind::Text);
@@ -121,6 +132,24 @@ fn link_guarded(
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
+    for function in functions {
+        let section = object.add_section(
+            Vec::new(),
+            format!(".text.{function}").into_bytes(),
+            SectionKind::Text,
+        );
+        object.append_section_data(section, &0x00008067_u32.to_le_bytes(), 4);
+        object.add_symbol(Symbol {
+            name: function.as_bytes().to_vec(),
+            value: 0,
+            size: 4,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+    }
     for mark in watched {
         object.add_symbol(Symbol {
             name: mark.as_bytes().to_vec(),
@@ -147,23 +176,6 @@ fn link_guarded(
         section: SymbolSection::Section(trap),
         flags: SymbolFlags::None,
     });
-    for (section, symbol) in [
-        (&b".hot.1.text.fixture::taken"[..], &b"taken"[..]),
-        (b".hot.2.text.fixture::not_taken", b"not_taken"),
-    ] {
-        let hot = object.add_section(Vec::new(), section.to_vec(), SectionKind::Text);
-        object.append_section_data(hot, &0x00008067_u32.to_le_bytes(), 4);
-        object.add_symbol(Symbol {
-            name: symbol.to_vec(),
-            value: 0,
-            size: 4,
-            kind: SymbolKind::Text,
-            scope: SymbolScope::Linkage,
-            weak: false,
-            section: SymbolSection::Section(hot),
-            flags: SymbolFlags::None,
-        });
-    }
     let isr = object.add_section(Vec::new(), b".isr.text".to_vec(), SectionKind::Text);
     object.append_section_data(isr, &0x00008067_u32.to_le_bytes(), 4);
     let bss = object.add_section(
@@ -176,7 +188,7 @@ fn link_guarded(
     let output = directory.join("runtime.elf");
 
     let mut command = Command::new(
-        oer_build_repository_toolchain::lld(oer_os_process::Parent::test_owner()).unwrap(),
+        oer_build_repository_toolchain::lld(oer_host_os_process::Parent::test_owner()).unwrap(),
     );
     command
         .current_dir(build::root())
@@ -217,30 +229,6 @@ fn exact_noload_stacks_precede_isr_code_and_leave_only_state_in_critical_bss() {
             assert_eq!(elf.section_by_name(".critical.bss").unwrap().size(), 64);
         }
     }
-}
-
-#[test]
-fn the_hot_levels_an_image_takes_load_in_sram_and_the_others_with_ordinary_code() {
-    let bytes = link(1, &[32768], 0x20000000).unwrap();
-    let elf = object::File::parse(&*bytes).unwrap();
-    let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
-    let section = |name: &str| elf.section_by_name(name).unwrap();
-    let level = section(".hot.1.text");
-    assert_eq!(address("taken"), level.address());
-    assert!(address("__runtime_hot_text_start") <= level.address());
-    assert_eq!(
-        address("__runtime_hot_text_end"),
-        level.address() + level.size()
-    );
-    let text = section(".text");
-    assert!((text.address()..text.address() + text.size()).contains(&address("not_taken")));
-    assert!(elf.section_by_name(".hot.2.text").is_none());
-    // One copy at start: the levels load at the hot code's offset (the
-    // script asserts it), so the load image is as long as the code.
-    assert_eq!(
-        address("__runtime_hot_text_load_end") - address("__runtime_hot_text_load_start"),
-        address("__runtime_hot_text_end") - address("__runtime_hot_text_start")
-    );
 }
 
 #[test]
@@ -517,4 +505,36 @@ fn an_omitted_guard_links_without_dividing_by_zero_or_reserving_guard_storage() 
         32768
     );
     Ok(())
+}
+
+/// The functions of an image's path lie as its two lists say, whatever the order of the objects, and one that the link
+/// does not have is none; what no list names lies behind them.
+#[test]
+fn a_path_lies_in_the_order_of_its_lists() {
+    let origin = 0x20000000;
+    let list = |names: &[&str]| names.iter().map(|of| (*of).to_owned()).collect::<Vec<_>>();
+    let (sram, order) = (list(&["last", "first"]), list(&["third", "gone", "second"]));
+    let functions = ["first", "other", "second", "third", "last"];
+    let linked = |lists: [&[String]; 2]| {
+        let bytes = link_whole(
+            [&[32768], &[8192], &[4096], &[0]],
+            (Purpose::Image, &[]),
+            origin,
+            (&functions, lists),
+        )
+        .unwrap();
+        let elf = object::File::parse(&*bytes).unwrap();
+        functions.map(|name| elf.symbol_by_name(name).unwrap().address())
+    };
+    let [first, other, second, third, last] = linked([&sram, &order]);
+    let in_sram =
+        |address: u64| (u64::from(origin)..u64::from(origin) + 0x8_0000).contains(&address);
+    assert!(
+        in_sram(last) && last < first && in_sram(first),
+        "{last:#x} {first:#x}"
+    );
+    assert!(!in_sram(third) && third < second && second < other);
+    // Without a list nothing of them is in the SRAM, and the order is the objects'.
+    let plain = linked([&[], &[]]);
+    assert!(plain.is_sorted() && !plain.into_iter().any(in_sram));
 }

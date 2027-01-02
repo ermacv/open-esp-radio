@@ -133,6 +133,7 @@ impl EthernetFrame for Held {
 }
 
 impl FramePort for Wire {
+    const STATIONS: usize = 0;
     fn priority(_: Dscp) -> Priority {
         Priority::BEST_EFFORT
     }
@@ -362,6 +363,7 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
             producer: (),
             diagnostics: (),
             seats,
+            names: (),
         },
         Group::shared(),
         lanes,

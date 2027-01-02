@@ -1,40 +1,22 @@
-//! The network's storage, and its making: all of it lies in one static.
+//! The numbers of the image's network, whose storage and making are the [library's](oer_hil_echo::place).
 
 use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
 use oer::network::Eui48;
-use oer::network::core::{
-    BlockStorage, Brand, ClosedWindow, Coalesce, ConnectionOptions, ConnectionStorage, Group,
-    Interface, KeepAlive, Mtu, NetworkClaim, Secret, TcpTerms,
-};
-use oer::network::ethernet::{FramePort, FrameSource, NoPlace};
+use oer::network::core::{Brand, Interface, KeepAlive, Mtu, NetworkClaim, NoServer, PlaceOfBlocks};
+use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Birth, Born, Counters, Counting, Counts, CountsReader, Datagrams, Listen, LongestTurn,
-    MemoryPolicy, Opening, Plan, ReadingClock, RoomOf, SeatStorage, Server, Service, Share, Sizes,
-    Socket, SocketLanes, StopLane, Waiting, WithTcp, born,
+    Birth, Counters, Counting, Counts, CountsReader, Datagrams, Listen, Plan, ReadingClock, Share,
+    Sizes, Socket, Waiting,
 };
-use oer::network::wire::ip::Dscp;
-use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::Duration;
+use oer_hil_echo::place::{self, AGE, ONE_WAITS, SOCKET, listen};
 
-/// The console reads what the network writes: what waits longer than this is for nobody.
-const AGE: oer::network::core::Age = match oer::network::core::Age::new(Duration::from_secs(5)) {
-    Some(age) => age,
-    None => panic!("it is some time"),
-};
-/// The echoes' port, over UDP and over TCP (RFC 862).
-pub const ECHO: u16 = 7;
-const BEST_EFFORT: Dscp = match Dscp::new(0) {
-    Some(dscp) => dscp,
-    None => panic!("a code point of six bits"),
-};
 /// The device's station on the wire: a local one of nobody's.
 pub const STATION: Eui48 = Eui48::new([2, 0, 0, 0, 0, 1]);
 
 /// A block holds a frame's packet.
 pub const SIZE: usize = 1536;
-const NEIGHBORS: usize = 4;
 const CREDITS: usize = 4;
 const RECEIVED: usize = 4;
 const GIVEN: usize = 4;
@@ -45,11 +27,6 @@ const SHARE: Share = match Share::new(GIVEN, WINDOW, READ) {
     Some(share) => share,
     None => panic!("a share has some of each"),
 };
-const ONE_WAITS: Waiting = match Waiting::new(1, 1) {
-    Some(waiting) => waiting,
-    None => panic!("one who waits has a window"),
-};
-
 /// One seat, a server's, and one stranger who waits for it.
 struct Shares;
 
@@ -59,132 +36,69 @@ impl Plan<1> for Shares {
     const DATAGRAMS: usize = 6;
 }
 
-/// An acknowledgement waits 40 ms at the most, and a pair rests a minute.
-const TERMS: TcpTerms = match TcpTerms::new(Duration::from_millis(40), Duration::from_secs(60)) {
-    Ok(terms) => terms,
-    Err(_) => panic!("an acknowledgement waits for less than half a second"),
-};
-
 /// The echoes' two ports, which the network has open from its birth.
 impl Birth<1> for Shares {
-    const LISTEN: Listen = Listen {
-        port: ECHO,
-        waiting: 1,
-        options: ConnectionOptions {
-            dscp: BEST_EFFORT,
-            coalesce: Coalesce::Never,
-            user_timeout: Duration::from_secs(60),
-            closed_window: ClosedWindow::Forever,
-            keep_alive: KeepAlive::Never,
-        },
-    };
-    const SOCKET: Datagrams = Datagrams {
-        port: ECHO,
-        dscp: BEST_EFFORT,
-    };
+    const LISTEN: Listen = listen(KeepAlive::Never);
+    const SOCKET: Datagrams = SOCKET;
 }
 
-type Storage<B> = ConnectionStorage<
-    'static,
-    'static,
+/// Its host, and a few behind it.
+const NEIGHBORS: usize = 4;
+
+type Network<B, P, C> = place::Places<
     B,
+    P,
+    Counts<'static, C>,
+    NoServer,
     SIZE,
-    { Shares::PLACES },
+    CREDITS,
+    RECEIVED,
+    NEIGHBORS,
+    { Shares::POOL },
     { Shares::GIVEN },
     { Shares::WINDOW },
     { Shares::SEGMENTS },
-    2,
-    1,
 >;
-type Lanes<B> = SocketLanes<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
-/// The network's service, over port `P`, counting by clock `C`.
-pub type Net<B, P, C> =
-    Service<'static, B, SIZE, 1, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, Counts<'static, C>>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, RECEIVED, CREDITS>;
-pub type Tcp<B> = Server<'static, 'static, B, SIZE>;
+pub type Tcp<B> = place::Tcp<B, SIZE>;
 
-/// All that the network has. Places alone, so the boot's zeroes are the whole of
-/// it, and nothing is moved in.
+/// All that the network has, and what it counts.
 #[derive(Zeroable)]
 #[zeroable(bound = "")]
-pub struct Places<
-    B: Brand + 'static,
-    P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static,
-    C: 'static,
-> {
-    blocks: BlockStorage<'static, SIZE, { Shares::POOL }>,
-    table: Storage<B>,
-    seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
-    lanes: MaybeUninit<Lanes<B>>,
-    stop: MaybeUninit<StopLane>,
+pub struct Places<B: Brand + 'static, P: FramePort + FrameSource + 'static, C: 'static> {
+    network: Network<B, P, C>,
     counters: MaybeUninit<Counters>,
-    service: RoomOf<Net<B, P, C>>,
 }
 
-/// What the network's users have of it.
-pub struct Ends<B: 'static> {
-    pub udp: Udp<B>,
-    pub tcp: Tcp<B>,
-    pub counts: CountsReader<'static>,
-}
-
-/// The network, made.
-pub struct Made<B: 'static, P: FramePort + FrameSource<CopyPlace = NoPlace> + 'static, C: 'static> {
-    /// For its task, once.
-    pub service: Occupied<'static, Net<B, P, C>>,
-    pub ends: Ends<B>,
-}
+/// The network, made, which counts by clock `C`.
+pub type Made<B, P, C> =
+    place::Made<B, P, Counts<'static, C>, NoServer, SIZE, CREDITS, RECEIVED, NEIGHBORS>;
 
 /// What the DHCP client's transaction numbers and the first sequence numbers
 /// begin from. A constant: this wire has one host, which is no stranger.
 pub const SEED: u64 = 0x0724_0862;
 
-/// Make the network of `right` in `places`: its service, for its task, and its
-/// users' ends. Its port is lent to its run. It leases its address by DHCP, asking from `seed` on.
-/// Every number of it is compared as this builds, so nothing of it is refused.
-pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace = NoPlace>, C: ReadingClock>(
+/// Make the network of `right` in `places` ([`place::network`]), and who reads what it counted. It leases its address by DHCP,
+/// asking from `seed` on.
+pub fn network<
+    B: Brand,
+    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>,
+    C: ReadingClock,
+>(
     right: NetworkClaim<B>,
     places: &'static mut Places<B, P, C>,
     clock: C,
     seed: u64,
-) -> Made<B, P, C> {
-    let table = &mut places.table;
-    let secret = Secret::new([seed, !seed]);
-    let Born {
-        brand,
-        pool,
-        tcp,
-        seats,
-    }: Born<'_, '_, _, Shares, SIZE, 1> = born(right, &mut places.blocks, table, TERMS, secret);
-    let interface = Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed);
-    // Nobody stops this network: its image runs it for good.
-    let (_stop, stop) = places.stop.write(StopLane::empty()).split();
+) -> (Made<B, P, C>, CountsReader<'static>) {
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);
     reader.switch(Counting::On);
-    let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
-    let lanes = SocketLanes::place(&mut places.lanes);
-    let (service, udp) = Service::place_with::<Shares, 1>(
-        &mut places.service,
-        Opening {
-            brand,
-            pool,
-            interface,
-            tcp,
-            memory: MemoryPolicy::KEEP,
-            turn: LongestTurn::CHAIN,
-            stop,
-            producer: (),
-            diagnostics: counts,
-            seats,
-        },
-        Group::shared(),
-        lanes,
+    let made = place::network::<Shares, B, P, _, _, SIZE, CREDITS, RECEIVED, _, _, _, _, _, _>(
+        right,
+        &mut places.network,
+        Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed),
+        seed,
+        counts,
     );
-    let ends = Ends {
-        udp,
-        tcp: server,
-        counts: reader,
-    };
-    Made { service, ends }
+    (made, reader)
 }

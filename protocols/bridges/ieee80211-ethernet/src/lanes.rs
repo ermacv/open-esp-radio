@@ -39,6 +39,7 @@ use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_network_contracts_ethernet::{CopiedFrame, CopyPlace};
 
 use crate::port::Link;
+use crate::radio::Told;
 use crate::{Port, Radio};
 
 /// What the interface of a network is: which way a frame goes there.
@@ -47,6 +48,11 @@ pub enum Interface {
     /// A station: everything goes to its access point.
     Station,
     /// An access point: a frame goes to the client it is for, and one to a group to the group.
+    ///
+    /// DEPARTURE: IEEE Std 802.11-2024, 4.5.2.1, by which a frame of one station for another of the same BSS, or for a group,
+    /// goes out through the access point it came by. Every received frame goes to the network of this interface alone,
+    /// which answers for itself: two clients reach each other neither by a frame to one station nor by one to a group.
+    /// An access point here serves its own network; by the owner's word, 2026-11-13.
     AccessPoint,
 }
 
@@ -93,6 +99,10 @@ impl Peers {
     /// `peer` alone, whose number is below 32 ([`Marks`] checks it).
     pub(crate) const fn one<const PEERS: usize>(peer: Peer<PEERS>) -> Self {
         Self(1_u32.wrapping_shl(peer.to_u8() as u32))
+    }
+
+    pub(crate) const fn is_none(self) -> bool {
+        self.0 == 0
     }
 
     pub(crate) const fn and(self, other: Self) -> Self {
@@ -142,13 +152,19 @@ pub(crate) const fn at(priority: WmmUserPriority) -> Index<PRIORITIES> {
 /// **Their order.** The network marks what waits for a link behind the mark that it read the
 /// link, and the radio takes them the other way round. So with a mark of a new link it has the
 /// news that this link was read.
+///
+/// **That any was made is a mark of its own**, made behind it and taken before all of them. So a pass of the radio that finds it
+/// unmade reads no other: a mark whose own is yet to come has its wake behind that.
 pub struct Marks<const PEERS: usize> {
     waits: [Latch<Peers>; PRIORITIES],
     read: Latch<Peers>,
     /// The network gives no more places to copy into.
     closed: Latch<Said>,
+    any: Latch<Said>,
     /// The links as the network's end read them, which alone has them.
     links: [Option<Link>; PEERS],
+    /// What the radio's end knows of them there, which alone has it.
+    told: [Told; PEERS],
 }
 
 /// Whether a mark that one side makes once was made.
@@ -179,6 +195,7 @@ pub(crate) struct Marked<'p> {
     pub(crate) waits: [LatchTake<'p, Peers>; PRIORITIES],
     pub(crate) read: LatchTake<'p, Peers>,
     pub(crate) closed: LatchTake<'p, Said>,
+    pub(crate) any: LatchTake<'p, Said>,
 }
 
 /// The network's.
@@ -186,7 +203,19 @@ pub(crate) struct Marking<'p> {
     pub(crate) waits: [LatchRaise<'p, Peers>; PRIORITIES],
     pub(crate) read: LatchRaise<'p, Peers>,
     pub(crate) closed: LatchRaise<'p, Said>,
+    any: LatchRaise<'p, Said>,
 }
+
+impl Marking<'_> {
+    /// Say that a mark was made, behind it, and tell the radio.
+    pub(crate) fn told(&self, radio: &impl QueueNotify) {
+        self.any.raise(Said::It);
+        radio.notify();
+    }
+}
+
+type RadioMarks<'p, const PEERS: usize> = (Marked<'p>, &'p mut [Told; PEERS]);
+type NetworkMarks<'p, const PEERS: usize> = (Marking<'p>, &'p mut [Option<Link>; PEERS]);
 
 impl<const PEERS: usize> Marks<PEERS> {
     /// None is made.
@@ -196,27 +225,39 @@ impl<const PEERS: usize> Marks<PEERS> {
             waits: [const { Latch::new() }; PRIORITIES],
             read: Latch::new(),
             closed: Latch::new(),
+            any: Latch::new(),
             links: [None; PEERS],
+            told: [Told::All; PEERS],
         }
     }
 
-    fn split(&mut self) -> (Marked<'_>, Marking<'_>, &mut [Option<Link>; PEERS]) {
+    /// The two ends, each with what it alone has.
+    fn split(&mut self) -> (RadioMarks<'_, PEERS>, NetworkMarks<'_, PEERS>) {
         self.links.fill(None);
+        self.told.fill(Told::All);
         let (raise_waits, waits) = Latch::split_each(&mut self.waits);
         let (raise_read, read) = self.read.split();
         let (raise_closed, closed) = self.closed.split();
+        let (raise_any, any) = self.any.split();
         (
-            Marked {
-                waits,
-                read,
-                closed,
-            },
-            Marking {
-                waits: raise_waits,
-                read: raise_read,
-                closed: raise_closed,
-            },
-            &mut self.links,
+            (
+                Marked {
+                    waits,
+                    read,
+                    closed,
+                    any,
+                },
+                &mut self.told,
+            ),
+            (
+                Marking {
+                    waits: raise_waits,
+                    read: raise_read,
+                    closed: raise_closed,
+                    any: raise_any,
+                },
+                &mut self.links,
+            ),
         )
     }
 }
@@ -369,14 +410,14 @@ impl<
         let (give, units) = self.units.split();
         let (give_places, places) = self.places.split();
         let (give_empty, empty) = self.empty.split();
-        let (marked, marking, links) = marks.split();
+        let ((marked, told), (marking, links)) = marks.split();
         let tells = &self.marked;
         (
             Radio::place(
                 radio,
                 (send, give, give_empty),
                 (answers, places),
-                (marked, tells),
+                (marked, tells, told),
             ),
             Port::place(
                 port,

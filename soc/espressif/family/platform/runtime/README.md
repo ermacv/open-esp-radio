@@ -46,12 +46,12 @@ them again, for a hart that rests between two. Each hart has
 one grant, so one controller and one router.
 `entry!` supplies that entry, the image's single panic handler and the common
 CPU-exception handler. The image
-takes the ground over with its chip's HAL (on the S31 `Unadopted::adopt`: the core-control words
+takes the ground over with its chip's root (on the S31 `Unadopted::adopt`: the core-control words
 installed, the program's watchdogs armed), says how the last start ended, and then gives the
 boot hart its interrupt context by `Entered::adopt`, with its interrupt table, the hart's grant,
 the early console writer and what the chip says beside an exception. The order is the
 composition's own (`soc/espressif/esp32s31/composition/src/start.rs`), and types hold what matters
-of it: the grant is in what the HAL gives behind the arming alone.
+of it: the grant is in what the root gives behind the arming alone.
 
 Between the two the composition reports raw causes for every hart and the image's retained
 records by the early console writer (`EndLog`), which lies in the hardware with its clock
@@ -63,7 +63,7 @@ boot and CPU-exception records, then
 installs the interrupt context (`Adopted`), whose fields are private.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
 It reads none of them back either: the bootstrap of the same image brought the CPU to its
-profile, or ended the start. The HAL's `CycleCounter`, made of that profile's rate, counts
+profile, or ended the start. The chip's platform's `CycleCounter`, made of that profile's rate, counts
 every settle of the image: it samples `mcycle` and rounds a limit up to whole cycles, so a
 lower rate makes a settle longer and never shorter.
 
@@ -78,7 +78,7 @@ binding and the right to a handler's line.
 
 Stage-two code and ordinary data use PSRAM, the task stacks the region the chip's
 `[memory] stacks` names (the S31's: PSRAM). Interrupt entries,
-hot code, critical state, DMA and interrupt stacks use internal SRAM; image
+code that runs without the cache, critical state, DMA and interrupt stacks use internal SRAM; image
 checks enforce placement.
 
 In an image that links the HIL's agent (`cfg(stack_paint)`, which the image pipeline
@@ -260,7 +260,7 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
 - Its code lies in SRAM and nobody waits for it: it is built for size (`#[optimize(size)]`)
   whatever the image's level is.
 - `fatal::reset_recording` masks the local hart, tries to stop the other
-  (`stop_the_world`), calls the recorder and requests the HAL's software reset. A
+  (`stop_the_world`), calls the recorder and requests the platform's software reset. A
   recorder writes nothing when its slot cannot be claimed. The stop comes first, so a
   failure in it can prevent the record; it shows neither that DMA is quiet nor that the
   stopped hart's bus transactions have drained. One compare-and-swap elects the fatal

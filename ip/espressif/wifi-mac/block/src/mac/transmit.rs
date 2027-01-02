@@ -686,6 +686,19 @@ impl MacHeTxFormat {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeControl(pub u32);
 
+/// Which way an HE PPDU of `interface` goes: a station's to its access point, and any other's from one
+/// (IEEE Std 802.11-2024, 26.11.2).
+///
+/// SOURCE(esp32s31): the vendor's bit is set for interface zero alone, the pair `mac-tx-program`.
+const fn direction(interface: Interface) -> he_su_signal_a1::Uplink {
+    match interface {
+        Interface::Station => he_su_signal_a1::Uplink::Uplink,
+        Interface::AccessPoint | Interface::Context2 | Interface::Context3 => {
+            he_su_signal_a1::Uplink::Downlink
+        }
+    }
+}
+
 /// Semantic inputs for one bounded HE SU queue publication.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MacHeTxParameters {
@@ -1459,7 +1472,7 @@ impl<P: Placement> Mac<P> {
                 uplink: if air >> 19 & 1 == 1 {
                     he_su_signal_a1::Uplink::Downlink
                 } else {
-                    he_su_signal_a1::Uplink::Uplink
+                    direction(parameters.queue.interface)
                 },
                 mcs: parameters.rate.mcs.signal_mcs().into(),
                 dcm: parameters.rate.dcm.field(),
@@ -1572,7 +1585,8 @@ impl<P: Placement> Mac<P> {
         // `libpp[hal_mac_tx.o]::mac_tx_set_hesig`. That leaf always publishes the complete word,
         // then sets or clears bit 28 through a fresh-read RMW. A missing
         // software image is not "no HE-Control": it deliberately leaves the
-        // hardware-generated BSR path selected.
+        // hardware-generated BSR path selected, which writes for a queue prepared for a Trigger and else sends this word
+        // (`HW_WIFIMAC_BSR_CONTROL_OF_A_PREPARED_QUEUE_20261231`).
         let (he_control, software_he_control_enabled) = parameters
             .software_he_control
             .map_or((0, false), |MacHeControl(image)| (image, true));
@@ -1970,6 +1984,16 @@ impl<P: Placement> Mac<P> {
         queue::publish_queue::<M, P>(&mut self.words, queue);
         #[cfg(target_arch = "riscv32")]
         if let Some(control) = behind {
+            use oer_portable_machine_mmio::measured_word;
+            // 5: published while the chain is on the air, sixty microseconds on by the MAC's own clock.
+            if NDP[0].load(core::sync::atomic::Ordering::SeqCst) >> 5 & 1 == 1 {
+                let began = measured_word(0x2010_4e70);
+                for _ in 0..20_000_u32 {
+                    if measured_word(0x2010_4e70).wrapping_sub(began) >= 60 {
+                        break;
+                    }
+                }
+            }
             oer_portable_machine_mmio::measure_word(NDP_CONTROL, control | 3 << 30);
         }
         self.words.order(Fence::All);
@@ -2023,7 +2047,14 @@ fn behind_the_chain(bank: usize) -> Option<u32> {
     change(
         CONFIG,
         0xfff | 0x3ff << 12 | 15 << 24,
-        0x200 | if has(4) { 2 } else { 3 } << 12,
+        0x200
+            | if has(5) {
+                0
+            } else if has(4) {
+                2
+            } else {
+                3
+            } << 12,
     );
     // No key, rate 0, the vector of HE; the interface stays the chain's.
     change(VECTOR, 0xffff_ffff & !(3 << 23), 2 << 25);

@@ -4,11 +4,14 @@ use std::vec::Vec;
 
 use oer_portable_time_values::Duration;
 use oer_protocols_network_contracts_ethernet::Answer;
-use oer_protocols_network_wire::tcp::{Header, Then};
+use oer_protocols_network_wire::tcp::{Header, SegmentSize, SynOptions, Then};
 
 use super::super::at;
-use super::bench::{Bench, GIVEN, OPTIONS, PATIENCE, POOL, bench, text};
-use crate::{ClosedWindow, Coalesce, ConnectionOptions, Delivery, Ending, Progress, WriteRefusal};
+use super::bench::{Bench, GIVEN, OPTIONS, PATIENCE, POOL, bench, seen, text};
+use crate::{
+    ClosedWindow, Coalesce, ConnectionId, ConnectionOptions, Delivery, Ending, Progress, Unsent,
+    WriteRefusal,
+};
 
 const AT_ONCE: ConnectionOptions = ConnectionOptions {
     coalesce: Coalesce::Never,
@@ -61,9 +64,18 @@ fn a_segment_says_how_many_more_may_go() {
             b.gives(&id, &text(block * 1460, 1460));
         }
         told(b);
-        // Three segments are a new connection's congestion window (RFC 5681, 3.1).
-        assert_eq!(b.all().len(), 3);
-        assert_eq!(told(b), [2, 1, 0]);
+        assert_eq!(b.all().len(), GIVEN);
+        assert_eq!(told(b), [3, 2, 1, 0]);
+    });
+    bench(|b| {
+        let id = small(b, AT_ONCE);
+        for block in 0..GIVEN {
+            b.gives(&id, &text(block * 1460, 1460));
+        }
+        told(b);
+        // Ten segments are a new connection's congestion window (RFC 6928, 2).
+        assert_eq!(b.all().len(), 10);
+        assert_eq!(told(b), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
     });
     bench(|b| {
         let id = b.open_with(AT_ONCE);
@@ -148,27 +160,36 @@ fn what_is_not_acknowledged_goes_again() {
     });
 }
 
-/// RFC 5681, 3.1: three segments first, then twice as many each round trip,
-/// one after a loss, and from half of what was under way on, one more a
-/// round trip.
+/// A connection whose peer takes segments of 500 octets: the blocks that one
+/// may give are more of them than a first window.
+fn small<B: crate::Brand>(b: &mut Bench<'_, B>, options: ConnectionOptions) -> ConnectionId<B> {
+    let id = b.connects_with(options);
+    b.syn();
+    b.accepts(SynOptions {
+        segment: SegmentSize::new(500),
+        ..b.syn_options()
+    });
+    id
+}
+
+/// RFC 6928, 2: ten segments first; one after a loss (RFC 5681, 3.1), and then
+/// what is acknowledged opens more.
 #[test]
 fn what_is_under_way_follows_the_acknowledgements() {
     bench(|b| {
-        let id = b.open();
+        let id = small(b, OPTIONS);
         for block in 0..GIVEN {
-            b.gives(&id, &text(block * 1460, 1460));
+            b.gives(&id, &text(block * 1500, 1500));
         }
-        assert_eq!(b.all().len(), 3);
-        b.acknowledges(1460);
-        assert_eq!(b.all().len(), 1, "one left to give");
-        b.gives(&id, &text(4 * 1460, 1460));
-        assert_eq!(b.all().len(), 1, "four under way");
+        assert_eq!(b.all().len(), 10);
+        b.acknowledges(500);
+        assert_eq!(b.all().len(), 2, "one for it, and one that it grew by");
         // The timer runs out: one goes, then what is acknowledged opens more.
         assert_eq!(b.pass(1000).len(), 1);
-        b.acknowledges(1460);
+        b.acknowledges(500);
         let sent = b.all();
         assert_eq!(sent.len(), 2);
-        assert_eq!(sent[0].text, text(2 * 1460, 1460));
+        assert_eq!(sent[0].text, text(2 * 500, 500));
     });
 }
 
@@ -230,6 +251,39 @@ fn an_older_segments_window_does_not_count() {
         b.all();
         b.gives(&id, b"goes");
         assert_eq!(b.one().text, b"goes");
+    });
+}
+
+/// A segment that was chosen waits for the port's buffer, and the peer speaks meanwhile. What it says of the window it is
+/// held to: a text that the window has no room for any more does not go. What changes nothing of the segment leaves it.
+#[test]
+fn a_chosen_segment_goes_as_long_as_it_would_be_chosen() {
+    bench(|b| {
+        let id = b.open_with(AT_ONCE);
+        for (window, goes) in [(0, false), (0x2000, true)] {
+            b.gives(&id, b"chosen");
+            let chosen = b.net.poll_demand(at(b.now)).expect("it may go").grant();
+            b.window = window;
+            b.next = b.next.wrapping_add(1);
+            b.says(b"x");
+            let sent = b
+                .net
+                .transmit(at(b.now), chosen, super::super::unproduced, |_| true, &());
+            if goes {
+                assert!(sent.is_ok(), "{sent:?}");
+                let frame = b.net.port_mut().sent.pop().unwrap();
+                assert_eq!(seen(&frame).unwrap().text, b"chosen");
+            } else {
+                assert!(matches!(sent, Err(Unsent::Stale)), "{sent:?}");
+                b.all();
+                b.window = 0x2000;
+                b.acknowledges(0);
+                assert_eq!(b.one().text, b"chosen");
+                b.acknowledges(6);
+            }
+            b.reads(&id);
+            b.all();
+        }
     });
 }
 
@@ -441,21 +495,21 @@ fn a_connection_has_so_many_blocks_and_no_more() {
 #[test]
 fn after_a_rest_the_window_is_the_first_one() {
     bench(|b| {
-        let id = b.open();
+        let id = small(b, OPTIONS);
         let mut at_once = Vec::new();
-        for round in 0..5 {
-            if round == 4 {
+        for round in 0..3 {
+            if round == 2 {
                 b.quiet(5000);
             }
-            for _ in 0..GIVEN {
-                b.gives(&id, &text(0, 1460));
+            for block in 0..GIVEN {
+                b.gives(&id, &text(block * 1500, 1500));
             }
             at_once.push(b.all().len());
-            b.acknowledges(u32::try_from(at_once[round]).unwrap() * 1460);
+            b.acknowledges(u32::try_from(at_once[round]).unwrap() * 500);
             let rest = u32::try_from(b.all().len()).unwrap();
-            b.acknowledges(rest * 1460);
+            b.acknowledges(rest * 500);
         }
-        assert_eq!(at_once, [3, 4, 4, 4, 3]);
+        assert_eq!(at_once, [10, 12, 10]);
     });
 }
 

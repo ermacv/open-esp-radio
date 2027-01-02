@@ -1,8 +1,11 @@
 # Register evidence
 
-The source catalogs the register model cites (`[[sources]]`, each with its
-`id` and its `SOURCE:` description); `cargo registers validate` checks that
-every cited id is defined here.
+The source catalogs of what is the chip's (`[[sources]]`, each with its `id`
+and its `SOURCE:` description). A record of a unit's block lies with the unit,
+in `ip/<vendor>/<unit>/facts/sources.toml`, and the chip's root, types and
+policy cite it there. `cargo registers validate` checks that every cited id is
+held by these catalogs or by a unit the root names, and by one of the two
+alone.
 
 Code, facts and pages cite a run or a reading by its record's `id`; the notes
 of whoever made it are not in this checkout, and only a record may name them

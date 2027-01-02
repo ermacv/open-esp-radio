@@ -29,7 +29,9 @@ oer-portable-time-contracts-settle = { path = "../../../portable/time/contracts/
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
+oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
@@ -45,9 +47,3 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run ecc-facts`'s.
 console = "hil"
 instrumentation = ["profile"]
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

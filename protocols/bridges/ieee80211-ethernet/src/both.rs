@@ -211,12 +211,9 @@ where
         whose!(self, peer, |end| end.left(peer));
     }
 
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        let mut raised = self.station.raised();
-        for queue in self.access_point.raised().each() {
-            raised.insert(queue);
-        }
-        raised
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.station.raised(into);
+        self.access_point.raised(into);
     }
 
     type Way<'n>
@@ -240,7 +237,10 @@ where
     /// The station's first, each network's in the order of its grants. An intake takes them until
     /// there is none, so neither waits for the other.
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
-        self.station.answer().or_else(|| self.access_point.answer())
+        if let Some(answer) = self.station.answer() {
+            return Some(answer);
+        }
+        self.access_point.answer()
     }
 }
 

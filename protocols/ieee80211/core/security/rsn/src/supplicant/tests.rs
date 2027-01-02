@@ -46,9 +46,98 @@ const RSN: [u8; 22] = [
     0x30, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 2, 0, 0,
 ];
 
+/// A handshake with the association that it is of.
+struct Handshaking {
+    association: RsnSupplicantAssociation,
+    handshake: RsnStaHandshake,
+}
+
+impl Handshaking {
+    fn new(
+        association: RsnStaAssociation<'_>,
+        supplicant_nonce: SupplicantNonce,
+    ) -> Result<Self, RsnFrameError> {
+        Ok(Self {
+            association: RsnSupplicantAssociation::of(association)?,
+            handshake: RsnStaHandshake::new(supplicant_nonce),
+        })
+    }
+
+    fn on_eapol<E: Engines>(
+        &mut self,
+        key: EapolKeyFrame<'_>,
+        (pmk, name): (&Pmk, &[u8]),
+        engines: &mut E,
+    ) -> Result<RsnStaEapol<E::Stop>, RsnStaError<E::Stop>> {
+        let of = (&self.association, pmk, name);
+        self.handshake.on_eapol(key, of, engines)
+    }
+
+    fn owed(&mut self) -> Option<RsnOwedMessage2<'_>> {
+        self.handshake.owed(&self.association)
+    }
+
+    /// The station that `supplicant` made of it.
+    fn connected(self, supplicant: RsnConnectedSupplicant) -> Connected {
+        Connected {
+            association: self.association,
+            supplicant,
+        }
+    }
+}
+
+/// A connected station with the association that it is of.
+struct Connected {
+    association: RsnSupplicantAssociation,
+    supplicant: RsnConnectedSupplicant,
+}
+
+impl core::ops::Deref for Connected {
+    type Target = RsnConnectedSupplicant;
+    fn deref(&self) -> &RsnConnectedSupplicant {
+        &self.supplicant
+    }
+}
+
+impl Connected {
+    fn on_message1<E: Engines>(
+        &mut self,
+        key: EapolKeyFrame<'_>,
+        pmk: &Pmk,
+        nonce: SupplicantNonce,
+        engines: &mut E,
+    ) -> Result<(), RsnConnectedSupplicantError<E::Stop>> {
+        let of = (&self.association, pmk);
+        self.supplicant.on_message1(key, of, nonce, engines)
+    }
+
+    fn message2(&self) -> Option<RsnSigned<'_>> {
+        self.supplicant.message2(&self.association)
+    }
+
+    fn on_message3<E: Engines>(
+        &mut self,
+        key: EapolKeyFrame<'_>,
+        name: &[u8],
+        engines: &mut E,
+    ) -> Result<RsnConnectedMessage3, RsnConnectedSupplicantError<E::Stop>> {
+        let of = (&self.association, name);
+        self.supplicant.on_message3(key, of, engines)
+    }
+
+    fn on_group_message1<E: Engines>(
+        &mut self,
+        key: EapolKeyFrame<'_>,
+        engines: &mut E,
+    ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<E::Stop>> {
+        self.supplicant
+            .on_group_message1(key, &self.association, engines)
+    }
+}
+
 /// Take one frame, unwrapping its key data in software.
 fn process(
-    handshake: &mut RsnStaHandshake,
+    handshake: &mut Handshaking,
     frame: Packet,
     pmk: &Pmk,
 ) -> Result<RsnStaEapol<Infallible>, RsnStaError<Infallible>> {
@@ -59,8 +148,8 @@ fn test_pmk() -> Pmk {
     crate::test_engine::password_key(b"password", b"ssid")
 }
 
-fn handshake() -> RsnStaHandshake {
-    RsnStaHandshake::new(association(), drawn(SNONCE)).unwrap()
+fn handshake() -> Handshaking {
+    Handshaking::new(association(), drawn(SNONCE)).unwrap()
 }
 
 fn association() -> RsnStaAssociation<'static> {
@@ -136,13 +225,13 @@ fn group_key_data(ptk: &Ptk) -> KeyBytes {
 
 /// Process one Group Message 1, unwrapping its key data in software.
 fn group_message1(
-    connected: &mut RsnConnectedSupplicant,
+    connected: &mut Connected,
     frame: Packet,
 ) -> Result<RsnGroupKeyInstallRequest, RsnConnectedSupplicantError<Infallible>> {
     connected.on_group_message1(frame.key_frame(), &mut software())
 }
 
-fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
+fn connected(ptk: Ptk) -> Connected {
     let message3 = RsnTxFrame::<512>::message3(
         crate::Akm::Psk,
         Eui48::new(LOCAL),
@@ -156,20 +245,24 @@ fn connected(ptk: Ptk) -> RsnConnectedSupplicant {
     .unwrap();
     let completed_message3 = RsnCompletedMessage3::capture(message3.key_frame().unwrap());
     let (key_confirmation, key_encryption) = ptk.connected_keys();
-    RsnConnectedSupplicant {
-        association: Association {
-            akm: crate::Akm::Psk,
-            local: Eui48::new(LOCAL),
-            authenticator: Eui48::new(AP),
-            association_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
-            announced: OwnedParameters::of(association().announced).unwrap(),
-            group_management: None,
-        },
+    let association = RsnSupplicantAssociation {
+        akm: crate::Akm::Psk,
+        local: Eui48::new(LOCAL),
+        authenticator: Eui48::new(AP),
+        association_security_ies: OwnedAssociationSecurityIes::try_copy_bytes(&RSN).unwrap(),
+        announced: OwnedParameters::of(association().announced).unwrap(),
+        group_management: None,
+    };
+    let supplicant = RsnConnectedSupplicant {
         key_confirmation,
         key_encryption,
         completed_message3,
         frontier: oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(2),
         renewal: Renewal::None,
+    };
+    Connected {
+        association,
+        supplicant,
     }
 }
 
@@ -200,13 +293,14 @@ fn resign_eapol_key_variant(
     Packet::of(&bytes[..len])
 }
 
-fn completed_connected() -> (RsnConnectedSupplicant, Packet, Ptk) {
+fn completed_connected() -> (Connected, Packet, Ptk) {
     let (mut handshake, message3, pmk, expected_ptk) = awaiting_encrypted_message3();
     let duplicate = message3.clone();
     let RsnStaEapol::Connected(connected) = process(&mut handshake, message3, &pmk).unwrap() else {
         panic!("Message 3 must produce one key transaction")
     };
-    (connected.supplicant, duplicate, expected_ptk)
+    let connected = handshake.connected(connected.supplicant);
+    (connected, duplicate, expected_ptk)
 }
 
 fn group_kde(key_id: u8, key: u8) -> [u8; 24] {
@@ -548,7 +642,7 @@ fn response_deadlines_expire_exactly_at_their_total_wait() {
 }
 
 /// A handshake past Message 1 and the encrypted Message 3 it now awaits.
-fn awaiting_encrypted_message3() -> (RsnStaHandshake, Packet, Pmk, Ptk) {
+fn awaiting_encrypted_message3() -> (Handshaking, Packet, Pmk, Ptk) {
     let pmk = test_pmk();
     let ptk = pmk
         .derive_ptk(crate::Akm::Psk, context(), &mut software())
@@ -583,7 +677,7 @@ fn a_recorded_message3_installs_nothing_behind_the_first() {
     assert_eq!(key, ptk.temporal_key().as_bytes());
     assert_eq!(connected.keys.group.replay_counter().get(), 2);
     assert_eq!(connected.keys.group.group().key().as_bytes(), &[0x5a; 16]);
-    let refused = |handshake: &mut RsnStaHandshake, packet: Packet| {
+    let refused = |handshake: &mut Handshaking, packet: Packet| {
         // The engine that refuses shows that no MIC is computed.
         let refused = handshake.on_eapol(
             packet.key_frame(),
@@ -620,11 +714,11 @@ fn a_recorded_message3_installs_nothing_behind_the_first() {
 fn a_message2_is_owed_until_it_is_said() {
     let pmk = test_pmk();
     let mut handshake = handshake();
-    let hears = |handshake: &mut RsnStaHandshake, counter| {
+    let hears = |handshake: &mut Handshaking, counter| {
         let answer = process(handshake, unsigned_message1(counter, ANONCE), &pmk);
         assert!(matches!(answer, Ok(RsnStaEapol::Answer)));
     };
-    let counter = |handshake: &mut RsnStaHandshake| {
+    let counter = |handshake: &mut Handshaking| {
         let owed = handshake.owed().unwrap();
         let message2 = written(&owed.message());
         message2.key_frame().unwrap().replay_counter().get()
@@ -719,7 +813,7 @@ fn a_message3_names_the_network_that_was_asked_for() {
             },
             ..association()
         };
-        let mut handshake = RsnStaHandshake::new(association, drawn(SNONCE)).unwrap();
+        let mut handshake = Handshaking::new(association, drawn(SNONCE)).unwrap();
         assert!(matches!(
             process(&mut handshake, unsigned_message1(1, ANONCE), &pmk),
             Ok(RsnStaEapol::Answer)
@@ -936,7 +1030,7 @@ fn a_repeated_message1_rebuilds_message2_and_another_one_restarts() {
             .unwrap(),
         )
     };
-    let answer = |handshake: &mut RsnStaHandshake, message1| {
+    let answer = |handshake: &mut Handshaking, message1| {
         let RsnStaEapol::Answer = process(handshake, message1, &pmk).unwrap() else {
             panic!("a Message 1 is answered")
         };
@@ -1031,7 +1125,7 @@ fn a_refused_message4_mic_ends_the_handshake() {
         },
         ..association()
     };
-    let mut handshake = RsnStaHandshake::new(association, drawn(SNONCE)).unwrap();
+    let mut handshake = Handshaking::new(association, drawn(SNONCE)).unwrap();
     let message1 = RsnTxFrame::<512>::message1(
         crate::Akm::PskSha256,
         Eui48::new(LOCAL),
@@ -1202,7 +1296,7 @@ fn a_group_message1_at_the_message3_frontier_is_stale() {
 #[test]
 fn new_refuses_what_is_no_element() {
     let nonce = drawn(SNONCE);
-    let refused = |association| RsnStaHandshake::new(association, nonce).err();
+    let refused = |association| Handshaking::new(association, nonce).err();
     assert_eq!(refused(association()), None);
     for (association, why) in [
         (
@@ -1251,7 +1345,7 @@ fn a_stop_at_a_message1_leaves_the_handshake_as_it_was() {
         Err(RsnStaError::Engine(_))
     ));
     assert!(handshake.owed().is_none());
-    assert!(matches!(handshake.phase, Phase::AwaitingMessage1));
+    assert!(matches!(handshake.handshake.phase, Phase::AwaitingMessage1));
     assert!(matches!(
         process(&mut handshake, message1, &pmk),
         Ok(RsnStaEapol::Answer)

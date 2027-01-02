@@ -622,9 +622,10 @@ fn a_network_without_hash_to_element_is_named_to_a_password_with_an_identifier()
     }
 }
 
-/// The pre-shared key is there again as the application gives it again.
+/// The pre-shared key that a transition took stays away from a Connect to the same network, for the network's word holds
+/// whoever asks again. Another network's does not go with it, and behind that one this is a new one.
 #[test]
-fn a_new_profile_takes_the_pre_shared_key_again() {
+fn the_same_network_does_not_bring_back_a_pre_shared_key_that_is_over() {
     installed(|mint| {
         let mut world = World::with_security(mint, 3, personal());
         let beacon = advertised(Transition::WithPsk, SaePwe::HashToElement);
@@ -632,11 +633,21 @@ fn a_new_profile_takes_the_pre_shared_key_again() {
         let keys = authenticate(&mut world, SaePwe::HashToElement, 30);
         let said = [&beacon[..], &OVER].concat();
         finish_handshake(&mut world, &said, Akm::Sae, &keys.pmk, 32);
-        world.command(at(50), 92, StaCommand::Disconnect).unwrap();
-        world.run(at(50));
-        world.station.set_profile(test_profile(personal())).unwrap();
-        begin(&mut world, &wpa2_beacon(), 150, 93);
-        assert!(matches!(world.station.state, State::Join(_)));
+        assert!(!joins_again(&mut world, &wpa2_beacon(), 50));
+        while !matches!(world.station.state, State::Idle) {
+            world.advance();
+        }
+        world.run(at(400));
+        world.joins.ssid = heapless::Vec::from_slice(b"another").unwrap();
+        for (at_ms, joined) in [(500, false), (900, true)] {
+            begin(&mut world, &wpa2_beacon(), at_ms, 93);
+            assert_eq!(matches!(world.station.state, State::Join(_)), joined);
+            while !joined && !matches!(world.station.state, State::Idle) {
+                world.advance();
+            }
+            world.run(at(at_ms + 300));
+            world.joins = test_profile(personal());
+        }
     });
 }
 

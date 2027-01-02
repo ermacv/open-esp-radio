@@ -16,6 +16,7 @@ use core::marker::PhantomData;
 
 use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_contracts_lower_mac::{AccessPoint, InterfaceRole, Station, VifRole};
+use oer_protocols_ieee80211_core_upper_mac::peers::PeerSet;
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 
 use crate::engine::Peer;
@@ -70,6 +71,11 @@ impl<I: InterfaceRole, const COUNT: usize> PeerOf<I, COUNT> {
     /// The role of its interface.
     pub(crate) const fn role(self) -> VifRole {
         I::ROLE
+    }
+
+    /// The names over a radio of `PEERS` peers of `peers`, which are places of the interface's.
+    pub(crate) fn names<const PEERS: usize>(peers: PeerSet<COUNT>) -> PeerSet<PEERS> {
+        peers.placed(Self(Index::FIRST, PhantomData).peer::<PEERS>().index())
     }
 
     /// Its name over a radio of `PEERS` peers.
@@ -172,87 +178,6 @@ pub(crate) fn whole_table() {
     tests::STEPS.with(|steps| steps.set(steps.get().wrapping_add(1)));
 }
 
-/// A set of places of a table of `COUNT` peers, a bit each. A walk over it costs what lies in it and
-/// not what the table has places for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct PeerSet<const COUNT: usize>(u32);
-
-impl<const COUNT: usize> PeerSet<COUNT> {
-    pub(crate) const EMPTY: Self = {
-        if COUNT > u32::BITS as usize {
-            panic!("a table of peers has a bit a place in one word");
-        }
-        Self(0)
-    };
-
-    /// Every place of the table.
-    #[cfg(test)]
-    pub(crate) const ALL: Self = {
-        let Self(none) = Self::EMPTY;
-        // The table has a place, or no index of it is made.
-        Self(!none >> (u32::BITS as usize - COUNT))
-    };
-
-    fn bit(place: Index<COUNT>) -> u32 {
-        1_u32.wrapping_shl(u32::from(place.to_u8()))
-    }
-
-    pub(crate) fn insert(&mut self, place: Index<COUNT>) {
-        self.0 |= Self::bit(place);
-    }
-
-    pub(crate) fn remove(&mut self, place: Index<COUNT>) {
-        self.0 &= !Self::bit(place);
-    }
-
-    pub(crate) fn has(self, place: Index<COUNT>) -> bool {
-        self.0 & Self::bit(place) != 0
-    }
-
-    pub(crate) const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    /// Those of either.
-    pub(crate) const fn or(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    /// Those of both.
-    pub(crate) const fn and(self, other: Self) -> Self {
-        Self(self.0 & other.0)
-    }
-
-    /// Those that `other` has not.
-    pub(crate) const fn less(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-
-    /// The places, in their order. Each step takes out the very bit that it found, so the walk ends
-    /// whatever the word holds.
-    pub(crate) fn each(self) -> impl Iterator<Item = Index<COUNT>> {
-        let mut left = self;
-        core::iter::from_fn(move || {
-            let first = left.first()?;
-            left = left.less(left.lowest());
-            Some(first)
-        })
-    }
-
-    /// The set of its first alone. Without it a set has one less, whatever its word holds: so a walk
-    /// that takes it out ends.
-    pub(crate) const fn lowest(self) -> Self {
-        Self(self.0 & self.0.wrapping_neg())
-    }
-
-    /// The first of them.
-    pub(crate) fn first(self) -> Option<Index<COUNT>> {
-        // Below `COUNT`: no other bit is set.
-        let place = usize::try_from(self.0.trailing_zeros()).unwrap_or(0);
-        (!self.is_empty()).then(|| Index::residue(place))
-    }
-}
-
 /// Whom a peer of a radio is that is an access point of `CLIENTS` clients.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Member<const CLIENTS: usize> {
@@ -282,7 +207,7 @@ impl<const CLIENTS: usize> Member<CLIENTS> {
 }
 
 /// An access point's group over a radio of `PEERS` peers: the last of them.
-pub(crate) fn group<const PEERS: usize>() -> Peer<PEERS> {
+pub fn group<const PEERS: usize>() -> Peer<PEERS> {
     Peer::of_index(Index::residue(PEERS.wrapping_sub(1)))
 }
 
@@ -319,44 +244,6 @@ pub(crate) mod tests {
     std::thread_local! {
         /// The steps of this test's walks over whole tables of peers.
         pub(crate) static STEPS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    #[test]
-    fn a_set_of_peers_gives_what_was_put_in_and_in_its_order() {
-        let at = |place| Index::<32>::residue(place);
-        let mut set = PeerSet::<32>::EMPTY;
-        assert!(set.is_empty());
-        for place in [31, 4, 0, 17, 4] {
-            set.insert(at(place));
-        }
-        assert!(set.each().eq([0, 4, 17, 31].map(at)));
-        set.remove(at(17));
-        set.remove(at(5));
-        assert!(set.has(at(4)) && !set.has(at(17)));
-        let mut other = PeerSet::EMPTY;
-        other.insert(at(4));
-        other.insert(at(9));
-        assert!(set.and(other).each().eq([at(4)]));
-        assert!(set.or(other).each().eq([0, 4, 9, 31].map(at)));
-        assert!(set.less(other).each().eq([0, 31].map(at)));
-        assert_eq!(PeerSet::<32>::ALL.each().count(), 32);
-        assert!(PeerSet::<3>::ALL.each().eq(Index::every()));
-    }
-
-    /// A walk over a full set, of a table of any size, has as many steps as the set has bits.
-    #[test]
-    fn a_walk_has_as_many_steps_as_its_set_has_bits() {
-        fn walk<const COUNT: usize>() {
-            // One step more would show a walk that goes on.
-            let steps = PeerSet::<COUNT>::ALL.each().take(COUNT + 1);
-            assert!(steps.eq(Index::every()), "{COUNT} places");
-            // Bits that no place has end it too.
-            let bits = PeerSet::<COUNT>(u32::MAX).each().take(33).count();
-            assert_eq!(bits, 32, "{COUNT} places");
-        }
-        walk::<1>();
-        walk::<5>();
-        walk::<17>();
     }
 
     #[test]

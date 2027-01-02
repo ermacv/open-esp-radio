@@ -14,6 +14,7 @@
 //! writes next is behind the word that it left.
 
 use core::cell::Cell;
+use core::mem::MaybeUninit;
 
 use crate::boundary::{Back, Bell};
 use oer_protocols_network_core::{Block, BlockLane, ConnectionOptions, End, Remote};
@@ -294,14 +295,14 @@ pub(super) type SideOf<'a, 'm, B, const SIZE: usize> = &'a mut Side<'a, 'm, B, S
 pub struct StreamLanes<'a, 'm, B, const SIZE: usize> {
     lanes: Lanes<'a, 'm, B, SIZE>,
     // Made when the lanes are split.
-    application: Option<Side<'a, 'm, B, SIZE>>,
+    application: MaybeUninit<Side<'a, 'm, B, SIZE>>,
 }
 
 impl<'a, 'm, B, const SIZE: usize> StreamLanes<'a, 'm, B, SIZE> {
     pub(super) const fn empty() -> Self {
         Self {
             lanes: Lanes::new(),
-            application: None,
+            application: MaybeUninit::uninit(),
         }
     }
 
@@ -309,7 +310,7 @@ impl<'a, 'm, B, const SIZE: usize> StreamLanes<'a, 'm, B, SIZE> {
     pub(super) fn split(&'a mut self) -> (Seat<'a, 'm, B, SIZE>, &'a Lanes<'a, 'm, B, SIZE>) {
         let Self { lanes, application } = self;
         let lanes = &*lanes;
-        let side = application.insert(Side {
+        let side = application.write(Side {
             voice: Voice {
                 lanes,
                 speaks: Cell::new(Speaks::Stream),

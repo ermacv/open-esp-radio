@@ -232,6 +232,7 @@ impl Brings for OnAnother {
 const BUFFER: usize = 1514;
 
 impl<H> FramePort for WireOf<H> {
+    const STATIONS: usize = 0;
     /// Expedited Forwarding is voice; the rest is best effort.
     fn priority(dscp: Dscp) -> Priority {
         if dscp.value() == 46 {
@@ -2680,8 +2681,10 @@ fn a_cancelled_run_keeps_what_the_port_took() {
 mod arbiter;
 mod copies;
 mod ends;
+mod groups;
 mod lending;
 mod local;
+mod names;
 mod paced;
 mod placed;
 mod ported;

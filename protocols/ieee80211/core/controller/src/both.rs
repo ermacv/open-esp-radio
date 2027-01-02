@@ -11,22 +11,21 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{BssChannel, Ieee80211Capabilities, VifRole};
-use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterAction, ArbiterEnd, MoveOrder};
+use oer_protocols_ieee80211_core_arbiter::{
+    Arbiter, ArbiterAction, ArbiterEnd, MoveDone, MoveOrder,
+};
 use oer_protocols_ieee80211_core_datapath::engine::Readers;
 use oer_protocols_ieee80211_core_installation::Unreached;
 use oer_protocols_ieee80211_core_roles_ap::machine::{AccessPointTypes, ApDrop};
-use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
 use oer_protocols_ieee80211_core_roles_sta::events::StaEvent;
-use oer_protocols_ieee80211_core_roles_sta::machine::{
-    StaProfile, StaProfileRefused, StaRxError, StaTypes,
-};
+use oer_protocols_ieee80211_core_roles_sta::machine::{StaRxError, StaTypes};
 
+use crate::access_point::AccessPointAsk;
 use crate::access_point::{AccessPointAlone, AccessPointFailure, AccessPointUnit};
 use crate::failing::RadioFailure;
+use crate::station::StationAsk;
 use crate::station::{StationAlone, StationUnit};
-use crate::{
-    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
-};
+use crate::{AllHome, Arbitrated, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants};
 
 /// Of the station, or of the access point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -66,6 +65,7 @@ pub enum BothDropped<S> {
 /// A radio with a station and an access point.
 pub struct Both<
     'r,
+    'p,
     'id,
     S: StaTypes,
     T: AccessPointTypes,
@@ -74,12 +74,14 @@ pub struct Both<
     const EXCHANGES: usize,
 > {
     station: StationAlone<'r, 'id, S, BssChannel<K>>,
-    access_point: AccessPointAlone<'r, 'id, T, K, S::RxMeta, S::ArbiterPath, CLIENTS, EXCHANGES>,
+    access_point:
+        AccessPointAlone<'r, 'p, 'id, T, K, S::RxMeta, S::ArbiterPath, CLIENTS, EXCHANGES>,
 }
 
 type Sta<'r, 'id, S, K> = StationAlone<'r, 'id, S, BssChannel<K>>;
-type Ap<'r, 'id, S, T, K, const CLIENTS: usize, const EXCHANGES: usize> = AccessPointAlone<
+type Ap<'r, 'p, 'id, S, T, K, const CLIENTS: usize, const EXCHANGES: usize> = AccessPointAlone<
     'r,
+    'p,
     'id,
     T,
     K,
@@ -95,68 +97,66 @@ impl<
     K: Ieee80211Capabilities,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Sealed for Both<'_, '_, S, T, K, CLIENTS, EXCHANGES>
+> Sealed for Both<'_, '_, '_, S, T, K, CLIENTS, EXCHANGES>
 {
 }
 
 impl<
     'r,
+    'p,
     'id,
     S: StaTypes,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Roles<'id> for Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>
+> Roles<'id> for Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES>
 {
     type Parts = Each<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Parts,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Parts,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Parts,
     >;
     type Channel = BssChannel<K>;
     type ArbiterPath = S::ArbiterPath;
-    type Ask = Of<
-        <Sta<'r, 'id, S, K> as Roles<'id>>::Ask,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ask,
-    >;
+    type Ask<'a> = Of<StationAsk<'a, 'id, K>, AccessPointAsk<'a, 'id, CLIENTS>>;
     type Refused = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Refused,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Refused,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Refused,
     >;
     type Permissions = Each<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Permissions,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permissions,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permissions,
     >;
     type Told = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Told,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Told,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Told,
     >;
     type Order = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Order,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order,
     >;
     type Ended = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Ended,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended,
     >;
     type Unit<'u> = BothUnit<'u, S::RxMeta>;
     type Dropped<E> = BothDropped<E>;
     type Operation<'a>
         = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Operation<'a>,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Operation<'a>,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Operation<'a>,
     >
     where
         Self: 'a;
     type Completion = Of<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Completion,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Completion,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Completion,
     >;
     /// The access point has none.
     type Event = StaEvent;
     type Permits = Each<
         <Sta<'r, 'id, S, K> as Roles<'id>>::Permits,
-        <Ap<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permits,
+        <Ap<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Permits,
     >;
 
     fn of(parts: Self::Parts) -> Self {
@@ -173,7 +173,7 @@ impl<
         }
     }
 
-    fn command(&mut self, ask: Self::Ask, life: Stays) -> Result<(), Self::Refused> {
+    fn command(&mut self, ask: Self::Ask<'_>, life: Stays) -> Result<(), Self::Refused> {
         match ask {
             Of::Station(ask) => self.station.command(ask, life).map_err(Of::Station),
             Of::AccessPoint(ask) => self
@@ -208,7 +208,10 @@ impl<
             }
             ArbiterAction::Station(_)
             | ArbiterAction::Move(
-                MoveOrder::Home { .. } | MoveOrder::Widens { .. } | MoveOrder::Absence { .. },
+                MoveOrder::Home { .. }
+                | MoveOrder::Widens { .. }
+                | MoveOrder::Absence { .. }
+                | MoveOrder::Sleep { .. },
             ) => self.station.arbitrated(now, action, arbiter, events),
         }
     }
@@ -281,6 +284,10 @@ impl<
             .into_iter()
             .flatten()
             .min()
+    }
+
+    fn moved(&mut self, done: MoveDone) {
+        self.access_point.moved(done);
     }
 
     fn not_started(&mut self, now: Instant, on: On, why: Unreached) {
@@ -370,45 +377,5 @@ impl<
             station: self.station.gives()?,
             access_point: self.access_point.gives()?,
         })
-    }
-}
-
-impl<
-    'id,
-    S: StaTypes,
-    T: AccessPointTypes,
-    K: Ieee80211Capabilities,
-    L,
-    D,
-    const CLIENTS: usize,
-    const EXCHANGES: usize,
-> Controller<'_, 'id, Both<'_, 'id, S, T, K, CLIENTS, EXCHANGES>, L, D>
-{
-    /// Name the network that the station joins next.
-    ///
-    /// # Errors
-    ///
-    /// As of a station alone: the profile comes back.
-    #[expect(
-        clippy::result_large_err,
-        reason = "a refused profile returns by value so its secrets stay with their owner"
-    )]
-    pub fn set_station_profile(
-        &mut self,
-        profile: StaProfile<K>,
-    ) -> Result<(), StaProfileRefused<K>> {
-        self.roles.station.names(profile)
-    }
-
-    /// Name the network that the access point serves next.
-    ///
-    /// # Errors
-    ///
-    /// As of an access point alone.
-    pub fn set_access_point_profile(
-        &mut self,
-        profile: &ApProfile<CLIENTS>,
-    ) -> Result<(), ApServes> {
-        self.roles.access_point.names(profile)
     }
 }

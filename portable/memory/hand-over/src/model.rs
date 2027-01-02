@@ -16,9 +16,11 @@ use std::boxed::Box;
 
 use loom::{sync::Arc, sync::atomic::AtomicUsize, thread};
 
+use oer_portable_values_counter::Reading;
+
 use crate::{
-    AffineSpscQueue, Came, Latch, LatchSet, Lending, Lent, LossyQueue, QueueNotify, WakingLatch,
-    WakingSpscQueue, WakingSpscSender, Wish,
+    AffineSpscQueue, Answer, Came, Latch, LatchSet, Lending, Lent, LossyQueue, QueueNotify,
+    WakingLatch, WakingSpscQueue, WakingSpscSender, Wish,
     exchange::{Answering, Asking, Exchange, LetGo},
 };
 
@@ -552,4 +554,99 @@ fn a_value_handed_in_goes_home_by_its_taker() {
         again.hand_in();
         assert!(handed_in.take().is_some_and(|lent| *lent == 2));
     });
+}
+
+/// What one of two sides may touch at a time: the checker fails on two accesses that nothing orders.
+type Alone = Arc<loom::cell::UnsafeCell<usize>>;
+
+fn touches(alone: &Alone) {
+    // What is written is nobody's; that it is written is.
+    alone.with_mut(|_| ());
+}
+
+/// A rest of the rester's turns: it touches the cell, says that it rests, and looks at the word until the rest is over, with work that
+/// comes to it after `quiet` looks at the most.
+fn rested(rester: &mut crate::Rester<'static, Turn>, alone: &Alone, turn: u64, quiet: usize) {
+    touches(alone);
+    let rests = rester.rest(Some(Reading::new(turn)));
+    for _ in 0..quiet {
+        match rests.wish() {
+            crate::RestWish::None => thread::yield_now(),
+            crate::RestWish::Still => {
+                rests.hold(thread::yield_now);
+                touches(alone);
+                return;
+            }
+            crate::RestWish::TakenBack => break,
+        }
+    }
+    drop(rests);
+    touches(alone);
+}
+
+/// The counter of the model's rests.
+enum Turn {}
+
+/// The holder's: it asks, looks for the answer `looks` times, and takes its question back. Whether it held.
+fn held(holder: &mut crate::Holder<'static, Turn>, alone: &Alone, looks: usize) -> bool {
+    let Some(mut question) = holder.ask() else {
+        return false;
+    };
+    for _ in 0..looks {
+        match question.answer() {
+            Answer::Held(held) => return still(held, alone),
+            Answer::No => return false,
+            Answer::Waits(waits) => question = waits,
+        }
+        thread::yield_now();
+    }
+    question.take_back().is_some_and(|held| still(held, alone))
+}
+
+fn still(held: crate::Held<'_, Turn>, alone: &Alone) -> bool {
+    touches(alone);
+    let until = held.until().expect("each rest has its end").count();
+    assert!((1..=2).contains(&until));
+    drop(held);
+    true
+}
+
+/// Over two rests and two questions, with a holder that waits for its answer and one that takes its question back at once: a side is held only
+/// while it touches nothing, both sides come to their end, so none stays held that nobody knows of, and each answer of the
+/// model is met: held, and not held.
+#[test]
+fn a_side_that_is_held_is_still_and_is_let_go() {
+    static HELD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static NOT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    for (quiet, looks) in [(1, 0), (2, 0), (1, 1), (2, 2)] {
+        for met in [&HELD, &NOT] {
+            met.store(0, Relaxed);
+        }
+        check(move || {
+            let place = placed(crate::Standstill::<Turn>::new());
+            let (mut rester, mut holder) = place.split();
+            // Each word once from this thread.
+            assert!(holder.ask().is_none());
+            drop(rester.rest(None));
+            let alone: Alone = Arc::new(loom::cell::UnsafeCell::new(0));
+            let theirs = alone.clone();
+            let other = thread::spawn(move || {
+                for turn in 1..=2 {
+                    rested(&mut rester, &theirs, turn, quiet);
+                }
+            });
+            for _ in 0..2 {
+                let met = if held(&mut holder, &alone, looks) {
+                    &HELD
+                } else {
+                    &NOT
+                };
+                met.fetch_add(1, Relaxed);
+                thread::yield_now();
+            }
+            other.join().unwrap();
+        });
+        assert!(HELD.load(Relaxed) > 0, "held never, {quiet} {looks}");
+        assert!(NOT.load(Relaxed) > 0, "held always, {quiet} {looks}");
+    }
 }

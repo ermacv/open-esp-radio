@@ -49,7 +49,7 @@ fn one_failure_spends_one_attempt() {
     let two = policy(Attempts::AtMost(NonZeroU16::new(2).unwrap()), 10, 40);
     let two = RetryPolicy::new(two).unwrap();
     let at = |millis: u64| Instant::from_micros(millis * 1_000);
-    let mut wish = Wish::UP;
+    let mut wish = Wish::up(());
     assert_eq!(
         wish.failed(at(0), On::Off, &two, None),
         Failed::Again(at(10))
@@ -67,7 +67,7 @@ fn one_failure_spends_one_attempt() {
     );
     wish.is_due(at(23));
     assert_eq!(wish.failed(at(24), On::Off, &two, None), Failed::GivenUp);
-    assert_eq!(wish, Wish::Down);
+    assert!(wish.is_down());
     assert_eq!(wish.failed(at(25), On::Off, &two, None), Failed::Counted);
 }
 
@@ -78,7 +78,7 @@ fn a_pause_lasts_as_long_as_the_radios() {
     let at = |millis: u64| Instant::from_micros(millis * 1_000);
     for (radio, again) in [(5, 10), (10, 10), (30, 30)] {
         let on = On::Pauses(at(radio));
-        let mut wish = Wish::UP;
+        let mut wish = Wish::up(());
         let failed = wish.failed(at(0), on, &policy, None);
         assert_eq!(failed, Failed::Again(at(again)));
     }

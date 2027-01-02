@@ -12,8 +12,8 @@
 use std::path::PathBuf;
 
 use oer_board_identity::DeviceId;
-use oer_os_files::xdg::Base;
-use oer_os_process::lock::{FileLock, Mode, Moved};
+use oer_host_os_files::xdg::Base;
+use oer_host_os_process::lock::{FileLock, Mode, Moved};
 
 /// The variables that place [`Files`]' directory, in the order it reads them.
 const PLACED_BY: [&str; 3] = [Base::Runtime.variable(), Base::Cache.variable(), "HOME"];
@@ -87,7 +87,7 @@ impl Files {
     /// Nothing places the directory.
     pub fn open() -> crate::Result<Self> {
         Ok(Self {
-            directory: oer_os_files::xdg::path(Base::Runtime, "boards")?,
+            directory: oer_host_os_files::xdg::path(Base::Runtime, "boards")?,
         })
     }
 }

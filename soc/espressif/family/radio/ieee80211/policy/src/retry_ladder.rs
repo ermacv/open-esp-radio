@@ -50,12 +50,7 @@ pub fn ht_retry_rate(initial: HtRate, failed_attempts: u8) -> Option<PhyRate> {
         RecordIndex::try_from_byte(index)?,
     )?;
     let code = schedule_rate_after_failures(schedule, failed_attempts)?;
-    match phy_rate(
-        RateScheduleKind::Dot11N,
-        code,
-        initial.bandwidth(),
-        HeGiLtf::Ltf2xGi800Ns,
-    )? {
+    match phy_rate(RateScheduleKind::Dot11N, code, initial.bandwidth())? {
         PhyRate::Ht(rate) if rate.mcs() == initial.mcs() => Some(PhyRate::Ht(initial)),
         rate => Some(rate),
     }
@@ -79,7 +74,7 @@ pub fn he_retry_rate(initial: HeRate, failed_attempts: u8) -> Option<PhyRate> {
     }
     let mcs = initial.mcs().index();
     let index = match initial.gi_ltf() {
-        HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns if mcs == 9 => 0,
+        HeGiLtf::Ltf2xGi800Ns if mcs == 9 => 0,
         // The admission above proves mcs <= 9, hence index 1..=10.
         HeGiLtf::Ltf2xGi1600Ns => 10_u8.wrapping_sub(mcs),
         HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns | HeGiLtf::Ltf4xGi3200Ns => return None,
@@ -89,12 +84,7 @@ pub fn he_retry_rate(initial: HeRate, failed_attempts: u8) -> Option<PhyRate> {
         RecordIndex::try_from_byte(index)?,
     )?;
     let code = schedule_rate_after_failures(schedule, failed_attempts)?;
-    let selected = phy_rate(
-        RateScheduleKind::Dot11Ax,
-        code,
-        PpduBandwidth::Mhz20,
-        initial.gi_ltf(),
-    )?;
+    let selected = phy_rate(RateScheduleKind::Dot11Ax, code, PpduBandwidth::Mhz20)?;
     Some(match (selected, initial.fec()) {
         (PhyRate::He(rate), FecCoding::Ldpc) => PhyRate::He(HeRate::new(
             rate.mcs(),
@@ -236,7 +226,7 @@ mod tests {
                 )
                 .unwrap();
                 let expected = if (index <= 9 && gi == HeGiLtf::Ltf2xGi1600Ns)
-                    || (index == 9 && matches!(gi, HeGiLtf::Ltf1xGi800Ns | HeGiLtf::Ltf2xGi800Ns))
+                    || (index == 9 && gi == HeGiLtf::Ltf2xGi800Ns)
                 {
                     Some(PhyRate::He(initial))
                 } else {

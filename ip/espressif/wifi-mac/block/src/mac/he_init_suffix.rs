@@ -161,6 +161,40 @@ impl<P: Placement> Mac<P> {
         self.set_broadcast_resource_units(U32::constant::<2045>(), U32::ZERO);
     }
 
+    /// The packet padding of every HE PPDU that the MAC sends, to whomever: 16 us in each of the five constellations, the most
+    /// that a receiver may ask for. The one word is for all peers of both interfaces, so the MAC's start writes it, and
+    /// nobody after it.
+    ///
+    /// DEPARTURE: IEEE Std 802.11-2024, 27.3.13: a PPDU's extension shall not be shorter than what its receiver asks for, and
+    /// should be as long. Ours is as long as the longest: a receiver that asks for less has up to 16 us more behind a PPDU.
+    /// In a full stream that costs nothing that was seen (`HW_WIFIMAC_HE_PACKET_PADDING_IN_A_STREAM_20270101`).
+    /// A station and an access point of one radio have peers that ask for different lengths, and the word has no peer.
+    /// The vendor departs the other way: its station writes what its access point asks for, at each association, and its leave
+    /// leaves that. The owner's word, 2027-01-01.
+    ///
+    /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]::hal_he_set_packet_padding_us`
+    /// (size `0x70`) replaces the five five-bit durations of `0x2010_4c90`
+    /// in five fresh-read RMWs, BPSK first.
+    pub fn set_he_packet_padding(&mut self) {
+        let longest = U32::constant::<16>();
+        let words = &mut self.words;
+        words.modify_he_packet_padding(|w| {
+            w.set_bpsk_duration(longest);
+        });
+        words.modify_he_packet_padding(|w| {
+            w.set_qpsk_duration(longest);
+        });
+        words.modify_he_packet_padding(|w| {
+            w.set_qam16_duration(longest);
+        });
+        words.modify_he_packet_padding(|w| {
+            w.set_qam64_duration(longest);
+        });
+        words.modify_he_packet_padding(|w| {
+            w.set_qam256_duration(longest);
+        });
+    }
+
     /// Apply the complete hardware-visible `hal_he_init` suffix.
     ///
     /// SOURCE(esp32s31): complete pinned `libpp.a[hal_mac_ctl.o]` parent and

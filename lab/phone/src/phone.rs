@@ -3,33 +3,29 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneWifi};
+use oer_lab_records::phone::{PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneWifi};
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
 use crate::adb::Shell;
-use crate::answer::{self, Screen, Sought};
+use crate::answer;
 use crate::owed::{Ledger, Owed};
-use crate::script::{self, Name, Passphrase};
+use crate::script::{self, Key, Name};
 
 /// How long a script may take that does one thing.
 const SHORT: Duration = Duration::from_secs(10);
-/// How long the screen's text may take: `uiautomator` waits until the screen rests.
-const SCREEN: Duration = Duration::from_secs(20);
+/// How long a scan of its radio may take, and the list behind it.
+const SCAN: Duration = Duration::from_secs(20);
 /// Between two looks.
 const BETWEEN: Duration = Duration::from_secs(1);
-/// How many looks a dialog, or the settings themselves, may take to come.
+/// How many looks its Wi-Fi may take to be on.
 const LOOKS: u32 = 5;
-/// How often the list is drawn up in search of a network: one that was started just now is not heard of at once.
-const DRAWS: u32 = 20;
-/// How often our network is tapped: a tap may miss a list that moves.
-const TAPS: u32 = 3;
-/// Between two taps.
-const RESTS: Duration = Duration::from_secs(12);
-/// From the first tap on a network until the phone has its address.
+/// From the offer of a network until the phone has its address.
 const JOINS: Duration = Duration::from_secs(60);
-/// How often the phone is told to forget a network before that is a failure.
-const FORGETS: u32 = 5;
+/// How long a scan stands before the next: a network that was started just now is not heard of at once.
+const SCANS: Duration = Duration::from_secs(10);
+/// How often an offer is taken back before that is a failure.
+const WITHDRAWS: u32 = 5;
 
 pub struct Phone<S> {
     shell: S,
@@ -41,15 +37,15 @@ impl<S: Shell> Phone<S> {
         Self { shell, ledger }
     }
 
-    /// It is there, allows this computer, and is not locked.
+    /// It is there and allows this computer, and its Wi-Fi is on.
     ///
     /// # Errors
     /// What its owner has to do.
     pub fn is_ready(&mut self) -> Result<()> {
-        self.does("its Wi-Fi settings", script::SETTINGS, SHORT)?;
-        // Any name does: what is asked is whether the settings are in front.
-        let nobody = Name::new("-")?;
-        self.settings(&nobody).map(drop)
+        match self.state()? {
+            PhoneWifi::Off => self.wifi_on(),
+            PhoneWifi::Nowhere | PhoneWifi::Another | PhoneWifi::Ours(_) => Ok(()),
+        }
     }
 
     /// Where its Wi-Fi is.
@@ -61,79 +57,90 @@ impl<S: Shell> Phone<S> {
         self.asks(&owed)
     }
 
-    /// Join the network `name` by the settings, as a person does, and wait for an address.
+    /// The country whose rules its Wi-Fi goes by.
     ///
     /// # Errors
-    /// Where it stopped. The network may be saved by then: it is owed.
-    pub fn join(&mut self, name: &Name, passphrase: Option<&Passphrase>) -> Result<PhoneJoined> {
+    /// The phone does not say it.
+    pub fn country(&mut self) -> Result<PhoneCountry> {
+        answer::country(&self.does("its country", script::COUNTRY, SHORT)?)
+    }
+
+    /// Whether its radio hears the network `name`, by a scan that it makes now.
+    ///
+    /// # Errors
+    /// It made none, or did not tell of it.
+    pub fn hears(&mut self, name: &Name) -> Result<PhoneHears> {
+        answer::hears(&self.does("what its radio hears", &script::hears(name), SCAN)?)
+    }
+
+    /// Its Wi-Fi goes off and on again.
+    ///
+    /// # Errors
+    /// The phone refused, or its Wi-Fi was not on again in time: then it may be off.
+    pub fn restart_wifi(&mut self) -> Result<()> {
+        self.does("to switch its Wi-Fi off", script::WIFI_OFF, SHORT)?;
+        self.shell.pause(BETWEEN)?;
+        self.wifi_on()
+    }
+
+    fn wifi_on(&mut self) -> Result<()> {
+        self.does("to switch its Wi-Fi on", script::WIFI_ON, SHORT)?;
+        for _ in 0..LOOKS {
+            self.shell.pause(BETWEEN)?;
+            if self.state()? != PhoneWifi::Off {
+                return Ok(());
+            }
+        }
+        Err("the phone's Wi-Fi was switched on and does not say so: it may be off".to_owned())
+    }
+
+    /// Offer the phone the network `name`, which it joins by itself, and wait for an address.
+    ///
+    /// # Errors
+    /// It did not join. The network is offered by then: it is owed.
+    pub fn join(&mut self, name: &Name, key: Key<'_>) -> Result<PhoneJoined> {
         let mut owed = self.ledger.read()?;
         if !owed.networks.iter().any(|known| known == name.as_str()) {
             owed.networks.push(name.as_str().to_owned());
             self.ledger.write(&owed)?;
         }
-        self.does("its Wi-Fi settings", script::SETTINGS, SHORT)?;
         let began = self.shell.now();
-        let mut left = TAPS;
-        let mut typed = false;
-        let mut closed = 0_u32;
-        let mut tapped: Option<Duration> = None;
-        while self.shell.now().saturating_sub(began) < JOINS {
-            if let PhoneWifi::Ours(link) = self.asks(&owed)?
+        self.does("to join our network", &script::offer(name, key), SHORT)?;
+        let mut looked = began;
+        let mut last = PhoneWifi::Nowhere;
+        loop {
+            let now = self.shell.now();
+            let took = now.saturating_sub(began);
+            if took >= JOINS {
+                return Err(format!(
+                    "the phone has no address of our network in {} s: {}. If it asks whether it may join networks that the \
+                     shell suggests, that is allowed once, on its screen",
+                    JOINS.as_secs(),
+                    match last {
+                        PhoneWifi::Ours(_) => "it joined and has none",
+                        PhoneWifi::Another => "it is on another network",
+                        PhoneWifi::Nowhere => "it joined nothing",
+                        PhoneWifi::Off => "its Wi-Fi is off",
+                    }
+                ));
+            }
+            last = self.asks(&owed)?;
+            if let PhoneWifi::Ours(link) = &last
                 && link.ssid == name.as_str()
                 && link.address.is_some()
             {
-                let took = self.shell.now().saturating_sub(tapped.unwrap_or(began));
+                let took = self.shell.now().saturating_sub(began);
                 return Ok(PhoneJoined {
-                    link,
+                    link: link.clone(),
                     took_ms: u64::try_from(took.as_millis()).unwrap_or(u64::MAX),
                 });
             }
-            let sought = if typed {
-                // It joins now; a dialog that comes again says that the passphrase was refused.
-                Sought::default()
-            } else {
-                self.settings(name)?
-            };
-            match (sought.key, passphrase) {
-                // The list moves as networks come and go, and a tap may have met another's row: nothing is typed
-                // where our name does not stand.
-                (Some(_), _) if sought.named.is_none() => {
-                    self.does("to close another's dialog", script::BACK, SHORT)?;
-                    tapped = None;
-                    closed = closed.saturating_add(1);
-                }
-                (Some(key), Some(passphrase)) => {
-                    self.types(name, key, passphrase)?;
-                    typed = true;
-                }
-                (Some(_), None) => {
-                    return Err("the phone asks for a passphrase of our open network".to_owned());
-                }
-                // A network that the phone has saved asks for nothing: it gets time to join before it is tapped again.
-                (None, _)
-                    if !typed
-                        && left > 0
-                        && tapped.is_none_or(|at| self.shell.now().saturating_sub(at) >= RESTS) =>
-                {
-                    let row = self.finds(name)?;
-                    self.does("a tap on our network", &script::tap(row.middle()), SHORT)?;
-                    left = left.saturating_sub(1);
-                    tapped = Some(self.shell.now());
-                }
-                (None, _) => {}
+            if now.saturating_sub(looked) >= SCANS {
+                self.does("to look for networks", script::LOOKS, SHORT)?;
+                looked = now;
             }
             self.shell.pause(BETWEEN)?;
         }
-        Err(format!(
-            "the phone has no address of our network in {} s ({}; dialogs closed that did not name it: \
-             {closed})",
-            JOINS.as_secs(),
-            if typed {
-                "the passphrase was typed"
-            } else {
-                "nothing was typed"
-            }
-        ))
     }
 
     /// `count` pings to `address`.
@@ -196,75 +203,17 @@ impl<S: Shell> Phone<S> {
         )
     }
 
-    /// The network `name` goes from the phone's saved ones, if it is there. Its number is read in that moment: a
-    /// phone that started again gives the numbers anew, and one that was kept may be somebody else's by then.
+    /// The offer of the network `name` is taken back, and the phone has it no longer: it saves none that it was offered.
     fn forgets(&mut self, name: &Name) -> Result<()> {
-        for _ in 0..FORGETS {
-            let saved = self.does("the number of our network", &script::saved(name), SHORT)?;
-            let Some(number) = answer::saved(&saved)? else {
+        for _ in 0..WITHDRAWS {
+            self.does("to forget our network", &script::withdraw(name), SHORT)?;
+            let offers = self.does("what it is offered", &script::offered(name), SHORT)?;
+            if !answer::offered(&offers)? {
                 return Ok(());
-            };
-            self.does("to forget our network", &script::forget(number), SHORT)?;
+            }
             self.shell.pause(BETWEEN)?;
         }
         Err("the phone does not forget it".to_owned())
-    }
-
-    /// The settings, once they are in front.
-    fn settings(&mut self, name: &Name) -> Result<Sought> {
-        for _ in 0..LOOKS {
-            match answer::screen(&self.does(
-                "what is on its screen",
-                &script::look(name),
-                SCREEN,
-            )?)? {
-                Screen::Settings(sought) => return Ok(sought),
-                Screen::Elsewhere => self.shell.pause(BETWEEN)?,
-            }
-        }
-        Err(
-            "the phone does not show its Wi-Fi settings: it is locked, or something lies before \
-             them; its owner unlocks it"
-                .to_owned(),
-        )
-    }
-
-    /// The row of the network `name`, down the list and up again.
-    fn finds(&mut self, name: &Name) -> Result<answer::Bounds> {
-        for draw in 0..DRAWS {
-            let sought = self.settings(name)?;
-            if let Some(row) = sought.row {
-                return Ok(row);
-            }
-            if let Some(list) = sought.list {
-                let (low, high) = (list.at(3, 4), list.at(1, 4));
-                // Five down, five up.
-                let (from, to) = if draw % 10 < 5 {
-                    (low, high)
-                } else {
-                    (high, low)
-                };
-                self.does("to draw the list", &script::draw(from, to), SHORT)?;
-            }
-            self.shell.pause(BETWEEN)?;
-        }
-        Err("the phone's list does not show our network".to_owned())
-    }
-
-    /// The passphrase goes into the dialog of our network, and the dialog is answered.
-    fn types(&mut self, name: &Name, key: answer::Bounds, passphrase: &Passphrase) -> Result<()> {
-        self.does("a tap on the passphrase", &script::tap(key.middle()), SHORT)?;
-        self.does("the passphrase", &script::typed(passphrase), SHORT)?;
-        // The keyboard moved the dialog: its button is looked for anew.
-        match self.settings(name)?.join {
-            Some(join) => self.does(
-                "a tap on the dialog's button",
-                &script::tap(join.middle()),
-                SHORT,
-            ),
-            None => self.does("an answer to the dialog", script::ENTER, SHORT),
-        }
-        .map(drop)
     }
 }
 

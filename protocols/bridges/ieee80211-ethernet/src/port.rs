@@ -13,6 +13,7 @@ use oer_protocols_ieee802_wire::{Eui48, Eui48Kind};
 use oer_protocols_ieee80211_contracts_lower_mac::FrameRoom;
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::lent::{LentData, NextMsdu};
+use oer_protocols_ieee80211_core_datapath::names::group;
 use oer_protocols_ieee80211_core_datapath::network::{self, Partial, Stands};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
@@ -219,12 +220,10 @@ impl<
 
     /// The link that the interface is up with: a station's access point, an access point's group.
     fn bearer(&self) -> Option<Link> {
-        self.links.iter().flatten().copied().find(|link| {
-            matches!(
-                self.interface.reaches(link.station.address),
-                Reaches::Everyone | Reaches::Groups
-            )
-        })
+        match self.interface {
+            Interface::Station => self.links.iter().flatten().next().copied(),
+            Interface::AccessPoint => group::<PEERS>().index().read(self.links),
+        }
     }
 }
 
@@ -293,7 +292,7 @@ impl<
         // What waited for a link that ended has no way now, and is told so by the next turn.
         self.seen = Links::Changed;
         self.marks.read.raise(this);
-        self.marked.notify();
+        self.marks.told(self.marked);
     }
 
     /// Tell the radio that it gets no more places to copy into, once.
@@ -301,7 +300,7 @@ impl<
         if self.giving == Giving::Goes {
             self.giving = Giving::Closed;
             self.marks.closed.raise(Said::It);
-            self.marked.notify();
+            self.marks.told(self.marked);
         }
     }
 
@@ -328,6 +327,9 @@ impl<
     H: Stands,
 > FramePort for Port<'_, B, L, C, PEERS, MSDU, BUFFERS, UNITS, COPIES, LANE, N, M, H>
 {
+    /// The peers of an access point, but for the group; a station has its one link.
+    const STATIONS: usize = PEERS.saturating_sub(1);
+
     fn priority(dscp: Dscp) -> Priority {
         qos::priority(qos::station_user_priority(dscp))
     }
@@ -353,7 +355,7 @@ impl<
             let this = Peers::one(peer);
             *raised = raised.and(this);
             of.entry(&self.marks.waits).raise(this);
-            self.marked.notify();
+            self.marks.told(self.marked);
         }
         Way::Raised(Asked {
             reaches,
@@ -398,7 +400,7 @@ impl<
                 *raised = raised.without(this);
             }
             match write(of, &mut Slot::new(grant.frame())) {
-                Answer::Unused => cell.send(grant.unused()),
+                Answer::Unused => cell.send_held(grant.unused()),
                 Answer::Written { frame, more } => {
                     if more != More::NONE {
                         for priority in asked.each() {

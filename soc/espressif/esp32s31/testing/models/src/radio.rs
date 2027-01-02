@@ -1,4 +1,4 @@
-//! The blocks of the radio over a journal, for whoever knows their registers and no HAL: their
+//! The blocks of the radio over a journal, for whoever knows their registers and no root: their
 //! memories, for a run that reaches them by address; the clock of the modem's register bus; and the
 //! words of the MAC and of its power bank by name.
 

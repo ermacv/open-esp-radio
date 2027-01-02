@@ -1,0 +1,9 @@
+scenario echoes
+of both
+
+# A ping whose requests come faster than they are answered, and of more than a few octets. The network owes four answers at the
+# most, and gives sixteen a second.
+go
+  1 s pass
+  peer 1 sends 1 2 4 echoes of 56 1400 octets
+  air ends

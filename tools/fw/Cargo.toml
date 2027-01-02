@@ -20,18 +20,18 @@ oer-build-image-bundle = { path = "../../build/image/bundle" }
 oer-build-image-report = { path = "../../build/image/report" }
 oer-build-image-esp-idf = { path = "../../build/image/esp-idf" }
 oer-lab-access = { path = "../../lab/access" }
-oer-os-clock = { path = "../../os/clock" }
-oer-os-files = { path = "../../os/files" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-clock = { path = "../../host-os/clock" }
+oer-host-os-files = { path = "../../host-os/files" }
+oer-host-os-process = { path = "../../host-os/process" }
 oer-board-host-link = { path = "../../board/host-link" }
 oer-protocols-host-link-line = { path = "../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../protocols/host-link/wire" }
 serde_json = { workspace = true }
-oer-os-command-line = { path = "../../os/command-line" }
+oer-host-os-command-line = { path = "../../host-os/command-line" }
 clap = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
-oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../host-os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

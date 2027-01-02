@@ -160,6 +160,8 @@ impl<'h, S: Supply, L: Right, W: Waits, K: SettleCounter> EccCurve<'h, S, L, W, 
     /// Accept `operation` and start it: its operands are in the block's
     /// memories, or in the procedure's, when this returns. It refuses
     /// nothing; a block that does not run shows itself at the end.
+    // Into its caller, whose future the operation lies in: as a call of its own it is moved there, 404 octets.
+    #[inline(always)]
     pub fn start<A>(&mut self, operation: Operation<'_, A>) -> Running<'_, A, S, L, W, K> {
         let limit = limit(self.on.rate());
         // The ECDSA block takes the accelerator from no operation. The reset

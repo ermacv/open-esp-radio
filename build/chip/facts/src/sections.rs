@@ -187,13 +187,31 @@ pub struct Mark {
     pub offset: u32,
 }
 
-/// A line of a section's inputs: input section patterns, or a symbol among
-/// them.
+/// A list of input sections that an image's link writes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct List {
+    pub list: PathList,
+}
+
+/// The functions of an image's path, by where they lie.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PathList {
+    /// Those that the image has in the SRAM.
+    PathInSram,
+    /// The others, in the order in which they run.
+    PathInOrder,
+}
+
+/// A line of a section's inputs: input section patterns, a symbol among
+/// them, or a list that the link brings.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Input {
     Sections(Vec<String>),
     Mark(Mark),
+    List(List),
 }
 
 /// An output section of one image, in its script's order.
@@ -229,7 +247,7 @@ impl Output {
     pub fn patterns(&self) -> impl Iterator<Item = &String> {
         self.inputs.iter().flat_map(|input| match input {
             Input::Sections(patterns) => patterns.as_slice(),
-            Input::Mark(_) => &[],
+            Input::Mark(_) | Input::List(_) => &[],
         })
     }
 
@@ -237,7 +255,7 @@ impl Output {
     pub fn marks(&self) -> impl Iterator<Item = &Mark> {
         self.inputs.iter().filter_map(|input| match input {
             Input::Mark(mark) => Some(mark),
-            Input::Sections(_) => None,
+            Input::Sections(_) | Input::List(_) => None,
         })
     }
 }
@@ -402,9 +420,6 @@ pub enum Carries {
     StrictData,
     /// The zero-filled data it reaches.
     StrictZeroed,
-    /// The hot levels the image takes (`oer-portable-memory-hot`): one section a
-    /// level, `{level}` in its name.
-    HotLevels,
 }
 
 /// An output section of the runtime an image's link adds after `after`,
@@ -417,9 +432,6 @@ pub struct Insert {
     pub name: String,
     pub carries: Carries,
 }
-
-/// The placeholder of a hot section's level in its name.
-pub const LEVEL: &str = "{level}";
 
 impl Link {
     /// The output sections of `image`, in its script's order.
@@ -484,7 +496,7 @@ impl Layout {
                             patterns.retain(|pattern| !taken.contains(pattern));
                             !patterns.is_empty()
                         }
-                        Input::Mark(_) => true,
+                        Input::Mark(_) | Input::List(_) => true,
                     });
                 }
             }
@@ -632,10 +644,6 @@ impl Layout {
             if !closed {
                 return Err(format!("{name}: `{}` ends its span", insert.after).into());
             }
-            let levels = insert.name.contains(LEVEL);
-            if levels != (insert.carries == Carries::HotLevels) {
-                return Err(format!("{name}: `{LEVEL}` names the hot levels alone").into());
-            }
         }
         Ok(())
     }
@@ -696,8 +704,8 @@ pub fn check(sections: &[Section]) -> Result<()> {
 /// The family layer's spans and link rows, which every chip shares: what a
 /// build that names no chip (the layout crate's) generates from.
 pub fn family() -> Result<Layout> {
-    const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
-    let text = crate::tracked::text(FAMILY).ok_or("the family layer is tracked")?;
+    const FAMILY: &str = crate::LINK_ROWS;
+    let text = crate::tracked::text(FAMILY).ok_or("the link's rows are tracked")?;
     let mut table: Table = toml::from_str(text).map_err(|error| format!("{FAMILY}: {error}"))?;
     let sections = table
         .remove("sections")

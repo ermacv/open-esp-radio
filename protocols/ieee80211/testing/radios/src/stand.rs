@@ -34,7 +34,7 @@ use oer_protocols_ieee80211_core_controller::failing::{RadioPolicy, RadioPolicyV
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::retry::{Attempts, RetryPolicy, RetryPolicyValues};
 use oer_protocols_ieee80211_core_controller::station::{
-    Connected, StationAlone, StationAsk, StationFailure, StationParts, StationPolicy,
+    Connected, StationAlone, StationAsk, StationAsked, StationFailure, StationParts, StationPolicy,
     StationRefusal, StationRefused, StationTold,
 };
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
@@ -48,10 +48,11 @@ use oer_protocols_ieee80211_core_roles_sta::join::association::StaAssociationPol
 use oer_protocols_ieee80211_core_roles_sta::join::sae::StaSaePolicy;
 use oer_protocols_ieee80211_core_roles_sta::link_monitor::StaLinkPolicy;
 use oer_protocols_ieee80211_core_roles_sta::machine::{
-    BeaconsStand, GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig, StaProfile,
-    StaRxError, StaSecurity, StaTypes, Station, StationPermits, StationResources,
+    AirStands, BeaconsStand, GroupCapacity, ScanChannel, ScanChannels, ScanEnds, StaConfig,
+    StaProfile, StaRxError, StaSecurity, StaTypes, Station, StationPermits, StationResources,
 };
 use oer_protocols_ieee80211_core_roles_sta::policy::{StaPolicy, UnmetHe};
+pub use oer_protocols_ieee80211_core_roles_sta::request::PowerSave;
 use oer_protocols_ieee80211_core_roles_sta::request::StationListenInterval;
 use oer_protocols_ieee80211_core_security_rsn::Pmk;
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
@@ -79,7 +80,7 @@ use crate::curve::{Curve, Owner, Right};
 use crate::engine::ByEngine;
 use crate::ether::End;
 use crate::network::{Air, NETWORK_ON, Network, OWN, PMK, SSID, client, credential};
-use crate::rules::{Asks, EndOf, Rules, Seen};
+use crate::rules::{Asks, Clients, EndOf, Rules, Seen};
 use crate::scripted::ByScript;
 
 pub const UNITS: usize = 4;
@@ -135,7 +136,7 @@ const fn policy(silence: NonZeroDuration) -> StaPolicy {
         authentications: NonZeroU8::MIN,
         association: StaAssociationPolicy {
             answer: NonZeroDuration::constant::<500_000>(),
-            retry: NonZeroDuration::constant::<160_000>(),
+            requests: NonZeroU8::new(3).unwrap(),
             comeback: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(5_000),
             comeback_margin: oer_protocols_ieee80211_wire::tsf::ComebackTime::new(100),
         },
@@ -261,8 +262,11 @@ pub enum Told {
     LinkedAgain,
     /// The network's transition to WPA3 is over.
     TransitionOver,
+    TransitionUnsaid,
     /// How the station reads the beacons of its link from now on.
     Beacons(BeaconsStand),
+    /// How the link's network has its channel from now on.
+    Air(AirStands),
     Interrupted {
         after: Duration,
     },
@@ -314,6 +318,8 @@ pub struct Plan<'p> {
     /// How many bursts of data the role's network has behind its link ([`Talks`](crate::engine::Talks)). A station
     /// with any is one of HT with QoS, and makes agreements.
     pub talks: u8,
+    /// Whether the radio of the station sleeps while it is connected: of an access point its clients'.
+    pub power_save: PowerSave,
 }
 
 /// Whose the data's level is.
@@ -337,6 +343,8 @@ pub enum Pace {
 #[derive(Debug, Default)]
 pub struct Shown {
     pub told: Vec<Told>,
+    /// Why each attempt failed behind which another was made.
+    pub failed: Vec<StationFailure>,
     /// How long after the beginning each was told.
     pub at: Vec<Duration>,
     /// How each link is protected that the application was told of, the station's or a client's.
@@ -514,11 +522,15 @@ pub struct ToTakeDown;
 pub(crate) struct Log {
     pub asks: VecDeque<Do>,
     pub told: Vec<Told>,
+    /// Why each attempt failed behind which another was made.
+    pub failed: Vec<StationFailure>,
     pub at: Vec<Duration>,
     pub links: Vec<LinkSecurity>,
     pub now: Instant,
     /// The curve engine has an answer, which nobody will tell of again.
     pub computed: bool,
+    /// The curve engines' answers were asked for last with one there: another may lie behind it, which wakes nobody.
+    pub unread: bool,
     /// The script says that the engine's owner goes on.
     pub answers: bool,
     /// What is under the port is down, which nobody will tell of again.
@@ -530,10 +542,12 @@ impl Log {
         Self {
             asks: VecDeque::new(),
             told: Vec::new(),
+            failed: Vec::new(),
             at: Vec::new(),
             links: Vec::new(),
             now: BEGINS,
             computed: false,
+            unread: false,
             answers: false,
             down: None,
         }
@@ -556,8 +570,8 @@ pub(crate) trait Scripted<'id, R: Roles<'id>, T> {
     const TICKETS: usize;
 
     fn log(&mut self) -> &mut Log;
-    /// It names the station's network, or one that is nowhere.
-    fn names(controller: &mut Controller<'_, 'id, R, T, ToTakeDown>, ours: bool, network: Network);
+    /// The station's next Connect is to this network.
+    fn names(&mut self, network: StaProfile<ModelCaps>);
     /// What the rules look at of a role's command, and of its end.
     fn asks(order: &R::Order) -> Asks;
     fn ends(ended: &R::Ended) -> EndOf;
@@ -571,13 +585,8 @@ impl<'r, 'id, 's, T, P, B: FrameRoom> Scripted<'id, Alone<'r, 'id, 's, B>, T>
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
-    fn names(
-        controller: &mut Controller<'_, 'id, Alone<'r, 'id, 's, B>, T, ToTakeDown>,
-        ours: bool,
-        network: Network,
-    ) {
-        let taken = controller.set_profile(profile(ours, network, 0));
-        assert!(taken.is_ok(), "the station rests between two attempts");
+    fn names(&mut self, network: StaProfile<ModelCaps>) {
+        self.joins = network;
     }
     fn asks(order: &<Alone<'r, 'id, 's, B> as Roles<'id>>::Order) -> Asks {
         station_asks(order)
@@ -594,6 +603,7 @@ pub fn station_asks<T, B, K>(order: &StationCommand<T, B, K>) -> Asks {
         StationCommand::Unlink(_) | StationCommand::Stop(_) => Asks::Unlinks,
         StationCommand::Is(_, is, _) => Asks::Is(*is),
         StationCommand::Watch(..) => Asks::Watches,
+        StationCommand::Idles(..) => Asks::Idles,
         _ => Asks::Another,
     }
 }
@@ -603,6 +613,7 @@ pub fn station_ends<T, B, K>(ended: &StationEnd<T, B, K>) -> EndOf {
     match ended {
         StationEnd::Is(_, end) => EndOf::Is(*end),
         StationEnd::Watched(..) => EndOf::Watched,
+        StationEnd::Idle(_) => EndOf::Idle,
         _ => EndOf::Another,
     }
 }
@@ -615,6 +626,8 @@ struct Application<'id, T, P> {
     shutdown: Option<Permission<'id, kind::Shutdown>>,
     log: Log,
     wanted: bool,
+    /// The network of the next Connect.
+    joins: StaProfile<ModelCaps>,
     retired: Option<Retired<'id, T, P, ToTakeDown>>,
 }
 
@@ -632,9 +645,14 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
 {
     type Down = ToTakeDown;
 
-    fn command(&mut self) -> Option<Command<'id, StationAsk<'id>>> {
+    fn command(
+        &mut self,
+        takes: impl FnOnce(
+            Command<'id, StationAsk<'_, 'id, ModelCaps>>,
+        ) -> Result<(), StationRefused<'id>>,
+    ) -> Option<Result<(), StationRefused<'id>>> {
         let command = match self.log.asks.front()? {
-            Do::Connect => Command::Role(StationAsk::Connect(self.connect.take()?)),
+            Do::Connect => Command::Role(StationAsk::Connect(self.connect.take()?, &self.joins)),
             Do::Disconnect => Command::Role(StationAsk::Disconnect(self.disconnect.take()?)),
             Do::Scan => Command::Role(StationAsk::Scan(self.scan.take()?)),
             Do::ShutDown => Command::ShutDown(self.shutdown.take()?),
@@ -645,17 +663,17 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
             Some(Do::Disconnect | Do::ShutDown) => self.wanted = false,
             _ => {}
         }
-        Some(command)
+        Some(takes(command))
     }
     fn refused(&mut self, refused: StationRefused<'id>) {
         let StationRefused { ask, why } = refused;
         match ask {
-            StationAsk::Connect(permission) => {
+            StationAsked::Connect(permission) => {
                 self.connect = Some(permission);
                 self.wanted = why == StationRefusal::Linked;
             }
-            StationAsk::Disconnect(permission) => self.disconnect = Some(permission),
-            StationAsk::Scan(permission) => self.scan = Some(permission),
+            StationAsked::Disconnect(permission) => self.disconnect = Some(permission),
+            StationAsked::Scan(permission) => self.scan = Some(permission),
         }
         self.tells(Told::Refused(why));
     }
@@ -686,12 +704,15 @@ impl<'r, 'id, 's, T, B: FrameRoom> Above<'id, Alone<'r, 'id, 's, B>, T, Infallib
                 }
             }
             StationTold::TransitionOver => Told::TransitionOver,
+            StationTold::TransitionUnsaid => Told::TransitionUnsaid,
             StationTold::Beacons(beacons) => Told::Beacons(beacons),
+            StationTold::Air(air) => Told::Air(air),
             StationTold::Linked(_) => Told::LinkedAgain,
             StationTold::Interrupted { again, .. } => Told::Interrupted {
                 after: again.saturating_duration_since(self.log.now),
             },
             StationTold::Down { .. } => Told::Down,
+            StationTold::Failed { why, .. } => return self.log.failed.push(why),
         };
         self.tells(told);
     }
@@ -806,7 +827,13 @@ where
 {
     let mut at = 0;
     let mut starts = Starts::default();
-    let mut rules = Rules::new(A::TICKETS);
+    let mut rules = Rules::new(
+        A::TICKETS,
+        match plan.power_save {
+            PowerSave::Awake => Clients::Listen,
+            PowerSave::Sleeps(_) => Clients::Sleep,
+        },
+    );
     let mut draws = match &plan.ether {
         Some(end) => Draws::Differs(0x9e37_79b9_7f4a_7c15 >> end.side()),
         None => Draws::Same,
@@ -828,7 +855,7 @@ where
             Do::Stops => level.acts(Act::Stops),
             Do::StartsFail(times) => starts.fail = times,
             Do::Names(ours) => {
-                A::names(controller, ours, plan.network);
+                application.names(profile(ours, plan.network, 0));
             }
             Do::Waits(millis) => patience = ms(millis),
             Do::Answers => {
@@ -878,6 +905,10 @@ where
                     application.log().asks.len() == asks || turned.again.is_raised(),
                     "another command may lie behind the one that was taken"
                 );
+                assert!(
+                    !application.log().unread,
+                    "a turn asks until no answer is left"
+                );
                 until = turned.until;
                 let acted = level.serves(plan.pace);
                 if !acted.is_raised()
@@ -896,8 +927,8 @@ where
                 let now = ether.rests(until.unwrap_or(end).min(end)).await;
                 application.log().now = now;
                 level.is_now(now);
-                for (on, frame) in ether.hears(now) {
-                    level.hears(on, &frame);
+                for comes in ether.hears(now) {
+                    level.hears(comes.on, &comes.frame);
                 }
                 if now < end {
                     continue;
@@ -982,6 +1013,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                     .unwrap(),
                                     plan.silence,
                                     plan.talks,
+                                    plan.power_save,
                                 ),
                                 resources(
                                     places,
@@ -1029,18 +1061,9 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                                 shutdown: Some(shutdown),
                                 log: Log::new(),
                                 wanted: false,
+                                joins: profile(true, plan.network, plan.talks),
                                 retired: None,
                             };
-                            let refused = controller.command(Command::Role(StationAsk::Connect(
-                                application.connect.take().unwrap(),
-                            )));
-                            application.refused(refused.expect_err("no profile names a network"));
-                            application.log = Log::new();
-                            assert!(
-                                controller
-                                    .set_profile(profile(true, plan.network, plan.talks))
-                                    .is_ok()
-                            );
                             let mut lanes = StationLanes {
                                 radio: &mut radio_up,
                                 station: &mut station_up,
@@ -1056,6 +1079,7 @@ fn shows_over<X: Radio>(by: X, plan: &Plan<'_>) -> Shown {
                             let stands = level.stands();
                             let shown = Shown {
                                 told: application.log.told,
+                                failed: application.log.failed,
                                 at: application.log.at,
                                 links: application.log.links,
                                 runs,
@@ -1144,6 +1168,7 @@ pub fn configuration<C: InstanceChannel>(
     channels: [C; 2],
     silence: NonZeroDuration,
     talks: u8,
+    power_save: PowerSave,
 ) -> StaConfig<C> {
     let channels = channels.map(|channel| {
         ScanChannel::with_he(
@@ -1170,6 +1195,7 @@ pub fn configuration<C: InstanceChannel>(
         ]),
         basic_rates: Set::of_each([SupportedRate::Dsss1M]),
         association: &CAPABILITIES,
+        power_save,
         listen_interval: StationListenInterval::new(10).unwrap(),
         tx_block_ack: (talks != 0).then_some(&AGREEMENTS),
         policy: policy(silence),

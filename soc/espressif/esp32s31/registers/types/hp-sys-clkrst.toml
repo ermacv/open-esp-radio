@@ -241,12 +241,14 @@ description = "The selected hart's CLIC clock enable."
 
 [[registers.fields]]
 name = "REG_CORE_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "The selected hart's CPU clock enable."
 
 [[registers.fields]]
 name = "REG_CORE_GLOBAL_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "Hold the selected hart in global reset."
@@ -266,12 +268,14 @@ reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TRACE_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TRACE_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -290,12 +294,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_TRACE0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "4"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TRACE1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -321,6 +327,7 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TCM_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -333,6 +340,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_TCM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -346,18 +354,21 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TCMMON_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TCMMON_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TCMMON_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -377,12 +388,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PSRAM_MON_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PSRAM_MON_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -402,6 +415,7 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_ROM_MEM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -414,6 +428,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_ROM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -556,24 +571,28 @@ reserved = { mask = 0xffffffe0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_ICM_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ICM_MEM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ICM_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ICM_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -608,24 +627,28 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_MISC_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_MISC_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_SYSREG_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_HP_CLKRST_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -639,6 +662,7 @@ reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -651,6 +675,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -663,6 +688,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -675,6 +701,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BUSMON_CORE1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "6"
 class = "plain"
 description = "need_des"
@@ -694,18 +721,21 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_GDMA_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_VPU_CPU_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_VPU_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -726,12 +756,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_TOP_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -758,36 +790,42 @@ reserved = { mask = 0xffffff00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP2_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP3_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP4_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "TOP power domian pvt clk en"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP2_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "TOP power domian pvt clk en"
@@ -801,6 +839,7 @@ description = "modem power domian pvt clk en"
 
 [[registers.fields]]
 name = "REG_PVT0_PERI_GROUP4_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "7"
 class = "plain"
 description = "modem power domian pvt clk en"
@@ -814,24 +853,28 @@ reserved = { mask = 0xff0c0000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_CRYPTO_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_SEC_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_SEC_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -866,24 +909,28 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_RSA_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_RSA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "9"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_DS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "10"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_DS_RST_EN"
+values = { dictionary = "RESET" }
 bits = "11"
 class = "plain"
 description = "need_des"
@@ -904,24 +951,28 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_HMAC_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "14"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_HMAC_RST_EN"
+values = { dictionary = "RESET" }
 bits = "15"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_ECDSA_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "16"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_ECDSA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "17"
 class = "plain"
 description = "need_des"
@@ -935,12 +986,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_RMA_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "22"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_RMA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "23"
 class = "plain"
 description = "need_des"
@@ -954,18 +1007,21 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_KEY_MANAGER_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_KM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CRYPTO_KM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1132,18 +1188,21 @@ reserved = { mask = 0xff000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_GPSPI2_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI2_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI2_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1162,6 +1221,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI2_HS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
@@ -1180,6 +1240,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI2_MST_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "23"
 class = "plain"
 description = "need_des"
@@ -1193,18 +1254,21 @@ reserved = { mask = 0xff000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_GPSPI3_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI3_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI3_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1223,6 +1287,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI3_HS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
@@ -1241,6 +1306,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_GPSPI3_MST_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "23"
 class = "plain"
 description = "need_des"
@@ -1254,6 +1320,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_GDMA_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -1294,12 +1361,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_AHB_PDMA_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_AHB_PDMA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1319,12 +1388,14 @@ reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_REGDMA_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_REGDMA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1338,18 +1409,21 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_UHCI_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UHCI_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UHCI_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1440,24 +1514,28 @@ reset = { value = 0x83 }
 
 [[registers.fields]]
 name = "REG_UART1_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART1_CORE_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART1_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -1476,6 +1554,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "7"
 class = "plain"
 description = "need_des"
@@ -1506,24 +1585,28 @@ reset = { value = 0x83 }
 
 [[registers.fields]]
 name = "REG_UART2_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART2_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART2_CORE_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART2_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -1542,6 +1625,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART2_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "7"
 class = "plain"
 description = "need_des"
@@ -1572,24 +1656,28 @@ reset = { value = 0x83 }
 
 [[registers.fields]]
 name = "REG_UART3_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART3_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART3_CORE_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART3_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -1608,6 +1696,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_UART3_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "7"
 class = "plain"
 description = "need_des"
@@ -1639,18 +1728,21 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PARLIO_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PARLIO_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PARLIO_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1670,6 +1762,7 @@ reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PARLIO_RX_RST_EN"
+values = { dictionary = "RESET" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -1688,6 +1781,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_PARLIO_RX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -1719,6 +1813,7 @@ reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PARLIO_TX_RST_EN"
+values = { dictionary = "RESET" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -1737,6 +1832,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_PARLIO_TX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -1768,12 +1864,14 @@ reserved = { mask = 0xfffffe00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_BITSCRAMBLER_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_BITSCRAMBLER_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1786,12 +1884,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BITSCRAMBLER_RX_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_BITSCRAMBLER_RX_RST_EN"
+values = { dictionary = "RESET" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -1804,12 +1904,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_BITSCRAMBLER_TX_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_BITSCRAMBLER_TX_RST_EN"
+values = { dictionary = "RESET" }
 bits = "7"
 class = "plain"
 description = "need_des"
@@ -1829,12 +1931,14 @@ reserved = { mask = 0xffffff81, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_ETM_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ETM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -1853,6 +1957,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_SOC_ETM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
@@ -1866,12 +1971,14 @@ reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_USB_OTGHS_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_USB_OTGHS_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1885,12 +1992,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_DMA2D_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_DMA2D_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1910,12 +2019,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PPA_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PPA_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1935,12 +2046,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_JPEG_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_JPEG_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1960,12 +2073,14 @@ reserved = { mask = 0xc0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_RMT_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_RMT_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -1984,6 +2099,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_RMT_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -2015,12 +2131,14 @@ reserved = { mask = 0xfffff000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_SDMMC_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_SDIO_LS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -2094,18 +2212,21 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_SDIO_LS_SLF_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "22"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_SDIO_LS_DRV_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "23"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_SDIO_LS_SAM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "24"
 class = "plain"
 description = "need_des"
@@ -2119,6 +2240,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_EMAC_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2132,6 +2254,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_DSI_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2151,12 +2274,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_MIPI_DSI_DPHY_CFG_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_MIPI_DSI_DPHY_PLL_REFCLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -2176,6 +2301,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_MIPI_DSI_DPICLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -2222,12 +2348,14 @@ reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2C0_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_I2C0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -2246,6 +2374,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_I2C0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -2277,12 +2406,14 @@ reserved = { mask = 0xe0000000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2C1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_I2C1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -2301,6 +2432,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_I2C1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -2332,12 +2464,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2S0_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_I2S0_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -2357,6 +2491,7 @@ reserved = { mask = 0xfffff000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2S0_RX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2419,6 +2554,7 @@ reserved = { mask = 0xfffff800, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2S0_TX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2475,12 +2611,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2S1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_I2S1_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -2500,6 +2638,7 @@ reserved = { mask = 0xfffff000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2S1_RX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2562,6 +2701,7 @@ reserved = { mask = 0xfffff800, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_I2S1_TX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2618,6 +2758,7 @@ reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TWAI0_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2630,12 +2771,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_TWAI0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TWAI0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -2655,6 +2798,7 @@ reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TWAI1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2667,12 +2811,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_TWAI1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TWAI1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -2760,6 +2906,7 @@ reserved = { mask = 0xffe00000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TIMERGRP0_TGRT_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
@@ -2898,12 +3045,14 @@ reserved = { mask = 0xffffc000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_MCPWM0_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -2922,6 +3071,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -2941,12 +3091,14 @@ reserved = { mask = 0xffffc000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_MCPWM1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -2965,6 +3117,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -2984,12 +3137,14 @@ reserved = { mask = 0xffffc000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_MCPWM2_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM2_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -3008,6 +3163,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM2_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -3027,12 +3183,14 @@ reserved = { mask = 0xffffc000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_MCPWM3_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM3_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -3051,6 +3209,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_MCPWM3_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -3097,12 +3256,14 @@ reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_PCNT0_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PCNT0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -3115,12 +3276,14 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_PCNT1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_PCNT1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -3154,12 +3317,14 @@ reserved = { mask = 0xfffff000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_LEDC0_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_LEDC0_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -3178,18 +3343,21 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_LEDC0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_LEDC1_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_LEDC1_RST_EN"
+values = { dictionary = "RESET" }
 bits = "7"
 class = "plain"
 description = "need_des"
@@ -3208,6 +3376,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_LEDC1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "11"
 class = "plain"
 description = "need_des"
@@ -3221,24 +3390,28 @@ reserved = { mask = 0xffffffe0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_LCDCAM_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_LCDCAM_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_LCDCAM_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_LCDCAM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -3264,6 +3437,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_LCD_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -3301,6 +3475,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_LCDCAM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -3338,6 +3513,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_CAM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
@@ -3369,12 +3545,14 @@ reserved = { mask = 0xffffe000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_IOMUX_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_IOMUX_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -3393,6 +3571,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_IOMUX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
@@ -3669,6 +3848,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_120M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3688,6 +3868,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_80M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3700,6 +3881,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_80M_MUX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "10"
 class = "plain"
 description = "need_des"
@@ -3719,6 +3901,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_60M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3738,6 +3921,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_20M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3757,6 +3941,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_50M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3776,6 +3961,7 @@ description = "need_des"
 
 [[registers.fields]]
 name = "REG_REF_25M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3789,54 +3975,63 @@ reserved = { mask = 0xfffffe00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_TM_480M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_240M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_160M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_120M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_80M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_60M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_48M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "6"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_20M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "7"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_TM_250M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "8"
 class = "plain"
 description = "need_des"
@@ -3950,12 +4145,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_AHB_ASRC_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_AHB_ASRC_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -3975,36 +4172,42 @@ reserved = { mask = 0xfffffe00, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_CORDIC_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CORDIC_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CORDIC_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CORDIC_SYS_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CORDIC_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_CORDIC_CORE_RST_EN"
+values = { dictionary = "RESET" }
 bits = "5"
 class = "plain"
 description = "need_des"
@@ -4030,24 +4233,28 @@ reserved = { mask = 0xffff8000, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_ZERO_DET_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ZERO_DET_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ZERO_DET_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_ZERO_DET_CORE_RST_EN"
+values = { dictionary = "RESET" }
 bits = "3"
 class = "plain"
 description = "need_des"
@@ -4123,6 +4330,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_CNNT_IOMUX_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "cnnt_iomux clk en"
@@ -4136,12 +4344,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_HP_I2CMST_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "need_des"
 
 [[registers.fields]]
 name = "REG_HP_I2CMST_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "need_des"
@@ -4161,12 +4371,14 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_AXI_PERF_MON_RST_EN"
+values = { dictionary = "RESET" }
 bits = "0"
 class = "plain"
 description = "axi_perf_mon rst en"
 
 [[registers.fields]]
 name = "REG_AXI_PERF_MON_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 description = "axi_perf_mon clk en"
@@ -4186,6 +4398,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_CNNT_SYSREG_SYS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "cnnt_sysreg clk en"
@@ -4199,6 +4412,7 @@ reserved = { mask = 0xfffffffe, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "REG_HP_ALIVE_SYSREG_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "hp alive_sysreg clk en"
@@ -4212,18 +4426,21 @@ reserved = { mask = 0xffffffc0, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "MODEM_APB_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "This field indicates if modem_apb clock is enable. 0: disable, 1: enable(default). Modem APB clock enable."
 
 [[registers.fields]]
 name = "MODEM_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 description = "Set this file as 1 to reset modem-subsystem. Modem subsystem reset assertion. It clears none of the words read of the modem's blocks and stops a running MAC's reception (HW_S31_MODEM_RST_EN_20261229)."
 
 [[registers.fields]]
 name = "MODEM_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "This field indicates if modem source clock is enable. 0: disable, 1: enable(default). Modem source-clock enable."
@@ -4236,12 +4453,14 @@ description = "modem clk source sel Modem source-clock selector."
 
 [[registers.fields]]
 name = "MODEM_PLL_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "4"
 class = "plain"
 description = "modem clk source pll on Modem PLL clock enable."
 
 [[registers.fields]]
 name = "MODEM_XTAL_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "5"
 class = "plain"
 description = "modem clk source xtal on Modem crystal clock enable."

@@ -1,14 +1,14 @@
 //! The PHY of one association, its format and its channel width, and the
 //! elements its request carries.
-use oer_protocols_ieee80211_contracts_lower_mac::{HeAssociation, PhyFormat, Width};
+use oer_protocols_ieee80211_contracts_lower_mac::{PhyFormat, Width};
 use oer_protocols_ieee80211_wire::channel::Band;
 use oer_protocols_ieee80211_wire::coexistence::HtWidth;
-use oer_protocols_ieee80211_wire::he::{HeCapabilities, HePeerState};
+use oer_protocols_ieee80211_wire::he::HeCapabilities;
 use oer_protocols_ieee80211_wire::ht::{
     HT_CAPABILITY_IE_LEN, HtLocalCapabilities, HtPeerCapabilities, ht_capability_element,
 };
 use oer_protocols_ieee80211_wire::station::{
-    AssociationCapabilities, AssociationPhyElements, HeUlMuPowerCapability, StaPowerCapability,
+    AssociationCapabilities, AssociationPhyElements, HeUlMuPowerCapability,
 };
 
 /// The PHY of one association: a format and a channel width it has.
@@ -79,8 +79,10 @@ impl PhyMode {
 ///
 /// An HE peer is an HT one too. SOURCE: IEEE Std 802.11-2024, 4.3.16, for the
 /// 2.4 GHz band.
+///
+/// `H` is what the link's holder keeps of an HE peer: [`HePeer`], or a station more beside it, of its association.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PeerFormat {
+pub enum PeerFormat<H = HePeer> {
     /// Non-HT, at 20 MHz.
     NonHt,
     /// HT at `width`.
@@ -89,21 +91,19 @@ pub enum PeerFormat {
         ht: HtPeerCapabilities,
     },
     /// HE at 20 MHz.
-    He { ht: HtPeerCapabilities, he: HePeer },
+    He { ht: HtPeerCapabilities, he: H },
 }
 
 /// What an HE peer has besides HT.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct HePeer {
     pub capabilities: HeCapabilities,
-    /// What its HE elements say of the link, the BSS color among it.
-    pub state: HePeerState,
-    /// What the station's MAC follows of the association: `state`, the AID and
-    /// the peer's Minimum MPDU Start Spacing.
-    pub association: HeAssociation,
+    /// Whether it may be sent HE ER SU: each HE station receives it (IEEE Std 802.11-2024, 27.1.1), and an access point
+    /// may say that its own reception is off (9.4.2.248).
+    pub extended_range_single_user_permitted: bool,
 }
 
-impl PeerFormat {
+impl<H> PeerFormat<H> {
     /// The link's format and width.
     pub const fn mode(&self) -> PhyMode {
         match self {
@@ -122,10 +122,25 @@ impl PeerFormat {
     }
 
     /// What it has of HE; none of another peer.
-    pub const fn he(&self) -> Option<&HePeer> {
+    pub const fn he(&self) -> Option<&H> {
         match self {
             Self::NonHt | Self::Ht { .. } => None,
             Self::He { he, .. } => Some(he),
+        }
+    }
+
+    /// The same format, of an HE peer with what `of` takes of it.
+    pub fn map<T>(&self, of: impl FnOnce(&H) -> T) -> PeerFormat<T> {
+        match self {
+            Self::NonHt => PeerFormat::NonHt,
+            Self::Ht { width, ht } => PeerFormat::Ht {
+                width: *width,
+                ht: *ht,
+            },
+            Self::He { ht, he } => PeerFormat::He {
+                ht: *ht,
+                he: of(he),
+            },
         }
     }
 }
@@ -142,11 +157,9 @@ pub enum NegotiatedPhy {
         width: Width,
         peer: HtPeerCapabilities,
     },
-    /// HE at 20 MHz, with the HE Power Capability and the HE UL-MU power
-    /// capability its request carries.
+    /// HE at 20 MHz, with the HE UL-MU power capability its request carries.
     He {
         peer: HtPeerCapabilities,
-        power_capability: StaPowerCapability,
         he_ul_mu_power: HeUlMuPowerCapability,
     },
 }
@@ -182,12 +195,10 @@ impl NegotiatedPhy {
             },
             Self::He {
                 peer,
-                power_capability,
                 he_ul_mu_power,
             } => AssociationPhyElements::He {
                 ht_capability: ht_capability_element(local, band, HtWidth::Mhz20, Some(peer)),
                 he_capability: &capabilities.he,
-                power_capability,
                 he_ul_mu_power,
             },
         }

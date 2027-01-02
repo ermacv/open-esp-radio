@@ -18,6 +18,8 @@
 //! plus its bound plus one tick, and a wait that fails fails one tick later
 //! than its bound alone would say.
 
+use core::num::NonZeroU8;
+
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, DomainDuration, DomainInstant, Duration};
 use oer_protocols_host_link_line::text;
@@ -69,6 +71,36 @@ impl BootWait {
     /// The longest the wait may take.
     pub const fn bound(self) -> Duration {
         self.bound
+    }
+}
+
+/// How a step that has to come back is tried: so often, each time within its budget. All of it has an end that is known
+/// where it is written, far below the watchdog.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Tries {
+    pub times: NonZeroU8,
+    pub each: BootBudget,
+}
+
+impl Tries {
+    /// `step` until it succeeds, each time under a deadline of its own on `clock`.
+    ///
+    /// # Errors
+    /// The last one's, where none did.
+    #[inline(always)]
+    pub fn until<T, E, C: Clock<D> + ?Sized, D: Deadlines>(
+        self,
+        clock: &C,
+        mut step: impl FnMut(&BootDeadline<'_, C, D>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut answer = step(&BootDeadline::start(clock, self.each));
+        for _ in 1..self.times.get() {
+            if answer.is_ok() {
+                break;
+            }
+            answer = step(&BootDeadline::start(clock, self.each));
+        }
+        answer
     }
 }
 
@@ -188,8 +220,24 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
         &self,
         wait: BootWait,
         state: T,
-        mut attempt: impl FnMut(T) -> Result<U, T>,
+        attempt: impl FnMut(T) -> Result<U, T>,
     ) -> Result<U, WaitFailure> {
+        self.carry_or_return(wait, state, attempt)
+            .map_err(|(failure, _refused)| failure)
+    }
+
+    /// [`carry`](Self::carry) of a state that somebody has to have again: a failure gives the one
+    /// last refused back with its reason.
+    ///
+    /// # Errors
+    ///
+    /// As [`poll`](Self::poll), with the state.
+    pub fn carry_or_return<T, U>(
+        &self,
+        wait: BootWait,
+        state: T,
+        mut attempt: impl FnMut(T) -> Result<U, T>,
+    ) -> Result<U, (WaitFailure, T)> {
         // What is ready at once is given without a look at the clock: it would be given
         // whatever the clock said. A start that runs thousands of short transactions
         // reads the clock for those alone that it waits for.
@@ -208,10 +256,10 @@ impl<'clock, C: Clock<D> + ?Sized, D: Deadlines> BootDeadline<'clock, C, D> {
                 Err(refused) => refused,
             };
             if now >= self.end {
-                return Err(WaitFailure::DeadlineExceeded(wait.name));
+                return Err((WaitFailure::DeadlineExceeded(wait.name), state));
             }
             if now >= limit {
-                return Err(WaitFailure::TimedOut(wait.name));
+                return Err((WaitFailure::TimedOut(wait.name), state));
             }
             now = self.clock.now();
         }

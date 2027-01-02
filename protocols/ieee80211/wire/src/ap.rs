@@ -9,7 +9,7 @@
 use crate::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos};
 use crate::element::ElementId;
 use crate::frame::{
-    ControlSubtype, FrameControlFields, FrameType, ManagementSubtype, QosAckPolicy,
+    ControlSubtype, FrameControlFields, FrameProtection, FrameType, ManagementSubtype, QosAckPolicy,
 };
 use crate::management::{
     AidField, AssociationId, TIMEOUT_INTERVAL_ELEMENT_LEN, association_comeback_element,
@@ -28,6 +28,7 @@ use crate::{
     channel_switch::{EXTENDED_CHANNEL_SWITCHING, SupportedOperatingClasses},
     country::BssCountry,
     data::{DataInterfaceRole, plan_data_encapsulation},
+    he::{HE_NETWORK_ELEMENTS_LEN, HeCapabilities, HeNetwork, he_capabilities_among},
     ht::{
         HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN, HtPeerCapabilities, ht_capability_ie_for_peer,
         ht_operation_ie, ht_peer_capabilities,
@@ -47,14 +48,15 @@ pub const AP_ASSOCIATION_RESPONSE_BODY_LEN: usize =
     AP_LEGACY_ASSOCIATION_RESPONSE_BODY_LEN + HT_CAPABILITY_IE_LEN + HT_OPERATION_IE_LEN;
 pub const AP_AUTHENTICATION_RESPONSE_LEN: usize = 30;
 pub const AP_PEER_DISCONNECT_LEN: usize = MANAGEMENT_HEADER_LEN + 2;
-/// The longest association response: one that names a comeback time and repeats the
-/// BSS's RSNXE.
+/// No association response is longer: that of one which names a comeback time, repeats the
+/// BSS's RSNXE and has its HE, though no one has both the first and the last.
 pub const AP_ASSOCIATION_RESPONSE_LEN: usize = 24
     + AP_ASSOCIATION_RESPONSE_BODY_LEN
     + TIMEOUT_INTERVAL_ELEMENT_LEN
     + SupportedOperatingClasses::CAPACITY
     + EXTENDED_CHANNEL_SWITCHING.len()
-    + crate::security::RSNXE_CAPACITY;
+    + crate::security::RSNXE_CAPACITY
+    + HE_NETWORK_ELEMENTS_LEN;
 
 const MANAGEMENT_HEADER_LEN: usize = 24;
 /// Octets of an HT Control field behind it.
@@ -66,9 +68,9 @@ pub enum ApPeerDisconnectKind {
     Deauthentication,
 }
 
-/// One unprotected 802.11 data MPDU sent by an AP to its client.
+/// One 802.11 data MPDU sent by an AP to its client.
 ///
-/// The initial AP uses this for EAPOL before the controlled port opens. The
+/// It carries EAPOL, in the open before the controlled port opens and under the client's key behind it. The
 /// frame shape is portable; descriptor metadata and queue selection remain in
 /// the chip TX owner.
 ///
@@ -78,7 +80,7 @@ pub enum ApPeerDisconnectKind {
 /// ```compile_fail,E0080
 /// use oer_protocols_ieee80211_wire::ap::ApDataFrame;
 /// fn short(frame: ApDataFrame<'_, 64>) {
-///     let _length = frame.encode(&mut [0; 97]);
+///     let _length = frame.encode(&mut [0; 105]);
 /// }
 /// # let _built: fn(ApDataFrame<'_, 64>) = short;
 /// ```
@@ -92,6 +94,9 @@ pub struct ApDataFrame<'payload, const M: usize> {
     /// Whether the client has QoS: such a one is sent QoS Data alone (IEEE Std 802.11-2024,
     /// 10.2.3.2).
     pub qos: PeerQos,
+    /// Whether it goes under the client's pairwise key: a CCMP header lies behind its own then, empty, for who
+    /// numbers it.
+    pub protection: FrameProtection,
     pub ether_type: EtherType,
     /// The place of the payload and its length there.
     pub payload: (&'payload [u8; M], Length<M>),
@@ -101,12 +106,14 @@ impl<const M: usize> ApDataFrame<'_, M> {
     /// Write the frame: its length.
     pub fn encode<const N: usize>(self, output: &mut [u8; N]) -> Length<N> {
         const {
-            match (IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN).checked_add(M) {
+            match (IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN)
+                .checked_add(M)
+            {
                 Some(longest) if longest <= N => {}
                 _ => panic!("the longest data frame fits its array"),
             }
         }
-        let plan = plan_data_encapsulation(
+        let mut plan = plan_data_encapsulation(
             DataInterfaceRole::AccessPoint,
             self.access_point,
             self.access_point,
@@ -119,6 +126,13 @@ impl<const M: usize> ApDataFrame<'_, M> {
             self.qos,
             QosAckPolicy::Normal,
         );
+        let ccmp: &[u8] = match self.protection {
+            FrameProtection::Unprotected => &[],
+            FrameProtection::Protected => {
+                plan.set_protected();
+                &[0; CCMP_HEADER_LEN]
+            }
+        };
         let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
@@ -127,6 +141,7 @@ impl<const M: usize> ApDataFrame<'_, M> {
         let (payload, length) = self.payload;
         crate::encoding::FrameParts([
             plan.header_len.prefix(&header),
+            ccmp,
             &plan.llc_snap,
             length.prefix(payload),
         ])
@@ -164,6 +179,8 @@ pub enum ApManagementRequest<'a> {
         legacy_rates: oer_portable_values_bounded::Set<SharedRate>,
         /// Complete one-stream HT receive facts supplied by the peer.
         ht_capabilities: Option<HtPeerCapabilities>,
+        /// What the peer says of its HE.
+        he_capabilities: Option<HeCapabilities>,
         /// The shortest DSSS preamble the peer receives: short when its
         /// Capability Information sets Short Preamble (IEEE Std
         /// 802.11-2024, 9.4.1.4).
@@ -412,6 +429,7 @@ pub fn parse_ap_management_request<'a>(
             }
             let information_elements = reader.remaining();
             let ht_capabilities = ht_peer_capabilities(information_elements);
+            let he_capabilities = he_capabilities_among(information_elements);
             let wmm = wmm_information(information_elements);
             let preamble = if capabilities.short_preamble() {
                 DsssPreamble::Short
@@ -425,6 +443,7 @@ pub fn parse_ap_management_request<'a>(
                 security: association_security_observation(information_elements, capabilities),
                 legacy_rates: shared_legacy_rates(profile, information_elements),
                 ht_capabilities,
+                he_capabilities,
                 preamble,
             })
         }
@@ -724,6 +743,8 @@ pub struct ApAssociationResponse<'a> {
     pub country: &'a BssCountry,
     /// The peer's HT capabilities, which bound the ones it is told.
     pub peer_ht: Option<HtPeerCapabilities>,
+    /// The HE network, to a peer that asked for the association with HE.
+    pub he: Option<&'a HeNetwork>,
     /// The BSS's data protection, which its Privacy bit says.
     pub security: LinkProtection,
     /// The BSS's security elements, whose RSNXE the response repeats.
@@ -826,6 +847,7 @@ impl ApAssociationResponse<'_> {
             &ht_operation_ie(self.channel, self.protection.ht),
             &EXTENDED_CHANNEL_SWITCHING,
             self.elements.rsnxe(),
+            self.he.map_or(&[], |he| he.elements()),
             match self.asked.wmm {
                 WmmInformation::Present => wmm.as_slice(),
                 WmmInformation::Absent => &[],

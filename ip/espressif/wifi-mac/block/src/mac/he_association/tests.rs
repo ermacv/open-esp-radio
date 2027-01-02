@@ -11,7 +11,7 @@ use oer_portable_values_bounded::{Index, bits::U32};
 
 use super::{
     MacAssociationId, MacBssidSet, MacHeAssociation, MacHeDefaultPacketExtension, MacHeNetwork,
-    MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacMinimumMpduStartSpacing,
+    MacHePeerConfig, MacMinimumMpduStartSpacing,
 };
 use crate::mac::tests::{Registers, same};
 use crate::mac::{Mac, MacBeamformingReportRate, MacHeBssColor};
@@ -33,7 +33,6 @@ const SPACING: U32<3> = U32::constant::<5>();
 fn association() -> MacHeAssociation {
     MacHeAssociation {
         peer: MacHePeerConfig {
-            packet_padding: MacHePacketPaddings::all(MacHePacketPadding::Us16),
             default_packet_extension: MacHeDefaultPacketExtension::Us16,
             bss_color: MacHeBssColor::from_bits(COLOR),
             bss_color_enabled: BssColorEnable::Enabled,
@@ -133,7 +132,6 @@ fn installed_after_the_co_hosted_bss(
     mac.words.modify_broadcast_ru_high(|w| {
         w.set_high_value(U32::ZERO);
     });
-    padded(mac, U32::constant::<16>());
     mac.init_buffer_status_report();
 }
 
@@ -141,7 +139,6 @@ fn installed_before_the_co_hosted_bss(
     mac: &mut Registers<'_>,
     (enabled, color, partial): (BssColorEnable, U32<6>, PartialBssColorEnable),
 ) {
-    padded(mac, U32::constant::<16>());
     colored(mac, enabled, color, partial);
     mac.words.modify_he_default_control(|w| {
         w.set_default_pe_duration(U32::constant::<4>());
@@ -179,6 +176,26 @@ fn a_connection_matches_the_bssid_and_takes_the_scan_s_color() {
                 bitmap_cleared(mac);
                 colored(mac, enabled, color, PartialBssColorEnable::Enabled);
             },
+        );
+    }
+}
+
+/// The color of a standing association, and nothing beside it.
+#[test]
+fn another_color_writes_the_color_s_three_fields_alone() {
+    for (enabled, color) in [
+        (BssColorEnable::Enabled, COLOR),
+        (BssColorEnable::Disabled, U32::ZERO),
+    ] {
+        same(
+            |mac| {
+                mac.set_he_bss_color(
+                    enabled,
+                    MacHeBssColor::from_bits(COLOR),
+                    PartialBssColorEnable::Enabled,
+                );
+            },
+            |mac| colored(mac, enabled, color, PartialBssColorEnable::Enabled),
         );
     }
 }
@@ -259,19 +276,26 @@ fn a_bss_without_a_color_or_the_extended_range_is_installed_without_them() {
 
 /// The set of eight BSSIDs of which the station's network is number five.
 fn set() -> MacBssidSet {
-    MacBssidSet::new(Index::constant::<2>(), 5, 0x68).expect("one of eight")
+    MacBssidSet::new(Index::constant::<2>(), 0x6d, 0x68)
 }
 
-/// Of a set each index below its size, and none from it on.
+/// The index is counted around within the bits that the set differs in, from the one that sends the beacon.
 #[test]
-fn a_set_has_as_many_networks_as_its_indicator_says() {
+fn a_network_s_index_follows_from_the_two_octets() {
+    let index =
+        |indicator, network, transmitted| MacBssidSet::new(indicator, network, transmitted).index;
     for indicator in Index::<8>::every() {
         let members = 2_u32 << indicator.to_u32();
-        for index in 0..=u8::MAX {
-            let made = MacBssidSet::new(indicator, index, 0).is_some();
-            assert_eq!(made, u32::from(index) < members, "{indicator:?} {index}");
+        for network in 0..=u8::MAX {
+            assert!(u32::from(index(indicator, network, 0x6b)) < members);
         }
+        assert_eq!(index(indicator, 0x6b, 0x6b), 0);
     }
+    let four = Index::constant::<1>();
+    assert_eq!(
+        [0x68, 0x69, 0x6a].map(|network| index(four, network, 0x6b)),
+        [1, 2, 3]
+    );
 }
 
 /// A network of a set has the units of its index and of the whole set, and the mask that the set wrote
@@ -321,7 +345,7 @@ const STARTED: [(Offset, u32); 28] = [
     (offset!(rx_power_save_control::OFFSET), 0x3a06_4000),
     (offset!(ersu_and_vht_control::OFFSET), 0x1082_3c00),
     (offset!(he_default_control::OFFSET), 0x3801_0be0),
-    (offset!(he_packet_padding::OFFSET), 0),
+    (offset!(he_packet_padding::OFFSET), 0x0108_4210),
     (offset!(he_buffer_status_control::OFFSET), 0),
     (
         offset!(he_rts_control::OFFSET + 4 * he_rts_control::STRIDE),
@@ -451,40 +475,16 @@ fn a_removal_leaves_what_the_start_left() {
     }
 }
 
-/// Each constellation has its own, the lowest first.
+/// The MAC's one padding is the longest of each constellation, the lowest first.
 #[test]
-fn each_constellation_s_padding_goes_into_its_field() {
+fn the_start_s_padding_is_the_longest_of_every_constellation() {
     same(
-        |mac| {
-            mac.set_he_packet_padding(MacHePacketPaddings {
-                bpsk: MacHePacketPadding::None,
-                qpsk: MacHePacketPadding::Us8,
-                qam16: MacHePacketPadding::Us16,
-                qam64: MacHePacketPadding::Us8,
-                qam256: MacHePacketPadding::None,
-            });
-        },
-        |mac| {
-            mac.words.modify_he_packet_padding(|w| {
-                w.set_bpsk_duration(U32::ZERO);
-            });
-            mac.words.modify_he_packet_padding(|w| {
-                w.set_qpsk_duration(U32::constant::<8>());
-            });
-            mac.words.modify_he_packet_padding(|w| {
-                w.set_qam16_duration(U32::constant::<16>());
-            });
-            mac.words.modify_he_packet_padding(|w| {
-                w.set_qam64_duration(U32::constant::<8>());
-            });
-            mac.words.modify_he_packet_padding(|w| {
-                w.set_qam256_duration(U32::ZERO);
-            });
-        },
+        |mac| mac.set_he_packet_padding(),
+        |mac| padded(mac, U32::constant::<16>()),
     );
 }
 
-/// The one counts steps of four microseconds, the other microseconds.
+/// It counts steps of four microseconds.
 #[test]
 fn a_duration_is_its_register_s_count() {
     use MacHeDefaultPacketExtension as Extension;
@@ -496,13 +496,6 @@ fn a_duration_is_its_register_s_count() {
         (Extension::Us16, 4),
     ] {
         assert_eq!(extension.field().get(), steps);
-    }
-    for (padding, micros) in [
-        (MacHePacketPadding::None, 0),
-        (MacHePacketPadding::Us8, 8),
-        (MacHePacketPadding::Us16, 16),
-    ] {
-        assert_eq!(padding.field().get(), micros);
     }
 }
 

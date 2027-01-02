@@ -15,9 +15,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::BssChannel;
 use oer_protocols_ieee80211_contracts_lower_mac::{BeforePayload, EdcaParameterSet, FrameRoom};
 use oer_protocols_ieee80211_core_datapath::engine::Watched;
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done, EmptyRooms,
-    FrameTicket, LastHeard, NotStarted, Starts,
+    BSS_COMMANDS, BssKeys, BssTickets, ClientEndWord, ClientReading, ClientWord, Done,
+    EmptyBssKeyRoom, EmptyRooms, FrameTicket, LastHeard, NotStarted, Starts, TicketOf, bss_kind,
 };
+use oer_protocols_ieee80211_core_security_rsn::EapolKeyMessage;
 use oer_protocols_ieee80211_core_security_rsn::{
     EapolKeyFrame, Pmk, Ptk, PtkContext,
     frames::OwnedAssociationSecurityIes,
@@ -44,10 +45,12 @@ use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
 use oer_protocols_radio_regulatory::TEST_DOMAIN;
 
+use super::run::Run;
 use super::*;
 use crate::client::Exchanging;
-use crate::policy::ApPolicyValues;
+use crate::policy::{ApPolicyValues, GroupRenewal};
 use crate::profile::ApClientLimit;
+use crate::profile::ApSecurity;
 use oer_protocols_ieee80211_core_security_rsn::frames::RsnTxFrame;
 use oer_protocols_ieee80211_wire::management_protection::SaQuery;
 use oer_protocols_ieee80211_wire::{
@@ -60,6 +63,7 @@ mod agreements;
 mod both;
 mod golden;
 mod life;
+mod renewal;
 mod table;
 mod wpa3;
 
@@ -105,8 +109,8 @@ const RSN3: [u8; 28] = [
 const RSNXE3: [u8; 3] = [244, 1, 0x20];
 const PASSWORD: &[u8] = b"mekmitasdigoat";
 
-type Ap<'r> = AccessPoint<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
-type ApRoom<'r> = AccessPointRoom<'r, Types, ModelCaps, CLIENTS, EXCHANGES>;
+type Ap<'r> = AccessPoint<'r, 'static, Types, ModelCaps, CLIENTS, EXCHANGES>;
+type ApRoom<'r> = AccessPointRoom<'r, 'static, Types, ModelCaps, CLIENTS, EXCHANGES>;
 
 /// What the access point under test shares with its engine, which is the bench.
 enum Types {}
@@ -148,22 +152,27 @@ fn leaked<V>() -> &'static mut MaybeUninit<V> {
     Box::leak(Box::new(MaybeUninit::uninit()))
 }
 
+type Permits = Occupied<'static, AccessPointPermits<Types, ModelCaps, CLIENTS>>;
+
 /// The permits of an access point whose blocks have `octets` octets.
-fn permits(octets: usize) -> AccessPointPermits<Types, ModelCaps, CLIENTS> {
-    AccessPointPermits {
+fn permits(octets: usize) -> Permits {
+    let of_the_bss = BssPermits {
         tickets: BssTickets::of([(); BSS_COMMANDS]),
         blocks: core::array::from_fn(|_| Block(vec![0xa5; octets])),
         bss: leaked(),
         key: leaked(),
-        clients: core::array::from_fn(|_| ClientPermits {
-            word: (),
-            query: (),
-            watch: (),
-            link: leaked(),
-            key: leaked(),
-        }),
         curve: MayAsk,
-    }
+    };
+    let tickets = ClientTickets {
+        words: [(); CLIENTS],
+        queries: [(); CLIENTS],
+        watches: [(); CLIENTS],
+    };
+    let rooms = ClientRooms {
+        links: core::array::from_fn(|_| leaked()),
+        keys: core::array::from_fn(|_| leaked()),
+    };
+    AccessPointPermits::place(leaked(), of_the_bss, tickets, rooms)
 }
 
 const POLICY: ApPolicyValues = ApPolicyValues {
@@ -188,7 +197,12 @@ const POLICY: ApPolicyValues = ApPolicyValues {
         retry: NonZeroDuration::constant::<200_000>(),
         timeout: NonZeroDuration::constant::<1_024_000>(),
     },
+    stranger: NonZeroDuration::constant::<1_000_000>(),
     agreements: ClientAgreements::Nothing,
+    group_renewal: GroupRenewal {
+        behind_a_leave: NonZeroDuration::constant::<500_000>(),
+        every: NonZeroDuration::constant::<86_400_000_000>(),
+    },
 };
 
 const fn at(micros: u64) -> Instant {
@@ -207,7 +221,8 @@ impl RandomSource for Random {
         let Self::Next(next) = self else {
             return Err(RandomRefused);
         };
-        *next += 1;
+        // An ANonce of zeros is none.
+        *next = next.checked_add(1).unwrap_or(1);
         octets.fill(*next);
         Ok(())
     }
@@ -216,6 +231,8 @@ impl RandomSource for Random {
 /// The access point, its engine, which is the bench, and what it did, in words.
 struct Bench<'p> {
     ap: Occupied<'p, Ap<'p>>,
+    /// The network of the next start.
+    network: ApProfile<CLIENTS>,
     random: Random,
     now: u64,
     /// The last packet number of the group key.
@@ -255,6 +272,8 @@ struct Bench<'p> {
     protection: Option<ApBssProtection>,
     /// The switch that it was told last.
     switch: Option<BssSwitch>,
+    /// The group's next key, which the engine was told.
+    changes: Option<(TicketOf<bss_kind::GroupKey, ()>, EmptyBssKeyRoom)>,
 }
 
 /// A frame that is on its way.
@@ -303,7 +322,7 @@ const fn config() -> ApConfig<ModelCaps> {
             Some(address) => address,
             None => panic!("an individual address"),
         },
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         country: &COUNTRY,
         edca: match SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT) {
             Some(edca) => edca,
@@ -389,10 +408,7 @@ impl<'p> Bench<'p> {
     }
 
     /// The same with `permits`.
-    fn with(
-        place: &'p mut MaybeUninit<ApRoom<'p>>,
-        permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
-    ) -> Self {
+    fn with(place: &'p mut MaybeUninit<ApRoom<'p>>, permits: Permits) -> Self {
         Self::by(place, config(), permits)
     }
 
@@ -400,9 +416,10 @@ impl<'p> Bench<'p> {
     fn by(
         place: &'p mut MaybeUninit<ApRoom<'p>>,
         config: ApConfig<ModelCaps>,
-        permits: AccessPointPermits<Types, ModelCaps, CLIENTS>,
+        permits: Permits,
     ) -> Self {
         Self {
+            network: profile(ApSecurity::Open, CLIENTS),
             ap: AccessPoint::build(place, config, permits),
             random: Random::Next(0),
             now: 0,
@@ -425,6 +442,7 @@ impl<'p> Bench<'p> {
             link: None,
             protection: None,
             switch: None,
+            changes: None,
             curve: CurveEngine::Runs,
         }
     }
@@ -432,7 +450,7 @@ impl<'p> Bench<'p> {
     /// An access point that serves `security` to at most `limit` clients.
     fn serving(place: &'p mut MaybeUninit<ApRoom<'p>>, security: ApSecurity, limit: usize) -> Self {
         let mut bench = Self::idle(place);
-        bench.ap.set_profile(&profile(security, limit)).unwrap();
+        bench.network = profile(security, limit);
         bench.start();
         bench
     }
@@ -440,7 +458,7 @@ impl<'p> Bench<'p> {
     /// Start the network that was given.
     fn start(&mut self) {
         self.ap
-            .start(channel(6), INTERVAL, &mut self.random)
+            .start(&self.network, channel(6), INTERVAL, &mut self.random)
             .unwrap();
         assert_eq!(self.steps(), "bss starts");
         assert_eq!(self.started(Ok(())), "started");
@@ -479,7 +497,11 @@ impl<'p> Bench<'p> {
     fn steps_on<E: Engines>(&mut self, engines: &mut E) -> String {
         for _ in 0..200 {
             let now = at(self.now);
-            let Some(action) = self.ap.poll_action(now, engines) else {
+            let lent = ApLent {
+                engines: &mut *engines,
+                random: &mut self.random,
+            };
+            let Some(action) = self.ap.poll_action(now, lent) else {
                 return core::mem::take(&mut self.did).join(", ");
             };
             let word = match action {
@@ -605,8 +627,28 @@ impl<'p> Bench<'p> {
                 self.switch = Some(switch);
                 Some(word)
             }
+            BssCommand::GroupKey(ticket, key_id, key) => {
+                let word = format!("the group goes under {}", key_id.key_id().value());
+                self.changes = Some((ticket, key.vacate().1));
+                if matches!(self.lane, Lane::Runs) {
+                    self.changed();
+                }
+                Some(word)
+            }
+            BssCommand::Closes(ticket) => {
+                self.ap.bss_ended(BssEnd::Closes(ticket), at(self.now));
+                Some("bss closes".to_string())
+            }
             BssCommand::Stop(_) => Some("bss stops".to_string()),
         }
+    }
+
+    /// The engine changed the group's key.
+    fn changed(&mut self) {
+        let (ticket, room) = self.changes.take().expect("a change is on its way");
+        self.group_number = 0;
+        self.ap
+            .bss_ended(BssEnd::GroupKeyed(ticket, Done::Done, room), at(self.now));
     }
 
     /// Take a client's `command`, in words: a reading that is answered at once has none.
@@ -837,6 +879,13 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
         // Room for the CCMP header, which the engine fills.
         assert!(matches!(to, FrameTo::Client(_)), "a key is of a link");
         assert_eq!(bytes[24..32], [0; 8]);
+        if let FrameClass::Eapol(_, qos) = order.class {
+            assert_eq!(qos == PeerQos::Qos, bytes[0] == 0x88, "the class says it");
+            let key = message(bytes);
+            let key = EapolKeyFrame::parse(&key).unwrap();
+            assert_eq!(key.message(), EapolKeyMessage::GroupMessage1);
+            return format!("{whom}protected g1 #{}", key.replay_counter().get());
+        }
         let what = match (bytes[0], &bytes[32..]) {
             (0xa0, [reason, 0]) => format!("disassociation {reason}"),
             (0xc0, [reason, 0]) => format!("deauthentication {reason}"),
@@ -877,9 +926,11 @@ fn words(tag: TxTag<CLIENTS>, to: FrameTo<CLIENTS>, order: &FrameOrder, bytes: &
 
 /// The EAPOL packet of a data frame the access point sent.
 fn message(bytes: &[u8]) -> Vec<u8> {
-    assert_eq!(bytes[1] & 0x43, 0x02, "an open From-DS frame");
-    // A QoS Control field lies before the LLC/SNAP of QoS Data.
-    let payload = if bytes[0] == 0x88 { 34 } else { 32 };
+    assert_eq!(bytes[1] & 0x03, 0x02, "a From-DS frame");
+    // A QoS Control field lies before the LLC/SNAP of QoS Data, and the CCMP header of a protected one.
+    let qos = if bytes[0] == 0x88 { 2 } else { 0 };
+    let ccmp = if bytes[1] & 0x40 == 0 { 0 } else { 8 };
+    let payload = 32 + qos + ccmp;
     assert_eq!(bytes[payload - 2..payload], EtherType::EAPOL.octets());
     bytes[payload..].to_vec()
 }
@@ -1025,10 +1076,11 @@ impl Client {
         let claim = commit.offered(theirs, &mut software()).unwrap();
         let mut keying = commit.keying(claim);
         loop {
-            let completion = oer_portable_crypto_software_curve::run(keying.operation().unwrap());
-            match keying.completed(completion, &mut software()).unwrap() {
-                Progress::Next(next) => keying = next,
-                Progress::Done(keys) => return keys,
+            let operation = keying.operation(&commit).unwrap();
+            let completion = oer_portable_crypto_software_curve::run(operation);
+            let keys = keying.completed(&commit, completion, &mut software());
+            if let Some(keys) = keys.unwrap() {
+                return keys;
             }
         }
     }

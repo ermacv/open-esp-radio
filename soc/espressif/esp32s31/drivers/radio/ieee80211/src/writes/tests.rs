@@ -83,7 +83,7 @@ fn key() -> Ccmp128Key {
 
 fn station(rules: ReceiveFilter) -> Receives<ModelCaps> {
     Receives::Station(StationReceive::Bss {
-        bssid: one(BSS),
+        network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(one(BSS)).unwrap(),
         filter: SupportedFilter::<_, Station>::new(rules).unwrap(),
     })
 }
@@ -305,17 +305,18 @@ fn head(kind: [u8; 2], addresses: [Eui48; 3]) -> RxHead {
     RxHead::of(&frame).unwrap()
 }
 
+const BEACON: [u8; 2] = [0x80, 0];
+const FROM_DS: [u8; 2] = [0x08, 2];
+const ALL: Eui48 = Eui48::BROADCAST;
+
 /// What the MAC passes is narrowed to the rules: a frame that none admits is asked for by none,
 /// and each rule admits its own kind.
 #[test]
 fn a_frame_is_asked_for_by_the_rule_that_admits_it() {
-    const BEACON: [u8; 2] = [0x80, 0];
     const PROBE_REQUEST: [u8; 2] = [0x40, 0];
     const PROBE_RESPONSE: [u8; 2] = [0x50, 0];
-    const FROM_DS: [u8; 2] = [0x08, 2];
     const TO_DS: [u8; 2] = [0x08, 1];
     const BLOCK_ACK_REQUEST: [u8; 2] = [0x84, 0];
-    const ALL: Eui48 = Eui48::BROADCAST;
     use ReceiveRule::{
         OtherBssManagement, OwnBssBeacons, OwnBssGroup, OwnControl, OwnUnicast, ProbeRequests,
     };
@@ -427,6 +428,42 @@ fn a_frame_is_asked_for_by_the_rule_that_admits_it() {
             Asked::ByNone,
             "{name}, with no rule set"
         );
+    }
+}
+
+/// The MAC passes the whole of a set of BSSIDs, and its rule asks for the beacons of the one that sends them for all and for the
+/// group's frames of the station's own network.
+///
+/// SOURCE(esp32s31): `HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101`.
+#[test]
+fn of_a_set_the_rule_asks_for_the_station_s_own_network() {
+    use oer_protocols_ieee80211_wire::address::Bssid;
+    use oer_protocols_ieee80211_wire::multiple_bssid::{BssidSet, BssidSetSize, NamedBss};
+    const TRANSMITTING: Eui48 = Eui48::new([2, 0, 0, 0, 0, 8]);
+    const NEIGHBOUR: Eui48 = Eui48::new([2, 0, 0, 0, 0, 10]);
+    let size = BssidSetSize::of_indicator(2).unwrap();
+    let set = BssidSet::new(size, 1, Bssid::new(one(TRANSMITTING)).unwrap()).unwrap();
+    assert_eq!(set.network().get(), BSS);
+    let mut writes = LinkWrites::new();
+    written(|mac| {
+        let rule = Receives::<ModelCaps>::Station(StationReceive::Bss {
+            network: NamedBss::OfSet(set),
+            filter: SupportedFilter::<_, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
+        });
+        writes.set_receive(
+            mac,
+            VifRole::Station,
+            one(OURS),
+            (rule, InterfaceProtection::Open),
+        );
+    });
+    for (from, beacon, group) in [
+        (TRANSMITTING, Asked::For, Asked::ByNone),
+        (BSS, Asked::ByNone, Asked::For),
+        (NEIGHBOUR, Asked::ByNone, Asked::ByNone),
+    ] {
+        assert_eq!(writes.asks(&head(BEACON, [ALL, from, from])), beacon);
+        assert_eq!(writes.asks(&head(FROM_DS, [ALL, from, OTHER])), group);
     }
 }
 

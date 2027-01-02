@@ -34,6 +34,23 @@ mod tests;
 /// (`mspi_timing_ll_pin_drv_set(2)`).
 const PAD_DRIVE: U32<3> = U32::constant::<2>();
 
+/// The drive strength that the chip's reset leaves every pad at, by the register model's reset words.
+const RESET_DRIVE: U32<3> = U32::constant::<4>();
+
+/// Whether the pads keep their level or follow the controllers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PadHold {
+    Held,
+    Following,
+}
+
+/// The power of the data strobe's pad.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum StrobePad {
+    Powered,
+    Unpowered,
+}
+
 /// The points of the walk ([`ReadPoint`]).
 pub const READ_POINTS: usize = 31;
 
@@ -92,40 +109,93 @@ impl<P: Placement> PsramPads<P> {
 
     /// Set every pad's drive and power the data strobe's pad.
     pub fn configure(&mut self) {
+        self.drive(PAD_DRIVE, StrobePad::Powered);
+    }
+
+    /// The pads as the chip's reset leaves them: no delay, the reset's drive, the strobe's pad without
+    /// power. The PSRAM and its controller are at rest.
+    pub fn rest(&mut self) {
+        self.read_at(ReadPoint::UNDELAYED);
+        self.drive(RESET_DRIVE, StrobePad::Unpowered);
+    }
+
+    /// Hold every pad at what it drives now, whatever the controllers do, or let it follow them again.
+    ///
+    /// SOURCE: ESP-IDF v6.1 `components/esp_hal_mspi/esp32s31/include/hal/mspi_ll.h:313-345`
+    /// (`mspi_ll_psram_hold_all_pins`, `mspi_ll_psram_unhold_all_pins`: the same bits in the same order).
+    pub fn hold(&mut self, hold: PadHold) {
+        let held = hold == PadHold::Held;
         let pins = &mut self.words;
         pins.modify_psram_d_pin0(|w| {
-            w.set_reg_psram_d_drv(PAD_DRIVE);
+            w.assign_reg_psram_d_hold(held);
         });
         pins.modify_psram_q_pin0(|w| {
-            w.set_reg_psram_q_drv(PAD_DRIVE);
+            w.assign_reg_psram_q_hold(held);
         });
         pins.modify_psram_wp_pin0(|w| {
-            w.set_reg_psram_wp_drv(PAD_DRIVE);
+            w.assign_reg_psram_wp_hold(held);
         });
         pins.modify_psram_hold_pin0(|w| {
-            w.set_reg_psram_hold_drv(PAD_DRIVE);
+            w.assign_reg_psram_hold_hold(held);
         });
         pins.modify_psram_dq4_pin0(|w| {
-            w.set_reg_psram_dq4_drv(PAD_DRIVE);
+            w.assign_reg_psram_dq4_hold(held);
         });
         pins.modify_psram_dq5_pin0(|w| {
-            w.set_reg_psram_dq5_drv(PAD_DRIVE);
+            w.assign_reg_psram_dq5_hold(held);
         });
         pins.modify_psram_dq6_pin0(|w| {
-            w.set_reg_psram_dq6_drv(PAD_DRIVE);
+            w.assign_reg_psram_dq6_hold(held);
         });
         pins.modify_psram_dq7_pin0(|w| {
-            w.set_reg_psram_dq7_drv(PAD_DRIVE);
+            w.assign_reg_psram_dq7_hold(held);
         });
         pins.modify_psram_dqs_0_pin0(|w| {
-            w.set_reg_psram_dqs_0_drv(PAD_DRIVE)
-                .set_reg_psram_dqs_0_xpd();
+            w.assign_reg_psram_dqs_hold(held);
         });
         pins.modify_psram_ck_pin0(|w| {
-            w.set_reg_psram_ck_drv(PAD_DRIVE);
+            w.assign_reg_psram_ck_hold(held);
         });
         pins.modify_psram_cs_pin0(|w| {
-            w.set_reg_psram_cs_drv(PAD_DRIVE);
+            w.assign_reg_psram_cs_hold(held);
+        });
+    }
+
+    fn drive(&mut self, drive: U32<3>, strobe: StrobePad) {
+        let pins = &mut self.words;
+        pins.modify_psram_d_pin0(|w| {
+            w.set_reg_psram_d_drv(drive);
+        });
+        pins.modify_psram_q_pin0(|w| {
+            w.set_reg_psram_q_drv(drive);
+        });
+        pins.modify_psram_wp_pin0(|w| {
+            w.set_reg_psram_wp_drv(drive);
+        });
+        pins.modify_psram_hold_pin0(|w| {
+            w.set_reg_psram_hold_drv(drive);
+        });
+        pins.modify_psram_dq4_pin0(|w| {
+            w.set_reg_psram_dq4_drv(drive);
+        });
+        pins.modify_psram_dq5_pin0(|w| {
+            w.set_reg_psram_dq5_drv(drive);
+        });
+        pins.modify_psram_dq6_pin0(|w| {
+            w.set_reg_psram_dq6_drv(drive);
+        });
+        pins.modify_psram_dq7_pin0(|w| {
+            w.set_reg_psram_dq7_drv(drive);
+        });
+        pins.modify_psram_dqs_0_pin0(|w| {
+            w.set_reg_psram_dqs_0_drv(drive)
+                .assign_reg_psram_dqs_0_xpd(strobe == StrobePad::Powered);
+        });
+        pins.modify_psram_ck_pin0(|w| {
+            w.set_reg_psram_ck_drv(drive);
+        });
+        pins.modify_psram_cs_pin0(|w| {
+            w.set_reg_psram_cs_drv(drive);
         });
     }
 

@@ -40,9 +40,9 @@ use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
 use oer_protocols_ieee80211_runtime::data::{self, NetworkReady, NetworkWake};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::{self, RolesLanes as _};
 use oer_protocols_ieee80211_runtime::radio::{self, Beside, Others};
-use oer_protocols_ieee80211_runtime::station::{self, StationTicket, give_ends, take_commands};
-use oer_protocols_ieee80211_runtime::station_alone::level;
+use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_testing_model::{
     Anomaly, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS, MODEL_TX_BYTES,
     ModelBlock, ModelCaps, ModelLent, ModelMeta, ModelPort, ModelRoom, Programmed, StationModel,
@@ -121,9 +121,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Nobody {
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        QueueSet::EMPTY
-    }
+    fn raised(&mut self, _into: &mut QueueSet<PEERS>) {}
     type Way<'n>
         = NoWay
     where
@@ -167,8 +165,9 @@ const APART: Duration = Duration::from_millis(10);
 /// A network that takes nothing, and that has a few bursts of best-effort data for the peer that was linked last.
 pub struct Talks<const PEERS: usize> {
     pub now: Instant,
-    /// The bursts that are left.
+    /// The bursts that are left, and how far apart two of them are, the first behind the link.
     left: u8,
+    apart: Duration,
     /// Whom it is for, at which address, and when the next one comes.
     linked: Option<(Peer<PEERS>, Eui48, Instant)>,
     /// The frames of the last burst that no buffer was lent for.
@@ -179,7 +178,13 @@ pub struct Talks<const PEERS: usize> {
 
 impl<const PEERS: usize> Talks<PEERS> {
     pub const fn of(bursts: u8) -> Self {
+        Self::each(bursts, APART)
+    }
+
+    /// The same, so far apart.
+    pub const fn each(bursts: u8, apart: Duration) -> Self {
         Self {
+            apart,
             now: Instant::EPOCH,
             left: bursts,
             linked: None,
@@ -239,24 +244,22 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
         // Nothing of it is for an access point's group.
         if IndividualAddress::new(station).is_some() {
-            self.linked = Some((peer, station, self.now.saturating_add(APART)));
+            self.linked = Some((peer, station, self.now.saturating_add(self.apart)));
         }
     }
     fn left(&mut self, _: Peer<PEERS>) {
         (self.linked, self.waits) = (None, 0);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        let mut raised = QueueSet::EMPTY;
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
         let Some((peer, _, next)) = &mut self.linked else {
-            return raised;
+            return;
         };
         if self.left != 0 && *next <= self.now {
             self.left -= 1;
             self.waits += BURST;
-            *next = self.now.saturating_add(APART);
-            raised.insert(QueueId::new(*peer, WmmUserPriority::UP0));
+            *next = self.now.saturating_add(self.apart);
+            into.insert(QueueId::new(*peer, WmmUserPriority::UP0));
         }
-        raised
     }
     type Way<'n>
         = &'n mut Self
@@ -490,7 +493,9 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
             draws: &mut Nobody,
             now: self.now,
         };
-        let owed = take_commands(&mut self.engine, &mut self.station, self.owed, &mut turn);
+        let owed = self
+            .station
+            .take_commands(&mut *self.engine, self.owed, &mut turn);
         let mut others = Others {
             parties: &mut self.parties,
             end: |_| {},
@@ -505,12 +510,14 @@ impl Passes<'_, '_, '_, '_, '_, '_, '_> {
             &mut others,
             cx,
         );
-        let given = give_ends(&mut self.engine, &mut self.station, served.data, &mut turn);
+        let given = self
+            .station
+            .give_ends(&mut *self.engine, served.data, &mut turn);
         self.owed = given.data;
         self.until = served.until;
         let gave = self.up.gave();
         let mut acted = came != radio::Came::default()
-            || [served.controller, given.station, gave]
+            || [served.controller, given.controller, gave]
                 .into_iter()
                 .any(Signal::is_raised)
             || self.owed == Rest::Round

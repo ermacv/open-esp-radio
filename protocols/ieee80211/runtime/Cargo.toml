@@ -9,6 +9,7 @@ description = "The Wi-Fi runtime: the pumps that carry the sans-IO cores' steps 
 readme = "README.md"
 
 [dependencies]
+oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-records-contracts-events = { path = "../../../portable/records/contracts/events" }
@@ -27,19 +28,20 @@ oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn" }
 oer-protocols-radio-contracts-installation = { path = "../../radio/contracts/installation" }
 
 [dev-dependencies]
+embassy-futures = "0.1.2"
+oer-protocols-ieee80211-core-roles-ap = { path = "../core/roles/ap", features = ["test-support"] }
+oer-protocols-ieee80211-wire = { path = "../wire" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../contracts/lower-mac", features = ["test-support"] }
 oer-portable-crypto-software-curve = { path = "../../../portable/crypto/software/curve" }
 oer-portable-crypto-software-aes = { path = "../../../portable/crypto/software/aes" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement", features = ["test-support"] }
 oer-portable-time-model = { path = "../../../portable/time/model" }
-oer-protocols-ieee802-wire = { path = "../../ieee802/wire" }
 oer-protocols-ieee80211-core-security-rsn = { path = "../core/security/rsn", features = ["test-support"] }
 oer-protocols-ieee80211-core-upper-mac = { path = "../core/upper-mac", features = ["test-support"] }
 oer-protocols-ieee80211-testing-conformance = { path = "../testing/conformance" }
 oer-protocols-ieee80211-testing-model = { path = "../testing/model" }
 oer-protocols-ieee80211-testing-radios = { path = "../testing/radios" }
 oer-portable-values-power = { path = "../../../portable/values/power" }
-oer-protocols-ieee80211-wire = { path = "../wire" }
 oer-protocols-radio-regulatory = { path = "../../radio/regulatory", features = ["test-support"] }
 
 [lints]

@@ -6,8 +6,9 @@
 //!
 //! - **a stretch**, the stop of its main watchdog or a count of its frequency counter: an open
 //!   group is a guard ([`TimerGroup0Open`], [`TimerGroup1Open`]), whose end shuts every clock of the group;
-//! - **its timer 0**, whose taker opens it for good ([`TimerGroup0Clock::run_timer`],
-//!   [`TimerGroup1Clock::run_timer`]).
+//! - **its timer 0**, whose taker opens it ([`TimerGroup0Clock::run_timer`],
+//!   [`TimerGroup1Clock::run_timer`]) and shuts it once it has the timer's words back
+//!   ([`TimerGroup0Running::shut`], [`TimerGroup1Running::shut`]).
 //!
 //! A group's reset restores its main watchdog's flash boot protection,
 //! which then resets the system unless stopped again. So group zero's
@@ -29,7 +30,7 @@
 
 use core::{borrow::BorrowMut, marker::PhantomData};
 
-use oer_portable_machine_mmio::{At, Placement, StandsForGood, StandsOn};
+use oer_portable_machine_mmio::{At, Placement, StandsByStates, StandsOn};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, Reset},
     hp_sys_clkrst::{
@@ -68,8 +69,7 @@ pub type TimerGroup0Lent<'g, P = At<instances::HpSysClkrst>> =
 /// Timer group zero with its timer 0 on, its word held.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct TimerGroup0Running<P: Placement = At<instances::HpSysClkrst>> {
-    /// Held, never written: nobody shuts the group any more.
-    _word: HpSysClkrstTimg0<P>,
+    word: HpSysClkrstTimg0<P>,
 }
 
 impl<P: Placement, W: BorrowMut<HpSysClkrstTimg0<P>>> TimerGroup0Open<P, W> {
@@ -130,7 +130,21 @@ impl<P: Placement> TimerGroup0Clock<P> {
                 .set_reg_timergrp0_t1_clk_en(ClockGate::Disabled)
                 .set_reg_timergrp0_wdt_clk_en(ClockGate::Disabled);
         });
-        TimerGroup0Running { _word: self.word }
+        TimerGroup0Running { word: self.word }
+    }
+}
+
+impl<P: Placement> TimerGroup0Running<P> {
+    /// Shut every clock of the group. Who has the timer's words gives them back first: they were
+    /// opened by this value ([`StandsByStates`]).
+    pub fn shut(mut self) -> TimerGroup0Clock<P> {
+        self.word.modify_timergrp0_ctrl0(|w| {
+            w.set_reg_timergrp0_apb_clk_en(ClockGate::Disabled)
+                .set_reg_timergrp0_wdt_clk_en(ClockGate::Disabled)
+                .set_reg_timergrp0_t0_clk_en(ClockGate::Disabled)
+                .set_reg_timergrp0_t1_clk_en(ClockGate::Disabled);
+        });
+        TimerGroup0Clock { word: self.word }
     }
 }
 
@@ -155,8 +169,7 @@ pub struct TimerGroup1Open<'g, P: Placement> {
 /// Timer group one with its timer 0 on, its word held.
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct TimerGroup1Running<P: Placement = At<instances::HpSysClkrst>> {
-    /// Held, never written: nobody shuts the group any more.
-    _word: HpSysClkrstTimg1<P>,
+    word: HpSysClkrstTimg1<P>,
 }
 
 impl<P: Placement> Drop for TimerGroup1Open<'_, P> {
@@ -225,7 +238,21 @@ impl<P: Placement> TimerGroup1Clock<P> {
                 .set_reg_timergrp1_t1_clk_en(ClockGate::Disabled)
                 .set_reg_timergrp1_wdt_clk_en(ClockGate::Disabled);
         });
-        TimerGroup1Running { _word: self.word }
+        TimerGroup1Running { word: self.word }
+    }
+}
+
+impl<P: Placement> TimerGroup1Running<P> {
+    /// Shut every clock of the group. Who has the timer's words gives them back first: they were
+    /// opened by this value ([`StandsByStates`]).
+    pub fn shut(mut self) -> TimerGroup1Clock<P> {
+        self.word.modify_timergrp1_ctrl0(|w| {
+            w.set_reg_timergrp1_apb_clk_en(ClockGate::Disabled)
+                .set_reg_timergrp1_wdt_clk_en(ClockGate::Disabled)
+                .set_reg_timergrp1_t0_clk_en(ClockGate::Disabled)
+                .set_reg_timergrp1_t1_clk_en(ClockGate::Disabled);
+        });
+        TimerGroup1Clock { word: self.word }
     }
 }
 
@@ -235,10 +262,10 @@ impl<P: Placement, W: BorrowMut<HpSysClkrstTimg0<P>>> StandsOn<gates::Timg0, Tim
 {
 }
 impl<P: Placement> StandsOn<gates::Timg1, TimerGroup1Open<'_, P>> for At<instances::Timg1> {}
-// With its timer 0 taken a group is open for the image's life: the running group has no operation. The
-// timer lies in an interrupt's entry and with a level's task, where no proof can be lent. A sleep that shuts
-// the nodes of the clock tree would end this, and these two with it.
+// With its timer 0 taken a group is open until its taker shuts it. The timer lies in an interrupt's
+// entry and with a level's task, where no proof can be lent, so its words go by value: `ShutAlarm` of
+// the root has them out of their shut state and back, and shuts the group for all of them alone.
 impl<P: Placement> StandsOn<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
-impl<P: Placement> StandsForGood<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
+impl<P: Placement> StandsByStates<gates::Timg0, TimerGroup0Running<P>> for At<instances::Timg0> {}
 impl<P: Placement> StandsOn<gates::Timg1, TimerGroup1Running<P>> for At<instances::Timg1> {}
-impl<P: Placement> StandsForGood<gates::Timg1, TimerGroup1Running<P>> for At<instances::Timg1> {}
+impl<P: Placement> StandsByStates<gates::Timg1, TimerGroup1Running<P>> for At<instances::Timg1> {}

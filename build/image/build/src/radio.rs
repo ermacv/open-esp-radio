@@ -27,7 +27,10 @@ pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<Option<Num
 /// # Errors
 ///
 /// The numbers have no text.
-pub(crate) fn hand(command: &mut oer_os_process::Program, numbers: Option<Numbers>) -> Result<()> {
+pub(crate) fn hand(
+    command: &mut oer_host_os_process::Program,
+    numbers: Option<Numbers>,
+) -> Result<()> {
     command.env(
         oer_build_image_radio::VARIABLE,
         oer_build_image_radio::handed(numbers)?,

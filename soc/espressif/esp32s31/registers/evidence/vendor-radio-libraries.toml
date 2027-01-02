@@ -1,20 +1,8 @@
 # Reviewed register evidence: vendor radio libraries.
 
 [[sources]]
-id = "BLOB_LIBPHY_PHY_XTAL_DUTY_CAL"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_rx_cal.o phy_xtal_duty_cal body, size 0x3a6. It retunes through phy_set_rf_freq_offset_new and searches 24 duty candidates."
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_DEBUG_REG_CHECK"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_debug.o phy_reg_check body, size 0x400. Its fixed loop bounds and block-name strings prove the half-open hardware dump ranges recorded in the project evidence catalogs; they do not name individual registers. Three blocks are dumped only while bit 10 or bit 16 of 0x20109c14 or bit 23 of 0x20109c04 is set, which leaves the ranges unchanged."
-
-[[sources]]
 id = "BLOB_LIBPHY_PHY_DEBUG_I2C"
 description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_debug.o phy_i2c_check body, size 0x1f6. Its ten calls prove each logical bank name, block ID, selected host and half-open register-index range."
-
-[[sources]]
-id = "BLOB_LIBBTBB_BLE_TX_CONFIG_CHECK"
-description = "libbtbb.a sha256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895; complete bt_bb_v2.o ble_tx_config_check body, size 0x1c0. Its loads, masks and pinned field-name strings prove the BLE TX timing fields, including RF_ON_BT_DELAY and PA_ON_BT_DELAY in the canonical FECTRL word at 0x20100870. The same complete body reads 0x2010201c, prints bits 31:27 under the pinned string tx_rampup_delay and subtracts them, with bb_tx_on_delay and tx_ramp_delay, from lc_tx_on_delay to print constant_DC_time."
 
 [[sources]]
 id = "BLOB_LIBBTBB_BBMAC_IDLE_FOR_SWRST"
@@ -55,10 +43,6 @@ description = "libble_app.a sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b0
 [[sources]]
 id = "BLOB_LIBBLE_CONTROLLER_ADDRESS_SLOTS"
 description = "libble_app.a sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete 0x70-byte ble_phy.c member ble_70.o symbol r_sym_ble_4jTcHipi5k7xftmgAPTH, which oer-analysis-lineage carries from r_ble_phy_set_dev_address; that name supplies only the function-role hint. Selector values zero, one and two choose exactly three stride-eight register pairs at 0x2010180c..0x20101820; any other selector takes the assertion path. For the selected pair, the ESP32-S31 body packs input bytes 0..3 into the complete little-endian low word, then packs bytes 4..5 into bits 0..15 of the complete high-word write while clearing bits 16..31. The named r_esp_ble_ll_set_public_addr wrapper reaches selector zero through complete member ble_25.o helper r_sym_ble_60U2aYYZeD1Ql9djxRaO; named esp_ble_clear_rand_addr reaches selector one after clearing six bytes. Those caller names are role evidence for slots zero and one, not permission to invent semantics for slot two or adjacent hardware."
-
-[[sources]]
-id = "BLOB_LIBBTBB_BT_RX_SETUP"
-description = "libbtbb.a sha256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895; complete named bt_bb_rx_set body and its complete bt_agc_v2_set leaf. Their fresh-read RMW operations prove the recorded BTAGC field geometry and finite images. The complete parent also sets 0x20102000 bit 0 and 0x2010204c bit 2 through separate fresh-read RMW operations; this proves only their positional set-by-RX-setup behavior, not an independent hardware enable semantic. The parent body also performs a fresh-read RMW that clears 0x20104C24 bit 31 while preserving bits 30:0; that physical word is independently used by Wi-Fi MAC initialization and therefore has a shared-radio owner. Neutral CONFIG names deliberately avoid assigning undocumented receive/AGC semantics beyond the function boundary."
 
 [[sources]]
 id = "BLOB_LIBBTBB_SHARED_RX_INIT"
@@ -117,10 +101,6 @@ id = "BLOB_LIBBTDM_CONTROLLER_IRQ"
 description = "_oracles/libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099; complete btdm_hal.c members 7.o and 8.o, plus pinned libble_app.a sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196) complete member nrtIsr_1.o. Primary setup clears exact bank images 0x00008000/0x00001300, ORs those images into IRQ_ENABLE_0/1, writes one to 0x2010100c, then allocates source 0x7c with caller flags zero. Its source-124 handler reads 0x2010105c then 0x20101068 and copies both images to 0x20101058/64. Its complete 190-byte diagnostic prefix then treats bank-zero source 15 and bank-one sources 8, 9 and 12 as assertion paths; source 9 first reads complete detail words 0x201011c8/1cc and source 12 first reads complete state word 0x20101070. The handler then synchronously dispatches callback phases zero and one and has a special path selected by bank-zero bits 21/27/28 and bank-one bit 3. Current source 21, combined sources 27/28 and bank-one source 3 all reach one static recycle event. Public same-chip named bodies map that path to r_btdm_hal_radio_isr, r_btdm_recycle_in_isr and r_btdm_recycle_in_task: every dequeued ordinary or marked event drains scheduler work, while the marker adds only buffer recycling. The handler never reads 0x2010125c, so no raw source is proven to produce a finished-list bit. Complete current helpers r_sym_bt_DOVkQWJHjeuid8jcS9Bq (16 bytes) and r_sym_bt_6lAYUFKOuBLyOZ6Kvsv5 (24 bytes) respectively W1C images 0x18200000/0x00000008 to IRQ_CLEAR_0/1 and OR those same images into IRQ_ENABLE_0/1; the scheduler-run prologue calls them in that order. Primary teardown frees the route, writes one to 0x20101010 then 0x20101014, and clears the baseline enable groups. The NRT initializer r_sym_nrtIsr_C19LvRC9gRxcfnay5CL6 allocates distinct source 0x85 with caller flags one and asserts on failure; its handler r_sym_nrtIsr_kgxM2CJfVperrlVjmB4B reads raw snapshots 0x20101340/48, copies them to the same clear banks, and synchronously dispatches entry zero of the linker-assembled _nrtIsr_linear_broker_flash table with the two-word snapshot. No member of the pinned libble_app, libbtdm_common or libbredr_app archives defines a __sublinear__F_nrtIsr_linear_broker_flash subscriber, so that dispatch has no callback in the pinned controller. Independent RMW users prove the remaining recorded source positions. Event names beyond the two CPU source identities remain unknown."
 
 [[sources]]
-id = "BLOB_LIBBTDM_MODEM_LP_TIMER_IRQ"
-description = "Public espressif/esp32s31-bt-lib commit 7f20740dd66ee774ffce5db0b55507892551aa31, libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099, complete member 9.o symbols r_sym_bt_waDX0omCE7oLuPVSoPOK, r_sym_bt_FYr6kIOvDbNGoOHfaRvK and r_sym_bt_atiitVoBKMplOJVvjTHP. The initializer passes r_sym_bt_FYr6kIOvDbNGoOHfaRvK to wr_btdm_osal_intr_alloc with source 0x7f and caller flags zero. The complete 0x40-byte IRQ handler first reads 0x2010d038 and returns without calling the common timer handler when that word is zero. Otherwise it reads 0x2010d06c; zero joins the common timer-handler call without reading 0x2010d058. A nonzero 0x2010d06c freshly reads 0x2010d058 and tests exactly bit 2; a clear bit joins the timer-handler call, while a set bit causes a second fresh read of 0x2010d058, ORs exactly bit 1 into that second image, writes the result back, and then joins the same call. The complete 0x6c-byte call target r_sym_bt_atiitVoBKMplOJVvjTHP samples the low byte at 0x2010d024; when nonzero it publishes zero there, samples the low byte at 0x2010d02c, conditionally publishes zero there and advances a software environment word by 0x01000000, then invokes the timer-queue dispatcher. When the first low byte is zero it still samples and conditionally clears 0x2010d02c and advances the same software word, but skips queue dispatch. Both return paths end with a fresh read of 0x2010d024. The public same-chip unobfuscated older revision role-maps the pair as r_btdm_hal_rtc_irq_handler and r_btdm_hal_rtc_timer_handler. The evidence proves the exact positional register/branch order and the boundary between hardware acknowledgement and software timer state; it does not assign undocumented hardware meanings to the positional state bytes or make the vendor callback loop suitable for the source-owned no-RTOS runtime."
-
-[[sources]]
 id = "BLOB_LIBBTDM_SCHEDULER_REGISTERS"
 description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete btdm_sched.c member 18.o scheduler list and command transactions. They reconstruct list pointers as 0x2f000000 | (compressed_20_bit_value << 2), read the 20-bit compressed pointers at 0x201010c8/cc, publish pointer/list-index/START to 0x201010ec, and separately publish payload plus START bit 31 to 0x20101254 or 0x20101258. Wait paths take scheduler BUSY from a diagnostic BUSY sample (BLOB_LIBBTDM_SCHEDULER_STATUS_DIAGNOSTIC), inspect recorded command status bits and clear START. Complete 12-byte leaf r_sym_bt_iFvwGI2tL5M1WM3fIkHq reads 0x2010107c once and returns exactly bits 23:20 with every other result bit zero. The worker pop path r_sym_bt_WHYoiw8ufY0AEM2KSRK1 (0x7a) is the exclusive reviewed controller accessor for this transfer: it copies the low 16 bits of 0x2010125c into a zero-high image at 0x20101260 and, when the combined hardware/software image is nonzero, synchronously dispatches it through entry five of the linker-assembled _btdm_sched_linear_broker_flash table, whose BLE subscriber is libble_app brk_sym_sched_MzeSZzbQ4ZKhWW6Wu5jV (the r_sched_txn_onSchedHwListDone role; the unobfuscated BR/EDR subscriber of the same entry is btdm_common_sched_bredr_on_sched_hw_list_done). The raw ISR does not read 0x2010125c, and no reviewed body proves an IRQ-source-to-finished-mask relation or the clear/re-arm effect of the report write. Command opcodes and other status meanings remain unknown."
 
@@ -151,10 +131,6 @@ description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01
 [[sources]]
 id = "BLOB_LIBBTDM_HAL_CONTROLLER_INIT"
 description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete btdm_hal.c member 7.o symbol r_sym_bt_aGdrujd2MUAzWYH75baR, its complete config setter r_sym_bt_BOhffsuJp3HZRA44ZYRn, its byte-scaling helper and caller r_btdm_task_init in member 20.o. The caller constructs positional bytes 16, 11 and 33, complete image 2000 and SRAM base 0x2f000000. The setter accepts first byte 8 or 16 and complete image 500, 1000 or 2000, maps the latter to selector 2, 1 or 0 in the same config object, and copies the remaining inputs. The helper uses that selector: byte values are shifted right one, retained, or shifted left one respectively. Therefore the reviewed caller produces sleep-control shift 3 and HAL bytes 22 and 66; no vendor structure layout is required by the production API. The HAL body performs exactly 49 ordered writes/RMWs across 0x20101074/84/90/dc/e0, 0x201011c0/c4, 0x20101250/7c and 0x2010134c/50. Its sixteen-iteration loop covers two adjacent words with eight four-bit lanes each: for every lane it first clears nibble mask 0xc through a fresh-read RMW, then through another fresh read ORs 1 | ((global_index & 3) << 1). Thus bit zero is set, bit one is preserved-or-set, bit two is replaced and bit three is cleared; the transaction is not a complete lane assignment on arbitrary input. Unlike the fa22a8a2 body it no longer follows the 0x201010dc update with a second 0x20101090 RMW that set bit 24 for the eight-scale and cleared bits 25..31; the pinned sleep-timer paths leave those bits to their own transactions. Every address, mask, constant and ordering claim comes from these complete bodies. HAL_INIT and positional names intentionally do not assign undocumented controller semantics."
-
-[[sources]]
-id = "BLOB_LIBBTDM_RUNTIME_CONTROL"
-description = "_oracles/libbtdm_common.a sha256 fa22a8a2aca48b807addda2bbad78868d6774c82bcdeb8090f9140f6cbccd099; complete direct MMIO users in the low-level member 9.o and btdm_sleep.c member 20.o. They prove the sparse 0x20108800/08/2c..48 and 0x2010d000..78 register set, all recorded access directions, finite complete images, dynamic low-24-bit publications and independent bit RMWs. The source establishes BTDM runtime/sleep ownership but not the undocumented meaning of positional words; no field name below is inferred from address adjacency."
 
 [[sources]]
 id = "BLOB_LIBBLE_CONTROLLER_OPERATIONAL_GAPS"
@@ -205,10 +181,6 @@ id = "BLOB_LIBBTDM_SCHEDULER_WAIT_TAIL"
 description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete member 18.o symbols r_sym_bt_DkrQYQcoyzIHdYi0CzWE (0x140) and r_sym_bt_qkNMymdnaJnYUfzpKgEp (0x2b2). Both complete functions share the same controller wait tail. After setting 0x20101204 bit zero, software first observes 0x20101324 bit zero against a diagnostic BUSY sample (BLOB_LIBBTDM_SCHEDULER_STATUS_DIAGNOSTIC), then observes 0x20101208 bit zero against a fresh sample of the same BUSY bit, and finally clears 0x20101204 bit zero. The second predicate continues while 0x20101208 bit zero is one. The evidence assigns no meaning to that bit or to the unconsumed bits."
 
 [[sources]]
-id = "BLOB_LIBBTDM_RUNTIME_OPERATIONAL_GAPS"
-description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete member 19.o symbols r_sym_bt_aOsjkDNQyOII2OseK6av (0x372), r_sym_bt_1Gbu522bM6JExNgRaco7 and r_sym_bt_32zs9B7Gv9vHIVpsl2A7 (0x1cc). aOsjk publishes the finite complete image 0x10 to 0x20108804, reads 0x2010d064, clears the complete word at 0x2010d01c and reads it twice, and later publishes a dynamic complete image to 0x2010d064. 1Gbu publishes the finite complete images 0x80, 0x40 and 0x800 to 0x20108804. The fa22a8a2 revision issued the 0x80 and 0x40 images from aOsjk; the pinned 32zs no longer touches these words. No undocumented operation meaning is assigned."
-
-[[sources]]
 id = "BLOB_LIBBTDM_SLEEP_TIMER_REGISTERS"
 description = "libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete btdm_sleep.c paths. The timer-programming paths r_sym_bt_Om3oeseqyzxJTVgbw4Wp (member 18.o), r_sym_bt_HkSB5rY0aoJLnHldAOO9 and r_sym_bt_zwu3w1OKSOTGoGdV7TSf (member 19.o) write the first computed word to 0x20101094 and, in the latter two, words to 0x20101098 and 0x2010109c, then set bit 31 in 0x20101090. The time-read paths r_sym_bt_KrvfcwDw4eZoaTPVdFj5, r_sym_bt_32zs9B7Gv9vHIVpsl2A7, r_sym_bt_aOsjkDNQyOII2OseK6av (member 19.o) and r_sym_bt_1oCMtmOT1H9hQJgJtlO1 (member 15.o) set bit 26, wait for hardware to clear it, and then consume the latched controller time from 0x201010ac. The controller HAL initialization (BLOB_LIBBTDM_HAL_CONTROLLER_INIT) publishes control bits 0..2 and, unlike fa22a8a2, no longer rewrites bits 24..31. The evidence establishes a sleep-timer transaction but does not assign inner counter/window semantics to the three data words."
 
@@ -249,54 +221,23 @@ id = "BLOB_LIBBLE_SCAN_HW_SNAPSHOT"
 description = "libble_app.a sha256 e9f0b462e5deaca7da82d91d0cbeaca54d9b3f97e25b033a8597eca72a06ebc6 (espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196); complete ble_lll_scan.c member ble_6.o symbol r_sym_ble_hEHMaxTKBX87ciUBUpma. It reads 0x201012a0 twice until stable, passes the stable complete image to one converter and stores the result into scan environment offset 0x78. The scan ownership and atomic-snapshot access are exact; the hardware encoding and converter semantics remain unknown."
 
 [[sources]]
-id = "BLOB_LIBPHY_PHY_I2C"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_i2c.o callbacks and phy_i2c_master_cmd_mem_init"
-
-[[sources]]
 id = "BLOB_LIBPHY_PHY_GET_XTAL_FREQ"
 description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_init.o phy_get_xtal_freq body, size 0x40"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_RXIQ_CAL_INIT"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_rx_gain.o phy_rxiq_cal_init body, size 0x198"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_RFPLL_CHANNEL"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_rfpll.o phy_chip_set_chan body, size 0x122, and its finite ROM leaf call graph"
 
 [[sources]]
 id = "BLOB_LIBPHY_PHY_OPEN_I2C_XPD_NEW"
 description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_reg.o phy_open_i2c_xpd_new body"
 
 [[sources]]
-id = "BLOB_LIBPHY_PHY_REG_UPDATE_NEW"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_init.o phy_reg_update_new body, size 0x68, which no longer tail-calls phy_set_ftm_en, and complete rev0 ROM phy_wifi_agc_sat_gain at 0x2f827db0 size 0x0c"
-
-[[sources]]
-id = "BLOB_LIBPHY_PHY_BB_INIT"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; phy_init.o phy_bb_init, complete 0x18e-byte body and relocation graph"
-
-[[sources]]
-id = "BLOB_LIBCOEX_PHY_GRANT_PROTECT"
-description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete libcoexist[coexist_api.o]::phy_acquire_grant_protect calls libcoexist[coexist_core.o]::coex_core_request(2, 48, 0, 0) and libcoexist[coexist_api.o]::phy_release_grant_protect calls libcoexist[coexist_core.o]::coex_core_release(2, 48). Complete libcoexist[coexist_core.o]::coex_core_timer_idx_get accepts events 1 through 48; its 48-byte switch table maps event 48 to timer index 5 and every other event to 0 through 4 or 0xff. The complete coexist_hw.o timer leaves are byte-identical to the earlier archive, so index 5 addresses the sixth 0x10-byte entry at 0x2010f450. The coex_pti_tab object in .dram1.2 is 49 bytes, with event 48 = 15. The strong hooks replace the empty weak libphy[phy_track.o]::phy_acquire_grant_protect/libphy[phy_track.o]::phy_release_grant_protect of the paired esp-phy-lib archive. Acquire calls the core at +0x10, release at +0x0c; both retain the result and conditionally call the time callback and coexist_printf on a nonzero result. This is no tail transfer or stronger RF grant acknowledgement."
-
-[[sources]]
-id = "BLOB_LIBCOEX_HW_TIMER"
-description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete libcoexist[coexist_hw.o]::coex_hw_timer_set/enable/disable/force/unforce leaves prove the 0x2010f400 + index*0x10 bank, word offsets and ordered RMW masks. Complete libcoexist[coexist_core.o]::coex_core_timer_idx_get guards event numbers 1 through 48 and its complete 48-byte switch table contains only timer indices 0 through 5 or 0xff; event 48 selects timer 5, the PHY grant-protect request. Complete libcoexist[coexist_core.o]::coex_core_request maps request kinds 0 through 4 to the timer client field through its five-byte table 02 01 00 03 04 and asserts on any larger kind."
-
-[[sources]]
 id = "BLOB_LIBCOEX_TIMER_CLOCK"
 description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete coexist_hw.o coex_hw_timer_freq_set accepts selector 8 only with divisor 1, selector 4 with a divisor of at least 50, selector 2 with at least 40 and selector 1 with at least 3, replaces the low nibble of 0x2010f008 with the one-hot selector and then, through a second fresh-read RMW, bits 15:4 with the divisor minus one. Complete coexist_core.o coex_core_pre_init calls it with selector 4 and divisor 50 when g_coa_funcs_p slot 0x30 reports a real chip and with selector 8 and divisor 1 otherwise. Complete coex_hw_timer_tick_get converts timer values from the same word and fails when its low nibble selects no source."
-
-[[sources]]
-id = "BLOB_LIBCOEX_EXTERNAL"
-description = "espressif/esp-coex-lib commit fa152b3b6b2e3c5e3a57e55fcf4b005a4e28cef9, esp32s31/libcoexist.a, sha256 01c1b4f2b86cbc3024a2b51f3f104ea7937fc721a4ee57b53146fea6608836bb; complete hal_external_coexist.o hal_set_extern_pti, hal_clr_extern_pti, hal_set_extern_pti_mode, hal_set_extern_coex_mode, hal_set_extern_coex_sync, hal_set_extern_coex_delay, hal_set_extern_coex_validity, hal_enable_extern_coex and hal_disable_extern_coex, and complete external_coex.o ic_set_extern_coex, ic_set_extern_coex_params and ic_stop_extern_coex, prove the words at 0x2010f49c, 0x2010f4a0, 0x2010f4a4, 0x2010f4d0 and 0x2010f4d8, their fields and the ordered fresh-read RMW sequences of starting, configuring and stopping external coexistence. ic_set_extern_coex maps the MID and HIGH external priority levels to 8 and 0xc, and publishes the external coexistence schedule status bits 1 and 2."
 
 [[ranges]]
 name = "FECOEX"
 start = 0x20100000
 end-exclusive = 0x20100058
 sources = ["BLOB_LIBPHY_PHY_DEBUG_REG_CHECK"]
+
 [[ranges]]
 name = "FEDATA"
 start = 0x20100400
@@ -376,10 +317,6 @@ end-exclusive = 0x2010809c
 sources = ["BLOB_LIBPHY_PHY_DEBUG_REG_CHECK"]
 
 [[sources]]
-id = "BLOB_LIBPHY_PHY_I2C_INIT2_20260907"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_i2c.o phy_i2c_init2 body, size 0x2b8. The leaf constructs six 22-byte source arrays from fixed values and retained phy_param inputs, applies three saturated derived values, selects the combined I2C master-zero block mask, performs one six-bank phy_i2c_paral_write_num transaction inside the vendor PHY-I2C critical boundary, and restores the master mask afterward. Binary origin does not exclude these required constants or derived inputs from source-owned retained wake."
-
-[[sources]]
 id = "BLOB_LIBPHY_PHY_CLOSE_RF"
 description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/libphy.a, sha256 116c7c3a55e2ddfd7937edad2667b5d64717f1967519a0201ca6354246f0b1a2; complete phy_init.o phy_close_rf body, size 0x8c (Blobray symbols and function records). Between the library's critical-section callbacks, installed empty: the frequency control to software, phy_xpd_rf_new, phy_bbpll_cal(1) and the two bias registers on the analog bus. Run whole by cargo vendor-run close."
 
@@ -404,22 +341,6 @@ id = "BLOB_LIBBTBB_BLE_BB_AGC_TARGET_VALUE"
 description = "libbtbb.a sha256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895; complete bt_cte.o ble_bb_set_agc_target_value, size 0x20, which replaces exactly 0x20102840 bits 21:13 with its argument in one fresh-read RMW, and ble_bb_get_agc_target_value, which reads the same word."
 
 [[sources]]
-id = "BLOB_LIBRFTEST_FORCE_RX_GAIN"
-description = "librftest.a sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o force_rx_gain(enable, gain, path), size 0x10c. A nonzero path writes the caller's gain into 0x20102840 bits 31:24 and then its flag bit into bit 23 in separate fresh-read RMWs, the same layout as ROM phy_rx_gain_force. Path zero applies the same order to 0x2010702c: it replaces bits 31:24 with the gain while keeping bits 23:0, clears bit 23, waits 5 us and then replaces bit 23 with the low bit of the enable argument."
-
-[[sources]]
-id = "BLOB_LIBRFTEST_ADCTRIG"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete mac_common.o adctrig, size 0x48c, the receive sample-dump trigger. It replaces bits 24:21 of 0x20109008 with half its fourth argument (zero below two), stores 0xffffffff to 0x20109c04, sets bit 2 of 0x20100800, replaces bits 16:0 of 0x20109004 with its first argument plus one and clears bit 17 there. It programs 0x20109018 as four six-bit selectors in bits 5:0, 11:6, 17:12 and 23:18, defaulting to 24, 25, 26 and 27, with alternative values for selector arguments 11 and 12, and sets bit 24. It clears bits 21:20 of 0x20109004. One path of its selector jump table, whose case values the static analysis does not resolve, clears bit 0 of 0x201020b4 and replaces bits 20:17 of 0x20109008 with the selector argument. It sets bit 31 of 0x20109004, pulses bit 19 there only for selector zero (selector twelve starts Bluetooth reception instead), polls bit 18 of 0x20109004 against a 1,000,000-count bound of 0x2010d800, then reads 0x20109008, clears bit 31 of 0x20109004 and prints the low sixteen bits of that read together with the constants 0x2f060000 and 0x20000. Optional gain arguments are written to 0x2010702c bits 31:24 with bit 23 set, alternating between two gains while polling in mode three."
-
-[[sources]]
-id = "BLOB_LIBRFTEST_SET_DUMP_MODE"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o set_dump_mode(mode), size 0x2a. It clears bits 22:19 of 0x201008cc, then replaces bits 2:0 of 0x201070b8 with one for mode zero and zero otherwise, in two fresh-read RMWs."
-
-[[sources]]
-id = "BLOB_LIBRFTEST_PRINT_DUMP_DATA"
-description = "espressif/esp-phy-lib commit 20f1db053a0e6cb9f1c09d255c43bf42483041d0, esp32s31/librftest.a, sha256 c76dfc7e80bdbe29dbdafe68f1a09eb18db66ca392a2d66f1c5ddb169d9a2c5a; complete phy_test.o print_dump_data, size 0x114, reads 160 dump words from 0x2f060000 and interprets bits 9:0 and 19:10 of each as signed ten-bit components whose squares it sums; complete wifi.o sampledeal, size 0x12, performs the same ten-bit sign extension."
-
-[[sources]]
 id = "BLOB_LIBBTDM_BASELINE_IRQ_CURRENT"
 description = "espressif/esp32s31-bt-lib revision 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0; Blobray function records, SOURCE: N5, member 8.o r_sym_bt_UOcOYUroJKPJVKNXoi0j+0x6/+0xe clears bank images 0x00008000/0x00001302; r_sym_bt_9B6KnNyC18KphpwL4qDG+0xa/+0x16 OR-enables the same images; r_sym_bt_1KrVyC4xCx3TSzt0Ukgs+0xc/+0x18 removes those bits while preserving all others. The current vendor pin therefore arms bank-one bit 1 in its baseline 0x00001302; this bit has unknown cause identity and no established NRT relationship. The HAL baseline remains 0x00001300 and does not arm bit 1 until B1 identifies the event and its handling, because its handler currently treats this pending source as unclassified. No reset state is established."
 
@@ -434,10 +355,6 @@ description = "espressif/esp32s31-bt-lib revision 7a85006f35f6839ae7ea5adee16e68
 [[sources]]
 id = "BLOB_LIBBREDR_BTLC_COMPARE_ENABLE"
 description = "SOURCE: espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbredr_app.a sha256 08301519c231a02a797c47a69b3eacec2be2f31080581d688a2f749da4f42c80; orca_bt_hal_link.c.o complete r_obh_link_btlc_timer_cc_en selects index 0/1/2/3 and replaces only BT_MAC+0x90 bit30/29/28/27 with its boolean enable argument. SOURCE sites +0x1e/+0x38/+0x56/+0x74; target words are independently proved by r_obh_link_btlc_timer_cc_set. No interrupt bit/output relation is inferred. target/hw-hw9/btlc-classic-records.txt."
-
-[[sources]]
-id = "BLOB_LIBBTDM_LP_SLEEP_ETM_COMMANDS"
-description = "SOURCE: espressif/esp32s31-bt-lib 7a85006f35f6839ae7ea5adee16e68a757759196, libbtdm_common.a sha256 838d19fe086c016d18729255716274b2df6145d01fffec8f6de1648194e7f6d0, member 19.o. r_sym_bt_p3Bpnx3z1Aic11OpE6oK +0xa/+0x58 writes complete image 0x04000000 to physical 0x20108910/0x20108914 (MODEM_ETM+0x110/+0x114) in its nonzero/zero branches. r_sym_bt_1Gbu522bM6JExNgRaco7 +0x2e/+0x36/+0x40 writes MODEM_ETM+4 images 0x80,0x40,0x800 before MODEM_PWR+0x40 image 0x20000. The paired complete r_sym_bt_8vsaW1r7vBA6atycX0nr +0x24/+0x34 writes MODEM_ETM+8 images 0x40,0x80 after disabling the LP command and sampling/zeroing+0x20. Bit 11's role is unknown; no channel 11 or read-safe status is declared. target/hw-hw9/sleep-commands-records.txt; /home/ermacv/dev/oer-notes/research/hw-ble-irq-wave2.md."
 
 [[sources]]
 id = "BLOB_LIBPHY_PHY_RFPLL_CAP_INIT_CAL_NEW"

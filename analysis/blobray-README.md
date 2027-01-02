@@ -11,7 +11,7 @@ binaries: it names no vendor and no chip.
 
 Use Blobray when the missing information is in a captured binary: where a
 register is accessed, which calls reach it or what data a function consumes.
-Implementing the hardware operation belongs to PAC/HAL/PHY and the driver;
+Implementing the hardware operation belongs to the PAC, the blocks, the PHY and the driver;
 choosing protocol behavior belongs to the portable protocol layer.
 
 ## Choose a task

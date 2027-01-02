@@ -11,7 +11,9 @@
 //! - `A4`: an absence is taken of every stay that was told to have started, also where the port went to
 //!   another channel and back, and of no other;
 //! - `A5`: whatever came, the ends of what is out and the leases given back bring both places home;
-//! - `A6`: a BSS starts while its owner wants it, and not behind a stop of its own.
+//! - `A6`: a BSS starts while its owner wants it, and not behind a stop of its own;
+//! - `A7`: the radio sleeps for a stay that started, with its absence's place out and no BSS of ours there, its times in
+//!   order; and each sleep that was granted ends once, as the radio did.
 
 use super::*;
 use oer_protocols_ieee80211_wire::channel_switch::ChannelSwitchMode;
@@ -77,6 +79,7 @@ struct World<'id> {
     wanted: bool,
     order: Option<MoveOrder<Ours>>,
     primary: Option<Has<LeasePlace<'id>, Primary<'id>>>,
+    /// `None`: the place is with a sleep.
     absence: Option<Has<AbsencePlace<'id>, Absence<'id>>>,
     ready: bool,
     link: Link,
@@ -143,6 +146,8 @@ impl<'id> World<'id> {
                     self.fails("A1 a BSS moves that did not say so");
                 }
             }
+            // Looked at below.
+            MoveOrder::Sleep { .. } => {}
             MoveOrder::Absence {
                 to,
                 from,
@@ -161,6 +166,15 @@ impl<'id> World<'id> {
                 if of_the_station && !self.ready {
                     self.fails("A1 the station did not say that it leaves");
                 }
+            }
+        }
+        if let MoveOrder::Sleep { from, latest, back } = &order {
+            self.reached.push("sleep");
+            if self.bss != Bss::Off || self.absence.is_some() {
+                self.fails("A7 a sleep beside a BSS, or that nobody asked for");
+            }
+            if from > latest || latest >= back || *back <= self.now() {
+                self.fails("A7 a sleep whose times are not in order");
             }
         }
         self.order = Some(order);
@@ -244,6 +258,19 @@ impl<'id> World<'id> {
                 }
                 self.absence = Some(Has::Place(place));
             }
+            StationNotice::SleepEnded(end, place) => {
+                self.reached.push(match end {
+                    SleepEnd::Slept { .. } => "slept",
+                    SleepEnd::NotBegun => "did not sleep",
+                });
+                if self.absence.is_some() {
+                    self.fails("A7 the end of no sleep");
+                }
+                if matches!(self.order, Some(MoveOrder::Sleep { .. })) {
+                    self.fails("A7 it ends while the radio sleeps");
+                }
+                self.absence = Some(Has::Place(place));
+            }
             StationNotice::Moved(to) => {
                 self.reached.push("moved");
                 if to.channel().number() != self.home {
@@ -274,6 +301,19 @@ impl<'id> World<'id> {
             | MoveOrder::Bss { to, at } => (Some(to), at),
             MoveOrder::Absence { from, .. } if done == MoveDone::NotBegun => (None, from),
             MoveOrder::Absence { back, .. } => (None, back),
+            MoveOrder::Sleep { from, back, .. } => {
+                // By its time, or before it.
+                let open = match self.now % 2 {
+                    0 => back,
+                    _ => from,
+                };
+                self.now = self.now.max(open.as_micros());
+                match done {
+                    MoveDone::Moved => self.arbiter.woke(self.now()),
+                    MoveDone::NotBegun => self.arbiter.moved(done),
+                }
+                return;
+            }
         };
         self.now = self.now.max(ends.as_micros());
         if done == MoveDone::Moved
@@ -347,6 +387,43 @@ impl<'id> World<'id> {
         };
     }
 
+    /// The station has the radio sleep, by the stay that it has, whether that started or not.
+    fn sleeps(&mut self, for_ms: u32) {
+        let Some(Has::Asked(Primary::Stay(home), told)) = &self.primary else {
+            return;
+        };
+        let Some(Has::Place(_)) = &self.absence else {
+            return;
+        };
+        let Some(Has::Place(place)) = self.absence.take() else {
+            unreachable!("the place is here");
+        };
+        let now = self.now();
+        let blocked = self.arbiter.in_the_way(home);
+        let asked = self
+            .arbiter
+            .sleep(now, now.saturating_add(ms(for_ms)), home, place);
+        if matches!(asked, Err((InTheWay::NotThere, _))) != (*told == Told::Nothing) {
+            self.fails("A7 a sleep of a stay that runs, and of no other");
+        }
+        let refused = match &asked {
+            Ok(()) | Err((InTheWay::TooShort, _)) => None,
+            Err((why, _)) => Some(*why),
+        };
+        if refused != blocked {
+            self.fails("A7 what is in the way is said ahead of it");
+        }
+        if let Err((why, place)) = asked {
+            self.reached.push(match why {
+                InTheWay::NotThere => "no sleep: not there",
+                InTheWay::AccessPoint => "no sleep: a BSS",
+                InTheWay::Move => "no sleep: a move",
+                InTheWay::TooShort => "no sleep: too short",
+            });
+            self.absence = Some(Has::Place(place));
+        }
+    }
+
     /// The upstream goes to `other` and back, and the port with it.
     fn there_and_back(&mut self, other: u8) {
         let home = self.home;
@@ -381,7 +458,7 @@ impl<'id> World<'id> {
 
     fn act(&mut self, numbers: &mut Numbers) {
         let other = [1, 6, 11][numbers.below(3) as usize];
-        let act = numbers.below(23);
+        let act = numbers.below(25);
         self.path
             .push(format!("{act} on {other} at {}, {:?}", self.now, self.bss));
         let now = self.now();
@@ -436,6 +513,7 @@ impl<'id> World<'id> {
                 });
             }
             10 | 11 => self.goes_away(other),
+            23 | 24 => self.sleeps([1, 90, 290][numbers.below(3) as usize]),
             12 => {
                 if let Some(Has::Asked(lease, _)) = &self.absence {
                     self.ready = true;
@@ -591,6 +669,12 @@ fn what_the_arbiter_holds_in_every_order() {
         "there",
         "back",
         "starts",
+        "slept",
+        "did not sleep",
+        "no sleep: not there",
+        "no sleep: a BSS",
+        "no sleep: a move",
+        "no sleep: too short",
     ] {
         assert!(reached.contains_key(must), "nothing reached: {must}");
     }

@@ -7,8 +7,8 @@ use crate::stack::tests::{
 use oer_portable_values_address_space::Address;
 use std::path::Path;
 
-const HAL: u32 = TEXT + 28;
-const PROTOCOL: u32 = HAL + 24;
+const CHIP: u32 = TEXT + 28;
+const PROTOCOL: u32 = CHIP + 24;
 const PANIC: u32 = PROTOCOL + 24;
 const PANIC_FMT: u32 = PANIC + 24;
 const UNREACHED: u32 = PANIC_FMT + 4;
@@ -29,7 +29,7 @@ fn caller(name: &'static str, at: u32, target: u32) -> Code {
     }
 }
 
-/// `root` calls a HAL function and a protocol function, each of which
+/// `root` calls a function of the chip and a protocol function, each of which
 /// calls `core::panicking::panic`, which calls `panic_fmt`; `unreached`
 /// also calls `panic`, but no root reaches it.
 fn program() -> Image {
@@ -44,7 +44,7 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
                 words: vec![
                     SP_DOWN_16,
                     SAVE_RA,
-                    call(TEXT + 8, HAL),
+                    call(TEXT + 8, CHIP),
                     call(TEXT + 12, PROTOCOL),
                     LOAD_RA,
                     SP_UP_16,
@@ -53,8 +53,8 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
                 frame: Some(16),
             },
             caller(
-                "oer_soc_espressif_esp32s31_hal::register::write",
-                HAL,
+                "oer_soc_espressif_esp32s31_root::register::write",
+                CHIP,
                 PANIC,
             ),
             caller("oer_ieee80211_mac::receive", PROTOCOL, protocol_target),
@@ -92,8 +92,8 @@ fn contract_with(runtime: &[(Layer, usize)], hardware: usize) -> Contract {
     Contract {
         layers: Layers::of_packages([
             (
-                "oer-soc-espressif-esp32s31-hal",
-                Path::new("soc/espressif/esp32s31/hal"),
+                "oer-soc-espressif-esp32s31-root",
+                Path::new("soc/espressif/esp32s31/root"),
             ),
             ("oer-ieee80211-mac", Path::new("protocols/ieee80211/mac")),
         ]),
@@ -116,10 +116,10 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
         roots: vec![root(&image, "CPU0", false), root(&image, "T0", false)],
         names: &image.names,
     };
-    let contract = contract(&[(Layer::Hal, 1), (Layer::Protocols, 1)]);
+    let contract = contract(&[(Layer::Soc, 1), (Layer::Protocols, 1)]);
     assert_eq!(
         report.counts(&contract),
-        BTreeMap::from([(Layer::Hal, 1), (Layer::Protocols, 1)])
+        BTreeMap::from([(Layer::Soc, 1), (Layer::Protocols, 1)])
     );
     assert_eq!(report.roots[0].sites.len(), 2);
     assert!(
@@ -130,11 +130,11 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
     );
     assert_eq!(report.warnings(&contract), Vec::<String>::new());
     let text = report.render(&contract);
-    assert!(text.contains("hal\t1\t1"), "{text}");
+    assert!(text.contains("soc\t1\t1"), "{text}");
     assert!(text.contains("protocols\t1\t1"), "{text}");
-    assert!(text.contains("CPU0: 2 (hal 1, protocols 1)"), "{text}");
+    assert!(text.contains("CPU0: 2 (soc 1, protocols 1)"), "{text}");
     assert!(
-        text.contains("oer_soc_espressif_esp32s31_hal::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
+        text.contains("oer_soc_espressif_esp32s31_root::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
         "{text}"
     );
 }
@@ -154,42 +154,50 @@ fn the_compilers_panic_of_a_finished_async_function_counts_as_any_other() {
     let contract = contract(&[]);
     assert_eq!(
         report.counts(&contract),
-        BTreeMap::from([(Layer::Hal, 1), (Layer::Protocols, 1)])
+        BTreeMap::from([(Layer::Soc, 1), (Layer::Protocols, 1)])
     );
+    let refusal = report.refusal(&contract).unwrap();
     assert_eq!(
-        report.warnings(&contract).len(),
+        refusal.split("; ").count(),
         3,
-        "both layers and the hardware's contexts are over a budget of zero"
+        "both layers and the hardware's contexts are over a budget of zero: {refusal}"
     );
 }
 
 #[test]
-fn a_layer_over_its_budget_warns_and_one_under_it_asks_to_lower_it() {
+fn a_layer_over_its_budget_refuses_and_one_under_it_asks_to_lower_it() {
     let image = program();
     let report = Report {
         elf: CheckedElf::Runtime,
         roots: vec![root(&image, "CPU0", false)],
         names: &image.names,
     };
-    let warnings = report.warnings(&contract(&[(Layer::Hal, 1)]));
-    let error = &warnings[0];
-    assert!(
-        error
-            .contains("runtime reaches 1 panic sites in the protocols layer, over its budget of 0"),
-        "{error}"
+    let over = contract(&[(Layer::Soc, 1)]);
+    let refusal = report.refusal(&over).unwrap();
+    let caller = report
+        .all_sites()
+        .iter()
+        .find(|site| report.layer(&over, site) == Layer::Protocols)
+        .map(|site| report.name(site.caller))
+        .unwrap();
+    assert_eq!(
+        refusal,
+        format!("1 panic site in the protocols layer, over the budget of 0: {caller}")
+    );
+    assert_eq!(report.warnings(&over), Vec::<String>::new());
+    let under = contract(&[(Layer::Soc, 3), (Layer::Protocols, 1)]);
+    assert_eq!(report.refusal(&under), None);
+    assert_eq!(
+        report.warnings(&under),
+        [
+            "runtime reaches 1 panic site in the soc layer, under the budget of 3: lower \
+          `panic-budget.runtime.soc` to 1"
+        ]
     );
     assert!(
         report
-            .render(&contract(&[(Layer::Hal, 1)]))
-            .contains("warning: runtime reaches 1 panic sites in the protocols layer")
-    );
-    let warnings = report.warnings(&contract(&[(Layer::Hal, 3), (Layer::Protocols, 1)]));
-    assert_eq!(
-        warnings,
-        [
-            "runtime reaches 1 panic sites in the hal layer, under its budget of 3: lower \
-          `panic-budget.runtime.hal` to 1"
-        ]
+            .render(&under)
+            .contains("warning: runtime reaches 1 panic site in the soc layer")
     );
 }
 
@@ -204,17 +212,15 @@ fn the_hardware_contexts_have_their_own_budget_over_all_layers() {
         ],
         names: &image.names,
     };
-    let layers = [(Layer::Hal, 1), (Layer::Protocols, 1)];
-    let warnings = report.warnings(&contract_with(&layers, 1));
-    let error = warnings[0].as_str();
-    assert_eq!(
-        error,
-        "runtime reaches 2 panic sites from its hardware interrupt contexts, over its budget of 1"
+    let layers = [(Layer::Soc, 1), (Layer::Protocols, 1)];
+    let refusal = report.refusal(&contract_with(&layers, 1)).unwrap();
+    assert!(
+        refusal.starts_with(
+            "2 panic sites from the hardware interrupt contexts, over the budget of 1: "
+        ),
+        "{refusal}"
     );
-    assert_eq!(
-        report.warnings(&contract_with(&layers, 2)),
-        Vec::<String>::new()
-    );
+    assert_eq!(report.refusal(&contract_with(&layers, 2)), None);
     assert!(
         report
             .render(&contract_with(&layers, 2))
@@ -226,10 +232,7 @@ fn the_hardware_contexts_have_their_own_budget_over_all_layers() {
         roots: vec![root(&image, "T0", false)],
         names: &image.names,
     };
-    assert_eq!(
-        task.warnings(&contract_with(&layers, 0)),
-        Vec::<String>::new()
-    );
+    assert_eq!(task.refusal(&contract_with(&layers, 0)), None);
 }
 
 #[test]
@@ -243,26 +246,22 @@ fn the_pac_layer_is_budgeted_like_the_others() {
     let pac = |declared: serde_json::Value| Contract {
         layers: Layers::of_packages([
             (
-                "oer-soc-espressif-esp32s31-hal",
+                "oer-soc-espressif-esp32s31-root",
                 Path::new("soc/espressif/esp32s31/pac"),
             ),
             ("oer-ieee80211-mac", Path::new("protocols/ieee80211/mac")),
         ]),
         budget: Budget::parse(Some(&declared)).unwrap(),
     };
-    let warnings = report.warnings(&pac(serde_json::json!({ "bootstrap": { "protocols": 1 } })));
-    let error = &warnings[0];
+    let refusal = report
+        .refusal(&pac(serde_json::json!({ "bootstrap": { "protocols": 1 } })))
+        .unwrap();
     assert!(
-        error.contains("bootstrap reaches 1 panic sites in the pac layer, over its budget of 0"),
-        "{error}"
+        refusal.starts_with("1 panic site in the pac layer, over the budget of 0: "),
+        "{refusal}"
     );
-    assert!(
-        report
-            .warnings(&pac(
-                serde_json::json!({ "bootstrap": { "protocols": 1, "pac": 1 } })
-            ))
-            .is_empty()
-    );
+    let both = pac(serde_json::json!({ "bootstrap": { "protocols": 1, "pac": 1 } }));
+    assert_eq!(report.refusal(&both), None);
     let unknown = Budget::parse(Some(&serde_json::json!({ "runtime": { "drivers": 1 } })))
         .unwrap_err()
         .to_string();
@@ -270,13 +269,13 @@ fn the_pac_layer_is_budgeted_like_the_others() {
 }
 
 #[test]
-fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
+fn every_layer_and_the_hardware_contexts_refuse_an_image_over_their_budget() {
     let (reviews, policy) = crate::stack::tests::policy_with(
         "max_move_bytes = 4096\nmax_copy_bytes=512\nmax_future_own_bytes=512\nanalysis_stack_bytes = 1024\n",
         "",
     );
     let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);
-    let fs = oer_os_files::Memory::new();
+    let fs = oer_host_os_files::Memory::new();
     for (path, text) in oer_build_chip_facts::tracked::FILES {
         fs.put(&directory.join(path), text.as_bytes()).unwrap();
     }
@@ -338,22 +337,30 @@ fn every_category_and_hardware_excess_is_reported_without_a_failed_check() {
         outcome.write(input.fs, input.output).unwrap();
         // The frame of the fixture is above the limit, and refuses beside it.
         for (check, result) in &outcome.results {
-            assert_eq!(result.passes(), check == "panics", "{check}");
+            assert!(!result.passes(), "{check}");
         }
-        assert_eq!(outcome.warnings.len(), Layer::ALL.len() + 1);
+        let refusal = outcome.results.iter().find_map(|(check, result)| {
+            let crate::CheckResult::Failed(why) = result else {
+                return None;
+            };
+            (check == "panics").then_some(why)
+        });
+        assert_eq!(refusal.unwrap().split("; ").count(), Layer::ALL.len() + 1);
+        assert_eq!(outcome.warnings, Vec::<String>::new());
         let name = if elf == CheckedElf::Runtime {
             "runtime-panics.txt"
         } else {
             "bootstrap-panics.txt"
         };
-        let text =
-            String::from_utf8(oer_os_files::FileSystem::read(&fs, &directory.join(name)).unwrap())
-                .unwrap();
+        let text = String::from_utf8(
+            oer_host_os_files::FileSystem::read(&fs, &directory.join(name)).unwrap(),
+        )
+        .unwrap();
         for layer in Layer::ALL {
             assert!(text.contains(&format!("{layer}\t1\t0")), "{text}");
         }
-        assert!(text.contains("hardware\t10\t0"), "{text}");
-        assert!(text.contains("_start at 0x00000009"), "{text}");
+        assert!(text.contains("hardware\t9\t0"), "{text}");
+        assert!(text.contains("_start at 0x00000008"), "{text}");
         assert!(!text.contains("FAIL:"), "{text}");
     }
 }
@@ -374,8 +381,8 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
             Path::new("soc/espressif/family/ieee80211-pac"),
         ),
         (
-            "oer-soc-espressif-esp32s31-hal",
-            Path::new("soc/espressif/esp32s31/hal"),
+            "oer-soc-espressif-esp32s31-root",
+            Path::new("soc/espressif/esp32s31/root"),
         ),
         (
             "oer-soc-espressif-family-platform-executor",
@@ -402,8 +409,8 @@ fn a_function_takes_the_layer_of_the_crate_its_name_starts_with() {
         ("oer_esp32s31_pac_raw::x", Layer::Pac),
         ("oer_espressif_ieee80211_pac::x", Layer::Pac),
         (
-            "<oer_soc_espressif_esp32s31_hal::Uart as core::fmt::Write>::write_str",
-            Layer::Hal,
+            "<oer_soc_espressif_esp32s31_root::Uart as core::fmt::Write>::write_str",
+            Layer::Soc,
         ),
         (
             "oer_soc_espressif_family_platform_executor::poll",
@@ -445,7 +452,7 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
             words: vec![
                 SP_DOWN_16,
                 SAVE_RA,
-                call(TEXT + 8, HAL),
+                call(TEXT + 8, CHIP),
                 call(TEXT + 12, PROTOCOL),
                 LOAD_RA,
                 SP_UP_16,
@@ -454,8 +461,8 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
             frame: Some(16),
         },
         caller(
-            "oer_soc_espressif_esp32s31_hal::register::write",
-            HAL,
+            "oer_soc_espressif_esp32s31_root::register::write",
+            CHIP,
             PANIC,
         ),
         caller("oer_ieee80211_mac::receive", PROTOCOL, PANIC),
@@ -485,7 +492,7 @@ fn a_panic_entry_behind_an_alias_that_sorts_first_is_still_one() {
     );
     let root = root(&image, "CPU0", true);
     let callers: Vec<u32> = root.sites.iter().map(|site| site.caller.get()).collect();
-    assert_eq!(callers, [HAL, PROTOCOL]);
+    assert_eq!(callers, [CHIP, PROTOCOL]);
     assert!(
         root.sites
             .iter()

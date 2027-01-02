@@ -5,7 +5,7 @@
 //! its module's part (`module.x`), all rendered from the facts
 //! ([`crate::script`]) where the link is made: a build script's `OUT_DIR`,
 //! or the directory the image pipeline names. A runtime's link adds its image's two parts
-//! (`image.x`, `link.x`, [`crate::parts`]), which the image linker writes
+//! (`link.x`, [`crate::parts`]), which the image linker writes
 //! beside its specification before each link: no value enters the link as
 //! a `--defsym`.
 
@@ -245,7 +245,7 @@ pub fn first_link_stacks(
     variable: &dyn Fn(&str) -> Option<String>,
 ) -> LinkResult<Vec<HartStacks>> {
     let policy = "the stack policy's analysis placeholder";
-    let policy_file = "facts/stack.toml";
+    let policy_file = "decisions/stack.toml";
     (0..harts)
         .map(|hart| {
             // Without the image's allocation the boot hart takes the
@@ -341,7 +341,7 @@ fn image_stack_bytes(value: &str, memory: u32, alignment: u32) -> Result<u32, &'
 /// re-sorts them and moves the cost per byte by tens of percent. A seed makes
 /// the linker shuffle the ordinary `.text.*` and `.rodata.*` input sections,
 /// so a performance comparison can measure several placements of the same
-/// source instead of one accidental one. The explicitly placed ISR, hot and
+/// source instead of one accidental one. The explicitly placed ISR and
 /// critical sections keep their names and so their placement. Unset, the
 /// linker keeps its natural order.
 pub const LAYOUT_SEED_ENV: &str = "OER_LAYOUT_SEED";

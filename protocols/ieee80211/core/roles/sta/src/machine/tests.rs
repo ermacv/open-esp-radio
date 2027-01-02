@@ -36,6 +36,7 @@ use oer_protocols_ieee80211_wire::frame::FrameProtection;
 use oer_protocols_ieee80211_wire::phy::{HeMcs, HtMcs, LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::qos::Priorities;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
+use oer_protocols_ieee80211_wire::scan::ScanRecord;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use std::boxed::Box;
@@ -391,12 +392,16 @@ enum PortMoves<C> {
     Rests,
     Ordered(MoveOrder<C>),
     Away(Instant),
+    Asleep(Instant),
 }
 
 /// What the world saw the station and the arbiter do.
 #[derive(Debug, Eq, PartialEq)]
 enum Seen {
     Retune(u8),
+    /// The radio sleeps, its way back to begin at this microsecond; and it hears again.
+    Sleeps(u64),
+    Wakes,
     /// The engine was told to rest, and that this is over.
     Rests,
     RestOver,
@@ -416,6 +421,10 @@ enum Seen {
     RemoveKey,
     Edca(WmmParameterSet),
     He(oer_protocols_ieee80211_contracts_lower_mac::StationHe),
+    /// The port is told what the network lets the station send at.
+    Power(oer_protocols_ieee80211_wire::network_power::NetworkPower),
+    /// The engine is told of the network's next silence, from when until when.
+    Quiet(Option<(u64, u64)>),
 }
 
 /// A group key the port holds, received above `received`.
@@ -439,6 +448,8 @@ struct Losses {
     probes: Vec<FrameEnd>,
     /// Why each beacon of the link was refused.
     refused: Vec<BeaconRefusal>,
+    /// Each beacon that a sleeping station missed.
+    missed: Vec<MissedBeacon>,
 }
 
 impl EventSink<StaEvent> for Losses {
@@ -455,6 +466,7 @@ impl EventSink<StaEvent> for Losses {
             StaEvent::ScanProbeBuilt { .. } => self.built += 1,
             StaEvent::ScanProbeEnded { end, .. } => self.probes.push(end),
             StaEvent::BeaconRefused(why) => self.refused.push(why),
+            StaEvent::BeaconMissed(what) => self.missed.push(what),
         }
     }
 }
@@ -530,6 +542,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// The port's holds and the world's owed steps (see [`Switch`]).
     switches: Switches,
     station: Occupied<'id, Station<'id, 'id, Types<'id>, C>>,
+    /// The network that a Connect is given.
+    joins: StaProfile<Caps>,
     /// What the station's calls reported.
     losses: Losses,
     arbiter: &'id mut Arbiter<'id, C, TestArbiterPath<'id>>,
@@ -552,6 +566,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// The agreements the station asked for.
     asks: Vec<AgreementAsk>,
     /// The TIDs that the engine watches.
+    /// What the engine was asked to wait for, and when it is so at the latest.
+    idles: Option<(Instant, Idles)>,
     watch: Option<(TicketOf<kind::Watch, ()>, Priorities)>,
     /// The reason codes of the Deauthentications sent.
     deauthentications: Vec<ReasonCode>,
@@ -560,7 +576,7 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// Every frame the station sent, in its buffer.
     frames: Vec<Vec<u8>>,
     /// The frames sent before the station said it associated, and its peer.
-    associated: Option<(usize, Peer<Measured>)>,
+    associated: Option<(usize, Peer)>,
     /// The signal of the frames the world delivers.
     rssi: i8,
     /// The station's link while the world holds it.
@@ -574,6 +590,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     protection: Option<InterfaceProtection>,
     /// Each receive rule that was set, with its protection.
     rules: Vec<(&'static str, InterfaceProtection)>,
+    /// The network that the last of them names.
+    network: Option<oer_protocols_ieee80211_wire::multiple_bssid::NamedBss>,
     /// The rule that stood as each link was made.
     ruled_at_link: Vec<(&'static str, InterfaceProtection)>,
     /// What the station told the link's holder, in order.
@@ -701,13 +719,9 @@ impl<'id> World<'id> {
         skipped_absences: u8,
         security: StaSecurity,
     ) -> World<'id, G> {
-        Self::with_builder::<G>(mint, skipped_absences, |config, resources| {
-            let (mut station, credits) = build_station::<G, _>(config, resources);
-            station
-                .set_profile(test_profile(security))
-                .expect("an idle station takes its profile");
-            (station, credits)
-        })
+        let mut world = Self::with_builder::<G>(mint, skipped_absences, build_station::<G, _>);
+        world.joins = test_profile(security);
+        world
     }
 
     fn with_builder<const G: usize>(
@@ -799,6 +813,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 SupportedRate::Cck11M,
             ]),
             association: &CAPABILITIES,
+            power_save: PowerSave::Awake,
             listen_interval: StationListenInterval::new(10).unwrap(),
             tx_block_ack: None,
             // None is lost but where a test says so.
@@ -813,6 +828,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
         };
         let (station, command_credits) = build(config, resources);
         World {
+            joins: test_profile(StaSecurity::Open),
             station,
             engines: Pair {
                 aes: CountingBlocks {
@@ -842,6 +858,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             outcomes: std::collections::VecDeque::new(),
             asks: Vec::new(),
             watch: None,
+            idles: None,
             deauthentications: Vec::new(),
             eapol: Vec::new(),
             frames: Vec::new(),
@@ -852,6 +869,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             awaits_opening: None,
             protection: None,
             rules: Vec::new(),
+            network: None,
             ruled_at_link: Vec::new(),
             link_actions: Vec::new(),
             packet_numbers: Vec::new(),
@@ -903,23 +921,6 @@ impl<'id> CommandCredits<'id> {
             connect: Some(credits.connect),
             scan: Some(credits.scan),
             disconnect: Some(credits.disconnect),
-        }
-    }
-    fn take(&mut self, kind: StaCommand) -> StaCommandPermission<'id, TestConfigurationPath<'id>> {
-        match kind {
-            StaCommand::Connect => self
-                .connect
-                .take()
-                .expect("fixture owns connect credit")
-                .into(),
-            StaCommand::BackgroundScan => {
-                self.scan.take().expect("fixture owns scan credit").into()
-            }
-            StaCommand::Disconnect => self
-                .disconnect
-                .take()
-                .expect("fixture owns disconnect credit")
-                .into(),
         }
     }
     fn restore(&mut self, permission: StaCommandPermission<'id, TestConfigurationPath<'id>>) {
@@ -1055,17 +1056,33 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
         correlation: u64,
         command: StaCommand,
     ) -> Result<(), ObservedCommandRefused> {
-        let permission = self.command_credits.take(command);
-        self.station
-            .command(now, StaRequest::new(correlation, permission))
-            .map_err(|refused| {
-                let observation = ObservedCommandRefused {
-                    request: ObservedRequest::of(&refused.request),
-                    reason: refused.reason,
-                };
-                self.command_credits.restore(refused.request.into_parts().1);
-                observation
-            })
+        let credits = &mut self.command_credits;
+        let asked = match command {
+            StaCommand::Connect => {
+                let credit = credits.connect.take().expect("fixture owns connect credit");
+                let connect = self.station.connect(now, correlation, credit, &self.joins);
+                connect.map(|_| ())
+            }
+            StaCommand::BackgroundScan => {
+                let credit = credits.scan.take().expect("fixture owns scan credit");
+                let asked = OfALink::BackgroundScan(credit);
+                self.station.command(now, correlation, asked)
+            }
+            StaCommand::Disconnect => {
+                let credit = credits.disconnect.take();
+                let credit = credit.expect("fixture owns disconnect credit");
+                let asked = OfALink::Disconnect(credit);
+                self.station.command(now, correlation, asked)
+            }
+        };
+        asked.map_err(|refused| {
+            let observation = ObservedCommandRefused {
+                request: ObservedRequest::of(&refused.request),
+                reason: refused.reason,
+            };
+            self.command_credits.restore(refused.request.into_parts().1);
+            observation
+        })
     }
 
     /// The station's transmit agreements stand as `tx` has them.
@@ -1145,11 +1162,29 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 self.seen.push(Seen::He(he));
                 StationEnd::He(ticket, Done::Done)
             }
+            StationCommand::Power(ticket, limit) => {
+                self.seen.push(Seen::Power(limit));
+                StationEnd::Power(ticket, Done::Done)
+            }
+            StationCommand::Quiet(ticket, next) => {
+                let micros =
+                    |next: QuietInterval| (next.from().as_micros(), next.until().as_micros());
+                self.seen.push(Seen::Quiet(next.map(micros)));
+                StationEnd::Quiet(ticket, Done::Done)
+            }
             StationCommand::Receive(_, rule, protection) => {
                 return self.configures(rule, protection);
             }
             StationCommand::Stop(_) => return self.stops(),
             StationCommand::Is(_, is, how) => return self.says(is, how),
+            StationCommand::Idles(_, of) => {
+                let until = match of {
+                    Idles::Link(long) => now.saturating_add(long),
+                    Idles::Group { until, .. } => until,
+                };
+                self.idles = Some((until, of));
+                return;
+            }
         };
         self.input(now, StaInput::Ended(end));
     }
@@ -1180,6 +1215,10 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
 
     /// Set the receive rule: the world confirms it, or the test.
     fn configures(&mut self, rule: StationReceive<Caps>, protection: InterfaceProtection) {
+        self.network = match rule {
+            StationReceive::OtherBssManagement => None,
+            StationReceive::Bss { network, .. } => Some(network),
+        };
         let seen = match rule {
             StationReceive::OtherBssManagement => "scan",
             StationReceive::Bss { filter, .. } if filter.get() == ReceiveRule::BSS_MEMBER => "bss",
@@ -1432,7 +1471,9 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                                 let set = StationCommand::Receive(ticket, rule, protection);
                                 self.commanded(now, set);
                             }
-                            command @ (StationCommand::He(..) | StationCommand::Stop(_)) => {
+                            command @ (StationCommand::He(..)
+                            | StationCommand::Power(..)
+                            | StationCommand::Stop(_)) => {
                                 self.commanded(now, command);
                             }
                             command => engine.command(now, command),
@@ -1474,6 +1515,13 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                     ArbiterAction::Move(order) => self.port.moves = PortMoves::Ordered(order),
                 }
             }
+            if let Some((until, _)) = self.idles
+                && (until <= now || self.link.is_none())
+            {
+                self.idles = None;
+                self.input(now, StaInput::Ended(StationEnd::Idle(tickets().idles)));
+                acted = true;
+            }
             if self.radio_moves(now) {
                 if let Some(engine) = &mut engine {
                     engine.stands(self.port.on.channel(), now);
@@ -1489,7 +1537,12 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 self.input(now, stopped());
                 acted = true;
             }
-            if !self.switches.has(Switch::HoldTransmissions) && !self.submitted.is_empty() {
+            // A radio that sleeps sends nothing.
+            let asleep = matches!(self.port.moves, PortMoves::Asleep(_));
+            if !self.switches.has(Switch::HoldTransmissions)
+                && !asleep
+                && !self.submitted.is_empty()
+            {
                 self.end_transmissions(now);
                 acted = true;
             }
@@ -1508,6 +1561,21 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             self.port.moves = PortMoves::Rests;
             self.arbiter.moved(MoveDone::NotBegun);
             return true;
+        }
+        // What is given for the air ends a sleep.
+        match &self.port.moves {
+            PortMoves::Asleep(back) if *back <= now || !self.submitted.is_empty() => {
+                self.port.moves = PortMoves::Rests;
+                self.seen.push(Seen::Wakes);
+                self.arbiter.woke(now);
+                return true;
+            }
+            PortMoves::Ordered(MoveOrder::Sleep { back, .. }) => {
+                self.seen.push(Seen::Sleeps(back.as_micros()));
+                self.port.moves = PortMoves::Asleep(*back);
+                return true;
+            }
+            _ => {}
         }
         let (to, next) = match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
             PortMoves::Ordered(
@@ -1544,11 +1612,15 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 MoveOrder::Home { from: at, .. }
                 | MoveOrder::Widens { from: at, .. }
                 | MoveOrder::Bss { at, .. }
-                | MoveOrder::Absence { from: at, .. },
+                | MoveOrder::Absence { from: at, .. }
+                | MoveOrder::Sleep { from: at, .. },
             )
-            | PortMoves::Away(at) => Some(*at),
+            | PortMoves::Away(at)
+            | PortMoves::Asleep(at) => Some(*at),
         };
+        let idles = self.idles.map(|(until, _)| until);
         [
+            idles,
             self.station.poll_deadline(),
             self.arbiter.poll_deadline(),
             radio,
@@ -1978,13 +2050,13 @@ fn a_station_alone_scans_joins_an_open_network_and_leaves_it() {
         );
         assert!(world.station.is_connected());
         // What a rate selection starts from: the PHY the association made and
-        // the metadata its response arrived with.
+        // the signal of its response.
         let peer = world.station.peer().unwrap();
         assert_eq!(
             peer.associated.format.mode(),
             oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::NON_HT
         );
-        assert_eq!(peer.response, Measured(meta));
+        assert_eq!(peer.metric, METRIC);
 
         // The application leaves: Deauthentication, receive off, the lease
         // back, then the report.
@@ -2557,7 +2629,7 @@ fn a_station_of_an_open_network_refuses_eapol() {
         assert!(matches!(
             world.station.state,
             State::Associated(Associated {
-                link: Link::Connected(_),
+                link: Link::Open(_) | Link::Rsn(_, RsnStep::Connected(..)),
                 ..
             })
         ));
@@ -2865,15 +2937,15 @@ fn eapol_frame(eapol: &[u8]) -> std::vec::Vec<u8> {
 }
 
 #[test]
-fn a_const_group_capacity_builds_a_station_that_takes_a_personal_profile() {
+fn a_const_group_capacity_builds_a_station_that_takes_a_personal_network() {
     const CAPACITY: GroupCapacity<2> = GroupCapacity::new();
     installed(|mint| {
-        let world = World::with_builder::<2>(mint, 3, |config, resources| {
+        let mut world = World::with_builder::<2>(mint, 3, |config, resources| {
             let room = std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit()));
-            let (mut station, credits) = Station::build(room, config, resources, CAPACITY);
-            station.set_profile(test_profile(personal())).unwrap();
-            (station, credits)
+            Station::build(room, config, resources, CAPACITY)
         });
+        world.joins = test_profile(personal());
+        world.command(at(0), 1, StaCommand::Connect).unwrap();
         assert_eq!(
             world.station.policy(),
             Some(StaSecurityPolicy::Wpa2AndWpa3(SaeMethods::Either))
@@ -3171,7 +3243,7 @@ fn a_message2_that_was_not_sent_is_heard_of_at_once() {
                 matches!(
                     world.station.state,
                     State::Associated(Associated {
-                        link: Link::Handshake(_),
+                        link: Link::Rsn(_, RsnStep::Handshake(_)),
                         ..
                     })
                 ),
@@ -3352,7 +3424,7 @@ fn the_station_says_it_associated_before_the_handshakes_first_message() {
         let subtype = |frame: &Vec<u8>| u16::from_le_bytes([frame[0], frame[1]]) & 0x00fc;
         assert_eq!(subtype(&world.frames[sent - 1]), 0x0000);
         assert_eq!(subtype(&world.frames[sent]), 0x0008);
-        assert_eq!(peer.response, Measured(meta()));
+        assert_eq!(peer.metric, METRIC);
     });
 }
 
@@ -3876,7 +3948,7 @@ fn associated_is_the_first_action_after_the_association_response() {
                 assert!(matches!(
                     world.station.state,
                     State::Associated(Associated {
-                        link: Link::Handshake(_),
+                        link: Link::Rsn(_, RsnStep::Handshake(_)),
                         ..
                     })
                 ));
@@ -3957,7 +4029,7 @@ fn irrelevant_management_while_authentication_waits_for_its_frame_preserves_join
 }
 
 #[test]
-fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires() {
+fn association_waits_for_its_frame_without_consuming_a_request() {
     installed(|mint| {
         let mut world = connected_world(mint);
         // An association request is still out.
@@ -3967,10 +4039,11 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
         let join = || Join {
             overriding: crate::scan::Overriding::Nothing,
             rsn: select_association_rsn(&access_point, world.station.policy().unwrap()).unwrap(),
-            access_point,
+            access_point: oer_protocols_ieee80211_wire::scan::JoinRecord::of(&access_point),
             erp: observation.erp,
             channel: world.station.config.channels.first.channel,
             phy: NegotiatedPhy::NonHt,
+            power: test_he_power().power_capability,
             step: JoinStep::Associate(
                 StaAssociationRuntime::new(
                     oer_protocols_ieee80211_wire::address::OwnAddress::new(
@@ -3983,7 +4056,6 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
                     )
                     .unwrap(),
                     oer_protocols_ieee80211_wire::security::LinkProtection::Open,
-                    at(100),
                     &crate::policy::tests::VALUES.association,
                 ),
                 AssociationKey::Open,
@@ -3993,23 +4065,25 @@ fn association_waits_for_its_frame_without_consuming_a_request_and_still_expires
         // The fixture's link is the connected station's: this join has none.
         world.station.link = LinkCustody::None;
         assert!(poll!(world, at(100)).is_none());
-        assert_eq!(world.station.poll_deadline(), Some(at(1100)));
         world.end_transmission(at(100), earlier, FrameEnd::NotAcknowledged);
-        let transmit = given!(world, at(100), "the frame's end resumes the first request");
-        assert_eq!(transmit.order().until, at(1100));
-        // This request has the block while the next retry
-        // becomes due. The association's absolute deadline must remain armed.
-        assert!(poll!(world, at(300)).is_none());
-        assert_eq!(world.station.poll_deadline(), Some(at(1100)));
-        world.input(at(1100), StaInput::Tick);
-        let Some(StaAction::Command(StationCommand::Stop(_))) = poll!(world, at(1100)) else {
-            panic!("association must leave at its absolute deadline")
+        let first = given!(world, at(100), "the frame's end resumes the first request");
+        assert_eq!(first.order().until, at(1100));
+        // Waiting took no request: two are left behind it. One that nobody heard goes again at once.
+        world.end_transmission(at(110), first, FrameEnd::NotAcknowledged);
+        let second = given!(world, at(110), "the second request");
+        // One that was heard has its time, and a tick within changes nothing.
+        world.end_transmission(at(120), second, FrameEnd::Delivered);
+        world.input(at(320), StaInput::Tick);
+        assert!(poll!(world, at(320)).is_none());
+        assert_eq!(world.station.poll_deadline(), Some(at(1120)));
+        world.input(at(1120), StaInput::Tick);
+        let third = given!(world, at(1120), "the third request");
+        world.end_transmission(at(1121), third, FrameEnd::NotAcknowledged);
+        let Some(StaAction::Command(StationCommand::Stop(_))) = poll!(world, at(1121)) else {
+            panic!("the association must leave behind its last request")
         };
-        world.input(at(1100), stopped());
-        world.end_transmission(at(1100), transmit, FrameEnd::NotSent(Unsent::Over));
-        world.run(at(1100));
-        world.input(at(1101), StaInput::Tick);
-        world.run(at(1101));
+        world.input(at(1121), stopped());
+        world.run(at(1121));
         assert_eq!(
             world
                 .take()
@@ -4364,13 +4438,12 @@ fn a_message3_that_comes_again_is_answered_once_it_counts_on() {
             Seen::InstallPairwise(_) | Seen::InstallGroup(_) | Seen::RemoveKey
         )));
         let State::Associated(Associated {
-            link: Link::Connected(connected),
+            link: Link::Rsn(_, RsnStep::Connected(_, rsn)),
             ..
         }) = &mut world.station.state
         else {
             panic!()
         };
-        let rsn = connected.protected.rsn_mut().unwrap();
         assert_eq!(rsn.supplicant.replay_counter().get(), 3);
     });
 }
@@ -4769,10 +4842,10 @@ fn review_negotiated_pmf_rejects_unprotected_deauthentication() {
         let (mut world, ptk) = wpa2_associated_by::<2>(mint, &advertised_beacon);
         match &world.station.state {
             State::Associated(Associated {
-                link: Link::Handshake(handshake),
+                link: Link::Rsn(kept, RsnStep::Handshake(_)),
                 ..
             }) => {
-                assert!(handshake.supplicant.group_management().is_some())
+                assert!(kept.association.group_management().is_some())
             }
             _ => panic!("expected handshake"),
         }
@@ -5160,7 +5233,7 @@ fn a_40_mhz_join_tunes_the_secondary_the_access_point_names() {
     let decided = |request: &_, access_point: &_, wide: &[_]| {
         negotiate(
             request,
-            (Some(test_he_power()), UnmetHe::Binding),
+            (Some(test_he_power().ul_mu_power), UnmetHe::Binding),
             access_point,
             wide,
             scanned,
@@ -5238,7 +5311,7 @@ fn an_ht_join_needs_the_basic_ht_rates_of_the_network() {
         offered.set_ht_operation_ie(Some(operation));
         negotiate(
             &request::<WideCaps>(formats, Width::Mhz40),
-            (Some(test_he_power()), UnmetHe::Binding),
+            (Some(test_he_power().ul_mu_power), UnmetHe::Binding),
             &offered,
             &[below],
             scanned,
@@ -5314,15 +5387,20 @@ mod link;
 mod listens;
 mod lost;
 mod management;
+mod of_a_set;
 mod overlap;
 mod profile;
+mod quiet;
 mod renewal;
 mod repeated_message3;
 mod restart;
 mod rights;
 mod sae;
 mod scan_order;
+mod sleep;
+mod spectrum;
 mod switch;
+mod transition;
 mod turns;
 
 /// A Block Ack agreement needs a QoS association of an HT or HE format:

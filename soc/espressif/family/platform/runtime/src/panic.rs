@@ -739,7 +739,7 @@ pub(crate) mod tests {
         for code in retired {
             assert_eq!(FaultReason::from_code(code), None);
         }
-        for code in (1..=40).filter(|code| !retired.contains(code)) {
+        for code in (1..=41).filter(|code| !retired.contains(code)) {
             let reason = FaultReason::from_code(code).unwrap();
             let words = [u32::MAX, 0x80000000, 17, 42];
             assert_eq!(reason as u32, code);

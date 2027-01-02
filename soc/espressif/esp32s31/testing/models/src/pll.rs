@@ -34,6 +34,8 @@ pub const CPU_PLL_CALIBRATED: Duration = Duration::from_micros(12);
 pub enum Pll {
     Cpu,
     Memory,
+    /// The 480 MHz one, let run by its stop bit as the CPU's.
+    Baseband,
 }
 
 /// The calibration of one PLL.
@@ -43,6 +45,8 @@ pub struct PllCalibration {
     ends: HostIdle,
     /// When the last one began; none before the first.
     began: Cell<Option<RunInstant>>,
+    /// How many of the next that begin never end.
+    lost: Cell<u32>,
 }
 
 impl PllCalibration {
@@ -52,12 +56,20 @@ impl PllCalibration {
             pll,
             ends,
             began: Cell::new(None),
+            lost: Cell::new(0),
         }
     }
 
     /// One begins at `now`.
     pub fn begins(&self, now: RunInstant) {
-        self.began.set(Some(now));
+        let lost = self.lost.get();
+        self.lost.set(lost.saturating_sub(1));
+        self.began.set((lost == 0).then_some(now));
+    }
+
+    /// The next `times` that begin never end.
+    pub fn loses(&self, times: u32) {
+        self.lost.set(times);
     }
 
     /// Whether one was begun and has ended by `now`.
@@ -72,6 +84,7 @@ impl PllCalibration {
         let stop = match self.pll {
             Pll::Cpu => ana_pll_ctrl0::REG_CPU_PLL_CAL_STOP_MASK,
             Pll::Memory => ana_pll_ctrl0::REG_MSPI_CAL_STOP_MASK,
+            Pll::Baseband => ana_pll_ctrl0::REG_BBPLL_CAL_STOP_MASK,
         };
         (write.region, write.offset) == (REGION, offset!(ana_pll_ctrl0::OFFSET))
             && write.word & stop == 0
@@ -85,6 +98,7 @@ impl PllCalibration {
         let end = match self.pll {
             Pll::Cpu => ana_pll_ctrl0::REG_CPU_PLL_CAL_END_MASK,
             Pll::Memory => ana_pll_ctrl0::REG_MSPI_CAL_END_MASK,
+            Pll::Baseband => ana_pll_ctrl0::REG_BBPLL_CAL_END_MASK,
         };
         block.put(
             read.offset,

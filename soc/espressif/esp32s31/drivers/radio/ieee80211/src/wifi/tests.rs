@@ -53,15 +53,15 @@ use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, StationAccessPointModel, StationModel,
 };
+use oer_protocols_ieee80211_transmit_book::BookPlace;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
 
 use super::*;
 use crate::{OwnRing, PortEnds, RingRest, mac_hand_over};
 use asks::Asks;
-use oer_soc_espressif_esp32s31_hal::layouts::{
+use oer_soc_espressif_esp32s31_root::layouts::{
     WifiRxControlPrefix, WifiRxDmaDescriptor, WifiRxDmaDescriptorControl,
 };
 use session::{Log, Mac, Model, OfNow, Session};
@@ -70,6 +70,7 @@ pub(crate) mod asks;
 mod session;
 mod whose;
 use crate::capabilities::CAPS;
+use crate::life::{HandlerSaw, Observed};
 use crate::received::{HEADER, tests::LATE};
 use crate::transmit::CONTENDER_QUEUES;
 use crate::transmit::tests::suite::{self as device, FRAMES, OverTheDevice, Queue, Seat};
@@ -127,6 +128,7 @@ impl<L: Layout> PortTypes for Types<L> {
     type Notify = Asks;
     type Platform = Sources;
     type Targets = Ceiling;
+    type Failure = &'static str;
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = RxUnitsPerInterrupt::Eight;
 }
 
@@ -134,8 +136,8 @@ impl<L: Layout> PortTypes for Types<L> {
 struct Sources;
 
 /// The rate that the bootstrap measures on one of the boards, by its period.
-const SLOW_CLOCK: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod =
-    match oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of(
+const SLOW_CLOCK: oer_soc_espressif_esp32s31_root::SlowClockPeriod =
+    match oer_soc_espressif_esp32s31_root::SlowClockPeriod::of(
         oer_portable_values_counter::Hertz::constant::<150_380>(),
     ) {
         Some(period) => period,
@@ -755,6 +757,9 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn fail_retune(&mut self) {
         self.session.detuned.set(true);
     }
+    fn fail_rf(&mut self) {
+        self.session.stuck.set(true);
+    }
     fn hold_life(&mut self) {
         self.session.held.set(true);
     }
@@ -959,8 +964,8 @@ macro_rules! home {
     ($home:ident, $block:literal) => {
             oer_portable_memory_placement::own_series! { Series; }
             oer_portable_memory_dma::arena! {
-                Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 22, size 192, floor 56,
-                    placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
+                Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 22, size 192, floor 56,
+                    placed by oer_soc_espressif_esp32s31_root::dma_static in block $block,
                     for oer_portable_memory_placement::Own<Series>;
             }
             struct $home;
@@ -1048,7 +1053,7 @@ fn station(last: u8) -> IndividualAddress {
 /// The rule of a member of the BSS at another address.
 fn bss() -> StationReceive<Caps> {
     StationReceive::Bss {
-        bssid: station(9),
+        network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(station(9)).unwrap(),
         filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER).unwrap(),
     }
 }
@@ -1140,10 +1145,23 @@ cases! {
         };
     the_gates_closing_waits_for_the_air: StationModel, "wifi_test_gate",
         |stand, rights| suite::the_gates_closing_waits_for_the_air(&mut stand, rights);
+    a_radio_sleeps_and_wakes_as_it_was: StationModel, "wifi_test_sleeps",
+        |stand, rights| suite::a_radio_sleeps_and_wakes_as_it_was(&mut stand, rights);
     a_retune_begins_under_a_gate_the_port_shut: StationModel, "wifi_test_retune",
         |stand, rights| suite::a_retune_begins_under_a_gate_the_port_shut(&mut stand, rights);
     the_indication_holds_until_the_stop: StationModel, "wifi_test_indication",
-        |stand, rights| suite::the_indication_holds_until_the_stop(&mut stand, rights);
+        |stand, rights| {
+            suite::the_indication_holds_until_the_stop(&mut stand, rights);
+            // Each wrong had a run of its own, and the record is of the last: the session's.
+            let own = stand.port.own_stops();
+            let last = Observed {
+                handler: None,
+                ring: None,
+                transmit: None,
+                session: Some(session::PASS),
+            };
+            assert_eq!(*own, StopRecord { stops: 3, last });
+        };
     a_failed_start_answers_its_indication: StationModel, "wifi_test_failed",
         |stand, rights| {
             // No ring is walked before the radio runs, and the handler's line opens as its last step.
@@ -1285,6 +1303,11 @@ fn the_line_over_two_runs<'id, H: Dma>(
         );
         assert_eq!(hears(NOTHING), (Signal::Quiet, opened));
         assert_eq!(hears(NOTHING), (Signal::Raised, Vec::new()));
+        let saw = HandlerSaw {
+            seen: MacInterruptSeen::Nothing.set(),
+            raw: None,
+        };
+        assert_eq!(seated.stand.port.own_stops().last.handler, Some(saw));
         // Its stop, and the next run's start.
         let before = log.accesses().len();
         let running = seated.running.take().expect("the radio runs");
@@ -1315,7 +1338,7 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<oer_portable_machine_model::
 }
 
 cases! {
-    // Each write is the HAL's own transaction, and the zero is the clock's instant behind it.
+    // Each write is the unit's own transaction, and the zero is the clock's instant behind it.
     the_access_points_tsf_counts_from_the_ports_clock: AccessPointModel<1>, "wifi_test_tsf",
         |stand, rights| {
             let mut cx = Context::from_waker(Waker::noop());
@@ -1641,8 +1664,8 @@ fn an_engine_runs_on_the_port() {
     let _ = placed::<Nowhere>;
     enum Nowhere {}
     oer_portable_memory_dma::arena! {
-        Rx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 22, size 192, floor 56,
-            placed by oer_soc_espressif_esp32s31_hal::dma_static in block "wifi_test_engine",
+        Rx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 22, size 192, floor 56,
+            placed by oer_soc_espressif_esp32s31_root::dma_static in block "wifi_test_engine",
                 for oer_portable_memory_placement::Program;
     }
     impl Home for Nowhere {

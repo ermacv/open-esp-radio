@@ -17,7 +17,7 @@ use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
@@ -30,22 +30,25 @@ use oer_protocols_ieee80211_core_upper_mac::ccmp::CcmpRxReplayState;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CcmpPacketNumber, GroupKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::network_power::NetworkPower;
 use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_protocols_ieee80211_wire::station_power_save::StaPowerManagement;
 
 use super::access_point::AccessPointTickets;
+use super::idles::{Idles, LastAir};
 use super::keys::{EmptyKeyRoom, KeyRoom, erased};
 use super::part::{Data, Has, HasLane, OnAir, Part, Says, SaysHow, StationParts, on_air};
 use super::radio::FrameGoes;
 use super::{
     Carrying, Engine, EngineOfBoth, EnginePort, GroupKey, KeyPlace, Parts, PeerPlace, Query,
-    Question, ReceiveRule, Rest, Silence, StationLink, Surrounds, Turn, withdraw_own,
+    Question, ReceiveRule, Rest, Silence, StationLink, Surrounds, Turn, more_than, withdraw_own,
 };
 use crate::names::PeerOf;
 use crate::own::{Fate, GIVEN_FRAMES, GivenLines, Lane, PeerAt};
 use crate::plane::{BssData, DataLink, NewLink};
 use crate::queues::{MANAGEMENT, OwnList};
+use crate::quiet::QuietInterval;
 
 /// What a frame of a controller's is. Its access category, its answer and where its numbers come
 /// from follow.
@@ -123,6 +126,17 @@ pub struct FrameOrder {
     pub goes: FrameGoes,
 }
 
+impl FrameOrder {
+    /// The same of a frame that is kept for a client that may sleep as long as `sleeps`.
+    #[must_use]
+    pub const fn kept(self, sleeps: Duration) -> Self {
+        Self {
+            until: self.until.saturating_add(sleeps),
+            ..self
+        }
+    }
+}
+
 /// What the access point told of a group's key.
 pub enum GroupWord {
     /// This key: a frame is received under it above this packet number, the highest that the access
@@ -182,9 +196,9 @@ pub enum Then {
     /// Once it is delivered the keys are installed, a pairwise one in the place of the link's.
     Keys(FrameKeys),
     /// However it ends, the link ends behind it. The link's data rests from the taking of the
-    /// frame on.
+    /// frame on, or, of a frame that waits for a client that sleeps, from its going on.
     Unlink,
-    /// Another farewell. The link's data rests from the taking of this one on.
+    /// Another farewell. The link's data rests as with [`Self::Unlink`].
     Farewell,
 }
 
@@ -192,6 +206,11 @@ impl Then {
     /// Whether the link's data rests from the taking of the frame on.
     pub(super) const fn rests(&self) -> bool {
         matches!(self, Self::Unlink | Self::Farewell)
+    }
+
+    /// Whether another frame follows it at once.
+    pub(super) const fn is_followed(&self) -> bool {
+        matches!(self, Self::Farewell)
     }
 }
 
@@ -296,10 +315,6 @@ pub enum Watched {
 }
 
 /// What the engine is told of the station's link, in the place in which it crosses.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "it lies in one place, which is as large as a link is, and is read there"
-)]
 pub enum LinkFacts<K> {
     /// The link to the access point, which the station associated with.
     Made(DataLink<K>),
@@ -517,12 +532,27 @@ station_commands! {
         -> Receives (done: Done);
     /// The interface's HE state.
     He he (state: StationHe) -> He (done: Done);
+    /// The most that the station's network lets it send at. It outlasts [`Self::Stop`]: the station takes it back as it
+    /// leaves.
+    Power power (limit: NetworkPower) -> Power (done: Done);
+    /// The network is silent in this interval next, in none when there is none, and in nothing that was
+    /// said before (IEEE Std 802.11-2024, 11.8.3). Every exchange of the station's on the network's
+    /// channel ends by its beginning, and none begins within it; what was held back goes behind it,
+    /// its attempts and its window as they were. It ends by itself, and with the link. What comes is
+    /// taken and acknowledged within it too: no MAC of ours is silent of itself.
+    Quiet quiet (next: Option<QuietInterval>) ->
+        /// It is so; or there was no link.
+        Quiet (done: Done);
     /// The station leaves the access point's channel, or came back: the engine tells the access
     /// point so. From the word that it leaves on its link's data rests, and goes again from the
     /// word that it is back, whatever becomes of that word.
     Is is (at: StationIs, how: SaysHow) ->
         /// The access point was told so far where the station is.
         Is (end: FrameEnd);
+    /// Wait until this is so.
+    Idles idles (of: Idles) ->
+        /// It is, or the link ended, there was none, or the data does not flow.
+        Idle ();
     /// The interface stops, whatever else goes on with the radio: a frame that was given before
     /// goes or ends by its time, then the receive rule goes off, the link ends with its keys, and
     /// what the engine owed of its own is withdrawn. It is the last of a run's commands.
@@ -545,10 +575,25 @@ pub struct StationLane<T, B, K: 'static> {
     rest: Place<(TicketOf<kind::Rest, T>, Done)>,
     receive: Place<(TicketOf<kind::Receive, T>, Done)>,
     he: Place<(TicketOf<kind::He, T>, Done)>,
+    power: Place<(TicketOf<kind::Power, T>, Done)>,
+    quiet: Place<(TicketOf<kind::Quiet, T>, Done)>,
     is: Place<TicketOf<kind::Is, T>>,
+    pub(super) idles: IdlesPlace<TicketOf<kind::Idles, T>>,
+    /// What of the air a sleeper asks for.
+    pub(super) air: LastAir,
     stop: StopPlace<TicketOf<kind::Stop, T>>,
     /// The places of the frame's keys that are empty again.
     rooms: EmptyRooms,
+}
+
+impl<T, B, K> StationLane<T, B, K> {
+    /// Whether a command waits that ends on the air: a frame, or the interface's stop, which goes behind one; or the access
+    /// point did not read that the station sleeps, which is to say then that it is home.
+    pub(super) const fn waits(&self) -> bool {
+        matches!(self.frame, FramePlace::Behind(..) | FramePlace::Lies(..))
+            || matches!(self.stop, StopPlace::Waits(_) | StopPlace::Goes(_))
+            || self.air.is_unread()
+    }
 }
 
 /// What came of a release.
@@ -569,6 +614,23 @@ impl<T> Place<T> {
     pub(super) fn give(&mut self) -> Option<T> {
         match core::mem::replace(self, Self::Free) {
             Self::Taken(ticket) => Some(ticket),
+            Self::Free => None,
+        }
+    }
+}
+
+/// What a station that is to sleep waits for.
+pub(super) enum IdlesPlace<T> {
+    Free,
+    Waits(T, Idles),
+    Over(T),
+}
+
+impl<T> IdlesPlace<T> {
+    /// The ticket, when one lies here.
+    fn give(&mut self) -> Option<T> {
+        match core::mem::replace(self, Self::Free) {
+            Self::Waits(ticket, _) | Self::Over(ticket) => Some(ticket),
             Self::Free => None,
         }
     }
@@ -653,7 +715,10 @@ impl<T, B, K> StationLane<T, B, K> {
             && free(&self.rest)
             && free(&self.receive)
             && free(&self.he)
+            && free(&self.power)
+            && free(&self.quiet)
             && free(&self.is)
+            && matches!(self.idles, IdlesPlace::Free)
     }
 
     /// The place of a pairwise key is empty again. It is of a frame that is here; `Some`: of none.
@@ -719,7 +784,11 @@ impl<T, B, K: 'static> StationLane<T, B, K> {
             rest: Place::Free,
             receive: Place::Free,
             he: Place::Free,
+            power: Place::Free,
+            quiet: Place::Free,
             is: Place::Free,
+            idles: IdlesPlace::Free,
+            air: LastAir::NONE,
             stop: StopPlace::Free,
             rooms: EmptyRooms::NONE,
         }
@@ -933,6 +1002,7 @@ where
         }
         StationCommand::Is(ticket, is, how) => {
             engine.parts.lane().is = Place::Taken(ticket);
+            engine.parts.lane().air.says(is);
             let data = engine.data;
             let station = part(&mut engine.parts);
             let flows = data == Data::Flowing;
@@ -940,7 +1010,7 @@ where
                 Some(linked) if flows => {
                     let says = match is {
                         StationIs::Away => {
-                            linked.kept.carriage.hold(turn.now);
+                            linked.kept.carriage.leaves(turn.now);
                             StaPowerManagement::PowerSave
                         }
                         StationIs::Home => {
@@ -1022,6 +1092,32 @@ where
                 Data::Stopped | Data::Rested => Done::Stopped,
             };
             engine.parts.lane().he = Place::Taken((ticket, done));
+        }
+        StationCommand::Power(ticket, limit) => {
+            let done = match engine.data {
+                Data::Flowing => {
+                    turn.port.set_values(ValueCommand::SetPower(limit));
+                    Done::Done
+                }
+                Data::Stopped | Data::Rested => Done::Stopped,
+            };
+            engine.parts.lane().power = Place::Taken((ticket, done));
+        }
+        StationCommand::Quiet(ticket, next) => {
+            let flows = engine.data == Data::Flowing;
+            let plane = &mut part(&mut engine.parts).plane;
+            let done = match plane.linked(PeerOf::ACCESS_POINT) {
+                Some(_) if flows => {
+                    plane.quiet_is(next);
+                    Done::Done
+                }
+                Some(_) | None => Done::Stopped,
+            };
+            engine.parts.lane().quiet = Place::Taken((ticket, done));
+        }
+        StationCommand::Idles(ticket, of) => {
+            engine.parts.lane().idles_ask(ticket, of, turn.now);
+            return follow(engine, turn);
         }
         StationCommand::Stop(ticket) => {
             engine.parts.lane().stop = StopPlace::Waits(ticket);
@@ -1232,6 +1328,11 @@ where
 {
     let rest = follow_frame(engine, turn);
     part(&mut engine.parts).watched(PeerOf::ACCESS_POINT, turn.now);
+    if let IdlesPlace::Waits(..) = engine.parts.lane().idles {
+        let peer = PeerOf::<Station, 1>::ACCESS_POINT.peer();
+        let waits = more_than(&engine.queues, turn.port, peer, 0);
+        engine.parts.lane().idles_look(waits, turn.now);
+    }
     let lane = engine.parts.lane();
     let ticket = match core::mem::replace(&mut lane.stop, StopPlace::Free) {
         StopPlace::Waits(ticket) if !lane.sends() => ticket,
@@ -1285,6 +1386,10 @@ where
     let mut rest = Rest::Event;
     // A frame has three steps at most: laid, ended, followed.
     loop {
+        // Looked at where it lies: none is given in nearly every pass.
+        if let FramePlace::Free = engine.parts.lane().frame {
+            return rest;
+        }
         let station = part(&mut engine.parts);
         let sent = station.given.at(LINE.widen()).ended();
         let sent = sent.map(|(_, _, fate)| fate);
@@ -1478,6 +1583,12 @@ pub(super) fn station_ends<
     if let Some((ticket, done)) = lane.he.give() {
         end(StationEnd::He(ticket, done));
     }
+    if let Some((ticket, done)) = lane.power.give() {
+        end(StationEnd::Power(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.quiet.give() {
+        end(StationEnd::Quiet(ticket, done));
+    }
     if let Some(ticket) = lane.agreement.give() {
         end(StationEnd::Agreed(ticket));
     }
@@ -1492,6 +1603,9 @@ pub(super) fn station_ends<
     }
     if let Some(ticket) = lane.is.give() {
         end(StationEnd::Is(ticket, said));
+    }
+    if let Some(ticket) = lane.idles.give() {
+        end(StationEnd::Idle(ticket));
     }
     // The last, as in a run.
     if let Some(ticket) = lane.stop.give() {
@@ -1533,6 +1647,7 @@ where
     let linked = station.plane.linked(PeerOf::ACCESS_POINT);
     let link = linked.map(|linked| linked.kept.carriage.is());
     let unlinked = station.unlinked(PeerOf::ACCESS_POINT);
+    let flows = link.is_some() && engine.data == Data::Flowing;
     let watched = station.says_watched(PeerOf::ACCESS_POINT, engine.data);
     let lane = engine.parts.lane();
     if let Some((ticket, done, room)) = lane.link.give() {
@@ -1558,6 +1673,12 @@ where
     if let Some((ticket, done)) = lane.he.give() {
         return Some(StationEnd::He(ticket, done));
     }
+    if let Some((ticket, done)) = lane.power.give() {
+        return Some(StationEnd::Power(ticket, done));
+    }
+    if let Some((ticket, done)) = lane.quiet.give() {
+        return Some(StationEnd::Quiet(ticket, done));
+    }
     if let Some(ticket) = lane.agreement.give() {
         return Some(StationEnd::Agreed(ticket));
     }
@@ -1580,6 +1701,16 @@ where
     {
         part(&mut engine.parts).says = Says::Nothing;
         return Some(StationEnd::Is(ticket, fate.into()));
+    }
+    if let IdlesPlace::Over(_) | IdlesPlace::Waits(..) = &lane.idles
+        && (matches!(lane.idles, IdlesPlace::Over(_)) || !flows)
+        && let Some(ticket) = lane.idles.give()
+    {
+        return Some(StationEnd::Idle(ticket));
+    }
+    // Neither is there in nearly every pass, and what is on the air is asked for a stop alone.
+    if let (FramePlace::Free, StopPlace::Free) = (&lane.frame, &lane.stop) {
+        return None;
     }
     match core::mem::replace(&mut lane.frame, FramePlace::Free) {
         FramePlace::Free => None,

@@ -19,8 +19,8 @@ type Log = JournalLog<MacReadyEdge<FromFacts>, Unmarked>;
 struct Sources;
 
 /// The rate that the bootstrap measures on one of the boards, by its period.
-const SLOW_CLOCK: oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod =
-    match oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod::of(
+const SLOW_CLOCK: oer_soc_espressif_esp32s31_root::SlowClockPeriod =
+    match oer_soc_espressif_esp32s31_root::SlowClockPeriod::of(
         oer_portable_values_counter::Hertz::constant::<150_380>(),
     ) {
         Some(period) => period,

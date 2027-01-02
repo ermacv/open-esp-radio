@@ -108,7 +108,7 @@ macro_rules! has_stopped {
 pub(super) use {flowing, has_stopped, linked, stop_one};
 
 /// Our access point's open link to `client`.
-fn own_client(client: [u8; 6]) -> ClientLink {
+pub(super) fn own_client(client: [u8; 6]) -> ClientLink {
     let mut link = client_link(client);
     link.link.ends = DataLinkEnds::to_client(
         IndividualAddress::new(Eui48::new(client)).unwrap(),
@@ -227,7 +227,9 @@ pub(super) fn start_access_point<'id, const LENT: usize, const P: usize, const W
 }
 
 /// Run `act` over both interfaces.
-fn on_both(act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>)) {
+pub(super) fn on_both(
+    act: impl for<'e, 'id> FnOnce(&'e mut BothEngine<'e, 'id>, Around<'id, Layout>),
+) {
     running::<Layout, _>(|run| {
         let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
         let (engine, around, _) = both(run, &mut slot);
@@ -259,7 +261,7 @@ pub(super) fn ends<'id, const LENT: usize, const P: usize, const W: usize>(
 }
 
 /// The network offers the MSDUs `ids` of best effort to `destination`.
-fn offer<'id>(
+pub(super) fn offer<'id>(
     engine: &mut BothEngine<'_, 'id>,
     around: &mut Around<'id, Layout>,
     destination: [u8; 6],
@@ -826,6 +828,35 @@ fn a_stopped_interfaces_agreement_does_not_run_out() {
     }
 }
 
+/// The network raises what waits for a client whose link has ended, and another link begins in its place. Nothing of the
+/// first's is asked for: no buffer is lent before something is raised for the new one.
+#[test]
+fn what_was_raised_without_a_link_is_dropped() {
+    on_both(|engine, mut around| {
+        linked!(engine, 0, |client| {
+            let _ = client.unlink(&mut around.turn());
+        });
+        around.net.pace = Pace::Later;
+        around.net.raised.push((A, UP0));
+        let _ = engine.offered(&mut around.turn());
+        assert!(
+            engine
+                .queues
+                .waits()
+                .has(QueueId::new(Peer::new(A).unwrap(), UP0))
+        );
+        {
+            let mut data = flowing!(engine, access_point);
+            let PeerPlace::Free(free) = data.client(Client::new(0).unwrap()) else {
+                panic!("the place is free");
+            };
+            let _ = free.link(own_client(CLIENT_A), Carrying::Carrying, &mut around.turn());
+        }
+        assert!(engine.queues.waits().is_empty());
+        assert!(around.net.held.is_empty());
+    });
+}
+
 /// A client's hole is open and nothing else waits: the pump is woken as its time is over, and
 /// what stood behind it goes.
 #[test]
@@ -1125,6 +1156,40 @@ fn both_rest_at_the_radios_stop_and_flow_again() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(tags(&around), [2, 4]);
     });
+}
+
+/// Both interfaces' reorders together retain no more than one window, though places are free: past that the oldest hole
+/// gives way, whichever interface's it is.
+#[test]
+fn both_interfaces_together_retain_one_window() {
+    for station_first in [true, false] {
+        crate::model::running_on::<Layout, 8, _>(|run| {
+            let mut slot = Ground::<RoomOf<BothEngine<'_, '_, 8, 8, 3>>>::new();
+            let (engine, mut around, _) = both(run, &mut slot);
+            around.port.land(&addba(0), meta());
+            around.port.land(&to_own(CLIENT_A, addba(0)), meta());
+            let _ = engine.received(&mut around.turn());
+            around.told.unread();
+            let mut land = |of_station: bool, number: u16| {
+                let tag = number as u8 + if of_station { 0 } else { 100 };
+                let frame = qos_data(number, tag);
+                let frame = if of_station {
+                    frame
+                } else {
+                    to_own(CLIENT_A, frame)
+                };
+                around.port.land(&frame, meta());
+                let _ = engine.received(&mut around.turn());
+                (tags(&around), engine.rx_held())
+            };
+            // Number 0 of each is lost.
+            assert_eq!(land(station_first, 1), (vec![], (0, 1)));
+            assert_eq!(land(station_first, 2), (vec![], (0, 2)));
+            assert_eq!(land(!station_first, 1), (vec![], (0, 3)));
+            let first = if station_first { [1, 2] } else { [101, 102] };
+            assert_eq!(land(!station_first, 2), (first.to_vec(), (0, 2)));
+        });
+    }
 }
 
 /// Both interfaces' reorders retain in the port's one set of places. The frame that takes the

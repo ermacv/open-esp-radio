@@ -3,7 +3,7 @@
 //!
 //! - a fixed image marked `whole-word` (the vendor's store of a whole word,
 //!   undeclared and read-only bits included), and each step of a fixed
-//!   sequence, one method per image; the HAL orders the steps;
+//!   sequence, one method per image; the block's code orders the steps;
 //! - a fixed image acknowledging write-one-to-clear events with its proof:
 //!   the enable word it masks first (`masks`) or the event the caller
 //!   consumed (`consumed-event`);
@@ -16,7 +16,7 @@
 //!   reference's image into a fresh read;
 //!
 //! Every other write is a sequence of field accessors and belongs to the
-//! HAL: the policy keeps no record of it. A fixed image of none of the forms
+//! block's code: the policy keeps no record of it. A fixed image of none of the forms
 //! above renders nothing and is refused; the loader refuses the other
 //! kinds' such records, or their types cannot write them.
 
@@ -25,8 +25,8 @@ use std::fmt::Write as _;
 use oer_build_registers_shape::{
     Error,
     mmio::{
-        FieldClass, bits,
-        forms::{self, Site, doc},
+        FieldClass,
+        forms::{self, Proven, Site, StoredImage, doc},
         render::{TypePlan, without},
     },
     names::{self, push_doc},
@@ -35,10 +35,7 @@ use oer_build_registers_shape::{
 use super::owners::Owner;
 use crate::chip_policy::ChipPolicy;
 
-/// The stores of a shared part with a hart's proof: its fixed images, the
-/// only stores it has, each of a whole byte of an array it holds, through
-/// `&self`, taking the proof of the hart whose copy of the words the owner
-/// is (`proof<H>`). The part has no read and no other store.
+/// The stores of a shared part with a hart's proof: its fixed images ([`forms::render_proven_images`]).
 fn render_proven_images(
     body: &mut String,
     output: &mut String,
@@ -47,88 +44,34 @@ fn render_proven_images(
     policy: &ChipPolicy,
     proof: &str,
 ) -> Result<(), Error> {
-    let file = policy.file();
-    let entity = format!("{}.{}", owner.partition, owner.name());
-    let mut rendered = 0;
-    for image in file
+    let images = policy
+        .file()
         .fixed_register_images
         .iter()
         .filter(|image| policy.owner(&image.name) == Some(owner.id))
-    {
-        let name = image.name.as_str();
-        let key = image
-            .register
-            .split_once('.')
-            .map_or(image.register.as_str(), |(_, key)| key);
-        let template = plan
-            .templates
-            .iter()
-            .find(|template| template.key == key)
-            .ok_or_else(|| {
-                Error::new(
-                    name,
-                    format!("{} is no register of the part's type", image.register),
-                )
-            })?;
-        let (Some((offset, stride, count)), 8) = (template.array, bits(template.width)) else {
-            return Err(Error::new(
-                name,
-                "a shared part with a hart's proof stores whole bytes of an array it holds",
-            ));
-        };
-        if !template
-            .elements
-            .iter()
-            .all(|element| owner.words.owned.contains(&element.offset))
-        {
-            return Err(Error::new(
-                name,
-                format!(
-                    "{} holds only some elements of {}",
-                    owner.name(),
-                    image.register
-                ),
-            ));
-        }
-        if image.value > 0xff {
-            return Err(Error::new(name, "a byte's image is a byte"));
-        }
-        let constant = format!("{}_IMAGE", names::snake(name).to_ascii_uppercase());
-        doc(
-            output,
-            "The stored byte image",
-            &image.register,
-            &image.sources,
-        );
-        let _ = writeln!(
-            output,
-            "pub const {constant}: u32 = 0x{:02x};\n",
-            image.value
-        );
-        doc(
-            body,
-            &format!(
-                "Store the whole byte `0x{:02x}`, undeclared bits included, in element `index`, on hart `H`'s copy",
-                image.value
-            ),
-            &image.register,
-            &image.sources,
-        );
-        let _ = writeln!(
-            body,
-            "#[inline(always)]\npub fn {}(&self, index: oer_portable_values_bounded::Index<{count}>, _hart: &{proof}<H>) {{\n\
-             self.0.write_byte_shared_indexed::<0x{offset:x}, 0x{stride:x}, {count}>(index, {constant});\n}}\n",
-            names::ident(name)
-        );
-        rendered += 1;
-    }
-    if rendered == 0 {
-        return Err(Error::new(
-            &entity,
-            "a shared part with a hart's proof stores through its fixed images and has none",
-        ));
-    }
-    Ok(())
+        .map(|image| StoredImage {
+            name: image.name.clone(),
+            register: image
+                .register
+                .split_once('.')
+                .map_or(image.register.as_str(), |(_, key)| key)
+                .to_owned(),
+            value: image.value,
+            sources: image.sources.clone(),
+        })
+        .collect::<Vec<_>>();
+    forms::render_proven_images(
+        body,
+        output,
+        plan,
+        Proven {
+            entity: &format!("{}.{}", owner.partition, owner.name()),
+            of: &owner.part.instance,
+            owned: &owner.words.owned,
+            proof,
+        },
+        images.iter(),
+    )
 }
 
 pub(super) fn render(

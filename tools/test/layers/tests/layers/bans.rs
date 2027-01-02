@@ -11,7 +11,7 @@ use crate::tree::{
     TREE, crate_roots, manifests, packages, production_sources, read_toml, root, rust_files,
     scoped_dependencies, tree,
 };
-use oer_os_files::Host;
+use oer_host_os_files::Host;
 use oer_tools_lint::image_code;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
@@ -219,7 +219,7 @@ fn a_hashed_container_is_found_by_its_name_alone() {
 
 /// Whether a package's production sources are library code an image may
 /// reach, for the `dyn` scan: every package under `portable/`, `ip/`,
-/// `protocols/`, `soc/`, `hil/images`, `hil/services` and `hil/agent`, and
+/// `protocols/`, `soc/`, `hil/images`, `hil/services`, `hil/agent`, `hil/echo` and `hil/plan`, and
 /// the entry `oer`, but for the radios of a test, on which no product package
 /// depends (`no_product_package_depends_on_a_conformance_suite_or_a_model`).
 fn reaches_images(path: &str) -> bool {
@@ -236,7 +236,7 @@ fn reaches_images(path: &str) -> bool {
     ]
     .iter()
     .any(|prefix| path.starts_with(prefix))
-        || ["oer", "hil/agent"].contains(&path)
+        || ["oer", "hil/agent", "hil/echo", "hil/plan"].contains(&path)
 }
 
 fn trait_object(word: &str) -> bool {
@@ -254,9 +254,11 @@ fn the_trait_object_scan_takes_library_packages_and_skips_tests_and_tools() {
         "portable/time/values",
         "ip/espressif/aes/block",
         "protocols/network/core",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/root",
         "oer",
         "hil/agent",
+        "hil/echo",
+        "hil/plan",
         "hil/images/example",
         "hil/services/example",
     ] {
@@ -308,8 +310,6 @@ fn library_code_holds_no_trait_object() {
 const RECORD_WORD_CALLERS: &[&str] = &[
     // The active state's clock power word, for the PHY's power records.
     "soc/espressif/esp32s31/ip/pmu/block/src/active.rs",
-    // The 160 MHz reference's word, for the pair's cold snapshot.
-    "soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/shares.rs",
     "soc/espressif/esp32s31/drivers/radio/clocks/src/observed.rs",
     // The RF PLL's parameter word for the radio probe's readings.
     "ip/espressif/fe/block/src/frequency.rs",

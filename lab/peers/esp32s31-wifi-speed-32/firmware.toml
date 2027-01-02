@@ -1,0 +1,15 @@
+# Firmware catalog entry: `cargo fw idf build wifi-speed-32-peer`.
+# The program of `../esp32s31-wifi-speed` with the open station's windows of 32 frames.
+image = "wifi-speed-32-peer"
+chip = "esp32s31"
+pins = "esp32s31"
+# Files outside this directory its build reads: they take part in its
+# build recipe.
+shared = [
+    "../esp32s31-wifi-speed/main/speed.c",
+    "../esp32s31-wifi-speed/sdkconfig.defaults",
+    "../esp32s31-wifi-udp-rx/main/link.c",
+    "../esp32s31-wifi-udp-rx/main/link.h",
+    "../esp32s31-wifi-udp-rx/main/station.c",
+    "../esp32s31-wifi-udp-rx/main/station.h",
+]

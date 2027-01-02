@@ -1,0 +1,335 @@
+//! Core control over the root's parts: each HP core's stall request and
+//! stall status, per-hart clocks and global resets, each core's software
+//! CPU reset, secondary boot addresses, the system reset trigger and
+//! UART0's function clock, which the boot ROM prints through
+//! after a software reset.
+
+use super::{Hart, SecondaryHart};
+use oer_portable_machine_mmio::{At, Fence, Placement};
+use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::{ClockGate, Reset},
+    hp_sys_clkrst::{HpSysClkrstCore, HpSysClkrstUart0, uart0_ctrl0::RegUart0ClkSrcSel},
+    hp_system::HpSysCoreStallStatus,
+    instances,
+    lp_aonclkrst::LpAonClkrstCoreReset,
+    lp_system_reg::LpSysCoreControl,
+    ownership::{CoreControlPeripherals, Uart0ClockPeripherals},
+    pmu::{PmuCpuStall, cpu_stall_sw::HpcoreSwStallCode},
+};
+use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
+
+#[cfg(test)]
+mod tests;
+
+/// SOURCE: ESP-IDF 4d80c1b2 `hp_sys_clkrst_reg.h:1408-1446`: zero integer and fractional codes.
+const UART0_UNDIVIDED: u8 = 0;
+
+/// The core-control words.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct CoreControlRegisters<
+    P: Placement = At<instances::Pmu>,
+    Q: Placement = At<instances::HpSys>,
+    R: Placement = At<instances::HpSysClkrst>,
+    S: Placement = At<instances::LpAonClkrst>,
+    T: Placement = At<instances::LpSys>,
+> {
+    stall: PmuCpuStall<P>,
+    status: HpSysCoreStallStatus<Q>,
+    clocks: HpSysClkrstCore<R>,
+    reset: LpAonClkrstCoreReset<S>,
+    system: LpSysCoreControl<T>,
+}
+
+/// UART0's function clock word.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct Uart0ClockRegisters<P: Placement = At<instances::HpSysClkrst>>(HpSysClkrstUart0<P>);
+
+impl CoreControlRegisters {
+    /// Own the root's core-control partition.
+    pub fn new(peripherals: CoreControlPeripherals) -> Self {
+        let CoreControlPeripherals {
+            pmu_cpu_stall,
+            hp_sys_core_stall_status,
+            hp_sys_clkrst_core,
+            lp_aon_clkrst_core_reset,
+            lp_sys_core_control,
+        } = peripherals;
+        Self {
+            stall: pmu_cpu_stall,
+            status: hp_sys_core_stall_status,
+            clocks: hp_sys_clkrst_core,
+            reset: lp_aon_clkrst_core_reset,
+            system: lp_sys_core_control,
+        }
+    }
+}
+
+impl Uart0ClockRegisters {
+    /// Own the root's UART0 clock partition.
+    pub fn new(peripherals: Uart0ClockPeripherals) -> Self {
+        Self(peripherals.hp_sys_clkrst_uart0)
+    }
+}
+
+impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
+    CoreControlRegisters<P, Q, R, S, T>
+{
+    /// Make the selected secondary's ROM jump to `entry`.
+    ///
+    /// SOURCE: pinned rev0 ROM `ets_set_appcpu_boot_addr` (Blobray
+    /// function-records): one whole-word store of the argument, then return.
+    pub(crate) fn set_boot_address(&mut self, hart: SecondaryHart, entry: SecondaryEntry) {
+        self.system.modify_boot_addr_hp_core(hart.index(), |word| {
+            word.set_boot_addr_hp_core(entry.address());
+        });
+    }
+
+    /// Leave the selected secondary's ROM no entry: a zero keeps it waiting there.
+    ///
+    /// SOURCE: as [`Self::set_boot_address`].
+    pub(crate) fn clear_boot_address(&mut self, hart: SecondaryHart) {
+        self.system.modify_boot_addr_hp_core(hart.index(), |word| {
+            word.set_boot_addr_hp_core(0);
+        });
+    }
+
+    /// Request the HP system reset without acknowledging LP wakeup status.
+    ///
+    /// SOURCE: pinned rev0 ROM `software_reset` (Blobray function-records)
+    /// reads SYS_CTRL, sets SYS_SW_RST and writes it back. Unlike that ROM
+    /// write, this trigger writes zero to the WTC wakeup flag, preserving
+    /// the event rather than acknowledging it. ESP-IDF 4d80c1b2
+    /// `components/soc/esp32s31/register/soc/lp_system_reg.h:47-120` defines
+    /// the WT, WTC and R/W lanes; ordinary fields keep the value read.
+    pub(crate) fn request_system_reset(&mut self) {
+        self.system.trigger_sys_ctrl_sys_sw_rst();
+    }
+
+    /// Order the accesses of the core-control words, and memory's, before this
+    /// call against those after it. The words lie in five blocks and one fence
+    /// orders them all, so it is asked of one.
+    pub(crate) fn order_accesses(&self) {
+        self.system.order(Fence::All);
+    }
+
+    /// Request that `core` stall, keeping the other core's request.
+    pub fn request_stall(&mut self, core: Hart) {
+        self.set_code(core, HpcoreSwStallCode::Stall);
+    }
+
+    /// Request that `core` run, keeping the other core's request.
+    pub fn request_run(&mut self, core: Hart) {
+        self.set_code(core, HpcoreSwStallCode::Run);
+    }
+
+    fn set_code(&mut self, core: Hart, code: HpcoreSwStallCode) {
+        self.stall.modify_cpu_stall_sw(|request| {
+            request.set_hpcore_sw_stall_code(core.index(), code.into());
+        });
+    }
+
+    /// Whether `core`'s stall request asks it to stall: the request, not the
+    /// hardware's confirmation ([`is_stalled`](Self::is_stalled)).
+    pub fn stall_requested(&self, core: Hart) -> bool {
+        let request = self.stall.read_cpu_stall_sw();
+        request.hpcore_sw_stall_code_variant(core.index()) == Some(HpcoreSwStallCode::Stall)
+    }
+
+    /// Whether the hardware reports `core` stalled.
+    pub fn is_stalled(&self, core: Hart) -> bool {
+        let status = self.status.read_hp_cpu_corestalled_st();
+        status.hp_reg_core_corestalled_st(core.index())
+    }
+
+    /// Whether the selected HP core is held: its CPU clock gated and its global reset
+    /// asserted, as ESP-IDF's single-core start leaves it.
+    pub fn held(&self, core: Hart) -> bool {
+        let control = self.clocks.read_hpcore_ctrl0(core.index());
+        control.reg_core_global_rst_en() == Reset::Asserted
+            && control.reg_core_cpu_clk_en() == ClockGate::Disabled
+    }
+
+    /// Hold the selected secondary HP core: gate its CPU and CLIC clocks and
+    /// assert its global reset, keeping every other bit.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2 `components/esp_system/port/cpu_start.c`
+    /// (the single-core start) and
+    /// `components/hal/esp32s31/include/hal/cpu_utility_ll.h`.
+    pub fn hold(&mut self, core: SecondaryHart) {
+        self.clocks
+            .modify_hpcore_ctrl0(core.hart().index(), |control| {
+                control
+                    .set_reg_core_cpu_clk_en(ClockGate::Disabled)
+                    .set_reg_core_clic_clk_en(ClockGate::Disabled)
+                    .set_reg_core_global_rst_en(Reset::Asserted);
+            });
+    }
+
+    /// Open the selected secondary's CPU clock, keeping every other bit.
+    ///
+    /// SOURCE: ESP-IDF fff9895c
+    /// `components/hal/esp32s31/include/hal/cpu_utility_ll.h:63-67`
+    /// (`cpu_utility_ll_enable_clock_and_reset_app_cpu`).
+    pub(crate) fn enable_cpu_clock(&mut self, core: SecondaryHart) {
+        self.clocks
+            .modify_hpcore_ctrl0(core.hart().index(), |control| {
+                control.set_reg_core_cpu_clk_en(ClockGate::Enabled);
+            });
+    }
+
+    /// Open the selected secondary's CLIC clock, keeping every other bit.
+    ///
+    /// SOURCE: ESP-IDF fff9895c
+    /// `components/hal/esp32s31/include/hal/cpu_utility_ll.h:69-71`.
+    pub(crate) fn enable_clic_clock(&mut self, core: SecondaryHart) {
+        self.clocks
+            .modify_hpcore_ctrl0(core.hart().index(), |control| {
+                control.set_reg_core_clic_clk_en(ClockGate::Enabled);
+            });
+    }
+
+    /// Release the selected secondary's global reset, keeping every other bit.
+    ///
+    /// SOURCE: ESP-IDF fff9895c
+    /// `components/hal/esp32s31/include/hal/cpu_utility_ll.h:73-75`.
+    pub(crate) fn release_reset(&mut self, core: SecondaryHart) {
+        self.clocks
+            .modify_hpcore_ctrl0(core.hart().index(), |control| {
+                control.set_reg_core_global_rst_en(Reset::Released);
+            });
+    }
+
+    /// The selected secondary's ROM boot word, for a test of what was written.
+    #[cfg(test)]
+    pub(crate) fn boot_address(&self, hart: SecondaryHart) -> u32 {
+        self.system
+            .read_boot_addr_hp_core(hart.index())
+            .boot_addr_hp_core()
+    }
+
+    /// Switch the reset by a hart's own lock-up off for both harts, keeping every other bit.
+    ///
+    /// SOURCE: the register evidence `HW_S31_LOCKUP_RECORD_20261224`: the hart then stands
+    /// until a watchdog; ESP-IDF 4d80c1b2 `bootloader_esp32s31.c:75-87` sets both bits at
+    /// every start.
+    pub(crate) fn clear_lock_up_resets(&mut self) {
+        for hart in Hart::ALL {
+            self.reset.modify_hpcore_reset_ctrl(hart.index(), |word| {
+                word.clear_hpcore_lockup_reset_en();
+            });
+        }
+    }
+
+    /// Whether each hart's lock-up resets it, for a test of what was written.
+    #[cfg(test)]
+    pub(crate) fn lock_up_resets(&self) -> [bool; super::HARTS] {
+        Hart::ALL.map(|hart| {
+            self.reset
+                .read_hpcore_reset_ctrl(hart.index())
+                .hpcore_lockup_reset_en()
+        })
+    }
+
+    /// Reset `core`'s CPU once: a pulse, not a hold.
+    pub fn reset_core(&mut self, core: Hart) {
+        self.reset
+            .trigger_hpcore_reset_ctrl_hpcore_sw_reset(core.index());
+    }
+}
+
+impl<P: Placement> Uart0ClockRegisters<P> {
+    /// Return UART0's function clock to its power-on state, XTAL undivided
+    /// with its gate open, keeping the bus clock and reset bits: the boot
+    /// ROM prints through UART0 after a software reset, and the source the
+    /// firmware chose may not run any more.
+    ///
+    /// SOURCE: ESP-IDF 4d80c1b2
+    /// `components/soc/esp32s31/register/soc/hp_sys_clkrst_reg.h:1408-1446`
+    /// (UART0 source, gate and divider fields) and
+    /// `components/esp_hal_uart/esp32s31/include/hal/uart_ll.h`
+    /// (`uart_ll_set_sclk`: XTAL).
+    pub fn restore_uart0_clock(&mut self) {
+        self.0.modify_uart0_ctrl0(|clock| {
+            clock
+                .set_reg_uart0_clk_src_sel(RegUart0ClkSrcSel::Xtal.into())
+                .set_reg_uart0_sclk_div_num(UART0_UNDIVIDED)
+                .set_reg_uart0_sclk_div_numerator(UART0_UNDIVIDED)
+                .set_reg_uart0_sclk_div_denominator(UART0_UNDIVIDED)
+                .set_reg_uart0_clk_en(ClockGate::Enabled);
+        });
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a>
+    CoreControlRegisters<
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+        oer_portable_machine_mmio::Host<'a>,
+    >
+{
+    /// Each block over its own host memory from its instance's base.
+    pub fn host(
+        stall: &'a mut [u32],
+        status: &'a mut [u32],
+        clocks: &'a mut [u32],
+        reset: &'a mut [u32],
+        system: &'a mut [u32],
+    ) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        Ok(Self {
+            stall: PmuCpuStall::host(stall)?,
+            status: HpSysCoreStallStatus::host(status)?,
+            clocks: HpSysClkrstCore::host(clocks)?,
+            reset: LpAonClkrstCoreReset::host(reset)?,
+            system: LpSysCoreControl::host(system)?,
+        })
+    }
+}
+
+/// The bytes of host memory each block needs, in the order
+/// [`CoreControlRegisters::host`] takes them.
+#[cfg(any(test, feature = "test-support"))]
+pub const HOST_SIZES: [usize; 5] = [
+    instances::pmu::SIZE,
+    instances::hp_sys::SIZE,
+    instances::hp_sys_clkrst::SIZE,
+    instances::lp_aon_clkrst::SIZE,
+    instances::lp_sys::SIZE,
+];
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a> Uart0ClockRegisters<oer_portable_machine_mmio::Host<'a>> {
+    /// The block over host memory from its instance's base.
+    pub fn host(words: &'a mut [u32]) -> Result<Self, oer_portable_machine_mmio::HostTooSmall> {
+        HpSysClkrstUart0::host(words).map(Self)
+    }
+}
+
+/// The bytes of host memory UART0's clock block needs.
+#[cfg(any(test, feature = "test-support"))]
+pub const UART0_HOST_SIZE: usize = instances::hp_sys_clkrst::SIZE;
+
+#[cfg(any(test, feature = "test-support"))]
+impl<'a, H: oer_portable_machine_mmio::hook::Hook>
+    CoreControlRegisters<
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::Pmu>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::HpSys>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::HpSysClkrst>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::LpAonClkrst>,
+        oer_portable_machine_mmio::hook::Hooked<'a, H, instances::LpSys>,
+    >
+{
+    /// Each block over the memory that `hook` has of its instance.
+    pub fn hooked(hook: &'a H) -> Self {
+        use oer_portable_machine_mmio::Block;
+        Self {
+            stall: PmuCpuStall::new(Block::hooked(hook)),
+            status: HpSysCoreStallStatus::new(Block::hooked(hook)),
+            clocks: HpSysClkrstCore::new(Block::hooked(hook)),
+            reset: LpAonClkrstCoreReset::new(Block::hooked(hook)),
+            system: LpSysCoreControl::new(Block::hooked(hook)),
+        }
+    }
+}

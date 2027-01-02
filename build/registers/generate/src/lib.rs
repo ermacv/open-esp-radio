@@ -17,11 +17,12 @@
 use std::path::Path;
 
 use oer_build_registers_model::Chip;
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 pub mod checks;
 mod host;
 pub mod signatures;
+pub mod tree;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -31,6 +32,27 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
     Chip::load(fs, root, chip)?.pac(fs)?;
     Ok(())
+}
+
+/// The tree of `chip`'s peripherals below the checkout `root` in `fs`, as text: the whole put
+/// together `by`, or all of the one instance `of`.
+///
+/// # Errors
+/// The model does not load, or has no instance `of`.
+pub fn tree(
+    fs: &dyn FileSystem,
+    root: &Path,
+    chip: &str,
+    by: tree::By,
+    of: Option<&str>,
+) -> Result<String> {
+    let chip = Chip::load(fs, root, chip)?;
+    match of {
+        None => Ok(tree::print(&chip.model, by)),
+        Some(name) => {
+            tree::instance(&chip.model, name).ok_or_else(|| format!("no instance {name}").into())
+        }
+    }
 }
 
 /// What the builds of `chip` render from the checkout `root` in `fs` and no
@@ -45,7 +67,7 @@ pub fn validate(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
 /// - `stack-coverage.toml`, the stack analysis's (the image checks', in
 ///   memory).
 pub fn build_outputs(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     fs: &dyn FileSystem,
     root: &Path,
     chip: &str,
@@ -129,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_print_writes_each_build_output_by_its_reader_s_name() {
-        let fs = oer_os_files::Memory::new();
+        let fs = oer_host_os_files::Memory::new();
         let directory = Path::new("/review");
         fs.put(&directory.join("other"), b"kept").unwrap();
         let outputs = facts_outputs("esp32s31").unwrap().to_vec();

@@ -1,5 +1,0 @@
-# Reviewed scalar qualifications; common IRQ122 facts retain their canonical source IDs.
-
-[[sources]]
-id = "BLOB_LIBPP_SOFTAP_TSF_RUN_20261228"
-description = "SOURCE: esp32-wifi-lib@5ac149878db2f1306790587d2a4a60e6fede218e, esp32s31/libpp.a SHA-256 89d372ea00fc1ed03e4f8cd2ffd99def5a3846f981e41f92529d188fcdd6d5b6, run on 2026-12-28 by `cargo vendor-run seven` of branch measure/752-18-the-seven-groups at 39ba1d70a, over words of zeros and over words of ones, every access compared in its order. libpp[hal_mac.o]::hal_mac_tsf_reset(0), which takes no value: WifiPowerWords::reset_and_start_softap_tsf makes the same."

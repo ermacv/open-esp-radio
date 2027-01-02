@@ -83,7 +83,9 @@ The ends may lie on two harts. The marks are a word of peers for each priority, 
 whose change of link was read. The network marks what waits behind the change that it read, the
 radio takes the marks the other way round, and a mark once taken is never dropped: it is held while
 a change of its peer's link is unread. `src/tests.rs` runs this order over the schedules of two
-threads:
+threads: **That any was made is a mark of its own**, made
+behind the others and taken before them: a pass over a network that said nothing reads that one word. A radio of two networks asks
+both at each pass, and one of them is mostly silent.
 
 ```console
 cargo test --release -p oer-protocols-bridges-ieee80211-ethernet --features loom --lib

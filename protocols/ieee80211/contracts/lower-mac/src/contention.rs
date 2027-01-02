@@ -307,6 +307,33 @@ impl RemainingLifetime {
     /// [`Self::LONGEST`], as the microseconds are counted.
     const MOST: u64 = Self::LONGEST.get() as u64;
 
+    /// As long as a port may hold a chain: [`Self::LONGEST`].
+    pub const ANY: Self = Self {
+        time_units: U16::<9>::field_u64::<0>(Self::MOST),
+    };
+
+    /// The longest time that is over within `left`, of a chain which something later than its frames'
+    /// age ends: whole TU, rounded down. `None`: less than one TU is left, and no chain begins.
+    pub const fn within(left: oer_portable_time_values::Duration) -> Option<Self> {
+        let units = match left.whole(TimeUnits::one()) {
+            0 => return None,
+            whole @ 1..Self::MOST => whole,
+            Self::MOST.. => Self::MOST,
+        };
+        Some(Self {
+            time_units: U16::<9>::field_u64::<0>(units),
+        })
+    }
+
+    /// The sooner of `self` and `other`.
+    pub const fn min(self, other: Self) -> Self {
+        if other.time_units.get() < self.time_units.get() {
+            other
+        } else {
+            self
+        }
+    }
+
     /// The later of `self` and `other`.
     pub const fn max(self, other: Self) -> Self {
         if other.time_units.get() > self.time_units.get() {

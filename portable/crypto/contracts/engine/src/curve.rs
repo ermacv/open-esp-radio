@@ -242,6 +242,12 @@ fn sum_modulo(first: &[u8; LEN], second: &[u8; LEN], modulus: &[u8; LEN]) -> [u8
     less_once(sum, carry, modulus)
 }
 
+/// The sum modulo n of the numbers of two scalars that were let go, below n each: by the same steps for every two.
+#[must_use]
+pub fn sum_of_numbers(one: &[u8; LEN], other: &[u8; LEN]) -> [u8; LEN] {
+    sum_modulo(one, other, &ORDER)
+}
+
 /// A scalar of the curve's group: 1 to n - 1. Erased on drop.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct Scalar([u8; LEN]);
@@ -273,6 +279,12 @@ impl Scalar {
     /// Its octets, most significant first.
     pub const fn octets(&self) -> &[u8; LEN] {
         &self.0
+    }
+
+    /// Another owner of the same scalar, which erases itself too.
+    #[must_use]
+    pub const fn duplicate(&self) -> Self {
+        Self(self.0)
     }
 }
 

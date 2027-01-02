@@ -2,10 +2,12 @@
 //! its bank, and the machine words its start wrote. Read before a run opens a line and
 //! after it closed them.
 
+use oer_ip_riscv_clic_block::registers::{Lines, LinesWords, ip};
+use oer_portable_machine_mmio::{At, Block};
 use oer_portable_machine_riscv::{read_mintstatus, read_mscratch, read_mtvec, read_mtvt};
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
-    clic::{ClicDivisionClaim, ClicObserver, clic_divide, ip},
+    instances,
     interrupt_core::{InterruptCore1, InterruptCore1Claim, route},
 };
 
@@ -15,7 +17,7 @@ const WORDS: usize = LINES + route::COUNT + 4;
 
 /// The probe's second claim of hart 1's controller and bank, which only reads.
 pub struct Own {
-    lines: ClicObserver,
+    lines: Lines<1, At<instances::Clic>>,
     routes: InterruptCore1,
 }
 
@@ -33,10 +35,13 @@ impl Own {
         // meanwhile; a read of these words has no effect. The blocks are volatile accesses
         // at fixed addresses with no reference to memory.
         let (clic, bank) = unsafe {
-            oer_portable_machine_mmio::assume_owned::<(ClicDivisionClaim, InterruptCore1Claim)>()
+            oer_portable_machine_mmio::assume_owned::<(
+                Block<At<instances::Clic>, LinesWords>,
+                InterruptCore1Claim,
+            )>()
         };
         Self {
-            lines: clic_divide(clic).1,
+            lines: Lines::new(clic),
             routes: InterruptCore1::new(bank),
         }
     }

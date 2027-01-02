@@ -27,7 +27,7 @@ executor needs no pend: which one runs on the core, at which interrupt level it 
 the core, the system timer's counter, the pending sources) sit in
 `chip.rs`; architectural instructions come from `oer-portable-machine-riscv`. The executor
 names no chip: its code is generic over a chip binding `B: Binding`, whose
-`Port` is the chip HAL's implementation of the platform port's
+`Port` is the chip's platform's implementation of the platform port's
 `ExecutorPlatform` and `Platform` (`oer-soc-espressif-family-contracts-platform`) for each
 hart's own software line and its source, the counter, the debugger's read and the fatal path; the hart geometry is the port's. Rust has no
 generic statics, so the chip's composition crate declares the binding once
@@ -35,6 +35,13 @@ with `bind!(Esp32s31, Port)` (`soc/espressif/esp32s31/composition`): the `Storag
 every context reads, the counter and each hart's line, each in a cell that one right of the
 root fills, and the one `static` waker vtable. An
 image links one binding.
+
+## A hart that may be held still
+
+A hart takes the chip to sleep, and the PSRAM has no clock meanwhile. So the other hart has to stand still, in the SRAM, for that time. `Resting` is a
+form of what an executor waits by (`WaitsBy`), around `Own` or `NoWaits`: its wait for an interrupt is also its word that it rests until its next deadline
+(`oer-portable-memory-hand-over`, `Standstill`), and runs from the SRAM, as does the hart's stack. Asked, the hart looks once more whether a task was woken, and then reads that
+word until it is let go. An image whose harts are never held names `Own` alone and has none of it. `Timer::woken` is the same look for the hart that asks.
 
 ## A level's task
 
@@ -44,7 +51,8 @@ table (`TaskPart => Host, …, Task`). Its place (`level/place.rs`'s
 `LevelPlace`, whose operations name who may call each) is one static: the
 stage (`Empty`, `Started` with the start, `Running`, `Ended`), the storage of
 the future, the slot of the line's pend and the one-slot hand-over of the end, which carries
-the output.
+the output. A task that never ends names no output in `level_task!`: its place has no such hand-over, and `Running::ended`
+of it does not build.
 
 - `bind` takes the entry's token: the router gives the closed line's pend, which goes to the slot once, and its control (enable,
   disable, clear). The owner's handle, `LevelLine`, holds the place's owner
@@ -181,7 +189,7 @@ VALID polls per settle, then up to 16 LO/HI/LO rounds, retaining a
 monotonic floor when other strobes (a preempting context's, or another
 hart's between any two accesses) prevent verification. The binding
 requires the family driver's latch atoms on the platform port's counter owner;
-HAL performs no retry. The latch's owner names its counter's rate (`CounterLatch::RATE`).
+The latch performs no retry. The latch's owner names its counter's rate (`CounterLatch::RATE`).
 
 ## Statics and sources
 
@@ -200,7 +208,7 @@ const contexts.
 The interrupt table uses numeric levels and harts and each part's
 `InterruptSource`, with no vendor enum. Executor start and an alarm
 consume the table token and interrupt part through `Router::bind` or `Rows::bind`.
-Constructors consume owned HAL parts from the reset root; only the PAC root
+Constructors consume owned parts from the chip's root; only the PAC root
 claims hardware.
 
 ## Setup and invariant failures

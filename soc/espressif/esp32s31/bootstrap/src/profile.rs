@@ -1,10 +1,11 @@
-//! S31 profiles and cold-start platform binding, separate from HAL atoms.
+//! S31 profiles and cold-start platform binding, separate from the blocks' atoms.
 #![forbid(unsafe_code)]
 use oer_portable_memory_placement::Place;
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Hertz, Ticks};
+use oer_portable_values_voltage::{Microvolts, SupplyRange};
 use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
@@ -14,14 +15,11 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
     slow,
 };
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
-use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
-use oer_soc_espressif_esp32s31_hal::peripherals::efuse::MeasuredSupply;
-use oer_soc_espressif_esp32s31_hal::system::{boot, root::ProgramRight};
+use oer_soc_espressif_esp32s31_ip_efuse_block::MeasuredSupply;
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
-use oer_soc_espressif_esp32s31_knowledge::{
-    devices::PSRAM_SUPPLY,
-    supply::{Microvolts, SupplyRange},
-};
+use oer_soc_espressif_esp32s31_layout::{LAYOUT, devices::PSRAM_SUPPLY};
+use oer_soc_espressif_esp32s31_root::clock_sources::XTAL;
+use oer_soc_espressif_esp32s31_root::{ProgramRight, boot};
 use oer_soc_espressif_family_boot::psram::{SensorCode, SupplyCodes, SupplyTaken};
 use oer_soc_espressif_family_boot::{cache::CacheFailure, wait::BootWait};
 
@@ -38,15 +36,22 @@ pub const LP_CORE_SLEEP: BootWait = const {
     }
 };
 
+// The facts' boot hart is the one that the bootstrap admits: here both are known, the layout's and the contract's.
 const _: () = {
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_CORE_SLEEP) {
+    if LAYOUT.boot_hart != oer_soc_espressif_family_contracts_layout::boot::BOOT_HART as u32 {
+        panic!("the layout's boot hart is not the boot contract's");
+    }
+};
+
+const _: () = {
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(LP_CORE_SLEEP) {
         panic!("the boot budget admits the third core's sleep");
     }
 };
 
 /// How long the console is off the host's bus where the start has to set it up.
 pub const CONSOLE_LEAVE: BootWait = const {
-    use oer_soc_espressif_esp32s31_hal::peripherals::usb_serial_jtag::LEAVE;
+    use oer_soc_espressif_esp32s31_root::usb_serial_jtag::LEAVE;
     match BootWait::new("console-leave", LEAVE) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
@@ -54,7 +59,7 @@ pub const CONSOLE_LEAVE: BootWait = const {
 };
 
 const _: () = {
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(CONSOLE_LEAVE) {
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(CONSOLE_LEAVE) {
         panic!("the boot budget admits the console's leave");
     }
 };
@@ -124,9 +129,9 @@ pub static TUNING_REFERENCE: Place<ProgramRight, TuningPages> = Place::new([[0; 
 /// linker script aligns the span to; the driver keeps its own constant, held
 /// equal here.
 pub const TUNING_PAGES: usize = const {
-    let bytes = oer_soc_espressif_esp32s31_platform_layout::LAYOUT.flash_tuning_reference_bytes;
+    let bytes = LAYOUT.flash_tuning_reference_bytes;
     let page = flash::TUNING_PAGE_BYTES.get();
-    if oer_soc_espressif_esp32s31_platform_layout::LINK.flash_tuning_page_bytes != page {
+    if oer_soc_espressif_esp32s31_layout::LINK.flash_tuning_page_bytes != page {
         panic!("the flash tuning sweep's page differs from the layout's");
     }
     if !bytes.is_multiple_of(page) {
@@ -135,54 +140,26 @@ pub const TUNING_PAGES: usize = const {
     (bytes / page) as usize
 };
 
-/// The CPU clock's set-up's waits.
-pub const CLOCK_WAITS: oer_soc_espressif_esp32s31_drivers_cpu_clock::ClockWaits =
-    oer_soc_espressif_esp32s31_drivers_cpu_clock::ClockWaits {
-        // ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/rtc_clk.c:144`
-        // polls `clk_ll_cpll_calibration_is_done` without a limit.
-        calibration: const {
-            match BootWait::new("cpll-calibration", Duration::from_millis(1)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        // SOURCE: ESP-IDF 4d80c1b2
-        // `components/esp_hw_support/port/esp32s31/rtc_clk.c:145`:
-        // 10 µs after calibration completes ("wait for true stop").
-        calibration_settle: const {
-            match BootWait::new("cpll-settle", Duration::from_micros(10)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        // ESP-IDF 4d80c1b2 `clk_tree_ll.h:602-606` (`clk_ll_bus_update`) polls
-        // `SOC_CLK_UPDATE` without a limit.
-        update: const {
-            match BootWait::new("clock-update", Duration::from_micros(100)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-    };
-
 const _: () = {
-    let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
-    if !budget.admits(CLOCK_WAITS.calibration)
-        || !budget.admits(CLOCK_WAITS.calibration_settle)
-        || !budget.admits(CLOCK_WAITS.update)
+    let budget = oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET;
+    if !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.calibration)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.calibration_settle)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_cpu_clock::WAITS.update)
     {
         panic!("the boot budget admits the CPU clock's waits");
     }
 };
 
+const _: () = {
+    if !boot::BOOT_BUDGET.admits(oer_soc_espressif_esp32s31_drivers_baseband_pll::CALIBRATION) {
+        panic!("the boot budget admits the shared PLL's calibration");
+    }
+};
+
 /// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
-/// memory PLL's analog values the HAL names.
+/// memory PLL's analog values the root names.
 pub const PSRAM: psram::PsramProfile = const {
-    let size = match psram::Size::new(
-        oer_soc_espressif_esp32s31_platform_layout::LAYOUT
-            .psram
-            .length() as usize,
-    ) {
+    let size = match psram::Size::new(LAYOUT.psram.length() as usize) {
         Ok(size) => size,
         Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
     };
@@ -241,37 +218,11 @@ pub const fn bias_failure(
     }
 }
 
-/// The settles of the loop's start.
-///
-/// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP: 10 µs behind the clocks, the loop's set-up and the
-/// pump's, 30 µs behind the loop's timer, and 1 ms behind all of it.
-pub const VOLTAGE_WAITS: oer_soc_espressif_esp32s31_drivers_automatic_voltage::Waits =
-    oer_soc_espressif_esp32s31_drivers_automatic_voltage::Waits {
-        settle: const {
-            match BootWait::new("voltage-settle", Duration::from_micros(10)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        loop_start: const {
-            match BootWait::new("voltage-loop", Duration::from_micros(30)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-        started: const {
-            match BootWait::new("voltage-started", Duration::from_millis(1)) {
-                Ok(wait) => wait,
-                Err(_) => panic!("a boot wait has a nonzero bound"),
-            }
-        },
-    };
-
 const _: () = {
     let budget = boot::BOOT_BUDGET;
-    if !budget.admits(VOLTAGE_WAITS.settle)
-        || !budget.admits(VOLTAGE_WAITS.loop_start)
-        || !budget.admits(VOLTAGE_WAITS.started)
+    if !budget.admits(oer_soc_espressif_esp32s31_drivers_automatic_voltage::WAITS.settle)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_automatic_voltage::WAITS.loop_start)
+        || !budget.admits(oer_soc_espressif_esp32s31_drivers_automatic_voltage::WAITS.started)
     {
         panic!("the boot budget admits the automatic voltage's settles");
     }
@@ -287,12 +238,11 @@ pub struct Caches {
 pub struct PsramOwners {
     pub parts: boot::PsramParts,
     /// What tells how warm the die is at the search of the read point.
-    pub sensor: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::ShutSensor<
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorPlacement,
+    pub sensor: oer_soc_espressif_esp32s31_root::temperature_sensor::ShutSensor<
+        oer_soc_espressif_esp32s31_root::temperature_sensor::SensorPlacement,
     >,
     /// What the sensor stands on.
-    pub sensor_supply:
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply,
+    pub sensor_supply: oer_soc_espressif_esp32s31_root::temperature_sensor::SensorSupply,
 }
 
 /// The least width of the PSRAM's read window, in points of the walk, that a start goes on
@@ -327,8 +277,7 @@ const READ_SEARCH: psram::read_point::ReadSearch =
 
 /// The reset of the temperature sensor's analog side held before its power.
 pub const SENSOR_SETTLE: BootWait = const {
-    let settle =
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE;
+    let settle = oer_soc_espressif_esp32s31_root::temperature_sensor::SAR_I2C_RESET_SETTLE;
     match BootWait::new("temperature-sensor-reset", settle.limit()) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
@@ -383,50 +332,10 @@ const _: () = {
 };
 
 /// The PSRAM bring-up's waits.
-pub const PSRAM_WAITS: psram::PsramWaits = psram::PsramWaits {
-    // SOURCE: ESP-IDF 4d80c1b2
-    // `components/esp_hw_support/port/esp32s31/Kconfig.ldo:35-38`
-    // (1000 µs) and `components/esp_hw_support/ldo/esp_ldo_regulator.c:92-119`
-    // (current limit off before the voltage-stable delay).
-    supply_settle: const {
-        match BootWait::new("psram-supply", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    // The vendor's `clk_ll_mpll_set_config` (ESP-IDF b30ad8ba `clk_tree_ll.h:551`)
-    // polls without a limit; the CPU PLL's bound is kept for this one. From its power
-    // to its calibration's end the PLL took 2591 cycles of the CPU, 8.1 us at 320 MHz
-    // (HW_S31_MPLL_START_20261224).
-    memory_pll_calibration: const {
-        match BootWait::new("psram-mpll-calibration", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    // The longest a settle may be. SOURCE: ESP-IDF b30ad8ba `clk_tree_ll.h:549-553` and
-    // what follows it: his code takes at least 8.7 us from the divider's last write to the
-    // function clock, by a count of its instructions, and names no time.
-    memory_pll_rate: const {
-        match BootWait::new("psram-mpll-rate", Duration::from_micros(20)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    // Ours, as the threshold's of the brownout: the vendor's `regi2c_write_mask` waits
-    // without a bound.
-    memory_pll_transaction: const {
-        match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
-            Ok(wait) => wait,
-            Err(_) => panic!("a boot wait has a nonzero bound"),
-        }
-    },
-    transaction: psram::TRANSACTION_WAIT,
-    cache_sync: cache::SYNC,
-};
+pub const PSRAM_WAITS: psram::PsramWaits = psram::waits(cache::SYNC);
 
 const _: () = {
-    let budget = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET;
+    let budget = oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET;
     if !budget.admits(PSRAM_WAITS.supply_settle)
         || !budget.admits(PSRAM_WAITS.memory_pll_calibration)
         || !budget.admits(PSRAM_WAITS.memory_pll_rate)
@@ -463,8 +372,8 @@ pub const RTC_WATCHDOG_TIMEOUT: Duration = Duration::from_secs(9);
 // failure line that reports it: the deadline's budget plus the longest an
 // early console record waits for room. A faster CPU waits shorter.
 const _: () = {
-    let deadline = oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.duration();
-    let record = oer_soc_espressif_esp32s31_hal::system::boot::EARLY_RECORD_LONGEST;
+    let deadline = oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.duration();
+    let record = oer_soc_espressif_esp32s31_root::boot::EARLY_RECORD_LONGEST;
     if !deadline
         .saturating_add(record)
         .is_shorter_than(RTC_WATCHDOG_TIMEOUT)
@@ -492,9 +401,8 @@ const STAGING_OF_A_KIB: Duration = Duration::from_micros(85);
 /// passes the boot's deadline where nobody reads its lines: each waits as long as a record may,
 /// at the slowest rate of the CPU before the boot sets its clock up and at that clock after.
 pub const fn is_in_time_unread(staged: Offset) -> bool {
-    use oer_soc_espressif_esp32s31_hal::{
-        system::boot::{BOOT_BUDGET, CpuProfile},
-        system::boot::{EARLY_RECORD_LONGEST, early_record_at},
+    use oer_soc_espressif_esp32s31_root::boot::{
+        BOOT_BUDGET, CpuProfile, EARLY_RECORD_LONGEST, early_record_at,
     };
     use oer_soc_espressif_family_platform_bootstrap::line::Line;
     let slow = Line::CpuClock.before();
@@ -518,7 +426,7 @@ pub const fn is_in_time_unread(staged: Offset) -> bool {
 /// (`CONFIG_RTC_CLK_CAL_CYCLES`, 1024 for the internal RC by default);
 /// `rtc_time.c:103-111,133-144`, which polls both ends without a limit:
 /// the bounds are ours. The periodic calculation's end follows a threshold
-/// of one crystal cycle: 1 ms. The count ends ready or at the counter's
+/// of one crystal cycle: 1 ms. The count's 1024 cycles take 7.53 ms at the vendor's 136 kHz, and it ends ready or at the counter's
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
 ///
@@ -533,6 +441,12 @@ pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
     Hertz::constant::<600_000>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("nonzero bound"),
+        }
+    },
+    const {
+        match BootWait::new("rc-slow-runs", Duration::from_micros(7_530)) {
             Ok(wait) => wait,
             Err(_) => panic!("nonzero bound"),
         }
@@ -553,10 +467,8 @@ const _: () = {
     if !timeout.is_shorter_than(SLOW_CLOCK.count_wait().bound()) {
         panic!("the count's bound lies past the counter's own timeout");
     }
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-        .admits(SLOW_CLOCK.end_periodic_wait())
-        || !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-            .admits(SLOW_CLOCK.count_wait())
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(SLOW_CLOCK.end_periodic_wait())
+        || !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(SLOW_CLOCK.count_wait())
     {
         panic!("the boot budget admits the slow clock's waits");
     }
@@ -593,14 +505,13 @@ pub type Group0 = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0
 
 /// The two devices RC_SLOW is measured with: the counter, whose group is shut without its guard, and its target word.
 pub type SlowClockDevices = (
-    oer_soc_espressif_esp32s31_hal::system::root::FrequencyCounter0,
+    oer_soc_espressif_esp32s31_root::FrequencyCounter0,
     slow::CalibrationClock,
 );
 
 const _: () = {
-    if !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET.admits(LP_FAST.settle)
-        || !oer_soc_espressif_esp32s31_hal::system::boot::BOOT_BUDGET
-            .admits(BROWNOUT.threshold_wait)
+    if !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(LP_FAST.settle)
+        || !oer_soc_espressif_esp32s31_root::boot::BOOT_BUDGET.admits(BROWNOUT.threshold_wait)
     {
         panic!("the unchanged L3 waits fit the unchanged boot budget");
     }
@@ -627,8 +538,8 @@ pub const fn lines_refused(
 pub fn apply_brownout<
     C: oer_portable_time_contracts_clock::Clock<oer_soc_espressif_family_boot::wait::Boot> + ?Sized,
 >(
-    detector: &mut oer_soc_espressif_esp32s31_hal::system::root::BrownoutDetector,
-    bus: &mut oer_soc_espressif_esp32s31_hal::system::boot::AnalogBusOn<'_>,
+    detector: &mut oer_soc_espressif_esp32s31_root::BrownoutDetector,
+    bus: &mut oer_soc_espressif_esp32s31_root::boot::AnalogBusOn<'_>,
     deadline: &oer_soc_espressif_family_boot::wait::BootDeadline<'_, C>,
 ) -> Result<(), oer_soc_espressif_family_boot::BootFailure> {
     brownout::apply(detector, bus.master(), &BROWNOUT, deadline)

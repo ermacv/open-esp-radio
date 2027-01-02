@@ -6,20 +6,22 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_air::{
-    Joining, Levels, Overlap, Rates, Sent, Way, Widening, block_acks, joining, levels, sent_by,
+    Heard, Joining, Levels, Overlap, Rates, Sent, Told, Way, Widening, between, block_acks,
+    joining, levels, sent_by, told,
 };
 use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation};
 use oer_lab_records::{
     claims::spectrum::{self, Emits},
     laptop::{LaptopBeacons, LaptopCoexistence, LaptopName, LaptopNetwork, LaptopOperation},
-    phone::{PhoneJoined, PhoneOperation},
+    phone::{PhoneJoined, PhoneKey, PhoneOperation},
     readiness::{LAPTOP, OBSERVER, ROUTER},
     router::{
-        CAPTURE_OCTETS, CaptureWidth, HeldRate, ManagementProtection, RouterChannelWidth,
-        RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity, RouterStation,
+        CAPTURE_OCTETS, CaptureWidth, HeBasicSet, HeldRate, ManagementProtection,
+        RouterChannelWidth, RouterCoexistence, RouterFormat, RouterOperation, RouterSecurity,
+        RouterStation, RouterToldNetwork,
     },
     second_router::{SecondServe, SecondState},
-    station::{StationAddress, StationProfile, StationSecurity},
+    station::{StationAddress, StationPower, StationProfile, StationSecurity, StationTells},
     station_link::StationLink,
 };
 use oer_protocols_ieee802_wire::Eui48;
@@ -47,6 +49,11 @@ pub const NEEDS: [Need; 3] = [
 const WIDE_ON: Ghz2_4Channel = match Ghz2_4Channel::new(CHANNEL, ChannelWidth::Mhz40Below) {
     Ok(channel) => channel,
     Err(_) => panic!("channel 13 has one below it"),
+};
+/// Those of a network of 20 MHz with the laptop, which goes from the one channel to the other.
+pub const MOVING_NEEDS: [Need; 3] = {
+    let [router, air] = WIDE_NEEDS;
+    [router, air, Need::Exclusive(LAPTOP)]
 };
 pub const WIDE_NEEDS: [Need; 2] = [
     Need::Exclusive(ROUTER),
@@ -76,14 +83,21 @@ const WHOLE_REQUEST: u16 = 512;
 const SERVED: Duration = Duration::from_secs(120);
 const READY: Duration = Duration::from_secs(30);
 const END: Duration = Duration::from_secs(40);
-/// How long the phone may take for what a person does in its settings.
-const TAPS: Duration = Duration::from_secs(120);
+/// How long the phone may take for a join, which has 60 s, or a forgetting.
+const TAKES: Duration = Duration::from_secs(90);
 
 /// A network of the router's, its name and its passphrase drawn for the case. Neither is printed or kept.
 pub struct Network {
     name: String,
     passphrase: String,
     another: String,
+}
+
+/// Whether the router answers questions of names on a network.
+#[derive(Clone, Copy, Debug)]
+pub enum Names {
+    Served,
+    TakenAway,
 }
 
 impl Network {
@@ -109,7 +123,7 @@ impl Network {
             RouterSecurity::Wpa2(ManagementProtection::Offered),
             RouterFormat::NonHt,
         );
-        network.applied_on(cx, "neighbour", SECONDARY, of_it, None)?;
+        network.applied_on(cx, "neighbour", SECONDARY, of_it, (None, None))?;
         Ok(network)
     }
 
@@ -145,6 +159,45 @@ impl Network {
         Ok((network, identifier))
     }
 
+    /// Two of HE in one set of BSSIDs, joined by their `security`: the one whose beacons tell of both, and the told one.
+    pub fn telling(
+        cx: &mut Cx<'_>,
+        tells: RouterSecurity,
+        told: RouterSecurity,
+    ) -> Result<(Self, Self), Failure> {
+        let (first, second) = (Self::drawn()?, Self::drawn()?);
+        let format = RouterFormat::He {
+            width: RouterChannelWidth::Mhz20,
+            basic: HeBasicSet::To7,
+        };
+        let network = RouterToldNetwork {
+            ssid: second.name.clone(),
+            passphrase: second.passphrase.clone(),
+            security: told,
+        };
+        let of_it = (tells, format);
+        first.applied_on(cx, "a-set", CHANNEL, of_it, (None, Some(network)))?;
+        Ok((first, second))
+    }
+
+    /// The router forgets where the station at `address` is, by the operation `name`.
+    pub fn forgets(cx: &mut Cx<'_>, name: &str, address: Ipv4Addr) -> Result<(), Failure> {
+        let request = RouterOperation::ForgetStation { address };
+        let given = cx
+            .operate(name, Operation::Router { request })?
+            .finished(READY)?;
+        cx.measure(name, given.result);
+        Ok(())
+    }
+
+    /// The told one of them ends, and the other goes on.
+    pub fn told_ends(cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let request = RouterOperation::EndToldNetwork;
+        cx.operate("told-network-ends", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
     /// The network of this name and passphrase is joined by `security` from here on, by the operation `name`.
     pub fn joined_by(
         &self,
@@ -154,6 +207,18 @@ impl Network {
     ) -> Result<(), Failure> {
         let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
         self.applied(cx, name, (security, format), None)
+    }
+
+    /// The network of this name and passphrase, joined by `security`, goes to [`SECONDARY`]: its stations are left behind, and
+    /// find it there.
+    pub fn moves(
+        &self,
+        cx: &mut Cx<'_>,
+        name: &str,
+        security: RouterSecurity,
+    ) -> Result<(), Failure> {
+        let format = RouterFormat::Ht(RouterChannelWidth::Mhz20);
+        self.applied_on(cx, name, SECONDARY, (security, format), (None, None))
     }
 
     /// One of a fresh name, which the router does not serve yet.
@@ -168,7 +233,8 @@ impl Network {
         (security, format): (RouterSecurity, RouterFormat),
         password_identifier: Option<String>,
     ) -> Result<(), Failure> {
-        self.applied_on(cx, name, CHANNEL, (security, format), password_identifier)
+        let more = (password_identifier, None);
+        self.applied_on(cx, name, CHANNEL, (security, format), more)
     }
 
     fn applied_on(
@@ -177,7 +243,7 @@ impl Network {
         name: &str,
         channel: u8,
         (security, format): (RouterSecurity, RouterFormat),
-        password_identifier: Option<String>,
+        (password_identifier, told): (Option<String>, Option<RouterToldNetwork>),
     ) -> Result<(), Failure> {
         cx.operate(
             name,
@@ -191,6 +257,7 @@ impl Network {
                     security,
                     coexistence: RouterCoexistence::Ignored,
                     forward_host: Some(this_host()?),
+                    told,
                 },
             },
         )?
@@ -216,6 +283,8 @@ impl Network {
                         channel: CHANNEL,
                         security: StationSecurity::Wpa2,
                         address: StationAddress::Dhcp,
+                        power: StationPower::Awake,
+                        tells: StationTells::Events,
                     },
                 },
             },
@@ -303,6 +372,41 @@ impl Network {
         Ok(())
     }
 
+    /// The router's server answers questions of names there, and a lease from here on names it; or no more.
+    pub fn answers_for_names(&self, cx: &mut Cx<'_>, names: Names) -> Result<(), Failure> {
+        let (name, serve) = match names {
+            Names::Served => ("names-served", true),
+            Names::TakenAway => ("names-taken-away", false),
+        };
+        let request = RouterOperation::StationNames { serve };
+        cx.operate(name, Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
+    /// The router drops without a word what it would carry to the station at `address` and from it, and ends that by
+    /// itself once `lasts` is over.
+    pub fn unreaches(
+        &self,
+        cx: &mut Cx<'_>,
+        address: Ipv4Addr,
+        lasts: Duration,
+    ) -> Result<(), Failure> {
+        let seconds = u16::try_from(lasts.as_secs()).unwrap_or(u16::MAX);
+        let request = RouterOperation::StationUnreached { address, seconds };
+        cx.operate("station-unreached", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
+    /// The router has nothing left of [`Self::unreaches`]: it says so behind a look.
+    pub fn reaches(&self, cx: &mut Cx<'_>) -> Result<(), Failure> {
+        let request = RouterOperation::StationReached;
+        cx.operate("station-reached", Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
     /// What the router says of the link of `station`.
     pub fn link(cx: &mut Cx<'_>, name: &str, station: Eui48) -> Result<StationLink, Failure> {
         let mac = text(station);
@@ -364,16 +468,16 @@ impl Network {
         Ok(counts)
     }
 
-    /// The stand's phone joins it, through its settings, and has this address. Its screen has to be unlocked. The
+    /// The stand's phone is offered it, a network of WPA3, joins it by itself and has this address. The
     /// phone's answer, which the run keeps, says the network's name.
     pub fn joined_by_the_phone(&self, cx: &mut Cx<'_>) -> Result<Ipv4Addr, Failure> {
         let request = PhoneOperation::Join {
             ssid: self.name.clone(),
-            passphrase: Some(self.passphrase.clone()),
+            by: PhoneKey::Wpa3(self.passphrase.clone()),
         };
         let given = cx
             .operate("phone-joins", Operation::Phone { request })?
-            .finished(TAPS)?;
+            .finished(TAKES)?;
         serde_json::from_value::<PhoneJoined>(given.result)
             .map_err(|error| error.to_string())
             .and_then(|joined| {
@@ -391,7 +495,7 @@ impl Network {
             ssid: self.name.clone(),
         };
         cx.operate("phone-forgets", Operation::Phone { request })?
-            .finished(TAPS)?;
+            .finished(TAKES)?;
         Ok(())
     }
 
@@ -580,9 +684,21 @@ impl Listens {
         Self::kept_by_the_observer(cx, name, (width, WHOLE_REQUEST))
     }
 
+    /// It ends: what the beacons of a set say of each of `networks`, in their order.
+    pub fn ends_with_told(self, networks: [&Network; 2]) -> Result<[Option<Told>; 2], Failure> {
+        let octets = self.octets()?;
+        let [first, second] = networks.map(|network| told(&octets, network.name.as_bytes()));
+        Ok([first.map_err(cut)?, second.map_err(cut)?])
+    }
+
     /// It ends: how the network widened under the link of `station`, by a capture whose beacons are whole.
     pub fn ends_with_widening(self, station: Eui48) -> Result<Widening, Failure> {
         Widening::of(&self.octets()?, station).map_err(cut)
+    }
+
+    /// It ends: each frame of `station` and to it.
+    pub fn ends_with_frames(self, station: Eui48) -> Result<Vec<Heard>, Failure> {
+        between(&self.octets()?, station).map_err(cut)
     }
 
     /// It ends: what `station` did for the networks that overlap its own.

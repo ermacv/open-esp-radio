@@ -151,7 +151,7 @@ fn a_link_that_does_not_stand_yet_goes_along_with_the_port() {
             let on = match &world.station.state {
                 State::Associated(Associated {
                     member,
-                    link: Link::Handshake(_),
+                    link: Link::Rsn(_, RsnStep::Handshake(_)),
                 }) if !confirming => {
                     let widest = member.peer.associated.widest(member.channel.channel());
                     assert_eq!(member.bss.widest, widest);
@@ -159,7 +159,7 @@ fn a_link_that_does_not_stand_yet_goes_along_with_the_port() {
                 }
                 State::Associated(Associated {
                     member,
-                    link: Link::Connected(connected),
+                    link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
                 }) if confirming && !connected.stands() => member.channel,
                 _ => panic!("the link does not stand yet"),
             };

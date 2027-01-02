@@ -171,9 +171,9 @@ builds it with `Reported`. `WhenBroken::hold` holds a built bundle's record to t
 [`cargo fw`](../../../tools/fw/README.md).
 
 App builds report frame sizes, panic inventories, stack bounds, the
-bootstrap-stack bound and placement. The panic thresholds produce
-warnings under every enforcement policy. Missing or
-malformed panic-budget metadata is a configuration error.
+bootstrap-stack bound and placement. A panic that a root reaches fails the
+build, but for the number that a probe of a panic states
+(`panic-budget`); a malformed declaration is a configuration error.
 Unused-hart containment applies even when optional checks
 are reported or absent. `[package.metadata.open-radio.harts]`
 ([below](#the-harts-and-their-stacks)) names the harts
@@ -203,13 +203,6 @@ The chip profile's boot kind selects the pipeline:
 | `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table the image pipeline writes from the vendor SDK's rows, the `ota_0` selection |
 | `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them where the chip's boot chain reads them; the ROM is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `soc/<vendor>/<soc>/facts/peer.toml` |
 
-An application package names the highest hot level it takes,
-`[package.metadata.open-radio] hot = N` (1 to 3, the levels `#[hot(N)]`
-takes; absent, none). A probe declares it the same way. The pipeline
-passes it to the image linker, which places those levels in SRAM
-([placement and stacks](../linker/README.md#placement-and-stacks)); the image's
-record (`report.json`) gives each level's bytes as the section `.hot.<N>.text`.
-
 A probe says `[package.metadata.open-radio] flash-window = "open"` where its program reads the
 flash's window. Without the key, and in every example and every image of a scenario, whose build
 refuses it, the window is closed to the program on every hart: the program lies in the PSRAM and has nothing
@@ -218,7 +211,8 @@ there, and a load from the window is an access fault that the next start tells
 
 An application package with a radio names the numbers of the radio's memory,
 `[package.metadata.open-radio.radio]`, whose form is [`build/image/radio`](../radio/src/lib.rs)'s: the
-receive window, the longest chain, when the next one is gathered, the ring. The pipeline hands them
+receive window, the longest chain, when the next one is gathered, the ring, and of an access point the
+`clients` that it has places for. The pipeline hands them
 to the runtime's build in `OER_RADIO`, over whatever the environment has, and the recipe of the package that
 puts the radio together renders them as constants. An image that names none gets a word by which that recipe
 refuses. What does not go through the pipeline has its numbers in `.cargo/config.toml`.
@@ -277,9 +271,9 @@ The link's part `link.x` selects the strict sections after `.isr.text`,
 `.critical.rodata`, `.critical.data` and `.critical.bss`; with none
 selected the second link is the first. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
-and analysis inputs, and `link.x` selects exactly
+and analysis inputs (what the role's runner told among them, where the image asks for its path), and `link.x` selects exactly
 the placement record's sections. A link Cargo reports Fresh runs no linker: the record
-and parts (`image.x`, `link.x`) the last build left in the output, read before the build
+and the parts (`link.x` and the lists of the path) the last build left in the output, read before the build
 empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
@@ -288,7 +282,7 @@ always runs before encoding. The existing interrupt check remains final.
 
 `cargo fw probe <package>` supplies the same specification, with the harts
 the probe declares, and uses the same fingerprint check and single rebuild. It keeps `image-linker.toml`,
-the two parts (`image.x`, `link.x`) and `strict-placement.toml` in
+`link.x` and `strict-placement.toml` in
 `target/fw/probes/<package>/`; compilation stays in the separate
 `target/fw-probe/` cache with `cfg(oer_probe)`. Cargo's executable artifacts,
 including Fresh binaries, identify which linked ELFs carry the runtime
@@ -369,9 +363,34 @@ bootstrap jumps. An image whose `.text` runs where it is loaded has no such sect
 The sections lie behind the DMA memory in the SRAM, in the order of the link's rows. What does not fit
 fails the link by the region's overflow, and the image linker names the sections that the image put
 there. The checks hold each section to the place that the image gave it. Strict code and its tables need no copy of
-their own in a section that lies in the SRAM: `runtime-hot-reach.txt` says which of them lie there by
+their own in a section that lies in the SRAM: `runtime-sram-reach.txt` says which of them lie there by
 the image's word alone, with the octets of the code, since an image that takes the word back gets them
 into its strict sections.
+
+## The path of a role's frames
+
+What runs for each frame lies together, in the order in which it runs, and the part of it that costs the most
+lines of the code's cache lies in the SRAM. An image asks for it, naming its role and the SRAM that it gives:
+
+```toml
+[package.metadata.open-radio]
+path = { of = "station", sram = 10240 }
+```
+
+`of` is what a program says that it `plays` in `[[package.metadata.passes]]` of its package. Each build compiles
+that program with the numbers of this image's radio (in `target/passes/<image>`) and starts for it the host tool
+that the table names by `runs-by`, which tells what ran ([path](../path/README.md)). The image linker
+then finds these functions in its first link and writes the two lists that the second one takes,
+`path-in-sram.x` and `path-in-order.x`. No file of the tree holds a name.
+
+`sram = 0` is the order alone. The octets are counted by the first link; a call out of the SRAM is longer than one
+within the code, so the section may be a hundred octets above what was asked, and `runtime-path.txt` has
+the octets of the last link. That report also has the share of what runs that has a place, every function that the image
+does not show, and the cases of the role that the image has no room for, with what ran in their place.
+
+The build stops where the role has no such program, where its runner fails, and where of no case of the role 90 % of the
+octets that run have a place: the program and the image have then grown apart. An image that leaves out a part of the role,
+TCP for one, shows its other cases whole. The report has the share of each case. A probe plays no role and is refused the key.
 
 ## Boot chain
 
@@ -437,7 +456,7 @@ The separate frame reports list counts, current frames, ceilings, spare bytes
 and reasons, including warnings or configuration errors. This report changes no compiler
 flags, frame coverage, IRQ guards, stack allocations or stack bounds.
 
-The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml`, one for
+The policy is a chip's `soc/<vendor>/<soc>/decisions/stack.toml`, one for
 every image. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that
@@ -615,7 +634,16 @@ wrapper preserves Cargo artifact hashes and the image compiler flags.
 `rustc-dev` is a component of the pinned toolchain for both host and chip CI.
 
 CI uploads the `*.txt` and `*.json` reports of every image it builds as its
-run's `image-reports` artifact, also when a later build fails.
+run's `image-reports` artifact, also when a later build fails, with their pages.
+
+Each image has its record as a page too, `report.html`: no script, nothing loaded. It begins with
+what calls for attention, computed from the record alone (`build/image/report/src/attention.rs`): what is
+to be mended (a gate that does not pass, a panic by its function, a warning), what stands at nine tenths
+of its limit or more, and the three largest copies in a loop of a level's task, frames, futures and
+functions. It has every copy of 128 octets and more with its line. `cargo fw` writes the page to begin with, `target/fw/index.html`, over the images that
+lie there at both levels, with how much of each is to be mended and near its limit, the size, the memory,
+the gates and the commit, and the page of the passes. Each page fits a screen of 360 px: a row of a table
+is a block there, and a name that is shortened is whole under a touch.
 
 Compiler facts are an input of the link. The wrapper writes each crate's
 taken sidecar before code generation and, beside the output of a crate
@@ -674,7 +702,7 @@ name their stacks and pin their ROM inputs.
 ## Exclusion
 
 Build exclusion has one mechanism, the foundation's file lock
-(`oer_os_process::lock::FileLock`, shared or exclusive): one build at a
+(`oer_host_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
 build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build

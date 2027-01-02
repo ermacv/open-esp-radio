@@ -6,13 +6,14 @@ use oer_portable_crypto_contracts_engine::curve::{
     self, FieldElement, Kind, LEN, MAP_LEN, Point, Request, Scalar, Step,
 };
 use oer_portable_machine_riscv::HartCycles;
+use oer_portable_memory_placement::pinned;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccEngine, EccStop, RawStatus};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 use crate::image::{EccDone, Told};
 
@@ -104,12 +105,11 @@ async fn ask<'s, S: Step<Lent<'s> = ()>>(
             None => core::future::pending().await,
         }
     };
-    let Either::First(completion) = select(
-        engine.start(step.ask((), &Asker).into_operation()).ended(),
-        limit,
-    )
-    .await
-    else {
+    let first = {
+        pinned!(ended = engine.start(step.ask((), &Asker).into_operation()).ended());
+        select(ended, limit).await
+    };
+    let Either::First(completion) = first else {
         return Err(Operated::LetGo);
     };
     let taken = pace.cycles.sample().since(start);

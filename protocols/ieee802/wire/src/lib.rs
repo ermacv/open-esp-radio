@@ -123,6 +123,45 @@ impl IndividualAddress {
     }
 }
 
+/// The addresses of a station's two interfaces, made of one: the first, and a locally administered one beside it. They
+/// differ by their making, which changes one bit of the first, so whoever has them never asks.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TwoAddresses {
+    first: IndividualAddress,
+    local: IndividualAddress,
+}
+
+impl TwoAddresses {
+    /// `first`, and the one made of it: its U/L bit set, or where that is set, the next bit of the first octet changed.
+    /// Neither bit is the group's.
+    ///
+    /// SOURCE: IEEE Std 802-2014, 8.2.2 (the I/G and U/L bits).
+    pub const fn of(first: IndividualAddress) -> Self {
+        const UNIVERSAL_LOCAL: u8 = 0x02;
+        const BESIDE_LOCAL: u8 = 0x04;
+        let [octet, b, c, d, e, f] = first.get().octets();
+        let changed = if octet & UNIVERSAL_LOCAL == 0 {
+            octet | UNIVERSAL_LOCAL
+        } else {
+            octet ^ BESIDE_LOCAL
+        };
+        Self {
+            first,
+            local: IndividualAddress(Eui48::new([changed, b, c, d, e, f])),
+        }
+    }
+
+    /// The one that they were made of.
+    pub const fn first(self) -> IndividualAddress {
+        self.first
+    }
+
+    /// The one beside it.
+    pub const fn local(self) -> IndividualAddress {
+        self.local
+    }
+}
+
 /// Why an individual address cannot identify a protocol interface.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum IndividualAddressError {
@@ -155,6 +194,13 @@ impl GroupAddress {
             Eui48Kind::Group(address) => Some(address),
             Eui48Kind::Individual(_) => None,
         }
+    }
+
+    /// An address of the block that is IANA's: 01-00-5E and `last`.
+    ///
+    /// SOURCE: RFC 9542, 2.1.1.
+    pub const fn of_iana([a, b, c]: [u8; 3]) -> Self {
+        Self(Eui48::new([0x01, 0x00, 0x5e, a, b, c]))
     }
 
     /// The address, of either kind.
@@ -309,6 +355,19 @@ mod tests {
                 IndividualAddress::for_interface(address).map(IndividualAddress::get),
                 Ok(address)
             );
+        }
+    }
+
+    #[test]
+    fn the_address_beside_another_is_an_individual_one_and_never_the_same() {
+        for octet in (0..=u8::MAX).step_by(2) {
+            let first = IndividualAddress::new(Eui48::new([octet, 1, 2, 3, 4, 5])).unwrap();
+            let two = TwoAddresses::of(first);
+            assert_eq!(two.first(), first);
+            assert_ne!(two.local(), first);
+            assert_eq!(IndividualAddress::new(two.local().get()), Some(two.local()));
+            let [local, ..] = two.local().get().octets();
+            assert_eq!(local & 2, 2, "{octet:#04x} beside it is a local one");
         }
     }
 

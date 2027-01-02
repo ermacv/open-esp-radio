@@ -2,7 +2,7 @@
 //! their frames, the network, and a controller that hears nothing.
 //!
 //! Each program of the passes includes this file, and says in its parent module what its port lends:
-//! `Room` and `Lent`, and the `MSDU` of its buffers.
+//! `Room` and `Lent`, the `MSDU` of its buffers, and how many `CLIENTS` and `PEERS` its engine has places for.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -30,11 +30,7 @@ use oer_protocols_ieee80211_wire::management::DialogToken;
 use oer_protocols_ieee80211_wire::qos::{Tid, WmmUserPriority};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
-use super::{MSDU, PortLent, PortRoom};
-
-/// The product's access point's.
-pub(crate) const CLIENTS: usize = 15;
-pub(crate) const PEERS: usize = CLIENTS + 1;
+use super::{CLIENTS, MSDU, PEERS, PortLent, PortRoom};
 
 pub(crate) const OWN: [u8; 6] = [2, 0, 0, 0, 0, 1];
 /// Somebody behind the access point's network.
@@ -240,8 +236,10 @@ impl Sends<PortRoom, PEERS, MSDU> for Network {
         }
     }
     fn left(&mut self, _: Peer<PEERS>) {}
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        core::mem::replace(&mut self.raised, QueueSet::EMPTY)
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        for queue in core::mem::replace(&mut self.raised, QueueSet::EMPTY).each() {
+            into.insert(queue);
+        }
     }
     type Way<'n>
         = &'n mut Self

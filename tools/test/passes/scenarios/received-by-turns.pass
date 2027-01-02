@@ -1,0 +1,9 @@
+scenario received-by-turns
+of access point
+
+there
+  clients 1 2 4 8 15
+
+go
+  each client sends 1 4 8 32 datagrams by turns
+  program reads

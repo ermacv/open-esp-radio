@@ -1,7 +1,7 @@
 //! The port's transmit device: the book's [`Device`] over the MAC's
 //! transmit queues and the installation's buffers.
 //!
-//! The book (`oer-soc-espressif-family-radio-ieee80211-transmit-book`) keeps the
+//! The book (`oer-protocols-ieee80211-transmit-book`) keeps the
 //! order of the buffers and lends the device for each call; the device
 //! writes the buffers and the queues and keeps what only its hardware
 //! holds, in its place ([`TxAir`]): the chain each queue carries. What each
@@ -138,15 +138,15 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceRole, Ppdu, RemainingLifetime, Seal, Sent, Signal, Single, SingleEnd, SingleOutcome,
     SinglePpdu, SingleResponse, SingleWent, TxOutcome, VifRole,
 };
+use oer_protocols_ieee80211_transmit_book::{
+    AirIs, Device, DeviceTypes, Ended, Laid, Linked, Linking, Links, Next, Rests, Settled,
+};
 use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
 };
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Device, DeviceTypes, Ended, Laid, Linked, Linking, Links, Next, Rests, Settled,
-};
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
 use bound::Bound;
 pub use bound::TxTime;
@@ -202,9 +202,9 @@ pub enum NoDenial {}
 /// The one that is told of an anomaly: the core that owns the port's life,
 /// which answers with its stop.
 pub trait TxIndication {
-    /// The hardware did what it must not; the observation is the device's
-    /// diagnostic ([`TxAir::anomaly`]).
-    fn raise(&mut self);
+    /// The hardware did what it must not: what was `observed` goes to the port's record, and
+    /// nothing is decided by it.
+    fn raise(&mut self, observed: TxAnomalyRecord);
 }
 
 /// What the hardware did that it must not.
@@ -217,7 +217,7 @@ pub enum TxAnomaly {
     NoEnd,
 }
 
-/// The device's diagnostic of an anomaly: what was observed, on which
+/// An anomaly as the port's record has it: what was observed, on which
 /// queue.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct TxAnomalyRecord {
@@ -428,22 +428,10 @@ pub struct TxLaid<const BYTES: usize> {
     psdu: TxPsdu<BYTES>,
 }
 
-/// The last anomaly of an opening. Its tag is nought where there was none ([`Air`]).
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum LastAnomaly {
-    None,
-    Was(TxAnomalyRecord),
-}
-
-/// The device's place for the MAC's opening: each queue's air and the
-/// diagnostic of the last anomaly. The right to the queues is the open MAC's,
+/// The device's place for the MAC's opening: each queue's air. The right to the queues is the open MAC's,
 /// which lends them to the device for each call ([`TxQueues`]).
 pub struct TxAir<C, const N: usize> {
     queues: [Air<C, N>; TX_QUEUES],
-    /// The last anomaly: a record for [`Self::anomaly`], which no
-    /// transition reads.
-    anomaly: LastAnomaly,
     /// The diagnostic of what ended without a completion's word: no transition reads it.
     counts: TxCounts,
 }
@@ -470,7 +458,6 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
             const {
                 Self {
                     queues: [const { Air::Free }; TX_QUEUES],
-                    anomaly: LastAnomaly::None,
                     counts: TxCounts {
                         timed_out: 0,
                         edge_missed: 0,
@@ -564,15 +551,6 @@ impl<C: Copy, const N: usize> TxAir<C, N> {
     /// What ended in this opening without a completion's word.
     pub fn counts(&self) -> TxCounts {
         self.counts
-    }
-
-    /// The last thing the hardware did in this opening that it must not:
-    /// the diagnostic record, which the reset leaves.
-    pub fn anomaly(&self) -> Option<TxAnomalyRecord> {
-        match self.anomaly {
-            LastAnomaly::None => None,
-            LastAnomaly::Was(record) => Some(record),
-        }
     }
 }
 
@@ -750,11 +728,10 @@ where
         R: TxIndication,
     {
         self.becomes(Air::UntilReset { chain, sent });
-        self.parts.air.anomaly = LastAnomaly::Was(TxAnomalyRecord {
+        self.parts.indication.raise(TxAnomalyRecord {
             queue: self.queue,
             observed,
         });
-        self.parts.indication.raise();
     }
 }
 

@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 use oer_tools_test_layers::is_a_request;
 use proc_macro2::{Span, TokenStream, TokenTree};
 use syn::{Attribute, ReturnType, Type, spanned::Spanned, visit::Visit};
@@ -33,7 +33,7 @@ const REASON_ENUMS: &[(&str, &str)] = &[
         "FaultReason",
     ),
     (
-        "soc/espressif/esp32s31/hal/src/radio/domain/transaction.rs",
+        "soc/espressif/esp32s31/root/src/radio/domain/transaction.rs",
         "FaultReason",
     ),
 ];
@@ -41,7 +41,7 @@ const REASON_ENUMS: &[(&str, &str)] = &[
 // Numeric codecs without a reason enum: every numeric arm in their next-boot
 // name decoder is inventoried, including payload/operation subcodes.
 const REASON_DECODERS: &[(&str, &str)] = &[(
-    "soc/espressif/esp32s31/hal/src/radio/domain/transaction/record.rs",
+    "soc/espressif/esp32s31/root/src/radio/domain/transaction/record.rs",
     "report_fault",
 )];
 
@@ -803,7 +803,7 @@ fn image_file(path: &str) -> bool {
 
 /// The packages below the images that end the chip on their behalf.
 const PLATFORM: [&str; 5] = [
-    "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/platform",
     "soc/espressif/esp32s31/composition",
     "soc/espressif/family/platform/runtime",
     "soc/espressif/family/platform/bootstrap",
@@ -1807,7 +1807,7 @@ fn common_retained_classes_match_the_registry_vocabulary() {
 
 #[test]
 fn free_function_codecs_keep_their_numeric_reason_inventory() {
-    let file = "soc/espressif/esp32s31/hal/src/radio/domain/transaction/record.rs";
+    let file = "soc/espressif/esp32s31/root/src/radio/domain/transaction/record.rs";
     let source = "fn report_fault() { match 2 { 1 => (), 2 => (), _ => () } }";
     let mut scanner = Scanner {
         file,

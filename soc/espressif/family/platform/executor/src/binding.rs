@@ -12,7 +12,7 @@ use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, Platform};
 /// A chip binding: the platform port the executor runs over, its storage
 /// and its one waker vtable. Only [`bind!`](crate::bind) implements it.
 pub trait Binding: Sized + 'static {
-    /// The chip HAL's implementation of the platform contracts.
+    /// The chip's platform's implementation of the platform contracts.
     type Port: ExecutorPlatform<Counter: oer_ip_espressif_systimer_access_order::CounterLatch>
         + Platform;
     /// The binding's one storage of the port's owned blocks.
@@ -62,7 +62,7 @@ impl<P: ExecutorPlatform> Storage<P> {
 /// ```ignore
 /// /// The ESP32-S31's executor binding.
 /// pub struct Esp32s31 { _private: () }
-/// oer_soc_espressif_family_platform_executor::bind!(Esp32s31, oer_soc_espressif_esp32s31_hal::system::platform::Port, level pend oer_soc_espressif_esp32s31_hal::system::platform::TaskPend<0>);
+/// oer_soc_espressif_family_platform_executor::bind!(Esp32s31, oer_soc_espressif_esp32s31_platform::Port, level pend oer_soc_espressif_esp32s31_platform::TaskPend<0>);
 /// ```
 #[macro_export]
 macro_rules! bind {

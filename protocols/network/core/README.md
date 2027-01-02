@@ -1,14 +1,14 @@
 # oer-protocols-network-core
 
 A sans-IO network core with one owner: IPv4, ARP, UDP, TCP,
-a DHCPv4 client or server and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
+a DHCPv4 client or server, the lookup of names and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
 work back as values. It awaits nothing, holds no waker and places no memory.
 
 The core takes values and gives values. Work is chosen before it exists:
 `demands` lists what is ready, with its peer, flow and priority, without building
 a frame. `idle` says, with no walk of the running chains, that the list is
 certainly empty: no ARP reply, echo reply or DHCP message of the client's or the
-server's owed, no connection that has something to send, no running chain
+server's owed, no question of a name, no connection that has something to send, no running chain
 with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
@@ -120,6 +120,19 @@ nobody holds a right to a result, and a socket whose ends are not all told is no
 socket's `Ends`, which outlive its close. A socket opened again in the same core slot has another serial, so an
 earlier socket's `Ends` tells none of its ends.
 
+**A running work is on its neighbor's chain too**: those of its socket that go through the same entry of the neighbor
+table, and the broadcasts on one of their own. A work protects its neighbor's entry, so the entry's index names the
+chain for as long as anything is on it, and each socket has a place for the first of every entry. So a port with a link
+for each station, an access point's, is served without a walk past the others: behind a datagram that went to a station
+comes the next one on that chain, whatever lies between them in the order of acceptance, and only a buffer for another station
+looks its entry up. **The port is told how many wait for that station** (`More`), which is the difference of two numbers on the
+chain and is kept nowhere; one that ended amid the chain is counted until the first is past it. A station that is known by several
+addresses has a chain for each, and they go one behind the other.
+
+**Headers are remembered by the remote**, as many as there are neighbors, each in the place of its address's last bits. A
+datagram to a remote that is not there, or whose headers hold no more, is made as the first was and takes the place:
+nothing is refused for want of one. They hold while our address and the neighbor table are as they were.
+
 **Who goes next is asked of those who have something.** The walk of `demands` asks once whether any control work may be
 there, and begins at the datagrams where there is none: a run of them has none before each of its frames. A socket has
 work if its running chain has a head. A connection has a note (`tcp/noted.rs`), and the table their number: its places
@@ -205,6 +218,11 @@ another station's, the router's first of all. So every known neighbor is past
 its life there, and an ARP reply owed to the link before is dropped. A datagram
 or a connection that needs a neighbor asks once more, from the first request
 on, and ends as ever if nobody answers: one exchange a link is the price.
+
+An access point may not let a station's data pass in the first moment of a link,
+and the station cannot see that. So a question that first goes within 250 ms of
+a link, and has no answer, is repeated once after 250 ms. That one is beside the
+three, and the others follow a second apart.
 
 The client has no address conflict detection: an offered address is bound
 on its ACK without an ARP probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no
@@ -453,8 +471,8 @@ a block itself.
 
 Not here:
 
-- a faster growth than Reno's: RFC 9438 (CUBIC). From 20 ms of round trip on it is the
-  window and not the finding of losses that makes a lossy path slow;
+- a faster growth than Reno's: RFC 9438 (CUBIC). With windows of some hundred segments it grows
+  as Reno does, and is some tenth faster on a way that loses;
 - the telling of a segment that came twice (RFC 2883). A peer's is read;
 - the undoing of a reduction that was for nothing (F-RTO, RFC 5682; Eifel, RFC 4015).
 
@@ -532,15 +550,34 @@ says of it.
 | `WindowBlocks`: `connect`, `accept`, `ListenOptions::window` | the blocks of this connection's window, up to `CELLS` |
 | `ListenOptions::waiting` | a listener's handshakes and connections nobody accepted yet: nobody says |
 | `SEGMENTS` | segments under way at once: `BLOCKS` at least, and more for peers whose segments are smaller than a block |
-| `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window. At 125 Mbit/s a round trip of 10 ms takes 156 KB of each |
+| `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window: "How fast a long way is", below |
 
 What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
-retransmission timeout, three segments for the first window, 500 ms between two
+retransmission timeout, ten segments for the first window, 500 ms between two
 challenges.
 
 A connection's place takes about 580 octets, a handle for each of its blocks and 16 for
 each of its `SEGMENTS`;
 a pair at rest takes 32, and a handshake about 150.
+
+### How fast a long way is
+
+**A stream's speed over the Internet is its memory**: no more is under way in a round trip than
+the blocks it was given, `BLOCKS` of them where we send and the window where we receive. A program that downloads says
+so many for that connection as its way asks for.
+
+Mbit/s of a stream over a line of 60, by the blocks and the round trip, as two cores have it in memory:
+
+| Round trip | 16 | 32 | 48 | 64 | 128 | 256 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 ms, a home | 25 | 49 | 53 | 53 | 53 | 53 |
+| 20 ms, a server near by | 8 | 16 | 23 | 29 | 45 | 45 |
+| 50 ms | 3.5 | 7 | 10 | 13 | 22 | 32 |
+| 100 ms, another continent | 2 | 3.5 | 5 | 7 | 11 | 17 |
+| the blocks, of 1 536 octets | 24 KB | 48 KB | 72 KB | 96 KB | 192 KB | 384 KB |
+
+A board has the same: with 48 blocks it sent 19.6 Mbit/s over 25 ms and 7.9 over 64, and with a window of 32 it received 14.9 over 25.
+Past what the line carries in a round trip more blocks bring nothing.
 
 ### What a stranger may do
 
@@ -569,7 +606,12 @@ Each is signed at its site with its reason.
 - A round trip of a repeated segment says nothing while none is known (RFC 8985, 6.2,
   step 2, has no word for it).
 - Neither ECN (SHLD-8) nor timestamps (SHLD-4) are offered.
+- The time to live is 64 and no setting (MUST-49).
+- There are no source routes (MUST-51 to MUST-53).
 - One acknowledgement a turn, where SHLD-19 has one for each second segment.
+- A stream begins with ten segments (RFC 6928) and grows by up to four for an
+  acknowledgement, where RFC 5681 has three and one. A beginning that lost some is
+  followed by careful ones.
 
 ### The stores
 
@@ -599,6 +641,93 @@ peer of.
 - **The announced edge never moves left** (RFC 9293, 3.8.6, SHLD-14), and never
   past what the cells hold. The pool reserves nothing for it: a text that finds no
   block is dropped, and the peer sends it again.
+
+## The addresses of a name
+
+A core may look names up (DNS, RFC 1034 and 1035): `CoreBrand::with_names` lends it the
+table of its questions, `Names`, and gives an `Asker` for each of the table's places. It is a
+parameter of the core, `N`: `NoNames`, the default, is empty. The table's type does not
+say how many places it has, so the networks of an image share one.
+
+**An asker has one question at a time**, and its place is its own: no question is refused, and
+none waits for another's. `look_up` takes it, and gives up the one before; `looked` gives its end once:
+four `Addresses` at most, in the server's order, and for how long they hold, or `NoAddresses`.
+
+| `NoAddresses` | When |
+| --- | --- |
+| `NoSuchName`, `NoAddress` | the server says that there is no such name, or that it has no address of this kind |
+| `Failed` | servers answered, each with a failure of its own |
+| `Silent` | no server answered |
+| `TooLong` | the answer was cut short |
+| `NoServers` | the interface has its address, and no server |
+| `Local` | the name ends in `.local` or `.localhost`, which no server is asked for |
+| `Retired` | the network ended |
+
+**It is a stub resolver** (RFC 1123, 6.1.3.1): it asks the servers of the lease to look further, or, where
+nobody leases the address, those that the composition gave. Without an address yet the question waits; another
+address begins it anew, with the servers of its lease.
+
+**Each server in its turn** has two seconds, then each four, then eight (RFC 1035, 4.2.1). One that answers with a
+failure, or cuts its answer short, is asked no more, and the next has its turn at once. So one server that is silent is
+given up after 14 seconds, and two after 28. How long a program waits is its own to say: it gives up with `look_no_more`.
+
+**An answer is believed if it has all of its question** (RFC 5452, 9.1): its server's address and port, our address and the
+port that it went from, its identifier, its name, type and class. Each time a question goes its port is drawn anew
+from 1 024 on, and its identifier, by the `Secret`: who does not see our frames guesses both within the seconds of one try. What
+is no answer is told as `NetEvent::Name`, and the question goes on. **Who sees the frames can answer what he likes:** whom
+a program talks to is for TLS above to prove.
+
+**An answer may give any host's address**, one of the own network or of the device itself among them, for a home's servers have
+such. A program that serves a page on the local net and trusts who comes from there checks the name that the request is
+for (`Host`, RFC 9110, 7.2), or a page elsewhere whose name turns to a local address speaks for its reader.
+
+Of the answer's records those alone count that lie on the way from the name, over eight aliases at most, whatever order they
+have. A core asks that an answer has 1 232 octets at most (RFC 6891), for it puts no fragments together.
+
+Two departures, each marked at the top of `dns.rs`: nothing is kept of an answer or a failure (RFC 1123, 6.1.3.3), and no
+question goes over TCP (RFC 7766, 5). A third is at the first of the times.
+
+## Groups of hosts
+
+**Anybody sends to a group** (RFC 1112, 2): a datagram to 224.0.0.0 to 239.255.255.255 goes at once, as a broadcast does,
+to the station address that the group has, 01-00-5E and the last 23 bits (6.4). No neighbor is asked for and nobody joins
+for it. It lives for one network (6.1), or as long as its socket says with `to_groups_within`. What goes to one host or to
+everybody has 64, or what `to_hosts_within` says (RFC 1122, 4.1.4).
+
+**A socket hears the groups that it joined**, on its own port: `join_group`, `leave_group`. Whether a core's sockets may is a
+parameter of it, `G`: `NoGroups`, the default, has none of the code for it, and `CoreBrand::with_groups` lends it the places
+for its `Memberships`, one for each socket in each group. A close leaves all, and so does the network's end.
+
+A frame to a group of stations is taken where somebody hears a group of that station address, and it has a datagram to a
+group of hosts (RFC 1122, 3.3.6). 32 groups share each station address, so the datagram says which it is. One that came to
+our station alone counts too: an access point may send a group's frames so, to each of its own. What is to a group is
+never an answer to DHCP or to a question of names, and an echo request to one is not answered (RFC 1122, 3.2.2.6, leaves that open).
+
+**A datagram says to whom it came** (RFC 1122, 4.1.3.5), in a group or not: `SentTo` is us, everybody, or a group by its name.
+
+One departure, at `Core::send`: what goes to a group never comes back to its own host (RFC 1112, 6.2).
+
+### What the routers are told
+
+An access point or a switch that looks who is in a group sends its datagrams nowhere else, but for those to 224.0.0.0/24 (RFC
+4541, 2.1.2), and a router sends none at all. So where a core hears groups it tells of them by IGMPv3 (RFC 9776), and to a router of version 2 in
+the words of that (RFC 2236). Each message lives for one network, has the option by which routers look at it, and goes as
+control work, before the datagrams.
+
+| What happens | What goes |
+| --- | --- |
+| the first socket joins a group, or the last leaves it | that it did, at once, and once more within a second by chance |
+| a router asks | one answer with each group that it asked for, by chance within the time that it gives, and never at once |
+| it asks again before that | the answer waits no longer for it, and may go sooner |
+| the link comes up at another epoch | every group that is heard, as if it was joined: the routers may be others |
+| a router of version 2 asked | a message for each group, until none was heard for 250 seconds and ten times what the last one gave. A leave is told once |
+
+Of 224.0.0.1 nothing is told. Without an address nothing goes, and what is owed waits for one. A query without the routers'
+option, one for every group that is to another than 224.0.0.1, and one of version 1 are not read: `NetEvent::Query` tells of them. Whatever a stranger asks, one answer waits, so
+it has a message of ours for a query at the most, and ten or so a second.
+
+Two departures, each marked at the top of `groups.rs`: a router of version 1 is not answered, and another host's word of a
+group does not keep ours back.
 
 ## Answering echoes
 

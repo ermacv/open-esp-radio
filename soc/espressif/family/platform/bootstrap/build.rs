@@ -1,6 +1,6 @@
 //! Renders the entry's stack top and clear (`entry.s`) from the family's
 //! `[[sections]]` (`oer_build_chip_render::sections::bootstrap_entry`), and
-//! its PMA program (`pma.s`) from the chain of the chip the HAL selects
+//! its PMA program (`pma.s`) from the chain of the chip that its platform selects
 //! through the platform port (`DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP`,
 //! `oer_build_chip_render::pma::tracked`) and the alignment of its exception
 //! entry (`trap.s`, `oer_build_chip_render::vectors::exception_entry`) from the

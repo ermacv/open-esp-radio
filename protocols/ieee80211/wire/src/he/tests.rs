@@ -241,18 +241,7 @@ fn parses_disabled_partial_bss_color() {
     assert_eq!(operation.bss_color().get(), 5);
     assert!(!operation.bss_color_enabled());
     assert!(operation.partial_bss_color());
-    assert_eq!(operation.effective_bss_color(), BssColor::ZERO);
     assert_eq!(operation.fields.basic_mcs_nss(), 0xfffd);
-}
-
-#[test]
-fn disabled_color_matches_vendor_effective_tx_color() {
-    let element = [255, 7, 36, 0, 0, 0, 0xae, 0xfd, 0xff];
-    let operation = parse_he_operation(&element).unwrap();
-    assert_eq!(operation.bss_color().get(), 46);
-    assert!(!operation.bss_color_enabled());
-    assert!(!operation.partial_bss_color());
-    assert_eq!(operation.effective_bss_color(), BssColor::ZERO);
 }
 
 #[test]
@@ -262,11 +251,7 @@ fn recovers_vendor_ap_he20_peer_state() {
         0x95, 0x08, 0x00, 0xcc, 0x00, 0xfa, 0xff, 0xfa, 0xff, 0x19, 0x1c, 0xc7, 0x71,
     ];
     let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
-    let state = parse_he_peer_state(&capability, &operation).unwrap();
-    assert_eq!(
-        state.packet_padding,
-        HePacketPaddings::all(HePacketPadding::Us16)
-    );
+    let state = parse_he_peer_state(&operation).unwrap();
     assert_eq!(
         state.default_packet_extension_duration(),
         DefaultPeDuration::Us16
@@ -290,8 +275,8 @@ fn recovers_vendor_ap_he20_peer_state() {
 }
 
 /// The HE Capabilities and HE Operation elements of the vendor AP the peer
-/// state test recovers, plus a capability that carries no PPE thresholds.
-const SEED_CAPABILITY: [u8; 28] = [
+/// state test recovers.
+pub(crate) const SEED_CAPABILITY: [u8; 28] = [
     0xff, 0x1a, 0x23, 0x05, 0x00, 0x18, 0x12, 0x00, 0x10, 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x41, 0x95,
     0x08, 0x00, 0xcc, 0x00, 0xfa, 0xff, 0xfa, 0xff, 0x19, 0x1c, 0xc7, 0x71,
 ];
@@ -302,24 +287,6 @@ fn minimal_capability() -> [u8; 24] {
     element[..3].copy_from_slice(&[255, 22, 35]);
     element[20..24].copy_from_slice(&[0xfd, 0xff, 0xfd, 0xff]);
     element
-}
-
-#[test]
-fn a_capability_announcing_ppe_thresholds_without_them_is_too_short() {
-    let mut capability = minimal_capability();
-    capability[15] |= 0x80;
-    assert_eq!(
-        parse_he_peer_state(&capability, &SEED_OPERATION),
-        Err(HeElementError::TooShort)
-    );
-    let mut one_byte = [0_u8; 25];
-    one_byte[..24].copy_from_slice(&capability);
-    one_byte[1] = 23;
-    assert_eq!(
-        parse_he_peer_state(&one_byte, &SEED_OPERATION),
-        Err(HeElementError::TooShort)
-    );
-    assert!(parse_he_peer_state(&SEED_CAPABILITY, &SEED_OPERATION).is_ok());
 }
 
 #[test]
@@ -351,15 +318,14 @@ fn parse_every_element(bytes: &[u8]) {
         );
     }
     if let Ok(operation) = parse_he_operation(bytes) {
-        let _ = operation.effective_bss_color();
+        let _ = operation.bss_color();
     }
-    // The input as either element of the pair, with the other one valid,
-    // and split at its middle into a capability and an operation.
-    let _ = parse_he_peer_state(bytes, &SEED_OPERATION);
-    let _ = parse_he_peer_state(&SEED_CAPABILITY, bytes);
-    let (capability, operation) = bytes.split_at(bytes.len() / 2);
-    if let Ok(state) = parse_he_peer_state(capability, operation) {
-        let _ = state.extended_range_single_user_permitted();
+    // The input whole, and its half behind the middle, where an operation lies behind a capability.
+    let (_, operation) = bytes.split_at(bytes.len() / 2);
+    for operation in [bytes, operation] {
+        if let Ok(state) = parse_he_peer_state(operation) {
+            let _ = state.extended_range_single_user_permitted();
+        }
     }
 }
 
@@ -501,12 +467,6 @@ fn the_element_has_no_ppe_thresholds_and_a_20_mhz_only_width_set() {
     // Everything else the caller set stays.
     assert!(advertised.su_beamformee());
     assert_eq!(advertised.nominal_padding().get(), 3);
-    // Without PPE Thresholds the peer state needs no bytes after the prefix
-    // and takes the nominal padding, whose code 3 is reserved and gets the longest.
-    assert_eq!(
-        parse_he_peer_state(&element, &SEED_OPERATION).map(|state| state.packet_padding),
-        Ok(HePacketPaddings::all(HePacketPadding::Us16))
-    );
 }
 
 #[test]
@@ -632,17 +592,13 @@ fn the_named_fields_reproduce_the_archive_station_element() {
 
 #[test]
 fn a_co_hosted_bss_names_its_max_co_hosted_bssid_indicator() {
-    let capability = [
-        0xff, 0x16, 0x23, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x80, 0x00, 0xfd, 0xff, 0xfd, 0xff,
-    ];
     // Not co-hosted: no indicator.
     let plain = [255, 7, 36, 0x04, 0x00, 0x00, 0x1b, 0xfc, 0xff];
-    let state = parse_he_peer_state(&capability, &plain).unwrap();
+    let state = parse_he_peer_state(&plain).unwrap();
     assert_eq!(state.max_co_hosted_bssid_indicator, None);
     // Co-Hosted BSS (parameters bit 15): the octet after the fixed fields.
     let co_hosted = [255, 8, 36, 0x04, 0x80, 0x00, 0x1b, 0xfc, 0xff, 3];
-    let state = parse_he_peer_state(&capability, &co_hosted).unwrap();
+    let state = parse_he_peer_state(&co_hosted).unwrap();
     assert_eq!(
         state.max_co_hosted_bssid_indicator,
         Some(MaxCoHostedBssidIndicator::new(3))
@@ -655,17 +611,14 @@ fn a_co_hosted_bss_names_its_max_co_hosted_bssid_indicator() {
     );
     // With VHT Operation Information (bit 14): after its three octets.
     let with_vht = [255, 11, 36, 0x04, 0xc0, 0x00, 0x1b, 0xfc, 0xff, 0, 42, 0, 5];
-    let state = parse_he_peer_state(&capability, &with_vht).unwrap();
+    let state = parse_he_peer_state(&with_vht).unwrap();
     assert_eq!(
         state.max_co_hosted_bssid_indicator,
         Some(MaxCoHostedBssidIndicator::new(5))
     );
     // Announced but absent: the element is too short.
     let missing = [255, 7, 36, 0x04, 0x80, 0x00, 0x1b, 0xfc, 0xff];
-    assert_eq!(
-        parse_he_peer_state(&capability, &missing),
-        Err(HeElementError::TooShort)
-    );
+    assert_eq!(parse_he_peer_state(&missing), Err(HeElementError::TooShort));
 }
 
 #[test]
@@ -673,14 +626,12 @@ fn an_operation_s_color_is_enabled_by_its_clear_disabled_bit_and_rts_disabled_at
     let fields = HeOperationFields::from_bytes([0; 6])
         .with_bss_color(oer_portable_values_bounded::bits::U8::constant::<5>());
     let operation = HeOperation { fields };
-    assert!(operation.bss_color_enabled() && operation.effective_bss_color().get() == 5);
+    assert!(operation.bss_color_enabled() && operation.bss_color().get() == 5);
     let operation = HeOperation {
         fields: fields.with_bss_color_disabled(true),
     };
-    assert!(!operation.bss_color_enabled() && operation.effective_bss_color() == BssColor::ZERO);
+    assert!(!operation.bss_color_enabled() && operation.bss_color().get() == 5);
     let state = |threshold| HePeerState {
-        capability_prefix: [0; HE_CAPABILITIES_IE_MIN_LEN],
-        packet_padding: HePacketPaddings::default(),
         operation: fields
             .with_rts_threshold(oer_portable_values_bounded::bits::U16::new(threshold).unwrap()),
         max_co_hosted_bssid_indicator: None,
@@ -740,106 +691,6 @@ fn an_enabled_rts_threshold_spans_its_units_at_32_microseconds() {
     }
 }
 
-/// The padding a peer asks for: its Nominal Packet Padding without PPE Thresholds, and with them each
-/// constellation's by the 242-tone RU's PPET8 and PPET16. The thresholds stand behind the HE-MCS maps,
-/// of which a peer of 160 MHz has a pair more, and one of 80+80 MHz another (IEEE Std 802.11-2024,
-/// Table 9-377).
-#[test]
-fn the_padding_follows_the_nominal_one_or_the_thresholds_of_the_242_tone_ru() {
-    let operation = [0xff, 0x07, 0x24, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
-    let mut capability = [
-        0xff, 0x1a, 0x23, 0x05, 0x00, 0x18, 0x12, 0x00, 0x10, 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x41,
-        0x95, 0x08, 0x00, 0xcc, 0x00, 0xfa, 0xff, 0xfa, 0xff, 0x19, 0x1c, 0xc7, 0x71,
-    ];
-    let padding = |capability: &[u8]| {
-        parse_he_peer_state(capability, &operation).map(|state| state.packet_padding)
-    };
-    let all = |padding| Ok(HePacketPaddings::all(padding));
-    // PPE Thresholds present: RU242 selected, PPET8 none and PPET16 zero.
-    capability[24] = 0x08;
-    capability[25] = 0x1c;
-    assert_eq!(padding(&capability), all(HePacketPadding::Us16));
-    for (widths, maps) in [(0b0100, 4), (0b1000, 4), (0b1100, 8)] {
-        let mut wide = capability.to_vec();
-        wide[1] += maps;
-        wide[9] |= widths << 1;
-        assert_eq!(
-            padding(&wide[..wide.len()]),
-            Err(HeElementError::LengthMismatch)
-        );
-        // The maps themselves say what no thresholds could: every stream not supported.
-        wide.splice(24..24, std::iter::repeat_n(0xff, usize::from(maps)));
-        assert_eq!(padding(&wide), all(HePacketPadding::Us16), "{widths:#b}");
-        let short = usize::from(maps) + 25;
-        wide.truncate(short);
-        wide[1] = u8::try_from(short - 2).unwrap();
-        assert_eq!(padding(&wide), Err(HeElementError::TooShort), "{widths:#b}");
-    }
-    // By Table 26-13 of IEEE Std 802.11-2024, each constellation's index against both thresholds; 7 is
-    // none, and thresholds without the 242-tone RU ask for nothing.
-    let (none, us8, us16) = (
-        HePacketPadding::None,
-        HePacketPadding::Us8,
-        HePacketPadding::Us16,
-    );
-    for (ppet8, ppet16, [bpsk, qpsk, qam16, qam64, qam256]) in [
-        (0, 7, [us8; 5]),
-        (7, 0, [us16; 5]),
-        (7, 7, [none; 5]),
-        (7, 3, [none, none, none, us16, us16]),
-        (4, 7, [none, none, none, none, us8]),
-        (1, 3, [none, us8, us8, us16, us16]),
-        (0, 1, [us8, us16, us16, us16, us16]),
-        (5, 6, [none; 5]),
-        // Two that are alike no peer may send (9.4.2.247.5); the table still has an answer.
-        (0, 0, [none, us16, us16, us16, us16]),
-    ] {
-        let expected = HePacketPaddings {
-            bpsk,
-            qpsk,
-            qam16,
-            qam64,
-            qam256,
-        };
-        for (named, expected) in [(true, expected), (false, HePacketPaddings::default())] {
-            let field = PpeFields::from_bytes([0; 2])
-                .with_ru0(named)
-                .with_ppet8(ppet8)
-                .and_then(|field| field.with_ppet16(ppet16))
-                .unwrap();
-            capability[24..26].copy_from_slice(&field.to_bytes());
-            assert_eq!(
-                padding(&capability),
-                Ok(expected),
-                "{ppet8} {ppet16} {named}"
-            );
-        }
-    }
-    // Without PPE Thresholds the nominal code is read.
-    capability[15] &= 0x7f;
-    for (code, expected) in [
-        (0, all(HePacketPadding::None)),
-        (1, all(HePacketPadding::Us8)),
-        (2, all(HePacketPadding::Us16)),
-        (3, all(HePacketPadding::Us16)),
-    ] {
-        capability[18] = (capability[18] & 0x3f) | (code << 6);
-        assert_eq!(padding(&capability), expected, "code {code}");
-    }
-}
-
-#[test]
-fn a_packet_padding_lasts_its_microseconds() {
-    enum Air {}
-    for (padding, micros) in [
-        (HePacketPadding::None, 0),
-        (HePacketPadding::Us8, 8),
-        (HePacketPadding::Us16, 16),
-    ] {
-        assert_eq!(padding.span::<Air>().as_micros(), micros);
-    }
-}
-
 /// Every set of a BSS against each support of a device of one stream: the first stream's codes in their
 /// order, and any support asked of a second one or of the eighth is more than it has.
 #[test]
@@ -874,4 +725,44 @@ fn the_highest_mcs_is_rounded_down_to_a_range_with_a_code() {
     assert_eq!([7, 8].map(up_to), [HeMcsNssSupport::Mcs0To7; 2]);
     assert_eq!([9, 10].map(up_to), [HeMcsNssSupport::Mcs0To9; 2]);
     assert_eq!(up_to(11), HeMcsNssSupport::Mcs0To11);
+}
+
+/// An access point of HE-MCS 0 to 9 that runs its network by no threshold.
+pub(crate) const ADVERTISED: HeAdvertisement = HeAdvertisement::new(
+    HeLocalCapabilities {
+        mac: HeMacCapabilities::from_bytes([0; 6]).with_om_control(true),
+        phy: HePhyCapabilities::from_bytes([0; 11]),
+        receive: HeMcsNssSupport::Mcs0To9,
+        transmit: HeMcsNssSupport::Mcs0To9,
+    },
+    HeOperationFields::from_bytes([0xf0, 0x3f, 0, 0, 0, 0]),
+    HeMcsNssSupport::Mcs0To7,
+);
+
+/// The two elements of a network, as a station of ours reads them: what the access point has, its color in use and whole, and
+/// the set that it asks of everybody.
+#[test]
+fn a_network_s_elements_say_what_it_was_made_of() {
+    let color = BssColor::new(37).unwrap();
+    let network = ADVERTISED.network(color);
+    let (capability, operation) = network.elements().split_at(HE_CAPABILITIES_IE_MIN_LEN);
+    let said = parse_he_capabilities(capability).unwrap();
+    assert_eq!(said.receive_nss1(), HeMcsNssSupport::Mcs0To9);
+    assert_eq!(said.transmit_nss1(), HeMcsNssSupport::Mcs0To9);
+    let state = parse_he_peer_state(operation).unwrap();
+    assert_eq!((state.bss_color(), network.color()), (color, color));
+    assert!(state.bss_color_enabled() && !state.partial_bss_color());
+    assert_eq!(state.rts_threshold(), TxopRtsSaid::Off);
+    let basic = parse_he_operation(operation).unwrap().basic_mcs_nss();
+    assert!(basic.is_met_by(HeMcsMap::from_bytes([0xfc, 0xff])));
+    assert_eq!(basic.to_bytes(), [0xfc, 0xff]);
+}
+
+/// Every draw is a color, and every color is drawn (IEEE Std 802.11-2024, 26.17.3.2).
+#[test]
+fn a_network_draws_each_of_the_sixty_three_colors() {
+    let drawn: std::collections::BTreeSet<u8> = (0..=u8::MAX)
+        .map(|octet| BssColor::drawn(octet).get())
+        .collect();
+    assert!(drawn.into_iter().eq(1..=63));
 }

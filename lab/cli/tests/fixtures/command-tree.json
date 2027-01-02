@@ -102,6 +102,8 @@
     ],
     "subcommands": [
       "state",
+      "country",
+      "hears",
       "check"
     ],
     "flags": [],
@@ -131,6 +133,29 @@
     ],
     "subcommands": [],
     "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "phone",
+      "country"
+    ],
+    "subcommands": [],
+    "flags": [],
+    "forwards": false
+  },
+  {
+    "path": [
+      "stand",
+      "phone",
+      "hears"
+    ],
+    "subcommands": [],
+    "flags": [
+      "--channel",
+      "--restart-wifi"
+    ],
     "forwards": false
   },
   {

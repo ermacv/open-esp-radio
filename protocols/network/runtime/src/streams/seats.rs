@@ -8,8 +8,8 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_values::Instant;
 use oer_protocols_network_core::{
     Accepted, Block, ConnectRefused, ConnectionId, ConnectionOptions, Connections, Connects, End,
-    Group, ListenOptions, ListenRefused, ListenerId, NetEvent, NetworkOwner, NoTcp, NotEnded,
-    Progress, Read, Remote, Serves, Stored, Streams, WindowBlocks,
+    Group, Hears, ListenOptions, ListenRefused, ListenerId, Looks, NetEvent, NetworkOwner, NoTcp,
+    NotEnded, Progress, Read, Remote, Serves, Stored, Streams, WindowBlocks,
 };
 
 use super::connection::Acknowledged;
@@ -99,7 +99,10 @@ impl<
     T: Copy,
     S: Serves,
     X: Connects<'m, B, SIZE>,
-> Holds<'m, B, SIZE> for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+    N: Looks,
+    G: Hears,
+> Holds<'m, B, SIZE>
+    for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     fn connect(
         &mut self,
@@ -634,6 +637,10 @@ impl<'a, 'm, B, const SIZE: usize> Seats<'a, 'm, B, SIZE> {
                     .iter()
                     .any(|place| matches!(place, Some(end) if end.lanes.role.get() == Role::Serves(number)))
             };
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the listeners lie in a store of fixed size, and this empties a place of it"
+            )]
             if place.is_some()
                 && !served()
                 && let Some(listener) = place.take()
@@ -719,7 +726,9 @@ pub(crate) mod sealed {
 
     use oer_portable_records_contracts_events::EventSink;
     use oer_portable_time_values::Instant;
-    use oer_protocols_network_core::{Connects, NetEvent, NetworkOwner, Serves, Streams};
+    use oer_protocols_network_core::{
+        Connects, Hears, Looks, NetEvent, NetworkOwner, Serves, Streams,
+    };
 
     use super::super::lanes::Told;
     use super::super::seat::NotOpened;
@@ -739,10 +748,25 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
             now: Instant,
-            owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                T,
+                S,
+                X,
+                N,
+                G,
+            >,
             events: &mut impl EventSink<NetEvent>,
         );
         /// Give them what the core has for them.
@@ -753,9 +777,24 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
-            owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                T,
+                S,
+                X,
+                N,
+                G,
+            >,
         );
         /// The network ended: each seat hears its connection's end, and then the service's.
         fn ends<
@@ -765,9 +804,24 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
-            owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                T,
+                S,
+                X,
+                N,
+                G,
+            >,
         );
         /// Ready once every seat may be taken; if not, `cx` hears of one that is dropped.
         fn poll_rests(&mut self, cx: &mut Context<'_>) -> Poll<()>;
@@ -789,10 +843,12 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
             _: Instant,
-            _: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            _: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
             _: &mut impl EventSink<NetEvent>,
         ) {
         }
@@ -804,9 +860,11 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
-            _: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            _: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
         ) {
         }
 
@@ -817,9 +875,11 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
-            _: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            _: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
         ) {
         }
 
@@ -859,10 +919,25 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
             now: Instant,
-            owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                T,
+                S,
+                X,
+                N,
+                G,
+            >,
             events: &mut impl EventSink<NetEvent>,
         ) {
             self.hears_all(now, owner, events);
@@ -875,9 +950,24 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
-            owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                T,
+                S,
+                X,
+                N,
+                G,
+            >,
         ) {
             self.tells_all(owner);
         }
@@ -889,9 +979,24 @@ pub(crate) mod sealed {
             const NEIGHBORS: usize,
             T: Copy,
             S: Serves,
+            N: Looks,
+            G: Hears,
         >(
             &mut self,
-            owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+            owner: &mut NetworkOwner<
+                'm,
+                B,
+                SIZE,
+                SOCKETS,
+                CREDITS,
+                RECEIVED,
+                NEIGHBORS,
+                T,
+                S,
+                X,
+                N,
+                G,
+            >,
         ) {
             for end in self.places.iter_mut().flatten() {
                 // It heard an earlier end, and has nothing of this run.

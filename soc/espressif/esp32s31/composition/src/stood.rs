@@ -11,8 +11,8 @@
 //! `HW_S31_SAVED_PC_OUTLIVES_A_SYSTEM_RESET_20261224`.
 
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
-pub use oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::{Exception, Lockup};
-use oer_soc_espressif_esp32s31_hal::system::platform::{HARTS, Hart};
+use oer_soc_espressif_esp32s31_platform::{HARTS, Hart};
+pub use oer_soc_espressif_esp32s31_root::{Exception, Lockup};
 
 /// Where a hart stood.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

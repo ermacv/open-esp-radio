@@ -8,6 +8,13 @@ use std::{net::Ipv4Addr, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
+/// The name that the station network's server knows ([`RouterOperation::StationNames`]), which is the router's own there, and
+/// for how long it holds. `test` is nobody's (RFC 6761, 6.2).
+pub const STATION_NAME: &str = "oer-router.test";
+pub const STATION_NAME_HOLDS_SECONDS: u32 = 90;
+/// The router's address on the station network.
+pub const STATION_GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);
+
 /// How wide a channel of 2.4 GHz is, and on which side of its primary its secondary lies.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -270,6 +277,16 @@ pub struct CaptureReport {
     pub diagnostics: String,
 }
 
+/// A second network of the radio, of which the profile's beacons tell: the two are a set of BSSIDs with one beacon (IEEE Std
+/// 802.11-2024, 11.1.3.8).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouterToldNetwork {
+    pub ssid: String,
+    pub passphrase: String,
+    pub security: RouterSecurity,
+}
+
 /// One operation on the lab router.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "router", rename_all = "kebab-case", deny_unknown_fields)]
@@ -294,7 +311,12 @@ pub enum RouterOperation {
         coexistence: RouterCoexistence,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
+        /// Of an HE network alone. Its stations are on the same isolated network.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        told: Option<RouterToldNetwork>,
     },
+    /// The told network of the applied profile ends, and the profile's goes on. Result: null, once its interface is gone.
+    EndToldNetwork,
     /// Join the access point of `profile`, on one of the router's channels, and leave it when the operation stops. The
     /// output is a [`StationJoined`], and then the client hears `Ready`. With `forward_host` what that host sends to
     /// [`ACCESS_POINT_OVER_THE_ROUTER`] reaches the access point by the router's radio, and the answers come back.
@@ -308,6 +330,26 @@ pub enum RouterOperation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forward_host: Option<Ipv4Addr>,
     },
+    /// The same by so many `clients` of the radio at once, 1 to 15, each with an address of its own on the air
+    /// ([`address_of_many`](crate::station::address_of_many)) and one from the access point's DHCP server. The output is a list of their [`StationJoined`]s. What `forward_host` sends to the address that is so many
+    /// behind [`ACCESS_POINT_OVER_THE_ROUTER`] as the client is in that list goes by that client. Result: a list of their
+    /// [`StationLeft`]s.
+    ///
+    /// [`StationJoined`]: crate::station::StationJoined
+    /// [`StationLeft`]: crate::station::StationLeft
+    /// [`ACCESS_POINT_OVER_THE_ROUTER`]: crate::station::ACCESS_POINT_OVER_THE_ROUTER
+    JoinMany {
+        profile: crate::station::StationProfile,
+        clients: u8,
+        /// Their aggregates go by this rate alone, in place of the firmware's choice, and a lone frame by the fastest basic rate of the
+        /// network.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        held: Option<HeldRate>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forward_host: Option<Ipv4Addr>,
+    },
+    /// Of those of a [`Self::JoinMany`] that runs, `client` leaves, counted from zero, and tells the access point. Result: null.
+    LeaveOne { client: u8 },
     /// Take the applied network off the air, as a router that is switched off by its owner: its
     /// stations are told. Its settings stay. Result: null, once the radio has no interface.
     StopAccessPoint,
@@ -333,6 +375,9 @@ pub enum RouterOperation {
     Lease { mac: String },
     /// `count` pings from the router to `address`, a second apart.
     Ping { address: Ipv4Addr, count: EchoCount },
+    /// Have the router forget the hardware address of the station at `address`, so that it asks everybody for it before it
+    /// sends the next packet there. Result: what it knew of it before and right behind.
+    ForgetStation { address: Ipv4Addr },
     /// Ask the AP to deauthenticate station `mac`.
     Deauthenticate { mac: String },
     /// Have the isolated station network's DHCP server serve (`serve`) or
@@ -340,6 +385,17 @@ pub enum RouterOperation {
     /// network. A later station profile serves again. Result:
     /// `{ "serving": bool }`, as read back from the router.
     StationDhcp { serve: bool },
+    /// Have the isolated station network's server answer questions of names (`serve`), or not, as the network is made.
+    /// It knows [`STATION_NAME`] alone: of every other name in `test` it says that there is none, and a name of anywhere
+    /// else it refuses. A lease names it as the server from then on. Refused before a station profile applied the
+    /// network, and a later one takes it away. Result: `{ "serving": bool }`, as read back from the router.
+    StationNames { serve: bool },
+    /// Have the router drop, without a word, all that it would carry to the station at `address` or from it, for
+    /// `seconds` from now: for the others it has gone. The router itself still answers it. The router ends it by its own
+    /// time, whoever asked for it. Refused for an address outside the station network and for more than two minutes.
+    StationUnreached { address: Ipv4Addr, seconds: u16 },
+    /// Take away what [`Self::StationUnreached`] left, its time over or not, and read back that nothing is left.
+    StationReached,
     /// Prepare the routed network's check. Result: the state before.
     PrepareNetwork,
     /// Check the routed network against its state `before`.

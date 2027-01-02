@@ -1,0 +1,921 @@
+# Ours, and no fact of a chip: where the sections of the two images lie, what
+# their links write and what the checks of an image hold.
+# Read as a layer beside the facts (build/chip/facts/README.md).
+
+# Formatting entry points watched by the host reachability report of every
+# image of the family.
+observed-functions = [
+    "core::fmt::write",
+    "<core::fmt::Formatter>::*",
+    "<core::fmt::rt::Argument>::fmt*",
+    "<core::fmt::builders::*",
+    "* as core::fmt::Debug>::fmt*",
+    "* as core::fmt::Display>::fmt*",
+    "* as core::fmt::Binary>::fmt*",
+    "* as core::fmt::Octal>::fmt*",
+    "* as core::fmt::LowerHex>::fmt*",
+    "* as core::fmt::UpperHex>::fmt*",
+    "* as core::fmt::Pointer>::fmt*",
+    "* as core::fmt::LowerExp>::fmt*",
+    "* as core::fmt::UpperExp>::fmt*",
+    "* as core::fmt::Write>::write_fmt*",
+]
+
+# The layout's sections: the one place their names are written
+# (build/chip/facts/src/sections.rs). Each `[[sections]]` row is a span of
+# output sections of one image's linker script, with the symbols of its
+# bounds and of its load image and what the boot does with it: `copied`
+# from its load image by the image's entry, `zeroed` by it, `refused` (the
+# script takes every input of it and asserts it empty) or `kept`; `as-placed` is
+# `copied` where its standard section runs elsewhere than it is loaded and `kept`
+# where it runs there. The
+# runtime's entry copies and zeroes its `copied` and `zeroed` spans in this
+# order; the bootstrap's clears its `zeroed` span and starts on the top of
+# its `stack`. Its output sections are the `[[link.outputs]]` that name it.
+# From these tables are made both images' linker scripts, the runtime's
+# declarations and entry, the bootstrap's entry, the layout crate's zeroed
+# table, `[staged] zeroed-inputs` and the bounds of `[placement]`'s `span`s.
+[[sections]]
+image = "runtime"
+id = "data"
+bounds = ["__runtime_data_start", "__runtime_data_end"]
+load = ["__runtime_data_load_start", "__runtime_data_load_end"]
+at-boot = "as-placed"
+
+[[sections]]
+image = "runtime"
+id = "bss"
+bounds = ["__runtime_bss_start", "__runtime_bss_end"]
+at-boot = "zeroed"
+
+[[sections]]
+image = "runtime"
+id = "isr"
+bounds = ["__runtime_isr_text_start", "__runtime_isr_text_end"]
+load = ["__runtime_isr_text_load_start", "__runtime_isr_text_load_end"]
+at-boot = "copied"
+
+[[sections]]
+image = "runtime"
+id = "critical_data"
+bounds = ["__runtime_critical_data_start", "__runtime_critical_data_end"]
+load = ["__runtime_critical_data_load_start", "__runtime_critical_data_load_end"]
+at-boot = "copied"
+
+[[sections]]
+image = "runtime"
+id = "critical_bss"
+bounds = ["__runtime_critical_bss_start", "__runtime_critical_bss_end"]
+at-boot = "zeroed"
+
+[[sections]]
+image = "runtime"
+id = "dma_bss"
+bounds = ["__runtime_dma_bss_start", "__runtime_dma_bss_end"]
+at-boot = "zeroed"
+
+[[sections]]
+image = "runtime"
+id = "retained_unsupported"
+bounds = ["__runtime_retained_unsupported_start", "__runtime_retained_unsupported_end"]
+at-boot = "refused"
+
+[[sections]]
+image = "runtime"
+id = "retained_records"
+bounds = ["__runtime_retained_records_start", "__runtime_retained_records_end"]
+at-boot = "kept"
+
+# The count of the starts, which the bootstrap writes and the runtime reads, and the
+# boot's stage word, which both write, at the chip's fixed addresses.
+[[sections]]
+image = "runtime"
+id = "start_words"
+at-boot = "kept"
+
+[[sections]]
+image = "runtime"
+id = "boot_stage"
+at-boot = "kept"
+
+[[sections]]
+image = "runtime"
+id = "image"
+bounds = ["__runtime_image_start", "__runtime_payload_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "runtime"
+id = "entry_text"
+bounds = ["__runtime_entry_text_start", "__runtime_entry_text_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "runtime"
+id = "rodata"
+bounds = ["__runtime_rodata_start", "__runtime_rodata_end"]
+load = ["__runtime_rodata_load_start", "__runtime_rodata_load_end"]
+at-boot = "as-placed"
+
+# The last to be copied: the entry's `fence.i` follows.
+[[sections]]
+image = "runtime"
+id = "text"
+bounds = ["__runtime_text_start", "__runtime_text_end"]
+load = ["__runtime_text_load_start", "__runtime_text_load_end"]
+at-boot = "as-placed"
+
+[[sections]]
+image = "bootstrap"
+id = "text"
+bounds = ["__bootstrap_text_start", "__bootstrap_text_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "data"
+bounds = ["__bootstrap_data_start", "__bootstrap_data_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "bss"
+bounds = ["__bootstrap_bss_start", "__bootstrap_bss_end"]
+at-boot = "zeroed"
+
+# The bootstrap's one stack: bounds are its bottom and its top.
+[[sections]]
+image = "bootstrap"
+id = "stack"
+bounds = ["__bootstrap_stack_bottom", "__bootstrap_stack_top"]
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "payload"
+bounds = ["__bootstrap_payload_start", "__bootstrap_payload_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "flash_tuning_reference"
+bounds = ["__bootstrap_flash_tuning_reference_start", "__bootstrap_flash_tuning_reference_end"]
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "start_words"
+at-boot = "kept"
+
+# The mask ROM's words of where each hart stood, which it writes before any image runs.
+[[sections]]
+image = "bootstrap"
+id = "rom_stood"
+at-boot = "kept"
+
+[[sections]]
+image = "bootstrap"
+id = "boot_stage"
+at-boot = "kept"
+
+# What the bootstrap refuses: PSRAM, which stage two owns; ESP-IDF's
+# `.dram2_uninit` and RTC inputs; `.noinit`, retained memory's alone.
+[[sections]]
+image = "bootstrap"
+id = "unsupported"
+bounds = ["__bootstrap_unsupported_start", "__bootstrap_unsupported_end"]
+at-boot = "refused"
+
+# The images' linker scripts, rendered where each link is made
+# (build/chip/render/src/script.rs).
+#
+# An entry's directives: its architecture, its entry symbol, the symbols it
+# keeps without a reference in the image and the scripts it includes from
+# its search path (the link's `link.x`, the module's
+# `module.x`).
+[link.runtime]
+arch = "riscv"
+entry = "_runtime_start"
+# The trap's and the vectors' targets the image does not call: the exception
+# handler, the handler of the lines without a row and the vector table (`mtvt`).
+externs = ["oer_exception_handler", "oer_unserved_interrupt", "_runtime_mtvt"]
+includes = ["module.x", "link.x"]
+# The bootstrap copies stage two into PSRAM whole; the runtime's entry copies
+# each copied span from there.
+load = "psram"
+
+[link.bootstrap]
+arch = "riscv"
+entry = "_start"
+externs = ["_start"]
+includes = ["module.x"]
+
+# The symbols the scripts define or keep and the hand-written code names:
+# one name for both sides.
+[link.symbols]
+# The stage-two header's used-hart word: a bit a hart with a task stack.
+used-harts = "__runtime_used_harts"
+# The stage-two header's CRC word, which the runtime reads
+# (soc/espressif/family/platform/runtime `layout.rs`).
+payload-crc32 = "__runtime_payload_crc32"
+# The word that holds the name of an image's table of texts, in each of the two
+# images. The image pipeline writes it behind the link
+# (`build/image/build/src/texts.rs`), and the image says it to its host.
+texts-name = "__texts_name"
+# The end of what the bootstrap's image has in the flash's window, which the chain of the memory
+# attributes closes there.
+flash-end = "__bootstrap_flash_end"
+# The ends of each span of the runtime's code, in SRAM for the fatal path: that path compares a
+# word with them and may not name the PSRAM itself, which it would if the compiler knew them
+# (soc/espressif/family/platform/runtime `layout.rs`).
+code-spans = "__runtime_code_spans"
+# A secondary hart's labels in the runtime's entry
+# (soc/espressif/family/platform/runtime `entry.rs`), each followed by the hart's
+# number: its stack-free fault stub and its report.
+secondary-fault = "_runtime_secondary_fault_h"
+secondary-report = "_runtime_secondary_report_h"
+
+# The scripts' `MEMORY` regions, as the module's script names them and the
+# images' scripts place sections in them.
+[link.regions]
+sram = "SRAM"
+retained = "RETAINED"
+# The bootstrap's view of the PSRAM, and stage two's: the PSRAM after the
+# bootstrap's probe page.
+psram = "PSRAM"
+runtime-psram = "RUNTIME_PSRAM"
+# The bootstrap's flash window after the image segment's header.
+flash-xip = "FLASH_XIP"
+# Where the mask ROM keeps each hart's last program counter.
+rom-stood = "ROM_STOOD"
+
+# What a section's consumer requires of the memory it lies in: an access and
+# the properties (`[memory.attributes]`: its `kind`, and `cached`) the region
+# must have and must not have. The engine (build/link/script) refuses a
+# section whose region does not meet it.
+[[link.requirements]]
+name = "code"
+access = "rx"
+consumer = "the CPU fetches it"
+
+[[link.requirements]]
+name = "constants"
+access = "r"
+consumer = "code reads it"
+
+[[link.requirements]]
+name = "data"
+access = "rw"
+consumer = "code reads and writes it"
+
+# CLAUDE.md, Execution: the strict code of a hardware handler and of the
+# terminal path (the exception entry, the panic entry, the fatal
+# reset) touches no cached data: what it reaches lies in SRAM. The
+# bootstrap's code and data are read while instruction fetch from the
+# flash is suspended.
+[[link.requirements]]
+name = "strict-code"
+access = "rx"
+absent = ["cached"]
+consumer = "strict code runs from it with the cache off or missing"
+
+[[link.requirements]]
+name = "strict-constants"
+access = "r"
+absent = ["cached"]
+consumer = "strict code reads it with the cache off or missing"
+
+[[link.requirements]]
+name = "strict-data"
+access = "rw"
+absent = ["cached"]
+consumer = "strict code reads and writes it with the cache off or missing"
+
+# What runs for each frame waits for no line of a cache.
+[[link.requirements]]
+name = "path-code"
+access = "rx"
+absent = ["cached"]
+consumer = "the path of a frame runs from it without a wait for the cache"
+
+# The radio's MAC is held to one pair of limits, round all of this memory: so its outputs lie one
+# behind the other with nothing else between (`one-span`, by whose name the runtime reads the whole).
+#
+# A pointer the radio's DMA reads keeps the low bits of an address, and the
+# receive walker's zero says "none": `zero-is-none` of the Wi-Fi MAC's facts
+# (`RX_NEXT_DESCRIPTOR`), which a layer test compares with this row.
+# The register model refuses a pointer whose memory crosses the bits it does not
+# keep (its test `pointers_require_placed_aligned_targets_and_one_address_prefix`),
+# so one address of that memory at most has zero low bits: its first.
+[[link.requirements]]
+name = "dma"
+access = "rw"
+present = ["dma"]
+off-origin = true
+one-span = "dma"
+consumer = "the radio's DMA reads and writes it"
+
+[[link.requirements]]
+name = "retained"
+access = "rw"
+present = ["retained"]
+consumer = "it survives a reset"
+
+[[link.requirements]]
+name = "stack"
+access = "rw"
+consumer = "a hart's stack"
+
+[[link.requirements]]
+name = "refused"
+access = "r"
+consumer = "nothing lies in it: the script asserts it empty"
+
+# Input sections a link drops.
+[[link.dropped]]
+image = "runtime"
+inputs = [".eh_frame", ".eh_frame.*", ".eh_frame_hdr"]
+reason = "the runtime unwinds no frame"
+
+[[link.dropped]]
+image = "bootstrap"
+inputs = [".note", ".note.*"]
+reason = "the toolchain's notes, which no reader takes"
+
+# What an image's own link adds to the runtime (its `link.x`):
+# after `after`, inside its span, in its region, for its consumer. The
+# strict sections hold what the first link's analysis finds the strict code
+# of the hardware handlers and of the terminal path reaches, by input section
+# (build/image/checks/src/linker/strict.rs).
+[[link.inserts]]
+after = ".isr.text"
+name = ".strict.text"
+carries = "strict-code"
+
+[[link.inserts]]
+after = ".critical.rodata"
+name = ".strict.rodata"
+carries = "strict-constants"
+
+[[link.inserts]]
+after = ".critical.data"
+name = ".strict.data"
+carries = "strict-data"
+
+[[link.inserts]]
+after = ".critical.bss"
+name = ".strict.bss"
+carries = "strict-zeroed"
+
+# The architecture's metadata, which takes no memory, in every image.
+[[link.metadata]]
+name = ".riscv.attributes"
+reason = "the RISC-V ELF psABI's attributes"
+
+# The descriptions of the texts that a program says by their numbers
+# (protocols/host-link/line, its one writer). A number is the place of a
+# description here, so the first octet is left out: zero is no text.
+[[link.metadata]]
+name = ".oer.text"
+begins = 1
+reason = "what a text's number stands for, which the host's table is made of"
+
+# The output sections of each image in its script's order. `region` is a
+# `[memory]` region as the image
+# sees it, or `{ standard = … }`, the one the image or the chip (`[memory] sections`) says for
+# the section: the runtime's `psram` is stage two's (`runtime-psram`), the
+# bootstrap's `sram` its own (the second stage's `application-sram-end`) and its
+# `flash-xip` the window after the image segment's header. `requires` names
+# a `[[link.requirements]]` row; `align` names the owners' alignments of its
+# address (`vector-table`, `image-segment`, `entry-loop-step`); `inputs`
+# lists its input sections, a list a line, `{ list = … }` one that the image's link writes, and `{ mark = … }` a symbol
+# among them. `place` is `origin`, `boot-stage-word` (the chip's word), `start-words` or
+# `segment-page` (a page of the image segment after its header); otherwise
+# the section follows the latest in its region. A `kept` span's section
+# that no loader loads says `bytes = "reserved"`. `body` names what the
+# render writes in it: the stage-two header, the payload's end, the word of
+# the texts' name, the stacks or the region's end. An output `beside-copied` a standard
+# section is there only where the entry copies that section, and has its `inputs`
+# in that section's stead.
+#
+# No `KEEP`: an input stays when the image references it. What a reader
+# outside the image reads is held at its source by `#[used]`: the
+# application descriptor (`.flash.appdesc`, read by the second-stage
+# loader), the stage-two payload and the flash tuning reference (read
+# through their bounds).
+
+# Retained memory holds the explicit records alone. The inputs that promise
+# another use of it are refused here: executable and initialized RTC data
+# (no relocation contract), RTC BSS (no reset entry clears it), ESP-IDF's
+# `.dram2_uninit`, and `.noinit`/`.uninit`, which promise memory that
+# survives a reset where stage two keeps such state only in
+# `.retained.records`.
+[[link.outputs]]
+image = "runtime"
+name = ".retained.unsupported"
+span = "retained_unsupported"
+region = "retained"
+requires = "refused"
+place = "origin"
+inputs = [
+    [".rtc_fast.literal", ".rtc_fast.literal.*"],
+    [".rtc_fast.text", ".rtc_fast.text.*"],
+    [".rtc_fast.data", ".rtc_fast.data.*"],
+    [".dram2_uninit.bss", ".dram2_uninit.bss.*", ".dram2_uninit", ".dram2_uninit.*"],
+    [".noinit", ".noinit.*"],
+    [".uninit", ".uninit.*"],
+    [".rtc_fast.bss", ".rtc_fast.bss.*"],
+]
+
+[[link.outputs]]
+image = "runtime"
+name = ".retained.records"
+span = "retained_records"
+region = "retained"
+requires = "retained"
+bytes = "reserved"
+inputs = [[".retained.records", ".retained.records.*"]]
+
+# The count of the starts, which the bootstrap alone writes, and the boot's stage
+# word, which it writes stage by stage and the runtime after it has entered: both at
+# the chip's fixed addresses.
+[[link.outputs]]
+image = "runtime"
+name = ".retained.start_words"
+span = "start_words"
+region = "retained"
+requires = "retained"
+place = "start-words"
+bytes = "reserved"
+inputs = [[".retained.start_words"]]
+
+[[link.outputs]]
+image = "runtime"
+name = ".retained.boot_stage"
+span = "boot_stage"
+region = "retained"
+requires = "retained"
+place = "boot-stage-word"
+bytes = "reserved"
+inputs = [[".retained.boot_stage"]]
+
+[[link.outputs]]
+image = "runtime"
+name = ".runtime.header"
+span = "image"
+region = "psram"
+requires = "constants"
+place = "origin"
+body = "stage-two-header"
+
+# Each hart's interrupt stack, at the SRAM's origin, below the code.
+[[link.outputs]]
+image = "runtime"
+name = ".isr.stack"
+region = "sram"
+requires = "strict-data"
+place = "origin"
+bytes = "reserved"
+body = "interrupt-stacks"
+
+# The vector table (`mtvt`) begins here, on its base's alignment. The image
+# linker inserts the strict code its analysis selects before `.isr.end`.
+[[link.outputs]]
+image = "runtime"
+name = ".isr.text"
+span = "isr"
+region = "sram"
+requires = "strict-code"
+align = ["vector-table"]
+inputs = [
+    [".trap", ".trap.*"],
+    [".isr.text", ".isr.text.*"],
+    [".flash.critical.text", ".flash.critical.text.*"],
+    [".rwtext", ".rwtext.*"],
+]
+
+# Code that must run without the cache though no handler reaches it: a function
+# marked so has an input section of its own, `.uncached.text.*`. By this section the
+# image linker finds it, and places what it reaches as the strict code's
+# (build/image/checks/src/uncached.rs).
+[[link.outputs]]
+image = "runtime"
+name = ".uncached.text"
+span = "isr"
+region = "sram"
+requires = "strict-code"
+inputs = [[".uncached.text.*"]]
+
+# The functions of an image's path that it has in the SRAM (`[package.metadata.open-radio] path`),
+# which its second link names: nobody marked them, and no other image has the same.
+[[link.outputs]]
+image = "runtime"
+name = ".path.text"
+span = "isr"
+region = "sram"
+requires = "path-code"
+inputs = [{ list = "path-in-sram" }]
+
+[[link.outputs]]
+image = "runtime"
+name = ".isr.end"
+span = "isr"
+region = "sram"
+requires = "strict-code"
+
+# The read-only data the strict code reaches, which the image linker
+# inserts after `.critical.rodata` from its analysis, apart from
+# `.critical.data` so that it stays read-only (what reads it as a constant,
+# a jump table, needs that). The range is copied before interrupts are
+# enabled.
+[[link.outputs]]
+image = "runtime"
+name = ".critical.rodata"
+span = "critical_data"
+region = "sram"
+requires = "strict-constants"
+
+[[link.outputs]]
+image = "runtime"
+name = ".critical.data"
+span = "critical_data"
+region = "sram"
+requires = "strict-data"
+align = ["entry-loop-step"]
+body = "code-spans"
+inputs = [
+    [".flash.critical.rodata", ".flash.critical.rodata.*"],
+    [".data.critical", ".data.critical.*"],
+    [".critical.data", ".critical.data.*"],
+    [".flash.critical.data", ".flash.critical.data.*"],
+]
+
+[[link.outputs]]
+image = "runtime"
+name = ".critical.data.end"
+span = "critical_data"
+region = "sram"
+requires = "strict-data"
+
+[[link.outputs]]
+image = "runtime"
+name = ".critical.bss"
+span = "critical_bss"
+region = "sram"
+requires = "strict-data"
+inputs = [
+    [".critical.bss", ".critical.bss.*"],
+    [".flash.critical.bss", ".flash.critical.bss.*"],
+]
+
+[[link.outputs]]
+image = "runtime"
+name = ".critical.bss.end"
+span = "critical_bss"
+region = "sram"
+requires = "strict-data"
+
+[[link.outputs]]
+image = "runtime"
+name = ".dma.bss"
+span = "dma_bss"
+region = "sram"
+requires = "dma"
+inputs = [[".dma.bss", ".dma.bss.*"]]
+
+# Ordinary code directly after the SRAM load images: where it runs there, its address
+# and load address are one, so the flat payload stays contiguous. Where it runs elsewhere
+# the entry copies it, and what runs before that copy ends (the entry, the painting of the
+# stacks, the FPU's switch, which a second hart's entry calls too) stays with the payload.
+[[link.outputs]]
+image = "runtime"
+name = ".entry.text"
+span = "entry_text"
+region = "psram"
+requires = "code"
+beside-copied = "text"
+inputs = [[".text._start", ".text._runtime_stack_bootstrap", ".text.runtime_fpu"]]
+
+[[link.outputs]]
+image = "runtime"
+name = ".text"
+span = "text"
+region = { standard = "text" }
+requires = "code"
+inputs = [
+    [".text._start"],
+    [".text.runtime_trap"],
+    [".text.instruction_stream"],
+    # The rest of the path, in the order in which it runs.
+    { list = "path-in-order" },
+    [".text", ".text.*"],
+    [".init", ".init.*"],
+]
+
+[[link.outputs]]
+image = "runtime"
+name = ".rodata"
+span = "rodata"
+region = { standard = "rodata" }
+requires = "constants"
+body = "texts-name"
+inputs = [
+    [".rodata", ".rodata.*"],
+    [".srodata", ".srodata.*"],
+    [".espressif.metadata", ".espressif.metadata.*"],
+]
+
+# SOURCE: RISC-V ELF psABI, global-pointer relaxation: signed 12-bit offsets.
+[[link.outputs]]
+image = "runtime"
+name = ".data"
+span = "data"
+region = { standard = "data" }
+requires = "data"
+inputs = [
+    { mark = "__global_pointer$", offset = 0x800 },
+    [".sdata", ".sdata.*"],
+    [".rwdata", ".rwdata.*"],
+    [".data", ".data.*"],
+]
+
+# PSRAM code is exposed through MMU pages: even a small runtime fills one
+# page, and one real byte after the alignment keeps an empty trailing gap
+# in llvm-objcopy's flat payload.
+[[link.outputs]]
+image = "runtime"
+name = ".runtime.payload_end"
+span = "image"
+region = "psram"
+requires = "constants"
+body = "payload-end"
+
+# Each hart's task stack, in the section of its region: the one the image names
+# for the hart, or the chip's (`[memory] stacks`).
+[[link.outputs]]
+image = "runtime"
+name = ".sram.stack"
+region = "sram"
+requires = "stack"
+bytes = "reserved"
+body = "task-stacks"
+
+[[link.outputs]]
+image = "runtime"
+name = ".stack"
+region = "psram"
+requires = "stack"
+bytes = "reserved"
+body = "task-stacks"
+
+[[link.outputs]]
+image = "runtime"
+name = ".bss"
+span = "bss"
+region = { standard = "bss" }
+requires = "data"
+inputs = [[".sbss", ".sbss.*"], [".bss", ".bss.*"], ["COMMON"]]
+
+# The bootstrap: what the ESP image loader places at its linked addresses.
+[[link.outputs]]
+image = "bootstrap"
+name = ".text"
+span = "text"
+region = "sram"
+requires = "strict-code"
+align = ["image-segment"]
+inputs = [
+    [".init", ".init.*"],
+    { mark = "__bootstrap_trap_start" },
+    [".trap", ".trap.*"],
+    [".rwtext", ".rwtext.*", ".rwtext.literal", ".rwtext.literal.*"],
+    [".text", ".text.*", ".literal", ".literal.*"],
+]
+
+# SOURCE: RISC-V ELF psABI, global-pointer relaxation: signed 12-bit offsets.
+[[link.outputs]]
+image = "bootstrap"
+name = ".data"
+span = "data"
+region = "sram"
+requires = "strict-data"
+align = ["image-segment"]
+inputs = [
+    { mark = "__global_pointer$", offset = 0x800 },
+    [".sdata", ".sdata.*", ".data", ".data.*", ".data1"],
+    [".critical.data", ".critical.data.*"],
+]
+
+# Constants, vtables and compiler-generated tables may be read while
+# instruction fetch is suspended, including from a failure path.
+[[link.outputs]]
+image = "bootstrap"
+name = ".rodata"
+region = "sram"
+requires = "strict-constants"
+align = ["image-segment"]
+body = "texts-name"
+inputs = [[".rodata", ".rodata.*", ".srodata", ".srodata.*", ".rodata_wlog_*.*"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".bss"
+span = "bss"
+region = "sram"
+requires = "strict-data"
+inputs = [
+    [".sbss", ".sbss.*", ".bss", ".bss.*", "COMMON"],
+    [".critical.bss", ".critical.bss.*"],
+]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".stack"
+span = "stack"
+region = "sram"
+requires = "stack"
+bytes = "reserved"
+body = "region-end"
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".retained.records"
+region = "retained"
+requires = "retained"
+place = "origin"
+bytes = "reserved"
+inputs = [[".retained.records", ".retained.records.*"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".rom.stood"
+span = "rom_stood"
+region = "rom-stood"
+requires = "retained"
+place = "origin"
+bytes = "reserved"
+inputs = [[".rom.stood"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".retained.start_words"
+span = "start_words"
+region = "retained"
+requires = "retained"
+place = "start-words"
+bytes = "reserved"
+inputs = [[".retained.start_words"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".retained.boot_stage"
+span = "boot_stage"
+region = "retained"
+requires = "retained"
+place = "boot-stage-word"
+bytes = "reserved"
+inputs = [[".retained.boot_stage"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".unsupported"
+span = "unsupported"
+region = "psram"
+requires = "refused"
+inputs = [
+    [".psram.text", ".psram.text.*", ".psram.rodata", ".psram.rodata.*"],
+    [".psram.data", ".psram.data.*", ".psram.bss", ".psram.bss.*", ".psram.noinit", ".psram.noinit.*"],
+    [".dram2_uninit", ".dram2_uninit.*"],
+    [".rtc_fast.bss", ".rtc_fast.bss.*", ".rtc_fast.data", ".rtc_fast.data.*"],
+    [".rtc_fast.text", ".rtc_fast.text.*", ".rtc_fast.literal", ".rtc_fast.literal.*"],
+    [".noinit", ".noinit.*"],
+]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".flash.appdesc"
+region = "flash-xip"
+requires = "constants"
+align = ["image-segment"]
+inputs = [[".flash.appdesc"], [".flash.appdesc.*"]]
+
+# The stage-two image, carried as flash rodata and copied to PSRAM after
+# external-memory initialization.
+[[link.outputs]]
+image = "bootstrap"
+name = ".payload.rodata"
+span = "payload"
+region = "flash-xip"
+requires = "constants"
+align = ["image-segment"]
+inputs = [[".psram.runtime.payload"]]
+
+# SOURCE: ESP-IDF 9a97f6c54ec638111ce55cd36581b3c192f15207,
+# bootloader_support/src/bootloader_utility.c:800-849. The S31 loader
+# requires two mapped ESP segments in the shared D/I window, without
+# requiring executable flash. The real tuning source stays disjoint from
+# the stage-two payload, on its own page (`Flash::tune_120mhz` consumes cold
+# XIP pages); a chip whose bootstrap does not tune flash keeps it empty.
+#
+# A payload that ends on a page, its length rounded up to four, has the next
+# page too, and the reference the one after it.
+#
+# SOURCE: espflash 4.7.0 `src/image_format/idf.rs:883-902`
+# (`save_flash_segment`): a mapped segment that ends less than 0x24 octets
+# past a page, none included, is lengthened to 0x24 past it, since ESP-IDF's
+# second stage does not map a last page that holds less.
+[[link.outputs]]
+image = "bootstrap"
+name = ".flash_tuning.reference"
+span = "flash_tuning_reference"
+region = "flash-xip"
+requires = "constants"
+place = "segment-page"
+start-align = "flash-tuning-page"
+least = "flash-tuning-reference"
+inputs = [[".flash_tuning.reference"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".eh_frame"
+region = "flash-xip"
+requires = "constants"
+inputs = [[".eh_frame", ".eh_frame.*"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".eh_frame_hdr"
+region = "flash-xip"
+requires = "constants"
+inputs = [[".eh_frame_hdr"]]
+
+[[link.outputs]]
+image = "bootstrap"
+name = ".metadata"
+region = "flash-xip"
+requires = "constants"
+inputs = [[".esp.metadata", ".esp.metadata.*"]]
+
+# The last of the window: the chain of the memory attributes gives the bootstrap what lies
+# below this end, and nothing above it (`oer_build_chip_facts::Pma::bootstrap`).
+[[link.outputs]]
+image = "bootstrap"
+name = ".flash.end"
+region = "flash-xip"
+requires = "constants"
+body = "flash-end"
+
+
+# The staged runtime's placement contract (its link: `runtime.x`):
+# code and data in PSRAM; the per-hart task stacks in the region the chip's
+# `[memory] stacks` names (a range rule's `region = "stacks"`);
+# interrupt entries, vector tables, interrupt stacks, critical code and data,
+# DMA data and the panic entry in SRAM; the interrupt table's
+# handlers in SRAM or ROM.
+# A rule with `per-hart = true` stands once for each of the chip's harts,
+# `{hart}` replaced by its number, and names its hart: an image's profile
+# drops the rules of a hart it does not run; `bytes-per-hart` sizes a rule by
+# the number of harts (the image's profile sizes the vector table by the
+# tables it holds); `per-line = true` numbers `{n}` by every vector-entry
+# line (1 to `[interrupts] lines` less one).
+[placement]
+name = "psram-code-psram-data"
+image = { span = ["image"], origin = "runtime-psram" }
+# The entry lies in the ordinary code, or beside it where the entry copies that.
+entry = { symbol = "_runtime_start", span = ["text"], beside-copied = ["entry_text"] }
+range = [
+    # A standard section's region is the image's word, or the chip's
+    # (`[memory] sections`).
+    { span = ["text"], standard = "text" },
+    { span = ["rodata"], standard = "rodata" },
+    { span = ["data"], standard = "data" },
+    { span = ["bss"], standard = "bss" },
+    { span = ["isr"], region = "sram" },
+    { span = ["critical_data", "critical_bss"], region = "sram" },
+    { span = ["dma_bss"], region = "sram" },
+    # A hart's stack (`stack = "main"` or `"isr"`): its bounds are the
+    # stack's names (build/chip/facts/src/stacks.rs). Sized at link time
+    # from the stack's proven bound or the image's declared size
+    # (soc/<vendor>/<id>/decisions/stack.toml's rule).
+    { stack = "main", region = "stacks", per-hart = true },
+    { stack = "isr", region = "sram", per-hart = true },
+]
+symbol = [
+    { name = "_start_trap", bytes = 4, region = "sram", presence = "required" },
+    # The entry of a line with a row in the image's interrupt table, and the one of the others.
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, bytes = 4, region = "sram", per-hart = true, presence = "optional" },
+    { name = "_runtime_isr_unserved", bytes = 4, region = "sram", presence = "required" },
+    { name = "_runtime_isr_exit", bytes = 4, region = "sram", presence = "required" },
+    # Each hart's 64-word vector table (`vector-table-hart-slots`).
+    { name = "_runtime_mtvt", bytes-per-hart = 256, region = "sram", presence = "required" },
+    # Dropped by the linker where nothing panics.
+    { name = "__rustc::rust_begin_unwind", bytes = 4, region = "sram", presence = "optional" },
+]
+# Code reachable from an interrupt runs from SRAM or the mask ROM.
+interrupt-handlers = ["sram", "rom"]
+section = [{ prefix = ".critical", region = "sram" }, { prefix = ".strict", region = "sram" }]
+stack-swap = [
+    { name = "_start_trap" },
+    { name = "_runtime_isr_unserved" },
+    { name = "_runtime_isr_h{hart}_l{n}", per-line = true, per-hart = true },
+]

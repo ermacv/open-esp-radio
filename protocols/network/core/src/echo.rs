@@ -132,6 +132,10 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
             {
                 owed.waits.patience = patience(owed.hop);
             }
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the replies owed lie in a store of fixed size, and this empties a place of it"
+            )]
             if let Some(owed) = place.take_if(|owed| owed.waits.until() <= now) {
                 expired(owed);
             }
@@ -189,6 +193,10 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
     }
 
     /// Take the reply of `serial`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the replies owed lie in a store of fixed size, and this empties a place of it"
+    )]
     pub(crate) fn take(&mut self, serial: Serial) -> Option<Owed<'m, B, SIZE>> {
         self.owed
             .iter_mut()
@@ -203,6 +211,10 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
         mut end: impl FnMut(Owed<'m, B, SIZE>),
     ) {
         for place in &mut self.owed {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the replies owed lie in a store of fixed size, and this empties a place of it"
+            )]
             if place.as_ref().is_some_and(|owed| owed.hop == address)
                 && let Some(owed) = place.take()
             {
@@ -213,6 +225,10 @@ impl<'m, B, const SIZE: usize> Echoes<'m, B, SIZE> {
 
     /// Take every reply, each to `end`.
     pub(crate) fn take_all(&mut self, mut end: impl FnMut(Owed<'m, B, SIZE>)) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the replies owed lie in a store of fixed size, and this empties a place of it"
+        )]
         for owed in self.owed.iter_mut().filter_map(Option::take) {
             end(owed);
         }

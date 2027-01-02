@@ -18,23 +18,30 @@ oer-analysis-profile = { path = "../../../../analysis/profile" }
 oer-analysis-riscv-decode = { path = "../../../../analysis/riscv-decode" }
 oer-analysis-riscv-execute = { path = "../../../../analysis/riscv-execute" }
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }
-oer-build-chip-profile = { path = "../../../../build/chip/profile" }
 oer-build-image-build = { path = "../../../../build/image/build" }
+oer-build-image-path = { path = "../../../../build/image/path" }
+oer-build-image-report = { path = "../../../../build/image/report" }
 oer-build-repository-checkout = { path = "../../../../build/repository/checkout" }
-oer-build-repository-owners = { path = "../../../../build/repository/owners" }
-oer-build-repository-toolchain = { path = "../../../../build/repository/toolchain" }
-oer-os-command-line = { path = "../../../../os/command-line" }
-oer-os-files = { path = "../../../../os/files" }
-oer-os-process = { path = "../../../../os/process" }
+oer-host-os-command-line = { path = "../../../../host-os/command-line" }
+oer-host-os-files = { path = "../../../../host-os/files" }
+oer-host-os-process = { path = "../../../../host-os/process" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/model", features = ["test-support"] }
 oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-machine-model = { path = "../../../../portable/machine/model" }
 oer-portable-memory-dma = { path = "../../../../portable/memory/dma", features = ["test-support"] }
+oer-protocols-ieee80211-wire = { path = "../../../../protocols/ieee80211/wire" }
+oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
+oer-protocols-network-wire = { path = "../../../../protocols/network/wire" }
+oer-portable-values-wire = { path = "../../../../portable/values/wire" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-ip-espressif-cache-block = { path = "../../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-testing-models = { path = "../../../../soc/espressif/esp32s31/testing/models" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+toml = { workspace = true }
+oer-tools-test-passes-told = { path = "../told" }
 clap = { workspace = true, features = ["derive"] }
 
 [lints]

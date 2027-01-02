@@ -21,14 +21,17 @@
 //! came in a row. Of an exception it has the trap's
 //! registers apart from what the chip read after the stop.
 
-pub use oer_protocols_hil_agent::{lent, line};
+pub use oer_protocols_hil_agent::lent;
 pub use oer_protocols_host_link_device::lanes;
 pub use oer_protocols_host_link_device::link::Writer;
 pub use oer_protocols_host_link_device::serve;
-/// The requests of two services, one behind the other.
-pub use oer_protocols_host_link_device::service::Either;
+/// The requests of two services, one behind the other, and of none.
+pub use oer_protocols_host_link_device::service::{Either, NoRequests};
 
 #[cfg(target_arch = "riscv32")]
 mod esp32s31;
+/// What the chip's radio told of its own stops, as the host hears it.
+#[cfg(all(target_arch = "riscv32", feature = "radio"))]
+pub use esp32s31::RadioTells;
 #[cfg(target_arch = "riscv32")]
 pub use esp32s31::{Image, Mount, SaysWell, boot_identity, profile, serve};

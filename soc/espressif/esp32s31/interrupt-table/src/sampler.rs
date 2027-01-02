@@ -4,7 +4,7 @@
 pub use oer_soc_espressif_esp32s31_composition::sampler::{Harts, Memory, Opened};
 use oer_soc_espressif_esp32s31_composition::sampler::{Rest, SamplerPart};
 use oer_soc_espressif_esp32s31_composition::start::Hart0;
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{AlarmParts, Group1};
+use oer_soc_espressif_esp32s31_root::timer_group::{AlarmParts, Group1};
 use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::{InterruptTable, SampleToken};

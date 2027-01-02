@@ -92,9 +92,9 @@ to another network of the same password: hash to element and the pre-shared key 
 the loop of SAE has not.
 
 **A network may say that its transition to WPA3 is over** (the same document, 9): the KDE comes in a Message 3, and it is
-heard of a link by SAE alone. As that link stands the station's profile of both modes becomes `StaSecurity::Wpa3`, the
-pre-shared key erased, and `StaNotice::TransitionOver` says so, once. The station stores nothing: the next
-`Station::set_profile` is the application's word again.
+heard of a link by SAE alone. As that link stands the station's copy of the network becomes `StaSecurity::Wpa3`, the
+pre-shared key erased, and `StaNotice::TransitionOver` says so, once. So it stays for a Connect to the same network, with
+the key or without it, and not for one to another. The station stores nothing beyond its own life.
 
 SPP A-MSDUs are agreed where the access point shows them in its RSNXE (IEEE Std 802.11-2024, 9.4.2.240,
 10.11) or in its RSN Capabilities, as the edition of 2020 has it. The station shows them in the old place to
@@ -208,7 +208,9 @@ one, and where it does not the join ends with `HtNotGranted`. The connection not
 mode the station associated in. The port's HE state follows the pinned
 vendor station's two stages (`StationCommand::He`): before authentication
 (and before the BSS's receive configuration) an HE20 join sets the HE BSS
-with the color the scan heard and any other join sets `StationHe::Off`;
+with the color the scan heard and any other join sets `StationHe::Off`. A join of any format to a
+network in a set of BSSIDs sets the HE BSS and its set, for the MAC passes the set's beacons beside the
+words of HE alone;
 after the Association Response, its EDCA parameters and before the link
 starts (the 4-way handshake's frames included) an HE20 association sets
 `StationHe::He`. The leave of an HE BSS sets `Off` before it leaves the
@@ -295,6 +297,7 @@ Module map:
   | `Link`, with what the engine knows of the link | it associated, before any key; the link is held, and protected as its network is |
   | `Release` | on an open network at once. On a protected one the delivery of the first Message 4 does it. Behind one that nobody acknowledged, `LetGo::AsShown`: its end says that the access point has the message all the same, and the station is connected |
   | `Rest`, and `Release` from rest | its network leaves its channel and asked for silence until then; and that time came |
+  | `Quiet` | the network's next quiet interval is another than the engine knows, or there is none any more |
   | `Is` | it goes to another channel, and is back: the engine writes the Nulls, and the link's data rests between them |
   | `Link`, with the network's rules of the air alone (`LinkFacts::Follows`) | the access point's beacons announce others |
   | `Unlink` | it left. A protected Deauthentication ends the link itself, however it ends |
@@ -317,7 +320,37 @@ Module map:
   operating class that it named last is 83 or 84, the global table's two of 40 MHz at 2.4 GHz. Until it
   names one, in its Association Response or in a beacon, nothing goes at 40 MHz. The threshold of time by which an RTS goes is
   the last HE Operation element's: 0 changes nothing and 1023 ends the rule (26.2.1); a station that
-  associated without HE has none. The color, the basic rates and the short preamble stay the association's.
+  associated without HE has none. The color is the last HE Operation element's too, and what is sent carries it also
+  where its use is disabled (26.11.4); the port is told of another one by itself (`StationHe::Color`), once a change.
+  An announced change, in a beacon or in an Action frame, comes with the end of its count, whether the beacon of that
+  time is heard or not (26.17.3.4).
+  The basic rates and the short preamble stay the association's.
+  A network that sets the Spectrum Management bit says the most power that its stations may send at (`NetworkPower`; 11.7.1,
+  11.7.5): the Country element's maximum less the Power Constraint, or what a Transmit Power Envelope says. The port is told
+  so before the first frame to the network, by each beacon that says another, and as the station leaves
+  (`StationCommand::Power`). The request to such a network has the bit too, and the Power Capability element. No other network
+  is asked.
+  Such a network may ask the station at what power it sends and how well it hears, and is told (TPC Request and Report;
+  11.7.7). It may ask for measurements of the channel too: the station makes none, and answers each of a frame's, of which
+  there are at most 255, that the channel was not measured, that the time of it has passed, or that it cannot (11.8.7).
+  The network's time, by which such a measurement may be late, is kept beside ours (`NetworkClock`): a beacon is read
+  some while behind its moment on the air and never before it, so of the beacons of the last five to ten seconds the one that
+  was read soonest is believed. How late the access point sent one says nothing, for a beacon names its own time.
+  What is owed lies in one place of the station's room (`MeasurementReports`); a later request takes the place of what
+  was not answered yet.
+  An access point may ask the station to go to another network (BSS Transition Management; 11.21.7). It goes nowhere, and
+  answers that it knows of no network to go to, whatever the request says: one to everybody has no answer. What the request
+  says of the link's end changes nothing: the link stays until it ends, and the station comes back as from any end. An HE
+  station says that it answers so (bit 19 of the Extended Capabilities), which it has to; any other answers too, and does
+  not say it.
+  **The beacons of a network may come from another** (a set of BSSIDs; 11.1.3.8): the scan has each network that a frame
+  tells of, and a link knows both addresses (`NamedBss`). What is always the set's (the channel, the color, the time, a
+  switch) is read of the beacon, and the name, the capability, the EDCA set, the power and the group's time of the
+  network's profile in it. A beacon without that profile changes none of these, and holds the link all the same, but
+  for one that says it tells of all the set's networks. That one, and one of a set of another size or with another name in
+  the network's place, is none of the network's: the station does not
+  follow a set that changes, the link falls as of an access point that is gone, and the scan finds the network where it is.
+  An HE request says that the station is able of this (bit 22 of the Extended Capabilities).
   Every word of the link comes from `Station::poll_action`, before any other command;
 - the station's data transmission (the data plane over the port's two
   arenas), the numbers of every frame and the MAC's transmit queues
@@ -345,12 +378,12 @@ Module map:
 
 This is not a generic 802.11 frame crate and it is not an ESP32 backend.
 
-`StaAssociationRuntime` owns the initial request epoch or the one behind a temporary
-refusal, which begins at its comeback time. Both polling and management RX consume this owner;
-only a continuing result returns it. Success, rejection and timeout consume
-the association, so no terminal flag or repeatable terminal operation remains.
-A comeback retains the received-frame count and gets a fresh request schedule
-and response deadline after its wait. A second temporary refusal ends it.
+`StaAssociationRuntime` has the requests of an association and the wait for their answer. A request that
+the access point acknowledged is not repeated until its answer's time is over, for an access point that still has an
+association of the station takes that down first, and a second request would cross its answer; one that nobody heard is
+followed by the next at once. The end of a request that is not out changes nothing, and an answer is taken
+wherever its request stands. A temporary refusal is waited out once, with as many requests behind it as at first; a second
+ends the association.
 
 The FTM requester has one session at a time, in an `FtmRoom` that it borrows. `place` lends what may
 be asked now: an idle one starts, one that runs is cancelled, and one that ended is read. Its request
@@ -424,7 +457,7 @@ be called from the runtime path; their checked values remain in closed types.
 
 `StaConfig::listen_interval` uses the checked nonzero `StationListenInterval`
 in beacon intervals. Association advertises that exact value; the composition
-chooses it together with its power-save policy, without a hidden station default.
+chooses it together with `StaConfig::power_save`, without a hidden station default.
 `StaConfig::access_point_margin`: owner policy 6 dB, supplied by the
 composition.
 
@@ -474,6 +507,55 @@ station gives its engine no frame, since one would only end by its time; what it
 behind the silence. The watch over the link sends no probe and counts on, so an access point that is not heard is lost at
 the same time as else.
 
+**The station is silent in the network's quiet intervals** (IEEE Std 802.11-2024, 11.8.3; `machine/quiet.rs`), where the
+network manages the spectrum. They bind it from its association on: while the first handshake runs a beacon is read for
+its time and its silences alone, as an open one, and a message that the station owes goes behind the interval. Each beacon says all that are to come behind the next one, by up to four Quiet elements, and discards what an
+earlier one said of those. One that begins before the next beacon stands, for it was heard of before and a beacon has no
+word for it: it counts from one. So does the one that runs, to its end. The element is read of the frame: in a set of BSSIDs it is every network's (9.4.2.44). A Probe Response has it too and is not
+read for it: the next beacon says the same. The station reckons the next interval on its own clock, with a time unit in hand at
+each side, joins what touches, and tells the engine (`StationCommand::Quiet`), which holds back the chains.
+
+- **An open beacon silences for 100 TU in one go at the most** (`LONGEST_OPEN`, a departure from the clause), and a protected
+  one for as long as it says.
+- Within an interval the station gives its engine nothing for the network's channel, an SA Query that runs rests, and the
+  watch over the link stands still: the access point is silent too. So no interval ends a link.
+- A visit to another channel goes on. The word that the station is back, and what a scan does at home, wait for the end.
+- **The application is told of a silence that is longer than an open beacon can ask for** (`StaNotice::Air`, `AirStands`): the link
+  stands, and what it gives waits until then. It is told of the end too. A shorter one is as a busy channel.
+- A move to another channel ends what was said of the last.
+
+**The radio of a connected station sleeps between beacons** where its application says so (`StaConfig::power_save`, which has no
+default; `machine/doze.rs`). `PowerSave::Sleeps` names for which beacons it wakes (`Wakes::EachDtim`, or
+`EachListenInterval`, rounded down to a DTIM), the lead by which the way back begins ahead of one, and the times of the
+protocol (`SleepTimes::DEFAULT`, the vendor's).
+
+| Step | What it waits for |
+|---|---|
+| awake | nothing keeps it so (`KeepsAwake` names each cause, `Awake` all that hold), and it is home for 50 ms. What is in the arbiter's way is among the causes (`Arbiter::in_the_way`), so beside an access point of ours the station says nothing of a sleep |
+| settles | the engine: no data of the link went or came for 50 ms (`StationCommand::Idles`) |
+| says that it sleeps | the acknowledgement: without one it says that it is home, and does not try again before another beacon |
+| lingers | 5 ms, for what the access point had on its way |
+| sleeps | the arbiter's word that the radio hears again (`Arbiter::sleep`, `StationNotice::SleepEnded`) |
+| listens | the beacon, 25 ms at the most |
+| the group | behind a DTIM that announces it: the engine, as a frame to the group says that no more follows, or 15 ms |
+
+- **A wake for a beacon is no end of it**: it sleeps on behind the beacon and says nothing, for the access point has it asleep yet.
+- **It says that it is home** for what the TIM has for it, for whatever keeps it awake, for a sleep that ended before its time
+  (somebody waited for the air) or did not begin, and behind a beacon that did not come. It fetches what waits so, and sends
+  no PS-Poll. What the station wants of a radio that sleeps it gives the engine at once, which ends the sleep.
+- **The next beacon to wake for is counted from the last TIM that was read.** Behind a missed one nothing is known, and the
+  station is awake until the next TIM. A missed one is told as `Late` where the radio was not awake by its time, and as `Lost`
+  else (`StaEvent::BeaconMissed`).
+- **Where the access point names a BSS max idle period** the word that the station sleeps goes again within half of it, its PM
+  bit as it was, and the station wakes for an earlier beacon where that half ends before its own. No word goes behind another
+  without a sleep between: where no beacon lies within the half it sleeps to the next one. Where a protected frame alone counts
+  none goes, for a Null says nothing there.
+- **A word that was acknowledged and not read** leaves the access point believing that the station is awake: what it sends
+  then is lost until the station's next word. One sign of it is data to the station's own address in the window of a beacon:
+  an access point that has it asleep keeps that (IEEE Std 802.11-2024, 11.2.3.6). The engine says then that somebody waits for the
+  air, so the next sleep does not begin and the station says that it is home. Without that sign it cannot know.
+- While the radio slept nobody could be heard, and the watch over the link does not count it.
+
 **An SA Query begins as its first Request can go**, and its time with it: the standard counts from the beginning, and
 leaves that to the station (11.13). What asks for one while the station is silent, away or has a frame out is remembered,
 once. One that runs as a silence begins rests with the station and goes on with the time that was left. So no time runs
@@ -504,15 +586,13 @@ and returns the station, which holds them, and the three command credits. Its
 once; a `const` item evaluates it, and a zero capacity fails the build, since
 any later profile may protect its link.
 
-The station has no network until `Station::set_profile` gives it a
-`StaProfile`: the SSID and `StaSecurity`. Connect without one returns
-`CommandRefusal::NoProfile`. Only an idle station takes a profile; otherwise
-`StaProfileRefused` returns the same profile with the refusal a Connect would
-get (`AlreadyConnected` or `Transitioning`). The profile stays for every later
-Connect until the next replaces it; the previous profile's PMK and SAE
-password erase on drop, and the PMKSA cache forgets that SSID's
-associations. Every connection phase is lent the profile its Connect was
-admitted with: a station without one has no step to take.
+`Station::connect` takes the network: a `StaProfile`, lent, of the SSID, `StaSecurity` and the request of the PHY. Only an
+idle station takes one; otherwise the credit comes back with why (`AlreadyConnected` or `Transitioning`), and the station keeps
+the network that it has. **The station compares it with that** (`StaProfile::is`: the name, the request, and the security with its
+secrets, those in constant time). The same network finds all that was learnt of it: its PMKSAs, the channel of the last
+link, and that its transition is over. Of another (`GivenNetwork::Another`), one of the same name with another password
+among them, the old one's PMK and SAE password erase on drop, and its associations are forgotten. Every
+connection phase is lent the network that its Connect brought, so none has a step without one.
 
 The station encodes every frame in one block, a buffer that the port lent it, and gives it to its
 engine with a ticket (`StaAction::Command`). The frame's end brings both back (`StaInput::Ended`),
@@ -688,8 +768,7 @@ where it has none, those that were run on a board:
 | Value | Vendor | Source |
 | --- | --- | --- |
 | `authentication`, `association.answer` | 1 s | `libnet80211.a[ieee80211_sta.o]::ieee80211_sta_new_state`: +0xd1e and +0xdec arm the state timer with 0x3e8 |
-| `authentications` | none; three | ours |
-| `association.retry` | not recovered; 160 ms | runs with an open network |
+| `authentications`, `association.requests` | none; three | ours |
 | `association.comeback`, `comeback_margin` | 5 000 and 100 time units | `ieee80211_sta.o`, `sta_recv_assoc` and `sta_assoc_comeback` |
 | `sae` | 4 s for a Commit, 2 s for a Confirm | `ieee80211_sta.o`, `sta_auth_sae` and the SAE branch of `ieee80211_sta_new_state` |
 | `message1` | not recovered; 3 s | runs with a protected network |

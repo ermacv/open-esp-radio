@@ -1,0 +1,6 @@
+scenario nothing
+of station
+
+# The level is woken, and nobody has anything.
+go
+  nobody has anything

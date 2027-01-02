@@ -75,8 +75,12 @@ pub trait Above<'id, R: Roles<'id>, T, S> {
     /// The right to have all that is under the port taken down.
     type Down;
 
-    /// The application's next command.
-    fn command(&mut self) -> Option<Command<'id, R::Ask>>;
+    /// Give the application's next command to `takes`, if it has one: what the controller said of it. What the command is
+    /// lent lies where the application asked.
+    fn command(
+        &mut self,
+        takes: impl FnOnce(Command<'id, R::Ask<'_>>) -> Result<(), R::Refused>,
+    ) -> Option<Result<(), R::Refused>>;
     /// The controller did not take it.
     fn refused(&mut self, refused: R::Refused);
     fn told(&mut self, told: R::Told);
@@ -142,7 +146,9 @@ where
         controller.role_ended(now, ended, beside.events);
     }
     controller.ends_read(now);
-    if let Some(completion) = above.completion() {
+    // One of each role at the most. Each is asked until it has none, for what wakes this task for the next one is left there
+    // by the asking alone.
+    while let Some(completion) = above.completion() {
         let lent = Lent {
             engines: &mut *beside.engines,
             random: &mut *beside.random,
@@ -173,10 +179,10 @@ where
         radio = Signal::Raised;
     }
     controller.due(now, beside.events);
-    if let Some(command) = above.command() {
+    if let Some(taken) = above.command(|command| controller.command(command)) {
         // Another may lie behind it, which nobody will tell of again.
         again = Signal::Raised;
-        if let Err(refused) = controller.command(command) {
+        if let Err(refused) = taken {
             above.refused(refused);
         }
     }
@@ -382,6 +388,7 @@ fn give_access_point<OfBss, OfClients, OfQueries, OfWatches, T, K, const CLIENTS
 
 impl<
     'r,
+    'p,
     'id,
     OfRadio,
     OfBss,
@@ -398,7 +405,7 @@ impl<
     const CLIENTS: usize,
     const EXCHANGES: usize,
     const UNITS: usize,
-> Lanes<'id, AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
+> Lanes<'id, AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
     for AccessPointLanes<
         '_,
         '_,
@@ -497,6 +504,7 @@ pub struct BothLanes<
 
 impl<
     'r,
+    'p,
     'id,
     OfRadio,
     OfStation,
@@ -513,7 +521,7 @@ impl<
     const CLIENTS: usize,
     const EXCHANGES: usize,
     const UNITS: usize,
-> Lanes<'id, Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
+> Lanes<'id, Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES>, RadioTicket<OfRadio>>
     for BothLanes<
         '_,
         '_,
@@ -549,7 +557,7 @@ where
 
     fn role_ended(
         &mut self,
-    ) -> Option<<Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended> {
+    ) -> Option<<Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Ended> {
         if let Some(end) = self.station.take() {
             return Some(Of::Station(end));
         }
@@ -585,7 +593,10 @@ where
         self.radio.send(command);
     }
 
-    fn order(&mut self, order: <Both<'r, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order) {
+    fn order(
+        &mut self,
+        order: <Both<'r, 'p, 'id, S, T, K, CLIENTS, EXCHANGES> as Roles<'id>>::Order,
+    ) {
         match order {
             Of::Station(order) => self.station.send(order),
             Of::AccessPoint(order) => give_access_point(self.access_point, order),

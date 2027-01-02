@@ -1,0 +1,47 @@
+# Ours, and no fact of a chip: the table of interrupts that an image has, its
+# vectors, and how many bits of a line's control are its level.
+# Read as a layer beside the facts (build/chip/facts/README.md).
+
+# The interrupt contract the interrupt-stack check reads: the staged runtime
+# (soc/espressif/family/platform/runtime) installs these vectors and stacks; the
+# symbols are the interrupt table's (soc/espressif/family/interrupt-table) and the staged
+# runtime's (soc/espressif/family/platform/runtime stacks.rs). A chip adds its harts;
+# their guards are its stack policy's (`stack.toml`).
+[interrupts]
+table-symbol = "__OER_INTERRUPT_TABLE"
+# `oer_soc_espressif_family_interrupt_table::Binding`: source u16 at 0, CPU line u8 at 2, level
+# u8 at 3, class u8 at 4 (`oer_soc_espressif_family_interrupt_table::Class`), hart u8 at 5,
+# handler word at 8; fields as [offset, bytes].
+table-entry-bytes = 12
+table-source = [0, 2]
+table-line = [2, 1]
+table-level = [3, 1]
+table-class = [4, 1]
+table-core = [5, 1]
+table-handler = 8
+# The image's level tasks (`Class::LevelTask`, class byte 4), a table of
+# their own (`oer_soc_espressif_family_interrupt_table::TaskBinding`): line
+# u8 at 0, level u8 at 1, hart u8 at 2, handler word at 4. A task has no
+# source, so no element of the source table carries class 4; its table is
+# its class.
+task-table-symbol = "__OER_LEVEL_TASK_TABLE"
+task-entry-bytes = 8
+task-line = [0, 1]
+task-level = [1, 1]
+task-core = [2, 1]
+task-handler = 4
+# Each hart's table of 64 words, the word of line n at 4n; each line's
+# entry calls the line's handler directly and returns through the checked
+# exit. The staged runtime's build generates the entries and the tables'
+# constructor from these facts; `vectors.s` holds the common entry and exit, and the
+# one entry of the lines that an image's interrupt table has no row for.
+vector-table-symbol = "_runtime_mtvt"
+vector-table-hart-slots = 64
+exception-entry-symbol = "_start_trap"
+# SOURCE: ESP-IDF 4d80c1b2 `soc/esp32s31/include/soc/clic_reg.h`, `NLBITS` 3: HAL writes MNLBITS explicitly,
+# without assuming the ROM left reset configuration (SOURCE:
+# HW1_S31_CLIC_20261026 in ip/riscv/clic/facts/sources.toml).
+# SOURCE: HW1_S31_CLIC_20261026: S31 rev0 ROM leaves MNLBITS = 1; this is
+# not its reset value. Levels derive as 1 << level-bits; all implemented
+# control bits are levels, leaving no priority bits.
+level-bits = 3

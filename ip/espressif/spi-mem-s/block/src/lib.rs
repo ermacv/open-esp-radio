@@ -206,6 +206,37 @@ impl<P: Placement> PsramController<P> {
     }
 }
 
+impl<P: Placement> PsramController<P> {
+    /// Let the register drive the chip select's output, as it does from the reset: the command port can
+    /// then hold the select low while nothing is sent.
+    ///
+    /// SOURCE(esp32s31): ESP-IDF v6.1
+    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:947-966`
+    /// (`psram_ctrlr_ll_half_sleep_wakeup`, which writes the bit and then what it found in it back).
+    pub fn drive_chip_select(&mut self) {
+        self.words.modify_misc(|w| {
+            w.set_cs_oe_ctrl();
+        });
+    }
+
+    /// Whether no transfer runs or waits: each of the controller's queues is empty. Who asks has seen to
+    /// it that none begins.
+    ///
+    /// SOURCE(esp32s31): ESP-IDF 4d59230d
+    /// `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:753-764`
+    /// (`psram_ctrlr_ll_wait_all_transaction_done`, which the vendor waits for before each
+    /// light sleep: the same six flags).
+    pub fn is_idle(&self) -> bool {
+        let queues = self.words.read_smem_axi_addr_ctrl();
+        queues.all_fifo_empty()
+            && queues.rdata_afifo_rempty()
+            && queues.raddr_afifo_rempty()
+            && queues.wdata_afifo_rempty()
+            && queues.wblen_afifo_rempty()
+            && queues.all_axi_trans_afifo_empty()
+    }
+}
+
 /// The PSRAM MMU's entries.
 pub const ENTRIES: usize = MMU_ENTRIES as usize;
 
@@ -271,6 +302,20 @@ impl<P: Placement> PsramMmu<P> {
                 .set_access_psram()
                 .set_valid()
                 .clear_sensitive();
+        });
+    }
+
+    /// Take entry `index`'s mapping down: its valid flag is cleared, and
+    /// [`Self::read_entry`] answers [`Entry::Free`]. A line the cache took through it stays
+    /// until it is dropped.
+    ///
+    /// SOURCE: as the flash's (`spi-mem-c`): ESP-IDF 4d59230d
+    /// `components/esp_hal_cache/esp32s31/include/hal/mmu_ll.h:374-394`
+    /// (`mmu_ll_set_entry_invalid`).
+    pub fn clear_entry(&mut self, index: EntryIndex) {
+        self.select(index);
+        self.words.modify_mmu_item_content(|w| {
+            w.clear_valid();
         });
     }
 

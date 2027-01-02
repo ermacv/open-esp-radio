@@ -6,7 +6,7 @@ extends = "chip.toml"
 # The mask ROM the stack analyses read: the pinned ROM ELF
 # (soc/espressif/esp32s31/vendor/artifacts.toml) and what the ROM uses of the
 # internal SRAM. Its code, which no image calls into, is the `rom` row of
-# chip.toml's address map (`[pma-chain]`): the stack and interrupt checks
+# chip.toml's `[windows]`: the stack and interrupt checks
 # fail when a root's walk reaches it.
 [rom]
 revision = "rev0"
@@ -56,13 +56,6 @@ stood = { origin = 0x2f07fff8, length = 8 }
 # `main` names the place 0x2000 (0x2f804ac2). Where that image is refused, it
 # tries the recovery's place of the eFuse once (0x2f804ba2).
 first-image = 0x2000
-# The read mode that our first image's header names. The ROM takes any mode up
-# to 10 (0x2f8071b2), sets both its flash controllers to it and reads the
-# segments so (0x2f806f88, 0x2f80ed6e). For QIO (0) it first writes the flash
-# chip's status register, to set its quad enable, bit 9 (0x2f80edc8,
-# 0x2f80e900): a write that outlives the power. DIO asks the chip for nothing,
-# and the stages after it begin from it.
-first-image-mode = "dio"
 # The header it parses, an ESP image: the magic 0xe9 (0x2f8071a6), 16 segments
 # at the most (0x2f807230), a frequency of 0, 1, 2 or 15 (0x2f8071c2) and the
 # chip id 32 of its extended header (0x2f807258).

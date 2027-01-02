@@ -4,7 +4,7 @@
 use oer_portable_values_bounded::Set;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
+    Channel, HeBssColor, Ieee80211Capabilities, InstanceChannel, PhyFormat, Width,
 };
 use oer_protocols_ieee80211_core_upper_mac::phy_mode::{
     HePeer, NegotiatedPhy, PeerFormat, PhyMode,
@@ -319,7 +319,7 @@ impl<K: Ieee80211Capabilities> StaPhyRequest<K> {
 /// [`NotNegotiated`].
 pub fn negotiate<C: InstanceChannel>(
     request: &StaPhyRequest<C::Caps>,
-    (he_power, unmet): (Option<StaHePower>, UnmetHe),
+    (he_power, unmet): (Option<HeUlMuPowerCapability>, UnmetHe),
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
@@ -334,7 +334,7 @@ pub fn negotiate<C: InstanceChannel>(
 /// The format and the width of [`negotiate`], whatever the network asks of its members.
 fn chosen<C: InstanceChannel>(
     request: StaPhyRequest<C::Caps>,
-    (he_power, unmet): (Option<StaHePower>, UnmetHe),
+    (he_power, unmet): (Option<HeUlMuPowerCapability>, UnmetHe),
     access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
     wide: &[C],
     scanned: C,
@@ -360,8 +360,7 @@ fn chosen<C: InstanceChannel>(
             scanned,
             NegotiatedPhy::He {
                 peer: peer.ok_or(NotNegotiated::HeWithoutHtCapabilities)?,
-                power_capability: he_power.power_capability,
-                he_ul_mu_power: he_power.ul_mu_power,
+                he_ul_mu_power: he_power,
             },
         ));
     }
@@ -422,22 +421,28 @@ pub fn erp_protection(
     }
 }
 
+/// What a station keeps of an access point that it associated with by HE.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StaHePeer {
+    pub peer: HePeer,
+    /// What the station's MAC follows of the association: what the access point's HE elements said as it was made, the
+    /// AID and the access point's Minimum MPDU Start Spacing, in the color that the BSS has now.
+    pub association: oer_protocols_ieee80211_contracts_lower_mac::HeAssociation,
+}
+
 /// What an associated station knows of its access point: what it receives in the
 /// format of the link and the facts its transmitter follows, from the
 /// access point's scan record and its Association Response.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StaAssociatedPeer {
-    pub format: PeerFormat,
+    pub format: PeerFormat<StaHePeer>,
     pub legacy_rates: oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates,
     /// The protection facts of the BSS as the association found them; its beacons change them.
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
-    /// The EDCA parameters the station's interface contends with: those
-    /// of the Association Response's WMM Parameter element, else those the
-    /// scan heard, else the standard defaults of a QoS BSS, or the DCF's
-    /// in a BSS without WMM.
-    pub edca: oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet,
     /// How far its beacons are apart, as the scan found them; the last of them says it anew.
     pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
+    /// For how long it keeps a station that sends it nothing, where it said so.
+    pub max_idle: Option<oer_protocols_ieee80211_wire::management::MaxIdlePeriod>,
     /// What it said last of the network's width.
     pub width: NetworkWidth,
     /// Whether the station meets what its basic HE set asks.
@@ -520,13 +525,18 @@ impl StaAssociatedPeerError {
 }
 
 impl StaAssociatedPeer {
+    /// Its network has the color `color` from now on; without HE it has none.
+    pub(crate) const fn hears_color(&mut self, color: HeBssColor) {
+        if let PeerFormat::He { he, .. } = &mut self.format {
+            he.association = he.association.in_color(color);
+        }
+    }
+
     /// What the station's rate control knows of its access point.
-    pub const fn rate_peer(
-        &self,
-    ) -> oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
+    pub fn rate_peer(&self) -> oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
         oer_protocols_ieee80211_core_upper_mac::rate_control::RatePeer {
             legacy_rates: self.legacy_rates,
-            format: self.format,
+            format: self.format.map(|he| he.peer),
         }
     }
 
@@ -574,19 +584,18 @@ impl StaAssociatedPeer {
     ///
     /// What the association lacks: a rate both sides have among it.
     pub fn derive<C: InstanceChannel>(
-        access_point: &oer_protocols_ieee80211_wire::scan::ScanRecord,
+        access_point: &oer_protocols_ieee80211_wire::scan::JoinRecord,
         erp: oer_protocols_ieee80211_wire::protection::ErpProtection,
         response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
         (formats, phy, unmet): (Set<PhyFormat>, NegotiatedPhy, UnmetHe),
         channel: C,
     ) -> Result<Self, StaAssociatedPeerError> {
-        use oer_protocols_ieee80211_wire::{
-            extensions::wmm::WmmParameterSet, he::parse_he_peer_state, protection::HtProtectionMode,
-        };
+        use oer_protocols_ieee80211_wire::{he::parse_he_peer_state, protection::HtProtectionMode};
         if response.status_code != StatusCode::SUCCESS {
             return Err(StaAssociatedPeerError::Rejected(response.status_code));
         }
         let mut demand = HeDemand::Met;
+        let mut he_txop_rts_threshold = TxopRtsThreshold::Off;
         let format = match phy {
             NegotiatedPhy::NonHt => PeerFormat::NonHt,
             NegotiatedPhy::Ht { width, .. } => match response.ht_peer {
@@ -608,8 +617,9 @@ impl StaAssociatedPeer {
                     parse_he_operation(operation).map_err(StaAssociatedPeerError::HeOperation)?;
                 demand = he_serves::<C::Caps>(capabilities, said, unmet)
                     .ok_or(StaAssociatedPeerError::HeUnsupported)?;
-                let state = parse_he_peer_state(capability, operation)
-                    .map_err(StaAssociatedPeerError::HePeer)?;
+                let state =
+                    parse_he_peer_state(operation).map_err(StaAssociatedPeerError::HePeer)?;
+                he_txop_rts_threshold = TxopRtsThreshold::Off.after(state.rts_threshold());
                 // SOURCE(esp32s31): complete pinned `libnet80211.a[wl_cnx.o]::ic_set_sta`
                 // +0x140..0x150 passes the peer's A-MPDU Parameters bits 4:2 (its
                 // Minimum MPDU Start Spacing, IEEE Std 802.11-2024, 9.4.2.54.3) and
@@ -622,22 +632,16 @@ impl StaAssociatedPeer {
                 .map_err(StaAssociatedPeerError::HeAssociation)?;
                 PeerFormat::He {
                     ht: peer,
-                    he: HePeer {
-                        capabilities,
-                        state,
+                    he: StaHePeer {
+                        peer: HePeer {
+                            capabilities,
+                            extended_range_single_user_permitted: state
+                                .extended_range_single_user_permitted(),
+                        },
                         association,
                     },
                 }
             }
-        };
-        let he_peer_state = format.he().map(|he| he.state);
-        let edca = match response
-            .wmm_parameters
-            .or_else(|| access_point.wmm_parameters())
-        {
-            Some(parameters) => parameters,
-            None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
-            None => WmmParameterSet::WMM_DEFAULT,
         };
         // In a 40 MHz BSS DSSS and CCK go only where its access point allows them
         // (IEEE Std 802.11-2024, 11.15.8).
@@ -650,7 +654,7 @@ impl StaAssociatedPeer {
                 && C::Caps::CAPS.supports_rate(PhyRate::Legacy(rate), channel.channel())
         };
         let operation = match response.ht_operation {
-            HtOperationSaid::Nothing => access_point.ht_operation(),
+            HtOperationSaid::Nothing => access_point.ht_operation,
             said @ HtOperationSaid::Operates { .. } => said,
         };
         let mut width = NetworkWidth {
@@ -663,6 +667,7 @@ impl StaAssociatedPeer {
             width,
             demand,
             beacons: access_point.beacon_interval,
+            max_idle: response.max_idle,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     access_point.supported_rates_bytes(),
@@ -676,9 +681,7 @@ impl StaAssociatedPeer {
                     HtOperationSaid::Nothing => HtProtectionMode::None,
                     HtOperationSaid::Operates { protection, .. } => protection,
                 },
-                he_txop_rts_threshold: he_peer_state.map_or(TxopRtsThreshold::Off, |state| {
-                    TxopRtsThreshold::Off.after(state.rts_threshold())
-                }),
+                he_txop_rts_threshold,
                 basic_rates: BasicRates::from_rate_elements(
                     access_point.supported_rates_bytes(),
                     access_point.extended_supported_rates_bytes(),
@@ -686,8 +689,24 @@ impl StaAssociatedPeer {
                 short_preamble: access_point.capability_info
                 .short_preamble(),
             },
-            edca,
         })
+    }
+
+    /// The EDCA parameters the station's interface contends with: those
+    /// of the Association Response's WMM Parameter element, else those the
+    /// scan heard, else the standard defaults of a QoS BSS, or the DCF's
+    /// in a BSS without WMM.
+    pub fn granted_edca(
+        access_point: &oer_protocols_ieee80211_wire::scan::JoinRecord,
+        response: &oer_protocols_ieee80211_wire::station::AssociationResponse,
+    ) -> oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet {
+        use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
+        let said = response.wmm_parameters;
+        match said.or_else(|| access_point.wmm_parameters()) {
+            Some(parameters) => parameters,
+            None if access_point.wmm_ie_bytes().is_empty() => WmmParameterSet::DCF,
+            None => WmmParameterSet::WMM_DEFAULT,
+        }
     }
 }
 

@@ -9,6 +9,8 @@ pins = "esp32s31"
 shared = [
     "../esp32s31-wifi-udp-rx/main/link.c",
     "../esp32s31-wifi-udp-rx/main/link.h",
+    "../esp32s31-wifi-udp-rx/main/station.c",
+    "../esp32s31-wifi-udp-rx/main/station.h",
     "../esp32s31-wifi-udp-rx/main/udp_rx.c",
     "../esp32s31-wifi-udp-rx/sdkconfig.defaults",
 ]

@@ -18,9 +18,19 @@ second-hart = []
 network-on-hart-1 = ["second-hart"]
 ## The clock of what an image's networks count.
 network = ["dep:oer-protocols-network-runtime"]
-## A Wi-Fi station: the data's level, its alarm, the MAC's handler and the curve's engine, with the
-## station's places and its start.
-station = [
+## A Wi-Fi station: the radio in that role.
+station = ["radio"]
+## An access point: the radio in that one.
+access-point = ["radio", "oer-soc-espressif-esp32s31-ieee80211?/access-point"]
+## Both on one radio, each with a network of its own.
+station-and-access-point = [
+    "station",
+    "access-point",
+    "oer-soc-espressif-esp32s31-ieee80211?/station-and-access-point",
+]
+## What the two are over: the data's level, its alarm, the MAC's handler and the curve's engine, with the radio's places
+## and its start. A role's feature asks for it, and nobody else.
+radio = [
     "dep:oer-soc-espressif-esp32s31-ieee80211",
     "dep:oer-soc-espressif-esp32s31-drivers-radio-clocks",
     "dep:oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
@@ -46,7 +56,9 @@ oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime"
 oer-soc-espressif-esp32s31-composition = { path = "../composition" }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../drivers/radio/clocks", optional = true }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../drivers/radio/ieee80211", optional = true }
-oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-platform = { path = "../platform" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-root = { path = "../root" }
 oer-soc-espressif-esp32s31-ieee80211 = { path = "../ieee80211", optional = true }
 oer-soc-espressif-family-contracts-layout = { path = "../../family/contracts/layout", optional = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../family/interrupt-table" }

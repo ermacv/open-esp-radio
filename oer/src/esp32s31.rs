@@ -17,6 +17,8 @@ pub use oer_soc_espressif_esp32s31_composition::{
 };
 /// The interrupt table and its tokens.
 pub use oer_soc_espressif_esp32s31_interrupt_table::{InterruptTable, Interrupts, Runner};
+/// Both harts of the chip, which its restart and a fault of the program's own take.
+pub use oer_soc_espressif_esp32s31_platform::cores::Cores;
 /// How long a hart waited for an interrupt, in an image of the `cpu-load` class.
 pub use oer_soc_espressif_family_platform_executor::{IdleReading, idle_of};
 /// What hart 0 did by who ran it, and the counters of the cache, in an image of the `cpu-load` class.
@@ -30,6 +32,11 @@ pub mod account {
 pub use oer_soc_espressif_family_platform_executor::{Root, Waits};
 /// The name of an end that a program or its start comes to, known where it compiles.
 pub use oer_soc_espressif_family_platform_runtime::{Name, name};
+
+/// The stops that the radio asked for itself, as [`Counted`](crate::radio::Counted) has them: what each that watches the
+/// hardware saw.
+#[cfg(any(feature = "station", feature = "access-point"))]
+pub use oer_soc_espressif_esp32s31_ieee80211::own_stops;
 
 /// The USB Serial/JTAG console.
 #[cfg(feature = "console")]
@@ -65,9 +72,8 @@ pub mod secondary {
 /// The AES accelerator as one synchronous AES-128 engine.
 pub mod aes {
     pub use oer_soc_espressif_esp32s31_composition::crypto::{AesEngine, AesStop, aes_engine};
-    pub use oer_soc_espressif_esp32s31_hal::peripherals::{
-        aes::AesInterrupt, crypto_clocks::CryptoSource,
-    };
+    pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CryptoSource;
+    pub use oer_soc_espressif_esp32s31_root::aes::AesInterrupt;
 }
 
 /// The sampler of the program counter, in an image of the `profile` class.
@@ -103,20 +109,79 @@ pub mod station {
     pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
     /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
     pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
-    pub use oer_soc_espressif_esp32s31_ieee80211::{
-        Asks, COPIES, Caps, FORMATS, Identity, On, OnBusy, Random, RfPolicy, Scan, ScanRefused,
-        Scanning, Settings, Thresholds, scanned, wide,
+    pub use oer_soc_espressif_esp32s31_ieee80211::station::{
+        ControllerEnds, Handles, Numbers, On, Scan, ScanRefused, Scanning, Settings, scanned, wide,
     };
-    pub use oer_soc_espressif_esp32s31_interrupt_table::station::{
-        BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, Rows, Station, Table, start,
+    pub use oer_soc_espressif_esp32s31_ieee80211::{
+        COPIES, Caps, FORMATS, Identity, OnBusy, Random, RfPolicy, Thresholds,
+    };
+    pub use oer_soc_espressif_esp32s31_interrupt_table::radio::{
+        BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, Parts, Rows, Table, start,
     };
     /// The radio's session and its controller, each for its task.
     pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
-    pub type Controller = oer_soc_espressif_esp32s31_ieee80211::Controller<Table>;
+    pub type Controller = oer_soc_espressif_esp32s31_ieee80211::station::Controller<Table>;
     /// How its question tells the data's level.
     pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
     /// The end that asks what the data's level counted.
     pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
     /// The port that the network behind the station has.
-    pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::NetPort<Table>;
+    pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::station::NetPort<Table>;
+}
+
+/// An access point of Wi-Fi: its start, and the parts of it, each for a task of the program's.
+#[cfg(feature = "access-point")]
+pub mod access_point {
+    pub use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
+    pub use oer_soc_espressif_esp32s31_composition::crypto::sha_engine;
+    /// The engines that the controller's task is lent.
+    pub use oer_soc_espressif_esp32s31_composition::crypto::{Engines, ShaStop, engines};
+    pub use oer_soc_espressif_esp32s31_composition::slow_clock_period;
+    /// How far the temperature has gone, by which [`Thresholds`] and [`OnBusy`] are said.
+    pub use oer_soc_espressif_esp32s31_ieee80211::TemperatureShift;
+    pub use oer_soc_espressif_esp32s31_ieee80211::access_point::{
+        CLIENTS, Clients, ControllerEnds, Handles, Numbers, On, Profile, Serving, Settings, serving,
+    };
+    pub use oer_soc_espressif_esp32s31_ieee80211::{
+        COPIES, Caps, FORMATS, Identity, OnBusy, Random, RfPolicy, Thresholds,
+    };
+    pub use oer_soc_espressif_esp32s31_interrupt_table::radio::{
+        BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, Parts, Rows, Table, start,
+    };
+    /// The radio's session and its controller, each for its task.
+    pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
+    pub type Controller = oer_soc_espressif_esp32s31_ieee80211::access_point::Controller<Table>;
+    /// How its question tells the data's level.
+    pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
+    /// The end that asks what the data's level counted.
+    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
+    /// The port that the network behind the access point has.
+    pub type NetPort = oer_soc_espressif_esp32s31_ieee80211::access_point::NetPort<Table>;
+}
+
+/// A station and an access point of Wi-Fi on one radio: its start, and the parts of it, each for a task of the program's. What
+/// is a role's own stands in [`station`] and [`access_point`].
+#[cfg(feature = "station-and-access-point")]
+pub mod station_and_access_point {
+    pub use oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::{
+        ControllerEnds, Each, Handles, Settings, scanned,
+    };
+    pub use oer_soc_espressif_esp32s31_interrupt_table::radio::{
+        BLOCK, Curve, Devices, Heard, NetworkBrand, OfProgram, OursNetworkBrand, Parts, Rows,
+        Table, start,
+    };
+    /// The radio's session and its controllers, each for its task.
+    pub type Session = oer_soc_espressif_esp32s31_ieee80211::Session<Table>;
+    pub type Controller =
+        oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::Controller<Table>;
+    /// How its question tells the data's level.
+    pub type TellsLevel = <Table as oer_soc_espressif_esp32s31_ieee80211::Table>::Notify;
+    /// The end that asks what the data's level counted.
+    pub type CountedAsks = oer_soc_espressif_esp32s31_ieee80211::CountedAsks<Table>;
+    /// The port that the network behind the station has.
+    pub type NetPort =
+        oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::NetPort<Table>;
+    /// The port that the network behind our access point has.
+    pub type OursNetPort =
+        oer_soc_espressif_esp32s31_ieee80211::station_and_access_point::OursNetPort<Table>;
 }

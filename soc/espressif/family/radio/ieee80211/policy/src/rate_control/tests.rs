@@ -743,14 +743,9 @@ fn the_last_record_of_every_table_is_the_slowest() {
             0x2a => return DataRate::from_kbps(500),
             _ => {}
         }
-        crate::rate_code::phy_rate(
-            kind,
-            code,
-            PpduBandwidth::Mhz20,
-            oer_protocols_ieee80211_wire::phy::HeGiLtf::Ltf2xGi800Ns,
-        )
-        .map(|rate| rate.data_rate())
-        .unwrap_or_else(|| panic!("{kind:?} record {index} code {code:?} has no rate"))
+        crate::rate_code::phy_rate(kind, code, PpduBandwidth::Mhz20)
+            .map(|rate| rate.data_rate())
+            .unwrap_or_else(|| panic!("{kind:?} record {index} code {code:?} has no rate"))
     };
     for kind in KINDS {
         let last = (crate::rate_schedule::record_count(kind) - 1) as u8;

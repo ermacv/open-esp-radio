@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -13,7 +13,7 @@ use crate::Result;
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Owed {
-    /// The networks of ours that the phone was given and may have saved.
+    /// The networks of ours that the phone was offered.
     pub networks: Vec<String>,
 }
 
@@ -59,9 +59,14 @@ impl Ledger {
     pub fn write(&self, owed: &Owed) -> Result<()> {
         let octets = serde_json::to_vec_pretty(owed).map_err(|error| error.to_string())?;
         let beside = self.path.with_extension("new");
-        oer_os_files::write(&*self.fs, &beside, &octets, oer_os_files::NEW_FILE_MODE)
-            .and_then(|()| self.fs.rename(&beside, &self.path))
-            .map_err(|error| self.failed("write", &error))
+        oer_host_os_files::write(
+            &*self.fs,
+            &beside,
+            &octets,
+            oer_host_os_files::NEW_FILE_MODE,
+        )
+        .and_then(|()| self.fs.rename(&beside, &self.path))
+        .map_err(|error| self.failed("write", &error))
     }
 
     fn failed(&self, what: &str, error: &dyn core::fmt::Display) -> String {

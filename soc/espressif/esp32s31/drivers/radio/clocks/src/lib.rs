@@ -30,7 +30,6 @@
 extern crate std;
 
 use oer_portable_machine_mmio::{ChipPlaces, On, RegisterOwner as _};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioClockPeripherals;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{self as tree, ModemClocks as ModemSource};
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{RtcSlowClock, SlowSource};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{
@@ -38,6 +37,7 @@ use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{
 };
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::wifi_mac_line;
 use oer_soc_espressif_esp32s31_ip_pmu_block::ModemGating;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioClockPeripherals;
 
 use accounting::{ModemClockModule, ModemClocks};
 use places::ClockPlaces;
@@ -47,6 +47,8 @@ pub use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiMacLine;
 
 mod accounting;
 mod device;
+mod held;
+mod modules;
 mod observed;
 mod phy;
 mod power_state;

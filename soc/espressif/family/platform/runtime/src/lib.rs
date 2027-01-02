@@ -25,20 +25,20 @@
 //! the chip for its first right ([`Handoff`]) and its hart's
 //! routes and lines ([`Entered::adopt`]), binds its interrupts through the
 //! [`Router`](oer_soc_espressif_family_interrupt_table::Router) it gets back and enables
-//! interrupts ([`Adopted::enable_interrupts`]). The chip HAL selects the
+//! interrupts ([`Adopted::enable_interrupts`]). The chip's platform selects the
 //! chip through the platform port (`oer-soc-espressif-family-contracts-platform`), whose
 //! metadata names it to the build; the build generates the vector tables'
 //! constructor, every hart's line entries and the interrupt
 //! table's lines from its facts (`oer-build-chip-facts`): its harts and CLIC
 //! lines. The hart geometry is the port's, and the image names its platform
-//! (the HAL's port type) once, in [`entry!`].
+//! (the chip's platform) once, in [`entry!`].
 //!
 //! The runtime owns the traps ([`stacks`]: the vector tables, every entry
 //! and the checked exit; the common entry and exit are `vectors.s`), the
 //! panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
 //! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
-//! the chip HAL's fatal-path proof), built for size whatever the image's level is, since
+//! the chip's platform's fatal-path proof), built for size whatever the image's level is, since
 //! they lie in SRAM and nobody waits for a crash; the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 #[doc(hidden)]
@@ -112,7 +112,7 @@ pub use oer_portable_memory_placement as __placement;
 
 /// What the runtime's entry gives the image, once: the program's rights from their
 /// beginning, and the boot hart as `_runtime_start` left it. [`entry!`] makes it for
-/// the image's `main`, with the image's platform `P` (the chip HAL's port type).
+/// the image's `main`, with the image's platform `P` (the chip's platform type).
 ///
 /// The first right proves the moment: whoever has it runs once in the program's life,
 /// first of all, on the boot hart with interrupts disabled. The chip is taken for it.
@@ -335,7 +335,7 @@ pub fn halt() -> ! {
 }
 
 /// The image's entry and its one panic entry, for the image's platform
-/// `$platform` (the chip HAL's port type, a
+/// `$platform` (the chip's platform type, a
 /// [`Platform`](oer_soc_espressif_family_contracts_platform::Platform)): `runtime_main`,
 /// which `_runtime_start` calls once on the boot hart, gives `$main` the one
 /// [`Handoff`], and the panic handler records the panic and resets
@@ -347,7 +347,7 @@ pub fn halt() -> ! {
 /// chip's and fails where the probe asks.
 ///
 /// ```ignore
-/// // `Port`: the chip HAL's implementation of the platform port.
+/// // `Port`: the chip's platform's implementation of the platform port.
 /// oer_soc_espressif_family_platform_runtime::entry!(main, Port);
 /// fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! { … }
 /// ```

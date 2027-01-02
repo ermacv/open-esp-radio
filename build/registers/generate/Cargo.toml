@@ -13,9 +13,9 @@ oer-build-registers-model = { path = "../model" }
 oer-build-registers-shape = { path = "../shape" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-render = { path = "../../chip/render" }
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-process = { path = "../../../host-os/process" }
 oer-build-repository-checkout = { path = "../../repository/checkout" }
-oer-os-files = { path = "../../../os/files" }
+oer-host-os-files = { path = "../../../host-os/files" }
 oer-build-repository-toolchain = { path = "../../repository/toolchain" }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-analysis-blobray-domain = { path = "../../../analysis/blobray-domain" }
@@ -29,7 +29,8 @@ tempfile = { workspace = true }
 rustix = { workspace = true, features = ["fs"] }
 
 [dev-dependencies]
-oer-os-files = { path = "../../../os/files", features = ["test-support"] }
+oer-build-registers-model = { path = "../model", features = ["test-support"] }
+oer-host-os-files = { path = "../../../host-os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

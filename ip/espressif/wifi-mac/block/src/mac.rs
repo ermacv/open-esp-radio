@@ -37,8 +37,7 @@ pub use coex_init::{ColdPriorities, Priorities, Pti};
 pub(crate) use cold_start::ColdStart;
 pub use he_association::{
     MacAssociationId, MacBssidSet, MacHeAssociation, MacHeDefaultPacketExtension, MacHeNetwork,
-    MacHePacketPadding, MacHePacketPaddings, MacHePeerConfig, MacMaxCoHostedBssidIndicator,
-    MacMinimumMpduStartSpacing,
+    MacHePeerConfig, MacMaxCoHostedBssidIndicator, MacMinimumMpduStartSpacing,
 };
 pub use he_init_suffix::{MINIMUM_TX_POWER, MINIMUM_TX_POWER_HIGH, MINIMUM_TX_POWER_LOW};
 pub use interface_address::interface_index;
@@ -47,10 +46,10 @@ pub use last_rx_buffer::{LastBufferRule, LastBufferRules};
 pub use receive_agreements::{
     MacInternalTxBlockAck, MacRxAgreement, MacRxAgreementIndex, MacRxAgreementWindow,
 };
-pub use receive_policy::{ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
+pub use receive_policy::{Keyless, ReceivePolicy, StationAccessPointPlan, StationPolicyMode};
 pub use receive_statistics::{
     CHANNEL_BUSY_RATE, ChannelBusy, DecodeErrorStatistics, HangStatistics, PrimaryStatistics,
-    ReceiveStatistics,
+    ReceiveLosses, ReceiveStatistics,
 };
 pub use stop::{MAC_STOP_HOLD, MacActivity};
 pub use taken_back::{MacTakenBackBit, MacTakenBackWords};

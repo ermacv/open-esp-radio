@@ -17,6 +17,7 @@ use crate::fault_record::{SUM, fold};
 #[cfg(any(test, target_arch = "riscv32"))]
 use crate::stacks::Stretch;
 use crate::starts::Start;
+use oer_portable_memory_placement::retained::RetainedGuard;
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_portable_values_address_space::Address;
 #[cfg(all(target_arch = "riscv32", chip_vectors))]
@@ -146,13 +147,21 @@ pub(crate) fn of<T>(start: u32, read: impl FnOnce(Option<&CrashStack>) -> T) -> 
     read(kept.as_deref().filter(of_it))
 }
 
-/// Give `each` the addresses that the exception which ended the last start found on its stack,
-/// from `sp` up. None where it ended otherwise, or on the stack of a task.
-pub fn last(each: impl FnMut(Found)) {
-    let last = crate::starts::this().and_then(Start::before);
-    if let (Some(kept), Some(last)) = (KEPT.try_lock(), last) {
-        kept.of(last).into_iter().flatten().for_each(each);
+/// What the exception that ended the last start left, where it lies: nobody else has it as long as this lives.
+pub struct Last(Option<(RetainedGuard<'static, CrashStack>, Start)>);
+
+impl Last {
+    /// The addresses that it found on its stack, from `sp` up. None where the start ended otherwise, or on
+    /// the stack of a task.
+    pub fn found(&self) -> impl Iterator<Item = Found> + '_ {
+        self.0.iter().filter_map(|held| held.0.of(held.1)).flatten()
     }
+}
+
+/// What ended the last start left.
+pub fn last() -> Last {
+    let last = crate::starts::this().and_then(Start::before);
+    Last(KEPT.try_lock().zip(last))
 }
 
 /// Keep what lies on `hart`'s interrupt stack above `sp`, where the start has a number and
@@ -177,7 +186,7 @@ mod tests {
 
     const CODE: [Option<Stretch>; 3] = [
         Stretch::new(Address::new(0x5001_0000), Address::new(0x5001_1000)),
-        // An image without hot code.
+        // A span that an image has nothing in.
         None,
         Stretch::new(Address::new(0x2f00_0000), Address::new(0x2f00_0100)),
     ];

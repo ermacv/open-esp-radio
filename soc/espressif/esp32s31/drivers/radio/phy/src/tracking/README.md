@@ -58,6 +58,12 @@ memory's base. No wait leaves through the timer: the force's settles are
 image. Wi-Fi's middle gain table holds three values (0, 0x80, 0x100), each
 with its row of the seed (`tx::gain::BasebandGain`).
 
+The transmit branch measures where the synthesizer stands and serves every channel: its three rows of the TX DC are one a
+baseband gain and none a channel, as the registration's, measured on channel 11 (`BLOB_LIBPHY_TX_DC_ROWS_OF_NO_CHANNEL_20261231`).
+It may run on any channel. Its last step publishes the gain memory of the channel that it is given, so that has to be the
+one the radio is on, or a change of the channel follows, which publishes its own. How far the best code moves with the
+frequency was not measured.
+
 Full cold registration belongs to
 [the registration](../target_port/registration.rs), not the periodic
 pass. A serializable calibration snapshot does not certify hardware

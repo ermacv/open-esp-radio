@@ -260,6 +260,9 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn fail_retune(&mut self) {
         self.port.fail_retune();
     }
+    fn fail_rf(&mut self) {
+        self.port.fail_retune();
+    }
     fn hold_life(&mut self) {
         self.port.hold_life();
     }
@@ -703,6 +706,11 @@ fn a_closing_gate_takes_back_what_waits_for_the_air() {
 }
 
 #[test]
+fn a_radio_sleeps_and_wakes_as_it_was() {
+    installed(|mut model, rights| suite::a_radio_sleeps_and_wakes_as_it_was(&mut model, rights));
+}
+
+#[test]
 fn a_retune_begins_under_a_gate_the_port_shut() {
     installed(|mut model, rights| {
         suite::a_retune_begins_under_a_gate_the_port_shut(&mut model, rights)
@@ -823,7 +831,11 @@ fn the_receive_rule_is_a_right() {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
             StationReceive::OtherBssManagement,
-            StationReceive::Bss { bssid: bss, filter },
+            StationReceive::Bss {
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(bss)
+                    .unwrap(),
+                filter,
+            },
         );
     });
 }
@@ -852,7 +864,8 @@ fn two_interfaces() -> suite::TwoInterfaces<ModelCaps> {
     suite::TwoInterfaces {
         station: address(1),
         station_rule: StationReceive::Bss {
-            bssid: address(9),
+            network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(address(9))
+                .unwrap(),
             filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
         },
         access_point: address(9),
@@ -873,6 +886,23 @@ fn two_interfaces() -> suite::TwoInterfaces<ModelCaps> {
 fn one_stops_while_the_other_runs() {
     installed_as::<StationAccessPointModel<2>>(|mut model, rights| {
         suite::one_stops_while_the_other_runs(&mut model, rights, two_interfaces());
+    });
+}
+
+/// A sealed frame that the port has no key for is its header alone, and by the rule that asks for it.
+#[test]
+fn a_frame_without_a_key_is_its_header_alone() {
+    let asks = oer_protocols_ieee80211_contracts_lower_mac::AccessPointReceive {
+        filter: SupportedFilter::new(ReceiveRule::BSS_MEMBER.union(ReceiveRule::Keyless.set()))
+            .unwrap(),
+    };
+    installed_as::<StationAccessPointModel<2>>(|mut model, rights| {
+        suite::a_frame_without_a_key_is_its_header_alone(
+            &mut model,
+            rights,
+            two_interfaces(),
+            asks,
+        );
     });
 }
 
@@ -948,7 +978,11 @@ fn the_receive_rule_is_a_right_fails_when_an_ended_rule_stays() {
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new([2, 0, 0, 0, 0, 1]))
                 .unwrap(),
             StationReceive::OtherBssManagement,
-            StationReceive::Bss { bssid: bss, filter },
+            StationReceive::Bss {
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(bss)
+                    .unwrap(),
+                filter,
+            },
         );
     });
 }
@@ -1601,16 +1635,16 @@ fails! { life:
         "the hardware holds the protection given at the setting",
         |model, rights| suite::the_receive_rule_is_a_right(
             model, rights, station_address(), StationReceive::OtherBssManagement, StationReceive::Bss {
-                bssid: oer_protocols_ieee802_wire::IndividualAddress::new(
-                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap(),
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(oer_protocols_ieee802_wire::IndividualAddress::new(
+                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap()).unwrap(),
                 filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
             });
     the_receive_rule_fails_when_a_change_is_not_written: ChangeUnwritten,
         "the hardware holds the other rule",
         |model, rights| suite::the_receive_rule_is_a_right(
             model, rights, station_address(), StationReceive::OtherBssManagement, StationReceive::Bss {
-                bssid: oer_protocols_ieee802_wire::IndividualAddress::new(
-                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap(),
+                network: oer_protocols_ieee80211_wire::multiple_bssid::NamedBss::alone(oer_protocols_ieee802_wire::IndividualAddress::new(
+                    Eui48::new([2, 0, 0, 0, 0, 9])).unwrap()).unwrap(),
                 filter: SupportedFilter::<ModelCaps, Station>::new(ReceiveRule::BSS_MEMBER).unwrap(),
             });
     a_round_fails_when_it_is_handed_the_unasked: HandsTheUnasked,

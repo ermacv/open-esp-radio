@@ -14,6 +14,11 @@ description = "The HIL image of a Wi-Fi station: it joins the network that the h
 speed = []
 ## For a network whose access point is as near as the stand's second router: nothing is sent above 3 dBm.
 near = []
+## A program of the image's asks for names, and the host what it found; and the device is found by its own. Without it the images of the measurements have none of
+## that code.
+names = ["dep:oer-hil-services-names", "oer-hil-echo/mdns"]
+## The echo over UDP hears groups of hosts.
+groups = ["oer-hil-echo/groups"]
 ## The start of an image whose network shares hart 0 with the radio. One with a start of its own leaves it out.
 one-hart = []
 default = ["one-hart"]
@@ -28,6 +33,10 @@ required-features = ["one-hart"]
 [dependencies]
 oer = { path = "../../../oer", features = ["station"] }
 oer-hil-services-station = { path = "../../services/station" }
+oer-hil-services-link = { path = "../../services/link" }
+oer-hil-services-names = { path = "../../services/names", optional = true }
+oer-hil-echo = { path = "../../echo" }
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
@@ -40,19 +49,19 @@ oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "station"] }
-oer-hil-agent = { path = "../../agent" }
+oer-hil-agent = { path = "../../agent", features = ["radio"] }
 oer-hil-services-profile = { path = "../../services/profile" }
 
 [dev-dependencies]
+oer-protocols-ieee80211-runtime = { path = "../../../protocols/ieee80211/runtime" }
 oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
-
-[build-dependencies]
-oer-build-image-radio = { path = "../../../build/image/radio" }
 
 [lints]
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "station", sram = 10240 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 
@@ -67,9 +76,3 @@ gathers = "beside-the-air"
 ring = 32
 units-over-buffers = 4
 highest-format = "ht"
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

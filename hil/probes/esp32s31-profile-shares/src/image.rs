@@ -18,16 +18,14 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{OnHart1, Wake1},
     start::{self, Alarm0, Chip, Last, StartFault, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
-use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{
-    AlarmInterrupt, AlarmParts, Group0,
-};
+use oer_soc_espressif_esp32s31_root::system_timer::SystimerAlarm0;
+use oer_soc_espressif_esp32s31_root::timer_group::{AlarmInterrupt, AlarmParts, Group0};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 use crate::spins::{self, Spins};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; spins: 2; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
@@ -78,20 +76,23 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let waits = Waits::new();
     let own = hart.waits(&waits, time.clock, alarm, time.alarm0);
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
-    let AlarmParts {
-        mut alarm,
-        interrupt,
-    } = chip.timg0_alarm.take();
+    let (
+        AlarmParts {
+            mut alarm,
+            interrupt,
+        },
+        _spinning,
+    ) = chip.timg0_alarm.take();
     let mut spin = hart.router().bind(spin, interrupt);
     let on_hart = hart.on_hart();
     let alarm = alarm.on();
     let _spins = spin.open(&on_hart);
     let (writer, rights) = chip.rights.next();
     let (right, _rights) = rights.next();
-    let (sampler, ticks) = SAMPLER.take(right).split(
-        chip.timg1_alarm.take(),
-        Harts::Both(hart1.counter(chip.counters)),
-    );
+    let (ticking, _ticks) = chip.timg1_alarm.take();
+    let (sampler, ticks) = SAMPLER
+        .take(right)
+        .split(ticking, Harts::Both(hart1.counter(chip.counters)));
     let mut ticks = hart.router().bind(sample, ticks);
     let sampler = sampler.on(&mut ticks, &on_hart);
     // Let go, its run goes on for the program's life.

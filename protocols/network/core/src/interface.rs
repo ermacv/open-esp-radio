@@ -168,7 +168,7 @@ impl Ipv4 {
 
     /// The network's mask: the prefix's leading ones. A prefix of zero has
     /// none, as a shift by the whole width gives no bits.
-    pub(crate) const fn mask(&self) -> Ipv4Address {
+    pub const fn mask(&self) -> Ipv4Address {
         let hosts = 32_u32.wrapping_sub(self.prefix.to_u32());
         Ipv4Address::from_bits(match u32::MAX.checked_shl(hosts) {
             Some(mask) => mask,
@@ -202,10 +202,13 @@ impl Ipv4 {
         self.most_host() > 1 && self.on_link(address) && self.host_of(address) == 0
     }
 
-    /// The neighbor a datagram to `address` goes through; `None` when no
-    /// route leads there.
+    /// The neighbor a datagram to the host `address` goes through; `None` when no
+    /// route leads there, and for what is no host's address: a router would be
+    /// given what RFC 1122, 3.2.1.3 keeps off the wire.
     pub(crate) fn next_hop(&self, address: Ipv4Address) -> Option<Ipv4Address> {
-        if self.on_link(address) {
+        if !is_unicast(address) || self.is_network(address) {
+            None
+        } else if self.on_link(address) {
             Some(address)
         } else {
             self.gateway

@@ -224,7 +224,7 @@ pub enum Cut {
 /// A segment for a connection, with what its reader needs of the core.
 pub(crate) struct Arrival<'a> {
     pub(crate) now: Instant,
-    pub(crate) segment: Segment<'a>,
+    pub(crate) segment: &'a Segment<'a>,
     /// The sum of the pseudo header and the segment's header.
     pub(crate) sum: Checksum,
     /// The largest text we take in a segment.
@@ -371,6 +371,17 @@ impl State {
             Ours::Sending(sending) => sending.has(stores.send.stream()),
             Ours::Acknowledged(_) => Has::Nothing,
         }
+    }
+
+    /// Whether [`Self::cut`] may find a segment without a text.
+    pub(crate) const fn controls(&self) -> Has {
+        let owes = match self {
+            Self::Opening(opening) => matches!(opening.owes(), Owes::Syn),
+            Self::Open(open) => {
+                matches!(open.owed, Owed::Now(_)) || matches!(open.asked, Asked::Owes(_))
+            }
+        };
+        if owes { Has::Something } else { Has::Nothing }
     }
 
     /// What goes now.
@@ -1233,7 +1244,7 @@ impl Open {
         options: &ConnectionOptions,
         pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<Reaction, BadChecksum> {
-        let segment = &arrival.segment;
+        let segment = arrival.segment;
         let now = arrival.now;
         let verdict = self.judge(segment, stores);
         let entered = match (&verdict, self.theirs) {

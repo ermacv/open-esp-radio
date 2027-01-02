@@ -1,0 +1,35 @@
+[package]
+name = "oer-hil-echo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "What the HIL images with a network have in common: its storage and making, the echoes over UDP and over TCP, and behind a radio the measurements of the link"
+
+[features]
+default = ["radio"]
+## The echo over UDP hears the groups of hosts that the link's service names.
+groups = ["radio"]
+## The host is found by its name and its echo, by multicast DNS.
+mdns = ["radio"]
+## The network behind a radio, by its plan, and the link service.
+radio = ["oer/radio", "dep:heapless", "dep:oer-hil-services-link", "dep:oer-portable-memory-hand-over", "oer-hil-plan/radio"]
+## A stream has the long window, by the plan: for a network that shares no hart with the radio.
+long-window = ["radio", "oer-hil-plan/long-window"]
+
+[dependencies]
+oer = { path = "../../oer", features = ["network"] }
+oer-hil-plan = { path = "../plan", default-features = false }
+oer-hil-services-link = { path = "../services/link", optional = true }
+oer-portable-memory-hand-over = { path = "../../portable/memory/hand-over", optional = true }
+oer-portable-memory-placement = { path = "../../portable/memory/placement" }
+oer-portable-time-contracts-clock = { path = "../../portable/time/contracts/clock" }
+oer-portable-time-values = { path = "../../portable/time/values" }
+bytemuck = { version = "1.25.2", default-features = false, features = ["derive", "min_const_generics", "zeroable_maybe_uninit"] }
+embassy-futures = "0.1.2"
+heapless = { version = "0.9.3", optional = true }
+
+[lints]
+workspace = true

@@ -12,7 +12,7 @@
 //! - Its words are the image's read-only words, each an address inside one
 //!   function, the same for every word.
 //! - Every relocation that makes an address inside the table lies in that
-//!   function.
+//!   function, but for one that names a bound of the image's layout.
 //! - The sweep read every instruction of that function: no encoding it
 //!   could not decode or that is outside the image's set.
 //!
@@ -23,6 +23,7 @@
 
 use std::collections::BTreeSet;
 
+use oer_analysis_elf::LinkedSymbol;
 use oer_analysis_riscv_model::Work;
 use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_analysis_riscv_program::rv32::Role;
@@ -53,7 +54,7 @@ impl Table {
 pub struct View {
     pub tables: Vec<Table>,
     /// Every use that makes an address (not a hint, nor the low part
-    /// completing a high part), as the relocation's address and the
+    /// completing a high part, nor the name of a layout's bound), as the relocation's address and the
     /// address made.
     pub made: Vec<(Address<Image>, Address<Image>)>,
 }
@@ -70,20 +71,29 @@ pub fn view(image: &ImageFacts<'_>, control: &mut Work) -> oer_analysis_riscv_mo
     let mut made = Vec::new();
     for address_use in image.address_uses() {
         control.checkpoint(1)?;
-        if matches!(
-            address_use.role,
-            Role::Hint | Role::PcRelativeLow | Role::AbsoluteLow
-        ) {
-            continue;
-        }
         if let (Ok(at), Some(value)) = (
             Address::of_field("relocation offset", address_use.relocation.at),
             address_use.value.canonical().map(Address::new),
-        ) {
+        ) && makes_an_address(address_use.role, address_use.symbol.as_ref(), value)
+        {
             made.push((at, value));
         }
     }
     Ok(View { tables, made })
+}
+
+/// Whether a use of `role` that names `symbol` makes `value` as the address of what lies there. The
+/// low part that completes a high one does not. Nor does the name of a bound of the image's layout,
+/// at its own address: a table that lies first in a region has the address of the region's start,
+/// which the region's copy makes and by which nobody dispatches. What names the table, its section,
+/// a place behind a bound or nothing known does.
+fn makes_an_address(role: Role, symbol: Option<&LinkedSymbol<'_>>, value: Address<Image>) -> bool {
+    let is_a_bound = symbol.is_some_and(|symbol| {
+        symbol.defined
+            && crate::classes::names_a_bound(symbol)
+            && symbol.address == u64::from(value.get())
+    });
+    !matches!(role, Role::Hint | Role::PcRelativeLow | Role::AbsoluteLow) && !is_a_bound
 }
 
 /// The refusals of the tables of `view` over `analysis`.

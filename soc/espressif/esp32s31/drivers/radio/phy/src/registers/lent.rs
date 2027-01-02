@@ -9,7 +9,7 @@ use super::partition::GrantTimer;
 use crate::places::AnalogBus;
 use crate::places::PhyPlaces;
 use oer_portable_machine_mmio::ChipPlaces;
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioPhyPeripherals;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioPhyPeripherals;
 
 /// The PHY's registers, lent.
 ///

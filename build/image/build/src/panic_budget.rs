@@ -4,11 +4,12 @@
 //!
 //! ```toml
 //! [package.metadata.open-radio.panic-budget]
-//! runtime = { hal = 2, core = 14, hardware = 6 }
+//! runtime = { soc = 2, core = 14, hardware = 6 }
 //! bootstrap = { core = 3 }
 //! ```
 //!
-//! What the budget does not name has 0.
+//! What the budget does not name has 0, and so has all of a package without one: only a probe whose
+//! subject is a panic declares any.
 
 use std::path::Path;
 
@@ -20,28 +21,21 @@ use crate::Result;
 
 pub(crate) const KEY: &str = "panic-budget";
 
-/// The budget of `declared`, `package`'s table.
+/// The budget of `declared`, `package`'s table; 0 everywhere where it has none.
 ///
 /// # Errors
 ///
 /// It is malformed.
-pub(crate) fn read(package: &str, declared: &Value) -> Result<Budget> {
-    Budget::parse(Some(declared)).map_err(|error| format!("{package}: {error}").into())
+pub(crate) fn read(package: &str, declared: Option<&Value>) -> Result<Budget> {
+    Budget::parse(declared).map_err(|error| format!("{package}: {error}").into())
 }
 
-/// The panic contract of `package`, which declares `budget`, in the workspace `metadata`.
+/// The panic contract of an image of the workspace `metadata` with `budget`.
 ///
 /// # Errors
 ///
-/// The package declares no budget, or a package of the workspace has no place in it.
-pub(crate) fn contract(
-    metadata: &Value,
-    package: &str,
-    budget: Option<&Budget>,
-) -> Result<Contract> {
-    let budget = budget
-        .ok_or_else(|| format!("{package} declares no panic budget"))?
-        .clone();
+/// A package of the workspace has no place in it.
+pub(crate) fn contract(metadata: &Value, budget: &Budget) -> Result<Contract> {
     let workspace = metadata
         .get("workspace_root")
         .and_then(Value::as_str)
@@ -68,7 +62,7 @@ pub(crate) fn contract(
     }
     Ok(Contract {
         layers: Layers::of_packages(packages),
-        budget,
+        budget: budget.clone(),
     })
 }
 
@@ -84,7 +78,7 @@ mod tests {
             "packages": [
                 { "name": "oer-soc-espressif-esp32s31-pac", "manifest_path": "/w/soc/espressif/esp32s31/pac/Cargo.toml",
                   "metadata": null },
-                { "name": "oer-soc-espressif-esp32s31-hal", "manifest_path": "/w/soc/espressif/esp32s31/hal/Cargo.toml",
+                { "name": "oer-soc-espressif-esp32s31-root", "manifest_path": "/w/soc/espressif/esp32s31/root/Cargo.toml",
                   "metadata": null },
                 { "name": "image", "manifest_path": "/w/examples/image/Cargo.toml",
                   "metadata": { "open-radio": { "panic-budget": declared } } },
@@ -99,11 +93,11 @@ mod tests {
     #[test]
     fn the_budget_and_the_layers_of_the_workspace_are_read() {
         let contract = contract_of(
-            metadata(serde_json::json!({ "runtime": { "hal": 2 }, "bootstrap": { "core": 1 } })),
+            metadata(serde_json::json!({ "runtime": { "soc": 2 }, "bootstrap": { "core": 1 } })),
             "image",
         )
         .unwrap();
-        assert_eq!(contract.budget.of(CheckedElf::Runtime, Layer::Hal), 2);
+        assert_eq!(contract.budget.of(CheckedElf::Runtime, Layer::Soc), 2);
         assert_eq!(contract.budget.of(CheckedElf::Runtime, Layer::Core), 0);
         assert_eq!(contract.budget.of(CheckedElf::Bootstrap, Layer::Core), 1);
         assert_eq!(
@@ -111,40 +105,46 @@ mod tests {
             Layer::Pac
         );
         assert_eq!(
-            contract.layers.of("oer_soc_espressif_esp32s31_hal::x"),
-            Layer::Hal
+            contract.layers.of("oer_soc_espressif_esp32s31_root::x"),
+            Layer::Soc
         );
         assert_eq!(contract.layers.of("image::main"), Layer::Firmware);
     }
 
+    /// The two probes whose subject is a panic have one site each, and no other image says a word.
     #[test]
-    fn every_image_declares_a_budget_that_parses() -> Result<()> {
+    fn a_probe_of_a_panic_states_its_site() {
         for text in [
             include_str!("../../../../hil/probes/esp32s31-hart-1/Cargo.toml"),
-            include_str!("../../../../hil/images/aes/Cargo.toml"),
+            include_str!("../../../../hil/probes/esp32s31-last-boot/Cargo.toml"),
         ] {
             let manifest: toml::Value = toml::from_str(text).expect("the manifest parses");
-            let name = manifest["package"]["name"]
-                .as_str()
-                .expect("a package name");
-            let declared = manifest["package"]["metadata"]["open-radio"]
-                .get("panic-budget")
-                .map(|budget| serde_json::to_value(budget).expect("TOML converts to JSON"));
-            contract_of(metadata(declared.unwrap_or(Value::Null)), "image")
-                .map_err(|error| format!("{name}: {error}"))?;
+            let declared = &manifest["package"]["metadata"]["open-radio"]["panic-budget"];
+            let declared = serde_json::to_value(declared).expect("TOML converts to JSON");
+            let budget = read("probe", Some(&declared)).expect("a budget");
+            for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
+                let stated = Layer::ALL
+                    .map(|layer| budget.of(elf, layer))
+                    .iter()
+                    .sum::<usize>();
+                assert_eq!(stated, usize::from(elf == CheckedElf::Runtime));
+                assert_eq!(budget.hardware(elf), 0);
+            }
         }
-        Ok(())
     }
 
     #[test]
-    fn a_missing_budget_is_a_configuration_error() {
-        for missing in [false, true] {
-            let mut metadata = metadata(Value::Null);
-            if missing {
-                metadata["packages"][2]["metadata"] = Value::Null;
-            }
-            let error = contract_of(metadata, "image").unwrap_err().to_string();
-            assert_eq!(error, "image declares no panic budget");
+    fn an_image_that_declares_no_budget_has_none_to_spend() {
+        let mut metadata = metadata(Value::Null);
+        metadata["packages"][2]["metadata"] = Value::Null;
+        let contract = contract_of(metadata, "image").unwrap();
+        for elf in [CheckedElf::Runtime, CheckedElf::Bootstrap] {
+            assert!(
+                Layer::ALL
+                    .iter()
+                    .all(|layer| contract.budget.of(elf, *layer) == 0)
+            );
+            assert_eq!(contract.budget.hardware(elf), 0);
         }
     }
 

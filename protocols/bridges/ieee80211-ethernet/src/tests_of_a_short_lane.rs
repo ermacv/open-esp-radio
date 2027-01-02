@@ -9,9 +9,11 @@ use oer_portable_memory_hand_over::AtomicWaker;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
+use oer_protocols_ieee80211_core_datapath::names::group;
 use oer_protocols_ieee80211_core_datapath::network::{
     CopiesFrames as _, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Sends,
 };
+use oer_protocols_ieee80211_core_datapath::queues::QueueSet;
 use oer_protocols_ieee80211_testing_model::{ModelLent, ModelRoom};
 use oer_protocols_ieee80211_wire::data::MsduParts;
 use oer_protocols_network_contracts_ethernet::{
@@ -84,7 +86,8 @@ fn nothing_is_lost<const LANE: usize>() {
             passes < 20,
             "each pass brings something: {sent} went, {seen:?} came"
         );
-        let _raised = radio.raised();
+        let mut raised = QueueSet::EMPTY;
+        radio.raised(&mut raised);
         if sent < COPIES {
             let left = NonZeroU16::new((COPIES - sent) as u16).unwrap();
             if let GivesPlaces::Places(mut places) = radio.places(peers[1], left) {
@@ -139,6 +142,41 @@ fn what_finds_no_cell_goes_in_the_next_pass() {
     nothing_is_lost::<4>();
     nothing_is_lost::<2>();
     nothing_is_lost::<1>();
+}
+
+/// The marks lie there from one pair of ends to the next, and what the last pair knew of a link is none of the next
+/// one's: its first word of the same peer goes at once, though the last one's was not told as read.
+#[test]
+fn a_new_pair_of_ends_knows_no_link_of_the_last_one() {
+    let mut marks = Marks::new();
+    for pair in 0..2 {
+        let waker = AtomicWaker::new;
+        let mut lanes = Lanes::<
+            ModelRoom,
+            ModelLent,
+            Place,
+            PEERS,
+            1500,
+            1,
+            1,
+            COPIES,
+            4,
+            _,
+            _,
+            OnItsOwnHart,
+        >::of(waker(), waker(), waker(), waker(), waker(), waker());
+        let places = (
+            &mut *Box::leak(Box::new_uninit()),
+            &mut *Box::leak(Box::new_uninit()),
+        );
+        let (radio, port) = lanes.split(&mut marks, places, Interface::AccessPoint);
+        assert_eq!(port.link().state, LinkState::Down, "pair {pair}");
+        radio.linked(group(), Eui48::BROADCAST, Duration::ZERO);
+        let _ready = port.register(&mut Context::from_waker(Waker::noop()));
+        let read = port.take_frame(|_, _| unreachable!("no unit was lent"));
+        assert!(matches!(read, Taken::Read | Taken::Empty));
+        assert_eq!(port.link().state, LinkState::Up, "pair {pair}");
+    }
 }
 
 /// What crosses the engine for a unit, for frames and for a buffer is two machine words at the most.

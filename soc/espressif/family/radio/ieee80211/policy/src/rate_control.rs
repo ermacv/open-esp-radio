@@ -36,8 +36,8 @@ use oer_protocols_ieee80211_wire::{
     he::{HeDcmConstellation, HeMcsNssSupport},
     ht::HtPeerCapabilities,
     phy::{
-        Dcm, FecCoding, HeGiLtf, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate,
-        PhyRate, PpduBandwidth,
+        Dcm, FecCoding, HeMcs, HeRate, HtGuardInterval, HtMcs, HtRate, LegacyRate, PhyRate,
+        PpduBandwidth,
     },
 };
 
@@ -1661,7 +1661,6 @@ struct RateDecode {
     ht: Option<HtPeerCapabilities>,
     /// The widths at which the port has the short guard interval.
     ht_short_guard: Set<Width>,
-    he_800ns_gi_ltf: HeGiLtf,
     he_ldpc: bool,
     /// The highest HE MCS that the port sends.
     he_most: Option<HeMcs>,
@@ -1701,8 +1700,7 @@ impl RateDecode {
     fn rate(self, schedule: RateScheduleRef, width: Width) -> PhyRate {
         let form = self.ht_form(width);
         let code = schedule_state(schedule).rate;
-        let decoded =
-            crate::rate_code::phy_rate(schedule.kind(), code, form.bandwidth, self.he_800ns_gi_ltf);
+        let decoded = crate::rate_code::phy_rate(schedule.kind(), code, form.bandwidth);
         match decoded {
             // A rate with no such form goes at the vendor station's
             // fallback, as one without a portable rate does.
@@ -1756,6 +1754,8 @@ impl RateDecode {
 impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K> {
     type Config = ();
 
+    /// Inlined, so that it is written where the link keeps it: a radio of two roles calls this from two places.
+    #[inline(always)]
     fn new((): (), peer: &RatePeer, port: &RateSupport, link_metric: LinkMetric) -> Self {
         let () = Port::<K>::CHECKED;
         let he = peer.format.he();
@@ -1789,7 +1789,7 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
                     DcmReceive::Unsupported
                 },
                 extended_range_single_user_permitted: he
-                    .is_some_and(|he| he.state.extended_range_single_user_permitted()),
+                    .is_some_and(|he| he.extended_range_single_user_permitted),
                 ofdm_6m: if peer.legacy_rates.contains(LegacyRate::Ofdm6M) {
                     Ofdm6M::Supported
                 } else {
@@ -1804,12 +1804,6 @@ impl<K: Ieee80211Capabilities + 'static> RateControl for EspressifRateControl<K>
                 width: peer.format.mode().width(),
                 ht: peer.format.ht().copied(),
                 ht_short_guard: port.ht_short_guard,
-                he_800ns_gi_ltf: if he.is_some_and(|he| he.capabilities.supports_one_ltf_800ns_gi())
-                {
-                    HeGiLtf::Ltf1xGi800Ns
-                } else {
-                    HeGiLtf::Ltf2xGi800Ns
-                },
                 he_ldpc: port.he_ldpc.is_supported()
                     && he.is_some_and(|he| he.capabilities.supports_ldpc_coding_in_payload()),
                 he_most: port.he_max_mcs,

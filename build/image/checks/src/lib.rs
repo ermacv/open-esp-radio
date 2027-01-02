@@ -36,7 +36,6 @@
 pub mod codegen;
 pub mod copies;
 mod futures;
-pub mod hot_reach;
 pub mod interrupt_masks;
 pub mod interrupts;
 pub mod linker;
@@ -46,6 +45,7 @@ mod polls;
 pub mod roots;
 pub mod sections;
 pub mod sizes;
+pub mod sram_reach;
 pub mod stack;
 pub mod stretches;
 #[cfg(feature = "test-support")]
@@ -74,7 +74,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// What a check of one of an image's ELF files reads.
 pub struct CheckInput<'a> {
     /// The file system the image, its inputs and its reports are in.
-    pub fs: &'a dyn oer_os_files::FileSystem,
+    pub fs: &'a dyn oer_host_os_files::FileSystem,
     /// The tree the image is built from.
     pub root: &'a Path,
     pub profile: &'a Profile,
@@ -157,7 +157,11 @@ impl CheckOutcome {
 
     /// Write each part's text report into `output` in `fs`, in the parts'
     /// order.
-    pub(crate) fn write(&self, fs: &dyn oer_os_files::FileSystem, output: &Path) -> Result<()> {
+    pub(crate) fn write(
+        &self,
+        fs: &dyn oer_host_os_files::FileSystem,
+        output: &Path,
+    ) -> Result<()> {
         for part in &self.parts {
             crate::write_over(fs, output.join(part.file()), part.render())?;
         }
@@ -186,7 +190,7 @@ pub enum Check {
     Placement,
     /// Each hart's interrupt stack, proven.
     Interrupts,
-    /// The panic sites each root reaches, by layer, against the image's reporting budget.
+    /// The panic sites each root reaches, by layer, against the image's budget.
     Panics,
     /// The runtime's copies of a constant size, against the policy's limits.
     Copies,
@@ -208,21 +212,6 @@ impl Check {
         Self::Futures,
         Self::Polls,
     ];
-
-    /// Whether an image that breaks it goes on no board. One is a report: the panic budgets,
-    /// which `CLAUDE.md` counts against a target and holds no build by.
-    const fn refuses(self) -> bool {
-        match self {
-            Self::Frames
-            | Self::Stack
-            | Self::Placement
-            | Self::Interrupts
-            | Self::Copies
-            | Self::Futures
-            | Self::Polls => true,
-            Self::Panics => false,
-        }
-    }
 }
 
 /// Which requested checks must pass for the build to succeed.
@@ -238,14 +227,9 @@ pub enum Enforced {
 }
 
 impl Enforced {
-    /// What every image passes before it goes on a board: each check but those that only report.
+    /// What every image passes before it goes on a board: each check that the pipeline has.
     pub fn for_a_board() -> Self {
-        Self::Only(
-            Check::ALL
-                .into_iter()
-                .filter(|check| check.refuses())
-                .collect(),
-        )
+        Self::Only(Check::ALL.into())
     }
 
     /// Whether the requested check `name` must pass. An audit is enforced
@@ -286,8 +270,8 @@ pub struct Gates {
     pub placement: bool,
     /// The interrupt code placement and stack policy, when checked.
     pub interrupts: Option<Required>,
-    /// The panic sites of the stack and interrupt roots, by layer, compared
-    /// with the image's reporting budget ([`panics`]).
+    /// The panic sites of the stack and interrupt roots, by layer, held
+    /// to the image's budget ([`panics`]).
     pub panics: bool,
     /// The runtime's copies of a constant size, held to the policy's limits
     /// ([`copies::held`]).
@@ -352,8 +336,8 @@ const AUDIT: &str = "audit";
 /// `root`, fetched under `parent` when the store lacks it; none for a chip
 /// without one.
 fn rom_code(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     root: &Path,
     profile: &Profile,
 ) -> Result<Vec<oer_build_chip_facts::Region>> {
@@ -527,16 +511,12 @@ fn cores(context: Context<'_>, piece: &mut CheckOutcome) -> Result<()> {
     Ok(())
 }
 
-/// The generic functions by the code of their instances: a report that decides
-/// nothing.
+/// The functions by the code of their definitions: a report that decides nothing.
 fn generics(image: &crate::stack::Image) -> oer_build_image_report::generics::Generics {
-    let mut generics = oer_build_image_report::generics::Generics::default();
-    for function in &image.functions {
-        if let Some(name) = image.names.label(function.address) {
-            generics.count(name, u64::from(function.size.get()));
-        }
-    }
-    generics
+    oer_build_image_report::generics::Generics::of(image.functions.iter().filter_map(|function| {
+        let name = image.names.label(function.address)?;
+        Some((name, u64::from(function.size.get())))
+    }))
 }
 
 /// The instructions that mask interrupts and the longest stretches: reports
@@ -594,11 +574,11 @@ fn interrupts_check(
         }
         let placement = crate::interrupts::InterruptPlacement::of(image, stacks, context.profile)?;
         // A report beside the placement; it decides nothing.
-        match crate::hot_reach::part(image, stacks, &placement, &context.shared.linked) {
-            Ok(reach) => piece.add(Part::HotReach { reach }),
+        match crate::sram_reach::part(image, stacks, &placement, &context.shared.linked) {
+            Ok(reach) => piece.add(Part::SramReach { reach }),
             Err(error) => piece
                 .warnings
-                .push(format!("runtime-hot-reach.txt: {error}")),
+                .push(format!("runtime-sram-reach.txt: {error}")),
         }
         let linked = &context.shared.linked;
         piece.add(Part::InterruptStack {
@@ -685,7 +665,9 @@ fn panics_of(
                 panics: report.part(contract),
             });
             outcome.warnings.extend(report.warnings(contract));
-            CheckResult::Passed
+            report
+                .refusal(contract)
+                .map_or(CheckResult::Passed, CheckResult::Failed)
         }
     };
     outcome.results.push((PANICS.to_owned(), result));
@@ -749,7 +731,7 @@ impl Gates {
     /// contract, never "not applicable".
     pub fn runtime(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let outcome = self.runtime_parts(parent, input)?;
@@ -760,7 +742,7 @@ impl Gates {
     /// The runtime's checks, their parts kept and no report written.
     fn runtime_parts(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let mut laps = oer_build_image_report::steps::Laps::start(input.clock);
@@ -847,9 +829,6 @@ impl Gates {
         })
         .map_err(|error| format!("image analysis failed: {error}"))?;
         laps.lap("runtime: image analysis");
-        outcome
-            .warnings
-            .extend(image.not_decoded_warning("runtime"));
         // What several checks read, computed once before any runs: the
         // interrupt stacks (a prerequisite of every runtime image), what the
         // image linker placed, the task stacks' audit and the roots.
@@ -956,6 +935,7 @@ impl Gates {
                             input.root,
                             reach.as_ref().ok().map(Vec::as_slice),
                             &context.entries(),
+                            context.policy.max_copy_bytes,
                         ) {
                             Ok(copies) => {
                                 // The futures and the large values their
@@ -988,9 +968,8 @@ impl Gates {
                                     }
                                 }
                                 if self.copies {
-                                    let limit = context.policy.max_copy_bytes;
                                     let result = match &reach {
-                                        Ok(_) => ran(copies::held(&copies, limit)),
+                                        Ok(_) => ran(copies::held(&copies)),
                                         Err(missing) => missing.clone(),
                                     };
                                     piece.results.push((COPIES.to_owned(), result));
@@ -1111,7 +1090,7 @@ impl Gates {
     /// Check a staged boot's bootstrap ELF.
     pub fn bootstrap(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let outcome = self.bootstrap_parts(parent, input)?;
@@ -1122,7 +1101,7 @@ impl Gates {
     /// The bootstrap's checks, their parts kept and no report written.
     fn bootstrap_parts(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let mut laps = oer_build_image_report::steps::Laps::start(input.clock);
@@ -1179,9 +1158,6 @@ impl Gates {
             sizes: Some(sizes::measure(&image, input.profile)?),
             ..CheckOutcome::default()
         };
-        outcome
-            .warnings
-            .extend(image.not_decoded_warning("bootstrap"));
         laps.lap("bootstrap: sizes");
         if self.frames {
             frames_of(&image, input.policy, CheckedElf::Bootstrap, &mut outcome);
@@ -1318,7 +1294,7 @@ impl Gates {
 /// `std::fs::write` makes: a new file, or the one already there emptied and
 /// written. A directory under the name is refused.
 pub(crate) fn write_over(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     path: impl AsRef<Path>,
     bytes: impl AsRef<[u8]>,
 ) -> Result<()> {
@@ -1326,12 +1302,13 @@ pub(crate) fn write_over(
     let named = |error: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> {
         format!("{}: {error}", path.display()).into()
     };
-    oer_os_files::write(fs, path, bytes.as_ref(), oer_os_files::NEW_FILE_MODE).map_err(named)
+    oer_host_os_files::write(fs, path, bytes.as_ref(), oer_host_os_files::NEW_FILE_MODE)
+        .map_err(named)
 }
 
 #[cfg(test)]
 mod write_over_tests {
-    use oer_os_files::{FileSystem as _, Memory};
+    use oer_host_os_files::{FileSystem as _, Memory};
 
     #[test]
     fn a_report_written_again_replaces_the_last_build_s_and_a_new_one_is_created() {
@@ -1406,12 +1383,14 @@ mod enforcement_tests {
     }
 
     #[test]
-    fn a_board_is_refused_an_image_by_each_check_but_the_panic_budgets() {
+    fn a_board_is_refused_an_image_by_each_check() {
         let board = Enforced::for_a_board();
-        for name in [FRAMES, STACK, INTERRUPTS, PLACEMENT, COPIES, FUTURES, POLLS] {
+        for name in [
+            FRAMES, STACK, INTERRUPTS, PLACEMENT, PANICS, COPIES, FUTURES, POLLS,
+        ] {
             assert!(board.requires(name), "{name}");
         }
-        assert!(!board.requires(PANICS));
+        assert!(!board.requires(AUDIT));
     }
 }
 
@@ -1437,6 +1416,7 @@ mod outcome_tests {
             copies: oer_build_image_report::copies::Copies {
                 entries: Vec::new(),
                 roots: None,
+                limit: 512,
                 sites: Vec::new(),
                 paths: Vec::new(),
             },

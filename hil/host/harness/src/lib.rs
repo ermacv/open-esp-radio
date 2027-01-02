@@ -30,8 +30,10 @@
 
 use std::{num::NonZeroU16, process::ExitCode, sync::Arc, time::Duration};
 
+/// What [`DeviceCx::post`] gives and [`DeviceCx::wait`] takes.
+pub use oer_board_host_link::Posted;
 pub use oer_board_host_link::Stream;
-use oer_board_host_link::{Boot, CallError, Link, Posted};
+use oer_board_host_link::{Boot, CallError, Link};
 pub use oer_board_host_link::{LineShown, SaidLine, SaidValue};
 use oer_protocols_host_link_wire::{Endpoint, Key, Opens, Whole};
 use serde::Deserialize;
@@ -67,7 +69,7 @@ pub use run::{Cause, Ended, Outcome, Verdict};
 
 /// What a scenario's `main` returns: this process as the scenario's tool,
 /// or as the stub of one of its children.
-pub type Main = oer_os_process::stub::Role<ExitCode>;
+pub type Main = oer_host_os_process::stub::Role<ExitCode>;
 
 /// One device under test of a scenario: its role, the image it runs
 /// (`oer_build_image_build::images`) and the services that image must serve
@@ -223,15 +225,15 @@ pub enum Failure {
 /// The time of a case, which its waits share.
 #[derive(Clone)]
 pub(crate) struct CaseTime {
-    clock: Arc<dyn oer_os_clock::WaitClock>,
+    clock: Arc<dyn oer_host_os_clock::WaitClock>,
     ends: oer_portable_time_values::Instant,
 }
 
 impl CaseTime {
     /// From now for `within`.
-    pub(crate) fn of(within: Duration, clock: &Arc<dyn oer_os_clock::WaitClock>) -> Self {
+    pub(crate) fn of(within: Duration, clock: &Arc<dyn oer_host_os_clock::WaitClock>) -> Self {
         Self {
-            ends: clock.now().saturating_add(oer_os_clock::span(within)),
+            ends: clock.now().saturating_add(oer_host_os_clock::span(within)),
             clock: Arc::clone(clock),
         }
     }
@@ -251,7 +253,10 @@ impl CaseTime {
         limit: Duration,
     ) -> Result<oer_portable_time_values::Instant, Failure> {
         let left = self.allows(limit)?;
-        Ok(self.clock.now().saturating_add(oer_os_clock::span(left)))
+        Ok(self
+            .clock
+            .now()
+            .saturating_add(oer_host_os_clock::span(left)))
     }
 
     /// What is left until `ends`.
@@ -937,19 +942,20 @@ struct Arguments {
 
 /// Run the cases of `scenario`'s `groups` that are for this run's build on
 /// the stand, and exit with its verdict: a scenario's `main`, which lowers
-/// the heap's limit (`oer_os_process::heap`) and then routes the stub
-/// of `oer-os-process`. The scenario builds and checks its images in
+/// the heap's limit (`oer_host_os_process::heap`) and then routes the stub
+/// of `oer-host-os-process`. The scenario builds and checks its images in
 /// this process; a program the stub starts runs without the limit.
 pub fn main(scenario: &Scenario, groups: &[Group]) -> Main {
-    if let Err(error) = oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES) {
+    if let Err(error) = oer_host_os_process::heap::limit(oer_host_os_process::heap::TOOL_DATA_BYTES)
+    {
         eprintln!("error: the heap's limit: {error}");
-        return oer_os_process::stub::Role::Tool(ExitCode::FAILURE);
+        return oer_host_os_process::stub::Role::Tool(ExitCode::FAILURE);
     }
-    oer_os_process::route(|parent| scenario_main(parent, scenario, groups))
+    oer_host_os_process::route(|parent| scenario_main(parent, scenario, groups))
 }
 
 fn scenario_main(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     scenario: &Scenario,
     groups: &[Group],
 ) -> ExitCode {
@@ -997,7 +1003,7 @@ fn scenario_main(
             return ExitCode::from(2);
         }
     };
-    let _signals = match oer_os_process::install_signal_handlers() {
+    let _signals = match oer_host_os_process::install_signal_handlers() {
         Ok(signals) => signals,
         Err(error) => {
             eprintln!("error: cannot install the signal handlers: {error}");

@@ -52,7 +52,7 @@ use super::{
 use crate::numbers::{Drawn, KeyNumbers, KeySerial};
 use crate::plane::{
     AggregateRates, Air, DataPlan, Form, IntakeRefusal, Linked, NewLink, NotTaken, Order, PeerLink,
-    PlanRates, PpduPlan, Rival, Starting,
+    PlanRates, PpduPlan, Starting,
 };
 use crate::queues::QueueId;
 use crate::record::{Attempt, Frame, GivenUp, Holds, LinkSerial, PacketNumberOf, withdraw_waiting};
@@ -61,7 +61,7 @@ use crate::record::{Attempt, Frame, GivenUp, Holds, LinkSerial, PacketNumberOf, 
 pub(super) const GROUP_TID: WmmUserPriority = WmmUserPriority::UP0;
 
 /// A link to an access point's group, as its controller makes it.
-pub struct NewGroupLink {
+pub(super) struct NewGroupLink {
     /// The access point's own address.
     pub access_point: IndividualAddress,
     /// The rate each goes at, once: a basic rate, which every client receives (IEEE Std
@@ -385,14 +385,13 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
     pub(super) fn may_lend<P, const PEERS: usize, const BYTES: usize, const FRAMES: usize>(
         &self,
         port: &P,
-        rival: Rival,
         queue: QueueId<PEERS>,
         rule: RuleIs,
     ) -> Option<FrontLength>
     where
         P: EngineTx<'id, PEERS, BYTES, FRAMES>,
     {
-        self.linked()?.may_lend(port, rival, queue, rule).ok()
+        self.linked()?.may_lend(port, queue, rule).ok()
     }
 
     /// Lay the frame the network wrote in `room`. It has room for a packet number, which it is
@@ -596,7 +595,7 @@ impl<'id, const GROUPS: usize> GroupPeer<'id, GROUPS> {
 }
 
 /// What the place of the group's key is now.
-pub enum GroupTxKeyPlace<'a, 'id> {
+pub(super) enum GroupTxKeyPlace<'a, 'id> {
     /// Empty: a key may be installed.
     Empty(EmptyGroupTxKey<'a, 'id>),
     Installed(InstalledGroupTxKey<'a, 'id>),
@@ -605,7 +604,7 @@ pub enum GroupTxKeyPlace<'a, 'id> {
 }
 
 /// The handle of the group key's empty place, and of the group's link, whose data it lets go.
-pub struct EmptyGroupTxKey<'a, 'id> {
+pub(super) struct EmptyGroupTxKey<'a, 'id> {
     place: &'a mut GroupPlace<'id, AccessPoint, TxKey>,
     last: &'a mut KeySerial,
     link: &'a mut GroupLink,
@@ -642,7 +641,7 @@ impl<'id> EmptyGroupTxKey<'_, 'id> {
 }
 
 /// The handle of the place of the group's installed key.
-pub struct InstalledGroupTxKey<'a, 'id> {
+pub(super) struct InstalledGroupTxKey<'a, 'id> {
     place: &'a mut GroupPlace<'id, AccessPoint, TxKey>,
 }
 

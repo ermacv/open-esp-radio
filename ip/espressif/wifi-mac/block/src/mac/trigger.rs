@@ -124,7 +124,8 @@ impl<P: Placement> Mac<P> {
     /// SOURCE(esp32s31): `HW_WIFIMAC_NAV_BY_WHOSE_RESERVATION_20261231`, and by 40 MHz
     /// `HW_WIFIMAC_NAV_BY_BOTH_WIDTHS_OF_40_MHZ_20261231`. A CF-End of one kind ends the other's too
     /// (`HW_WIFIMAC_NAV_ENDED_BY_THE_OTHER_KIND_20261231`), and the TXOP of an HE signal field reserves nothing
-    /// (`HW_WIFIMAC_NO_NAV_BY_THE_TXOP_OF_HE_20261231`).
+    /// (`HW_WIFIMAC_NO_NAV_BY_THE_TXOP_OF_HE_20261231`), with the vendor's firmware too
+    /// (`HW_WIFIMAC_THE_VENDORS_HAS_NO_NAV_BY_THE_TXOP_OF_HE_20261231`).
     ///
     /// SOURCE(esp32s31): complete pinned
     /// `libpp.a[hal_debug.o]::dbg_tb_ignore_cca_enable` and its strings: a set

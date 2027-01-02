@@ -1,17 +1,11 @@
 //! What a program of the chip's port says to the evaluator, each by a call of an empty function by its name: where the
-//! count begins and ends, and what the air and the MAC do. And the table of a program's cases.
+//! count begins and ends, and what the air and the MAC do.
 
 /// The evaluator reads the number: 1 a go begins, 2 it ends, 3 a round of the level; over the bridge 4 a wake
 /// of the data's level and 5 one of the network, 6 the network's own turn begins and 7 it ends.
 #[inline(never)]
 pub(crate) fn mark(of: u32) {
     core::hint::black_box(of);
-}
-
-/// The case to run. The evaluator answers in its place.
-#[inline(never)]
-pub(crate) fn chosen() -> u32 {
-    core::hint::black_box(0)
 }
 
 /// The case is over. The evaluator ends here.
@@ -34,40 +28,37 @@ pub(crate) fn interrupts() {
     core::hint::black_box(());
 }
 
-/// The air takes what is published, and it is acknowledged: the evaluator has the MAC end it.
+/// How many chains the air took and acknowledged. The evaluator has the MAC end them and answers in its place.
 #[inline(never)]
-pub(crate) fn airs() {
-    core::hint::black_box(());
+pub(crate) fn aired() -> u32 {
+    core::hint::black_box(0)
 }
 
-/// The case that the evaluator asks for, of `ways`.
-pub(crate) fn asked<W: Copy>(ways: &[W]) -> W {
-    let way = usize::try_from(chosen())
-        .ok()
-        .and_then(|at| ways.get(at).copied());
-    let Some(way) = way else {
-        panic!("the evaluator names a case");
-    };
-    way
+/// Whether the air had something to take.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Air {
+    Ended,
+    Nothing,
 }
 
-/// The cases by the names of functions that nobody calls, each with its way and the clients that are linked;
-/// `$together` frames of each lie between two marks.
-macro_rules! cases {
-    ($($name:ident: $way:expr, $linked:literal, $together:expr;)*) => {
-        $(#[inline(never)]
-        fn $name() {
-            core::hint::black_box(stringify!($name));
-        })*
-
-        const WAYS: [(Way, u8); [$($linked),*].len()] = [$(($way, $linked)),*];
-        // USED-BY: `oer-tools-test-passes-count` reads both tables from the ELF by their names.
-        #[used]
-        static CASES: [fn(); WAYS.len()] = [$($name),*];
-        /// The frames of each case between two marks.
-        // USED-BY: `oer-tools-test-passes-count`, as the table above.
-        #[used]
-        static FRAMES: [u32; WAYS.len()] = [$($together as u32),*];
-    };
+/// The air takes what is published, and it is acknowledged.
+pub(crate) fn airs() -> Air {
+    match aired() {
+        0 => Air::Nothing,
+        _ => Air::Ended,
+    }
 }
-pub(crate) use cases;
+
+/// A part of the next thing that the application of a scenario does ([`oer_tools_test_passes_told`]). The evaluator answers in its place.
+#[allow(dead_code, reason = "two of the programs have an application")]
+#[inline(never)]
+pub(crate) fn told(part: u32) -> u32 {
+    core::hint::black_box(part)
+}
+
+/// What the program says of itself to the evaluator: the thing by its number, and what it is.
+#[allow(dead_code, reason = "two of the programs have an application")]
+#[inline(never)]
+pub(crate) fn fact(of: u32, is: u32) {
+    core::hint::black_box((of, is));
+}

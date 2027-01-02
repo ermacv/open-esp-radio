@@ -15,7 +15,7 @@ extern crate std;
 
 use core::{cmp::Ordering, fmt, marker::PhantomData, num::NonZeroU32};
 
-/// Where the counter `C` stood, as its low `W` bits: `u32` or `u64`.
+/// Where the counter `C` stood, as its low `W` bits: `u16`, `u32` or `u64`.
 ///
 /// It wraps at that width, so a reading has no order and no epoch: of two
 /// readings only the span between them says anything ([`since`]), and a span
@@ -59,7 +59,7 @@ pub struct Reading<C, W = u32> {
     counter: PhantomData<C>,
 }
 
-/// A span of the counter `C` in its steps, `u32` or `u64` of them.
+/// A span of the counter `C` in its steps, `u16`, `u32` or `u64` of them.
 ///
 /// Spans of two counters do not meet:
 ///
@@ -193,6 +193,7 @@ macro_rules! width {
     };
 }
 
+width!(u16);
 width!(u32);
 width!(u64);
 
@@ -397,6 +398,8 @@ mod tests {
         let begun = Reading::<Counter, u64>::new(u64::MAX);
         assert_eq!(Reading::<Counter, u64>::new(1).since(begun), Ticks::new(2));
         assert_eq!(begun.low(), Reading::<Counter>::new(u32::MAX));
+        let begun = Reading::<Counter, u16>::new(u16::MAX);
+        assert_eq!(Reading::<Counter, u16>::new(2).since(begun), Ticks::new(3));
     }
 
     #[test]

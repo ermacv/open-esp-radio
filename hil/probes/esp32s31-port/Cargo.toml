@@ -16,6 +16,8 @@ access-point = []
 both = []
 # The port has HE: HE rates beside the others.
 he = []
+# A station that shuts RF under its running MAC (`Nap`): the session is the probe's own.
+naps = []
 # Buffers for the longest aggregates that a port of ours takes, both ways, and a window as wide.
 long-aggregates = []
 
@@ -57,14 +59,15 @@ oer-soc-espressif-esp32s31-drivers-radio-phy = { path = "../../../soc/espressif/
 oer-soc-espressif-esp32s31-drivers-radio-session = { path = "../../../soc/espressif/esp32s31/drivers/radio/session" }
 oer-ip-espressif-tsens-driver = { path = "../../../ip/espressif/tsens/driver" }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../../../soc/espressif/esp32s31/drivers/radio/clocks" }
-oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
-oer-soc-espressif-esp32s31-platform-board = { path = "../../../soc/espressif/esp32s31/platform/board" }
+oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
+oer-soc-espressif-esp32s31-root = { path = "../../../soc/espressif/esp32s31/root" }
+oer-soc-espressif-esp32s31-board = { path = "../../../soc/espressif/esp32s31/board" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
 oer-soc-espressif-family-interrupt-table = { path = "../../../soc/espressif/family/interrupt-table" }
 oer-soc-espressif-family-platform-executor = { path = "../../../soc/espressif/family/platform/executor" }
 oer-soc-espressif-family-platform-runtime = { path = "../../../soc/espressif/family/platform/runtime" }
-oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../soc/espressif/family/radio/ieee80211/transmit-book" }
+oer-protocols-ieee80211-transmit-book = { path = "../../../protocols/ieee80211/transmit-book" }
 
 [build-dependencies]
 oer-build-chip-render = { path = "../../../build/chip/render" }
@@ -75,9 +78,3 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run port`'s.
 console = "hil"
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

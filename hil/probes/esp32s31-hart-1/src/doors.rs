@@ -14,6 +14,9 @@ use core::{
 use oer_hil_services_hart_1::{
     Door, Half, LONG, Ring, RingBoth, Rung, Span, State, WAITED, Windowed,
 };
+use oer_ip_riscv_clic_block::registers::{
+    Enables, EnablesWords, Lines as Wiring, LinesWords, Pending, PendingWords, attr, ip,
+};
 use oer_portable_machine_mmio::{
     At, Block, InterruptSource, Registers, SourceNumber, assume_owned, sharing,
 };
@@ -23,10 +26,6 @@ use oer_portable_machine_riscv::{
 use oer_portable_values_bounded::Index;
 use oer_soc_espressif_esp32s31_pac::{
     Interrupt,
-    clic::{
-        Clic, ClicDivision, ClicEnables, ClicEnablesWords, ClicObserver, ClicPending,
-        ClicPendingWords, attr, clic_divide, ip,
-    },
     clint::{msip, mtime_lo},
     hp_system::{FromCpu2, FromCpu2Words, FromCpu3, FromCpu3Words},
     instances,
@@ -395,16 +394,15 @@ fn until(cycles: u32, mut done: impl FnMut() -> bool) -> bool {
 
 /// The controller of hart `H` as that hart reaches it, and the other hart's through its window.
 struct Lines<const H: u8> {
-    set: Clic,
-    seen: ClicObserver,
-    enables: ClicEnables<H>,
-    pends: ClicPending<H>,
-    other_seen: ClicObserver<At<instances::ClicOther>>,
-    other_pends: ClicPending<H, At<instances::ClicOther>>,
+    wiring: Wiring<H, At<instances::Clic>>,
+    enables: Enables<H, At<instances::Clic>>,
+    pends: Pending<H, At<instances::Clic>>,
+    other_wiring: Wiring<H, At<instances::ClicOther>>,
+    other_pends: Pending<H, At<instances::ClicOther>>,
     words: Words,
 }
 
-type Division<P> = Block<At<P>, ClicDivision>;
+type WiringOf<P> = Block<At<P>, LinesWords>;
 
 impl<const H: u8> Lines<H> {
     /// Made on hart `H`, whose controller the addresses reach.
@@ -421,23 +419,21 @@ impl<const H: u8> Lines<H> {
         // hart. The blocks are volatile accesses at fixed addresses with no reference to memory.
         let (own, enables, pends, (other, other_pends)) = unsafe {
             assume_owned::<(
-                Division<instances::Clic>,
-                Block<At<instances::Clic>, ClicEnablesWords>,
-                Block<At<instances::Clic>, ClicPendingWords>,
+                WiringOf<instances::Clic>,
+                Block<At<instances::Clic>, EnablesWords>,
+                Block<At<instances::Clic>, PendingWords>,
                 (
-                    Division<instances::ClicOther>,
-                    Block<At<instances::ClicOther>, ClicPendingWords>,
+                    WiringOf<instances::ClicOther>,
+                    Block<At<instances::ClicOther>, PendingWords>,
                 ),
             )>()
         };
-        let (set, seen) = clic_divide(own);
         Self {
-            set,
-            seen,
-            enables: ClicEnables::new(enables),
-            pends: ClicPending::new(pends),
-            other_seen: clic_divide(other).1,
-            other_pends: ClicPending::new(other_pends),
+            wiring: Wiring::new(own),
+            enables: Enables::new(enables),
+            pends: Pending::new(pends),
+            other_wiring: Wiring::new(other),
+            other_pends: Pending::new(other_pends),
             words: Words::claim(),
         }
     }
@@ -446,7 +442,7 @@ impl<const H: u8> Lines<H> {
     fn open(&mut self, on: &OnHart<H>) {
         self.lower_all();
         for line in EDGES {
-            self.set.modify_attr(line, |attributes| {
+            self.wiring.modify_attr(line, |attributes| {
                 attributes.set_trig(attr::Trig::PositiveEdge);
             });
             self.pends.clear_line(line, on);
@@ -463,7 +459,7 @@ impl<const H: u8> Lines<H> {
         self.lower_all();
         // Closed as the hart's start wired them: a run after this one is as the first.
         for line in EDGES {
-            self.set.modify_attr(line, |attributes| {
+            self.wiring.modify_attr(line, |attributes| {
                 attributes.set_trig(attr::Trig::PositiveLevel);
             });
             self.pends.clear_line(line, on);
@@ -500,7 +496,7 @@ impl<const H: u8> Lines<H> {
     fn read_back(&self, door: Door) -> bool {
         match door {
             Door::Msip => self.words.other_bell.read::<{ msip::OFFSET }>() != 0,
-            Door::Pend => self.other_seen.read_ip(PENDED).ip(),
+            Door::Pend => self.other_wiring.read_ip(PENDED).ip(),
             Door::FromCpu if H == 0 => self
                 .words
                 .from_cpu2
@@ -515,18 +511,21 @@ impl<const H: u8> Lines<H> {
     }
 
     /// Both harts' lines as they stand: hart `H`'s own, then the other's.
-    fn stand(&self) -> [[u32; ip::COUNT]; 2] {
-        [
-            core::array::from_fn(|line| Index::new(line).map_or(0, |line| word(&self.seen, line))),
-            core::array::from_fn(|line| {
-                Index::new(line).map_or(0, |line| word(&self.other_seen, line))
-            }),
-        ]
+    fn stand(&self, [own, other]: &mut [[u32; ip::COUNT]; 2]) {
+        for (at, stands) in own.iter_mut().enumerate() {
+            *stands = Index::new(at).map_or(0, |line| word(&self.wiring, line));
+        }
+        for (at, stands) in other.iter_mut().enumerate() {
+            *stands = Index::new(at).map_or(0, |line| word(&self.other_wiring, line));
+        }
     }
 }
 
 /// The four bytes of a line.
-fn word<P: oer_portable_machine_mmio::Placement>(seen: &ClicObserver<P>, line: Line) -> u32 {
+fn word<const H: u8, P: oer_portable_machine_mmio::Placement>(
+    seen: &Wiring<H, P>,
+    line: Line,
+) -> u32 {
     let attributes = seen.read_attr(line);
     u32::from(seen.read_ip(line).ip())
         | u32::from(seen.read_ie(line).ie()) << 8
@@ -666,7 +665,7 @@ fn stand_once<const H: u8>(lines: &Lines<H>, asked: Ring, round: u32, on: &OnHar
                     Door::Pend => PENDED,
                     Door::FromCpu => FROM_CPU,
                 };
-                if !lines.seen.read_ip(line).ip() {
+                if !lines.wiring.read_ip(line).ip() {
                     side.unseen.fetch_add(1, SeqCst);
                 }
                 side.opened.store(lines.words.now(), SeqCst);
@@ -694,13 +693,16 @@ pub fn give<const H: u8, const T: u8>(asked: Ring, on: &OnHart<H>) -> Rung {
         entered: Span::NONE,
     };
     let (mut stores, mut reads, mut entered) = (Times::new(), Times::new(), Times::new());
-    let mut before = None;
+    // As the lines stand once the other hart is in its first state.
+    let mut before = [[0; ip::COUNT]; 2];
     for round in 1..=asked.rounds {
         if !until(STEP, || side.ready.load(SeqCst) == round) {
             rung.stopped = true;
             break;
         }
-        let before = before.get_or_insert_with(|| lines.stand());
+        if round == 1 {
+            lines.stand(&mut before);
+        }
         // The hart is in its state by then, asleep if it sleeps.
         until(MICRO.wrapping_mul(2), || false);
         let twice = matches!(asked.state, State::Inside);
@@ -753,7 +755,9 @@ pub fn give<const H: u8, const T: u8>(asked: Ring, on: &OnHart<H>) -> Rung {
         if round == asked.rounds {
             // A second entry has its time, and then the lines are looked at.
             until(QUIET, || false);
-            rung.differing = differing(before, &lines.stand());
+            let mut behind = [[0; ip::COUNT]; 2];
+            lines.stand(&mut behind);
+            rung.differing = differing(&before, &behind);
         }
         side.over.store(round, SeqCst);
     }
@@ -791,7 +795,8 @@ pub fn both<const H: u8, const T: u8>(asked: RingBoth, on: &OnHart<H>) -> Half {
     };
     // Both have their lines open before either looks at them.
     until(STEP, || other.ready.load(SeqCst) == 1);
-    let before = lines.stand();
+    let mut before = [[0; ip::COUNT]; 2];
+    lines.stand(&mut before);
     let mut draws = asked.seed.wrapping_add(u32::from(H)) | 1;
     for _ in 0..asked.rounds {
         // A xorshift of 32 bits, as the waiters'.
@@ -836,7 +841,9 @@ pub fn both<const H: u8, const T: u8>(asked: RingBoth, on: &OnHart<H>) -> Half {
     mine.over.store(1, SeqCst);
     until(STEP, || other.over.load(SeqCst) == 1);
     until(QUIET, || false);
-    half.differing = differing(&before, &lines.stand());
+    let mut behind = [[0; ip::COUNT]; 2];
+    lines.stand(&mut behind);
+    half.differing = differing(&before, &behind);
     half.beside = mine.beside.load(SeqCst);
     half.entries = mine.entries.load(SeqCst);
     mine.ready.store(2, SeqCst);
@@ -877,7 +884,7 @@ pub fn look(on: &OnHart<1>) -> bool {
             MEETING.msip.store(own, SeqCst);
             for (at, line) in MEETING.lines.iter().zip(0..) {
                 if let Ok(line) = Index::new(line) {
-                    at.store(word(&lines.seen, line), SeqCst);
+                    at.store(word(&lines.wiring, line), SeqCst);
                 }
             }
         }
@@ -904,7 +911,9 @@ pub fn windows(on: &OnHart<0>) -> Windowed {
         let theirs: [u32; ip::COUNT] = core::array::from_fn(|line| {
             MEETING.lines.get(line).map_or(0, |line| line.load(SeqCst))
         });
-        let [mine, window] = lines.stand();
+        let mut stands = [[0; ip::COUNT]; 2];
+        lines.stand(&mut stands);
+        let [mine, window] = stands;
         let pends = Index::get(MSIP);
         oer_hil_services_hart_1::Look {
             answered,

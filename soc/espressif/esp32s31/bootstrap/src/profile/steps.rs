@@ -5,19 +5,17 @@ use oer_portable_values_address_space::{Address, Offset};
 use oer_protocols_host_link_line::text;
 use oer_protocols_host_link_wire::Text;
 use oer_soc_espressif_esp32s31_drivers_automatic_voltage as automatic_voltage;
+use oer_soc_espressif_esp32s31_drivers_baseband_pll as baseband_pll;
 use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
 use oer_soc_espressif_esp32s31_drivers_cpu_clock as cpu_clock;
 use oer_soc_espressif_esp32s31_drivers_flash as flash;
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
 use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{system_timer::SystimerCounter, usb_serial_jtag},
-    system::boot,
-    system::root::{CoreVoltageParts, MainWatchdog0},
-};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
+use oer_soc_espressif_esp32s31_platform::counter::SystimerCounter;
+use oer_soc_espressif_esp32s31_root::{CoreVoltageParts, MainWatchdog0, boot, usb_serial_jtag};
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::psram::SensorCode;
 use oer_soc_espressif_family_boot::{BootFailure, wait::BootDeadline};
@@ -184,7 +182,7 @@ pub(crate) fn cpu_clock(
         profile.root,
         profile.dividers,
         profile.pll,
-        super::CLOCK_WAITS,
+        cpu_clock::WAITS,
         deadline,
     )
     .map_err(super::cpu_clock_failure)?;
@@ -194,31 +192,27 @@ pub(crate) fn cpu_clock(
     })
 }
 
-/// Hold the PLL on that the flash, the console and the radio run from, over `clock` and
-/// `active`, whatever stage left it running and whatever this chip carries. Known values alone, no wait and no failure.
-/// It gives the tree as it is once somebody runs from it, and the loop's right to.
-pub(crate) fn hold_shared_pll(
-    clock: boot::BootClockTree,
+/// Bring the PLL on that the flash, the console and the radio run from, over `clock` and
+/// `active`, whatever stage left it running or off and whatever this chip carries: one set-up, its calibration
+/// awaited. It gives the tree as it is once somebody runs from it, and the loop's right to.
+///
+/// # Errors
+/// The calibration did not end, as the bootstrap reports it.
+pub(crate) fn shared_pll(
+    mut clock: boot::BootClockTree,
     active: &mut Active,
-) -> (boot::SharedClockTree, VoltagesPll) {
-    let boot::BootClockTree {
-        clocks,
-        divider,
-        memory_divider,
-        mut gates,
-        mut power,
-    } = clock;
-    // The other holders are the next program's: it gives the same shares out anew.
-    let (trunk, Shares { voltage, .. }) =
-        automatic_voltage::hold_baseband_pll(clocks, &mut power, &mut gates, active);
-    let shared = boot::SharedClockTree {
-        trunk,
-        divider,
-        memory_divider,
-        gates,
-        power,
+    deadline: &Deadline<'_>,
+) -> Result<(boot::SharedClockTree, VoltagesPll), BootFailure> {
+    let devices = baseband_pll::Devices {
+        clocks: &mut clock.clocks,
+        gates: &mut clock.gates,
+        power: &mut clock.power,
+        active,
     };
-    (shared, voltage)
+    let last = baseband_pll::bring_up(devices, deadline)?;
+    // The other holders are the next program's: it gives the same shares out anew.
+    let (shared, Shares { voltage, .. }) = clock.share_out(last);
+    Ok((shared, voltage))
 }
 
 /// Give the regulators of `voltage` to the loop, which runs from `pll`, on a chip that
@@ -229,7 +223,7 @@ pub(crate) fn hold_shared_pll(
 /// code then.
 pub(crate) fn automatic_voltage<'a>(
     voltage: &'a mut CoreVoltageParts,
-    pll: VoltagesPll,
+    pll: &'a mut VoltagesPll,
     deadline: &Deadline<'_>,
 ) -> Result<
     (
@@ -257,7 +251,7 @@ pub(crate) fn automatic_voltage<'a>(
         },
         pll,
         automatic_voltage::LoopDistance::of(measured),
-        super::VOLTAGE_WAITS,
+        automatic_voltage::WAITS,
         deadline,
     )?;
     let reading = driven.read();
@@ -408,7 +402,10 @@ pub(crate) fn psram(
         ))
     };
     match started {
-        Ok((memory, taken)) => Ok((memory, super::read_point(taken, code()?))),
+        Ok(mapped) => {
+            let taken = super::read_point(mapped.read_point(), code()?);
+            Ok((mapped.lend(), taken))
+        }
         Err(failure) => Err(super::psram_failure(failure, code)),
     }
 }

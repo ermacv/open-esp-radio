@@ -1,10 +1,10 @@
 //! An operation of the radio says its places: one written for the chip's alone does not run over a
 //! journal, and no test would tell.
 
-use crate::hal::production_files;
+use crate::atoms::production_files;
 use crate::source::is_test_condition;
 use crate::tree::{TREE, crate_roots, packages, read_to_string, root, tree};
-use oer_os_files::{FileSystem, Host};
+use oer_host_os_files::{FileSystem, Host};
 use proc_macro2::TokenTree;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -13,7 +13,7 @@ use syn::visit::{self, Visit};
 /// The packages whose operations are generic over the radio's places
 /// (`ClockPlaces`, and with the bounds of its own blocks each driver's).
 const PACKAGES: &[&str] = &[
-    "soc/espressif/esp32s31/hal",
+    "soc/espressif/esp32s31/root",
     "soc/espressif/esp32s31/drivers/radio/clocks",
     "soc/espressif/esp32s31/drivers/radio/ieee80211",
     "soc/espressif/esp32s31/drivers/radio/phy",

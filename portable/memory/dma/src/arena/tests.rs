@@ -19,13 +19,13 @@ macro_rules! test_static {
     };
 }
 
-oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; OfDe; pub(super) OfWh; }
+oer_portable_memory_placement::own_series! { pub(super) OfRx; pub(super) OfLn; OfTx; OfFl; OfIn; OfDe; OfTw; pub(super) OfWh; }
 
 /// The tests' brands. In this crate the macro's own expansion is linted;
 /// in another crate it is not.
 #[expect(unsafe_code, reason = "this crate's own expansion of `arena!`")]
 mod brands {
-    use super::{DmaStatic, OfDe, OfFl, OfIn, OfLn, OfRx, OfTx, OfWh, Own, Window};
+    use super::{DmaStatic, OfDe, OfFl, OfIn, OfLn, OfRx, OfTw, OfTx, OfWh, Own, Window};
 
     crate::arena! {
         pub(in crate::arena) Rx: window Window, count 40, size 64, floor 8,
@@ -61,9 +61,14 @@ mod brands {
         pub(super) De: window Window, count 3, size 16, floor 0,
             placed by test_static in ".dma.bss.test_device", for Own<OfDe>;
     }
+
+    crate::arena! {
+        pub(super) Tw: window Window, count 6, size 16, floor 0,
+            placed by test_static in ".dma.bss.test_two", for Own<OfTw>;
+    }
 }
 pub(super) use brands::Rx;
-use brands::{De, Fl, In, Tx};
+use brands::{De, Fl, In, Tw, Tx};
 #[cfg(not(feature = "loom"))]
 pub(super) use brands::{Ln, Wh};
 
@@ -305,4 +310,15 @@ fn the_hardware_has_the_lent_buffers_alone_by_their_addresses() {
         "it was taken back"
     );
     assert_eq!(arena.bytes(&handle)[..5], [0, 0, 0, 0, 7]);
+}
+
+/// Two divisions of the fresh handles and what is left are every buffer once, in the order of the arena.
+#[test]
+fn two_firsts_and_the_rest_are_every_buffer_once() {
+    let (_, fresh) = Arena::<Tw, { 6 * 16 }>::claim(Own::right());
+    let (first, second, left) = fresh.first_two::<2, 3>();
+    assert_eq!(first.each_ref().map(|handle| handle.index), [0, 1]);
+    let all: Vec<_> = first.into_iter().chain(second).chain(left).collect();
+    let each: Vec<_> = all.iter().map(|handle| handle.index).collect();
+    assert_eq!(each, (0..6).collect::<Vec<_>>());
 }

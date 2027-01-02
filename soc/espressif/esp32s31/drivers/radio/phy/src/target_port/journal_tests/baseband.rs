@@ -597,9 +597,11 @@ fn the_program_writes_its_results_into_the_state() {
         saturated_samples: 1,
     });
     state.apply_temperature_outcome(crate::PhyTemperatureOutcome {
-        temperature: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(33),
-        sensor_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
-        next_range: oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Range::To80,
+        temperature: oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(
+            33,
+        ),
+        sensor_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
+        next_range: oer_soc_espressif_esp32s31_root::temperature_sensor::Range::To80,
     });
     state.commit_rx_gain_tables();
     let before = state.calibration_snapshot(crate::channel::REGISTRATION_CHANNEL);
@@ -617,7 +619,7 @@ fn the_program_writes_its_results_into_the_state() {
         (
             0,
             crate::rx::saturation::RxSaturation::Clear,
-            oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::Temperature::from_celsius(-76)
+            oer_soc_espressif_esp32s31_root::temperature_sensor::Temperature::from_celsius(-76)
         )
     );
     // Each differs from its mark.
@@ -632,9 +634,9 @@ fn the_program_writes_its_results_into_the_state() {
 /// Which branch of the ROM's `phy_rfrx_sat_rst` a run of an atom took.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Branch {
-    /// `phy_rfrx_sat_rst(0)`: the HAL's `disable_rf_rx_saturation`.
+    /// `phy_rfrx_sat_rst(0)`: the block's `disable_rf_rx_saturation`.
     Off,
-    /// `phy_rfrx_sat_rst(1)`: the HAL's `enable_rf_rx_saturation`.
+    /// `phy_rfrx_sat_rst(1)`: the block's `enable_rf_rx_saturation`.
     On,
 }
 
@@ -683,7 +685,7 @@ impl Atom {
 }
 
 /// The receive side resets the RF RX saturation as the vendor's
-/// `phy_bb_init` does: the ROM's `phy_rfrx_sat_rst(0)` (the HAL's
+/// `phy_bb_init` does: the ROM's `phy_rfrx_sat_rst(0)` (the block's
 /// disabling branch) before `phy_check_rx_sat`, `phy_rfrx_sat_rst(1)` (its
 /// enabling branch) after `phy_set_rx_gain_table` (SOURCE: Blobray
 /// `call-arguments`, pin `esp32s31/libphy`, `phy_bb_init` +0x10a and

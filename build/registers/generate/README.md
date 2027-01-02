@@ -10,6 +10,7 @@ the register checks.
 ```console
 cargo registers validate --chip esp32s31
 cargo registers generate --chip esp32s31 --print <dir>
+cargo registers tree --chip esp32s31 [--by clock|power|reset|sleep | --of UART0]
 ```
 
 `validate` loads the model and the policy, checks every rule of both and
@@ -18,6 +19,9 @@ facts (`Chip::load`): it refuses an instance whose words do not all lie in one
 window of `[pma-chain] ranges` that reads and writes, since every hart's entry
 programs that chain and gives every address outside its windows no access, and
 a `[reset-cause]` the model does not name.
+
+`tree` prints who of the chip's peripherals hangs from what ([format](../model/README.md#the-tree-of-the-peripherals)),
+to the screen and into no file.
 
 `generate` writes into the existing directory `<dir>` what the builds render
 and no file of the tree holds (`build_outputs`):

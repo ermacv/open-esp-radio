@@ -10,7 +10,7 @@
 //! accessors by class, value domains, typed DMA pointers, the interrupt
 //! sources, the instances' bases, the ownership parts and partitions, the
 //! memory layouts and the analog-I2C dictionary. It has no logic: every
-//! sequence, poll and policy over it is the HAL's.
+//! sequence, poll and policy over it is its blocks' and the root's.
 //!
 //! The field values are `oer_portable_values_bounded::bits` numbers;
 //! `oer-portable-machine-mmio` has no value type of its own:
@@ -154,7 +154,7 @@ pub fn take(right: Right<Program>) -> ownership::Partitions {
     // only of another `assume_owned`, which is `unsafe`: a probe that makes one
     // answers at its site for each word both reach). A hart-local word is listed once per hart:
     // element `h` of a hart-local part is accessed only on hart `h`, which
-    // the HAL's per-hart grant enforces.
+    // the platform's per-hart grant enforces.
     let claims = unsafe { oer_portable_machine_mmio::assume_owned::<ownership::Claims>() };
     ownership::partition(claims)
 }

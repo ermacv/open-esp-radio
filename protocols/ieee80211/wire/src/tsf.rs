@@ -237,6 +237,12 @@ impl Tbtt {
         Self(self.0.saturating_add(1))
     }
 
+    /// The one that lies `intervals` behind it; past the last that has a number, that.
+    #[must_use]
+    pub const fn and(self, intervals: u64) -> Self {
+        Self(self.0.saturating_add(intervals))
+    }
+
     /// When it is, by beacons of `interval`; `None` past the end of time.
     pub fn at(self, interval: BeaconInterval) -> Option<TsfInstant> {
         TsfInstant::EPOCH.checked_add(interval.span().checked_mul(self.0)?)

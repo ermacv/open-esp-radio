@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use crate::{
     RegisterEvidenceSet,
@@ -81,7 +81,7 @@ pub enum Error {
 /// devices attached to command ports (`[[devices]]` `port` and `unit`, its
 /// directory in `fs`, read by the shape). A chip without facts without the
 /// file.
-pub fn facts_at(fs: &dyn oer_os_files::FileSystem, path: &Path) -> Result<Facts, Error> {
+pub fn facts_at(fs: &dyn oer_host_os_files::FileSystem, path: &Path) -> Result<Facts, Error> {
     let fail = |reason: String| Error::Facts {
         path: path.to_owned(),
         reason,
@@ -221,7 +221,7 @@ pub fn load(fs: &Memory) -> Result<(ChipModel, ChipPolicy), Error> {
     let evidence = RegisterEvidenceSet::load_all(fs, &[at("evidence.toml")])?;
     let facts = facts_at(fs, &at("platform.toml"))?;
     let model = ChipModel::load(fs, Path::new(DIR), &at("chip.toml"), &evidence, &facts)?;
-    let policy = ChipPolicy::load(fs, &at("policy.toml"), &model, &evidence)?;
+    let policy = ChipPolicy::load(fs, &at("policy.toml"), &model)?;
     Ok((model, policy))
 }
 
@@ -310,7 +310,7 @@ pub fn pending_bytes() -> Vec<(&'static str, String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use oer_os_files::FileSystem as _;
+    use oer_host_os_files::FileSystem as _;
 
     use super::*;
 

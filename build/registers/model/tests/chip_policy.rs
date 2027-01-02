@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem as _, Memory};
+use oer_host_os_files::{FileSystem as _, Memory};
 
 use oer_build_registers_model::{
     RegisterEvidenceSet,
@@ -628,8 +628,8 @@ impl Fixture {
         Ok(self)
     }
 
-    /// The fixture's evidence and model, loaded.
-    fn model(&self) -> TestResult<(RegisterEvidenceSet, ChipModel)> {
+    /// The fixture's model, loaded.
+    fn model(&self) -> TestResult<ChipModel> {
         let evidence = RegisterEvidenceSet::load_all(&self.fs, &[self.dir.join("evidence.toml")])?;
         let facts = Facts {
             geometry: None,
@@ -641,29 +641,27 @@ impl Fixture {
             }],
             devices: Vec::new(),
         };
-        let model = ChipModel::load(
+        Ok(ChipModel::load(
             &self.fs,
             &self.dir,
             &self.dir.join("root.toml"),
             &evidence,
             &facts,
-        )?;
-        Ok((evidence, model))
+        )?)
     }
 
     fn load(&self) -> TestResult<ChipPolicy> {
-        let (evidence, model) = self.model()?;
+        let model = self.model()?;
         Ok(ChipPolicy::load(
             &self.fs,
             &self.dir.join("policy.toml"),
             &model,
-            &evidence,
         )?)
     }
 
     fn rejection(&self) -> TestResult<Error> {
-        let (evidence, model) = self.model()?;
-        match ChipPolicy::load(&self.fs, &self.dir.join("policy.toml"), &model, &evidence) {
+        let model = self.model()?;
+        match ChipPolicy::load(&self.fs, &self.dir.join("policy.toml"), &model) {
             Ok(_) => Err("the policy loaded".into()),
             Err(error) => Ok(error),
         }

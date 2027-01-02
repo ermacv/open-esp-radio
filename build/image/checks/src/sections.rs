@@ -1,17 +1,11 @@
 //! Which code sections an image's reports single out, by their names: the
-//! hot code, the interrupt entries' code and the code marked to run without the cache. One place, read by every
+//! interrupt entries' code and the code marked to run without the cache. One place, read by every
 //! report that asks; an address is placed by its section's range.
 
 use oer_portable_values_address_space::{Address, Image, Offset};
 
 /// A section's addresses, from its start to before its end.
 pub type Range = (Address<Image>, Address<Image>);
-
-/// The address ranges of `elf`'s hot code: its executable sections
-/// `.hot.text` and `.hot.<N>.text`.
-pub fn hot_code(elf: &oer_analysis_elf::Executable<'_>) -> Vec<Range> {
-    ranges(elf, hot_section)
-}
 
 /// The address ranges of `elf`'s interrupt code: its executable section
 /// `.isr.text`.
@@ -43,39 +37,9 @@ fn ranges(elf: &oer_analysis_elf::Executable<'_>, named: impl Fn(&str) -> bool) 
         .collect()
 }
 
-/// `.hot.text` or `.hot.<N>.text`.
-fn hot_section(name: &str) -> bool {
-    match name
-        .strip_prefix(".hot.")
-        .and_then(|rest| rest.strip_suffix("text"))
-    {
-        Some("") => true,
-        Some(level) => level
-            .strip_suffix('.')
-            .is_some_and(|level| !level.is_empty() && level.bytes().all(|b| b.is_ascii_digit())),
-        None => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Address, hot_section, within};
-
-    #[test]
-    fn the_hot_code_is_the_hot_sections_by_name() {
-        for (name, hot) in [
-            (".hot.text", true),
-            (".hot.1.text", true),
-            (".hot.12.text", true),
-            (".hot.end", false),
-            (".hot..text", false),
-            (".hot.a.text", false),
-            (".text", false),
-            (".isr.text", false),
-        ] {
-            assert_eq!(hot_section(name), hot, "{name}");
-        }
-    }
+    use super::{Address, within};
 
     #[test]
     fn an_address_lies_within_a_range_from_its_start_to_before_its_end() {

@@ -11,6 +11,7 @@ use std::vec::Vec;
 
 use oer::network::core::{ImageNetwork, NetworkClaim};
 use oer::network::runtime::{Reading, ReadingClock, Said};
+use oer_hil_echo::place::Ends;
 use oer_hil_scenarios_network::cases::{Burst, Datagrams, Leases, Pings, Stream, Vanishes};
 use oer_hil_scenarios_network::{Case, Device, ON_THE_WAY, with_host, with_host_of};
 use oer_hil_services_ethernet::{
@@ -24,7 +25,7 @@ use oer_portable_time_values::{Duration, Instant};
 use crate::cable::Cable;
 use crate::channel::{Channel, Notify};
 use crate::echo;
-use crate::place::{Ends, Made, Places, network};
+use crate::place::{Made, Places, network};
 use crate::port::HostPort;
 use crate::services::{Asks, Host};
 
@@ -139,7 +140,10 @@ type Tcp = crate::place::Tcp<ImageNetwork<Test<ThisImage>>>;
 
 /// Run `test` with the image's composition.
 fn in_memory<R>(test: impl FnOnce(&mut InMemory<'_>) -> R) -> R {
-    in_memory_with(async |tcp, clock| echo::streams(tcp, clock).await, test)
+    in_memory_with(
+        async |tcp, clock| oer_hil_echo::echo::streams(tcp, clock).await,
+        test,
+    )
 }
 
 /// Run `test` with the image's composition, and `streams` for its echo of streams.
@@ -166,18 +170,19 @@ fn in_memory_with<R>(
     let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
     let right = NetworkClaim::of(right);
     let mut port = HostPort::new(port);
-    let Made { mut service, ends } = network(right, place, Ticking(0), 7);
-    let Ends {
-        mut udp,
-        mut tcp,
+    let (
+        Made {
+            mut service, ends, ..
+        },
         counts,
-    } = ends;
+    ) = network(right, place, Ticking(0), 7);
+    let Ends { mut udp, mut tcp } = ends;
     let serve = pin!(async move {
         service.run(&mut port, clock, &mut ()).await;
     });
     let echoes = pin!(async move {
         echo::until_the_network_ends(
-            pin!(echo::datagrams(&mut udp)),
+            pin!(oer_hil_echo::echo::datagrams(&mut udp)),
             pin!(streams(&mut tcp, clock)),
             pin!(echo::work(asked, counts)),
         )
@@ -297,7 +302,9 @@ fn a_host_that_vanished_leaves_its_seat_to_the_next() {
         // Another port than the next one's, whose first segment would end the connection.
         with_host_of([1, 2], image, &Vanishes).unwrap();
         // Nothing of ours is on its way to it, so TCP has nothing to miss.
-        let most = echo::IDLE.checked_sub(Duration::from_secs(25)).unwrap();
+        let most = oer_hil_echo::echo::IDLE
+            .checked_sub(Duration::from_secs(25))
+            .unwrap();
         image.clock.advance(most).unwrap();
         image.run();
         image.open();

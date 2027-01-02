@@ -1,5 +1,5 @@
 //! `phy_rf_init`, whole, as one procedure: its calls in the vendor's order,
-//! each a procedure or a HAL operation, its values locals of the text
+//! each a procedure or a block's operation, its values locals of the text
 //! (SOURCE: pinned libphy `phy_rf_init`, Blobray `function-records`).
 
 use crate::{registers::access::SharedPhyContext, registers::active_power};

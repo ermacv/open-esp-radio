@@ -3,7 +3,7 @@
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use oer_hil_services_last_boot::Window;
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
+use oer_soc_espressif_esp32s31_platform::Port;
 use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, Hart, InvalidHart, Platform};
 use oer_soc_espressif_family_interrupt_table::Unserved;
 

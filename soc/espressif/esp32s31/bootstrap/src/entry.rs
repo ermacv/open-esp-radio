@@ -1,5 +1,5 @@
 use oer_portable_values_address_space::{Address, Offset};
-use oer_soc_espressif_esp32s31_platform_layout::LAYOUT;
+use oer_soc_espressif_esp32s31_layout::LAYOUT;
 use oer_soc_espressif_family_boot::mmu::Flash;
 use oer_soc_espressif_family_platform_bootstrap as staged;
 

@@ -129,6 +129,15 @@ pub enum Leaves {
     Widens,
     /// For good, with the BSS that announced it.
     Bss(Announced),
+    /// For nowhere: RF is closed for a while, for the station alone, and it stays on its channel.
+    Sleep,
+}
+
+/// Whether somebody waits for the air, for whom a sleep of the radio ends or does not begin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WhoWaits {
+    Nobody,
+    Somebody,
 }
 
 /// Why the radio does not leave: nothing changed.
@@ -139,6 +148,8 @@ pub enum Stays {
     Unannounced,
     /// The BSS would leave its band, and a link does not outlive that: it stops and starts there.
     AnotherBand,
+    /// A BSS of ours runs, whose clients may send at any time.
+    Listens,
 }
 
 /// What the opening of the gate behind a move told.

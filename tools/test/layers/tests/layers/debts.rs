@@ -5,9 +5,9 @@ use crate::source::{
     AttributeFinder, Finder, Seen, by_file, count_differences, group_at, ident_at, path_owner,
     punct_at, scan_hits, walk_file,
 };
-use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_ROWS, OPTION_SLOTS};
+use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_ROWS};
 use crate::tree::{TREE, tree};
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 use oer_tools_test_layers::is_a_request;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeMap;
@@ -321,12 +321,12 @@ fn kept_out_at(tokens: &[TokenTree], at: usize) -> Option<String> {
 
 /// S7: a compatibility layer: a renamed re-export, `pub use … as …`. A
 /// publication of a generated name (a path from a PAC crate, `…_pac::`) is
-/// the HAL's API taking that name, not a layer kept for old callers.
+/// the root's API taking that name, not a layer kept for old callers.
 fn compatibility_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     if ident_at(tokens, at)? != "use" {
         return None;
     }
-    // The registers' generated names, a PAC's or a unit's, under the HAL's own.
+    // The registers' generated names, a PAC's or a unit's, under the root's own.
     let generated = ident_at(tokens, at + 1).is_some_and(|root| {
         root.ends_with("_pac")
             || (root.starts_with("oer_ip_")
@@ -419,14 +419,6 @@ fn raw_bytes_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     (bytes && group_at(tokens, at + 1, Delimiter::Bracket).is_some()).then(|| "index".to_owned())
 }
 
-/// An owner its destructor gives away through `&mut self`, the one use of an
-/// `Option` as a slot that the rule leaves.
-pub(crate) const BY_DROP: &str =
-    "correct: the owner its destructor gives away through `&mut self`, as its site says";
-
-/// An `Option` that is a datum: a diagnostic, or what a run tells the host.
-pub(crate) const RECORD: &str = "correct: a record of what was seen, absent until it is; assigned, never taken, and no transition reads it";
-
 /// S1: what is handed out once and asked for at run time, in the chip's code and
 /// the probes' (`try_take`, `try_init`, `try_uninit`, a `take()` answered by a
 /// refusal, a cell filled once), by file with their count. The list only
@@ -442,7 +434,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[(
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, "764/4"),
+    ("soc/espressif/esp32s31/platform/src/cores.rs", 2, "764/4"),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/commands.rs",
         1,
@@ -475,7 +467,7 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] =
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
+        "soc/espressif/esp32s31/platform/src/interrupt_controller.rs::_index",
         1,
         "correct: evaluates the const proof that the line's byte lies in the CLIC",
     ),
@@ -703,7 +695,7 @@ fn the_rule_lists_name_their_removers() {
             assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
         }
     }
-    for (entry, why) in OPTION_SLOTS.iter().chain(OPTION_ROWS) {
+    for (entry, why) in OPTION_ROWS {
         assert!(names_its_request_or_why_it_stays(why), "{entry}: {why}");
     }
     let hits = [

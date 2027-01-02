@@ -11,14 +11,16 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
-use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::keys::KeyIs;
 use super::part::{Data, Part, SaysHow, empty};
 use super::station::{FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{DataEvent, EnginePort, EventSink, FrameGoes, LiesFor, Query, Question};
+use super::{
+    BufferedTraffic, DataEvent, EnginePort, EventSink, FrameGoes, LiesFor, Query, Question, Sleep,
+};
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, Hold};
 use crate::own::{
@@ -78,6 +80,13 @@ where
             plan: order.plan,
             until: order.until,
             on: LiesFor::Order(order.goes),
+            // Who polled for the first of two farewells stays awake for the second.
+            more: if then.is_followed() && peer.is_some_and(|peer| self.sleep(peer) != Sleep::Awake)
+            {
+                BufferedTraffic::Buffered
+            } else {
+                BufferedTraffic::Clear
+            },
         };
         match self.lay(port, (block, length), goes, (at.widen(), peer), now) {
             Ok(()) => Ok(then),
@@ -109,6 +118,7 @@ where
             plan,
             until,
             on,
+            more,
         } = goes;
         if until <= now || self.radio.is_over(on) {
             return Err((Unsent::Over, block));
@@ -119,7 +129,7 @@ where
         };
         // A frame that is not sealed has the place of a key that nothing of it asks.
         let place = peer.unwrap_or(PeerOf::of_index(Index::residue(0)));
-        let key = place.index().slot(&mut self.keys);
+        let key = self.keys.change(place.index());
         let place = key.at();
         let numbered = peer.and_then(|peer| self.plane.numbered(peer));
         let (link, sequence, drawn) = match (numbered, sealed, lane) {
@@ -176,6 +186,11 @@ where
             Length::clamped(length.get()),
             |mpdu| {
                 number(mpdu, class.header(), sequence, drawn);
+                if more == BufferedTraffic::Buffered
+                    && let Some(field) = mpdu.first_chunk_mut::<2>()
+                {
+                    set_more_data(field, more);
+                }
                 Ok(laying)
             },
         );
@@ -191,12 +206,12 @@ where
 
     /// Whether `peer` has no link, and none of a link's keys is installed or being written.
     pub(super) fn unlinked(&self, peer: PeerOf<I, COUNT>) -> bool {
-        self.plane.linked(peer).is_none() && peer.index().entry(&self.keys).is() == KeyIs::Empty
+        self.plane.linked(peer).is_none() && self.keys.place(peer.index()).is() == KeyIs::Empty
     }
 
     /// Whether the pairwise key of `peer` is being written, or removed.
     pub(super) fn writes(&self, peer: PeerOf<I, COUNT>) -> bool {
-        peer.index().entry(&self.keys).is() == KeyIs::Writing
+        self.keys.place(peer.index()).is() == KeyIs::Writing
     }
 
     /// The controller has `question` for `peer`. Without a link there is nobody to ask, and no agreement is
@@ -311,6 +326,8 @@ pub(super) struct Goes {
     pub(super) plan: ManagementTxPlan,
     pub(super) until: Instant,
     pub(super) on: LiesFor,
+    /// Whether it says that another follows.
+    pub(super) more: BufferedTraffic,
 }
 
 /// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,

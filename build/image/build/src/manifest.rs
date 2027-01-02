@@ -7,17 +7,15 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use oer_build_chip_profile::image_sections::ImageSections;
-use oer_build_image_checks::{
-    linker::hot::Level, panics::Budget, roots::InstalledTrap, stack::CoverageReview,
-};
+use oer_build_image_checks::{panics::Budget, roots::InstalledTrap, stack::CoverageReview};
 use serde_json::Value;
 
 use crate::{
-    Result, cached_polls, console, flash_window, harts, hot, installed_trap, instrumentation,
-    panic_budget, radio, sections, stack_reviews,
+    Result, cached_polls, console, flash_window, harts, installed_trap, instrumentation,
+    panic_budget, radio, role, sections, stack_reviews,
 };
 
 /// The table's name in a manifest.
@@ -89,14 +87,15 @@ pub(crate) struct Declared {
     pub(crate) instrumentation: instrumentation::Declared,
     pub(crate) harts: Option<harts::Declared>,
     pub(crate) sections: ImageSections,
-    pub(crate) hot: Option<Level>,
     pub(crate) installed: Vec<InstalledTrap>,
     pub(crate) cached_polls: Vec<String>,
     pub(crate) flash_window: oer_build_chip_facts::FlashWindow,
     pub(crate) reviews: Vec<CoverageReview>,
     pub(crate) radio: Option<oer_build_image_radio::Numbers>,
+    /// The path of its role; none where it asks for none.
+    pub(crate) path: Option<role::Declared>,
     /// None where the package declares none, which an image's build refuses.
-    pub(crate) budget: Option<Budget>,
+    pub(crate) budget: Budget,
 }
 
 impl Declared {
@@ -112,12 +111,12 @@ impl Declared {
         let features = table.take(instrumentation::FEATURES);
         let harts = table.take(harts::KEY);
         let sections = table.take(sections::KEY);
-        let hot = table.take(hot::KEY);
         let installed = table.take(installed_trap::KEY);
         let cached_polls = table.take(cached_polls::KEY);
         let flash_window = table.take(flash_window::KEY);
         let reviews = table.take(stack_reviews::KEY);
         let radio = table.take(radio::KEY);
+        let path = table.take(role::KEY);
         let budget = table.take(panic_budget::KEY);
         // The two that are no word to an image: the layer tests' and `cargo hil`'s.
         let _: Option<&Value> = table.take("layer");
@@ -130,15 +129,13 @@ impl Declared {
                 .map(|harts| harts::Declared::read(package, harts))
                 .transpose()?,
             sections: sections::read(package, sections)?,
-            hot: hot::read(package, hot)?,
             installed: installed_trap::read(package, installed)?,
             cached_polls: cached_polls::read(package, cached_polls)?,
             flash_window: flash_window::read(package, flash_window)?,
             reviews: stack_reviews::read(package, reviews)?,
             radio: radio::read(package, radio)?,
-            budget: budget
-                .map(|budget| panic_budget::read(package, budget))
-                .transpose()?,
+            path: role::read(package, path)?,
+            budget: panic_budget::read(package, budget)?,
         })
     }
 }
@@ -200,6 +197,15 @@ impl Manifest {
         harts::of_chip(&self.package, self.declared.harts.as_ref(), profile)
     }
 
+    /// The path that the image asks for, with the workspace whose packages have its role's program.
+    pub(crate) fn path(&self) -> Option<role::InWorkspace<'_>> {
+        let declared = self.declared.path.as_ref()?;
+        Some(role::InWorkspace {
+            declared,
+            workspace: &self.workspace,
+        })
+    }
+
     /// Whether the image's start paints its stacks.
     ///
     /// # Errors
@@ -230,18 +236,36 @@ impl Manifest {
     ///
     /// # Errors
     ///
-    /// The image declares no budget.
+    /// A package of the workspace has no place in it.
     pub(crate) fn panics(&self) -> Result<oer_build_image_checks::panics::Contract> {
-        panic_budget::contract(
-            &self.workspace,
-            &self.package,
-            self.declared.budget.as_ref(),
-        )
+        panic_budget::contract(&self.workspace, &self.declared.budget)
     }
 }
 
+/// Hand `command`, which builds a program that is no image, the numbers that the image `package` of the `workspace`'s metadata
+/// declares of its radio; without an image, that there are none.
+///
+/// # Errors
+///
+/// The workspace has no such package, or as its own build refuses what it declares.
+pub fn hand_radio(
+    command: &mut oer_host_os_process::Program,
+    workspace: &Value,
+    package: Option<&str>,
+) -> Result<()> {
+    let numbers = match package {
+        Some(package) => Manifest::of(workspace.clone(), package)?.declared.radio,
+        None => None,
+    };
+    radio::hand(command, numbers)
+}
+
 /// The workspace's `cargo metadata --format-version 1`.
-fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
+///
+/// # Errors
+///
+/// `cargo metadata` fails.
+pub fn workspace_metadata(parent: Parent, root: &Path) -> Result<Value> {
     let output = crate::output(
         parent,
         crate::cargo::command(parent).current_dir(root).args([

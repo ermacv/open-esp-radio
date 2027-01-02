@@ -29,7 +29,7 @@
 //!   value each, written at every start. The vendor's stop leaves both, and
 //!   its library calls no disable of the first.
 //!
-//! The receive beacon's priority and time have their operations in the HAL and
+//! The receive beacon's priority and time have their operations in the unit and
 //! no caller; a wake time's priority has none: no run writes them.
 //!
 //! SOURCE: the pinned `libpp.a` and `libnet80211.a` read with Blobray:

@@ -11,6 +11,7 @@ description = "The HIL image of a network on hart 1, whose Ethernet frames come 
 oer = { path = "../../../oer", features = ["console", "network", "second-hart"] }
 oer-hil-images-network = { path = "../network" }
 oer-hil-services-ethernet = { path = "../../services/ethernet" }
+oer-hil-echo = { path = "../../echo", default-features = false }
 oer-hil-agent = { path = "../../agent" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 
@@ -21,9 +22,3 @@ workspace = true
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 harts = { boot = {}, 1 = {} }
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

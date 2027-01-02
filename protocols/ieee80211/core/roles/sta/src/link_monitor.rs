@@ -6,7 +6,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_time_values::{Instant, NonZeroDuration};
+use oer_portable_time_values::{Duration, Instant, NonZeroDuration};
 
 /// How long a silent access point is waited for: a value of the composition's.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +55,13 @@ impl LinkWatch {
     pub(crate) const fn begin(now: Instant, policy: &StaLinkPolicy) -> Self {
         Self::Heard {
             until: now.saturating_add(policy.silence.get()),
+        }
+    }
+
+    /// For so long nobody of the network could say anything: none of it counts.
+    pub(crate) const fn delayed(&mut self, by: Duration) {
+        if let Self::Heard { until } | Self::Asks { until, .. } = self {
+            *until = until.saturating_add(by);
         }
     }
 

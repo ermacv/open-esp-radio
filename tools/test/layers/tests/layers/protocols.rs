@@ -294,8 +294,8 @@ fn ieee80211_layer_table_rejects_cores_chips_and_a_cipher_on_the_port() {
             "portable/values/wire".into(),
         ),
         (
-            "oer-soc-espressif-esp32s31-hal".into(),
-            "soc/espressif/esp32s31/hal".into(),
+            "oer-soc-espressif-esp32s31-root".into(),
+            "soc/espressif/esp32s31/root".into(),
         ),
     ]);
     let manifest: toml::Value = toml::from_str(
@@ -307,7 +307,7 @@ port = { package = "oer-protocols-ieee80211-contracts-lower-mac", version = "1" 
 support = { package = "oer-portable-values-wire", version = "1" }
 aes = "0.8"
 [target.'cfg(target_arch = "riscv32")'.dependencies]
-hal = { package = "oer-soc-espressif-esp32s31-hal", version = "1", optional = true }
+hal = { package = "oer-soc-espressif-esp32s31-root", version = "1", optional = true }
 [dev-dependencies]
 station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
 "#,
@@ -321,7 +321,7 @@ station = { package = "oer-protocols-ieee80211-core-roles-sta", version = "1" }
         }),
         [
             "oer-protocols-ieee80211-contracts-lower-mac (protocols/ieee80211/contracts/lower-mac)",
-            "oer-soc-espressif-esp32s31-hal (soc/espressif/esp32s31/hal)",
+            "oer-soc-espressif-esp32s31-root (soc/espressif/esp32s31/root)",
         ]
     );
     let model = BTreeSet::from([
@@ -438,7 +438,7 @@ fn external_crate_allowed(path: &str, role: Role, dependency: &str) -> bool {
             role,
             Role::Facts
                 | Role::Pac
-                | Role::Hal
+                | Role::Root
                 | Role::CoreSidePolicy
                 | Role::Protocol(ProtocolRole::Wire | ProtocolRole::Cipher | ProtocolRole::Core)
         ),
@@ -864,7 +864,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         for path in [
             "portable/time/contracts/clock",
             "protocols/ieee80211/runtime",
-            "soc/espressif/esp32s31/hal",
+            "soc/espressif/esp32s31/root",
             "soc/espressif/family/platform/executor",
             "lab/fixture",
         ] {
@@ -963,7 +963,7 @@ fn external_crate_homes_and_futures_exclusions_are_explicit() {
         ("protocols/ieee80211/core/upper-mac", false),
         ("soc/espressif/family/radio/ieee80211/policy", false),
         ("soc/espressif/esp32s31/pac", false),
-        ("soc/espressif/esp32s31/hal", false),
+        ("soc/espressif/esp32s31/root", false),
         ("protocols/ieee80211/runtime", true),
         ("protocols/ieee80211/contracts/lower-mac", true),
         ("protocols/network/testing/model", true),
@@ -1072,7 +1072,7 @@ fn bt_hci_controller_scan_checks_paths_and_grouped_imports_not_comments_or_strin
 /// Every network package and the workspace packages it may take, normal or
 /// build: the codec stands on `oer-portable-values-wire` and the IEEE 802 wire alone
 /// and the contract on the two.
-const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
+const NETWORK_LAYERS: [(&str, &[&str]); 7] = [
     (
         "protocols/network/wire",
         &[
@@ -1097,12 +1097,40 @@ const NETWORK_LAYERS: [(&str, &[&str]); 5] = [
             "oer-portable-memory-hand-over",
             "oer-portable-values-bounded",
             "oer-portable-records-contracts-events",
+            "oer-portable-time-chance",
             "oer-portable-time-values",
             "oer-portable-values-wire",
             "oer-protocols-ieee802-wire",
             "oer-protocols-network-contracts-ethernet",
             "oer-protocols-network-wire",
             "oer-portable-memory-placement",
+        ],
+    ),
+    // An application's protocol: it stands on its messages alone, and knows neither the network's core nor its sockets.
+    (
+        "protocols/network/mdns/core",
+        &[
+            "oer-portable-memory-placement",
+            "oer-portable-time-chance",
+            "oer-portable-time-values",
+            "oer-portable-values-bounded",
+            "oer-protocols-network-wire",
+        ],
+    ),
+    // Its program stands over a socket, so it knows the network's runtime and what that says of the core.
+    (
+        "protocols/network/mdns/runtime",
+        &[
+            "oer-portable-memory-hand-over",
+            "oer-portable-memory-placement",
+            "oer-portable-time-contracts-clock",
+            "oer-portable-time-values",
+            "oer-portable-values-bounded",
+            "oer-protocols-network-contracts-ethernet",
+            "oer-protocols-network-core",
+            "oer-protocols-network-mdns-core",
+            "oer-protocols-network-runtime",
+            "oer-protocols-network-wire",
         ],
     ),
     (

@@ -10,7 +10,7 @@ impl<H: LevelHost, E: TaskEntry + 'static> LevelHost for Second<H, E> {
     type Binding = H::Binding;
     type Start = H::Start;
     type Future = H::Future;
-    type Output = H::Output;
+    type End = H::End;
     fn place() -> &'static LevelPlace<Self> {
         // A place is its one host's: a second host of it would bind it again.
         #[cfg(ui_reject)]

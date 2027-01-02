@@ -64,7 +64,7 @@ pub(crate) const fn own(identity: &Identity, at: u8) -> IndividualAddress {
 }
 
 pub(crate) use as_access_point::{end_bss, start_bss};
-pub(crate) use as_station::{listens, probe, probed, raw, says_mode, told_mode};
+pub(crate) use as_station::{forge, listens, probe, probed, raw, says_mode, told_mode};
 
 /// The engine in its room, with its places for MSDUs in fragments.
 pub(crate) fn place<'r, 'e, 'p, 'id>(

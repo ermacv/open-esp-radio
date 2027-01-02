@@ -28,7 +28,13 @@ pub(super) trait Sender {
 pub(super) struct Noted<P> {
     place: P,
     note: Has,
+    changes: Changes,
 }
+
+/// How often a place was changed, wrapping. Who finds it as it was finds the place as it was: a grant of a segment goes
+/// back to its place within a turn, and not after as many changes as the count has.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Changes(u32);
 
 impl<P> Noted<P> {
     /// `place`, which has nothing.
@@ -37,6 +43,7 @@ impl<P> Noted<P> {
         Self {
             place,
             note: Has::Nothing,
+            changes: Changes(0),
         }
     }
 }
@@ -107,6 +114,11 @@ impl<'t, P: Sender> Places<'t, P> {
         self.row.entry(index).note
     }
 
+    /// How often the one at `index` was changed.
+    pub(super) fn changes(&self, index: RowIndex) -> Changes {
+        self.row.entry(index).changes
+    }
+
     /// The place at `index`, to change.
     pub(super) fn slot(&mut self, index: RowIndex) -> Changed<'_, P> {
         Changed {
@@ -155,5 +167,7 @@ impl<P: Sender> Drop for Changed<'_, P> {
             (Has::Nothing, Has::Nothing) | (Has::Something, Has::Something) => {}
         }
         self.noted.note = has;
+        let Changes(changes) = self.noted.changes;
+        self.noted.changes = Changes(changes.wrapping_add(1));
     }
 }

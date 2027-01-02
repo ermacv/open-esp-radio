@@ -11,14 +11,14 @@
 //!   lies behind it.
 //! - [`phy`]: the router of a run's accesses to the models of the blocks that the PHY reaches, each beside its
 //!   block (`ip/espressif/{fe,wifi-bb,tsens}/model`, `ip/espressif/i2c-ana-mst/model`, `ip/modem-syscon/model` of the chip), read by the
-//!   HAL, the PHY and the vendor's runs.
+//!   root, the PHY and the vendor's runs.
 //! - [`pll`]: the calibrations of the CPU's and of the memory's PLL, which share a word, read by the drivers of the
 //!   CPU's clock and of the PSRAM.
 //! - [`psram`]: the PSRAM die on `MEMSPI3`'s command port, the
 //!   composition of the die's model and the port's, read by the port's IP
 //!   block and the PSRAM's driver.
 //! - [`radio`]: the memories of the radio's blocks for a run by address, the clock of the modem's register bus, and the
-//!   MAC's words by name, read by the HAL, the radio's drivers and the vendor's runs.
+//!   MAC's words by name, read by the root, the radio's drivers and the vendor's runs.
 //! - [`regions`]: the journal's region of each PAC instance a test places.
 //! - [`words`]: the words of blocks without a model that a comparison names.
 #![no_std]

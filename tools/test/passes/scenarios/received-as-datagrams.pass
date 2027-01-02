@@ -1,0 +1,8 @@
+scenario received-as-datagrams
+of both
+
+# Beside received-as-a-stream: the same octets.
+go
+  peer 1 sends 1 8 32 datagrams of 1460 octets
+  program reads
+  air ends

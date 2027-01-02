@@ -268,6 +268,28 @@ pub enum CancelReason {
     PortFailed,
 }
 
+/// What a sleep of the radio came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SleepEnd {
+    /// It slept, and hears again since `open`.
+    Slept { open: Instant },
+    /// RF stayed open: somebody waited for the air, or what the port moves for came first; or the run is over.
+    NotBegun,
+}
+
+/// Why the radio does not sleep now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InTheWay {
+    /// The stay does not run now, or was given back.
+    NotThere,
+    /// An access point of ours runs, or is on its way up or down. Its clients send as they like.
+    AccessPoint,
+    /// The port moves, or is to.
+    Move,
+    /// It would be over before RF is closed.
+    TooShort,
+}
+
 /// What the arbiter tells the station.
 #[derive(Debug, Eq, PartialEq)]
 #[must_use = "deliver the notice and return any admission place to the station"]
@@ -289,6 +311,9 @@ pub enum StationNotice<
     AbsenceEnded(AbsencePlace<'id, Path>),
     /// The absence ended without its own end; the place comes back.
     AbsenceCancelled(CancelReason, AbsencePlace<'id, Path>),
+    /// The radio's sleep ended, or came to nothing; the place comes back. The radio hears on the stay's channel, unless the
+    /// run is over.
+    SleepEnded(SleepEnd, AbsencePlace<'id, Path>),
     /// The port moved without the station's request, inside its link's band
     /// ([`LeaveReason::AnotherBand`]), and stands on this channel. The stay goes along. It is the channel
     /// of the last notice where the port went there and back.
@@ -370,6 +395,13 @@ pub enum MoveOrder<C> {
     /// and the way home begins at `back`.
     Absence {
         to: C,
+        from: Instant,
+        latest: Instant,
+        back: Instant,
+    },
+    /// RF is closed, for the station alone: it begins between `from` and `latest`, and the way back begins at `back`, or
+    /// before it as somebody waits for the air.
+    Sleep {
         from: Instant,
         latest: Instant,
         back: Instant,
@@ -663,8 +695,8 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
             policy,
             beacons,
             next_id: 0,
-            owed: Owed::NOTHING,
-            leases: working::Leases::FREE,
+            owed: Owed::nothing(),
+            leases: working::Leases::free(),
             run: Run::Off,
         });
         (
@@ -723,6 +755,13 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
     pub fn moved(&mut self, done: MoveDone) {
         if let Run::On(run) = &mut self.run {
             run.moved(done, &mut self.leases, &mut self.owed);
+        }
+    }
+
+    /// The sleep that was ordered ended, and the radio's gate was open again at `open`.
+    pub fn woke(&mut self, open: Instant) {
+        if let Run::On(run) = &mut self.run {
+            run.woke(open, &mut self.leases);
         }
     }
 
@@ -816,6 +855,42 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
         Ok(span.absence(id))
     }
 
+    /// What keeps the radio of a station connected by `home` from a sleep, whatever its length; `None`: nothing does. It is
+    /// asked ahead of the word to the station's access point, which would be said for nothing. A sleep that is out is in
+    /// nobody's way.
+    pub fn in_the_way(&self, home: &Stay<'id, Path>) -> Option<InTheWay> {
+        match &self.run {
+            Run::On(run) if self.leases.runs(home.id) => run.in_the_way(&self.leases),
+            Run::On(_) | Run::Off => Some(InTheWay::NotThere),
+        }
+    }
+
+    /// Have the radio of a station connected by `home` sleep from `now` on, until its way back begins at `back`. Its access
+    /// point heard that it does. It goes at once, for nothing of it is to be prepared, and nobody takes it back: what wants
+    /// the air is given to the engine, which ends it.
+    ///
+    /// # Errors
+    ///
+    /// What is in its way; the place comes back.
+    pub fn sleep(
+        &mut self,
+        now: Instant,
+        back: Instant,
+        home: &Stay<'id, Path>,
+        place: AbsencePlace<'id, Path>,
+    ) -> Result<(), (InTheWay, AbsencePlace<'id, Path>)> {
+        let (Run::On(run), true) = (&self.run, self.leases.runs(home.id)) else {
+            return Err((InTheWay::NotThere, place));
+        };
+        match run.sleeps(now, back, &self.policy, &self.leases) {
+            Ok(at) => {
+                self.leases.absence = working::Absence::Sleeps(place, at);
+                Ok(())
+            }
+            Err(why) => Err((why, place)),
+        }
+    }
+
     /// The station is ready for `absence`: its access point heard that it leaves. One that is not ready
     /// at its start is cancelled there.
     pub fn ready(&mut self, absence: &Absence<'id, Path>) {
@@ -890,7 +965,10 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
             .notice()
             .or_else(|| match self.leases.absence {
                 working::Absence::Free => self.owed.leaves(),
-                working::Absence::Leased(..) | working::Absence::Ended(..) => None,
+                working::Absence::Leased(..)
+                | working::Absence::Ended(..)
+                | working::Absence::Sleeps(..)
+                | working::Absence::Woke(..) => None,
             })
             .map(ArbiterAction::Station)
     }

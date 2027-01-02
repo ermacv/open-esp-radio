@@ -37,7 +37,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::hooked::with_mac_parts;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::{
     MacColdStartConfig, MacDelayEntropy, Started,
 };
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::left_out::{Gone, left_out};
@@ -116,6 +116,7 @@ pub const PAIR: Pair<Cold> = Pair {
         "the wait for the ready edge has a bound",
         "the MAC tells of eight units of a PPDU by one interrupt, where the vendor stores one",
         "the last receive buffer is kept for four of the vendor's six rules, at the first four places",
+        "the packet padding of HE is the start's, the longest, behind the words of HE",
     ],
     expected: super::Expected::from_the_start(expected),
 };
@@ -313,10 +314,10 @@ fn run_ours<'c>(
 mod word {
     use oer_ip_espressif_wifi_mac_block::registers::{
         address_high, address_low, bssid_high, channel_tx_offset_control, control,
-        core_enable_control, immediate_response, last_rx_buffer_control, last_rx_rule_mask,
-        last_rx_rule_pattern, last_rx_rule_place, multi_bssid_control, policy, radio_init_control,
-        rx_csi_control, rx_descriptor_base, rx_descriptor_high_window, rx_descriptor_lower_limit,
-        rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
+        core_enable_control, he_packet_padding, immediate_response, last_rx_buffer_control,
+        last_rx_rule_mask, last_rx_rule_pattern, last_rx_rule_place, multi_bssid_control, policy,
+        radio_init_control, rx_csi_control, rx_descriptor_base, rx_descriptor_high_window,
+        rx_descriptor_lower_limit, rx_descriptor_upper_limit, tb_ru_power, word_007c_opaque,
     };
 
     use super::{Offset, offset};
@@ -378,6 +379,7 @@ mod word {
         ]
     }
     pub const RULES_ON: Offset = offset!(last_rx_buffer_control::OFFSET);
+    pub const HE_PACKET_PADDING: Offset = offset!(he_packet_padding::OFFSET);
     /// The receive policy of the station and of the access point, and the high word of the BSSID of each.
     pub const POLICY: [Offset; 2] = [
         offset!(policy::OFFSET),
@@ -525,7 +527,7 @@ pub(super) const GONE: [Gone; 36] = {
 ///    `HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
 ///    `HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226`,
 ///    `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`. No step of this pair shows it, for it publishes no
-///    ring: the HAL's test of the whole start does
+///    ring: the block's test of the whole start does
 ///    (`the_start_makes_each_operation_once_in_its_order`).
 /// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
 ///    block's reset (`WifiOn::first_reset`), which clears them. SOURCE:
@@ -559,6 +561,9 @@ pub(super) const GONE: [Gone; 36] = {
 ///     and no other. His are for frames that nobody sends on a network of ours, and for a ping, which its sender's MAC
 ///     repeats and which had the one buffer before a beacon. SOURCE: the owner's word, 2026-12-30;
 ///     `HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230`.
+/// 12. **The packet padding of HE is the start's**, 16 us of every constellation, behind the words of HE. The vendor's start does not
+///     write it: his station does at each association, as its access point asks ([`super::he_packet_padding`]). The steps are those of
+///     his leaf with that number. SOURCE: IEEE Std 802.11-2024, 27.3.13; the owner's word, 2027-01-01.
 fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let access = |step: &Step| match step {
         Step::Access(access) => Some(*access),
@@ -572,6 +577,8 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
     let mut steps: Vec<Step> = changed(words::RX_CONTROL, fill, fill & !WALKER_ENABLE).into();
     let mut handshake = 0_u8;
     let mut rules_on = OUR_RULES_ON.into_iter();
+    // Ours is behind the vendor's last word of HE, before the rules of the last buffer.
+    let mut padding = super::he_packet_padding::of_the_start().into_iter();
     for step in left_out(vendor, &GONE) {
         let Some(made) = access(&step) else {
             steps.push(step);
@@ -587,6 +594,11 @@ fn expected(fill: u32, vendor: &[Step]) -> Vec<Step> {
             ..made
         };
         let step = Step::Access(made);
+        if mac(&made).is_some_and(|at| at == word::RULES_ON || rule_word(at).is_some()) {
+            for (field, value) in padding.by_ref() {
+                change(&mut steps, fill, word::HE_PACKET_PADDING, field, value);
+            }
+        }
         match (mac(&made), made.direction) {
             (Some(words::INTERRUPT_ENABLE), Direction::Write)
                 if made.value == VENDORS_BANK && mask.is_none() =>

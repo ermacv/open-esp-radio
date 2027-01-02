@@ -5,7 +5,7 @@
 use core::{
     cell::Cell,
     mem::MaybeUninit,
-    num::{NonZeroU8, NonZeroU16},
+    num::{NonZeroU8, NonZeroU16, NonZeroU64},
     sync::atomic::{AtomicBool, Ordering},
     task::{Context, Poll},
 };
@@ -55,7 +55,7 @@ use oer_protocols_ieee80211_wire::{
     tsf::TimestampField,
 };
 
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
+use oer_protocols_ieee80211_transmit_book::Room as Lendable;
 
 use crate::memory::{BUFFERS, Caps, NetEnd, NetIs, ProbePort, STAGING, TxBuffer, Unit, Words};
 use crate::radio::Identity;
@@ -116,6 +116,8 @@ impl Ends {
                 key: Crossing::Home(key),
                 probe_responses: 0,
                 beacons: service::Beacons::NONE,
+                beacon: None,
+                now: Instant::EPOCH,
                 granted: Granted::Waits,
             },
             words: Crossings {
@@ -138,6 +140,7 @@ impl Ends {
         self.net.needs_stop = false;
         self.told.probe_responses = 0;
         self.told.beacons = service::Beacons::NONE;
+        self.told.beacon = None;
         self.told.granted = Granted::Waits;
         self.draws = Draws::of(own);
     }
@@ -148,6 +151,7 @@ impl Ends {
         port: &'t mut ProbePort<'e, 'p, 'id>,
         now: Instant,
     ) -> Lent<'t, 'e, 'p, 'id> {
+        self.told.now = now;
         Turn {
             port,
             network: self.net,
@@ -311,8 +315,8 @@ impl Sends<Buffer, PEERS, MSDU> for Net {
         self.bridge.left(peer);
     }
 
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.bridge.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.bridge.raised(into);
     }
 
     type Way<'n>
@@ -663,6 +667,10 @@ pub(crate) struct Controller {
     pub(crate) probe_responses: u16,
     /// Its beacons.
     pub(crate) beacons: service::Beacons,
+    /// When the last one was read, and how far behind its time it had been sent.
+    pub(crate) beacon: Option<(Instant, Duration)>,
+    /// The time of the turn.
+    now: Instant,
     /// A peer's answer to the last ADDBA Request.
     pub(crate) granted: Granted,
 }
@@ -715,14 +723,15 @@ impl Controller {
         let RxHead::Frame(header) = frame.head else {
             return;
         };
-        if !matches!(of, FrameOf::Stranger(Readers::One(VifRole::Station)))
+        let stranger = matches!(of, FrameOf::Stranger(Readers::One(VifRole::Station)));
+        if !(stranger || matches!(of, FrameOf::Peer(_)))
             || !header.control.is_management_frame()
             || ssid_of(frame.bytes) != Some(service::SSID)
         {
             return;
         }
         match header.control.management_subtype() {
-            ManagementSubtype::ProbeResponse => {
+            ManagementSubtype::ProbeResponse if stranger => {
                 self.probe_responses = self.probe_responses.saturating_add(1);
             }
             ManagementSubtype::Beacon => {
@@ -734,6 +743,9 @@ impl Controller {
                     };
                     let over = frame.meta.link_metric().snr().db();
                     self.beacons.heard(micros, over, kbps);
+                    let late =
+                        micros % const { NonZeroU64::new(service::BEACON_MICROS as u64).unwrap() };
+                    self.beacon = Some((self.now, Duration::from_micros(late)));
                 }
             }
             _ => {}

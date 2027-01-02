@@ -16,8 +16,8 @@ path = "src/main.rs"
 [dependencies]
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-image-checks = { path = "../checks" }
-oer-os-files = { path = "../../../os/files" }
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-files = { path = "../../../host-os/files" }
+oer-host-os-process = { path = "../../../host-os/process" }
 
 [lints]
 workspace = true

@@ -26,20 +26,20 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 };
 use oer_protocols_ieee80211_core_arbiter::{Arbiter, ArbiterPolicy};
 use oer_protocols_ieee80211_core_controller::access_point::{
-    AccessPointAsk, AccessPointEnded, AccessPointOrder, AccessPointParts, AccessPointPolicy,
-    AccessPointRefused, AccessPointTold, Started,
+    AccessPointAsk, AccessPointAsked, AccessPointEnded, AccessPointOrder, AccessPointParts,
+    AccessPointPolicy, AccessPointRefused, AccessPointTold, Started,
 };
 use oer_protocols_ieee80211_core_controller::both::{Both, BothDropped, Each, Of};
 use oer_protocols_ieee80211_core_controller::permission::{Permission, kind};
 use oer_protocols_ieee80211_core_controller::station::{
-    Connected, StationAsk, StationParts, StationPolicy, StationRefused, StationTold,
+    Connected, StationAsk, StationAsked, StationParts, StationPolicy, StationRefused, StationTold,
 };
 use oer_protocols_ieee80211_core_controller::{Command, Controller, Permissions, Retired, Roles};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    BSS_COMMANDS, BothAddresses, BssEndWord, BssTickets, BssWord, ClientEndWord, ClientWord,
-    EndWord, EngineData, EngineOfBoth, FragmentContext, FrameEnd, GroupWindow, InterfacePolicy,
-    Part, PeerPlace, QueryWord, ReceivePolicy, Rest, STATION_COMMANDS, StationWord, Turn,
-    WatchWord, Watched,
+    BSS_COMMANDS, BothAddresses, BssCommand, BssEnd, BssEndWord, BssTickets, BssWord,
+    ClientEndWord, ClientWord, EndWord, EngineData, EngineOfBoth, FragmentContext, FrameEnd,
+    GroupWindow, InterfacePolicy, Part, PeerPlace, QueryWord, ReceivePolicy, Rest,
+    STATION_COMMANDS, StationWord, Turn, WatchWord, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::heard::{Shares, UnitDesk};
 use oer_protocols_ieee80211_core_datapath::plane::BssData;
@@ -48,11 +48,15 @@ use oer_protocols_ieee80211_core_datapath::record::Frame;
 use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioTickets};
 use oer_protocols_ieee80211_core_installation::mover::Mover;
 use oer_protocols_ieee80211_core_roles_ap::machine::{
-    AccessPoint, AccessPointPermits, AccessPointTypes, ApConfig, ClientPermits,
+    AccessPoint, AccessPointPermits, AccessPointTypes, ApConfig, BssPermits, ClientRooms,
+    ClientTickets,
 };
-use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
+use oer_protocols_ieee80211_core_roles_ap::policy::{
+    ApPolicy, ApPolicyValues, ClientAgreements, GroupRenewal,
+};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 
+use oer_protocols_ieee80211_core_roles_sta::machine::StaProfile;
 use oer_protocols_ieee80211_core_roles_sta::machine::{GroupCapacity, Station};
 use oer_protocols_ieee80211_core_security_rsn::sa_query::SaQueryNumbers;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::StationAsker;
@@ -68,6 +72,7 @@ use oer_protocols_ieee80211_runtime::controller::{Above, BothLanes};
 use oer_protocols_ieee80211_runtime::data::Came;
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::{BothEnds, RolesLanes as _};
 use oer_protocols_ieee80211_runtime::radio::{self, Others};
 use oer_protocols_ieee80211_runtime::station::{self, StationTicket};
 use oer_protocols_ieee80211_testing_model::{
@@ -87,7 +92,8 @@ use oer_protocols_radio_contracts_installation::branded;
 
 use crate::curve::{Curve, Owner, Right};
 use crate::engine::{Behind, MSDU, Nobody, PASSES, Parties, Talks, Up, Woken};
-use crate::network::{Air, NETWORK_ON, Network, OWN};
+use crate::ether::Keys;
+use crate::network::{Air, NETWORK_ON, OWN};
 use crate::rules::{Asks, EndOf};
 use crate::stand::{
     AGREEMENTS, Act, BEHIND_A_LINK, Do, Level, Log, Own, Pace, Plan, Pools, PortOn, Scripted,
@@ -165,8 +171,8 @@ impl<'b, 'c, 'q, 'w> AccessPointTypes for Lanes<'b, 'c, 'q, 'w> {
     type Block = ModelBlock;
 }
 
-type Two<'r, 'id, 's, 'b, 'c, 'q, 'w> =
-    Both<'r, 'id, Types<'id, 's, ModelBlock>, Lanes<'b, 'c, 'q, 'w>, ModelCaps, CLIENTS, 1>;
+type Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> =
+    Both<'r, 'p, 'id, Types<'id, 's, ModelBlock>, Lanes<'b, 'c, 'q, 'w>, ModelCaps, CLIENTS, 1>;
 
 const ADVERTISEMENT: Advertisement = {
     use oer_protocols_ieee80211_wire::ap::profile::LegacyRates;
@@ -215,10 +221,16 @@ pub const fn channels() -> [On; 3] {
 
 static COUNTRY: BssCountry = BssChannel::country(&channels());
 
+/// When its group's keys change, in a run that says nothing of it.
+pub const GROUP_RENEWAL: GroupRenewal = GroupRenewal {
+    behind_a_leave: NonZeroDuration::constant::<500_000>(),
+    every: NonZeroDuration::constant::<86_400_000_000>(),
+};
+
 pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<ModelCaps> {
     ApConfig {
         address: IndividualAddress::new(Eui48::new(address)).unwrap(),
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {
@@ -240,6 +252,8 @@ pub fn access_point_configuration(address: [u8; 6], talks: u8) -> ApConfig<Model
                 retry: NonZeroDuration::constant::<200_000>(),
                 timeout: NonZeroDuration::constant::<1_024_000>(),
             },
+            stranger: NonZeroDuration::constant::<1_000_000>(),
+            group_renewal: GROUP_RENEWAL,
             agreements: match talks {
                 0 => ClientAgreements::Nothing,
                 _ => ClientAgreements::By(&AGREEMENTS),
@@ -260,10 +274,13 @@ struct Application<'id, T, P> {
     log: Log,
     /// The engine of the station's role, and that of the access point's.
     curve: (Curve<StationAsker>, Curve<ResponderAsker>),
+    /// The networks of the next Connect and of the next Start.
+    joins: StaProfile<ModelCaps>,
+    serves: ApProfile<CLIENTS>,
     retired: Option<Retired<'id, T, P, ToTakeDown>>,
 }
 
-impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T>
+impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w>, T>
     for Application<'id, T, P>
 {
     const TICKETS: usize = STATION_COMMANDS + BSS_COMMANDS + 3 * CLIENTS;
@@ -271,21 +288,16 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, '
     fn log(&mut self) -> &mut Log {
         &mut self.log
     }
-    fn names(
-        controller: &mut Controller<'_, 'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T, ToTakeDown>,
-        ours: bool,
-        network: Network,
-    ) {
-        let taken = controller.set_station_profile(profile(ours, network, 0));
-        assert!(taken.is_ok(), "the station rests between two attempts");
+    fn names(&mut self, network: StaProfile<ModelCaps>) {
+        self.joins = network;
     }
-    fn asks(order: &<Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Order) -> Asks {
+    fn asks(order: &<Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Order) -> Asks {
         match order {
             Of::Station(order) => station_asks(order),
             Of::AccessPoint(order) => own_asks(order),
         }
     }
-    fn ends(ended: &<Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Ended) -> EndOf {
+    fn ends(ended: &<Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Ended) -> EndOf {
         match ended {
             Of::Station(ended) => station_ends(ended),
             Of::AccessPoint(ended) => own_ends(ended),
@@ -297,6 +309,7 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T, P> Scripted<'id, Two<'r, 'id, 's, 'b, 'c, '
 pub fn own_asks<T: AccessPointTypes, K>(order: &AccessPointOrder<T, K, CLIENTS>) -> Asks {
     match order {
         AccessPointOrder::Watch(_) => Asks::WatchesAClient,
+        AccessPointOrder::Bss(BssCommand::Frame(..)) => Asks::ToAClient,
         AccessPointOrder::Bss(_) | AccessPointOrder::Client(_) | AccessPointOrder::Query(_) => {
             Asks::Another
         }
@@ -307,6 +320,7 @@ pub fn own_asks<T: AccessPointTypes, K>(order: &AccessPointOrder<T, K, CLIENTS>)
 pub fn own_ends<T: AccessPointTypes, K>(ended: &AccessPointEnded<T, K, CLIENTS>) -> EndOf {
     match ended {
         AccessPointEnded::Watch(_) => EndOf::WatchedAClient,
+        AccessPointEnded::Bss(BssEnd::Frame(..)) => EndOf::ToAClient,
         AccessPointEnded::Bss(_) | AccessPointEnded::Client(_) | AccessPointEnded::Query(_) => {
             EndOf::Another
         }
@@ -337,6 +351,8 @@ pub fn own_told<'id>(
             home(stop, permission);
             Own::Stopped
         }
+        // No script of these asks for it.
+        AccessPointTold::Removed(..) => panic!("nobody was removed"),
         AccessPointTold::Serves(on) => Own::ServesAgain(on.number()),
         AccessPointTold::Interrupted { again, .. } => Own::Interrupted {
             after: again.saturating_duration_since(now),
@@ -355,41 +371,48 @@ pub fn own_refused<'id>(
     stop: &mut Option<Permission<'id, kind::Stop>>,
 ) -> Own {
     match ask {
-        AccessPointAsk::Start(permission) => home(start, permission),
-        AccessPointAsk::Stop(permission) => home(stop, permission),
+        AccessPointAsked::Start(permission) => home(start, permission),
+        AccessPointAsked::Stop(permission) => home(stop, permission),
+        AccessPointAsked::Remove(_) => panic!("nobody was removed"),
     }
     Own::Refused(why)
 }
 
-impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>, T, Infallible>
-    for Application<'id, T, <Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>
+impl<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w, T>
+    Above<'id, Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w>, T, Infallible>
+    for Application<'id, T, <Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits>
 {
     type Down = ToTakeDown;
 
-    fn command(&mut self) -> Option<Command<'id, Of<StationAsk<'id>, AccessPointAsk<'id>>>> {
+    fn command(
+        &mut self,
+        takes: impl FnOnce(
+            Command<'id, <Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Ask<'_>>,
+        ) -> Result<(), Of<StationRefused<'id>, AccessPointRefused<'id>>>,
+    ) -> Option<Result<(), Of<StationRefused<'id>, AccessPointRefused<'id>>>> {
         let command = match self.log.asks.front()? {
-            Do::Connect => Of::Station(StationAsk::Connect(self.connect.take()?)),
+            Do::Connect => Of::Station(StationAsk::Connect(self.connect.take()?, &self.joins)),
             Do::Disconnect => Of::Station(StationAsk::Disconnect(self.disconnect.take()?)),
             Do::Scan => Of::Station(StationAsk::Scan(self.scan.take()?)),
-            Do::Start => Of::AccessPoint(AccessPointAsk::Start(self.start.take()?)),
+            Do::Start => Of::AccessPoint(AccessPointAsk::Start(self.start.take()?, &self.serves)),
             Do::Stop => Of::AccessPoint(AccessPointAsk::Stop(self.stop.take()?)),
             Do::ShutDown => {
                 let permission = self.shutdown.take()?;
                 self.log.asks.pop_front();
-                return Some(Command::ShutDown(permission));
+                return Some(takes(Command::ShutDown(permission)));
             }
             other => panic!("{other:?} is no command"),
         };
         self.log.asks.pop_front();
-        Some(Command::Role(command))
+        Some(takes(Command::Role(command)))
     }
     fn refused(&mut self, refused: Of<StationRefused<'id>, AccessPointRefused<'id>>) {
         match refused {
             Of::Station(StationRefused { ask, why }) => {
                 match ask {
-                    StationAsk::Connect(permission) => home(&mut self.connect, permission),
-                    StationAsk::Disconnect(permission) => home(&mut self.disconnect, permission),
-                    StationAsk::Scan(permission) => home(&mut self.scan, permission),
+                    StationAsked::Connect(permission) => home(&mut self.connect, permission),
+                    StationAsked::Disconnect(permission) => home(&mut self.disconnect, permission),
+                    StationAsked::Scan(permission) => home(&mut self.scan, permission),
                 }
                 self.log.tells(Told::Refused(why));
             }
@@ -426,11 +449,14 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
             }
             Of::Station(StationTold::Linked(_)) => Told::LinkedAgain,
             Of::Station(StationTold::TransitionOver) => Told::TransitionOver,
+            Of::Station(StationTold::TransitionUnsaid) => Told::TransitionUnsaid,
             Of::Station(StationTold::Beacons(beacons)) => Told::Beacons(beacons),
+            Of::Station(StationTold::Air(air)) => Told::Air(air),
             Of::Station(StationTold::Interrupted { again, .. }) => Told::Interrupted {
                 after: after(again),
             },
             Of::Station(StationTold::Down { .. }) => Told::Down,
+            Of::Station(StationTold::Failed { why, .. }) => return self.log.failed.push(why),
             Of::AccessPoint(told) => {
                 Told::Own(own_told(told, now, &mut self.start, &mut self.stop))
             }
@@ -453,8 +479,8 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
         }
         let station = station.completion().map(Of::Station);
         let came = station.or_else(|| access_point.completion().map(Of::AccessPoint));
-        // The other's may be there still.
-        self.log.computed = came.is_some();
+        self.log.computed = false;
+        self.log.unread = came.is_some();
         came
     }
     fn take_down(&mut self, right: ToTakeDown) {
@@ -468,7 +494,7 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
         retired: Retired<
             'id,
             T,
-            <Two<'r, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits,
+            <Two<'r, 'p, 'id, 's, 'b, 'c, 'q, 'w> as Roles<'id>>::Permits,
             ToTakeDown,
         >,
     ) {
@@ -478,9 +504,9 @@ impl<'r, 'id, 's, 'b, 'c, 'q, 'w, T> Above<'id, Two<'r, 'id, 's, 'b, 'c, 'q, 'w>
 }
 
 /// The radio's ends of the roles' lanes.
-struct Ours<'p, 's, 'b, 'c, 'q, 'w> {
-    station: station::RadioEnd<'p, Scope<'s>, ModelBlock, ModelCaps>,
-    access_point: access_point::RadioEnd<
+type Ours<'p, 's, 'b, 'c, 'q, 'w> = BothEnds<
+    station::RadioEnd<'p, Scope<'s>, ModelBlock, ModelCaps>,
+    access_point::RadioEnd<
         'p,
         Scope<'b>,
         Scope<'c>,
@@ -490,24 +516,12 @@ struct Ours<'p, 's, 'b, 'c, 'q, 'w> {
         ModelCaps,
         CLIENTS,
     >,
-}
+>;
 
 passes! {
     impl ['e, 'p, 's, 'b, 'c, 'q, 'w, 'id] over
         Occupied<'e, Engine<'e, 'id, 's, 'b, 'c, 'q, 'w>>, Ours<'p, 's, 'b, 'c, 'q, 'w>;
-    takes |engine, lanes, owed, turn| {
-        let owed = station::take_commands(engine, &mut lanes.station, owed, turn);
-        access_point::take_commands(engine, &mut lanes.access_point, owed, turn)
-    };
-    gives |owed| {
-        let station = station::give_ends(engine, &mut lanes.station, owed, turn);
-        let own = access_point::give_ends(engine, &mut lanes.access_point, station.data, turn);
-        (own.data, match station.station {
-            Signal::Raised => Signal::Raised,
-            Signal::Quiet => own.access_point,
-        })
-    };
-    linked engine.interface::<StationPart<'_, '_>>().is_some_and(|mut part| {
+    linked |engine| engine.interface::<StationPart<'_, '_>>().is_some_and(|mut part| {
         matches!(part.access_point(), PeerPlace::Linked(_))
     })
 }
@@ -565,15 +579,16 @@ let radio = radio_lane.split(for_radio);
                                             let units = unit_lane.split(for_units);
                                             let (bss, bss_up, bss_tickets) =
                                                 split!(bss_lane, for_bss);
-                                            let (clients, clients_up, [first, second]) =
+                                            let (clients, clients_up, client_tickets) =
                                                 split!(client_lane, for_clients);
-                                            let (queries, queries_up, [asks_first, asks_second]) =
+                                            let (queries, queries_up, query_tickets) =
                                                 split!(query_lane, for_queries);
                                             let (
                                                 watches,
                                                 watches_up,
-                                                [watches_first, watches_second],
+ watch_tickets,
                                             ) = split!(watch_lane, for_watches);
+                                            let mut permits_place = MaybeUninit::uninit();
                                             let install = port_mint.into_pools();
                                             let mut port = Port::new(install.key, port_on(1));
                                             let mut lent =
@@ -644,7 +659,7 @@ let radio = radio_lane.split(for_radio);
                                                     machine,
                                                     lane: &mut radio_end,
                                                 },
-                                                lanes: Ours {
+                                                lanes: BothEnds {
                                                     station: station::RadioEnd {
                                                         commands: station.receive,
                                                         ends: station.raise,
@@ -705,6 +720,7 @@ let radio = radio_lane.split(for_radio);
                                                     [one, network],
                                                     plan.silence,
                                                     plan.talks,
+                                                    plan.power_save,
                                                 ),
                                                 resources(
                                                     places,
@@ -714,29 +730,30 @@ let radio = radio_lane.split(for_radio);
                                                 ),
                                                 GroupCapacity::<2>::new(),
                                             );
-                                            let of_client = |word, query, watch| ClientPermits {
-                                                word,
-                                                query,
-                                                watch,
-                                                link: leaked(),
-                                                key: leaked(),
-                                            };
                                             let permits = AccessPointPermits::<
                                                 Lanes<'_, '_, '_, '_>,
                                                 ModelCaps,
                                                 CLIENTS,
-                                            > {
-                                                tickets: BssTickets::of(bss_tickets),
-                                                blocks,
-                                                bss: leaked(),
-                                                key: leaked(),
-                                                clients: [
-                                                    of_client(first, asks_first, watches_first),
-                                                    of_client(second, asks_second, watches_second),
-                                                ],
-                                                curve: ask_access_point,
-                                            };
-                                            let access_point = AccessPoint::<
+                                            >::place(
+                                                &mut permits_place,
+                                                BssPermits {
+                                                    tickets: BssTickets::of(bss_tickets),
+                                                    blocks,
+                                                    bss: leaked(),
+                                                    key: leaked(),
+                                                    curve: ask_access_point,
+                                                },
+                                                ClientTickets {
+                                                    words: client_tickets,
+                                                    queries: query_tickets,
+                                                    watches: watch_tickets,
+                                                },
+                                                ClientRooms {
+                                                    links: core::array::from_fn(|_| leaked()),
+                                                    keys: core::array::from_fn(|_| leaked()),
+                                                },
+                                            );
+let access_point = AccessPoint::<
                                                 Lanes<'_, '_, '_, '_>,
                                                 _,
                                                 CLIENTS,
@@ -765,7 +782,7 @@ let radio = radio_lane.split(for_radio);
                                             };
                                             let mut place = MaybeUninit::uninit();
                                             let (mut controller, permissions) = Controller::<
-                                                Two<'_, '_, '_, '_, '_, '_, '_>,
+                                                Two<'_, '_, '_, '_, '_, '_, '_, '_>,
                                                 _,
                                                 _,
                                             >::place(
@@ -803,22 +820,15 @@ let radio = radio_lane.split(for_radio);
                                                 shutdown: Some(shutdown),
                                                 log: Log::new(),
                                                 curve: engines,
-                                                retired: None,
-                                            };
-                                            controller
-                                                .set_access_point_profile(&ApProfile {
+                                                joins: profile(true, plan.network, plan.talks),
+                                                serves: ApProfile {
                                                     ssid: Ssid::new(OWN_SSID).unwrap(),
                                                     security: ApSecurity::Open,
                                                     dtim_period: DtimPeriod::new(1).unwrap(),
                                                     limit: ApClientLimit::ALL,
-                                                })
-                                                .unwrap();
-                                            let named = controller.set_station_profile(profile(
-                                                true,
-                                                plan.network,
-                                                plan.talks,
-                                            ));
-                                            assert!(named.is_ok());
+                                                },
+                                                retired: None,
+                                            };
                                             let mut lanes = BothLanes {
                                                 radio: &mut radio_up,
                                                 station: &mut station_up,
@@ -836,6 +846,7 @@ let radio = radio_lane.split(for_radio);
                                             let stands = level.stands();
                                             let shown = Shown {
                                                 told: application.log.told,
+                                                failed: application.log.failed,
                                                 at: application.log.at,
                                                 links: application.log.links,
                                                 runs,
@@ -874,8 +885,9 @@ let radio = radio_lane.split(for_radio);
                                                 assert_eq!(port.buffers_free(), free);
                                                 let Each {
                                                     station: left,
-                                                    access_point: own,
+                                                    access_point: mut permits,
                                                 } = retired.roles;
+let own = permits.apart().unwrap();
                                                 whole!(
                                                     radio_end.commands,
                                                     radio_up.commands,
@@ -894,24 +906,23 @@ let radio = radio_lane.split(for_radio);
                                                     access_point_up.bss.ends,
                                                     own.tickets.into_lane()
                                                 );
-                                                let [one, two] = own.clients;
                                                 whole!(
                                                     access_point.clients.commands,
                                                     access_point_up.clients.commands,
                                                     access_point_up.clients.ends,
-                                                    [one.word, two.word]
+                                                    own.clients.words
                                                 );
                                                 whole!(
                                                     access_point.queries.commands,
                                                     access_point_up.queries.commands,
                                                     access_point_up.queries.ends,
-                                                    [one.query, two.query]
+                                                    own.clients.queries
                                                 );
                                                 whole!(
                                                     access_point.watches.commands,
                                                     access_point_up.watches.commands,
                                                     access_point_up.watches.ends,
-                                                    [one.watch, two.watch]
+                                                    own.clients.watches
                                                 );
                                             }
                                             shown

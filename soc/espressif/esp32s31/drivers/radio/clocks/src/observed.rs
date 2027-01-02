@@ -4,7 +4,7 @@
 
 use core::marker::PhantomData;
 
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::RegModemClkEn;
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{ClockGate, RegModemClkEn, Reset};
 
 use super::ClockParts;
 use crate::places::ClockPlaces;
@@ -34,8 +34,8 @@ impl<P: ClockPlaces> ClockParts<P> {
             .read_modem_ctrl0()
             .reg_modem_clk_en()
             == RegModemClkEn::Enabled
-            && conf.modem_apb_clk_en()
-            && !conf.modem_rst_en();
+            && conf.modem_apb_clk_en() == ClockGate::Enabled
+            && conf.modem_rst_en() == Reset::Released;
         let bus = is_open.then_some(ModemBusOpen(PhantomData));
         ClockWords {
             modem_conf: conf.record_word(),

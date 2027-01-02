@@ -16,6 +16,7 @@ use oer_protocols_ieee802_wire::Eui48;
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
+use oer_portable_values_counter::Reading;
 use oer_protocols_ieee80211_wire::frame::{
     DecodedHeader, FrameControl, FrameControlFields, FrameType,
 };
@@ -76,6 +77,10 @@ pub enum RxHead {
     /// A control frame, with its Frame Control field: its reader parses
     /// its body (a BlockAckReq).
     Control(FrameControlFields),
+    /// A data frame sealed under a key that the port lacks, to the interface whose rule asks for these
+    /// ([`ReceiveRule::Keyless`](crate::ReceiveRule::Keyless)): its header alone. Its unit has no octets, and nothing of the
+    /// header is vouched for: it may be forged, and a client's own.
+    Keyless(RxHeader),
 }
 
 impl RxHead {
@@ -109,11 +114,24 @@ impl RxHead {
         Some(())
     }
 
-    /// The decoded header of a data or a management frame.
+    /// What was read is the first octets of a frame whose key the port lacks: `None` for one that is no protected data frame.
+    /// It is a step behind [`Self::read`], so that the header is decoded at one place.
+    #[cold]
+    pub fn without_key(&mut self) -> Option<()> {
+        match *self {
+            Self::Frame(header) if header.control.is_data() && header.control.protected() => {
+                *self = Self::Keyless(header);
+                Some(())
+            }
+            Self::Frame(_) | Self::Control(_) | Self::Keyless(_) => None,
+        }
+    }
+
+    /// The decoded header of a data or a management frame that came whole.
     pub const fn header(&self) -> Option<&RxHeader> {
         match self {
             Self::Frame(header) => Some(header),
-            Self::Control(_) => None,
+            Self::Control(_) | Self::Keyless(_) => None,
         }
     }
 }
@@ -273,6 +291,27 @@ pub struct JoinedUnits {
     pub three: u16,
     /// Those of either that were lent, to the network or the controller.
     pub lent: u16,
+}
+
+/// Counts [`MacCounts::spoiled`].
+pub enum SpoiledFrames {}
+/// Counts [`MacCounts::without_a_buffer`].
+pub enum FramesWithoutABuffer {}
+/// Counts [`MacCounts::overflows`].
+pub enum StoreOverflows {}
+
+/// Where the MAC's own counters of what it received and did not give stand. Each has sixteen bits and goes on from
+/// its last value to zero, so one reading says nothing: the reader takes the difference of two ([`Reading::since`]), often
+/// enough that no counter goes round between them. They are of one run of the MAC, whose start has them
+/// at any value: two readings with a stop between them have no difference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MacCounts {
+    /// The frames whose FCS was wrong.
+    pub spoiled: Reading<SpoiledFrames, u16>,
+    /// Those that found no buffer.
+    pub without_a_buffer: Reading<FramesWithoutABuffer, u16>,
+    /// How often the store within the MAC, before the buffers, was full.
+    pub overflows: Reading<StoreOverflows, u16>,
 }
 
 /// What comes after a round.
@@ -479,14 +518,21 @@ impl StagedPlaces {
     }
 }
 
+/// Whether a round serviced the ring.
+enum Ring {
+    /// No unit was asked for yet.
+    Unread,
+    /// The places that its one service staged into.
+    Read(StagedPlaces),
+}
+
 /// One round over the port's receive.
 #[must_use = "a round is closed: its close returns every unit not taken"]
 pub struct Round<'p, 'id, P: ReceivePort<'id>> {
     port: &'p mut P,
     seal: Sealed,
     reclaimed: usize,
-    /// What the one service of the ring staged; none before the first unit is asked for.
-    staged: Option<StagedPlaces>,
+    ring: Ring,
     /// How many of them were given.
     next: u8,
     /// The units to go back at the close: those staged and not given, and those released.
@@ -518,7 +564,7 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
             port,
             seal,
             reclaimed,
-            staged: None,
+            ring: Ring::Unread,
             next: 0,
             back: PlaceSet::EMPTY,
             brand: PhantomData,
@@ -536,19 +582,27 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
         let Self {
             port,
             seal,
-            staged,
+            ring,
             next,
             back,
             ..
         } = self;
-        let staged = match staged {
-            Some(staged) => staged,
-            None => {
-                let staged = staged.insert(StagedPlaces::EMPTY);
-                port.round_service(seal, staged);
-                // One not asked for goes back at the close.
-                *back = back.union(staged.all);
-                staged
+        let mut first = false;
+        let staged = loop {
+            match ring {
+                // The port writes them where they stay.
+                Ring::Unread => {
+                    *ring = Ring::Read(StagedPlaces::EMPTY);
+                    first = true;
+                }
+                Ring::Read(staged) => {
+                    if first {
+                        port.round_service(seal, staged);
+                        // One not asked for goes back at the close.
+                        *back = back.union(staged.all);
+                    }
+                    break staged;
+                }
             }
         };
         let place = staged.at(*next)?;
@@ -565,9 +619,9 @@ impl<'p, 'id, P: ReceivePort<'id>> Round<'p, 'id, P> {
     /// Whether the ring stands for a unit over several buffers that has no place: one that waits in the
     /// last of them ([`UnitHandle::Last`]) stops all that is received. Quiet before the ring was serviced.
     pub fn stands(&mut self) -> Signal {
-        match self.staged {
-            Some(_) => self.port.round_stands(&self.seal),
-            None => Signal::Quiet,
+        match self.ring {
+            Ring::Read(_) => self.port.round_stands(&self.seal),
+            Ring::Unread => Signal::Quiet,
         }
     }
 

@@ -1,5 +1,7 @@
 //! The count over frames made here, as the octets of a file.
 
+use crate::farewells::{Farewell, Receiver, farewells, farewells_again, receivers};
+use crate::group_keys;
 use std::time::Duration;
 
 use oer_portable_values_power::Dbm;
@@ -11,6 +13,7 @@ use crate::{
     Count, End, Listened, Overlap, Rate, Rates, Refusal, Request, Response, Row, Station, Touch,
     Way, Ways, Wide, Widening, block_acks, joining, judge, levels, radiotap, sent_by,
 };
+use crate::{Sleep, Told, Untold, Waits, Went, beacons_late, behind_the_beat, open_ends, told};
 
 const SENDER: [u8; 6] = [2, 0, 0, 0, 0, 1];
 const RECEIVER: [u8; 6] = [2, 0, 0, 0, 0, 2];
@@ -500,6 +503,7 @@ fn a_joining_is_told_by_its_frames_in_the_open() {
     assert_eq!(heard.sae, ways(1, 1));
     assert_eq!(heard.open, ways(1, 0));
     assert_eq!(heard.eapol, ways(1, 1));
+    assert_eq!(heard.eapol_of_a_tid, ways(1, 0));
     assert_eq!(heard.asks, None);
 }
 
@@ -747,6 +751,37 @@ fn a_joining_tells_which_rsn_element_its_request_names() {
     assert_eq!(of(&[&both, &named(0)]), Some(RsnVariant::Rsne));
 }
 
+/// The last request says whether the station can protect its management frames, and whether it asks for that.
+#[test]
+fn a_joining_tells_the_rsn_capabilities_of_its_request() {
+    let request = |capabilities: &[u8]| {
+        let suites = [
+            &[1, 0, 0, 0x0f, 0xac, 4][..],
+            &[1, 0, 0, 0x0f, 0xac, 4],
+            &[1, 0, 0, 0x0f, 0xac, 8],
+            capabilities,
+        ]
+        .concat();
+        let element = [&[48, u8::try_from(suites.len()).unwrap()][..], &suites].concat();
+        between(
+            [0, 0],
+            SENDER,
+            RECEIVER,
+            &[&[0x11, 0, 1, 0][..], &element].concat(),
+        )
+    };
+    let of = |asked: &[&[u8]]| {
+        let file = asked.iter().fold(File::new(), |file, one| {
+            file.heard(Ppdu::Alone, &request(one), 0)
+        });
+        let heard = joining(&file.octets, Eui48::new(SENDER)).unwrap();
+        heard.capabilities.map(|said| (said.mfpc(), said.mfpr()))
+    };
+    assert_eq!(of(&[&[]]), None);
+    assert_eq!(of(&[&[0x80, 0]]), Some((true, false)));
+    assert_eq!(of(&[&[0x80, 0], &[0xc0, 0]]), Some((true, true)));
+}
+
 /// A word that goes again is one absence, and so is the frame that ends it none. A report is told as it lay on the air.
 #[test]
 fn a_station_s_absences_and_its_reports_are_told() {
@@ -839,4 +874,413 @@ fn what_an_access_point_sent_before_the_station_heard_it_wide_is_counted() {
         (hears.heard, hears.from_station),
         (Some(ms(10)), Some(ms(13)))
     );
+}
+
+/// A station's sleep is what its own data says of it; what goes to it is counted once, and told apart by that.
+#[test]
+fn a_station_s_sleep_is_told_with_what_it_was_sent_meanwhile() {
+    const POLL: [u8; 2] = [0xa4, 0];
+    /// A Null of the station's, by which it goes to sleep, and by which it wakes.
+    const SLEEPS: [u8; 2] = [0x48, 0x11];
+    const WAKES: [u8; 2] = [0x48, 0x01];
+    const QOS_DATA: [u8; 2] = [0x88, 2];
+    const AGAIN: [u8; 2] = [0x88, 0x0a];
+    let (ours, access_point) = (SENDER, RECEIVER);
+    let second = Duration::from_secs(1);
+    let to_it = |control| between(control, access_point, ours, &[0, 0, 1, 2, 3]);
+    let file = File::new()
+        .heard(Ppdu::Alone, &to_it(QOS_DATA), 0)
+        .heard(Ppdu::Alone, &between(SLEEPS, ours, access_point, &[]), 0)
+        .after(second * 3)
+        // It says so again, and a stranger says it too.
+        .heard(Ppdu::Alone, &between(SLEEPS, ours, access_point, &[]), 0)
+        .heard(Ppdu::Alone, &between(WAKES, STRANGER, access_point, &[]), 0)
+        .heard(Ppdu::Alone, &between(POLL, ours, access_point, &[]), 0)
+        .heard(
+            Ppdu::Alone,
+            &between(QOS_DATA, access_point, ours, &[0x80, 0]),
+            0,
+        )
+        .heard(Ppdu::Alone, &to_it(AGAIN), 0)
+        .heard(Ppdu::Alone, &between(WAKES, ours, access_point, &[]), 0)
+        .after(second)
+        .heard(Ppdu::Alone, &between(SLEEPS, ours, access_point, &[]), 0)
+        .after(second)
+        .heard(Ppdu::Alone, &to_it([0x48, 2]), 0);
+    let slept = Sleep::of(&file.octets, Eui48::new(ours)).unwrap();
+    assert_eq!((slept.naps, slept.polls), (2, 1));
+    // Each frame takes a millisecond of the capture.
+    assert_eq!((slept.asleep.as_secs(), slept.longest.as_secs()), (4, 3));
+    assert_eq!((slept.to_it, slept.to_it_asleep, slept.packed), (2, 1, 1));
+    assert_eq!(slept.came.len(), 2);
+}
+
+/// The beat is found wherever it lies in the period, and over its end too.
+#[test]
+fn what_waited_is_told_by_the_beat_that_it_was_made_by() {
+    let ms = Duration::from_millis;
+    // One waited for most of a period, which hides the widest empty stretch.
+    let waited = [0, 90, 200, 3, 150, 395];
+    for first in [0, 250, 480] {
+        let times = (0_u64..)
+            .zip(waited)
+            .map(|(beat, waited)| ms(first + beat * 500 + waited))
+            .collect::<Vec<_>>();
+        assert_eq!(behind_the_beat(&times, ms(500)), waited.map(ms), "{first}");
+    }
+    assert_eq!(behind_the_beat(&[ms(7)], ms(500)), [Duration::ZERO]);
+    assert_eq!(behind_the_beat(&[], ms(500)), []);
+}
+
+/// A beacon says by its own clock how late it went; a stranger's, and one without an interval, say nothing.
+#[test]
+fn a_beacon_s_lateness_is_its_timestamp_behind_the_interval() {
+    const BEACON: [u8; 2] = [0x80, 0];
+    let body = |timestamp: u64, interval: u16| {
+        let mut body = Vec::from(timestamp.to_le_bytes());
+        body.extend(interval.to_le_bytes());
+        body.extend([0x11, 0]);
+        body
+    };
+    let all = [0xff; 6];
+    let mut file = File::new();
+    for frame in [
+        between(BEACON, SENDER, all, &body(102_400 * 7 + 90, 100)),
+        between(BEACON, STRANGER, all, &body(5, 100)),
+        between(BEACON, SENDER, all, &body(77, 0)),
+        between(BEACON, SENDER, all, &body(102_400 * 9 - 1, 100)),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    assert_eq!(
+        beacons_late(&file.octets, Eui48::new(SENDER)).unwrap(),
+        [90, 102_399].map(Duration::from_micros)
+    );
+}
+
+/// An access point's open Deauthentications are told with whom they are to and why; a sealed one, another's and another frame are not.
+#[test]
+fn the_open_ends_of_an_access_point_are_told() {
+    const ENDS: [u8; 2] = [0xc0, 0];
+    let mut file = File::new();
+    for frame in [
+        between(ENDS, SENDER, STRANGER, &[6, 0]),
+        between([0xc0, 0x40], SENDER, STRANGER, &[7, 0]),
+        between(ENDS, STRANGER, SENDER, &[3, 0]),
+        between([0x80, 0], SENDER, STRANGER, &[9, 0]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let told = open_ends(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = told.iter().map(|end| (end.to, end.reason));
+    assert_eq!(told.collect::<Vec<_>>(), [(Eui48::new(STRANGER), 6)]);
+}
+
+#[test]
+fn a_farewell_is_told_by_its_reason_or_as_encrypted() {
+    let (ap, client) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+    let file = File::new()
+        .heard(Ppdu::Alone, &between([0xa0, 0], ap, client, &[8, 0]), 0)
+        // The same again, and one of the client's own.
+        .heard(Ppdu::Alone, &between([0xa0, 0x08], ap, client, &[8, 0]), 0)
+        .heard(Ppdu::Alone, &between([0xc0, 0], client, ap, &[3, 0]), 0)
+        .heard(Ppdu::Alone, &between([0xc0, 0], ap, client, &[3, 0]), 0)
+        .heard(Ppdu::Alone, &between([0xc0, 0x40], ap, client, &[0; 18]), 0);
+    assert_eq!(
+        farewells(&file.octets, Eui48::new(ap), Eui48::new(client)),
+        Ok(vec![
+            Farewell::Disassociation(8),
+            Farewell::Deauthentication(3),
+            Farewell::Protected,
+        ])
+    );
+    assert_eq!(
+        farewells_again(&file.octets, Eui48::new(ap), Eui48::new(client)),
+        Ok(1)
+    );
+}
+
+/// A farewell is told with how its receiver was by its own word: listening, woken for it, or asleep.
+#[test]
+fn a_farewell_is_set_against_its_receivers_waking() {
+    const SLEEPS: [u8; 2] = [0x48, 0x11];
+    const LISTENS: [u8; 2] = [0x48, 0x01];
+    const ENDS: [u8; 2] = [0xc0, 0];
+    let (ap, client) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+    let mut file = File::new();
+    for frame in [
+        between(LISTENS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+        between(SLEEPS, client, ap, &[]),
+        between(LISTENS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+        between([0xc0, 0x08], ap, client, &[2, 0]),
+        between(ENDS, ap, client, &[2, 0]),
+        between(SLEEPS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let were = receivers(&file.octets, Eui48::new(ap), Eui48::new(client)).unwrap();
+    assert!(
+        matches!(
+            were[..],
+            [
+                Receiver::Listened,
+                Receiver::Woke(_),
+                Receiver::Listened,
+                Receiver::Slept
+            ]
+        ),
+        "{were:?}"
+    );
+}
+
+/// Two networks of one beacon: the first one's, and "guest" with an RSN element of its own.
+#[test]
+fn a_beacon_of_a_set_tells_of_the_network_by_its_profile() {
+    let guest = [
+        &[83, 2, 0x11, 0, 0, 5][..],
+        b"guest",
+        &[85, 3, 1, 2, 0],
+        &[48, 2, 1, 0],
+    ]
+    .concat();
+    let all = |octet: u8| {
+        let mut body = vec![0_u8; 12];
+        (body[8], body[10]) = (100, 0x11);
+        body.extend(b"\x00\x04home");
+        body.extend([71, guest.len() as u8 + 3, 1, 0, guest.len() as u8]);
+        body.extend(&guest);
+        body.extend([127, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, octet]);
+        let mut frame = between([0x80, 0], SENDER, [0xff; 6], &body);
+        frame[16..22].copy_from_slice(&SENDER);
+        frame
+    };
+    let heard = |octet| {
+        let file = File::new().heard(Ppdu::Alone, &all(octet), 0);
+        file.heard(Ppdu::Alone, &all(octet), 0).octets
+    };
+    let guest = Told {
+        by_another: true,
+        index: 1,
+        members: 2,
+        of_all: true,
+        profile: vec![(0, None), (48, None)],
+        beacons: 2,
+    };
+    assert_eq!(told(&heard(1), b"guest").unwrap(), Some(guest.clone()));
+    let part = Told {
+        of_all: false,
+        ..guest
+    };
+    assert_eq!(told(&heard(0), b"guest").unwrap(), Some(part));
+    let home = told(&heard(1), b"home").unwrap().unwrap();
+    assert_eq!((home.by_another, home.index), (false, 0));
+    assert_eq!(told(&heard(1), b"nobody").unwrap(), None);
+}
+
+/// A beacon of the access point's, each 100 time units, with a TIM of the period 2.
+fn beacon(count: u8, control: u8, map: &[u8]) -> Vec<u8> {
+    let body = [
+        &[0; 8][..],
+        &[100, 0, 0x11, 0],
+        // A hidden name, which is before the TIM.
+        &[0, 0],
+        &[5, 3 + u8::try_from(map.len()).unwrap(), count, 2, control],
+        map,
+    ]
+    .concat();
+    let mut frame = between([0x80, 0], RECEIVER, [0xff; 6], &body);
+    // What is cut off in a capture is the end of the map, and no FCS.
+    frame.truncate(frame.len() - 4);
+    frame
+}
+
+/// What went to a client is set against the last beacon: one that had its bit, one that had not as it slept or was awake, and one
+/// that the listener missed. A stranger's bit, and the group's outside a DTIM beacon, say nothing.
+#[test]
+fn what_waited_is_set_against_the_bits_of_the_beacon_before_it() {
+    const ALL: [u8; 6] = [0xff; 6];
+    let interval = Duration::from_micros(102_400);
+    let sleeps = |asleep| {
+        let control = [0x48, if asleep { 0x11 } else { 0x01 }];
+        between(control, SENDER, RECEIVER, &[])
+    };
+    let data = |to| between([0x08, 0x42], RECEIVER, to, &[0; 8]);
+    let mut file = File::new();
+    for frames in [
+        // Of the identifier 1, by two beacons; the frame again is none of its own.
+        vec![sleeps(true), beacon(1, 0, &[0b10])],
+        vec![
+            beacon(0, 0, &[0b10]),
+            sleeps(false),
+            data(SENDER),
+            between([0x08, 0x4a], RECEIVER, SENDER, &[0; 8]),
+            sleeps(true),
+        ],
+        // Another's bit, and the group's of a beacon that is no DTIM one.
+        vec![beacon(1, 1, &[0b100]), data(SENDER), data(ALL)],
+        vec![beacon(0, 1, &[0]), data(ALL), sleeps(false)],
+        vec![beacon(1, 0, &[0]), data(SENDER), data(ALL)],
+        // One that the listener missed.
+        vec![],
+        vec![data(SENDER)],
+    ] {
+        for frame in &frames {
+            file = file.heard(Ppdu::Alone, frame, 0);
+        }
+        file = file.after(interval);
+    }
+    let waits = Waits::of(&file.octets, Eui48::new(RECEIVER), (Eui48::new(SENDER), 1)).unwrap();
+    assert_eq!(
+        waits,
+        Waits {
+            beacons: 5,
+            with_its_bit: 2,
+            longest_until_a_frame: 2,
+            with_the_group_s: 1,
+            to_it: Went {
+                behind_its_bit: 1,
+                to_one_asleep_unsaid: 1,
+                to_one_awake: 1,
+                behind_no_beacon: 1,
+            },
+            to_the_group: Went {
+                behind_its_bit: 1,
+                to_one_asleep_unsaid: 1,
+                to_one_awake: 1,
+                behind_no_beacon: 0,
+            },
+        }
+    );
+}
+
+/// A beacon that was cut before its TIM, or within it, is refused: it would pass for one without a bit.
+#[test]
+fn a_beacon_kept_without_its_tim_says_nothing_of_who_waits() {
+    let whole = beacon(1, 0, &[0b10]);
+    let of = |kept: usize| {
+        let file = File::new()
+            .heard(Ppdu::Alone, &data(SENDER, 1, false), 0)
+            .heard(Ppdu::Alone, whole.get(..kept).unwrap(), 0);
+        Waits::of(&file.octets, Eui48::new(RECEIVER), (Eui48::new(SENDER), 1))
+            .map(|waits| waits.with_its_bit)
+    };
+    assert_eq!(of(whole.len()), Ok(1));
+    for short in 1..=8 {
+        assert_eq!(
+            of(whole.len() - short),
+            Err(Untold::NoTim { record: 1 }),
+            "{short}"
+        );
+    }
+    let strangers = File::new().heard(
+        Ppdu::Alone,
+        &between([0x80, 0], STRANGER, [0xff; 6], &[0; 8]),
+        0,
+    );
+    let none = Waits::of(
+        &strangers.octets,
+        Eui48::new(RECEIVER),
+        (Eui48::new(SENDER), 1),
+    );
+    assert_eq!(none, Ok(Waits::default()));
+}
+
+/// The identifier is that of the response which took the station, and no other's.
+#[test]
+fn a_joining_tells_the_identifier_it_was_given() {
+    let response = |status: u8, identifier: u8| {
+        between(
+            [0x10, 0],
+            RECEIVER,
+            SENDER,
+            &[0x11, 0, status, 0, identifier, 0xc0],
+        )
+    };
+    let of = |responses: &[Vec<u8>]| {
+        let file = responses
+            .iter()
+            .fold(File::new(), |file, one| file.heard(Ppdu::Alone, one, 0));
+        joining(&file.octets, Eui48::new(SENDER))
+            .unwrap()
+            .association
+    };
+    assert_eq!(of(&[response(0, 3), response(30, 9)]), Some(3));
+    assert_eq!(of(&[response(17, 9)]), None);
+}
+
+/// Each frame between a station and its access point, with whether the next on the air answered it: a Message 1 that was
+/// sent twice, the second time acknowledged, and what is no frame of the two between them.
+#[test]
+fn a_comeback_is_told_frame_by_frame() {
+    use crate::{Step, between as comeback};
+    const ACK: [u8; 2] = [0xd4, 0];
+    let acknowledges = |to: [u8; 6]| [&ACK[..], &[0, 0], &to].concat();
+    let message_1 = [
+        &[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 2, 3, 0, 117, 2, 0, 0x8a][..],
+        &[0; 16],
+    ]
+    .concat();
+    let mut file = File::new();
+    for frame in [
+        between([0xb0, 0], SENDER, RECEIVER, &[3, 0, 1, 0, 0, 0]),
+        acknowledges(SENDER),
+        between([0x10, 0], RECEIVER, SENDER, &[0, 0, 30, 0]),
+        between([8, 2], RECEIVER, SENDER, &message_1),
+        between([8, 2], STRANGER, RECEIVER, &message_1),
+        acknowledges(RECEIVER),
+        between([8, 0x0a], RECEIVER, SENDER, &message_1),
+        acknowledges(RECEIVER),
+        between([8, 0x42], RECEIVER, SENDER, &[0; 40]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let heard = comeback(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = heard.iter().map(|one| {
+        let is = match one.step {
+            Step::Authentication { algorithm: 3, .. } => "sae",
+            Step::AssociationResponse { status: 30 } => "put off",
+            step if step.is_message_1() => "message 1",
+            Step::Sealed { data: true, .. } => "sealed",
+            _ => "another",
+        };
+        (is, one.from_station, one.retry, one.answered)
+    });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            ("sae", true, false, true),
+            ("put off", false, false, false),
+            ("message 1", false, false, false),
+            ("message 1", false, true, true),
+            ("sealed", false, false, false),
+        ]
+    );
+}
+
+/// The group's frames of one access point, sealed, by the Key IDs as they follow each other. What is open, for one receiver
+/// or another's counts nowhere.
+#[test]
+fn the_group_s_keys_are_told_as_they_follow_each_other() {
+    const SEALED: [u8; 2] = [0x08, 0x42];
+    let all = [0xff; 6];
+    let under = |key_id: u8| [1, 0, 0, 0x20 | key_id << 6, 0, 0, 0, 0];
+    let with_qos = [&[0, 0][..], &under(2)].concat();
+    let mut file = File::new();
+    for frame in [
+        between(SEALED, SENDER, all, &under(1)),
+        between(SEALED, STRANGER, all, &under(3)),
+        between(SEALED, SENDER, STRANGER, &under(0)),
+        between([0x08, 0x02], SENDER, all, &under(3)),
+        between(SEALED, SENDER, all, &under(1)),
+        between([0x88, 0x42], SENDER, all, &with_qos),
+        between(SEALED, SENDER, all, &under(1)),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let told = group_keys(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = told.iter().map(|under| (under.key_id, under.frames));
+    assert_eq!(told.collect::<Vec<_>>(), [(1, 2), (2, 1), (1, 1)]);
 }

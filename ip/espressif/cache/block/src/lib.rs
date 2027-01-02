@@ -71,8 +71,6 @@ pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
 
-/// The octets of a line of each cache.
-pub use registers::LINE_BYTES;
 /// The model's names of the data cache's arbitration, and of an instruction bus's
 /// access to its cache.
 pub use registers::dictionaries::{CacheArbitration, IbusAccess};
@@ -80,6 +78,8 @@ use registers::{
     Control,
     dictionaries::{L1Cache as Cache, L1CacheMap},
 };
+/// The octets of a line of each cache; the octets and the ways of each hart's cache of code.
+pub use registers::{L1_ICACHE_BYTES, L1_ICACHE_WAYS, LINE_BYTES};
 
 pub mod counters;
 
@@ -552,6 +552,18 @@ impl Lines {
         }
     }
 
+    /// The lines of `memory`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::cover`].
+    pub fn of(start: Address<Image>, memory: &[Line]) -> Result<Self, LinesRefused> {
+        match u32::try_from(size_of_val(memory)) {
+            Ok(bytes) => Self::cover(start, Offset::new(bytes)),
+            Err(_) => Err(LinesRefused::TooLarge),
+        }
+    }
+
     /// The first line's first byte.
     pub const fn start(self) -> Address<Image> {
         self.start
@@ -803,6 +815,11 @@ pub struct Ready<'a, W: Work, P: Placement> {
 }
 
 impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
+    /// The work, given back: no command was started, so the engine has none of its lines.
+    pub fn into_work(self) -> W {
+        self.work
+    }
+
     /// Start the work's command alone, after every store before this call:
     /// what a write-back writes is what its caller stored.
     ///
@@ -838,9 +855,9 @@ impl<'a, W: Work, P: Placement> Ready<'a, W, P> {
     }
 }
 
-/// The engine while its command runs. It keeps the work: one that is let go
-/// before its end, by a wait that ran out, keeps its memory for good, since
-/// the engine may still drop lines of it.
+/// The engine while its command runs. It has the work until [`Running::ended`] gives it back, since
+/// the engine may still drop lines of its memory: who lets this value go before that end has the
+/// memory no more.
 #[must_use = "a running command is awaited to its end"]
 pub struct Running<'a, W: Work, P: Placement> {
     engine: SyncEngine<'a, P>,

@@ -8,7 +8,7 @@ use oer_protocols_ieee80211_wire::{
     channel::{Band, Channel, ChannelWidth},
     ht::{HT_CAPABILITY_IE_LEN, HT_OPERATION_IE_LEN},
     scan::{
-        EXTENDED_RATES_CAPACITY, HE_CAPABILITY_IE_CAPACITY, HE_OPERATION_IE_CAPACITY,
+        EXTENDED_RATES_CAPACITY, ElementList, HE_CAPABILITY_IE_CAPACITY, HE_OPERATION_IE_CAPACITY,
         RSN_IE_CAPACITY, RSNXE_CAPACITY, ScanFrame, ScanRecord, ScanRecordError, WMM_IE_CAPACITY,
         he_default_packet_extension_duration, he_extended_range_single_user_disabled,
         parse_management,
@@ -904,7 +904,15 @@ fn scan_seeds() -> std::vec::Vec<std::vec::Vec<u8>> {
         rich_frame(5),
         ht_control_beacon(),
         beacon,
-        hidden
+        hidden,
+        of_a_set(&[
+            &element(0, b"home"),
+            &alliance(0x29, &parameters(8, 0xc0)),
+            &profiles(&[
+                (1, b"guest", &[]),
+                (3, b"things", &[&element(48, &parameters(8, 0xc0))])
+            ]),
+        ]),
     ]
 }
 
@@ -1327,4 +1335,158 @@ fn a_stop_at_the_digest_leaves_the_table_as_it_was() {
     let plain =
         table.observe_management(&beacon(&[&own]), twenty(1), None, policy, &mut refusing(0));
     assert_eq!(plain, Ok(ScanObservation::Updated));
+}
+
+/// An element.
+fn element(id: u8, body: &[u8]) -> std::vec::Vec<u8> {
+    [&[id, u8::try_from(body.len()).unwrap()], body].concat()
+}
+
+/// A beacon of 02:..:10 with `elements`.
+fn of_a_set(elements: &[&[u8]]) -> std::vec::Vec<u8> {
+    let mut frame = std::vec![0_u8; 36];
+    (frame[0], frame[16], frame[21], frame[32], frame[34]) = (0x80, 2, 0x10, 100, 0x10);
+    frame.extend(elements.concat());
+    frame
+}
+
+/// A network of a set: its index, its name and its elements.
+type Member<'a> = (u8, &'a [u8], &'a [&'a [u8]]);
+
+/// The networks of a set of four, each its index, its name and what it says itself: one that says nothing is open.
+fn profiles(of: &[Member<'_>]) -> std::vec::Vec<u8> {
+    let each = of.iter().flat_map(|(index, ssid, says)| {
+        let privacy = if says.is_empty() { 0 } else { 0x10 };
+        let first = [
+            element(83, &[0x01 | privacy, 0]),
+            element(0, ssid),
+            element(85, &[*index]),
+        ];
+        element(0, &[first.concat(), says.concat()].concat())
+    });
+    element(
+        71,
+        &[&[2][..], &each.collect::<std::vec::Vec<u8>>()].concat(),
+    )
+}
+
+/// The last octet of each BSSID of the table, with its name.
+fn heard<const N: usize>(table: &ScanTable<'_, N>) -> std::vec::Vec<(u8, std::vec::Vec<u8>)> {
+    let record =
+        |record: &ScanRecord| (record.bssid.get().octets()[5], record.ssid_bytes().to_vec());
+    table.records().map(record).collect()
+}
+
+#[test]
+fn a_beacon_of_a_set_puts_each_of_its_networks_into_the_table() {
+    let (rates, psk) = (element(1, &[0x82]), element(48, &parameters(2, 0)));
+    let sae = element(48, &parameters(8, 0xc0));
+    let set = profiles(&[(1, b"guest", &[]), (3, b"things", &[&sae])]);
+    let frame = of_a_set(&[&element(0, b"home"), &rates, &psk, &set]);
+    let mut table = empty::<4>();
+    let mut observe = |frame: &[u8]| {
+        let observed = table.observe_management(frame, twenty(1), None, POLICY, &mut software());
+        observed.done()
+    };
+    assert_eq!(observe(&frame), ScanObservation::Inserted);
+    assert_eq!(observe(&frame), ScanObservation::Duplicate);
+    let names = [
+        (0x10, b"home".to_vec()),
+        (0x11, b"guest".to_vec()),
+        (0x13, b"things".to_vec()),
+    ];
+    // One of them changed.
+    let set = profiles(&[(1, b"guests", &[]), (3, b"things", &[&sae])]);
+    let changed = of_a_set(&[&element(0, b"home"), &rates, &psk, &set]);
+    assert_eq!(heard(&table), names);
+    let observed = table.observe_management(&changed, twenty(1), None, POLICY, &mut software());
+    assert_eq!(observed.done(), ScanObservation::Updated);
+    assert!(holds(&table, b"guests") && !holds(&table, b"guest"));
+    let records: std::vec::Vec<&ScanRecord> = table.records().collect();
+    for (record, (akm, index)) in records.iter().zip([(2, 0), (2, 1), (8, 3)]) {
+        let set = record.set().unwrap();
+        assert_eq!(record.supported_rates_bytes(), [0x82]);
+        assert_eq!((record.rsn_ie_bytes()[19], set.index()), (akm, index));
+        assert_eq!(set.transmitting(), records[0].bssid);
+        assert_eq!(record.is_told_by_another(), index != 0);
+        // The capability is the frame's, or the profile's.
+        assert_eq!(record.privacy(), index != 1);
+    }
+}
+
+#[test]
+fn the_most_that_one_of_a_frame_s_networks_came_to_is_told() {
+    let frame = of_a_set(&[
+        &element(0, b"home"),
+        &profiles(&[(1, b"guest", &[]), (2, b"more", &[])]),
+    ]);
+    let mut table = empty::<2>();
+    let observed = table.observe_management(&frame, twenty(1), None, POLICY, &mut software());
+    assert_eq!(observed.done(), ScanObservation::Dropped);
+    assert_eq!(table.records().count(), 2);
+}
+
+#[test]
+fn a_connects_scan_takes_its_network_by_whichever_frame_tells_of_it() {
+    let frame = of_a_set(&[&element(0, b"home"), &profiles(&[(1, b"guest", &[])])]);
+    for (name, came) in [
+        (&b"guest"[..], ScanObservation::Inserted),
+        (b"home", ScanObservation::Inserted),
+        (b"things", ScanObservation::Ignored),
+    ] {
+        let mut table = empty::<2>();
+        let wanted = (name, POLICY);
+        let observed = table.observe_network(&frame, twenty(1), None, wanted, &mut software());
+        assert_eq!(observed.done(), came);
+        // And no other of the frame's.
+        assert_eq!(
+            table.records().count(),
+            usize::from(came == ScanObservation::Inserted)
+        );
+        assert!(table.records().all(|record| record.ssid_bytes() == name));
+    }
+}
+
+/// A profile without an element of a vendor's has all of the frame's (IEEE Std 802.11-2024, 11.1.3.8.4), and so the
+/// overriding elements of the network that sends it, over an RSN element of its own. One with any has its own alone.
+#[test]
+fn a_network_of_a_set_inherits_the_overriding_elements_with_the_vendor_s_others() {
+    use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
+    let psk = element(48, &parameters(2, 0));
+    let sae = alliance(0x29, &parameters(8, 0xc0));
+    let other = element(221, &[1, 2, 3, 4]);
+    let frame = of_a_set(&[
+        &element(0, b"home"),
+        &psk,
+        &sae,
+        &profiles(&[(1, b"guest", &[&psk]), (2, b"apart", &[&psk, &other])]),
+    ]);
+    let mut table = empty::<3>();
+    let observed = table.observe_management(&frame, twenty(1), None, POLICY, &mut software());
+    assert_eq!(observed.done(), ScanObservation::Inserted);
+    let taken = table.observations().map(|heard| match heard.overriding {
+        Overriding::Nothing => (None, heard.record.rsn_ie_bytes()[19]),
+        Overriding::By { taken, .. } => (Some(taken), heard.record.rsn_ie_bytes()[19]),
+    });
+    let over = (Some(RsnVariant::RsneOverride), 8);
+    assert_eq!(taken.collect::<std::vec::Vec<_>>(), [over, over, (None, 2)]);
+}
+
+#[test]
+fn a_network_of_a_frame_that_was_cut_short_may_miss_what_it_inherits() {
+    let whole = of_a_set(&[&element(0, b"home"), &profiles(&[(1, b"guest", &[])])]);
+    let cut = [&whole[..], &[48, 20, 1]].concat();
+    for (frame, elements) in [
+        (whole, ElementList::Complete),
+        (cut, ElementList::Truncated),
+    ] {
+        let mut table = empty::<2>();
+        let observed = table.observe_management(&frame, twenty(1), None, POLICY, &mut software());
+        assert_eq!(observed.done(), ScanObservation::Inserted);
+        assert!(
+            table
+                .records()
+                .all(|record| record.information_elements == elements)
+        );
+    }
 }

@@ -3,7 +3,7 @@
 //! Scheduler-free executor for Espressif
 //! staged-boot applications. The executor names no chip: its code is
 //! generic over a chip binding `B` (`Binding`), whose platform port the chip
-//! HAL implements, and the chip's composition crate declares the binding's
+//! platform implements, and the chip's composition crate declares the binding's
 //! statics once with `bind!`: the storage of what every context reads and the
 //! one waker vtable. The reset root
 //! supplies the port's owned blocks; interrupt parts are bound through the
@@ -92,6 +92,10 @@ pub mod __level {
 #[cfg(feature = "chip")]
 mod own;
 #[cfg(any(feature = "chip", test))]
+mod rest;
+#[cfg(feature = "chip")]
+mod resting;
+#[cfg(any(feature = "chip", test))]
 mod timer;
 #[cfg(any(feature = "chip", test))]
 mod waits;
@@ -105,6 +109,8 @@ pub use chip::publish_counter;
 pub use executor::{Executor, Looked, OwnLine, Raise, Wake};
 #[cfg(feature = "chip")]
 pub use own::{Alarm, HartAlarm, NoWaits, Own, RowAlarm, WaitsBy};
+#[cfg(feature = "chip")]
+pub use resting::Resting;
 #[cfg(any(feature = "chip", test))]
 pub use task::{Root, Roots, TaskId};
 #[cfg(any(feature = "chip", test))]

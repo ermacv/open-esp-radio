@@ -17,13 +17,16 @@ use crate::engine::FrameOf;
 pub enum Class {
     /// Nothing, not even whom it is from: of somebody who joins, or overheard.
     Stranger,
+    /// The same, the word alone that an address without a link sends as one that has it ([`Stranger`]). One is out at a
+    /// time, whoever sent it: so a flood of forged addresses leaves a ticket to who joins.
+    Lost,
     /// Nothing, but it is in the name of a linked peer, or of the access point that the station
     /// joins.
     Open,
     /// The same, a beacon: the next one says it again.
     Beacon,
-    /// Nothing, but it is EAPOL in the open, in the name of a peer whose handshake is not over: its
-    /// key comes of such messages.
+    /// Nothing, but it is EAPOL in the open, in the name of a peer whose handshake is not over, or of the access
+    /// point that the station joins: its key comes of such messages.
     Handshake,
     /// It was verified under its peer's key.
     Proven,
@@ -58,7 +61,7 @@ impl Shares {
     /// The most that are out behind one of `class`.
     const fn of(self, class: Class) -> u8 {
         match class {
-            Class::Stranger => self.strangers,
+            Class::Stranger | Class::Lost => self.strangers,
             Class::Open | Class::Beacon => self.known,
             Class::Handshake | Class::Proven => self.all,
         }
@@ -94,7 +97,7 @@ impl Unheard {
     /// One more of `class`.
     const fn count(&mut self, class: Class) {
         let count = match class {
-            Class::Stranger => &mut self.strangers,
+            Class::Stranger | Class::Lost => &mut self.strangers,
             Class::Open => &mut self.open,
             Class::Beacon => &mut self.beacons,
             Class::Handshake => &mut self.handshakes,
@@ -173,6 +176,7 @@ impl<T, const UNITS: usize> UnitDesk<T, UNITS> {
         };
         match whose.class {
             Class::Stranger => same(&[Class::Stranger]) == 0,
+            Class::Lost => !self.out().any(|other| other.class == Class::Lost),
             Class::Open => same(&[Class::Open, Class::Beacon]) < open,
             Class::Beacon => same(&[Class::Beacon]) == 0 && same(&[Class::Open]) < open,
             // Apart: a forged message holds no verified frame of the peer up.
@@ -365,8 +369,8 @@ impl<L, M, T, const PEERS: usize, const UNITS: usize> Heard<L, M, UnitTicket<T, 
     }
 }
 
-/// The word that data or a PS-Poll came to our access point from an address that has no link. It has a ticket of
-/// the strangers' share, so nobody fills the lane with addresses, and no place of the port's.
+/// The word that data, a PS-Poll or a BlockAckReq came to our access point from an address that has no link. It has a
+/// ticket of the strangers' share, one at a time ([`Class::Lost`]), so nobody fills the lane with addresses, and no place of the port's.
 #[derive(Debug)]
 #[must_use = "a word is read, or its ticket never comes back"]
 pub struct Stranger<T> {

@@ -7,7 +7,6 @@ use oer_hil_host_air::{Fcs, Records, radiotap};
 use oer_hil_host_harness::{
     Case, Cause, Cx, Failure, Group, Main, Need, Operating, Operation, Role, Scenario, check,
 };
-use oer_hil_services_station::Request;
 use oer_hil_services_wifi_port::{
     BringUp, BroughtUp, Category, Join, Joined, Long, Move, Moved, Pace, Protection, Rate, RateSet,
     Request as PairRequest, Reserves, Send, Sent, SetRate, Stay, Traffic, Width,
@@ -19,6 +18,7 @@ use oer_protocols_host_link_wire::Service as _;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
+use crate::KEYS;
 use crate::measured::{Ways, beside_a_pair};
 use crate::network::{CHANNEL, WIDE_NEEDS};
 use crate::station::DUT;
@@ -28,7 +28,7 @@ const SENDS: &str = "ap";
 const ANSWERS: &str = "b";
 const PROBE: &str = "esp32s31-port";
 const ROLES: &[Role] = &[
-    Role::new(DUT, "hil-station-two-harts", &[Request::KEYS]),
+    Role::new(DUT, "hil-station-two-harts", &KEYS),
     Role::new(SENDS, PROBE, &[PairRequest::KEYS]),
     Role::new(ANSWERS, PROBE, &[PairRequest::KEYS]),
 ];
@@ -198,21 +198,22 @@ fn up(cx: &mut Cx<'_>, role: &str) -> Result<BroughtUp, Failure> {
     cx.device(role)?.call(BringUp {}, BRING_UP)
 }
 
-/// Do `work` while whoever is `beside` goes on.
-pub fn while_it_goes<T: core::marker::Send>(
-    cx: &mut Cx<'_>,
-    beside: &mut Beside,
-    work: impl FnOnce() -> T + core::marker::Send,
-) -> Result<T, Failure> {
-    std::thread::scope(|scope| {
-        let works = scope.spawn(work);
-        while !works.is_finished() {
-            beside.goes(cx)?;
-        }
-        works
-            .join()
-            .map_err(|_| Failure::Defect("the case's own thread ended".to_owned()))
-    })
+impl oer_hil_host_echo::link::Beside for Beside {
+    fn while_it_goes<T: core::marker::Send>(
+        &mut self,
+        cx: &mut Cx<'_>,
+        work: impl FnOnce() -> T + core::marker::Send,
+    ) -> Result<T, Failure> {
+        std::thread::scope(|scope| {
+            let works = scope.spawn(work);
+            while !works.is_finished() {
+                self.goes(cx)?;
+            }
+            works
+                .join()
+                .map_err(|_| Failure::Defect("the case's own thread ended".to_owned()))
+        })
+    }
 }
 
 /// The laptop's ear, on the primary channel: the router's answers go there, 20 MHz wide.

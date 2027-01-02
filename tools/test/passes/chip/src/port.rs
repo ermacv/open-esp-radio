@@ -1,10 +1,12 @@
 //! The chip's port, with the product's ring and staging: its memory, the types that it is of, and its parts put
-//! together. How many of each there are, and whose port it is, a program says in its `numbers`.
+//! together. How many of each there are follows from the image that the
+//! case names ([`composition`](oer_soc_espressif_esp32s31_ieee80211)), and whose port it is a program says in its `role`.
 
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::task::Context;
 
+use core::sync::atomic::{AtomicU32, Ordering};
 use oer_ip_espressif_wifi_mac_block::RxUnitsPerInterrupt;
 use oer_ip_espressif_wifi_mac_block::receive::{RxDescriptors, RxRing, RxRingParts, RxTable};
 use oer_ip_espressif_wifi_mac_block::transmit::{TxRoom, TxTable, longest_mpdu};
@@ -17,46 +19,48 @@ use oer_portable_memory_placement::{
 };
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::Instant;
-use oer_portable_values_bounded::{Index, Set};
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    AmpduCapabilities, ChainLength, FormatWidths, Ieee80211Capabilities, LowerMacCapabilities,
-    MpduOctets, PhyFormat, RateSupport,
-};
+use oer_portable_values_bounded::Index;
 use oer_protocols_ieee80211_core_datapath::engine::Frame;
 use oer_protocols_ieee80211_core_datapath::queues::TxList;
+use oer_protocols_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacDelayEntropy;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     MacSeen, NoHandler, OwnRing, ReceiveQueues, RingRest,
-    capabilities::CAPS,
     link::PortLink,
     powers::PowerTargets,
+    received::LONG_PLACE,
     staged::{LentUnit, Staging},
     transmit::{CONTENDER_QUEUES, TX_QUEUES, TxAir, TxLaid},
-    units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
+pub(crate) use oer_soc_espressif_esp32s31_ieee80211::Caps;
+use oer_soc_espressif_esp32s31_ieee80211::{
+    DOWN, LONG, MPDU, RECEIVE_BUFFERS, RING, STAGING, TOLD,
+};
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 
-use crate::cases::PEERS;
-use crate::numbers::{BUFFERS, LONG, LONG_OCTETS, Layout, RECEIVED, RING, STAGING, WINDOW};
 use crate::radio::OfPort;
+use crate::role::{BUFFERS, Layout, PEERS};
 
 pub(crate) const PLACE: usize = PortBuffers::COUNT * PortBuffers::SIZE;
-const DOWN: usize = RECEIVED - RING + LONG;
-pub(crate) const MPDU: usize = longest_mpdu(PortBuffers::SIZE);
+const LONG_OCTETS: usize = LONG_PLACE;
+const _: () = {
+    if longest_mpdu(PortBuffers::SIZE) != MPDU {
+        panic!("a buffer is the image's");
+    }
+};
 
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
-    pub(crate) PortBuffers: window DmaWindow, count RECEIVED + BUFFERS, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "passes_buffers", for OfBuffers;
+    pub(crate) PortBuffers: window DmaWindow, count RECEIVE_BUFFERS + BUFFERS, size 1_664, floor 56,
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "passes_buffers", for OfBuffers;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "passes_rx_table", for OfRxTable;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "passes_tx_table", for OfTxTable;
 }
 
@@ -99,37 +103,29 @@ impl PortTypes for Types {
     type Notify = Nobody;
     type Platform = Sources;
     type Targets = Ceiling;
-    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = units_per_interrupt::<RING, WINDOW>();
+    type Failure = ();
+    const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt = TOLD;
 }
 
-/// Of the port's, no HE and aggregates of its own buffers.
-pub(crate) struct Caps;
-impl Ieee80211Capabilities for Caps {
-    const CAPS: LowerMacCapabilities = LowerMacCapabilities {
-        formats: FormatWidths {
-            he: Set::EMPTY,
-            ..CAPS.formats
-        },
-        rates: RateSupport {
-            he_max_mcs: None,
-            ..CAPS.rates
-        },
-        ampdu: AmpduCapabilities {
-            max_subframes: ChainLength::constant::<32>(),
-            formats: PhyFormat::Ht.set(),
-            ..CAPS.ampdu
-        },
-        max_mpdu_length: MpduOctets::constant::<MPDU>(),
-        ..CAPS
-    };
-}
+/// The time of the case, in microseconds: its low and its high half. One hart writes and reads it, and no handler does.
+static NOW: [AtomicU32; 2] = [AtomicU32::new(1), AtomicU32::new(0)];
 
-/// A case moves its own time.
+/// The port's clock. It is the case's, which moves it.
 #[derive(Clone, Copy)]
 pub(crate) struct Stands;
 impl Clock for Stands {
     fn now(&self) -> Instant {
-        Instant::from_micros(1)
+        let [low, high] = NOW.each_ref().map(|half| half.load(Ordering::SeqCst));
+        Instant::from_micros(u64::from(high) << 32 | u64::from(low))
+    }
+}
+
+/// It is `now` for the port.
+#[allow(dead_code, reason = "three of the programs have a time that goes")]
+pub(crate) fn it_is(now: Instant) {
+    let now = now.as_micros();
+    for (half, is) in NOW.iter().zip([now as u32, (now >> 32) as u32]) {
+        half.store(is, Ordering::SeqCst);
     }
 }
 
@@ -195,7 +191,7 @@ static AIR: Place<OfAirGround, Ground<AIR_OCTETS>> = Place::new(zeroed());
 /// What the port is built over.
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
-    pub(crate) link: PortLink<Nobody>,
+    pub(crate) link: PortLink<Nobody, ()>,
     pub(crate) ring: RingRest<PortBuffers, PLACE, RING, ChipPlaces>,
     pub(crate) at: <RxParts as ReceiveSide>::Resting,
     pub(crate) rx: RxParts,
@@ -211,7 +207,7 @@ impl Memory {
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
         seen: MacSeen,
-        link: PortLink<Nobody>,
+        link: PortLink<Nobody, ()>,
         cycles: CycleCounter,
     ) -> Self {
         let (ring, rights) = rights.next();

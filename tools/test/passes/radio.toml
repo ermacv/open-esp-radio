@@ -1,0 +1,83 @@
+# The words by which `cargo passes` tells the cases of a radio and of its network (`count/src/words.rs`).
+
+# The number of the way of counting. Who changes the cases, or how they are counted, so that a number does not compare with
+# those before, raises it: the lines of the history (`cargo passes history`) begin anew there.
+counting = 1
+
+around = ["oer_protocols_ieee80211_testing_model", "emballoc"]
+
+# The engine's steps, those that the counters of a stand run stood around. They lie in each other: `intake` holds those from
+# `answers` to `publish`, `grants` asks too, `publish` has the attempts.
+steps = [
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::receive_round",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::settled",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::advance_places",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::intake",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::answers",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::raises",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::asking",
+    "oer_protocols_ieee80211_core_datapath::queues::TxQueues::level",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::grants",
+    "oer_protocols_ieee80211_core_datapath::engine::part::Part::write_own",
+    "oer_protocols_ieee80211_core_datapath::engine::Engine::publish",
+    "oer_protocols_ieee80211_core_datapath::engine::part::Part::publish_own",
+    "oer_protocols_ieee80211_core_datapath::record::publish_chosen",
+    "oer_protocols_ieee80211_core_datapath::plane::DataPlane::attempt",
+]
+
+# A round is a turn of the data's level.
+events = ["rounds", "wakes of the radio", "of the network"]
+
+# The entry of hart 0's line 19, which the program's table gives to the MAC.
+interrupt = "__oer_interrupt_h0_l19"
+
+[[owner]]
+name = "the engine"
+of = ["oer_protocols_ieee80211_", "oer_protocols_ieee802_", "oer_protocols_radio_"]
+
+[[owner]]
+name = "the driver"
+# The transmit book is what every port keeps, on the port's side.
+of = ["oer_soc_", "oer_ip_", "oer_protocols_ieee80211_transmit_book"]
+
+[[owner]]
+name = "the bridge, the radio's end"
+of = ["oer_protocols_bridges_"]
+
+# The network's turn is another hart's where the image has two.
+[[owner]]
+name = "the bridge, the network's end"
+turn = "other"
+
+[[owner]]
+name = "the network"
+of = [
+    "oer_protocols_network_core",
+    "oer_protocols_network_mdns_core",
+    "oer_protocols_network_runtime",
+    "oer_protocols_network_wire",
+]
+turn = "every"
+
+# The condition of the throughput that is asked for, 112 Mb/s received.
+[condition]
+says = """\
+    What a packet of an aggregate may cost in cycles, on both harts together and with everything on them, beside what is \
+    counted. An instruction is 2.1 cycles with its code in the cache, and 3.7 as a board ran whole passes, the waits for \
+    lines among them."""
+
+[[condition.price]]
+name = "cached"
+hundredths = 210
+
+[[condition.price]]
+name = "as on the board"
+hundredths = 370
+
+[[condition.most]]
+cases = "received together"
+cycles = 26_900
+
+[[condition.most]]
+cases = "sent together"
+cycles = 24_700

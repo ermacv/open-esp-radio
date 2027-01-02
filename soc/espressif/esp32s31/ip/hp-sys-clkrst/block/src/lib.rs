@@ -105,12 +105,12 @@ pub use oer_soc_espressif_esp32s31_pac::dictionaries::Reset;
 /// The states of the modem's register bus, as the word that [`ModemClocks`] writes reads them.
 pub use oer_soc_espressif_esp32s31_pac::hp_sys_clkrst::modem_ctrl0::RegModemClkEn;
 pub use psram::PsramControllerClock;
-pub use shares::{Share, Shares, Trunk, holder, node};
+pub use shares::{Reference160Open, Reference160Shut, Share, Shares, Trunk, holder, node};
 pub use timer_group::{
     TimerGroup0Clock, TimerGroup0Kept, TimerGroup0Lent, TimerGroup0Open, TimerGroup0Running,
     TimerGroup1Clock, TimerGroup1Found, TimerGroup1Open, TimerGroup1Running,
 };
-pub use voltage_monitor::VoltageMonitorClock;
+pub use voltage_monitor::{VoltageMonitorClock, VoltageMonitorPlaced};
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).
 ///
@@ -183,8 +183,8 @@ impl Divider {
         Self(code)
     }
 
-    /// The code of its field.
-    const fn code(self) -> u8 {
+    /// The code of its field, for the block and for a diagnostic record.
+    pub const fn code(self) -> u8 {
         self.0
     }
 
@@ -362,16 +362,27 @@ impl<P: Placement> BootClocks<P> {
     }
 
     /// Open the gate of the 160 MHz reference, a third of the 480 MHz PLL; its divider stays at its
-    /// reset's. Three run from it: the console's chain, the loop of the automatic voltage and the
-    /// radio. The chip's reset leaves it open (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`), and
-    /// that says nothing of who answers for it, so the owner of the PLL's chain writes it once,
-    /// before any share is out, and nobody closes it (`HW_S31_REF160M_GATE_HOLDS_CONSOLE_20261128`).
+    /// reset's. Two run from it: the loop of the automatic voltage and the radio. The chip's reset
+    /// leaves it open (`HW_S31_CONSOLE_WORDS_AS_RECEIVED_20261129`), and that says nothing of who
+    /// answers for it, so the owner of the PLL's chain writes it once,
+    /// before any share is out. It is shut for those two shares alone ([`Trunk::shut_reference_160m`]).
     ///
     /// SOURCE: ESP-IDF 4d80c1b2
     /// `components/esp_hal_clock/esp32s31/include/hal/clk_gate_ll.h:321-327`.
-    pub fn open_reference_160m(&mut self) {
+    pub fn open_reference_160m(&mut self) -> Reference160Open {
+        self.gate_reference_160m(ClockGate::Enabled);
+        Reference160Open(())
+    }
+
+    /// Its gate as it stands, for a diagnostic record. Writes nothing.
+    pub fn observe_reference_160m(&self) -> ClockGate {
+        self.part.read_ref_160m_ctrl0().reg_ref_160m_clk_en()
+    }
+
+    /// Its gate, as [`Trunk::shut_reference_160m`] shuts it and opens it again.
+    fn gate_reference_160m(&mut self, gate: ClockGate) {
         self.part.modify_ref_160m_ctrl0(|w| {
-            w.set_reg_ref_160m_clk_en(ClockGate::Enabled);
+            w.set_reg_ref_160m_clk_en(gate);
         });
     }
 
@@ -395,6 +406,32 @@ impl<P: Placement> BootClocks<P> {
     pub fn stop_cpll_calibration(&mut self) {
         self.part.modify_ana_pll_ctrl0(|w| {
             w.set_reg_cpu_pll_cal_stop();
+        });
+    }
+
+    /// Let the 480 MHz PLL's calibration run: `BBPLL_CAL_STOP` cleared.
+    ///
+    /// SOURCE: ESP_IDF_4D59230D_S31_BBPLL_CALIBRATION.
+    pub fn start_baseband_pll_calibration(&mut self) {
+        self.part.modify_ana_pll_ctrl0(|w| {
+            w.clear_reg_bbpll_cal_stop();
+        });
+    }
+
+    /// Whether the 480 MHz PLL's calibration has ended (`BBPLL_CAL_END`).
+    pub fn baseband_pll_calibrated(&self) -> bool {
+        self.part.read_ana_pll_ctrl0().reg_bbpll_cal_end()
+    }
+
+    /// Whether it is held stopped (`BBPLL_CAL_STOP`), for a diagnostic record.
+    pub fn baseband_pll_calibration_is_stopped(&self) -> bool {
+        self.part.read_ana_pll_ctrl0().reg_bbpll_cal_stop()
+    }
+
+    /// Stop the 480 MHz PLL's calibration: `BBPLL_CAL_STOP` set.
+    pub fn stop_baseband_pll_calibration(&mut self) {
+        self.part.modify_ana_pll_ctrl0(|w| {
+            w.set_reg_bbpll_cal_stop();
         });
     }
 

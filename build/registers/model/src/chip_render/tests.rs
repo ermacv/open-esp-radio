@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use oer_build_registers_shape::{mmio::render::name_prefix, names};
 
@@ -179,7 +179,7 @@ fn observed_words_reject_other_policy_writes_even_in_mixed_words() {
             )
             .expect("model");
             assert!(
-                ChipPolicy::load(&directory, &at("policy.toml"), &model, &evidence).is_err(),
+                ChipPolicy::load(&directory, &at("policy.toml"), &model).is_err(),
                 "{publication} beside {sibling} was admitted"
             );
         }
@@ -579,7 +579,7 @@ fn instance_families_follow_one_and_three_harts() {
             model
                 .instances()
                 .iter()
-                .filter(|i| i.block_type == "COUNTER")
+                .filter(|i| i.block.type_name() == Some("COUNTER"))
                 .count(),
             harts as usize
         );
@@ -606,7 +606,7 @@ fn a_geometry_without_harts_or_with_its_boot_hart_outside_is_refused() {
 #[test]
 fn an_instance_without_hart_local_keeps_one_claim_and_one_check() {
     let rust = rendered();
-    assert!(!rust.contains("super::HARTS]"), "{rust}");
+    assert!(!rust.contains("<const H: u8, "), "{rust}");
     assert_eq!(
         rust.matches("oer_portable_machine_mmio::check::disjoint_blocks(")
             .count(),

@@ -311,3 +311,29 @@ fn a_switch_that_was_told_too_late_is_told_anew_behind_one_beacon() {
         }]
     );
 }
+
+/// The port is on its way back to the access point's own channel as the upstream says that it goes elsewhere: nothing
+/// starts where the port only passes, for the clients there would not be told that it goes. It starts where the port stays.
+#[test]
+fn an_access_point_does_not_start_where_the_port_only_passes() {
+    let mut coordinator = running(ApFollowPolicy::DEFAULT, ghz2_4(6));
+    assert!(coordinator.stop_access_point());
+    let now = Instant::from_micros(0);
+    let _way = coordinator.station_without_link(now);
+    assert!(coordinator.station_connected(ghz2_4(1)).is_none());
+    let home = coordinator.access_point_stopped();
+    assert!(
+        matches!(home, Some(CoordinatorAction::Retune { channel, .. }) if channel == ghz2_4(6))
+    );
+    let at = Instant::from_micros(1_000);
+    let goes =
+        coordinator.upstream_switch_announced(now, ghz2_4(11), ChannelSwitchMode::Continue, at);
+    assert!(
+        matches!(goes, Some(CoordinatorAction::Retune { channel, .. }) if channel == ghz2_4(11))
+    );
+    assert!(coordinator.port_moved(ghz2_4(6)).is_none());
+    assert!(matches!(
+        coordinator.port_moved(ghz2_4(11)),
+        Some(CoordinatorAction::StartAccessPoint { channel }) if channel == ghz2_4(11)
+    ));
+}

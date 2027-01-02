@@ -1,0 +1,28 @@
+[package]
+name = "oer-hil-plan"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The plan of the network of a HIL image: its socket, its server, and behind a radio the numbers that follow from the image's"
+
+[features]
+default = ["radio"]
+## The numbers of a network behind a radio, which the build reads of the image's.
+radio = ["dep:oer-build-image-radio"]
+## A stream has the long window: for a network that reads as fast as it comes, as one on a hart of its own does.
+long-window = ["radio"]
+
+[dependencies]
+oer-portable-time-values = { path = "../../portable/time/values" }
+oer-protocols-network-core = { path = "../../protocols/network/core" }
+oer-protocols-network-runtime = { path = "../../protocols/network/runtime" }
+oer-protocols-network-wire = { path = "../../protocols/network/wire" }
+
+[build-dependencies]
+oer-build-image-radio = { path = "../../build/image/radio", optional = true }
+
+[lints]
+workspace = true

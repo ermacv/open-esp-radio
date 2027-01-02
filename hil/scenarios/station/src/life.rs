@@ -3,7 +3,9 @@
 
 use std::time::{Duration, Instant};
 
+use oer_hil_host_echo::link::{own_stops, spread};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
+use oer_hil_services_link::OwnStops;
 use oer_hil_services_station::{Akm, Connect, Connected, LinkStands, Protection, Security, Why};
 use oer_lab_records::router::{
     ManagementProtection, RouterChannelWidth, RouterFormat, RouterSecurity,
@@ -12,7 +14,7 @@ use oer_lab_records::station_link::RateFormat;
 use oer_protocols_ieee802_wire::Eui48;
 use serde_json::json;
 
-use crate::measured::{channel, spread};
+use crate::measured::channel;
 use crate::network::{Listens, Network};
 use crate::station::{ANSWER, DUT, joins, leases, names, stands};
 use crate::{GIVES_UP, LINK, ends, leaves, traffic};
@@ -64,6 +66,8 @@ const ABSENT: usize = 3;
 const LOSSES: usize = 3;
 /// How long the station may take to say that it lost one: its policy's silence and probes, 8.5 s, and some.
 const NOTICES: Duration = Duration::from_secs(15);
+/// How soon the station is linked again behind its access point's return.
+const BACK: Duration = Duration::from_secs(10);
 /// How often the radio starts again in one boot.
 const RESTARTS: usize = 3;
 const COLD_STARTS: usize = 10;
@@ -132,6 +136,12 @@ fn echoes(cx: &mut Cx<'_>, network: &Network) -> Result<Eui48, Failure> {
             "channel": channel(&before, &behind),
         }),
     );
+    soon(&came)?;
+    Ok(own)
+}
+
+/// All that went came back, and [`MOST`] of them [`SOON`].
+pub fn soon(came: &[u64]) -> Result<(), Failure> {
     check(
         came.len() == usize::from(traffic::QUICK),
         format!("{} of {} datagrams came back", came.len(), traffic::QUICK),
@@ -143,8 +153,7 @@ fn echoes(cx: &mut Cx<'_>, network: &Network) -> Result<Eui48, Failure> {
     check(
         soon >= MOST,
         format!("{soon} of {} came back within {SOON:?}", came.len()),
-    )?;
-    Ok(own)
+    )
 }
 
 /// A network that is not on the air is not found, each time that it is asked for, and is joined once it is there.
@@ -210,7 +219,7 @@ fn gone_for_good(cx: &mut Cx<'_>) -> Result<(), Failure> {
 
 /// The access point's frames end without a word, as with its power. The station says so by itself, and joins it by itself
 /// once it is there again, three times.
-fn lost_and_found(cx: &mut Cx<'_>) -> Result<(), Failure> {
+pub fn lost_and_found(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let network = Network::served(cx, RouterSecurity::Wpa3)?;
     names(cx, &network, Security::Wpa3, network.passphrase())?;
     joins(cx, LINK)?;
@@ -230,19 +239,25 @@ fn lost_and_found(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let found = until(cx, LINK, |link| {
             matches!(link, LinkStands::Linked(_) | LinkStands::GivenUp(_))
         })?;
+        let found_at = begun.elapsed();
         cx.measure(
             "lost-and-found",
             json!({
                 "time": time,
                 "noticed_ms": noticed.as_millis(),
                 "on_the_air_again_ms": back.as_millis(),
-                "linked_again_ms": begun.elapsed().as_millis(),
+                "linked_again_ms": found_at.as_millis(),
                 "came_to": format!("{found:?}"),
             }),
         );
         check(
             matches!(found, LinkStands::Linked(_)),
             format!("the station did not come back: {found:?}"),
+        )?;
+        let took = found_at.saturating_sub(back);
+        check(
+            took <= BACK,
+            format!("the station was back {took:?} behind its access point"),
         )?;
         check(
             stands(cx)?.interrupted == before.interrupted.saturating_add(1),
@@ -301,6 +316,9 @@ fn restarts(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let behind = joined(cx)?;
         check(behind == first, format!("{behind:?} behind {first:?}"))?;
     }
+    // Each end was the host's word, and none the radio's own.
+    let own = own_stops(cx)?;
+    check(own == OwnStops::default(), format!("{own:?}"))?;
     leaves(cx)
 }
 

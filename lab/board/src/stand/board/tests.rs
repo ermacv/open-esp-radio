@@ -1,4 +1,4 @@
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use super::*;
 use crate::power::HubPort;
@@ -19,7 +19,7 @@ fn with(chip: &str, power: BoardPower) -> Board {
 
 fn with_ladder(chip: &str, reset: &str, power: BoardPower) -> Board {
     Board::with_power(
-        oer_os_process::Parent::test_owner(),
+        oer_host_os_process::Parent::test_owner(),
         Arc::new(Memory::new()),
         &entry(chip, reset),
         PathBuf::from("/dev/serial/by-id/none"),
@@ -281,7 +281,7 @@ fn a_port_that_cannot_be_read_refuses_before_any_power_or_reset() {
     let port = PathBuf::from("/dev/serial/by-id/usb-Espressif_02:00:00:00:00:01-if00");
     fs.symlink(&port, &port).unwrap();
     let board = Board::with_power(
-        oer_os_process::Parent::test_owner(),
+        oer_host_os_process::Parent::test_owner(),
         Arc::new(fs),
         &entry("esp32s31", "[\"usb-jtag-rts\", \"power\"]"),
         port.clone(),

@@ -3,8 +3,8 @@
 `oer-build-image-checks` owns the image pipeline's frame, interrupt, stack, placement and
 post-link input checks. The chip profile and stack policy supply their
 contracts. An image that breaks one of `frames`, `interrupts`, `stack`, `placement`,
-`copies`, `futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command
-builds it; the panic inventories report ([`cargo fw`](../../../tools/fw/README.md)).
+`panics`, `copies`, `futures` and `polls` goes on no board (`Enforced::for_a_board`), whichever command
+builds it ([`cargo fw`](../../../tools/fw/README.md)).
 What a link refuses
 is a gate for every build: a runtime stack that it can size from nothing, and
 strict code left in cached memory ([linker](../linker/README.md)).
@@ -57,7 +57,7 @@ compares it over the images, so a review that none of them applies is found by n
 The stack and interrupt checks also fail when a root's walk, which follows
 calls into the ROM, reaches a function overlapping the ROM's code, naming
 the path that reached it. The ROM's code is the `rom` row of the chip's
-address map (`[pma-chain]` of `chip.toml`, `Facts::rom_code`); a chip whose
+address map (`[windows]` of `chip.toml`, `Facts::rom_code`); a chip whose
 facts name a mask ROM (`[rom]`) without that row does not load.
 
 The stack check has to pass. A task stack whose size the image
@@ -69,7 +69,7 @@ that declares no stack is refused for such a function.
 The stack check also proves each core of the chip: `cores.txt` lists every
 core's task stack and interrupt stack, used with its linked bytes or `unused`
 (0 bytes). An unused stack fails the build when the image links a core starter
-(`[core-start]` of `chip.toml`: the HAL's `Cores::start*` and the runtime's
+(`[core-start]` of `chip.toml`: the platform's `Cores::start*` and the runtime's
 generated `_runtime_start_h*`), links storage for it, or routes an interrupt
 to its core; a used secondary core's task stack is sized as the boot hart's,
 from its proven bound or the image's declared size. The stage-two header's
@@ -155,7 +155,7 @@ level number or a handler's name, decides the rules:
   Functions beyond the cut are the task's; any function also reached on a strict
   path remains strict. Only a level task's level grants this task-side
   permission: the task and its callees may execute from PSRAM as well as
-  SRAM/ROM, its hot path placed in SRAM by `#[hot]`. Cached flash XIP is
+  SRAM/ROM, what must run without the cache placed in SRAM by `#[uncached]`. Cached flash XIP is
   forbidden on both sides. The strict part's
   cached data is reported as for hardware levels; its waker calls are not
   checked (a task wakes itself).
@@ -197,7 +197,7 @@ runtime, and the bootstrap root; it runs with the stack and interrupts
 checks, over their bounds' `reached` inventories. A site belongs to the
 layer of the crate its function's demangled name starts with (the self type
 of `<T as Trait>`): workspace crates by directory (`soc/*/*/pac` is `pac`;
-`soc/*/*/hal` is `hal`; the rest
+the rest
 of `soc/` is `soc`; `portable`, `protocols`, `firmware`), then `core`
 (core, alloc, compiler_builtins), `embassy` (`embassy_*`), `third-party` (every other crate) and `unnamed` (names
 without a crate: `#[no_mangle]` and assembly symbols). An inlined call counts in the function it is inlined into.
@@ -206,23 +206,21 @@ The compiler's own panic for an async function that is polled after its end is i
 image: the pipeline compiles without it (`-Zasync-panic=no`,
 [the build](../build/README.md#a-finished-future)). A call of it would count as any other.
 
-The image's `[package.metadata.open-radio.panic-budget]` gives each ELF's
-budget by layer, sites counted once over all its roots:
+A site that a root reaches refuses the image, at either level of the optimiser.
+Only a probe whose subject is a panic states how many it has, each ELF's by
+layer, sites counted once over all its roots:
 
 ```toml
 [package.metadata.open-radio.panic-budget]
-runtime = { soc = 40, core = 12, hardware = 6 }
-bootstrap = { core = 3 }
+runtime = { firmware = 1 }
 ```
 
 `hardware` budgets the distinct sites all `Hardware` interrupt contexts
-reach together, whatever their layer. A key it does not name has 0, the
-target of every budget. Counts above or below the budget produce warnings;
-no panic count fails a build, including with `Enforced::All`. Missing or
-malformed budget declarations are configuration errors. New runtime panics
-remain forbidden by the code rules. Variants of
-one package (its levels of optimization) share its budget, the maximum of
-their counts. `runtime-panics.txt` and `bootstrap-panics.txt` give the
+reach together, whatever their layer. A key it does not name has 0, and so has
+all of an image without the table. A count above its budget is a refusal, which
+names the functions; one below it is a warning to lower it. A malformed
+declaration is a configuration error. The levels of the optimiser share the
+budget. `runtime-panics.txt` and `bootstrap-panics.txt` give the
 counts and budgets by layer and for `hardware`, each root's sites by layer, and every site with
 its caller, entry and the roots that reach it. `cargo fw build` prints both
 ELFs' frame and panic reports.
@@ -240,7 +238,7 @@ report's part (`oer_build_image_report::copies::Copies`): every site with
 its return address, its caller's code range, its source and roots, and the
 copy entries' code ranges.
 
-Each site carries two marks. **Repeated**: the site lies in a loop of
+Each site says whether it is **repeated**: the site lies in a loop of
 its function's own control-flow graph (`FunctionFacts::edges`, asked by
 `FunctionFacts::loop_head`), or a caller on a way from a root calls
 towards it from inside a loop of that caller's graph; the nearest such
@@ -248,13 +246,11 @@ loop is named by its function, its head and the calls between it and the
 site. The calls are the stack analysis' own: its resolved transfers and
 the resolutions of the others. A function on the way with an indirect
 jump the analysis did not follow makes the mark "unknown" where no loop
-is found nearer. **Hot**: the site's function or such a caller lies in
-the hot code, the sections `.hot.text` and `.hot.<N>.text` by their
-addresses. The sites of a constant size of at least 64 bytes
-(`copies::MARKED_BYTES`), and the variable ones, whose nearest loop or hot
-function lies at most one call above them (`copies::NEAREST_CALLS`) are
+is found nearer. The sites of a constant size of at least 64 bytes
+(`copies::MARKED_BYTES`), and the variable ones, whose nearest loop
+lies at most one call above them (`copies::NEAREST_CALLS`) are
 listed one by one, the largest first and the variable ones last; the JSON
-carries both marks on every site. How often a site runs is not known statically:
+carries the mark on every site. How often a site runs is not known statically:
 a mark says where it may repeat, and decides nothing.
 
 **On the longest path.** For each interrupt level, exception and task root the
@@ -272,7 +268,7 @@ code of all its instances together and their number, the largest first. What the
 compiler inlined is in its caller's.
 
 **One thing of it is a check, `copies` (`copies::held`).** A copy of a constant
-size above the stack policy's `max_copy_bytes` (512), in any function a root
+size above the stack policy's `max_copy_bytes` (256), in any function a root
 reaches, is refused with its size, its function, its source innermost first and
 its roots. The
 machine code is where every move of a state shows, in a generic function of a
@@ -363,8 +359,22 @@ address that stays, and what ends the loop. `pause`, which is
 | The loop | An address behind the cache | Its own stack, or one that is not read | An address in SRAM or of a device |
 | --- | --- | --- | --- |
 | waits: only what it reads, or the clock, ends it | refused | refused | lawful |
-| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table | lawful, in the report | lawful |
+| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table, or a load that is proven to read eight times at the most | lawful, in the report | lawful |
 | settles: it ends once two reads agree, as an atomic update | lawful | lawful, in the report | lawful |
+
+**How often a load is read at the most** is asked of what the hart does, and not of the form of the loop. The analysis
+follows the ways of the function with the value that one register has on them: a write of a constant gives it, an addition of a
+constant moves it, and a branch that compares it with constants leads only where that comparison does. Every other branch leads
+both ways. Where no way comes to the load twice with one value, the longest of them says how often it is read
+(`counts to 3 at the most`); eight are let pass (`FEW` of `polls.rs`, with its reason in cycles of the other hart's miss).
+A way ends at a store, a call, a fence or `wfi`, as the search does. A count that begins with an argument, that may step past
+its bound, or that is made anew with nothing stored between comes to the load with one value again, or to more values than are
+followed, and has no such proof.
+
+**What is known before the loop is believed where no way into it is missing.** A jump through a register whose target the
+analysis does not find, as a wake's through its table, leaves the function where the image makes or holds no address inside
+it: every relocation that the link kept is asked, but those of a transfer itself. Where one makes such an address, or the
+link kept none, the jump may lead anywhere in the function, and no constant from before the loop ends it.
 
 A probe whose loop is the subject names the function,
 `[package.metadata.open-radio] cached-polls`; no other package may, and a name that no
@@ -417,9 +427,7 @@ declares plus its guard. Checks use the actual linked ranges; the SRAM region
 limits them. A second-pass bound that differs from the first, or a bound plus
 margin that no longer fits, fails without another link.
 Strict code has no manual function-section annotations. The staged platform
-places its assembly entry and trap code in SRAM;
-hot code (`#[hot(N)]`) is the image's choice of levels, written by the image
-linker in the image's part `image.x` ([placement and stacks](../linker/README.md#placement-and-stacks)).
+places its assembly entry and trap code in SRAM.
 The post-build interrupt check
 verifies the final ELF.
 
@@ -558,7 +566,7 @@ a `stop` requires a question to the owner. The build README gives an example.
 ## Reachability reports
 
 The family's `observed-functions`
-([`family.toml`](../../../soc/espressif/family/facts/layers/family.toml)) and an
+([`link.toml`](../../../soc/espressif/family/decisions/layers/link.toml)) and an
 image stack policy's `observed_functions` select demangled linked function
 names, examining every alias and the analysed ROM companions. `*` matches
 any substring; every other character is literal. An extending image policy

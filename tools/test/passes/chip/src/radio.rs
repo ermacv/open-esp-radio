@@ -1,4 +1,4 @@
-//! The chip's radio, from the program's entry to a port that runs: the adoption, Wi-Fi's level and the
+//! The chip's radio, from the program's entry to a port at rest: the adoption, Wi-Fi's level and the
 //! session, which answers the port's questions at once.
 
 use core::future::Future;
@@ -11,23 +11,24 @@ use oer_ip_espressif_wifi_bb_block::channel::PhyChannelWidth;
 use oer_ip_espressif_wifi_mac_block::events::MacInterruptSeenSet;
 use oer_ip_espressif_wifi_mac_block::transmit::TxInstallation;
 use oer_ip_espressif_wifi_mac_block::{Addresses, MacAddress};
+use oer_portable_machine_mmio::ChipPlaces;
 use oer_portable_memory_hand_over::{AffineSpscQueue, Latch};
 use oer_portable_memory_placement::{Next, Place};
-use oer_portable_time_values::{Duration, Instant};
+use oer_portable_time_values::Duration;
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    Channel, ChannelWidth, PortPools, RadioPort as _, RegulatedChannel, StartPoll, SupportedChannel,
+    Channel, ChannelWidth, PortPools, RegulatedChannel, SupportedChannel,
 };
 use oer_protocols_radio_contracts_installation::branded;
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, PowerLimits, TEST_DOMAIN};
 use oer_soc_espressif_esp32s31_composition::early;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::WifiOff;
+use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{ResetMac, WifiOff};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::init::MacColdStartConfig;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::MacInterruptEventRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     HandlerPend, MacRaise, NoHandler,
     life::Rights,
-    link::{Link, SessionLink},
+    link::{Answers, Lent, Link, NeedsMac, RunLink, SessionLink},
     mac_hand_over,
     wifi::{Cold, TxSide, radio::RestParts},
     wifi_interrupt as handles,
@@ -35,17 +36,17 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_session::parts::split;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
-use oer_soc_espressif_esp32s31_hal::system::root::{
+use oer_soc_espressif_esp32s31_platform::Port;
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::{
     Armed, PlatformParts, ProgramRight, Root, WatchdogParts, Watchdogs,
 };
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
 use oer_soc_espressif_family_platform_runtime::Handoff;
 
-use crate::numbers::{self, WIDTH};
 use crate::port::{Air, Caps, Ceiling, ChipPort, Memory, Nobody, Parts, Sources, Stands, Types};
+use crate::role::{self, WIDTH};
 use crate::says;
 
 oer_soc_espressif_family_platform_runtime::entry!(entered, Port);
@@ -54,7 +55,7 @@ oer_soc_espressif_family_platform_runtime::entry!(entered, Port);
 type WifiPart = WithPend<MacInterruptEventRegisters, MacRaise<Nobody, Nobody>>;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; radio: 4; }
     // The evaluator enters it where a case says that the MAC interrupts.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
@@ -74,7 +75,7 @@ type OfSeen = Next<OfLink>;
 type OfFatal = Next<OfSeen>;
 /// The first right of the port's own places.
 pub(crate) type OfPort = Next<OfFatal>;
-static LINK: Place<OfLink, MaybeUninit<Link<Nobody>>> = Place::new(MaybeUninit::uninit());
+static LINK: Place<OfLink, MaybeUninit<Link<Nobody, ()>>> = Place::new(MaybeUninit::uninit());
 static SEEN: Place<OfSeen, Latch<MacInterruptSeenSet>> = Place::new(Latch::new());
 static FATAL: Place<OfFatal, AffineSpscQueue<u32, 1>> = Place::new(AffineSpscQueue::new());
 
@@ -196,7 +197,7 @@ struct Below {
 }
 
 impl LendsRadio for Below {
-    type Placement = oer_portable_machine_mmio::ChipPlaces;
+    type Placement = ChipPlaces;
     fn clocks(&mut self) -> &mut RadioClocks {
         &mut self.clocks
     }
@@ -205,12 +206,40 @@ impl LendsRadio for Below {
     }
 }
 
-/// The port over `mac`, started, and the case over it. It does not come back.
+/// The session under a port, which answers at once.
+pub(crate) struct Session<'s> {
+    mac: &'s mut Answers<NeedsMac, Lent<ChipPlaces>, Nobody>,
+    lent: Lends,
+    run: &'s mut RunLink<Nobody, ()>,
+}
+
+/// The one MAC of the program: one run asks for it.
+enum Lends {
+    Has(ResetMac),
+    Lent,
+}
+
+impl Session<'_> {
+    /// Answer what is asked: the MAC, and each channel as tuned.
+    pub(crate) fn answers(&mut self, cx: &mut Context<'_>) {
+        if let Poll::Ready(reply) = pin!(self.mac.next()).poll(cx) {
+            let Lends::Has(mac) = core::mem::replace(&mut self.lent, Lends::Lent) else {
+                panic!("one run asks for one MAC");
+            };
+            reply.give(Ok(mac));
+        }
+        if let Poll::Ready(reply) = pin!(self.run.channel.next()).poll(cx) {
+            reply.give(Ok(None));
+        }
+    }
+}
+
+/// The port over `mac`, and the case over it. It does not come back.
 async fn runs<T>(
     memory: Memory,
-    session: SessionLink<Nobody>,
-    mac: oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::ResetMac,
-    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    session: SessionLink<Nobody, ()>,
+    mac: ResetMac,
+    cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
 ) -> T {
     let Ok(channel) = Channel::ghz2_4(1, WIDTH) else {
         panic!("channel 1");
@@ -239,8 +268,8 @@ async fn runs<T>(
                 platform: Sources,
                 mac: MacColdStartConfig {
                     addresses: Addresses {
-                        station: MacAddress::new(numbers::STATION),
-                        access_point: MacAddress::new(numbers::ACCESS_POINT),
+                        station: MacAddress::new(role::STATION),
+                        access_point: MacAddress::new(role::ACCESS_POINT),
                     },
                     slow_clock,
                 },
@@ -259,7 +288,6 @@ async fn runs<T>(
         mac: mut asks,
         mut run,
     } = session;
-    let mut lent = Some(mac);
     let case = pin!(branded::<
         PortPools<
             <Types as oer_soc_espressif_esp32s31_drivers_radio_ieee80211::wifi::PortTypes>::Layout,
@@ -273,29 +301,13 @@ async fn runs<T>(
             air: Air::build(memory.air.lay()),
         };
         let mut port: ChipPort<'_, '_> = ChipPort::over(Rights::new(install.key), tx, &mut *parts);
-        let mut cx = Context::from_waker(Waker::noop());
-        // The port looks for the MAC's ready edge by this time, which a turn of the loop moves.
-        let mut now = Instant::from_micros(1);
-        let mut starting = port.start(install.stopped, channel, now);
-        // The session answers what is asked: its MAC once, and each channel as tuned.
-        let running = loop {
-            now = now.saturating_add(Duration::from_micros(10));
-            starting = match port.poll_start(starting, &mut cx, now) {
-                Ok(StartPoll::Running(running)) => break running,
-                Ok(StartPoll::Pending(starting)) => starting,
-                Err(_) => panic!("the port starts"),
-            };
-            if let Poll::Ready(reply) = pin!(asks.next()).poll(&mut cx) {
-                let Some(mac) = lent.take() else {
-                    panic!("one run asks for one MAC");
-                };
-                reply.give(Ok(mac));
-            }
-            if let Poll::Ready(reply) = pin!(run.channel.next()).poll(&mut cx) {
-                reply.give(Ok(None));
-            }
+        let life = (install.stopped, install.right, install.data, install.gate);
+        let session = Session {
+            mac: &mut asks,
+            lent: Lends::Has(mac),
+            run: &mut run,
         };
-        crate::network::run(&mut port, (install.data, install.gate), running)
+        crate::network::run(&mut port, life, session, channel)
     }));
     match at_once(case) {}
 }

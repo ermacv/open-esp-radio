@@ -11,9 +11,7 @@ use oer_portable_memory_hand_over::QueueNotify;
 use oer_portable_time_values::Duration;
 use oer_protocols_bridges_ieee80211_ethernet::{Ends, Interface, Lanes, Marks, RadioEnd as _};
 use oer_protocols_ieee802_wire::Eui48;
-use oer_protocols_ieee80211_contracts_lower_mac::{
-    AccessPoint, InterfaceRights, Running, Signal, TransmitGate,
-};
+use oer_protocols_ieee80211_contracts_lower_mac::{Signal, SupportedChannel};
 use oer_protocols_ieee80211_core_datapath::engine::Peer;
 use oer_protocols_ieee80211_core_datapath::network::{
     Answer, First, Gives, GivesPlaces, GrantWay, OnItsOwnHart, Receives, Room, Sends,
@@ -24,16 +22,16 @@ use oer_protocols_network_contracts_ethernet::{
     Answer as Written, CopyPlace, FramePort as _, FrameSource as _, Keep, Lent, More,
     PortWakes as _, Priority, Taken, Way as Raises,
 };
+use oer_soc_espressif_esp32s31_ieee80211::{CHAIN, COPIES, LENT, MSDU, UNITS};
 
-use crate::cases::around::{BEHIND, CLIENTS, PEERS, TYPE, client_address};
-use crate::cases::{LENT, MSDU, Played, Way, play};
-use crate::numbers::{AGREEMENTS, GROUPS};
-use crate::port::{ChipPort, PortLent, PortRoom};
-use crate::says::{asked, cases, mark};
+use crate::cases::around::{BEHIND, TYPE, client_address};
+use crate::cases::{OfTheLife, Played, Way, play};
+use crate::port::{Caps, ChipPort, PortLent, PortRoom};
+use crate::radio::Session;
+use crate::role::PEERS;
+use crate::says::mark;
+use crate::ways::{Axis, asked, cases, frames, grows};
 
-/// The units that the network has at once, and its places to copy into: the station image's.
-const UNITS: usize = 4;
-const COPIES: usize = 4;
 const LANE: usize = LENT + PEERS + UNITS + COPIES + 1;
 /// The octets of an Ethernet header.
 const HEADER: usize = 14;
@@ -254,8 +252,8 @@ impl Sends<PortRoom, PEERS, MSDU> for Bridged {
     fn left(&mut self, peer: Peer<PEERS>) {
         self.ends.0.left(peer);
     }
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        self.ends.0.raised()
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
+        self.ends.0.raised(into);
     }
     type Way<'n>
         = <OurRadio as Sends<PortRoom, PEERS, MSDU>>::Way<'n>
@@ -286,15 +284,13 @@ impl NetworkWake for Bridged {
 /// The case that the evaluator asks for.
 pub(crate) fn run<'id>(
     port: &mut ChipPort<'_, 'id>,
-    rights: (
-        InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
-        TransmitGate<'id>,
-    ),
-    running: Running<'id>,
+    life: OfTheLife<'id>,
+    session: Session<'_>,
+    channel: SupportedChannel<Caps>,
 ) -> ! {
-    let (way, linked) = asked(&WAYS);
+    let (way, linked) = asked(&WAYS, &GROWS, &MAKES);
     let network = &mut Bridged::new(way.octets());
-    play(port, rights, running, network, (way, linked))
+    play(port, life, (session, channel), network, (way, linked))
 }
 
 cases! {
@@ -304,4 +300,10 @@ cases! {
     bridge_sent_1: Way::Sent, 2, 1_u16;
     bridge_sent_4_at_once: Way::SentTogether(4), 2, 4_u16;
     bridge_sent_32_at_once: Way::SentTogether(32), 2, 32_u16;
+}
+
+grows! {
+    bridge_received: Axis::NONE, Axis::of(frames, UNITS, &[1, 4, 8]) => |_, frames| (Way::Received(frames as u16), 1);
+    bridge_sent_together: Axis::NONE, Axis::of(frames, CHAIN, &[1, 4, 8, 32])
+        => |_, frames| (Way::SentTogether(frames as u16), 2);
 }

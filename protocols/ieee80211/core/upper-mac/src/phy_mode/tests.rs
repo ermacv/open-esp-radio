@@ -6,7 +6,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::Width;
 use oer_protocols_ieee80211_wire::{
     channel::Band,
     ht::{HtAmpduParameters, HtCapabilityInfo, HtLocalCapabilities},
-    scan::ScanRecord,
+    scan::{JoinRecord, ScanRecord},
     security::{AssociationAkm, Spp},
     station::*,
     tsf::{BeaconInterval, TimeUnits},
@@ -48,7 +48,6 @@ fn ht_peer(ampdu: u8) -> oer_protocols_ieee80211_wire::ht::HtPeerCapabilities {
 fn a_request_says_its_width_and_what_both_take_of_an_ampdu() {
     let he = |peer| NegotiatedPhy::He {
         peer,
-        power_capability: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
         he_ul_mu_power: HeUlMuPowerCapability::new([0; 10].map(Dbm::new)).unwrap(),
     };
     let ht = |width| move |peer| NegotiatedPhy::Ht { width, peer };
@@ -139,10 +138,15 @@ fn association_request_contains_selected_rsn() {
         source: oer_protocols_ieee80211_wire::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        access_point: &record,
+        ssid: record.ssid_bytes(),
+        access_point: &JoinRecord::of(&record),
         sequence_number: seq(2),
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::NonHt.elements(&TEST_ASSOCIATION_CAPABILITIES, Band::Ghz2_4),
+        power: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
+        channels: oer_protocols_ieee80211_wire::spectrum::SupportedChannels::new(
+            core::iter::empty(),
+        ),
         operates: operates(),
         security: &wpa2_rsn(),
         selection: None,
@@ -177,7 +181,8 @@ fn association_encoder_uses_the_explicit_local_profile() {
         source: oer_protocols_ieee80211_wire::address::OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
         ),
-        access_point: &record,
+        ssid: record.ssid_bytes(),
+        access_point: &JoinRecord::of(&record),
         sequence_number: seq(2),
         listen_interval: oer_protocols_ieee80211_wire::management::ListenInterval::new(1),
         phy: NegotiatedPhy::Ht {
@@ -185,6 +190,10 @@ fn association_encoder_uses_the_explicit_local_profile() {
             peer: ht_peer(0x03),
         }
         .elements(&capabilities, Band::Ghz2_4),
+        power: StaPowerCapability::new(Dbm::new(-11), Dbm::new(20)).unwrap(),
+        channels: oer_protocols_ieee80211_wire::spectrum::SupportedChannels::new(
+            core::iter::empty(),
+        ),
         operates: operates(),
         security: &wpa2_rsn(),
         selection: None,

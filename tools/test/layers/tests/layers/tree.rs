@@ -1,7 +1,7 @@
 //! The workspace as the rules read it: its packages, their manifests and their edges.
 
 use crate::test_support::TEST_SUPPORT;
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};

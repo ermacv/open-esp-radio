@@ -47,8 +47,8 @@ macro_rules! home {
     ($brand:ident, $home:ident, $series:ident, $block:literal) => {
         oer_portable_memory_placement::own_series! { $series; }
         oer_portable_memory_dma::arena! {
-            $brand: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 5, size 128, floor 56,
-                placed by oer_soc_espressif_esp32s31_hal::dma_static in block $block,
+            $brand: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 5, size 128, floor 56,
+                placed by oer_soc_espressif_esp32s31_root::dma_static in block $block,
                 for oer_portable_memory_placement::Own<$series>;
         }
 
@@ -68,13 +68,21 @@ macro_rules! home {
 #[derive(Default)]
 struct Rules {
     earlier: Cell<bool>,
+    /// Those whose key the MAC lacks are asked for.
+    keyless: Cell<bool>,
 }
 
 impl Reception for Rules {
     fn asks(&self, head: &RxHead) -> Asked {
-        match head.header() {
-            Some(header) if header.receiver != Eui48::new(OURS) => Asked::ByNone,
-            _ => Asked::For,
+        match head {
+            RxHead::Keyless(header)
+                if header.receiver == Eui48::new(OURS) && self.keyless.get() =>
+            {
+                Asked::For
+            }
+            RxHead::Keyless(_) => Asked::ByNone,
+            RxHead::Frame(header) if header.receiver != Eui48::new(OURS) => Asked::ByNone,
+            RxHead::Frame(_) | RxHead::Control(_) => Asked::For,
         }
     }
     fn verified(&self, _: &RxHeader, _: Reading<MacTime>) -> RxCryptoStatus {
@@ -374,6 +382,53 @@ fn what_the_port_cannot_give_goes_back_at_once_and_is_counted_by_its_reason() {
         assert_eq!(bench.ends.spares.resting(), resting, "row {row}");
         expected(&mut returned, row);
         assert_eq!(bench.staging.returned(), returned, "row {row}");
+    }
+}
+
+home!(Keyless, KeylessHome, KeylessSeries, "staged_test_keyless");
+
+/// Of a protected data frame whose key the MAC lacks the unit has the header and no octet, where a rule asks for it. Any
+/// other state, any other frame in that state, one to somebody else, and one that is shorter than what the MAC writes, as the damaged ones of
+/// the air are, go back.
+#[test]
+fn a_frame_without_a_key_is_its_header_alone() {
+    let (mut bench, ring) = Bench::<KeylessHome>::new();
+    drop(ring);
+    let sealed = data(OURS, PROTECTED | 0x01, 1, 4);
+    // The MAC says the length of the whole frame, and writes its first octets.
+    let whole = header(28, 52, received::KEYLESS);
+    let mut management = sealed.clone();
+    management[0] = 0xd0;
+    for (row, asked, frame, header, given) in [
+        (0, true, sealed.clone(), whole, true),
+        (1, false, sealed.clone(), whole, false),
+        (2, true, data(OTHER, PROTECTED | 0x01, 1, 4), whole, false),
+        (3, true, data(OURS, 0x01, 1, 4), whole, false),
+        (4, true, management, whole, false),
+        (5, true, sealed[..24].to_vec(), whole, false),
+        (6, true, sealed.clone(), self::header(28, 52, 0xe5), false),
+    ] {
+        bench.rules.keyless.set(asked);
+        bench.lands(bench.ends.spares.pick().unwrap(), &frame, header);
+        let before = bench.staging.returned().state;
+        let mut round = bench.open();
+        let unit = round.staged();
+        assert_eq!(unit.is_some(), given, "row {row}");
+        if let Some(unit) = unit {
+            let view = round.unit(&unit);
+            let RxHead::Keyless(header) = view.head else {
+                panic!("row {row}: {:?}", view.head)
+            };
+            assert_eq!(header.transmitter, Eui48::new(PEER));
+            assert!(view.bytes.is_empty());
+            round.release(unit);
+        }
+        let _ = round.close();
+        assert_eq!(
+            bench.staging.returned().state,
+            before + u32::from(!given),
+            "row {row}"
+        );
     }
 }
 

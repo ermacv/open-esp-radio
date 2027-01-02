@@ -42,6 +42,12 @@ pub enum LaptopOperation {
     /// [`StationJoined`]: crate::station::StationJoined
     /// [`StationLeft`]: crate::station::StationLeft
     Join { profile: StationProfile },
+    /// Try for `seconds`, 1 to 60, to join the access point of `profile`, which may refuse it, and leave. Its address is
+    /// not asked for. The lease holds the air. Result: a [`StationTried`](crate::station::StationTried).
+    Try {
+        profile: StationProfile,
+        seconds: u8,
+    },
     /// `count` pings, a second apart, to `address` from the laptop's address in the network that a [`Self::Join`] or a
     /// [`Self::Serve`] beside this operation is in. The lease holds the air. Result: the report of `ping`, the
     /// router's.
@@ -63,6 +69,7 @@ impl core::fmt::Debug for LaptopOperation {
                 ..
             } => write!(f, "Serve({ssid}, {channel}, {network:?})"),
             Self::Join { profile } => write!(f, "Join({profile:?})"),
+            Self::Try { profile, seconds } => write!(f, "Try({profile:?}, {seconds})"),
             Self::Ping { address, count } => write!(f, "Ping({address}, {count:?})"),
         }
     }

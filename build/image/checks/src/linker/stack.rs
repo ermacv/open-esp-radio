@@ -13,9 +13,10 @@
 //! stacks lie in.
 
 use crate::{Result, stack::StackAudit};
+use oer_build_chip_facts::RuntimeRegion;
 use oer_build_chip_facts::stacks::Stack;
 use oer_build_chip_profile::policy::StackPolicy;
-use oer_portable_values_address_space::Offset;
+use oer_portable_values_address_space::{Address, Image, Offset};
 use serde::{Deserialize, Serialize};
 
 /// The key of a hart's task stack in an image's declaration of the hart.
@@ -45,7 +46,7 @@ fn hart_name(audit: &StackAudit, hart: u32) -> String {
 /// Write the runtime's stack report into `directory`, then [`select`]:
 /// a refusal leaves the report beside it.
 pub(super) fn report_and_select(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     directory: &std::path::Path,
     audit: &StackAudit,
     policy: &StackPolicy,
@@ -132,6 +133,52 @@ pub(super) fn select(audit: &StackAudit, policy: &StackPolicy) -> Result<Vec<All
             })
         })
         .collect()
+}
+
+/// Refuse a hart whose task stack lies in cached memory while a code of it reaches one of `marked`:
+/// what runs without the cache runs on its caller's stack, so the stack has to lie where the code does.
+/// An interrupt's stack lies in the SRAM always.
+///
+/// # Errors
+/// The first such hart, with the path from its root to the marked function.
+pub(super) fn beside_uncached(
+    audit: &StackAudit,
+    policy: &StackPolicy,
+    marked: &[Address<Image>],
+    chip: RuntimeRegion,
+    name_of: impl Fn(Address<Image>) -> String,
+) -> Result<()> {
+    for stack in &audit.stacks {
+        let Some(hart) = stack.hart else { continue };
+        match policy.stack_region(hart, chip) {
+            RuntimeRegion::Sram => continue,
+            RuntimeRegion::Psram => {}
+        }
+        let bound = &stack.linked.1;
+        let Some(&reached) = marked.iter().find(|root| bound.reached.contains(root)) else {
+            continue;
+        };
+        let path: Vec<_> = core::iter::once(stack.root.clone())
+            .chain(
+                bound
+                    .witness(reached)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(step, _)| name_of(step)),
+            )
+            .collect();
+        let name = hart_name(audit, hart);
+        return Err(format!(
+            "{} must run without the cache, and hart {name} calls it on its task stack, which \
+             lies in the PSRAM: {}; lay the stack into the SRAM, `{DECLARATION} = {{ region = \
+             \"sram\" }}` under `[package.metadata.open-radio.harts.{name}]`, or call it from a \
+             level's task, whose stack is an interrupt's",
+            name_of(reached),
+            path.join(" -> ")
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// The bound of `stack`, where it is proven: complete and reaching no
@@ -353,8 +400,8 @@ mod hart_tests {
 
         // The refusal leaves the report in the output directory.
         {
-            use oer_os_files::FileSystem as _;
-            let out = oer_os_files::Memory::new();
+            use oer_host_os_files::FileSystem as _;
+            let out = oer_host_os_files::Memory::new();
             let directory = std::path::Path::new("/out");
             out.create_dir(directory).unwrap();
             let error = report_and_select(&out, directory, &audit, &policy)
@@ -464,6 +511,63 @@ mod hart_tests {
                 );
                 let sized = select(&audit, &with(&policy, declared(256))).unwrap();
                 assert_eq!((sized[0].bytes, sized[0].first_bound), (256, None));
+            }
+        }
+    }
+
+    /// Only a hart whose stack lies in the PSRAM and whose root reaches the marked function is refused.
+    #[test]
+    fn a_marked_function_is_not_called_on_a_stack_in_the_psram() {
+        let source = format!(
+            "{}[core.0.stack]\nroot='runtime_main'\n[core.0.interrupt_stack]\n",
+            HEAD.replace(",1=1024,2=1024,3=1024,4=1024,5=1024,6=1024", "")
+        );
+        let (reviews, policy) = policy_with(&source, "");
+        let image = image(&program(true), &named(&stack(0, 0, 1024)));
+        let mut audit =
+            StackAudit::of(&reviews, &image, &policy, &policy.runtime_stacks()).unwrap();
+        audit.boot_hart = Some(0);
+        let bound = &audit.stacks[0].linked.1;
+        let called = *bound
+            .reached
+            .iter()
+            .find(|function| **function != bound.root)
+            .unwrap();
+        let elsewhere = Address::new(0xffff_fffc);
+        assert!(!bound.reached.contains(&elsewhere));
+        let name = |function: Address<Image>| {
+            if function == called {
+                "walk".to_owned()
+            } else {
+                "a step".to_owned()
+            }
+        };
+        let (sram, psram) = (RuntimeRegion::Sram, RuntimeRegion::Psram);
+        let placed = |region| {
+            let mut hart = ImageHart::plain(0);
+            hart.region = region;
+            policy.for_image(&[hart]).unwrap()
+        };
+        // The image's word of the region stands before the chip's.
+        for (own, chip, marked, refused) in [
+            (None, psram, called, true),
+            (Some(psram), sram, called, true),
+            (Some(sram), psram, called, false),
+            (None, sram, called, false),
+            (None, psram, elsewhere, false),
+        ] {
+            let answer = beside_uncached(&audit, &placed(own), &[marked], chip, name);
+            assert_eq!(answer.is_err(), refused, "{own:?} {chip:?} {marked:?}");
+            if let Err(error) = answer {
+                let error = error.to_string();
+                for word in [
+                    "walk must run without the cache",
+                    "hart boot",
+                    "runtime_main -> ",
+                    "stack = { region = \"sram\" }",
+                ] {
+                    assert!(error.contains(word), "{word}: {error}");
+                }
             }
         }
     }

@@ -173,11 +173,11 @@ enum Comparison {
     /// against our `dcode` after our registration.
     Dcode,
     /// The library's `phy_close_rf` run from the memory the registration
-    /// left, against our `execute_rf_close_with_hal` after our
+    /// left, against our `execute_rf_close` after our
     /// registration.
     Close,
     /// The library's `phy_wakeup_init` after its `phy_close_rf`, from the
-    /// registration's memory, against our `execute_rf_wake_with_hal` after
+    /// registration's memory, against our `execute_rf_wake` after
     /// our registration and our close.
     Wake,
     /// The library's `phy_chip_set_chan` from the registration's memory,
@@ -403,6 +403,8 @@ fn linked(root: &std::path::Path, library: Library) -> Result<(Image, String), S
                 pairs::interface_edca::PAIR.vendor,
                 pairs::interface_end::PAIR.vendor,
                 pairs::scan_rule::PAIR.vendor,
+                pairs::access_point_rule::PAIR.vendor,
+                "ic_set_bssid",
                 pairs::foreign_words::PAIR.vendor,
                 pairs::station_rule_end::PAIR.vendor,
                 pairs::MAC_INSTALLER,

@@ -38,14 +38,13 @@ use oer_portable_memory_hand_over::{
 #[cfg(target_arch = "riscv32")]
 use oer_portable_memory_placement::Place;
 #[cfg(target_arch = "riscv32")]
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{bus_monitor::Counters, software_interrupt::FromCpu1Irq, system_timer},
-    system::{
-        cores::{Cores, CoresError},
-        platform::{Hart, Hart1Controller, Hart1Grant, LineEnable, Port},
-        root::{Hart1Mail, Hart1Parts, Hart1Work},
-    },
+use oer_soc_espressif_esp32s31_platform::{
+    Hart, Hart1Controller, Hart1Grant, LineEnable, Port,
+    cores::{Cores, CoresError},
+    software_interrupt::FromCpu1Irq,
 };
+#[cfg(target_arch = "riscv32")]
+use oer_soc_espressif_esp32s31_root::{Counters, Hart1Mail, Hart1Parts, Hart1Work, system_timer};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::{Entry, Line, Rests, Rows, Table};
 #[cfg(target_arch = "riscv32")]
@@ -258,7 +257,7 @@ pub struct Hart1Counter(Counters);
 impl Hart1Counter {
     /// Where the hart is now, in a run or at rest.
     pub fn now(&self) -> u32 {
-        self.0.of(Hart::H1)
+        self.0.of(Hart::H1.index())
     }
 }
 
@@ -340,7 +339,6 @@ pub(crate) fn bring_up<S: Second>(
         permit,
         line,
         irq,
-        monitor_clock: _,
         mail,
         work,
     } = parts;
@@ -468,10 +466,8 @@ macro_rules! second {
 #[doc(hidden)]
 pub mod __second {
     pub use oer_portable_memory_placement::Place;
-    pub use oer_soc_espressif_esp32s31_hal::system::{
-        platform::{Hart1Grant, Port},
-        root::{Hart1Mail, Hart1Work},
-    };
+    pub use oer_soc_espressif_esp32s31_platform::{Hart1Grant, Port};
+    pub use oer_soc_espressif_esp32s31_root::{Hart1Mail, Hart1Work};
     pub use oer_soc_espressif_family_platform_runtime::{
         Mailbox, SecondaryHandoff, placed_static, secondary::SecondaryHart, secondary_entry,
     };

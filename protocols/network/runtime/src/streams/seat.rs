@@ -34,6 +34,10 @@ pub struct Seat<'a, 'm, B, const SIZE: usize> {
 
 impl<B, const SIZE: usize> Drop for Seat<'_, '_, B, SIZE> {
     fn drop(&mut self) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "its destructor gives the side away"
+        )]
         if let Some(side) = self.side.take() {
             side.leaves();
             let lanes = side.voice.lanes;

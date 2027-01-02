@@ -15,11 +15,11 @@ on:
     types: [opened, synchronize, reopened, closed]
   push:
     branches: [main]
-  # Once a day, the tip of main: the host, Miri, chip and vendor-run jobs.
+  # Once a day, the tip of main: the host, Miri, chip, vendor-run and passes-history jobs.
   schedule:
     - cron: "17 2 * * *"
-  # A run of main or of a branch started by hand: the host, chip and
-  # vendor-run jobs, or, given a package, its mutants alone.
+  # A run of main or of a branch started by hand: the host, chip,
+  # vendor-run and passes-history jobs, or, given a package, its mutants alone.
   workflow_dispatch:
     inputs:
       mutants-package:
@@ -201,7 +201,7 @@ jobs:
           packages=$(cargo metadata --format-version 1 --no-deps --locked \
             | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
               | select(.manifest_path | test("/protocols/.*/testing/") | not)
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
@@ -217,7 +217,7 @@ jobs:
           libraries() {
             jq -r --argjson image "$image" '.packages[]
               | select(.name | IN($image[]))
-              | select(.manifest_path | test("/examples/|/hil/(images|probes)/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.manifest_path | test("/examples/|/hil/(images|probes)/|/soc/espressif/(esp32s31/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
@@ -226,7 +226,7 @@ jobs:
           # image a pass of its own.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
@@ -356,20 +356,24 @@ jobs:
         if: ${{ !cancelled() }}
         # Named, the shell fails a pipe by its first command: a count that was not made.
         shell: bash
-        run: cargo passes | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cargo passes --whole | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Image reports
         # The text and JSON reports beside each image's ELFs (stack bounds,
         # unresolved sites, reachability, panics, sizes), also when a later
-        # build fails, so a hole's site is read from the run.
+        # build fails, so a hole's site is read from the run. And their pages, with the page of
+        # the passes and `index.html`, which links them all.
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: image-reports
           path: |
+            target/fw/*.html
             target/fw/*/*.txt
             target/fw/*/*.json
+            target/fw/*/*.html
             target/fw/speed/*/*.txt
             target/fw/speed/*/*.json
+            target/fw/speed/*/*.html
             target/fw/probes/*/*.txt
             target/fw/probes/*/*.json
           if-no-files-found: warn
@@ -450,13 +454,15 @@ jobs:
         run: cargo pins fetch --chip esp32s31 $(cargo vendor-run pins)
       - name: The base
         # This job's artifact of the latest run of `main` that has one, this
-        # run's own left out.
+        # run's own left out. Of this repository's `main`: a fork's branch may
+        # have the name too, and its pull request a run here.
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           artifact=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=vendor-run&per_page=100" \
             --jq '[.artifacts[] | select(.expired | not)
-              | select(.workflow_run.head_branch == "main" and .workflow_run.id != ${{ github.run_id }})]
+              | select(.workflow_run.head_branch == "main" and .workflow_run.id != ${{ github.run_id }})
+              | select(.workflow_run.head_repository_id == .workflow_run.repository_id)]
               | first | if . == null then "" else "\(.id) \(.workflow_run.id)" end')
           mkdir -p "$RUNNER_TEMP/base"
           if [ -z "$artifact" ]; then
@@ -488,6 +494,52 @@ jobs:
           cargo pins fetch --chip esp32s31
           cargo vendor-check check provenance --chip esp32s31
           cargo vendor-check check interrupts --chip esp32s31
+
+  passes-history:
+    # Once a day and by hand: what the cases of the passes cost by the merges of main, and which of them
+    # moved one (`cargo passes history`, tools/test/passes/README.md). The newest merge is counted, and where
+    # a case moved since the point before, twelve of those between at the most. The file goes from run to run
+    # as this job's artifact; what is lost of it is counted again from the sources. A report, never a gate: a
+    # failure here is red in the job and not in the run, and the page says of which day its last point is.
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mutants-package == '')
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The whole history: a merge has its number by those before it, and any of them may be counted.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: The history so far
+        # Of the latest run of `main` that has it. Where it cannot be taken nothing is counted and nothing is
+        # handed on, for a history begun anew would stand in its place.
+        id: taken
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo passes history take
+      - name: The newest merge, and the search for those that moved a case
+        # Named, the shell fails a pipe by its first command.
+        shell: bash
+        run: |
+          cargo passes history night 2>&1 | tee "$RUNNER_TEMP/night.txt"
+          grep '^passes:' "$RUNNER_TEMP/night.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: The history and its page
+        # Also where the night broke off: what it had counted is in the file.
+        if: ${{ !cancelled() && steps.taken.outcome == 'success' }}
+        run: cp target/fw/passes-history.html target/passes-history/
+      - name: What the next run takes
+        if: ${{ !cancelled() && steps.taken.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: passes-history
+          path: |
+            target/passes-history/history.jsonl
+            target/passes-history/passes-history.html
+          if-no-files-found: error
 
   passes:
     # What a pull request does to the cost of a pass of the data engine and of a turn of the network: the
@@ -529,7 +581,7 @@ jobs:
         shell: bash
         run: |
           git worktree add --detach target/base HEAD^1
-          cargo passes --against target/base | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo passes --whole --against target/base | tee -a "$GITHUB_STEP_SUMMARY"
   mutants:
     # Mutation testing (tools/README.md, "Mutation testing"): on a pull
     # request, the mutants of its diff in each crate it changes that is

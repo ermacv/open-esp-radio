@@ -23,7 +23,7 @@ oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../../../portable/machine/riscv" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }
 oer-soc-espressif-family-interrupt-table = { path = "../../interrupt-table" }
-# The chip the HAL selects reaches the build script as this package's
+# The chip that its platform selects reaches the build script as this package's
 # `chip` metadata; the fatal path's primitives are its `Platform`.
 oer-soc-espressif-family-contracts-platform = { path = "../../contracts/platform" }
 

@@ -1,27 +1,34 @@
 //! A Wi-Fi station of ours in a network of the stand's router. See the README.
 #![forbid(unsafe_code)]
 
+mod a_set;
 mod beside;
+mod fails;
 mod foreign;
-mod hart;
-pub mod he;
+mod gate;
+mod he;
 mod held;
 mod life;
-pub mod measured;
+mod many;
+mod measured;
+mod names;
 pub mod network;
 mod overlap;
-mod station;
-mod traffic;
-pub mod turns;
+mod pings;
+pub mod station;
+mod turns;
 mod two;
+mod vendors;
 
 use std::time::{Duration, Instant};
 
+use oer_hil_host_echo::link::{OCTETS, first_echo, paced, socket_to};
+use oer_hil_host_echo::traffic;
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, Group, Main, Scenario, check};
+use oer_hil_services_link::{Counts, ReadRefused, Refused};
 use oer_hil_services_station::{
-    Akm, Beacons, Connect, Connected, Counts, Disconnect, Disconnected, EndRadio, LinkStands,
-    Linked, Management, Protection, RadioEnded, ReadRefused, Refused, Request, Security,
-    Transition, Why,
+    Akm, Beacons, Connect, Connected, Disconnect, Disconnected, EndRadio, LinkStands, Linked,
+    Management, Protection, RadioEnded, Security, Transition, Why,
 };
 use oer_lab_records::laptop::SERVED_ADDRESS;
 use oer_lab_records::router::{
@@ -33,14 +40,22 @@ use oer_protocols_ieee80211_wire::security::overriding::RsnVariant;
 use serde_json::json;
 
 pub use crate::beside::main as beside_others;
+pub use crate::fails::main as fails;
+pub use crate::gate::{main as gate, of_he as gate_of_he};
 pub use crate::he::main as he;
 pub use crate::held::main as he_held;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;
 pub use crate::two::{main as he_two, of_the_vendors as he_two_vendors, with_a_phone as he_phone};
+pub use crate::vendors::main as gate_of_the_vendors;
 
-const CASES: [Case; 10] = [
+const CASES: [Case; 13] = [
+    Case {
+        name: "echoed",
+        within: Duration::from_secs(240),
+        run: echoed,
+    },
     Case {
         name: "wpa2",
         within: Duration::from_secs(240),
@@ -72,9 +87,19 @@ const CASES: [Case; 10] = [
         run: traffic,
     },
     Case {
+        name: "a-silent-peer",
+        within: Duration::from_secs(300),
+        run: a_silent_peer,
+    },
+    Case {
         name: "again",
         within: Duration::from_secs(240),
         run: again,
+    },
+    Case {
+        name: "answers-as-it-comes-back",
+        within: Duration::from_secs(300),
+        run: answers_as_it_comes_back,
     },
     Case {
         name: "five-minutes",
@@ -201,6 +226,19 @@ const SPEED: [Case; 9] = [
     },
 ];
 
+/// Of an image whose echo hears groups of hosts.
+const GROUPS: [Case; 1] = [Case {
+    name: "groups",
+    within: Duration::from_secs(240),
+    run: groups,
+}];
+
+/// The services of an image of a station: the link's and its own.
+pub(crate) const KEYS: [&[oer_protocols_host_link_wire::Key]; 2] = [
+    oer_hil_services_link::Request::KEYS,
+    oer_hil_services_station::Request::KEYS,
+];
+
 /// How long a link, an address and a network that is not to be come take at the most.
 const LINK: Duration = Duration::from_secs(20);
 const GIVES_UP: Duration = Duration::from_secs(60);
@@ -228,12 +266,16 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
         At40::Judged => &AT_40,
         At40::Told => &AT_40_TOLD,
     };
-    let scenario = Scenario::new(name, image, &[Request::KEYS]).using_air_exclusively();
+    let scenario = Scenario::new(name, image, &KEYS).using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &[])], &a_set::CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &[])], &many::OF_HT).leasing(&network::WIDE_NEEDS),
+            Group::built(&[("dut", &["names"])], &names::CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &["groups"])], &GROUPS).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["near"])], &overlap::FOREIGN).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["speed", "near"])], &foreign::CASES)
@@ -242,6 +284,16 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
             Group::built(&[("dut", &["speed"])], at_40).leasing(&network::HEARD_NEEDS),
         ],
     )
+}
+
+/// What the station echoes, by the measures that the image of both roles has too. Told.
+fn echoed(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    in_a_network(cx)?;
+    let address = leases(cx, LINK)?;
+    let told = oer_hil_host_echo::link::echoes(std::net::Ipv4Addr::UNSPECIFIED, address)?;
+    cx.measure("echoed", told);
+    leaves(cx)?;
+    ends(cx)
 }
 
 /// By WPA2: a wrong password first, which ends as one, then the right one.
@@ -296,7 +348,7 @@ fn identified(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("it is protected so: {:?}", linked.protection),
     )?;
     let address = leases(cx, LINK)?;
-    traffic::answers(cx, "by-its-identifier", address)?;
+    pings::answers(cx, "by-its-identifier", address)?;
     leaves(cx)
 }
 
@@ -356,9 +408,54 @@ fn overriding(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
 }
 
+/// The station goes while it echoes, by its leave and by its radio's end, four times each in one boot, and comes back. It
+/// has its address yet, and answers of it wait as it is linked: it asks for its neighbor in its first moment, which the
+/// access point may not let pass yet. It answers all the same within half a second.
+fn answers_as_it_comes_back(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// The lab's own look and a lone echo among it.
+    const SOON: Duration = Duration::from_millis(500);
+    /// How long it echoes until it goes, and how long this host goes on behind that.
+    const ECHOES: Duration = Duration::from_secs(1);
+    const ON: Duration = Duration::from_millis(500);
+    let network = Network::served(cx, RouterSecurity::Wpa3)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    joins(cx, LINK)?;
+    let address = leases(cx, LINK)?;
+    let first = first_echo(address, LINK)?;
+    let socket = socket_to(address)?;
+    let mut took = Vec::new();
+    for radio_ends in [false, false, false, false, true, true, true, true] {
+        std::thread::scope(|scope| {
+            scope.spawn(|| paced(&socket, (20_000_000, OCTETS), ECHOES.saturating_add(ON)));
+            std::thread::sleep(ECHOES);
+            if radio_ends { ends(cx) } else { leaves(cx) }
+        })?;
+        if radio_ends {
+            // The radio's end forgot the network too.
+            names(cx, &network, Security::Wpa3, network.passphrase())?;
+        }
+        joins(cx, LINK)?;
+        took.push(first_echo(address, LINK)?);
+    }
+    let ms: Vec<_> = took.iter().map(Duration::as_millis).collect();
+    cx.measure(
+        "ms-from-the-link-to-an-echo",
+        json!({ "first": first.as_millis(), "again": ms }),
+    );
+    leaves(cx)?;
+    check(
+        took.iter().all(|took| *took <= SOON),
+        format!("it answers so many ms behind its link: {ms:?}"),
+    )
+}
+
 /// A network of WPA2 and WPA3 says that its transition is over: the station, whose profile takes both, comes by the
 /// pre-shared key no more, where the same name offers nothing else. One that says nothing of it is joined so.
+///
+/// The station that takes both asks the network of both with protection of management frames that it can and does
+/// not require, and has it (Wi-Fi Alliance, WPA3 Specification 4.0, 2.3).
 fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let mut is_heard = false;
     for (said, expected) in [
         (PersonalTransition::Open, Transition::Unsaid),
         (PersonalTransition::Over, Transition::Over),
@@ -367,20 +464,41 @@ fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let of = |what: &str| format!("{said:?}-{what}").to_lowercase();
         network.joined_by(cx, &of("both"), mixed(RsnOverriding::Without, said))?;
         names(cx, &network, Security::Wpa2AndWpa3, network.passphrase())?;
+        let ear = network::Listens::to_a_joining(cx, &of("both.pcap"))?;
         let first = joins(cx, LINK)?;
-        let told = stands(cx)?.transition;
+        let stood = stands(cx)?;
+        let told = stood.transition;
+        let asked = ear.ends(Eui48::new(stood.own))?;
+        is_heard |= asked.request.is_some();
+        let asks = asked.capabilities.map(|said| (said.mfpc(), said.mfpr()));
         leaves(cx)?;
         let alone = RouterSecurity::Wpa2(ManagementProtection::Offered);
         network.joined_by(cx, &of("wpa2-alone"), alone)?;
         let then = cx.device(DUT)?.call(Connect, GIVES_UP)?;
         cx.measure(
             of("transition"),
-            json!({ "first": format!("{first:?}"), "told": format!("{told:?}"), "then": format!("{then:?}") }),
+            json!({
+                "first": format!("{first:?}"),
+                "asked": asked,
+                "protection-can-and-requires": asks,
+                "told": format!("{told:?}"),
+                "then": format!("{then:?}"),
+            }),
         );
         check(
-            matches!(first.protection, Protection::Rsn { akm: Akm::Sae, .. }),
+            first.protection
+                == Protection::Rsn {
+                    akm: Akm::Sae,
+                    management: Management::Protected,
+                },
             format!("a network of both is joined so: {:?}", first.protection),
         )?;
+        if asked.request.is_some() {
+            check(
+                asks == Some((true, false)),
+                format!("its request says that it can and that it requires: {asks:?}"),
+            )?;
+        }
         check(told == expected, format!("the station heard {told:?}"))?;
         let by_the_key = matches!(
             then,
@@ -403,7 +521,14 @@ fn transition_over(cx: &mut Cx<'_>) -> Result<(), Failure> {
             )?,
         }
     }
-    Ok(())
+    if is_heard {
+        Ok(())
+    } else {
+        Err(Failure::NotJudged(
+            Cause::Evidence,
+            "the ear missed both requests".into(),
+        ))
+    }
 }
 
 fn joined_by(
@@ -486,7 +611,7 @@ fn joined_by(
 fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (_network, _) = in_a_network(cx)?;
     let address = leases(cx, LINK)?;
-    let answered = traffic::pings(cx, "pings", address)?;
+    let answered = pings::pings(cx, "pings", address)?;
     let datagrams = traffic::datagrams(address)?;
     let took = traffic::stream(address, STREAM)?;
     let lost = refused(cx)?;
@@ -512,6 +637,51 @@ fn traffic(cx: &mut Cx<'_>) -> Result<(), Failure> {
     none_lost(&lost)
 }
 
+/// How long the peer of a connection says nothing: longer than the image takes to find one gone, 25 s, and shorter than
+/// it waits for one to speak, 60 s.
+const SAYS_NOTHING: Duration = Duration::from_secs(40);
+/// How long the router drops what is the device's: the end comes by the router's own time, before the next connection.
+const UNREACHED: Duration = Duration::from_secs(35);
+/// How long the echo of a connection may take whose seat is free: the device's server has one.
+const HAS_A_SEAT: Duration = Duration::from_secs(5);
+
+/// The device asks this host's TCP whether it lives (RFC 9293, 3.8.4). One that answers keeps its connection, however
+/// long nobody says anything; one that has gone without a word loses it, and the next has its seat.
+fn a_silent_peer(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = in_a_network(cx)?;
+    let address = leases(cx, LINK)?;
+    let mut talk = traffic::Talk::begin(address)?;
+    let ms = |took: std::io::Result<Duration>| match took {
+        Ok(took) => json!(took.as_millis()),
+        Err(error) => json!(format!("{:?}", error.kind())),
+    };
+    let first = talk.echoes();
+    std::thread::sleep(SAYS_NOTHING);
+    let still = talk.echoes();
+    network.unreaches(cx, address, UNREACHED)?;
+    std::thread::sleep(SAYS_NOTHING);
+    let next = traffic::Talk::begin(address)?.echoes();
+    let gone = talk.echoes();
+    network.reaches(cx)?;
+    let (kept, seated, ended) = (
+        still.is_ok(),
+        next.as_ref().is_ok_and(|took| *took < HAS_A_SEAT),
+        gone.as_ref()
+            .is_err_and(|error| error.kind() == std::io::ErrorKind::ConnectionReset),
+    );
+    cx.measure(
+        "a-silent-peer",
+        json!({
+            "first_ms": ms(first), "after_silence_ms": ms(still),
+            "next_connection_ms": ms(next), "the_one_that_went": ms(gone),
+        }),
+    );
+    check(kept, "a peer that answers lost its connection")?;
+    check(seated, "the connection of a peer that went kept its seat")?;
+    check(ended, "the connection of a peer that went lives yet")?;
+    leaves(cx)
+}
+
 /// A link that ends and is made again; then the radio's end, and its second start.
 fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (network, first) = in_a_network(cx)?;
@@ -524,7 +694,7 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let second = joins(cx, LINK)?;
     check(second == first, format!("{second:?} behind {first:?}"))?;
     let behind = leases(cx, LINK)?;
-    traffic::answers(cx, "behind-a-disconnect", behind)?;
+    pings::answers(cx, "behind-a-disconnect", behind)?;
     ends(cx)?;
     // The radio's end forgot the network too.
     names(cx, &network, Security::Wpa3, network.passphrase())?;
@@ -535,7 +705,7 @@ fn again(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     let last = leases(cx, LINK)?;
     check(last == address, "the router leased another address")?;
-    traffic::answers(cx, "behind-the-radios-end", last)?;
+    pings::answers(cx, "behind-the-radios-end", last)?;
     leaves(cx)
 }
 
@@ -575,6 +745,19 @@ fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ends(cx)
 }
 
+/// This host is the access point by the laptop's radio: what it sends to a group goes to the group's station address on the
+/// air, and the station's radio hears it or does not. What the station sends to one comes here.
+fn groups(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, serves) = Network::of_the_laptop(cx)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    joins(cx, LINK)?;
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
+    let heard = oer_hil_host_echo::groups::both_ways(cx, SERVED_ADDRESS, address);
+    leaves(cx)?;
+    serves.end(ANSWER)?;
+    heard
+}
+
 /// The laptop's network, which protects its beacons and renews their key three times while the laptop pings the
 /// station a hundred times: the station reads them by the network's key, and the link never falls.
 ///
@@ -589,7 +772,7 @@ fn protected_beacons(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
     let before = stands(cx)?;
     let heard = listens.ends(Eui48::new(before.own))?;
-    let answered = traffic::of_the_laptop(cx, "laptop-pings", address)?;
+    let answered = pings::of_the_laptop(cx, "laptop-pings", address)?;
     let now = stands(cx)?;
     cx.measure(
         "protected-beacons",
@@ -633,7 +816,8 @@ fn in_a_network(cx: &mut Cx<'_>) -> Result<(Network, Linked), Failure> {
     Ok((network, linked))
 }
 
-fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// Its Disconnect ends.
+pub fn leaves(cx: &mut Cx<'_>) -> Result<(), Failure> {
     leaves_at(cx, DUT)
 }
 

@@ -12,7 +12,7 @@
 use core::num::NonZeroU16;
 
 use oer_ip_espressif_fe_block::pbus::ForceTest;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address;
 
 /// Where a wait ran out: the procedure, or the parent whose wait it is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -179,7 +179,7 @@ pub enum Transaction {
     AnalogBus(Address),
     /// The analog master's host stayed busy after its reset pulse: the
     /// host.
-    MasterReset(oer_soc_espressif_esp32s31_hal::analog_i2c::Host),
+    MasterReset(oer_soc_espressif_esp32s31_root::analog_i2c::Host),
     /// The RFPLL's calibration did not report its lock within its poll;
     /// the procedure went on, as the vendor's does.
     RfpllLock,
@@ -311,7 +311,7 @@ pub struct BusyMaster {
     /// [`WaitSite::RegistrationMasterReset`], where the radio was down before it, or
     /// [`WaitSite::WakeMasterReset`], where RF alone was closed.
     pub site: WaitSite,
-    pub host: oer_soc_espressif_esp32s31_hal::analog_i2c::Host,
+    pub host: oer_soc_espressif_esp32s31_root::analog_i2c::Host,
 }
 
 /// The analog master as the registration and each wake since found it.
@@ -399,7 +399,7 @@ impl PhyRecord {
     pub(crate) fn master_found_busy(
         &mut self,
         site: WaitSite,
-        host: oer_soc_espressif_esp32s31_hal::analog_i2c::Host,
+        host: oer_soc_espressif_esp32s31_root::analog_i2c::Host,
     ) {
         self.master = MasterFound::Busy {
             last: BusyMaster { site, host },

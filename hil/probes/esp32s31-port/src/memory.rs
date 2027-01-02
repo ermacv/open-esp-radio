@@ -35,6 +35,7 @@ use oer_protocols_ieee80211_core_datapath::{
 };
 use oer_protocols_ieee80211_core_roles_ap::machine::AP_FRAME_CAPACITY;
 use oer_protocols_ieee80211_core_upper_mac::fragmentation::{FragmentContext, LEAST_CONTEXTS};
+use oer_protocols_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 use oer_protocols_ieee80211_wire::{
     beacon::{AP_BEACON_CAPACITY, AP_PROBE_RESPONSE_CAPACITY},
     data::DataHeaderTemplate,
@@ -50,11 +51,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     units_per_interrupt,
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
-use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::{layouts::DmaWindow, system::cycles::CycleCounter};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets};
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 use oer_soc_espressif_family_interrupt_table::Closed;
 use oer_soc_espressif_family_platform_runtime::{Name, name};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Room};
 
 use crate::ends::{Net, Steady};
 use crate::image::OfPort;
@@ -111,18 +112,18 @@ const _: () = {
 oer_portable_memory_dma::arena! {
     /// The port's buffers, of both sides.
     pub(crate) PortBuffers: window DmaWindow, count 64, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "port_probe_buffers", for OfBuffers;
 }
 #[cfg(feature = "long-aggregates")]
 oer_portable_memory_dma::arena! {
     /// The same of the build with many.
     pub(crate) PortBuffers: window DmaWindow, count 171, size 1_664, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "port_probe_buffers", for OfBuffers;
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "port_probe_buffers", for OfBuffers;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static RX_TABLE: RxDescriptors<DmaWindow, RING> = zeroed in block "port_probe_rx_table", for OfRxTable;
 }
-oer_soc_espressif_esp32s31_hal::dma_static! {
+oer_soc_espressif_esp32s31_root::dma_static! {
     static TX_TABLE: TxTable<DmaWindow, BUFFERS> = zeroed in block "port_probe_tx_table", for OfTxTable;
 }
 
@@ -166,6 +167,7 @@ impl<'e> PortTypes for Types<'e> {
     type Notify = crate::image::DataNotify;
     type Platform = crate::radio::Sources;
     type Targets = PhyTargets;
+    type Failure = PassFailed;
     const UNITS_PER_INTERRUPT: RxUnitsPerInterrupt =
         units_per_interrupt::<RING, { crate::role::WINDOW }>();
 }
@@ -410,6 +412,14 @@ pub(crate) struct Words {
 /// The ring's parts while it is not published.
 type RingParts = RxRingParts<PortBuffers, PLACE, RING, WifiRxDmaRegisters>;
 
+/// The buffers of the frames, and the two descriptor tables: the address of each and its octets.
+pub(crate) fn of_the_hardware() -> ([usize; 2], [[usize; 2]; 2]) {
+    fn lies<T>(at: &'static T) -> [usize; 2] {
+        [core::ptr::from_ref(at).expose_provenance(), size_of::<T>()]
+    }
+    (lies(PortBuffers::PLACE), [lies(&RX_TABLE), lies(&TX_TABLE)])
+}
+
 /// The ring at rest.
 pub(crate) type RingAtRest = RingRest<PortBuffers, PLACE, RING, ChipPlaces>;
 /// Its server at rest.
@@ -418,7 +428,7 @@ pub(crate) type ServerAtRest = <RxParts as ReceiveSide>::Resting;
 /// What the port is built over, taken at the program's start, so that nothing behind it can miss a place.
 pub(crate) struct Memory {
     pub(crate) seen: MacSeen,
-    pub(crate) link: PortLink<crate::image::DataNotify>,
+    pub(crate) link: PortLink<crate::image::DataNotify, PassFailed>,
     /// The ring at rest, and its server.
     pub(crate) ring: RingAtRest,
     pub(crate) at: ServerAtRest,
@@ -449,7 +459,7 @@ impl Memory {
         rights: Places<OfPort>,
         walker: WifiRxDmaRegisters,
         seen: MacSeen,
-        link: PortLink<crate::image::DataNotify>,
+        link: PortLink<crate::image::DataNotify, PassFailed>,
         cycles: CycleCounter,
         notify: impl Fn() -> Radio,
         (network, identity): (&'static mut MaybeUninit<Network>, &Identity),

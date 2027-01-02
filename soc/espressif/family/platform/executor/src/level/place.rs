@@ -23,6 +23,8 @@
 //!   [`wake_data`](LevelPlace::wake_data), the word of a level waker.
 
 use core::cell::{Cell, UnsafeCell};
+use core::convert::Infallible;
+use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::pin::Pin;
 use core::task::{Context, Poll};
@@ -34,6 +36,104 @@ use oer_portable_memory_hand_over::{WakingSpscQueue, WakingSpscReceiver, WakingS
 
 /// The most of a start or of an output that crosses a level: two machine words.
 const CROSSES: usize = 2 * size_of::<usize>();
+
+/// Whether a level task ends, and with what: [`Returns`] or [`Never`]. The place of one that ends has the hand-over of its
+/// output, and that of one that never does has none.
+pub trait End: 'static {
+    /// What the task's future returns.
+    type Output: Send + 'static;
+    /// The hand-over in the task's place.
+    #[doc(hidden)]
+    type Lane: Lane<Self::Output>;
+}
+
+/// A level task that ends with a `T`, which crosses from the entry to the owner, as a start does.
+pub struct Returns<T>(PhantomData<fn() -> T>);
+
+/// A level task that never ends.
+pub enum Never {}
+
+impl<T: Send + 'static> End for Returns<T> {
+    type Output = T;
+    type Lane = WakingSpscQueue<T, 1>;
+}
+
+impl End for Never {
+    type Output = Infallible;
+    type Lane = NoLane;
+}
+
+/// The hand-over of a level task's output. Nobody outside has a name for this trait, so its two ends are what this file
+/// says: one shares nothing with the other that a preemption between them would break.
+#[doc(hidden)]
+pub trait Lane<T>: Sized + 'static {
+    /// The entry's end.
+    type Entry;
+    /// The owner's.
+    type Owner;
+    /// Empty.
+    fn new() -> Self;
+    /// Both ends.
+    fn split(&'static mut self) -> (Self::Entry, Self::Owner);
+    /// The output goes to the owner. The lane is empty: one output a start, and a start empties it first.
+    fn sends(entry: &mut Self::Entry, output: T);
+    /// An output that nobody took is let go.
+    fn empties(owner: &mut Self::Owner);
+}
+
+impl<T: 'static> Lane<T> for WakingSpscQueue<T, 1> {
+    type Entry = WakingSpscSender<'static, T, 1>;
+    type Owner = WakingSpscReceiver<'static, T, 1>;
+
+    fn new() -> Self {
+        Self::new()
+    }
+
+    fn split(&'static mut self) -> (Self::Entry, Self::Owner) {
+        self.split()
+    }
+
+    fn sends(entry: &mut Self::Entry, output: T) {
+        if let Some(permit) = entry.try_reserve() {
+            permit.send(output);
+        }
+    }
+
+    fn empties(owner: &mut Self::Owner) {
+        while owner.try_receive().is_some() {}
+    }
+}
+
+/// That of a task that never ends: there is none.
+#[doc(hidden)]
+pub struct NoLane;
+
+impl Lane<Infallible> for NoLane {
+    type Entry = ();
+    type Owner = ();
+
+    fn new() -> Self {
+        Self
+    }
+
+    fn split(&'static mut self) -> ((), ()) {
+        ((), ())
+    }
+
+    fn sends((): &mut (), output: Infallible) {
+        match output {}
+    }
+
+    fn empties((): &mut ()) {}
+}
+
+/// The hand-over of host `H`'s end.
+type LaneOf<H> = <<H as LevelHost>::End as End>::Lane;
+/// What `H`'s future returns.
+type OutputOf<H> = <<H as LevelHost>::End as End>::Output;
+/// The entry's and the owner's end of the hand-over.
+type EntryOf<H> = <LaneOf<H> as Lane<OutputOf<H>>>::Entry;
+type OwnerOf<H> = <LaneOf<H> as Lane<OutputOf<H>>>::Owner;
 
 /// What a level task's place holds now. An ended task's output is in the end's
 /// hand-over.
@@ -57,7 +157,8 @@ pub struct LevelPlace<H: LevelHost> {
     stage: Cell<Stage<H::Start>>,
     future: UnsafeCell<MaybeUninit<H::Future>>,
     bound: UnsafeCell<MaybeUninit<BoundLine<H>>>,
-    end: UnsafeCell<WakingSpscQueue<H::Output, 1>>,
+    /// Written by the bind.
+    end: UnsafeCell<MaybeUninit<LaneOf<H>>>,
 }
 
 /// What the bind writes, once. The pend is the first: its address is a level waker's word.
@@ -65,7 +166,7 @@ pub struct LevelPlace<H: LevelHost> {
 struct BoundLine<H: LevelHost> {
     pend: PendOf<H>,
     /// The entry's end of the end's hand-over.
-    sender: WakingSpscSender<'static, H::Output, 1>,
+    sender: EntryOf<H>,
 }
 
 /// The pend of host `H`'s line.
@@ -77,7 +178,7 @@ type PendOf<H> = <<H as LevelHost>::Binding as Wakes>::LevelPend;
 // disabled, never both; the bound line written by the bind once, before any
 // other use: its pend is only read after that, from any context (`P: Sync`), its
 // sender is the entry's alone; the end
-// split once by the bind, its receiver the owner's.
+// written and split once by the bind, its receiver the owner's.
 // The start and the output cross between the entry and the owner (`Send`, by
 // `LevelHost`), the pend is shared (`Sync`, by `TaskLinePend`). The future is
 // made and polled by the entry alone, and dropped by it or, unfinished, by the owner's handle on the
@@ -95,7 +196,7 @@ impl<H: LevelHost> Default for LevelPlace<H> {
 /// in its owner's place; neither `Copy` nor `Clone`.
 pub struct LevelOwner<H: LevelHost> {
     place: &'static LevelPlace<H>,
-    end: WakingSpscReceiver<'static, H::Output, 1>,
+    end: OwnerOf<H>,
 }
 
 impl<H: LevelHost> LevelPlace<H> {
@@ -105,7 +206,7 @@ impl<H: LevelHost> LevelPlace<H> {
             if align_of::<BoundLine<H>>() < 2 {
                 panic!("a bound line is aligned to two: a level waker's word is even")
             }
-            if size_of::<H::Start>() > CROSSES || size_of::<H::Output>() > CROSSES {
+            if size_of::<H::Start>() > CROSSES || size_of::<OutputOf<H>>() > CROSSES {
                 panic!(
                     "a level task's start and its output are two words at most: a larger one stays in \
                      its place and crosses as the place's handle (`placement::Occupied`)"
@@ -116,7 +217,7 @@ impl<H: LevelHost> LevelPlace<H> {
             stage: Cell::new(Stage::Empty),
             future: UnsafeCell::new(MaybeUninit::uninit()),
             bound: UnsafeCell::new(MaybeUninit::uninit()),
-            end: UnsafeCell::new(WakingSpscQueue::new()),
+            end: UnsafeCell::new(MaybeUninit::uninit()),
         }
     }
 
@@ -132,7 +233,7 @@ impl<H: LevelHost> LevelPlace<H> {
         let bound = unsafe { &mut *self.bound.get() };
         // SAFETY: the same, for the end's channel.
         let channel = unsafe { &mut *self.end.get() };
-        let (sender, end) = channel.split();
+        let (sender, end) = channel.write(<LaneOf<H>>::new()).split();
         bound.write(BoundLine { pend, sender });
         LevelOwner { place: self, end }
     }
@@ -154,7 +255,7 @@ impl<H: LevelHost> LevelPlace<H> {
     pub(super) unsafe fn enter(
         &'static self,
         make: impl FnOnce(H::Start) -> H::Future,
-        poll: impl FnOnce(Pin<&mut H::Future>) -> Poll<H::Output>,
+        poll: impl FnOnce(Pin<&mut H::Future>) -> Poll<OutputOf<H>>,
     ) {
         let slot = match self.stage.replace(Stage::Running) {
             Stage::Started(start) => Slot::Started(start),
@@ -173,12 +274,8 @@ impl<H: LevelHost> LevelPlace<H> {
         unsafe {
             turn(&self.future, slot, make, poll, |output| {
                 self.stage.set(Stage::Ended);
-                // The end's sender is the entry's alone. Its place is free: one
-                // output a start, and a start empties the place first, the
-                // hand-over with it.
-                if let Some(permit) = sender.try_reserve() {
-                    permit.send(output);
-                }
+                // The end's sender is the entry's alone.
+                <LaneOf<H>>::sends(sender, output);
             })
         };
     }
@@ -201,7 +298,7 @@ impl<H: LevelHost> LevelOwner<H> {
             Stage::Running => unsafe { let_go(&self.place.future) },
             Stage::Empty | Stage::Ended => {}
         }
-        while self.end.try_receive().is_some() {}
+        <LaneOf<H>>::empties(&mut self.end);
     }
 
     /// Write `start` into the place, which is empty. The task's line is enabled by its holder after this.
@@ -212,9 +309,11 @@ impl<H: LevelHost> LevelOwner<H> {
     pub unsafe fn start(&mut self, start: H::Start) {
         self.place.stage.set(Stage::Started(start));
     }
+}
 
+impl<T: Send + 'static, H: LevelHost<End = Returns<T>>> LevelOwner<H> {
     /// The output of the task whose future returned; until then `cx` hears of it. It is given once a start.
-    pub fn poll_ended(&mut self, cx: &mut Context<'_>) -> Poll<H::Output> {
+    pub fn poll_ended(&mut self, cx: &mut Context<'_>) -> Poll<T> {
         loop {
             if let Some(output) = self.end.try_receive() {
                 return Poll::Ready(output);

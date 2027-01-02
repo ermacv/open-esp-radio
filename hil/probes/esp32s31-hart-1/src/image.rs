@@ -36,14 +36,12 @@ use oer_soc_espressif_esp32s31_composition::{
     start::{Alarm0, Chip, First, StartFault, SystemClock, Time, Timer, Wake0, program_fault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_hal::peripherals::{
-    software_interrupt::FromCpu3,
-    system_timer::{SystimerAlarm0, SystimerAlarm1},
-};
-use oer_soc_espressif_esp32s31_hal::system::{
+use oer_soc_espressif_esp32s31_platform::software_interrupt::FromCpu3;
+use oer_soc_espressif_esp32s31_platform::{
+    Hart, Port, SecondaryHart,
     cores::{Cores, CoresError},
-    platform::{Hart, Port, SecondaryHart},
 };
+use oer_soc_espressif_esp32s31_root::system_timer::{SystimerAlarm0, SystimerAlarm1};
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 use oer_soc_espressif_family_platform_executor::{
     self as executor, HartAlarm, Root, Waits, level::OwnLevel,
@@ -71,7 +69,7 @@ oer_soc_espressif_family_interrupt_table::interrupt_table! {
         ..oer_soc_espressif_family_platform_runtime::interrupts::LINES
     },
     handler_attributes: [];
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; door: 2; beside: 3; level: 4; }
     /// The task that hart 1 wakes.
     level: LevelToken = TaskPart => LevelTask, line 20, context level, hart 0, Task;

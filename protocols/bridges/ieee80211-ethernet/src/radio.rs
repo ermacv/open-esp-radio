@@ -63,7 +63,7 @@ type FromNetwork<
 
 /// What the network's end knows of a peer's link.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Told {
+pub(crate) enum Told {
     /// All: it read the last change.
     All,
     /// The last change is in the lane.
@@ -81,6 +81,31 @@ enum Lacked {
     /// A place to copy into.
     Place,
     Both,
+}
+
+/// What waits at the network.
+enum Waits {
+    /// Nothing, for any peer: what a pass over a silent network finds, and looks no further.
+    Nothing,
+    /// For these, by priority.
+    For([Peers; PRIORITIES]),
+}
+
+impl Waits {
+    /// Something waits for `peers` too, of `priority`.
+    fn mark(&mut self, priority: WmmUserPriority, peers: Peers) {
+        match self {
+            Self::Nothing => {
+                let mut all = [Peers::NONE; PRIORITIES];
+                *at(priority).slot(&mut all) = peers;
+                *self = Self::For(all);
+            }
+            Self::For(all) => {
+                let waits = at(priority).slot(all);
+                *waits = waits.and(peers);
+            }
+        }
+    }
 }
 
 /// Whether the network gives places to copy into.
@@ -210,8 +235,10 @@ pub struct Radio<
     marked: &'p N,
     /// What waits by priority, taken from the marks and not yet by the engine: never dropped, but
     /// held while a change of the peer's link is not read.
-    waits: [Peers; PRIORITIES],
-    links: [Told; PEERS],
+    waits: Waits,
+    links: &'p mut [Told; PEERS],
+    /// Of them those that are [`Told::Here`], so that a pass looks at no peer's link for it: there is seldom one.
+    untold: Peers,
     lacked: Cell<Lacked>,
     stands: PhantomData<fn() -> H>,
 }
@@ -237,7 +264,7 @@ impl<
         place: &'p mut MaybeUninit<Self>,
         (lane, units, empty): ToNetwork<'p, B, L, C, PEERS, MSDU, UNITS, COPIES, LANE, N, M>,
         (answers, places): FromNetwork<'p, B, C, PEERS, MSDU, BUFFERS, COPIES, N>,
-        (marks, marked): (Marked<'p>, &'p N),
+        (marks, marked, links): (Marked<'p>, &'p N, &'p mut [Told; PEERS]),
     ) -> &'p mut Self {
         place.write(Self {
             lane,
@@ -251,8 +278,9 @@ impl<
             counted: Counted::default(),
             marks,
             marked,
-            waits: [Peers::NONE; PRIORITIES],
-            links: [Told::All; PEERS],
+            waits: Waits::Nothing,
+            links,
+            untold: Peers::NONE,
             lacked: Cell::new(Lacked::Nothing),
             stands: PhantomData,
         })
@@ -295,13 +323,8 @@ impl<
     /// with one of the new: a bit too many, for which the engine lends a buffer that comes back
     /// unused.
     fn look(&mut self) {
-        for (waits, marks) in self.waits.iter_mut().zip(&mut self.marks.waits) {
-            *waits = waits.and(marks.take());
-        }
-        // What it gave before it said so is in the lane.
-        if self.marks.closed.take() == Said::It {
-            self.network = Network::Closed;
-            self.hold_places();
+        if self.marks.any.take() == Said::It {
+            self.take_marks();
         }
         if self.network == Network::Closed {
             while let Some(cell) = self.empty.try_reserve()
@@ -310,10 +333,24 @@ impl<
                 cell.send(place);
             }
         }
+    }
+
+    fn take_marks(&mut self) {
+        for (priority, marks) in WmmUserPriority::ALL.into_iter().zip(&mut self.marks.waits) {
+            let marked = marks.take();
+            if !marked.is_none() {
+                self.waits.mark(priority, marked);
+            }
+        }
+        // What it gave before it said so is in the lane.
+        if self.marks.closed.take() == Said::It {
+            self.network = Network::Closed;
+            self.hold_places();
+        }
         for peer in self.marks.read.take().each() {
-            match peer.index().read(&self.links) {
+            match peer.index().read(self.links) {
                 Told::Behind(station) => self.tell(peer, station),
-                Told::InLane | Told::All => *peer.index().slot(&mut self.links) = Told::All,
+                Told::InLane | Told::All => *peer.index().slot(self.links) = Told::All,
                 Told::Here(_) => {}
             }
         }
@@ -321,15 +358,15 @@ impl<
 
     /// Whether the network has read the last change of `peer`'s link.
     fn is_read(&self, peer: Peer<PEERS>) -> bool {
-        peer.index().read(&self.links) == Told::All
+        peer.index().read(self.links) == Told::All
     }
 
     /// The link of `peer` changed.
     fn change(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
-        match peer.index().read(&self.links) {
+        match peer.index().read(self.links) {
             Told::All => self.tell(peer, station),
             Told::InLane | Told::Behind(_) => {
-                *peer.index().slot(&mut self.links) = Told::Behind(station);
+                *peer.index().slot(self.links) = Told::Behind(station);
             }
             Told::Here(_) => self.tell(peer, station),
         }
@@ -365,12 +402,16 @@ impl<
 
     /// Put the change in the lane, where `peer` has none; it stays here where the lane has no cell.
     fn tell(&mut self, peer: Peer<PEERS>, station: Option<Station>) {
-        *peer.index().slot(&mut self.links) = match self.lane.try_reserve() {
+        *peer.index().slot(self.links) = match self.lane.try_reserve() {
             Some(cell) => {
                 cell.send(Down::Link { peer, to: station });
+                self.untold = self.untold.without(Peers::one(peer));
                 Told::InLane
             }
-            None => Told::Here(station),
+            None => {
+                self.untold = self.untold.and(Peers::one(peer));
+                Told::Here(station)
+            }
         };
     }
 }
@@ -545,24 +586,34 @@ impl<
         self.change(peer, None);
     }
 
-    fn raised(&mut self) -> QueueSet<PEERS> {
+    fn raised(&mut self, into: &mut QueueSet<PEERS>) {
         self.look();
-        for peer in Peer::every() {
-            if let Told::Here(station) = peer.index().read(&self.links) {
+        for peer in self.untold.each() {
+            if let Told::Here(station) = peer.index().read(self.links) {
                 self.tell(peer, station);
             }
         }
-        let mut raised = QueueSet::EMPTY;
+        let Waits::For(mut all) = core::mem::replace(&mut self.waits, Waits::Nothing) else {
+            return;
+        };
+        let mut left = Peers::NONE;
         for priority in WmmUserPriority::ALL {
-            let waits = at(priority).read(&self.waits);
+            let waits = at(priority).slot(&mut all);
+            // Of eight priorities seldom more than one has something.
+            if waits.is_none() {
+                continue;
+            }
             let mut goes = Peers::NONE;
             for peer in waits.each().filter(|peer| self.is_read(*peer)) {
-                raised.insert(QueueId::new(peer, priority));
+                into.insert(QueueId::new(peer, priority));
                 goes = goes.and(Peers::one(peer));
             }
-            *at(priority).slot(&mut self.waits) = waits.without(goes);
+            *waits = waits.without(goes);
+            left = left.and(*waits);
         }
-        raised
+        if !left.is_none() {
+            self.waits = Waits::For(all);
+        }
     }
 
     fn way(&mut self, _: Peer<PEERS>) -> GrantWay<Self::Way<'_>> {
@@ -573,7 +624,9 @@ impl<
     }
 
     fn answer(&mut self) -> Option<Answer<B, PEERS, MSDU>> {
-        self.answers.try_receive()
+        let answer = self.answers.next_held()?.take();
+        self.answers.tell_room();
+        Some(answer)
     }
 }
 
@@ -598,7 +651,9 @@ impl<
         self.marked.register(cx);
         self.look();
         let goes = |waits: &Peers| waits.each().any(|peer| self.is_read(peer));
-        if self.waits.iter().any(goes) {
+        if let Waits::For(all) = &self.waits
+            && all.iter().any(goes)
+        {
             Poll::Ready(())
         } else {
             answered

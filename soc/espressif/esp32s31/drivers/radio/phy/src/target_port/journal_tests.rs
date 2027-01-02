@@ -17,9 +17,9 @@ use oer_ip_espressif_i2c_ana_mst_model::AnalogAsWritten;
 use oer_ip_espressif_i2c_ana_mst_model::HostScript;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{Answers, JournalLog, compare_runs};
-use oer_soc_espressif_esp32s31_hal::analog_i2c;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address;
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog::BehindTheSupply;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -57,15 +57,11 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, |hardware| {
-        let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
-            .and_then(|()| {
-                radio_lifecycle::execute_rf_close_with_hal::<_>(
-                    &timer,
-                    hardware,
-                    state.record_mut(),
-                )
+        let closed =
+            radio_lifecycle::observe_temperature(&timer, hardware, &mut state).and_then(|()| {
+                radio_lifecycle::execute_rf_close::<_>(&timer, hardware, state.record_mut())
             });
-        let woken = radio_lifecycle::execute_rf_wake_with_hal(
+        let woken = radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -81,7 +77,7 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     let woken = with_sensed_hardware(log, |hardware| {
-        radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -205,7 +201,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
         |log| {
             let mut state = PhyState::new(PhyConfig::production());
             let observed = on(log, |timer, hardware| {
-                radio_lifecycle::observe_temperature_with_hal(timer, hardware, &mut state)
+                radio_lifecycle::observe_temperature(timer, hardware, &mut state)
             });
             assert!(observed.is_ok());
         },
@@ -226,7 +222,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 }
 
 /// The close's edges in the vendor's order (`phy_close_rf`), each an
-/// operation of the HAL or a bus write with its literal address and value;
+/// operation of a block or a bus write with its literal address and value;
 /// the PMU's immediate ties written zero inside `phy_xpd_rf_new`.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF, BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.
@@ -284,7 +280,7 @@ fn the_close_s_order_is_the_vendor_s() {
         |log| {
             let mut record = crate::record::PhyRecord::CLEAN;
             let closed = on(log, |timer, hardware| {
-                radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
+                radio_lifecycle::execute_rf_close::<_>(timer, hardware, &mut record)
             });
             assert_eq!(closed, Ok(()));
         },
@@ -335,7 +331,7 @@ fn the_wake_s_master_reset_pulses_a_busy_host_and_waits_for_it() {
             let mut record = crate::record::PhyRecord::CLEAN;
             record.master_found_busy(
                 crate::record::WaitSite::WakeMasterReset,
-                oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host0,
+                oer_soc_espressif_esp32s31_root::analog_i2c::Host::Host0,
             );
             record
         })
@@ -354,7 +350,7 @@ fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
         Some((
             crate::record::WaitSite::WakeMasterReset,
             crate::record::Transaction::MasterReset(
-                oer_soc_espressif_esp32s31_hal::analog_i2c::Host::Host0
+                oer_soc_espressif_esp32s31_root::analog_i2c::Host::Host0
             )
         ))
     );
@@ -372,7 +368,7 @@ fn a_host_busy_after_its_reset_pulse_ends_the_reset_at_that_host() {
 /// `cargo blobray function-records` over the rev0 ROM).
 #[test]
 fn the_wake_s_master_reset_takes_host_0_then_host_1() {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
+    use oer_soc_espressif_esp32s31_root::analog_i2c::Host;
     let devices = || {
         PhyDevices::with_analog(
             PbusScript::Idle(HostIdle::AtFirstRead),
@@ -436,7 +432,7 @@ fn woken(devices: Devices) -> Result<(), super::PhyFault> {
     let mut log = JournalLog::new(devices);
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
-        radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake(
             timer,
             hardware,
             &mut state,
@@ -496,7 +492,7 @@ fn the_wake_s_second_i2c_stage_puts_its_pairs_on_the_bus() {
     let parameters = state.rf_init_parameter_snapshot();
     let timer = RunCounter::new(&log);
     let woken = with_sensed_hardware(&log, |hardware| {
-        radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -583,7 +579,7 @@ fn wake_to_its_ends(
     let log = &*log;
     let timer = RunCounter::new(log);
     let answer = with_sensed_hardware(log, |hardware| {
-        let answer = radio_lifecycle::execute_rf_wake_with_hal(
+        let answer = radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -725,7 +721,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         let mut log = JournalLog::new(devices);
         let mut record = crate::record::PhyRecord::CLEAN;
         let closed = on(&mut log, |timer, hardware| {
-            radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
+            radio_lifecycle::execute_rf_close::<_>(timer, hardware, &mut record)
         });
         (closed, record, off_the_bus(&log))
     };
@@ -836,10 +832,10 @@ mod analog_bus {
     use oer_portable_machine_model::host_idle::HostIdle;
     use oer_portable_machine_model::{Answers, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
     use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+    use oer_soc_espressif_esp32s31_root::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
     use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 

@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::{Deserialize, Serialize};
 
 use oer_build_registers_shape::source::{Source, validate_id};
@@ -88,16 +88,6 @@ impl RegisterEvidenceCatalog {
                 )));
             }
             validate_sources(&range.name, &range.sources)?;
-            if let Some(source) = range
-                .sources
-                .iter()
-                .find(|source| !sources.contains(source.as_str()))
-            {
-                return Err(Error::message(format!(
-                    "evidence range {:?} references undefined source {source:?}",
-                    range.name
-                )));
-            }
             ranges.push((range.start, range.end_exclusive, range.name.as_str()));
         }
         ranges.sort_unstable();
@@ -152,23 +142,6 @@ impl RegisterEvidenceSet {
             .collect()
     }
 
-    pub fn validate_references<'a>(
-        &self,
-        context: &str,
-        references: impl IntoIterator<Item = &'a str>,
-    ) -> Result<()> {
-        let sources = self.source_ids();
-        if let Some(reference) = references
-            .into_iter()
-            .find(|reference| !sources.contains(reference))
-        {
-            return Err(Error::message(format!(
-                "{context} references undefined evidence source {reference:?}"
-            )));
-        }
-        Ok(())
-    }
-
     fn validate_combined_ranges(&self) -> Result<()> {
         let mut ranges = self
             .ranges
@@ -211,7 +184,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_unknown_range_sources_and_overlaps() {
+    fn rejects_overlapping_ranges() {
         let mut catalog = RegisterEvidenceCatalog {
             sources: vec![Source {
                 id: "REVIEW".to_owned(),
@@ -222,11 +195,11 @@ mod tests {
                 name: "BLOCK_A".to_owned(),
                 start: 0x1000,
                 end_exclusive: 0x1010,
-                sources: vec!["MISSING".to_owned()],
+                sources: vec!["OF_A_UNIT".to_owned()],
             }],
         };
-        assert!(catalog.validate().is_err());
-        catalog.ranges[0].sources[0] = "REVIEW".to_owned();
+        // What a range cites may be a unit's: the model, which knows the units, looks.
+        assert!(catalog.validate().is_ok());
         catalog.ranges.push(RegisterEvidenceRange {
             name: "BLOCK_B".to_owned(),
             start: 0x100c,

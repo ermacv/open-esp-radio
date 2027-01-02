@@ -1,7 +1,7 @@
 # Tools
 
 What knows several roots at once, by domain. The computer's roots before it
-know one thing each: [`os/`](../os/README.md) this computer's system,
+know one thing each: [`host-os/`](../host-os/README.md) this computer's system,
 [`analysis/`](../analysis/blobray-README.md) binaries,
 [`build/`](../build/README.md) how an image is made,
 [`board/`](../board/README.md) one plugged board,
@@ -17,6 +17,8 @@ tools/
   test/       the layer test (names, roots, unsafe boundary), the runner of the
               compile-fail cases, and `cargo passes`: what a pass of the data engine
               costs in instructions
+  interop/    `cargo interop`: our roles against hostapd and wpa_supplicant over simulated
+              radios of this computer's kernel
   lint/       `cargo lint`: Clippy over the three lists: all code and all tests, all code
               without its tests, an image's code alone
   vendor/     the ROM and library copies, provenance and the PHY archive audit; cli/ is
@@ -99,7 +101,7 @@ the diff changes and whose manifest says one of two things:
 - it is sans-IO, `layer = "sans-io"` in `[package.metadata.open-radio]`
   ([docs/architecture.md](../docs/architecture.md));
 - its code is tested on the register journal, `oer-portable-machine-model` among its
-  development dependencies: the HAL, the units' blocks, the drivers, the PHY.
+  development dependencies: the root, the units' blocks, the drivers, the PHY.
 
 The job reads both from `cargo metadata`, so there is no list to keep. A pull request of
 tests alone has no mutant in its diff; a run over code a diff does not touch is started by hand
@@ -121,7 +123,7 @@ gone long before the mutant's time is: 4 GiB a process (`ulimit -v`) and one
 job bound the run, and an allocation past the limit aborts the test, which
 catches the mutant. A mutant's build has 20 minutes (`--build-timeout`), and all the
 runs of a job five hours: a move of code puts every moved line into the diff, and a
-mutant of the HAL costs the HAL's build. A run that the time ended is reported so, with
+mutant of the root costs the root's build. A run that the time ended is reported so, with
 how many of its mutants were tried. An
 allocation failure of the compiler, in an `unviable` log, is a mutant not
 tested.

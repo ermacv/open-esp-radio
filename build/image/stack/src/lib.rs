@@ -91,6 +91,7 @@ use oer_analysis_riscv_program::facts::ImageFacts;
 use oer_portable_values_address_space::{Address, Image, Offset};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Bound as End;
 
 pub use contexts::{HartStack, LevelStack, Stacks, Vector, exception_copies, interrupt_stacks};
 pub use dwarf::{Dwarf, Lines, Marked, Returned, read as read_debug};
@@ -618,10 +619,18 @@ fn analyze_one(
     control: &mut Work,
 ) -> Result<Analysis> {
     let sizes = image::stack_sizes(elf, control)?;
+    let made = relocations::jumped_to(elf, control)?;
     let functions = image::observing(elf, call_behavior, traps, control, |observe, control| {
         let mut facts = BTreeMap::new();
         for function in elf.functions() {
-            let function = function_facts(elf, function.clone(), &sizes, observe, control)?;
+            let function = function_facts(
+                elf,
+                function.clone(),
+                &sizes,
+                made.as_ref(),
+                observe,
+                control,
+            )?;
             facts.insert(function.function.address, function);
         }
         Ok(facts)
@@ -826,12 +835,14 @@ impl JumpTableSource for DispatchTables<'_> {
 
 /// One function's facts: its sweep, then the value analysis over a graph
 /// that follows the jump tables the sweep names, and those its `Dispatch`
-/// records locate ([`DispatchTables`]). What it builds on the way is
+/// records locate ([`DispatchTables`]). `made` is the addresses that the image makes
+/// ([`relocations::jumped_to`]). What it builds on the way is
 /// admitted in `work`.
 fn function_facts(
     elf: &ImageFacts<'_>,
     function: Function,
     sizes: &BTreeMap<Address<Image>, Offset>,
+    made: Option<&BTreeSet<Address<Image>>>,
     observe: &mut image::Observe<'_>,
     control: &mut Work,
 ) -> Result<FunctionFacts> {
@@ -1034,12 +1045,20 @@ fn function_facts(
                 .filter(|transfer| transfer.kind == TransferKind::Tail)
                 .count(),
     });
+    // A jump through a register whose target nobody knows leads to an address that the image makes. Where it makes none
+    // inside the function, such a jump leaves it: it is a tail, as a wake is through its table.
+    let leaves = || {
+        made.is_some_and(|made| {
+            let mut behind = made.range((End::Excluded(function.address), End::Unbounded));
+            behind.next().is_none_or(|&address| !inside(address))
+        })
+    };
     let polls = polls::polls(
         image::function_bytes(elf.file(), &function)?,
         function.address,
         set::of_image(elf)?,
         &observation.edges,
-        observation.jumps_known,
+        observation.jumps_known || (observation.jumps_known_or_blind && leaves()),
         &observation.loads,
     );
     Ok(FunctionFacts {

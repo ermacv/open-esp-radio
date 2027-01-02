@@ -12,6 +12,7 @@ product package depends on it (`oer-tools-test-layers`). The tests of the [runti
 | `scripted` | The data's level that a test cuts, one thing at a time |
 | `engine` | The level of an image: the data engine and the installation's machine over the model, a pass at a time |
 | `network` | The network and the clients that a test speaks for |
+| `tests/sleeps.rs` | Our station asleep between the beacons of our access point, each frame and several beacons in trouble |
 | `ether` | One air for two radios, trouble with one of its frames, and the frames that went (`Went`) |
 | `rules` | What the lanes and the level are held to in every run |
 

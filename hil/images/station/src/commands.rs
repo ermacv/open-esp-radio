@@ -1,140 +1,61 @@
 //! The host's commands, carried out by the application's ends of the station.
 
+use oer::radio::Radio;
 use oer::station::{
-    self, Asker, ConnectEnd, Counted, Hears, JoinedUnits, Named as Taken, Network, NetworkName,
-    Passphrase, Password, RxRefusals, SaePassword, SaePasswordIdentifier, StaPhyRequest,
-    StaProfile, StationRefusal, UnitsInParts,
+    self, Asker, ConnectRefused, Handles, Network, NetworkName, Passphrase, Password, SaePassword,
+    SaePasswordIdentifier, StaPhyRequest, StaProfile, Station, StationWatch, Unserved,
 };
-use oer::time::{Clock, Duration, Instant};
+use oer::time::Clock;
 use oer_hil_services_station::{
-    Beside, ChainCounts, Chains, Commander, Connect, Connected, Counts, DatagramsMoved, Disconnect,
-    Disconnected, EndRadio, LostFrames, MoveDatagrams, MoveStream, Moved, NameNetwork, Named,
-    RadioEnded, ReadChains, ReadRefused, Refused, Security, Spent, StreamMoved, Streamed,
+    Commander, Connect, Connected, Disconnect, Disconnected, EndRadio, NameNetwork, Named,
+    RadioEnded, Security,
 };
-use oer_portable_memory_hand_over::QueueNotify;
-use oer_portable_memory_hand_over::exchange::Asking;
 
-use crate::speed::{Idles, whole};
 use crate::stands::{linked, why};
 
-/// The end that asks, or none: it is out while its question is in work, and gone with a question that was
-/// let go.
-enum End<'d, Q, A, N, M> {
-    Here(Asking<'d, Q, A, N, M>),
-    Out,
+/// The network that the host named last, from which its next Connect is; none before the first.
+pub type NamedNetwork<K> = Option<StaProfile<K>>;
+
+/// The station as the host commands it, whatever else its radio has.
+pub struct OfStation<'d, K, C> {
+    pub station: Station<'d, K>,
+    /// In its own place: it is the largest thing here.
+    pub named: &'d mut NamedNetwork<K>,
+    /// How its links are asked for.
+    pub phy: StaPhyRequest<K>,
+    pub clock: C,
 }
 
-impl<Q, A, N: QueueNotify, M: QueueNotify> End<'_, Q, A, N, M> {
-    /// The answer to `question`; `None` where nobody answers.
-    async fn ask(&mut self, question: Q) -> Option<A> {
-        let Self::Here(end) = core::mem::replace(self, Self::Out) else {
-            return None;
-        };
-        let (answer, end) = end.ask(question).answered().await;
-        *self = Self::Here(end);
-        answer.ok()
-    }
-}
-
-type Wakes = oer_portable_memory_hand_over::AtomicWaker;
-
-/// The station's ends that the host's commands need. `N` tells the data's level.
-///
-/// `I` is the account of the console's hart, where the network has one of its own.
-pub struct Commands<'d, K, H: Hears, N, C, I> {
-    network: End<'d, StaProfile<K>, Taken<K>, Wakes, Wakes>,
-    connect: End<'d, (), ConnectEnd, Wakes, Wakes>,
-    disconnect: End<'d, (), (), Wakes, Wakes>,
-    stop: End<'d, (), (), Wakes, Wakes>,
-    counted: End<'d, (), Counted<H>, N, Wakes>,
-    speed: End<'d, MoveDatagrams, DatagramsMoved, Wakes, Wakes>,
-    streams: End<'d, MoveStream, StreamMoved, Wakes, Wakes>,
+/// What the host's commands need of a station that has the radio alone.
+pub struct Commands<'d, K, C> {
+    own: OfStation<'d, K, C>,
+    radio: Radio<'d>,
     secrets: Asker<'d>,
-    phy: StaPhyRequest<K>,
-    clock: C,
-    beside: I,
 }
 
-/// The end that asks the owner of the network's socket for datagrams.
-pub type AsksSpeed<'d> = Asking<'d, MoveDatagrams, DatagramsMoved>;
-
-/// The end that asks the owner of the server's seat for a stream.
-pub type AsksStream<'d> = Asking<'d, MoveStream, StreamMoved>;
-
-/// The end that asks where the station stands.
-pub type AsksStanding<'d> = Asking<'d, (), station::Standing>;
-
-impl<'d, K, H: Hears, N, C, I> Commands<'d, K, H, N, C, I> {
-    /// They, over the ends of a station whose links are asked for as `phy` says, and the end for its
-    /// standing.
+impl<'d, K, C> Commands<'d, K, C> {
+    /// They, over the handles of a station, whose links are asked for as `phy` says, and of its radio, the end for secrets,
+    /// and the place of the network that the host names; and the station's watch.
     pub fn over(
-        asks: station::Asks<'d, K>,
-        secrets: Asker<'d>,
-        (counted, speed, streams): (Asking<'d, (), Counted<H>, N>, AsksSpeed<'d>, AsksStream<'d>),
+        (Handles { station, watch }, radio): (Handles<'d, K>, Radio<'d>),
+        (secrets, named): (Asker<'d>, &'d mut NamedNetwork<K>),
         phy: StaPhyRequest<K>,
-        (clock, beside): (C, I),
-    ) -> (Self, AsksStanding<'d>) {
-        let commands = Self {
-            network: End::Here(asks.network),
-            connect: End::Here(asks.connect),
-            disconnect: End::Here(asks.disconnect),
-            stop: End::Here(asks.stop),
-            counted: End::Here(counted),
-            speed: End::Here(speed),
-            streams: End::Here(streams),
-            secrets,
+        clock: C,
+    ) -> (Self, StationWatch<'d>) {
+        let own = OfStation {
+            station,
+            named,
             phy,
             clock,
-            beside,
         };
-        (commands, asks.standing)
-    }
-}
-
-impl<K, H: Hears, N: QueueNotify, C, I> Commands<'_, K, H, N, C, I> {
-    /// What the radio refused since its installation began; `None` where no data flows.
-    async fn refused(&mut self) -> Option<Counts> {
-        let counted = self.counted.ask(()).await?;
-        Some(counts(&counted.refused?, counted.in_parts?, counted.joined))
-    }
-}
-
-/// What stood as a question for speed came: what the radio had refused, the time, and how long the console's hart had
-/// waited.
-struct Before {
-    refused: Option<Counts>,
-    begun: Instant,
-    idle: Option<Duration>,
-}
-
-impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commands<'_, K, H, N, C, I> {
-    async fn before(&mut self) -> Before {
-        let refused = self.refused().await;
-        self.beside.begins();
-        Before {
-            refused,
-            begun: self.clock.now(),
-            idle: self.beside.idle(),
-        }
-    }
-
-    /// The console's hart, what the radio refused, and what the hart did since `before`.
-    async fn behind(&mut self, before: Before) -> (Option<Beside>, Option<Counts>, Option<Spent>) {
-        let spent = self.beside.spent();
-        let us = whole(self.clock.now().saturating_duration_since(before.begun));
-        let beside = before
-            .idle
-            .zip(self.beside.idle())
-            .map(|(before, after)| Beside {
-                us,
-                idle_us: whole(after.saturating_sub(before)),
-            });
-        // At once: what comes behind the measured time is slower to read, and refused for that.
-        let refused = before
-            .refused
-            .zip(self.refused().await)
-            .map(|(earlier, now)| now.since(&earlier));
-        (beside, refused, spent)
+        (
+            Self {
+                own,
+                radio,
+                secrets,
+            },
+            watch,
+        )
     }
 }
 
@@ -154,153 +75,75 @@ fn network(asked: &NameNetwork) -> Option<Network> {
     })
 }
 
-impl<K, H: Hears, N: QueueNotify, C: Clock, I: Idles> Commander for Commands<'_, K, H, N, C, I> {
-    async fn name_network(&mut self, asked: NameNetwork) -> Named {
+impl<K, C: Clock> OfStation<'_, K, C> {
+    /// Keep the network of `asked` with its secret, which `secrets` makes.
+    pub async fn name_network(&mut self, secrets: &mut Asker<'_>, asked: NameNetwork) -> Named {
         let Some(network) = network(&asked) else {
             return Named::Unfit;
         };
         let begun = self.clock.now();
-        let Ok(secret) = self.secrets.secret(network).await else {
+        let Ok(secret) = secrets.secret(network).await else {
             return Named::NoSecret;
         };
         let took = self.clock.now().checked_duration_since(begun);
-        let profile = StaProfile {
+        *self.named = Some(StaProfile {
             ssid: asked.name.clone(),
             security: secret.into(),
             phy: self.phy,
+        });
+        Named::Taken {
+            secret_us: took.map_or(0, |took| {
+                u32::try_from(took.as_micros()).unwrap_or(u32::MAX)
+            }),
+        }
+    }
+
+    /// Connect to the network that was named.
+    pub async fn connect(&mut self, Connect: Connect) -> Connected {
+        let Some(network) = &*self.named else {
+            return Connected::NoNetwork;
         };
-        match self.network.ask(profile).await {
-            Some(Ok(())) => Named::Taken {
-                secret_us: took.map_or(0, |took| {
-                    u32::try_from(took.as_micros()).unwrap_or(u32::MAX)
-                }),
-            },
-            Some(Err(_)) | None => Named::Refused,
+        match self.station.connect(network).await {
+            Ok(station::Connected::Linked(link)) => Connected::Linked(linked(&link)),
+            Ok(station::Connected::GivenUp(reason)) => Connected::GivenUp(why(reason)),
+            Ok(station::Connected::Replaced) => Connected::Replaced,
+            Err(ConnectRefused::Linked | ConnectRefused::GoesOn | ConnectRefused::Unserved) => {
+                Connected::Refused
+            }
         }
     }
 
-    async fn connect(&mut self, Connect: Connect) -> Connected {
-        match self.connect.ask(()).await {
-            Some(Ok(station::Connected::Linked(link))) => Connected::Linked(linked(&link)),
-            Some(Ok(station::Connected::GivenUp(reason))) => Connected::GivenUp(why(reason)),
-            Some(Ok(station::Connected::Replaced)) => Connected::Replaced,
-            Some(Err(StationRefusal::NoNetwork)) => Connected::NoNetwork,
-            Some(Err(_)) | None => Connected::Refused,
+    /// Disconnect.
+    pub async fn disconnect(&mut self, Disconnect: Disconnect) -> Disconnected {
+        match self.station.disconnect().await {
+            Ok(()) => Disconnected::Done,
+            Err(Unserved) => Disconnected::Unserved,
         }
     }
+}
 
-    async fn disconnect(&mut self, Disconnect: Disconnect) -> Disconnected {
-        match self.disconnect.ask(()).await {
-            Some(()) => Disconnected::Done,
-            None => Disconnected::Unserved,
-        }
+/// Stop `radio`, whatever its roles do.
+pub async fn ends(radio: &mut Radio<'_>) -> RadioEnded {
+    match radio.stop().await {
+        Ok(()) => RadioEnded::Done,
+        Err(Unserved) => RadioEnded::Unserved,
+    }
+}
+
+impl<K, C: Clock> Commander for Commands<'_, K, C> {
+    async fn name_network(&mut self, asked: NameNetwork) -> Named {
+        self.own.name_network(&mut self.secrets, asked).await
+    }
+
+    async fn connect(&mut self, asked: Connect) -> Connected {
+        self.own.connect(asked).await
+    }
+
+    async fn disconnect(&mut self, asked: Disconnect) -> Disconnected {
+        self.own.disconnect(asked).await
     }
 
     async fn end_radio(&mut self, EndRadio: EndRadio) -> RadioEnded {
-        match self.stop.ask(()).await {
-            Some(()) => RadioEnded::Done,
-            None => RadioEnded::Unserved,
-        }
-    }
-
-    async fn read_refused(&mut self, ReadRefused: ReadRefused) -> Refused {
-        let counted = self.counted.ask(()).await;
-        let Some(counted) = counted else {
-            return Refused::Unserved;
-        };
-        match counted.refused.zip(counted.in_parts) {
-            Some((refused, in_parts)) => {
-                Refused::Counted(counts(&refused, in_parts, counted.joined))
-            }
-            None => Refused::NoData,
-        }
-    }
-
-    async fn move_datagrams(&mut self, asked: MoveDatagrams) -> DatagramsMoved {
-        let before = self.before().await;
-        let moved = self.speed.ask(asked).await;
-        let (beside, refused, spent) = self.behind(before).await;
-        match moved {
-            Some(DatagramsMoved::Moved(moved)) => DatagramsMoved::Moved(Moved {
-                beside,
-                refused,
-                spent,
-                ..moved
-            }),
-            Some(other) => other,
-            None => DatagramsMoved::Unserved,
-        }
-    }
-
-    async fn move_stream(&mut self, asked: MoveStream) -> StreamMoved {
-        let before = self.before().await;
-        let moved = self.streams.ask(asked).await;
-        let (beside, refused, spent) = self.behind(before).await;
-        match moved {
-            Some(StreamMoved::Moved(moved)) => StreamMoved::Moved(Streamed {
-                beside,
-                refused,
-                spent,
-                ..moved
-            }),
-            Some(other) => other,
-            None => StreamMoved::Unserved,
-        }
-    }
-
-    async fn read_chains(&mut self, ReadChains: ReadChains) -> Chains {
-        match self.counted.ask(()).await {
-            Some(counted) => H::chains(counted.heard)
-                .map_or(Chains::NotCounted, |sent| Chains::Counted(chains(&sent))),
-            None => Chains::Unserved,
-        }
-    }
-}
-
-const fn chains(sent: &station::Chains) -> ChainCounts {
-    ChainCounts {
-        answered: sent.answered,
-        unanswered: sent.unanswered,
-        acknowledged: sent.acknowledged,
-        retried: sent.retried,
-        dropped: sent.dropped,
-        lengths: sent.lengths,
-        alone: sent.alone,
-        lost: LostFrames {
-            indeterminate: sent.lost.indeterminate,
-            expired: sent.lost.expired,
-            retry_limit: sent.lost.retry_limit,
-            left_behind: sent.lost.left_behind,
-            held_too_long: sent.lost.held_too_long,
-        },
-        not_taken: sent.not_taken,
-    }
-}
-
-const fn counts(refused: &RxRefusals, in_parts: UnitsInParts, joined: JoinedUnits) -> Counts {
-    Counts {
-        no_place_to_wait: refused.no_place_to_wait,
-        late: refused.late,
-        fragment: refused.fragment,
-        link_held: refused.link_held,
-        no_link: refused.no_link,
-        foreign: refused.foreign,
-        unverified: refused.unverified,
-        no_key: refused.no_key,
-        earlier_key: refused.earlier_key,
-        replayed: refused.replayed,
-        duplicate: refused.duplicate,
-        own: refused.own,
-        aggregated_eapol: refused.aggregated_eapol,
-        undecapsulable: refused.undecapsulable,
-        amsdu_addresses: refused.amsdu_addresses,
-        no_agreement: refused.no_agreement,
-        reorder: refused.reorder,
-        joined_two: joined.two,
-        joined_three: joined.three,
-        joined_lent: joined.lent,
-        in_parts: in_parts.begun,
-        in_parts_lost: in_parts.lost,
-        gave_way: in_parts.gave_way,
+        ends(&mut self.radio).await
     }
 }

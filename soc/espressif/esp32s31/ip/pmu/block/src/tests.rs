@@ -18,7 +18,7 @@ fn the_psram_supply_s_atoms_each_write_their_own_fields() {
         dref: U32::constant::<9>(),
         mul: U32::constant::<2>(),
     });
-    power.enable_psram_supply_detector();
+    power.suppress_psram_supply_ripple();
     drop(power);
     let view = PmuBootClock::host(&mut words).expect("host memory holds it");
     let ldo = view.read_ext_ldo_ctrl();

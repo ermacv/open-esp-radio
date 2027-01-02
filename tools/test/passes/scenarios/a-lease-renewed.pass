@@ -1,0 +1,11 @@
+scenario a-lease-renewed
+of station
+
+there
+  address leased for 7200 s
+
+# The network wakes at half of its lease, and asks the server that gave it.
+go
+  3600 s pass
+  air ends
+  expect the address is leased

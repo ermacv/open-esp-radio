@@ -18,8 +18,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     BluetoothTxPowerLevel, FilterCode, PhyTxCalibrationParameters, TransmitDcPoints,
     record::PhyRecord, within,
 };
-use oer_soc_espressif_esp32s31_hal::analog_i2c::{Address, bbtop};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c::{Address, bbtop};
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
 
@@ -183,7 +183,7 @@ pub(super) const CAPTURE: [Gone; 8] = {
 /// HW_S31_CALIBRATION_LEVEL_FIELDS_20261214: on both boards the four
 /// registers held `auxiliary_32` whenever the level was made.
 fn expected(registration: u8, vendor: &[Step]) -> Vec<Step> {
-    use oer_soc_espressif_esp32s31_hal::analog_i2c::bbtop::bluetooth_tx_filter_capacitor_2::BLUETOOTH_TX_FILTER_CAPACITOR_2 as HIGH;
+    use oer_soc_espressif_esp32s31_root::analog_i2c::bbtop::bluetooth_tx_filter_capacitor_2::BLUETOOTH_TX_FILTER_CAPACITOR_2 as HIGH;
     let vendor = left_out(vendor, &CAPTURE);
     let last = |register| {
         vendor

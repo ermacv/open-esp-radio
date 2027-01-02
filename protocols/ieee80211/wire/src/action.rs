@@ -20,10 +20,16 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         ///
         /// SOURCE: IEEE Std 802.11-2024, 9.6.10 and Table 9-81 (Category values).
         PROTECTED_DUAL_OF_PUBLIC_ACTION = 9,
+        /// Wireless Network Management.
+        WNM = 10,
         /// S1G, which carries TWT.
         ///
         /// SOURCE: Linux v6.1 `include/linux/ieee80211.h`.
         S1G = 22,
+        /// Protected HE.
+        ///
+        /// SOURCE: IEEE Std 802.11-2024, Table 9-81 (Category values).
+        PROTECTED_HE = 31,
         /// Vendor-specific.
         VENDOR_SPECIFIC = 127,
     }
@@ -47,6 +53,14 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
     /// SOURCE: IEEE Std 802.11-2024, 9.6.2 (Spectrum Management Action frame
     /// details).
     SpectrumManagementAction {
+        /// Spectrum Measurement Request.
+        MEASUREMENT_REQUEST = 0,
+        /// Spectrum Measurement Report.
+        MEASUREMENT_REPORT = 1,
+        /// TPC Request.
+        TPC_REQUEST = 2,
+        /// TPC Report.
+        TPC_REPORT = 3,
         /// Channel Switch Announcement.
         CHANNEL_SWITCH_ANNOUNCEMENT = 4,
     }
@@ -96,6 +110,18 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
 }
 
 octet_code! { "oer_protocols_ieee80211_wire::action";
+    /// An action of the WNM category.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.13.1 (WNM Action field values).
+    WnmAction {
+        /// BSS Transition Management Request.
+        BSS_TRANSITION_MANAGEMENT_REQUEST = 7,
+        /// BSS Transition Management Response.
+        BSS_TRANSITION_MANAGEMENT_RESPONSE = 8,
+    }
+}
+
+octet_code! { "oer_protocols_ieee80211_wire::action";
     /// An action of the S1G category.
     ///
     /// SOURCE: Linux v6.1 `include/linux/ieee80211.h`.
@@ -104,5 +130,15 @@ octet_code! { "oer_protocols_ieee80211_wire::action";
         TWT_SETUP = 6,
         /// TWT Teardown.
         TWT_TEARDOWN = 7,
+    }
+}
+
+octet_code! { "oer_protocols_ieee80211_wire::action";
+    /// An action of the Protected HE category.
+    ///
+    /// SOURCE: IEEE Std 802.11-2024, 9.6.32.1 (Protected HE Action field values).
+    ProtectedHeAction {
+        /// HE BSS Color Change Announcement.
+        BSS_COLOR_CHANGE_ANNOUNCEMENT = 0,
     }
 }

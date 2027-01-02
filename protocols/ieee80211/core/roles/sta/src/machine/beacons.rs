@@ -149,7 +149,7 @@ impl Beacons {
         }
     }
 
-    /// How far `management` is believed of the network at `bssid`; the MIC of a beacon runs on `engine`.
+    /// How far `management` is believed of the network whose beacons `bssid` sends, under the key that all of a set share; the MIC of a beacon runs on `engine`.
     ///
     /// # Errors
     ///

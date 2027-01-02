@@ -47,6 +47,7 @@ use oer_protocols_ieee80211_wire::phy::{
 use oer_protocols_ieee80211_wire::qos::{WmmAccessCategory, WmmUserPriority};
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 
+use crate::mdns::{self, Comes};
 use crate::network::{self, Stream};
 const LENT: usize = 32;
 /// A whole aggregate lies in the port at once.
@@ -54,6 +55,9 @@ const PLACES: usize = 40;
 const WINDOW: usize = PLACES - 1;
 /// An aggregate's frames and the engine's own.
 const BUFFERS: usize = 48;
+/// The places of the access point, which is no image's.
+const CLIENTS: usize = 15;
+const PEERS: usize = CLIENTS + 1;
 const MSDU: usize = MODEL_TX_BYTES - DataHeaderTemplate::MAX_PREFIX_LEN;
 /// An HT rate that aggregates go at.
 const HT: HtRate = {
@@ -427,7 +431,47 @@ macro_rules! cases {
     };
 }
 
+#[path = "grows.rs"]
+mod grows;
+use grows::{Axis, Grows};
+
+/// So many datagrams, or segments of a stream, that go together.
+#[inline(never)]
+fn datagrams() {
+    core::hint::black_box("datagrams");
+}
+#[inline(never)]
+fn segments() {
+    core::hint::black_box("segments");
+}
+
+/// The ways that grow, each its own function of its two numbers.
+macro_rules! grows {
+    ($($name:ident: $many:expr, $together:expr => $run:expr;)*) => {
+        $(#[inline(never)]
+        fn $name(many: u32, together: u32) {
+            $run(many as usize, together as usize);
+        })*
+
+        // USED-BY: `oer-tools-test-passes-count` reads the table from the ELF by its name.
+        #[used]
+        static GROWS: [Grows; [$(stringify!($name)),*].len()] =
+            [$(Grows { name: $name, axes: [$many, $together] }),*];
+    };
+}
+
 cases! {
+    mdns_hears_a_question: mdns::run(Comes::OneQuestion), 1_u16;
+    mdns_hears_a_known_answer: mdns::run(Comes::KnownAnswer), 1_u16;
+    mdns_hears_questions_for_nobody: mdns::run(Comes::Questions), 1_u16;
+    mdns_hears_questions_for_us: mdns::run(Comes::QuestionsForUs), 1_u16;
+    mdns_hears_records: mdns::run(Comes::Records), 1_u16;
+    mdns_hears_records_of_ours: mdns::run(Comes::RecordsOfOurs), 1_u16;
+    mdns_hears_records_of_our_kind: mdns::run(Comes::RecordsOfOurKind), 1_u16;
+    mdns_hears_records_made_alike: mdns::run(Comes::AlikeRecords), 1_u16;
+    mdns_hears_kinds_made_alike: mdns::run(Comes::AlikeKinds), 1_u16;
+    mdns_hears_a_long_name: mdns::run(Comes::LongName), 1_u16;
+    mdns_hears_far_names: mdns::run(Comes::FarNames), 1_u16;
     relayed_with_2_clients: run(Way::Relayed, 2), 1_u16;
     relayed_with_15_clients: run(Way::Relayed, 15), 1_u16;
     streamed_with_2_clients: run(Way::Streamed, 2), 1_u16;
@@ -455,4 +499,15 @@ cases! {
     network_is_acknowledged_2: network::streams(2, Stream::Acknowledged), 1_u16;
     network_hears_a_stream_s_2_at_once: network::streams(2, Stream::In), 2_u16;
     network_hears_a_stream_s_8_at_once: network::streams(8, Stream::In), 8_u16;
+}
+
+const DATAGRAMS: Axis = Axis::of(datagrams, 32, &[1, 4, 8, 32]);
+
+grows! {
+    network_sends: Axis::NONE, DATAGRAMS => |_, datagrams| network::run(datagrams, datagrams);
+    network_hears: Axis::NONE, DATAGRAMS => |_, datagrams| network::hears(datagrams);
+    network_streams: Axis::NONE, Axis::of(segments, 8, &[1, 2, 4, 8])
+        => |_, segments| network::streams(segments, Stream::Out);
+    network_hears_a_stream: Axis::NONE, Axis::of(segments, 8, &[2, 4, 8])
+        => |_, segments| network::streams(segments, Stream::In);
 }

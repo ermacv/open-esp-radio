@@ -142,6 +142,21 @@ fn an_access_point_rests_from_its_switch_until_the_radio_moved() {
     });
 }
 
+/// RF is not closed while a BSS of ours runs: its clients send as they like. The gate stays open. One that starts while
+/// the radio sleeps ends the sleep.
+#[test]
+fn a_radio_with_a_bss_of_ours_does_not_sleep() {
+    on(BeaconQueue::Apart, |engine, mut around| {
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+        start(engine, &mut around, 1);
+        settle(engine, &mut around);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        let stays = away(engine, &mut around, &Leaves::Sleep);
+        assert!(matches!(stays, Err(Stays::Listens)));
+        assert!(matches!(engine.gate_now(), EngineGate::Open(_)));
+    });
+}
+
 /// The radio leaves with a BSS by its last announcement alone, and stays without closing the gate
 /// else.
 #[test]
@@ -306,7 +321,7 @@ fn tuned(around: &mut Beside<'_>, number: u8) {
 }
 
 /// The port runs on `to` now.
-pub(super) fn tuned_to(around: &mut Beside<'_>, to: Channel) {
+pub(super) fn tuned_to<L: Queues>(around: &mut Around<'_, L>, to: Channel) {
     let live = around.live.take().expect("the radio runs");
     let permitted = oer_protocols_radio_regulatory::TEST_DOMAIN
         .permit(RegulatedChannel::from(to))

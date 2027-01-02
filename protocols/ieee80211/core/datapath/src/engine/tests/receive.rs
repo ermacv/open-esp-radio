@@ -201,7 +201,9 @@ fn lent_frames<L: Queues>(around: &Around<'_, L>, index: usize) -> Vec<Vec<u8>> 
     msdus.each(unit.as_ref()).map(whole).collect()
 }
 
-pub(super) fn refusals<const LENT: usize>(engine: &mut StationEngine<'_, '_, LENT>) -> RxRefusals {
+pub(super) fn refusals<const LENT: usize, const P: usize, const W: usize>(
+    engine: &mut StationEngineOn<'_, '_, LENT, P, W>,
+) -> RxRefusals {
     station_flowing(engine).refusals()
 }
 
@@ -989,7 +991,7 @@ fn given<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
 }
 
 /// The tags of the data the network got, in order.
-pub(super) fn tags<L: Queues>(around: &Around<'_, L>) -> Vec<u8> {
+pub(super) fn tags<L: Queues, const P: usize>(around: &Around<'_, L, P>) -> Vec<u8> {
     around
         .net
         .received
@@ -3765,6 +3767,8 @@ fn data_without_a_link_is_a_strangers() {
     ];
     let expected = [STRANGER; 3];
     assert_eq!(heard_of(&frames).0, expected);
+    let of_an_agreement = [bar_to_us(STRANGER), bar_to_us(CLIENT_A)];
+    assert_eq!(heard_of(&of_an_agreement).0, [STRANGER]);
     running::<AccessPointModel<2>, _>(|run| {
         let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
         let (engine, mut around) = access_point(run, &mut slot, 4);
@@ -3781,6 +3785,47 @@ fn data_without_a_link_is_a_strangers() {
         let _ = engine.received(&mut around.turn());
         assert_eq!(around.told.strangers, expected);
         assert!(around.net.received.is_empty());
+    });
+}
+
+/// A BlockAckReq of `transmitter` to the access point.
+fn bar_to_us(transmitter: [u8; 6]) -> Vec<u8> {
+    oer_protocols_ieee80211_wire::block_ack::frame::encode_block_ack_request(
+        Eui48::new(ACCESS_POINT_ADDRESS),
+        Eui48::new(transmitter),
+        Tid::constant::<0>(),
+        SequenceNumber::new(100).unwrap(),
+    )
+    .to_vec()
+}
+
+/// Data sealed under a key that the port lacks is a stranger's where its address has no link, and of a client that has one it says
+/// nothing at all: not that it was heard, nor that it sleeps, and the network and the controller have nothing of it. One that
+/// says that we sent it is nobody's.
+#[test]
+fn a_sealed_frame_without_a_key_tells_of_a_stranger_and_nothing_of_a_client() {
+    const STRANGER: [u8; 6] = [2, 0, 0, 0, 0, 0x77];
+    let mut sealed = meta();
+    sealed.crypto = RxEvidence::Unavailable;
+    running::<AccessPointModel<2>, _>(|run| {
+        let mut slot = Ground::<RoomOf<ApEngine<'_, '_, 2, 3, 8>>>::new();
+        let (engine, mut around) = access_point(run, &mut slot, 4);
+        let first = Client::new(0).unwrap();
+        let before = engine.parts.0.last_heard(first).unwrap();
+        for sender in [STRANGER, CLIENT_A, ACCESS_POINT_ADDRESS] {
+            around.pass(1_000);
+            around
+                .port
+                .land(&ciphered(&uplink(NULL | PM, sender), 1), sealed);
+            around
+                .port
+                .land(&ciphered(&uplink(DATA, sender), 2), sealed);
+            let _ = engine.received(&mut around.turn());
+        }
+        assert_eq!(around.told.strangers, [STRANGER; 2]);
+        assert_eq!(engine.parts.0.last_heard(first).unwrap(), before);
+        assert_eq!(power(engine, 0), StaPowerManagement::Active);
+        assert!(around.net.received.is_empty() && around.told.frames.is_empty());
     });
 }
 
@@ -4080,6 +4125,49 @@ fn an_idle_clients_agreement_ends_and_its_client_is_told() {
     });
 }
 
+/// The windows of four TIDs together retain no more than one of them. So what the network and the controller are lent has
+/// its places beside every hole, and a management frame is read as it comes.
+#[test]
+fn the_windows_of_all_tids_together_retain_one() {
+    // A window of three, a unit of the network's, one of the controller's, and one through which the ring is read.
+    crate::model::running_on::<StationModel, 6, _>(|run| {
+        let mut slot = Ground::<RoomOf<StationEngineOn<'_, '_, 2, 6, 3>>>::new();
+        let (engine, mut around) = station(run, &mut slot, 4, 2, HOUR);
+        around.net.lend_limit = 1;
+        around.net.copy_room = 0;
+        for tid in 0..4 {
+            around.port.land(&addba_of(tid, 5, 0), meta());
+            let _ = engine.received(&mut around.turn());
+        }
+        let mut land = |frame: &[u8]| {
+            around.port.land(frame, meta());
+            let _ = engine.received(&mut around.turn());
+            (tags(&around), engine.rx_held(), around.told.frames.len())
+        };
+        // The network has all that it is lent, and number 0 of three TIDs is lost.
+        assert_eq!(land(&of_tid(qos_data(0, 1), 0)), (vec![1], (0, 0), 0));
+        for tid in 1..4 {
+            let held = usize::from(tid);
+            assert_eq!(
+                land(&of_tid(qos_data(1, 10 + tid), tid)),
+                (vec![1], (0, held), 0)
+            );
+        }
+        assert_eq!(land(&beacon(7)), (vec![1], (0, 3), 1));
+        // One more: TID 1 waits no longer, and its frame is the network's as soon as that takes one.
+        assert_eq!(
+            land(&of_tid(qos_data(2, 23), 3)),
+            (vec![1], (1, 3), 1),
+            "a place is free yet"
+        );
+        assert_eq!(engine.reading(), Reading::Reads);
+        around.net.lent.clear();
+        let _ = engine.returned(&mut around.turn());
+        assert_eq!(tags(&around), [11], "the first went home with its place");
+        assert_eq!(refusals(engine), RxRefusals::default());
+    });
+}
+
 /// An access point asks for the TID of its own few frames first and for that of all the others behind it: each has its
 /// agreement. The TID past the last bank is declined, and neither the agreements nor the link hear of it.
 #[test]
@@ -4250,7 +4338,7 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
                     panic!("the rule is set");
                 };
                 let rule = StationReceive::Bss {
-                    bssid: access_point_address(),
+                    network: access_point_network(),
                     filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
                         oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
                     )
@@ -4268,7 +4356,88 @@ fn a_frame_for_the_controller_goes_up_by_what_it_proves() {
     });
 }
 
-/// EAPOL in the open that comes before the link is the station's to judge, with a stranger's share, when it is
+/// The hardware passes what each network of a set sends, and answers for the station (`HW_WIFIMAC_A_SET_OF_BSSIDS_BESIDE_HE_20270101`): whose
+/// it is, is said here alone. The network's beacons come from another address than its access point's. Of the rest what its own access
+/// point sent goes up, and nothing of a neighbour's or of the one that sends the beacons.
+#[test]
+fn of_a_set_the_station_s_own_network_alone_is_heard() {
+    use oer_protocols_ieee80211_wire::multiple_bssid::{BssidSet, BssidSetSize, NamedBss};
+    on_open(|engine, mut around| {
+        around.port.narrow();
+        let transmitting = [2, 0, 0, 0, 0, 7];
+        let neighbour = [2, 0, 0, 0, 0, 6];
+        let set = BssidSet::new(
+            BssidSetSize::of_indicator(3).unwrap(),
+            3,
+            Bssid::new(IndividualAddress::new(Eui48::new(transmitting)).unwrap()).unwrap(),
+        );
+        let set = NamedBss::OfSet(set.unwrap());
+        assert_eq!(set.bssid(), access_point_network().bssid());
+        let mut flowing = station_flowing(engine);
+        let ReceiveRule::Set(mut rule) = flowing.rule() else {
+            panic!("the rule is set");
+        };
+        let of_the_set = StationReceive::Bss {
+            network: set,
+            filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
+                oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
+            )
+            .unwrap(),
+        };
+        rule.change(&of_the_set, InterfaceProtection::Open, &mut around.port);
+
+        let from = |mut frame: Vec<u8>, sender: [u8; 6]| {
+            frame[10..16].copy_from_slice(&sender);
+            frame
+        };
+        let managed = |frame: Vec<u8>, sender: [u8; 6]| {
+            let mut frame = from(frame, sender);
+            frame[16..22].copy_from_slice(&sender);
+            frame
+        };
+        let to_all = |mut frame: Vec<u8>| {
+            frame[4..10].fill(0xff);
+            frame
+        };
+        let farewell = {
+            let mut frame = beacon(5);
+            frame[0] = 0xc0;
+            frame[4..10].copy_from_slice(&STATION);
+            frame
+        };
+        let eapol = data(4, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7);
+        for (sender, beacons, of_the_network) in [
+            (transmitting, true, false),
+            (ACCESS_POINT_ADDRESS, false, true),
+            (neighbour, false, false),
+        ] {
+            around.told.classes.clear();
+            around.net.received.clear();
+            for frame in [
+                managed(beacon(1), sender),
+                from(data(2, IPV4, 2), sender),
+                from(to_all(data(3, IPV4, 3)), sender),
+                from(eapol.clone(), sender),
+                managed(farewell.clone(), sender),
+            ] {
+                around.port.land(&frame, meta());
+                let _ = engine.received(&mut around.turn());
+            }
+            // To the station alone a farewell comes from anybody; the station holds it against its network.
+            let expected = match (beacons, of_the_network) {
+                (true, _) => &[Class::Beacon, Class::Stranger][..],
+                // EAPOL of an open link, and the farewell.
+                (_, true) => &[Class::Open, Class::Open],
+                _ => &[Class::Stranger],
+            };
+            assert_eq!(around.told.classes, expected, "{sender:?}");
+            let data = if of_the_network { 2 } else { 0 };
+            assert_eq!(around.net.received.len(), data, "{sender:?}");
+        }
+    });
+}
+
+/// EAPOL in the open that comes before the link is the station's to judge, with a handshake's place, when it is
 /// to the station itself and of the access point that its rule names. No other data is.
 #[test]
 fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
@@ -4314,7 +4483,7 @@ fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
             panic!("the rule is set");
         };
         let rule = StationReceive::Bss {
-            bssid: access_point_address(),
+            network: access_point_network(),
             filter: oer_protocols_ieee80211_contracts_lower_mac::SupportedFilter::new(
                 oer_protocols_ieee80211_contracts_lower_mac::ReceiveRule::BSS_MEMBER,
             )
@@ -4323,7 +4492,143 @@ fn eapol_of_the_network_that_is_joined_comes_before_its_link() {
         set.change(&rule, InterfaceProtection::Open, &mut around.port);
         hears!();
         assert_eq!(around.told.frames, [(None, eapol.clone())]);
-        assert_eq!(around.told.classes, [Class::Stranger]);
+        assert_eq!(around.told.classes, [Class::Handshake]);
+    });
+}
+
+/// A controller that has read nothing yet, with the four tickets of an installation.
+struct Sleeps<M> {
+    desk: UnitDesk<(), 4>,
+    unread: Vec<Heard<ModelLent, M, UnitTicket<(), 4>, 1>>,
+}
+
+impl<M> Sleeps<M> {
+    fn new() -> Self {
+        Self {
+            desk: UnitDesk::new::<0, 5>([(); 4], Shares::constant::<2, 3, 4>()),
+            unread: Vec::new(),
+        }
+    }
+
+    fn classes(&self) -> Vec<Class> {
+        self.unread.iter().map(Heard::class).collect()
+    }
+}
+
+impl<M> Told<'_, ModelLent, M, 1> for Sleeps<M> {
+    type Units = UnitDesk<(), 4>;
+
+    fn units(&self) -> &Self::Units {
+        &self.desk
+    }
+
+    fn units_mut(&mut self) -> &mut Self::Units {
+        &mut self.desk
+    }
+
+    fn stranger(&mut self, _: Stranger<UnitTicket<(), 4>>) {
+        panic!("a station's engine tells none");
+    }
+
+    fn heard(&mut self, unit: Heard<ModelLent, M, UnitTicket<(), 4>, 1>) {
+        self.unread.push(unit);
+    }
+}
+
+/// `engine` receives what landed, for a controller that `sleeps`.
+macro_rules! receives_for {
+    ($engine:expr, $around:expr, $sleeps:expr) => {{
+        $around.micros += 1;
+        let _ = $engine.received(&mut Turn::<_, (_, _, _, FixedDraws)> {
+            port: &mut $around.port,
+            network: &mut $around.net,
+            events: &mut $around.seen,
+            told: &mut $sleeps,
+            draws: &mut $around.draws,
+            now: Instant::from_micros($around.micros),
+        });
+    }};
+}
+
+/// A management frame of `kind` from the access point to the station.
+fn from_the_access_point(kind: u8) -> Vec<u8> {
+    let mut frame = beacon(2);
+    frame[0] = kind;
+    frame[4..10].copy_from_slice(&STATION);
+    frame
+}
+
+/// The first message of a handshake, in the open.
+fn first_message() -> Vec<u8> {
+    data(1, oer_protocols_ieee802_wire::EtherType::EAPOL.value(), 7)
+}
+
+/// A station that comes back is sent three frames one behind the other: the farewell of its old link,
+/// the Association Response and Message 1. Its controller has them all, also where
+/// it read none of them meanwhile: without the third it would wait for the access point to say it again.
+#[test]
+fn a_station_that_comes_back_has_all_three_frames_of_one_turn() {
+    on_open(|engine, mut around| {
+        let mut flowing = station_flowing(engine);
+        let PeerPlace::Linked(peer) = flowing.access_point() else {
+            panic!("it is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        rule_is!(flowing, joins, InterfaceProtection::Open, around);
+        let frames = [
+            from_the_access_point(0xa0),
+            from_the_access_point(0x10),
+            first_message(),
+        ];
+        for frame in &frames {
+            around.port.land(frame, meta());
+        }
+        let mut sleeps = Sleeps::new();
+        receives_for!(engine, around, sleeps);
+        assert_eq!(
+            sleeps.classes(),
+            [Class::Open, Class::Open, Class::Handshake]
+        );
+        let read: Vec<_> = sleeps
+            .unread
+            .iter()
+            .map(|unit| unit.frame().bytes.to_vec())
+            .collect();
+        assert_eq!(read, frames);
+    });
+}
+
+/// Anybody can forge Message 1 before the link. However many come, one is unread, and beside it and the two open
+/// frames of the access point that is verified has its place, once there is a key.
+#[test]
+fn a_forged_first_message_takes_no_place_of_what_is_verified() {
+    on_open(|engine, mut around| {
+        let mut flowing = station_flowing(engine);
+        let PeerPlace::Linked(peer) = flowing.access_point() else {
+            panic!("it is linked");
+        };
+        let _ = peer.unlink(&mut around.turn());
+        rule_is!(flowing, joins, InterfaceProtection::Open, around);
+        let mut sleeps = Sleeps::new();
+        for _ in 0..5 {
+            around.port.land(&first_message(), meta());
+        }
+        receives_for!(engine, around, sleeps);
+        assert_eq!(sleeps.classes(), [Class::Handshake]);
+        for kind in [0xa0, 0x10, 0xc0] {
+            around.port.land(&from_the_access_point(kind), meta());
+        }
+        receives_for!(engine, around, sleeps);
+        assert_eq!(
+            sleeps.classes(),
+            [Class::Handshake, Class::Open, Class::Open]
+        );
+        link_protected(engine, &mut around);
+        let _ = install_key(engine, &mut around, 1);
+        let message = as_eapol(qos_data(1, 7));
+        around.port.land(&ciphered(&message, 1), verified());
+        receives_for!(engine, around, sleeps);
+        assert_eq!(sleeps.classes()[3..], [Class::Proven]);
     });
 }
 

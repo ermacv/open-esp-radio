@@ -41,8 +41,10 @@ use oer_build_link_script::{
 use crate::StagedLayout;
 use crate::stacks::Names;
 
-/// The family layer, which holds the link rows.
+/// The family's facts, its link rows, and what we decided of its boot.
 const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
+const LINK: &str = oer_build_chip_facts::LINK_ROWS;
+const BOOT: &str = "soc/espressif/family/decisions/layers/boot.toml";
 
 /// What a chip's scripts are built from.
 pub struct Chip<'a> {
@@ -133,8 +135,8 @@ pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     let module = module(chip)?;
     let runtime = entry(chip, SectionImage::Runtime)?;
     let bootstrap = entry(chip, SectionImage::Bootstrap)?;
-    let (image, link) = taking_everything(chip)?;
-    check(&[&runtime, &module, &image, &link]).map_err(refused)?;
+    let link = taking_everything(chip)?;
+    check(&[&runtime, &module, &link]).map_err(refused)?;
     check(&[&bootstrap, &module]).map_err(refused)?;
     Ok(Scripts {
         runtime: render(&runtime).map_err(refused)?,
@@ -143,14 +145,14 @@ pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     })
 }
 
-/// The parts of an image that takes every insert row: a hot level, a strict
+/// The part of a link that takes every insert row: a strict
 /// section of each kind and both stacks of every hart, so that the engine
 /// checks each row against the runtime's entry.
-fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
+fn taking_everything(chip: &Chip<'_>) -> Result<Script> {
     use crate::parts::{Datum, HartStacks, LinkData, Selected, Strict};
     let datum = || Datum {
         value: 0,
-        source: family("an image that takes every insert row"),
+        source: link_row("an image that takes every insert row"),
     };
     // Each kind's one input takes the name of the insert row that carries
     // it: the imagined image needs some name, and the rows have one.
@@ -188,10 +190,7 @@ fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
             zeroed: one(Carries::StrictZeroed)?,
         },
     };
-    Ok((
-        crate::parts::image_script(chip.rows, 1)?,
-        crate::parts::link_script(chip.rows, &data)?,
-    ))
+    crate::parts::link_script(chip.rows, &data)
 }
 
 /// A number as an expression.
@@ -199,8 +198,14 @@ fn number(value: u32) -> Expr {
     Expr::Number(u64::from(value))
 }
 
-pub(crate) fn family(fact: impl Into<String>) -> Source {
+/// A fact of the family.
+fn family(fact: impl Into<String>) -> Source {
     Source::new(fact, FAMILY)
+}
+
+/// A row of the family's sections and links.
+pub(crate) fn link_row(fact: impl Into<String>) -> Source {
+    Source::new(fact, LINK)
 }
 
 impl<'a> Chip<'a> {
@@ -229,7 +234,7 @@ impl<'a> Chip<'a> {
     fn header(&self, image: SectionImage) -> String {
         format!(
             "@generated where the link is made, from the facts of `{}` and the\n\
-             family's link rows ({FAMILY}); do not edit.\n\
+             family's link rows ({LINK}); do not edit.\n\
              The {} stage's entry script.",
             self.facts.id,
             match image {
@@ -309,25 +314,29 @@ impl<'a> Chip<'a> {
     /// An owner's alignment, with the fact that states it.
     fn alignment(&self, alignment: Alignment) -> (Expr, Source) {
         let alignments = self.layout.alignments;
-        let (value, fact) = match alignment {
+        let (value, file, fact) = match alignment {
             Alignment::VectorTable => (
                 alignments.vector_table_bytes,
+                FAMILY,
                 "`[interrupts] vector-table-alignment-bytes`: the base of `mtvt`",
             ),
             Alignment::ImageSegment => (
                 alignments.image_segment_bytes,
+                FAMILY,
                 "`[staged] image-segment-alignment-bytes`: a loaded segment's start",
             ),
             Alignment::EntryLoopStep => (
                 alignments.entry_loop_step_bytes,
+                FAMILY,
                 "the ISA's word, which `lw` and `sw` move: the entries' loops' step",
             ),
             Alignment::FlashTuningPage => (
                 alignments.flash_tuning_page_bytes,
+                BOOT,
                 "`[staged] flash-tuning-page-bytes`: the flash timing sweep's page",
             ),
         };
-        (number(value), family(fact))
+        (number(value), Source::new(fact, file))
     }
 
     fn step(&self) -> (Expr, Source) {
@@ -408,7 +417,7 @@ pub(crate) fn requirement(rows: &Layout, row: &Row) -> Result<Requirement> {
         },
         present: names(&need.present),
         absent: names(&need.absent),
-        source: family(format!("`{}`: {}", need.name, need.consumer)),
+        source: link_row(format!("`{}`: {}", need.name, need.consumer)),
     })
 }
 
@@ -445,7 +454,7 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
     // where the entry copies that.
     let [text_start, text_end] = chip.entry_text()?;
     let symbols = &chip.rows.link.symbols;
-    let header = |fact: &str| family(format!("`[staged.stage-two]`: {fact}"));
+    let header = |fact: &str| Source::new(format!("`[staged.stage-two]`: {fact}"), BOOT);
     for word in &stage_two.words {
         let (value, source) = match word {
             HeaderWord::Magic => (number(stage_two.magic), header("the \"STG2\" magic")),
@@ -499,7 +508,7 @@ fn stage_two_header(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
 /// The word of the name of the image's table of texts.
 fn texts_name(chip: &Chip<'_>, body: &mut Vec<Statement>) {
     let source =
-        || family("the name of the image's table of texts, which the image pipeline writes");
+        || link_row("the name of the image's table of texts, which the image pipeline writes");
     body.push(Statement::Align(number(4), source()));
     body.push(Statement::Symbol(Symbol::here(
         &chip.rows.link.symbols.texts_name,
@@ -510,7 +519,7 @@ fn texts_name(chip: &Chip<'_>, body: &mut Vec<Statement>) {
 
 /// The ends of each span of the runtime's code ([`crate::sections::CODE`]), its start's word first.
 fn code_spans(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
-    let source = || family("the ends of each span of the code, for the fatal path");
+    let source = || link_row("the ends of each span of the code, for the fatal path");
     body.push(Statement::Align(number(4), source()));
     body.push(Statement::Symbol(Symbol::here(
         &chip.rows.link.symbols.code_spans,
@@ -625,7 +634,7 @@ fn payload_end(chip: &Chip<'_>, region: &str, body: &mut Vec<Statement>) -> Resu
     ));
     body.push(Statement::Byte(
         number(0),
-        family("a flat file holds section contents: one real byte keeps the padding"),
+        link_row("a flat file holds section contents: one real byte keeps the padding"),
     ));
     Ok(())
 }
@@ -640,7 +649,7 @@ fn flash_end(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
         .ok_or("the end of the flash's window needs the family's `[pma]`")?;
     body.push(Statement::Byte(
         number(0),
-        family("a flat file holds section contents: one real byte keeps the filling"),
+        link_row("a flat file holds section contents: one real byte keeps the filling"),
     ));
     body.push(Statement::Align(
         number(csrs.granule),
@@ -648,7 +657,7 @@ fn flash_end(chip: &Chip<'_>, body: &mut Vec<Statement>) -> Result<()> {
     ));
     body.push(Statement::Symbol(Symbol::here(
         &chip.rows.link.symbols.flash_end,
-        family(
+        link_row(
             "the end of the image in the flash's window, for the chain of the memory attributes",
         ),
     )));
@@ -665,7 +674,7 @@ struct Built {
 fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> Result<Built> {
     let row = rows.get(index).ok_or("a row of the image")?;
     let region = chip.region_name(image, row.region)?;
-    let source = family(format!("[[link.outputs]] `{}`", row.name));
+    let source = link_row(format!("[[link.outputs]] `{}`", row.name));
     let span = row
         .span
         .as_deref()
@@ -776,7 +785,7 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
         Some(Body::TaskStacks) => task_stacks(chip, row.region, &mut body),
         Some(Body::RegionEnd) => body.push(Statement::Dot(
             Expr::region_end(region),
-            family("the stack takes the rest of its region"),
+            link_row("the stack takes the rest of its region"),
         )),
         Some(Body::PayloadEnd) => payload_end(chip, region, &mut body)?,
         Some(Body::FlashEnd) => flash_end(chip, &mut body)?,
@@ -787,6 +796,10 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
     for input in &row.inputs {
         body.push(match input {
             Input::Sections(patterns) => Statement::Inputs(patterns.clone()),
+            Input::List(list) => Statement::Include(
+                crate::parts::list(list.list).into(),
+                link_row("`[package.metadata.open-radio] path`: what the image's link lists"),
+            ),
             Input::Mark(mark) => Statement::Symbol(Symbol {
                 name: mark.mark.clone(),
                 value: if mark.offset == 0 {
@@ -854,7 +867,7 @@ fn sections(chip: &Chip<'_>, image: SectionImage) -> Result<Sections> {
         entries.push(Entry::Info {
             name: metadata.name.clone(),
             begins: metadata.begins,
-            source: family(&metadata.reason),
+            source: link_row(&metadata.reason),
         });
     }
     for dropped in chip
@@ -866,7 +879,7 @@ fn sections(chip: &Chip<'_>, image: SectionImage) -> Result<Sections> {
     {
         entries.push(Entry::Discard {
             inputs: dropped.inputs.clone(),
-            source: family(&dropped.reason),
+            source: link_row(&dropped.reason),
         });
     }
     Ok(Sections {
@@ -897,7 +910,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
         let (Some(first), Some(last)) = (members.first(), members.last()) else {
             continue;
         };
-        let at = |fact: &str| family(format!("[[sections]] `{}`: {fact}", span.id));
+        let at = |fact: &str| link_row(format!("[[sections]] `{}`: {fact}", span.id));
         match (span.at_boot, &span.bounds, &span.load) {
             (AtBoot::Refused, _, _) => {
                 for row in &members {
@@ -992,14 +1005,17 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
                         .ge(number(chip.layout.flash_tuning_reference_bytes)),
                 ),
                 "the flash tuning reference spans its aligned bytes",
-                chip.chip("`[staged] flash-tuning-reference-bytes`"),
+                Source::new(
+                    "`[staged] flash-tuning-reference-bytes`",
+                    oer_build_chip_facts::boot_decisions(&chip.facts.id),
+                ),
             ));
         }
         if row.body == Some(Body::StageTwoHeader) {
             items.push(assert(
                 Expr::size(&row.name).eq(number(chip.layout.stage_two.header_bytes)),
                 "the stage-two header has its size",
-                family("`[staged.stage-two] words`, a word each"),
+                Source::new("`[staged.stage-two] words`, a word each", BOOT),
             ));
         }
         if row.body == Some(Body::RegionEnd)
@@ -1026,7 +1042,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
                     .eq(number(0))
                     .or(Expr::addr(&row.name).gt(Expr::origin(region))),
                 format!("{} begins at its region's origin", row.name),
-                family(format!(
+                link_row(format!(
                     "[[link.requirements]] `{}`: `off-origin`",
                     need.name
                 )),
@@ -1046,7 +1062,7 @@ fn derived_asserts(chip: &Chip<'_>, image: SectionImage) -> Result<Vec<Item>> {
                     "{} lies inside the {} memory, which is one span",
                     row.name, span.name
                 ),
-                family(format!(
+                link_row(format!(
                     "[[link.requirements]] `{}`: `one-span`",
                     span.requirement
                 )),
@@ -1067,7 +1083,7 @@ fn runtime_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
             .ge(Expr::symbol(start))
             .and(Expr::symbol(entry).lt(Expr::symbol(end))),
         "the runtime's entry lies in its text",
-        family("`[placement] entry`"),
+        link_row("`[placement] entry`"),
     ));
     let vectors = chip.vectors;
     let (alignment, _) = stack_alignment(chip);
@@ -1305,7 +1321,7 @@ fn bootstrap_asserts(chip: &Chip<'_>) -> Result<Vec<Item>> {
 fn entry(chip: &Chip<'_>, image: SectionImage) -> Result<Script> {
     let script = chip.rows.link.entry(image);
     let directive = |fact: &str| {
-        family(format!(
+        link_row(format!(
             "[link.{}] {fact}",
             match image {
                 SectionImage::Runtime => "runtime",
@@ -1532,8 +1548,6 @@ mod tests {
                 "__runtime_text_end);",
                 "__runtime_isr_text_start);",
                 "__runtime_isr_text_end);",
-                "__runtime_hot_text_start);",
-                "__runtime_hot_text_end);",
             ]
         );
     }
@@ -1926,17 +1940,17 @@ mod tests {
     #[test]
     fn an_insert_whose_anchor_lies_in_place_is_refused() {
         let mut inputs = inputs();
-        // `.hot.text` loads where it runs: nothing copies it, so nothing
+        // `.isr.text` loads where it runs: nothing copies it, so nothing
         // can be inserted inside a copy after it.
         let code = row(&mut inputs.rows, SectionImage::Runtime, ".text")
             .requires
             .clone();
-        for name in [".hot.text", ".hot.end"] {
-            let hot = row(&mut inputs.rows, SectionImage::Runtime, name);
-            hot.region = LinkRegion::Psram;
-            hot.requires.clone_from(&code);
+        for name in [".isr.text", ".uncached.text", ".path.text", ".isr.end"] {
+            let anchor = row(&mut inputs.rows, SectionImage::Runtime, name);
+            anchor.region = LinkRegion::Psram;
+            anchor.requires.clone_from(&code);
         }
         let error = scripts_of(&inputs).unwrap_err().to_string();
-        assert!(error.contains(".hot.1.text"), "{error}");
+        assert!(error.contains(".strict.text"), "{error}");
     }
 }

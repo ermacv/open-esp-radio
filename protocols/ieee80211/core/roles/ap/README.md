@@ -3,7 +3,7 @@
 `oer-protocols-ieee80211-core-roles-ap`: the access point's control plane as
 one sans-IO machine, `machine::AccessPoint`. It decides who is a client, in
 which state and with which keys, for an open network, or a personal one of WPA2,
-of WPA3 or of both. No other crate uses it yet.
+of WPA3 or of both. The task of a program that has it is the [runtime](../../../runtime/README.md)'s; no image has one yet.
 
 The machine is built once in its place, with a place for each of `CLIENTS`
 clients and of `EXCHANGES` SAE exchanges at a time, and serves any number of
@@ -17,7 +17,9 @@ It speaks to the data engine (`oer-protocols-ieee80211-core-datapath`) by the
 commands of its four lanes alone, each of which has one end, and asks it nothing
 between them. The composition gives it the tickets of the lanes, four blocks of the
 port, one a frame, and the places in which the BSS's facts, a client's link and its
-key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
+key cross. They lie in one place for the program's life (`AccessPointPermits`), as large as the clients
+make it, and what crosses is its handle: an access point has it from its making on, and gives it back
+(`give`) once it is idle and every one of them is home.
 
 - **What is out says what is on its way.** The tickets are the record: the machine
   keeps no second one, and a place is given to another client only when every ticket
@@ -32,6 +34,12 @@ key cross (`AccessPointPermits`); an idle access point gives them back (`give`).
   (`ClientWord::Reads`): the standard asks for the current one (IEEE Std 802.11-2024,
   12.7.2). It is asked while a block is here; when another frame took the block meanwhile,
   it is asked again.
+- **A lost client is told so** (`stranger`): a Deauthentication to an address that has no place here, a Disassociation to one
+  that is authenticated and no more (IEEE Std 802.11-2024, 11.3.3, 11.3.5.1). It goes in the clear, for the client's key is
+  gone. One who protects its management frames asks by an SA Query, has no answer, and leaves by itself (11.13).
+  What calls for it anybody can send from any address, so the answers are bounded: an address is told once in
+  `AccessPointPolicy::stranger`, and no more than `STRANGERS` addresses in that time. A frame of a client that has its
+  place is no stranger's.
 - **A frame is encoded in the block that it goes from.** One that is not made ends as one that
   did not go.
 
@@ -58,7 +66,7 @@ table, run through the public calls.
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
 | Associating | the request's facts, the start (open, or the handshake), and how far the former link's end (a frame that tells of it first, if its client answered no query), the new link and the response are |
 | Handshaking | the handshake and where its present message stands; the pairwise key goes with the first Message 3, before it; from Message 2 on, the management frames of an association that protects them are protected |
-| Authorized | what the engine and the application were told, when its silence is asked after; the SA Query of a client that protects its management frames; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
+| Authorized | the KCK, the KEK and the counter by which it is told of the group's next key, and how far that is; what the engine and the application were told, when its silence is asked after; the SA Query of a client that protects its management frames; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
 | Leaving | the cause and what is left: the frames that tell it, and the link's end behind the last of them |
 | Left | an associated client of which nothing is left but its notice |
 
@@ -99,6 +107,28 @@ table, run through the public calls.
 - A run's group keys are drawn at its start, and the engine has the BSS with the GTK before
   anybody is admitted. A start that the engine refuses is told (`ApNotice::NotStarted`), and the
   network is idle again.
+- **The group's keys change while the network serves** (IEEE Std 802.11-2024, 12.7.7; `machine/renewal.rs`): behind a
+  client that left, which knows them, and by time, both the application's (`GroupRenewal`). Each client whose port is open
+  is told of the next GTK, and of the next IGTK if it protects its management frames, under its pairwise key. Once all have
+  answered, or left, the engine changes the key (`BssCommand::GroupKey`); until then the group's frames go under the last
+  one, which a client keeps beside the next, for their Key IDs differ. So nobody misses a frame.
+  - There is one change at a time. Who leaves within `behind_a_leave` of the first is of the same one, and the first one's
+    time does not move; who leaves during a change is behind another only if it was told the next key. So a client that comes
+    and goes without end causes one change in each such time at the most.
+  - Who does not answer is told again as often as of a message of the four-way handshake, and leaves with the reason 16
+    (`ApLeaveCause::GroupKeyTimeout`). The engine keeps a message for a client that sleeps, its time the longest that a
+    client may sleep and a frame's own; its window begins behind its end, and one that waited for all its time is
+    an attempt that nobody answered: every beacon of a Listen Interval said that it is there.
+    Two clients are told at once, which leaves two blocks for who joins.
+  - A Message 3 names the key in use. A client that was told the last one is told the next once its port is open. While the
+    engine changes the key no Message 3 goes, for it says a packet number of the key that it names.
+  - Nobody's answer in the open counts, and what a client asks for (the Request bit) is passed over (12.7.7.1, NOTE 2).
+- **A farewell waits for a client that sleeps** in the engine, for its Listen Interval and a frame's own time. If the first of
+  two waited in vain the second is not said. A message of the group's key may wait before them, so the place of a client that
+  is never heard again is free within twice that time, some 7 s with a sleep of 3 s. Until its farewell goes the client's
+  data is taken. Those who are told of a key and those who are told of their end wait in two blocks together. Nobody tells
+  who leaves the group's next key, and its change does not wait for the farewell. **A stop waits for nobody**: the engine is told
+  first that the network closes (`BssCommand::Closes`), and every frame goes at once (`DEPARTURE:` at `AccessPoint::stop`).
 - A client that leaves is told over its link, which ends behind the last frame; one that has none
   is told at its address.
 - One reply to an address without a place is out at a time; what comes meanwhile is dropped, and
@@ -121,6 +151,10 @@ point.**
   (`sae::responder`). They compute on a curve engine outside the machine:
   `ApAction::Compute` is started with the right to ask (`AccessPointTypes::Curve`), and `computed` brings its
   completion and the right again.
+- The RSNXE does not say SSID protection (bit 21, IEEE Std 802.11-2024, Table 9-373), and Message 3 does not name the
+  network: the standard makes it a capability and asks nobody for it. It would save nobody here, for the name is in a
+  pre-shared key and in an element made by hash to element, a client that is able to hash to element and comes by the loop
+  is refused, and one from which the RSNXE was hidden finds it in Message 3.
 - A station whose Confirm verified has a place, or is refused by its Confirm
   with status 17. Its PMK stays in the PMKSA cache of the run, ten of them.
   With more clients than that proving themselves at once, one whose PMK was
@@ -193,6 +227,17 @@ the element that the client took says so, and then the client's own element deci
 - The access point sends no group-addressed management frame: the IGTK, which
   each such client gets in its Message 3, protects none yet.
 
+## HE
+
+An access point whose advertisement has HE (`Advertisement::he`) runs each network that begins 20 MHz wide with it: the start draws a
+color of 1 to 63 (IEEE Std 802.11-2024, 26.17.3.2), which the network keeps for its life, and the Beacon, the Probe Response and the
+(Re)Association Response to a client served by HE say HE Capabilities and HE Operation (`HeNetwork`). A network that begins at 40 MHz
+has HT alone. One that moves to a wider channel keeps its HE, and its HE clients are sent 20 MHz.
+
+A client is served by HE (`ClientFormat::He`) where its request says HT and HE-MCS 0 to 7 of one stream both ways (26.17.1, 27.1.1); else by
+what is left of it. What an access point of ours does not do of HE, and why, is said at the function that makes the elements
+(`he`, `soc/espressif/family/radio/ieee80211/policy/src/access_point.rs`).
+
 ## Agreements for what is sent
 
 An authorized client with QoS and HT has a `Negotiator` of `core/upper-mac`, the same that a station has for its
@@ -260,12 +305,17 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `sleep` | not looked for; how long a client may sleep, `inactivity` at the most. One that asks for longer is refused with status 51 | |
 | `agreements` | not read; how the access point negotiates agreements for what it sends (`TxBlockAckPolicy`), or that it negotiates none | |
+| `group_renewal` | not read here; 500 ms behind a leave, as `hostapd` 2.12 has it with `wpa_strict_rekey`, and 86 400 s | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
+
+**There are two sets of contention.** What the clients go by is what the beacon tells them (`Advertisement::wmm`), and the
+composition gives it. What the access point's own frames go by is `ApConfig::edca`, which the program gives.
 
 ## Limits
 
-- The group keys are not renewed while a run lasts, a client that leaves
-  included.
+- **Two of its clients cannot reach each other.** What a client sends goes to the access point's own network, a
+  frame to a group too, and none of it goes back into the air (`Interface::AccessPoint` of the
+  [bridge](../../../../bridges/ieee80211-ethernet/README.md)).
 - The access point does not listen around itself. A 40 MHz network in 2.4 GHz neither looks for overlapping ones
   before it starts nor narrows for its neighbours (IEEE Std 802.11-2024, 11.15.3.2 and 11.15.12), and networks without
   HT nearby are not observed: the protection that beacons and association

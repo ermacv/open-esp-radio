@@ -164,7 +164,13 @@ pub fn run(ctx: &Checkout, chip: &str, output: Option<PathBuf>) -> Result<()> {
             .map(|entry| (entry.artifact, entry.symbol))
             .collect();
     report.prioritize(&cited);
-    write_report(&oer_os_files::Host, &directory, chip, &report, &resources)
+    write_report(
+        &oer_host_os_files::Host,
+        &directory,
+        chip,
+        &report,
+        &resources,
+    )
 }
 
 /// The inventory's two reports and its verdict over them.
@@ -222,7 +228,7 @@ pub(super) fn reports(
 /// Write the [`reports`] of `report` to `directory` in `fs`, then answer
 /// their verdict: a refusal comes only after both reports are written.
 pub(super) fn write_report(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     directory: &Path,
     chip: &str,
     report: &inventory::uses::Report,

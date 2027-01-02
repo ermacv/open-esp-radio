@@ -14,7 +14,9 @@ description = "What an application may name: its chip's start, the time, the net
 esp32s31 = [
     "dep:oer-soc-espressif-esp32s31-composition",
     "dep:oer-soc-espressif-esp32s31-interrupt-table",
-    "dep:oer-soc-espressif-esp32s31-hal",
+    "dep:oer-soc-espressif-esp32s31-platform",
+    "dep:oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+    "dep:oer-soc-espressif-esp32s31-root",
     "dep:oer-soc-espressif-family-platform-executor",
     "dep:oer-soc-espressif-family-platform-runtime",
 ]
@@ -39,29 +41,59 @@ network-on-hart-1 = [
 network = [
     "dep:oer-protocols-network-core",
     "dep:oer-protocols-network-runtime",
+    "dep:oer-protocols-network-mdns-runtime",
     "dep:oer-protocols-network-contracts-ethernet",
     "dep:oer-protocols-network-wire",
     "dep:oer-protocols-ieee802-wire",
     "oer-soc-espressif-esp32s31-interrupt-table?/network",
 ]
 
+## What a radio of Wi-Fi counts, whatever its role is; a role brings it.
+radio = [
+    "dep:oer-protocols-ieee80211-contracts-lower-mac",
+    "dep:oer-protocols-ieee80211-runtime",
+    "dep:oer-protocols-ieee80211-core-datapath",
+]
 ## A Wi-Fi station: the radio, its driver and its controller, with a network behind it.
 station = [
     "network",
+    "radio",
     "dep:oer-soc-espressif-esp32s31-ieee80211",
-    "dep:oer-protocols-ieee80211-contracts-lower-mac",
     "dep:oer-protocols-ieee80211-core-arbiter",
     "dep:oer-protocols-ieee80211-core-controller",
     "dep:oer-protocols-ieee80211-core-roles-sta",
     "dep:oer-protocols-ieee80211-core-security-rsn",
     "dep:oer-protocols-ieee80211-core-upper-mac",
-    "dep:oer-protocols-ieee80211-runtime",
+    "dep:oer-protocols-ieee80211-wire",
+    "dep:oer-protocols-radio-regulatory",
+    "dep:oer-portable-values-bounded",
+    "dep:oer-portable-values-power",
+    "dep:oer-portable-crypto-contracts-engine",
+    "oer-soc-espressif-esp32s31-interrupt-table?/station",
+]
+
+## An access point of Wi-Fi, with a network behind it. With a station too it is `station-and-access-point`.
+access-point = [
+    "network",
+    "radio",
+    "dep:oer-soc-espressif-esp32s31-ieee80211",
+    "dep:oer-protocols-ieee80211-core-arbiter",
+    "dep:oer-protocols-ieee80211-core-controller",
+    "dep:oer-protocols-ieee80211-core-roles-ap",
+    "dep:oer-protocols-ieee80211-core-security-rsn",
+    "dep:oer-protocols-ieee80211-core-upper-mac",
     "dep:oer-protocols-ieee80211-wire",
     "dep:oer-protocols-radio-regulatory",
     "dep:oer-portable-values-bounded",
     "dep:oer-portable-crypto-contracts-engine",
-    "dep:oer-protocols-ieee80211-core-datapath",
-    "oer-soc-espressif-esp32s31-interrupt-table?/station",
+    "oer-soc-espressif-esp32s31-interrupt-table?/access-point",
+]
+
+## A station and an access point on one radio, each with a network of its own behind it.
+station-and-access-point = [
+    "station",
+    "access-point",
+    "oer-soc-espressif-esp32s31-interrupt-table?/station-and-access-point",
 ]
 
 [dependencies]
@@ -77,21 +109,25 @@ oer-protocols-ieee802-wire = { path = "../protocols/ieee802/wire", optional = tr
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../protocols/ieee80211/contracts/lower-mac", optional = true }
 oer-protocols-ieee80211-core-arbiter = { path = "../protocols/ieee80211/core/arbiter", optional = true }
 oer-protocols-ieee80211-core-controller = { path = "../protocols/ieee80211/core/controller", optional = true }
+oer-protocols-ieee80211-core-roles-ap = { path = "../protocols/ieee80211/core/roles/ap", optional = true }
 oer-protocols-ieee80211-core-roles-sta = { path = "../protocols/ieee80211/core/roles/sta", optional = true }
 oer-protocols-ieee80211-core-security-rsn = { path = "../protocols/ieee80211/core/security/rsn", optional = true }
 oer-protocols-ieee80211-core-upper-mac = { path = "../protocols/ieee80211/core/upper-mac", optional = true }
 oer-protocols-ieee80211-runtime = { path = "../protocols/ieee80211/runtime", optional = true }
-oer-portable-values-power = { path = "../portable/values/power" }
+oer-portable-values-power = { path = "../portable/values/power", optional = true }
 oer-protocols-ieee80211-wire = { path = "../protocols/ieee80211/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }
+oer-protocols-network-mdns-runtime = { path = "../protocols/network/mdns/runtime", optional = true }
 oer-protocols-network-runtime = { path = "../protocols/network/runtime", optional = true }
 oer-protocols-network-wire = { path = "../protocols/network/wire", optional = true }
 oer-protocols-radio-regulatory = { path = "../protocols/radio/regulatory", optional = true }
 oer-soc-espressif-esp32s31-composition = { path = "../soc/espressif/esp32s31/composition", optional = true }
 oer-soc-espressif-esp32s31-ieee80211 = { path = "../soc/espressif/esp32s31/ieee80211", optional = true }
 oer-soc-espressif-esp32s31-interrupt-table = { path = "../soc/espressif/esp32s31/interrupt-table", optional = true }
-oer-soc-espressif-esp32s31-hal = { path = "../soc/espressif/esp32s31/hal", optional = true }
+oer-soc-espressif-esp32s31-platform = { path = "../soc/espressif/esp32s31/platform", optional = true }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../soc/espressif/esp32s31/ip/hp-sys-clkrst/block", optional = true }
+oer-soc-espressif-esp32s31-root = { path = "../soc/espressif/esp32s31/root", optional = true }
 oer-soc-espressif-family-platform-executor = { path = "../soc/espressif/family/platform/executor", optional = true }
 oer-soc-espressif-family-platform-runtime = { path = "../soc/espressif/family/platform/runtime", optional = true }
 

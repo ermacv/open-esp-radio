@@ -47,6 +47,8 @@ impl Boot for ThisBoot {
         DeviceTime { micros: None }
     }
 
+    type CrashStack<'a> = CrashStack;
+
     fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
         CrashStack::default()
     }

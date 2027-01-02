@@ -21,6 +21,8 @@ oer-hil-images-station = { path = "../station" }
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together. It gives no SRAM for it.
+path = { of = "station", sram = 0 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 
@@ -35,9 +37,3 @@ gathers = "beside-the-air"
 ring = 8
 units-over-buffers = 2
 highest-format = "ht"
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

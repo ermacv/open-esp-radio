@@ -64,7 +64,7 @@ pages and the sweep of the timing.
   and an entry past the table have no value.
 - **The read** is the flash's read in the mode the ROM reads the first
   image in (`[rom.boot] first-image-mode`, rendered by
-  `oer-soc-espressif-esp32s31-knowledge` as `FLASH_BOOT_MODE`), for the command
+  `oer-soc-espressif-esp32s31-layout` as `FLASH_BOOT_MODE`), for the command
   port's transactions and for the cache's access alike. It is chosen at
   compile time, and a mode an image header cannot name does not build.
 - **The chip select** is the module's (`FLASH_CHIP_SELECT`).

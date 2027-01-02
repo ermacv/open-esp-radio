@@ -40,7 +40,7 @@ it:
 - The one `clippy.toml` (`one_clippy_configuration_serves_the_tree`) is the
   catalogue the bans read: direct `core::mem::{zeroed, transmute}` and their
   `std` counterparts and the methods only their home calls, each with its
-  reason; the methods that panic, plain; the assertion macros; the types. A
+  reason; those that fill or empty an `Option`; the methods that panic, plain; the assertion macros; the types. A
   field's value is `oer_portable_values_bounded::bits::U32<WIDTH>`, which
   no constructor truncates, so no ban is needed for it (the `bits`
   module's compile-fail examples show the refusal).
@@ -51,7 +51,9 @@ it:
   host line's (code built only for the
   chip, under `cfg_attr(target_arch = "riscv32", …)`). `disallowed_methods`
   is expected at a banned method's own home, with its reason, or at a site of
-  debt, naming its step; never at a crate root. The
+  debt, naming its step; that of a method which fills or empties an `Option`,
+  where an owner is given away by a destructor or a poll, or where the `Option`
+  is a place of a store of fixed size; never at a crate root. The
   compiler holds that a silence says its reason and that its lint still
   fires; a layer test holds that no code but a test's switches off the lints
   that ask for it, or a group at once
@@ -71,7 +73,7 @@ Sans-IO code contains no `unsafe` and no runtime panic paths, including
 assertions, `unwrap`/`expect`, indexing or slicing that can
 panic, arithmetic overflow or invalid division, and panicking core methods.
 Those paths return typed errors. Sans-IO crates do not depend on fatal, reset or retained-record
-owners and do not reset: reset belongs to the image or HAL owner. Their
+owners and do not reset: reset belongs to the image or the platform. Their
 explicitly selected finite reset deadlines are enforced by the platform
 watchdog owner, outside sans-IO; the portable deadline policy only takes time
 observations and returns typed errors.
@@ -102,9 +104,9 @@ hardware: a test that writes as the hardware does it through a pointer the
 place's owner gives.
 
 Where a block lies says [the boundary](#the-boundary). A move does not raise the
-total of the packages it touches. Runtime panic counts never increase. Image
-panic budgets report counts and sites without gating builds; zero reachable
-panics remains the code goal.
+total of the packages it touches. Runtime panic counts never increase. A panic
+that an image's roots reach refuses the image; only a probe whose subject is a
+panic states how many it has.
 An image has no `panic_const_async_fn_resumed`: a finished async function that is
 polled again answers `Pending` there and panics on the host
 ([a finished future](../build/image/build/README.md#a-finished-future)).
@@ -134,11 +136,11 @@ package. Where the package lies says the one rule of the tree
 | what a word or a buffer shared with the hardware is, and who holds its bytes | in `portable/memory/dma` |
 | what an instruction or a register's access means | in `portable/machine` |
 | that the chip's registers are claimed once | in the PAC |
-| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the unit or the HAL (its release proofs, its typed DMA addresses, its placement constructor), the PSRAM's driver, the board |
+| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the unit (its release proofs, its typed DMA addresses) or the root (its placement constructor), the PSRAM's driver, the board |
 | when a line's entry runs, which hart runs it, who polls | in the interrupt table, the executor, the runtime |
-| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
+| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the root the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
 | that the hand-off between the stages happened once | with its proof, in the staged layout, which the runtime makes |
-| what this computer's system gives | in `os/process` and `os/serial` |
+| what this computer's system gives | in `host-os/process` and `host-os/serial` |
 
 Where an argument rests on another package's proof too (a release on the receive
 list's `Completed`), the block lies with who observed the hardware. A probe's
@@ -165,12 +167,13 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `ip/espressif/wifi-mac/block` | release proofs of the receive ring, which it observed |
-| `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor |
+| `soc/espressif/esp32s31/platform` | the stores of a task line, which its proof of the hart makes its own |
+| `soc/espressif/esp32s31/root` | the placement constructor of the DMA window |
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
 | `hil/probes/` | whatever a probe needs, but no `asm!` |
-| `os/process` | this computer's processes and descriptors |
-| `os/serial` | an open serial port's descriptor |
+| `host-os/process` | this computer's processes and descriptors |
+| `host-os/serial` | an open serial port's descriptor |
 
 An `unsafe impl` of `Sync` or `Send` lies with its value, as every block does.
 Each is listed by its file, its trait and its type (`SHARED` of `sync_impls.rs`):
@@ -315,7 +318,7 @@ with it.
   else does. A model of the hardware writes and reads by a `Device`, which refuses a
   buffer that is not lent, so a release made too early is seen. An image has neither.
 
-The HAL also promises, of a task's line, that after its disable the line is
+The chip's platform also promises, of a task's line, that after its disable the line is
 entered no more, but for an entry the controller took before the store reached
 it, which comes at the first instruction behind the store at the latest (`TaskLineControl`,
 `TaskController`). The place of a level's task rests on it: the owner empties
@@ -383,14 +386,13 @@ it read the density and mapped the range, from its own constants; the range is n
 argument of anyone's. `Zeroable` of the executor's flag rests on the documented
 form of its atomic byte.
 
-### The hot attributes
+### The attribute of code without the cache
 
-`portable/memory/hot` holds no `unsafe` and is above the boundary: its two attributes,
-`#[hot(N)]` and `#[uncached]`, write `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`,
-or `.uncached.text.<module path>::<name>`, and `#[inline(never)]` into their caller for a
-bare-metal target, and nothing on the host. They take functions only and name two families of
-sections, which the runtime's script maps to executable memory: a wrong level costs SRAM, never
-soundness. The attribute is the expansion's, so its caller still forbids `unsafe`.
+`portable/memory/uncached` holds no `unsafe` and is above the boundary: its attribute,
+`#[uncached]`, writes `#[unsafe(link_section = ".uncached.text.<module path>::<name>")]`
+and `#[inline(never)]` into its caller for a
+bare-metal target, and nothing on the host. It takes functions only and names one family of
+sections, which the runtime's script maps to executable memory. The attribute is the expansion's, so its caller still forbids `unsafe`.
 
 The state of a function without the cache is a static of the layout's `uncached_static!`, whose
 borrow says its place by its type (`Uncached`, `UncachedRef` of `portable/memory/placement`). No
@@ -408,12 +410,12 @@ its name ends with the macro's block, and its address alone leaves it, as the in
 the section, and still forbids `unsafe`: the attribute is the expansion's. A mistake there
 shows a wrong text and touches no memory.
 
-### This computer: `os/process` and `os/serial`
+### This computer: `host-os/process` and `host-os/serial`
 
 A descriptor has one owner. `socket_activation` takes the one a launcher passed
 across `exec`, for the process it names, and only where this process did not open
-it; `os/serial` takes an open port's
-descriptor, and is a package of its own so that what needs `os/process` does not
+it; `host-os/serial` takes an open port's
+descriptor, and is a package of its own so that what needs `host-os/process` does not
 link `serialport`.
 
 ## Assembly
@@ -430,9 +432,9 @@ interrupts, the memory's attributes) before the first Rust function runs.
 ## Who may name the PAC
 
 The consumers of the PAC are listed apart from `unsafe` (`pac_authority` of the
-layer tests): the chip's HAL, its blocks and models, the probes that claim words a
+layer tests): the chip's root, its platform, its blocks and models, the probes that claim words a
 second time, and some drivers for their tests alone. Every other package reaches a
-register through a HAL owner, and gets no raw pointer, no lifetime it could
+register through an owner of theirs, and gets no raw pointer, no lifetime it could
 stretch and no callback over PAC types.
 
 ## An owner that is let go

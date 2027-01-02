@@ -11,8 +11,8 @@ use bytemuck::Pod;
 use oer_hil_services_hart_1::{Code, Form, GOES, Side, TEXT, Text, TextLies, TextLines, Texts};
 use oer_ip_espressif_cache_block::{Discarded, DropInstructions, Line, Lines, Work, WriteBack};
 use oer_portable_machine_riscv::{HartCycles, cycle32, instret64};
-use oer_portable_memory_hot::uncached;
 use oer_portable_memory_placement::{Next, Place, Rights, zeroed::zeroed};
+use oer_portable_memory_uncached::uncached;
 use oer_portable_values_address_space::{Address, Offset};
 use oer_portable_values_bounded::Index;
 use oer_portable_values_counter::Ticks;
@@ -295,28 +295,11 @@ fn sums(from: &[u8]) -> u32 {
     sum
 }
 
-/// The compiler makes three calls of its `memcpy` of this, which every image has in the SRAM: an image's checks take a
-/// copy above 512 octets for a state that is moved.
+/// One call of the compiler's `memcpy`, which every image has in the SRAM, of a length that is known as it runs, as
+/// a frame's is.
 #[inline(always)]
 fn by_the_compiler(from: &[u8], to: &mut [u8]) {
-    const LEFT: usize = TEXT as usize - 2 * 512;
-    let Some((from_first, from)) = from.split_first_chunk::<512>() else {
-        return;
-    };
-    let Some((to_first, to)) = to.split_first_chunk_mut::<512>() else {
-        return;
-    };
-    *to_first = *from_first;
-    let Some((from_second, from)) = from.split_first_chunk::<512>() else {
-        return;
-    };
-    let Some((to_second, to)) = to.split_first_chunk_mut::<512>() else {
-        return;
-    };
-    *to_second = *from_second;
-    if let (Some(from), Some(to)) = (from.first_chunk::<LEFT>(), to.first_chunk_mut::<LEFT>()) {
-        *to = *from;
-    }
+    let _length = oer_portable_values_bounded::copy(to, from);
 }
 
 /// lwIP's second form behind the copy, a half at a time: what ESP-IDF takes by default.

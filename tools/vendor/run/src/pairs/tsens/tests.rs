@@ -1,6 +1,6 @@
 use super::*;
 use oer_portable_machine_model::{Direction, RawAccess, Width};
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 fn command(direction: ReadWrite, dac: u8) -> Step {

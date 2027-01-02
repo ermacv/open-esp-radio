@@ -14,7 +14,7 @@ fn ms(millis: u64) -> Duration {
     Duration::from_micros(millis * 1_000)
 }
 
-fn begin(now: Instant) -> StaAssociationRuntime {
+fn begin() -> StaAssociationRuntime {
     StaAssociationRuntime::new(
         OwnAddress::new(
             oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(LOCAL)).unwrap(),
@@ -22,16 +22,17 @@ fn begin(now: Instant) -> StaAssociationRuntime {
         Bssid::new(oer_protocols_ieee802_wire::IndividualAddress::new(Eui48::new(BSSID)).unwrap())
             .unwrap(),
         LinkProtection::Ccmp,
-        now,
         &POLICY,
     )
 }
 
-fn transmit(runtime: &mut StaAssociationRuntime, now: Instant) -> StaAssociationAttempt {
-    let Ok(StaAssociationPoll::Transmit(attempt)) = runtime.poll(now, &POLICY) else {
-        panic!("the request is due");
-    };
-    attempt
+const ANSWER: Duration = POLICY.answer.get();
+
+/// The request that is owed goes at `now`.
+fn goes(runtime: &mut StaAssociationRuntime, now: Instant) {
+    assert!(runtime.owes_request(now), "the request is due");
+    runtime.request_goes(now);
+    assert!(runtime.request_out() && !runtime.owes_request(now));
 }
 
 fn continuing(event: StaAssociationEvent) {
@@ -41,10 +42,11 @@ fn continuing(event: StaAssociationEvent) {
     );
 }
 
-/// One whose first request went at zero.
+/// One whose first request went at zero, and was heard.
 fn begun() -> StaAssociationRuntime {
-    let mut runtime = begin(at(0));
-    assert_eq!(transmit(&mut runtime, at(0)).ordinal, 1);
+    let mut runtime = begin();
+    goes(&mut runtime, at(0));
+    runtime.request_heard(at(0), ANSWER);
     runtime
 }
 
@@ -55,61 +57,98 @@ fn failed(event: StaAssociationEvent, expected: StaAssociationFailure) {
     assert_eq!(failure, expected);
 }
 
+/// The time of an answer is that of the acknowledgement and not of the request. Before it nothing goes again; then the next
+/// request does, until none is left.
 #[test]
-fn association_retry_schedule_is_finite_inside_vendor_deadline() {
-    for ordinal in 1..=7 {
-        assert_eq!(
-            POLICY.offset(ordinal),
-            Some(ms(u64::from(ordinal - 1) * 160))
-        );
+fn a_request_that_was_heard_is_not_repeated_before_its_answers_time() {
+    let mut runtime = begin();
+    let mut now = at(0);
+    for left in (0..POLICY.requests.get()).rev() {
+        goes(&mut runtime, now);
+        assert_eq!(runtime.next_deadline(), None, "the frame has its own end");
+        now = now.saturating_add(ms(30));
+        runtime.request_heard(now, ANSWER);
+        let end = now.saturating_add(ANSWER);
+        assert_eq!(runtime.next_deadline(), Some(end));
+        for millis in [1, 200, 250, 999] {
+            let before = now.saturating_add(ms(millis));
+            assert_eq!(runtime.on_deadline(before), Ok(()));
+            assert!(!runtime.owes_request(before), "{millis} ms behind it");
+        }
+        now = end;
+        let ended = runtime.on_deadline(now);
+        match left {
+            0 => assert_eq!(ended, Err(StaAssociationFailure::Timeout)),
+            _ => assert_eq!(ended, Ok(())),
+        }
     }
-    assert_eq!(POLICY.offset(0), None);
-    assert_eq!(POLICY.offset(8), None);
 }
 
 #[test]
-fn association_runtime_owns_epoch_schedule_and_timeout() {
-    let mut runtime = begin(at(0));
-    let mut attempts = std::vec::Vec::new();
-    let mut timed_out_at = None;
-
-    for millis in 0..=1_000 {
-        match runtime.poll(at(millis), &POLICY) {
-            Ok(StaAssociationPoll::Idle) => {}
-            Ok(StaAssociationPoll::Transmit(attempt)) => attempts.push((millis, attempt)),
-            Err(failure) => {
-                assert_eq!(failure, StaAssociationFailure::Timeout);
-                timed_out_at = Some(millis);
-                break;
-            }
-        }
+fn a_request_that_nobody_heard_goes_again_at_once() {
+    let mut runtime = begin();
+    for _ in 1..POLICY.requests.get() {
+        goes(&mut runtime, at(5));
+        assert_eq!(runtime.request_unheard(), Ok(()));
     }
-
-    assert_eq!(timed_out_at, Some(1_000));
-    assert_eq!(attempts.len(), 7);
-    for (index, (millis, attempt)) in attempts.into_iter().enumerate() {
-        assert_eq!(millis, index as u64 * 160);
-        assert_eq!(attempt.ordinal, index as u16 + 1);
-        assert_eq!(attempt.offset, ms(index as u64 * 160));
-    }
-    // Asked again it says the same.
+    goes(&mut runtime, at(5));
     assert_eq!(
-        runtime.poll(at(1_001), &POLICY),
+        runtime.request_unheard(),
         Err(StaAssociationFailure::Timeout)
     );
 }
 
+/// A time that came is asked for once: the next request may have to wait for the last one's end, and no time wakes the
+/// station again and again meanwhile.
 #[test]
-fn the_next_deadline_is_the_next_request_or_the_epoch_deadline() {
-    let mut runtime = begin(at(5));
-    assert_eq!(runtime.next_deadline(&POLICY), at(5));
-    transmit(&mut runtime, at(5));
-    assert_eq!(runtime.next_deadline(&POLICY), at(165));
-    assert_eq!(runtime.poll(at(164), &POLICY), Ok(StaAssociationPoll::Idle));
-    for request in 1..7 {
-        transmit(&mut runtime, at(5 + request * 160));
+fn the_end_of_a_comebacks_wait_is_no_deadline_any_more() {
+    let mut runtime = begun();
+    continuing(runtime.observe_management_frame(&refused_temporarily(1), at(1), &POLICY));
+    let back = runtime.next_deadline().unwrap();
+    assert_eq!(runtime.on_deadline(at(2)), Ok(()));
+    assert_eq!(runtime.next_deadline(), Some(back), "it is not there yet");
+    assert_eq!(runtime.on_deadline(back), Ok(()));
+    assert_eq!(runtime.next_deadline(), None);
+    goes(&mut runtime, back);
+}
+
+/// The end of a request that the access point answered already is told in the wait that the answer began.
+#[test]
+fn the_end_of_a_request_that_is_not_out_changes_nothing() {
+    for heard in [true, false] {
+        let mut runtime = begin();
+        goes(&mut runtime, at(0));
+        continuing(runtime.observe_management_frame(&refused_temporarily(1_000), at(1), &POLICY));
+        let back = runtime.next_deadline();
+        if heard {
+            runtime.request_heard(at(2), ANSWER);
+        } else {
+            assert_eq!(runtime.request_unheard(), Ok(()));
+        }
+        assert_eq!(runtime.next_deadline(), back);
+        assert!(!runtime.owes_request(at(2)));
+        // Nor is it one of those behind the refusal.
+        let now = back.unwrap();
+        for _ in 1..POLICY.requests.get() {
+            goes(&mut runtime, now);
+            assert_eq!(runtime.request_unheard(), Ok(()));
+        }
+        assert!(runtime.owes_request(now));
     }
-    assert_eq!(runtime.next_deadline(&POLICY), at(1_005));
+}
+
+/// An answer that comes before its request's end, or behind one that is told as unheard, is the answer.
+#[test]
+fn an_answer_is_taken_wherever_its_request_stands() {
+    for unheard in [false, true] {
+        let mut runtime = begin();
+        goes(&mut runtime, at(0));
+        if unheard {
+            assert_eq!(runtime.request_unheard(), Ok(()));
+        }
+        let event = runtime.observe_management_frame(&association_response(0), at(1), &POLICY);
+        assert!(matches!(event, StaAssociationEvent::Associated { .. }));
+    }
 }
 
 #[test]
@@ -140,6 +179,7 @@ fn association_runtime_accepts_only_selected_peer_response() {
             wmm_element: oer_protocols_ieee80211_wire::scan::ElementPresence::Absent,
             wmm_parameters: None,
             association_comeback: None,
+            max_idle: None,
         }
     );
 }
@@ -174,22 +214,13 @@ fn refused_temporarily(comeback_tu: u32) -> std::vec::Vec<u8> {
 fn a_temporary_refusal_comes_back_once_after_its_comeback_time() {
     let mut runtime = begun();
     continuing(runtime.observe_management_frame(&refused_temporarily(1_000), at(0), &POLICY));
-    // (1000 + 100) TUs of 1024 us: 1126.4 ms, met by the first millisecond
-    // poll at or after it. Poll every prior millisecond to prove no early TX.
-    assert_eq!(
-        runtime.next_deadline(&POLICY),
-        Instant::from_micros(1_126_400)
-    );
-    for millis in 1..=1_126 {
-        assert_eq!(
-            runtime.poll(at(millis), &POLICY),
-            Ok(StaAssociationPoll::Idle),
-            "comeback has not elapsed"
-        );
-    }
-    let again = transmit(&mut runtime, at(1_127));
-    assert_eq!(again.ordinal, 1);
-    assert_eq!(again.offset, Duration::ZERO);
+    // (1000 + 100) TUs of 1024 us.
+    let back = Instant::from_micros(1_126_400);
+    assert_eq!(runtime.next_deadline(), Some(back));
+    let before = at(1_126);
+    assert_eq!(runtime.on_deadline(before), Ok(()));
+    assert!(!runtime.owes_request(before), "comeback has not elapsed");
+    goes(&mut runtime, back);
     failed(
         runtime.observe_management_frame(&refused_temporarily(1_000), at(1_127), &POLICY),
         StaAssociationFailure::ComebackRefused {
@@ -218,7 +249,7 @@ fn a_long_or_unnamed_temporary_refusal_ends_the_association() {
 
 #[test]
 fn disconnect_during_comeback_ends_it() {
-    let mut runtime = begin(at(0));
+    let mut runtime = begun();
     continuing(runtime.observe_management_frame(&refused_temporarily(100), at(1), &POLICY));
     failed(
         runtime.observe_management_frame(&deauthentication(8), at(2), &POLICY),
@@ -229,18 +260,16 @@ fn disconnect_during_comeback_ends_it() {
     );
 }
 
-/// An epoch that would end past the end of time ends with it, the one behind a comeback too.
+/// A wait that would end past the end of time ends with it, the one behind a comeback too.
 #[test]
-fn an_epoch_past_the_end_of_time_ends_with_it() {
+fn a_wait_past_the_end_of_time_ends_with_it() {
     let end = Instant::from_micros(u64::MAX);
     let now = Instant::from_micros(u64::MAX - 1_000);
-    let mut runtime = begin(now);
-    assert_eq!(runtime.response_deadline(), end);
+    let mut runtime = begin();
+    goes(&mut runtime, now);
+    runtime.request_heard(now, ANSWER);
+    assert_eq!(runtime.next_deadline(), Some(end));
     continuing(runtime.observe_management_frame(&refused_temporarily(5_000), now, &POLICY));
-    assert_eq!(
-        runtime.next_deadline(&POLICY),
-        end,
-        "no request goes before"
-    );
-    assert_eq!(runtime.response_deadline(), end);
+    assert_eq!(runtime.next_deadline(), Some(end));
+    assert!(!runtime.owes_request(now), "no request goes before");
 }

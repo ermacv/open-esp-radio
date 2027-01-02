@@ -5,9 +5,9 @@ use oer_portable_machine_mmio::ChipPlaces;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, Reference};
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiPartition;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::{PhyPartition, PhyRegisters};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::temperature_sensor::{self, SensorPlaces, SensorSupply, ShutSensor},
-    system::radio_parts::RadioParts,
+use oer_soc_espressif_esp32s31_root::{
+    radio_parts::RadioParts,
+    temperature_sensor::{self, SensorPlaces, SensorSupply, ShutSensor},
 };
 
 use crate::places::RadioPlaces;
@@ -32,7 +32,7 @@ pub struct RadioPartitions<P: RadioPlaces = ChipPlaces> {
 /// ```compile_fail,E0382
 /// use oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference;
 /// use oer_soc_espressif_esp32s31_drivers_radio_session::parts::split;
-/// use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
+/// use oer_soc_espressif_esp32s31_root::radio_parts::RadioParts;
 ///
 /// fn split_twice(parts: RadioParts, one: Reference, other: Reference) {
 ///     let _first = split(parts, one);

@@ -103,7 +103,7 @@ type JournalHardware<'h, 'a> = SensedHardware<
 const OBSERVATION: Duration = Duration::from_micros(20);
 
 /// The vendor's D-code over [`byte`], each frequency ready at its first
-/// sample, as the HAL's operations with literal values and the vendor's
+/// sample, as the blocks' operations with literal values and the vendor's
 /// delays.
 ///
 /// SOURCE: rev0 ROM `phy_dcode_cal_init` at `0x2f82_b8da`: for channels 1,

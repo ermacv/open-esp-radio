@@ -17,12 +17,12 @@ oer-build-chip-profile = { path = "../../build/chip/profile" }
 oer-build-registers-model = { path = "../../build/registers/model" }
 oer-build-pins-artifacts = { path = "../../build/pins/artifacts" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
-oer-os-files = { path = "../../os/files" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-files = { path = "../../host-os/files" }
+oer-host-os-process = { path = "../../host-os/process" }
 oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../portable/values/bounded" }
 oer-soc-espressif-family-starts = { path = "../../soc/espressif/family/starts" }
-oer-os-serial = { path = "../../os/serial" }
+oer-host-os-serial = { path = "../../host-os/serial" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serialport = { workspace = true }
@@ -33,8 +33,8 @@ test-support = []
 
 [dev-dependencies]
 oer-build-registers-model = { path = "../../build/registers/model", features = ["test-support"] }
-oer-os-files = { path = "../../os/files", features = ["test-support"] }
-oer-os-process = { path = "../../os/process", features = ["test-support"] }
+oer-host-os-files = { path = "../../host-os/files", features = ["test-support"] }
+oer-host-os-process = { path = "../../host-os/process", features = ["test-support"] }
 
 [lints]
 workspace = true

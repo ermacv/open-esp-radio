@@ -2,6 +2,7 @@
 //! they stay, started and stopped as the host asks by the contract's life, and driven by the
 //! runtime's pump all the while.
 
+use core::convert::Infallible;
 use core::{
     future::{pending, poll_fn},
     mem::MaybeUninit,
@@ -11,9 +12,9 @@ use core::{
 
 use oer_hil_agent::lent;
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, ChannelWatched, GroupHeard, Join, Joined,
-    Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received, Refusal,
-    Reinstalled, Renew, Renewed, Settled, Stay, Stopped, StoppedBy, TakenBack, Width,
+    self as service, Agreed, Away, BroughtUp, BssStarted, ChannelWatched, Forged, GroupHeard, Join,
+    Joined, Level, LinesTaken, Listening, Moved, PowerModeSet, Probed, Queues, RateSet, Received,
+    Refusal, Reinstalled, Renew, Renewed, Settled, Stay, Stopped, StoppedBy, TakenBack, Width,
 };
 use oer_ip_espressif_wifi_mac_block::{CHANNEL_BUSY_RATE, transmit::TxInstallation};
 use oer_portable_machine_riscv::OnHart;
@@ -35,21 +36,21 @@ use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_radio_contracts_installation::branded;
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
-    RingOutcome,
     life::Rights,
     wifi::{Cold, TxSide, radio::RestParts},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
-use crate::ask::{Ask, Reply, Settling, To, attempts};
+use crate::ask::{Ask, AwayFor, Own, Reply, Settling, To, Turn, attempts};
 use crate::ends::{EVERYBODY, Ends, Granted, PRIORITY};
 use crate::image::{Answer, DataNotify, ends};
 use crate::lines::Lines;
 use crate::memory::{
     Air, Caps, ENGINE_OCTETS, Fragments, Memory, PORT_OCTETS, ProbeParts, ProbePort, net_end,
 };
+use crate::nap::{Doze, Word};
 use crate::radio::{self, DataTimer, Identity, TaskTimer};
 use crate::role::{self, Engine, Layout, On, PEERS};
 
@@ -67,15 +68,17 @@ pub(crate) struct Around {
     /// The clock of the timer that `serve` waits on, by which the port says when a TSF was zero.
     pub(crate) clock: crate::LevelClock,
     pub(crate) work: Work,
+    /// Its word to the radio's session to be away.
+    pub(crate) naps: Word,
 }
 
 /// Serve the host's commands for good: the port's parts and the engine's memory in their places, and
 /// over them one installation behind the other, each until the host asks for the next.
-pub(crate) async fn serve(
+pub(crate) fn serve(
     (around, lines, hart): (&mut Around, &mut Lines, &OnHart<0>),
     memory: Memory,
     waits: &TaskTimer,
-) -> ! {
+) -> impl Future<Output = Infallible> {
     let Memory {
         seen,
         link,
@@ -95,91 +98,96 @@ pub(crate) async fn serve(
         key,
         words,
     } = memory;
-    let Around {
-        wifi_line,
-        identity,
-        cycles,
-        clock,
-        work,
-    } = around;
-    let (sources, mac) = radio::cold(*identity);
-    let Some(channel) = channel(crate::channel::CHANNEL) else {
-        // The domain permits the channel.
-        failed(work).await
-    };
-    let mut parts = ProbeParts::build(
-        of_port.lay(),
-        (
-            rx,
-            RestParts {
-                ring,
-                at,
-                line: wifi_line.closed(hart),
-            },
-        ),
-        (
-            Cold {
-                platform: sources,
-                mac,
-                ready_within: radio::READY_WITHIN,
-            },
-            PhyTargets(crate::transmit_targets()),
-            radio::power_limits(),
-        ),
-        (seen, link),
-        (*cycles, *clock),
-        channel,
-    );
-    let mut installation = MaybeUninit::uninit();
-    let mut installation = TxInstallation::claim(&mut installation, arena, table);
-    let mut over = Over {
-        identity: *identity,
-        channel,
-        cycles: *cycles,
-        lines,
-        waits,
-        fragments,
-    };
-    let ends = Ends::place(ends.lay(), (*identity, net_end(radios)), (net, key), words);
-    let mut commands = work;
-    let mut released: u32 = 0;
-    loop {
-        let reply = {
-            let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
-            let (ground, air, over, ends) = (&mut *ground, &mut *air, &mut over, &mut *ends);
-            pinned!(
-                run = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
-                    let Install {
-                        key,
-                        stopped,
-                        right,
-                        data,
-                        gate,
-                    } = mint.into_pools();
-                    let tx = TxSide {
-                        book,
-                        installation,
-                        air: Air::build(air.lay()),
-                    };
-                    let mut port = ProbePort::over(Rights::new(key), tx, parts);
-                    pinned!(
-                        run = engine_over(
-                            &mut port,
-                            (data, gate, stopped, right),
-                            (ground, ends),
-                            commands,
-                            over
-                        )
-                    );
-                    run.await
-                })
-            );
-            run.await
+    // Apart from the call, which keeps nothing of its own: what is named here lies in the future once.
+    async move {
+        let Around {
+            wifi_line,
+            identity,
+            cycles,
+            clock,
+            work,
+            naps,
+        } = around;
+        let (sources, mac) = radio::cold(*identity);
+        let Some(channel) = channel(crate::channel::CHANNEL) else {
+            // The domain permits the channel.
+            failed(work).await
         };
-        released = released.saturating_add(1);
-        commands = reply.answer(Reply::Host(Answer::Reinstalled(Reinstalled::Released {
-            released,
-        })));
+        let mut parts = ProbeParts::build(
+            of_port.lay(),
+            (
+                rx,
+                RestParts {
+                    ring,
+                    at,
+                    line: wifi_line.closed(hart),
+                },
+            ),
+            (
+                Cold {
+                    platform: sources,
+                    mac,
+                    ready_within: radio::READY_WITHIN,
+                },
+                PhyTargets(crate::transmit_targets()),
+                radio::power_limits(),
+            ),
+            (seen, link),
+            (*cycles, *clock),
+            channel,
+        );
+        let mut installation = MaybeUninit::uninit();
+        let mut installation = TxInstallation::claim(&mut installation, arena, table);
+        let mut over = Over {
+            identity: *identity,
+            channel,
+            cycles: *cycles,
+            lines,
+            waits,
+            fragments,
+            naps,
+        };
+        let ends = Ends::place(ends.lay(), (*identity, net_end(radios)), (net, key), words);
+        let mut commands = work;
+        let mut released: u32 = 0;
+        loop {
+            let reply = {
+                let (parts, book, installation) = (&mut *parts, &mut *book, &mut *installation);
+                let (ground, air, over, ends) = (&mut *ground, &mut *air, &mut over, &mut *ends);
+                pinned!(
+                    run = branded::<PortPools<Layout>, _>(async move |mint, _grant| {
+                        let Install {
+                            key,
+                            stopped,
+                            right,
+                            data,
+                            gate,
+                        } = mint.into_pools();
+                        let tx = TxSide {
+                            book,
+                            installation,
+                            air: Air::build(air.lay()),
+                        };
+                        let mut port = ProbePort::over(Rights::new(key), tx, parts);
+                        pinned!(
+                            run = engine_over(
+                                &mut port,
+                                (data, gate, stopped, right),
+                                (ground, ends),
+                                commands,
+                                over
+                            )
+                        );
+                        run.await
+                    })
+                );
+                run.await
+            };
+            released = released.saturating_add(1);
+            commands = reply.answer(Reply::Host(Answer::Reinstalled(Reinstalled::Released {
+                released,
+            })));
+        }
     }
 }
 
@@ -191,6 +199,7 @@ struct Over<'a> {
     lines: &'a mut Lines,
     waits: &'a TaskTimer,
     fragments: &'a mut Fragments,
+    naps: &'a mut Word,
 }
 
 /// The host's word for the next installation, to be answered once this one is released.
@@ -233,6 +242,7 @@ async fn engine_over<'id, 'w>(
         lines,
         waits,
         fragments,
+        naps,
     } = over;
     let Some(mut engine) = role::place(
         (ground.lay(), fragments),
@@ -253,6 +263,7 @@ async fn engine_over<'id, 'w>(
         refusals: RxRefusals::default(),
         before: 0,
         lines,
+        naps,
     };
     let timer = DataTimer::new(waits, *cycles);
     pinned!(run = live(&mut radio, (stopped, right), work, *channel, &timer));
@@ -272,6 +283,7 @@ struct Radio<'a, 'r, 'e, 'p, 'id> {
     /// The chains' ends that the handler had counted as the counts began.
     before: u32,
     lines: &'a mut Lines,
+    naps: &'a mut Word,
 }
 
 /// The radio's life in one installation: its starts, its stops, the host's commands in between, and
@@ -307,10 +319,15 @@ async fn live<'id, 'w>(
                     let rooms = role::ends(radio.on(timer.now()), retired);
                     return (radio.port.release(rooms, right), reply);
                 }
+                (Ask::WatchMemory(look), None) => {
+                    let watched = crate::watch::memory(look, timer).await;
+                    reply.answer(Reply::Host(Answer::MemoryWatched(watched)))
+                }
                 (_, None) => reply.answer(Reply::Refused(Refusal::NotUp)),
             };
         };
         let began = timer.now();
+        let earlier = radio.port.own_stops().stops;
         let running = match radio.comes_up(stopped, channel, &mut right, timer).await {
             Ok(run) => run,
             Err((again, level)) => {
@@ -343,7 +360,9 @@ async fn live<'id, 'w>(
                 let (ask, reply) = lent::next(commands).await;
                 let answer = match ask {
                     Ask::Stop => break Asks::Host(reply),
-                    Ask::BringUp | Ask::Reinstall => Reply::Refused(Refusal::AlreadyUp),
+                    Ask::BringUp | Ask::Reinstall | Ask::WatchMemory(_) => {
+                        Reply::Refused(Refusal::AlreadyUp)
+                    }
                     Ask::Join(join) => host(
                         radio.join(join, timer.now()),
                         Answer::Joined(Joined::Joined),
@@ -364,9 +383,13 @@ async fn live<'id, 'w>(
                         Ok(None) => Reply::Host(Answer::GroupHeard(GroupHeard::Hung)),
                         Err(refusal) => Reply::Refused(refusal),
                     },
-                    Ask::Probe(asked) => {
-                        Reply::Host(Answer::Probed(radio.probes(asked, timer).await))
-                    }
+                    Ask::Own(own, frames) => match (own, radio.sends(own, frames, timer).await) {
+                        (_, Err(refusal)) => Reply::Refused(refusal),
+                        (Own::Probes, Ok(sent)) => Reply::Host(Answer::Probed(Probed::Sent(sent))),
+                        (Own::Forged(_), Ok(sent)) => {
+                            Reply::Host(Answer::Forged(Forged::Sent(sent)))
+                        }
+                    },
                     Ask::Listen(asked) => host(
                         role::listens(radio.on(timer.now()), asked.to),
                         Answer::Listening(Listening::Listens),
@@ -468,6 +491,7 @@ async fn live<'id, 'w>(
                             Reply::Host(Answer::ChannelWatched(watched))
                         }
                     }
+                    Ask::Disturb(by) => Reply::Host(Answer::Disturbed(crate::watch::disturbs(by))),
                     Ask::Lines => Reply::Host(Answer::Lines(LinesTaken::Taken(radio.lines.take()))),
                     Ask::Begins(to) => radio.begins(to),
                     Ask::Settles(chains) => Reply::Settled(radio.settling(chains, timer).await),
@@ -480,6 +504,17 @@ async fn live<'id, 'w>(
                             radio.moves_under(run, (away, home), behind, timer).await;
                         run = left;
                         moved
+                    }
+                    Ask::Nap {
+                        away,
+                        beats,
+                        lead_micros,
+                        behind,
+                    } => {
+                        let times = (beats, Duration::from_micros(lead_micros.into()));
+                        let (napped, left) = radio.naps(run, (away, behind), times, timer).await;
+                        run = left;
+                        napped
                     }
                     Ask::GroupWent => radio.group_went(timer).await,
                     Ask::Relays(over) => radio.relays(over),
@@ -494,8 +529,10 @@ async fn live<'id, 'w>(
         stopped = radio.goes_down(run, &mut right, timer).await;
         radio.rests(&stopped, timer.now());
         let last = radio.port.last_run();
-        let services = last.record.entries;
-        let anomaly = !matches!(last.outcome, RingOutcome::Stopped);
+        let services = last.entries;
+        // The record outlives the runs: one of this run came behind its start.
+        let own = radio.port.own_stops();
+        let anomaly = own.stops != earlier && own.last.ring.is_some();
         let home = radio.is_home(timer).await;
         let by = match asks {
             Asks::Host(_) => StoppedBy::Host,
@@ -525,6 +562,18 @@ enum OnAir<'id> {
     Moving(Retuning<'id>),
     /// Its retune failed.
     Unmoved(RetuneFailed<'id>),
+}
+
+/// So long before `at`, or the clock's beginning.
+const fn earlier(at: Instant, by: Duration) -> Instant {
+    Instant::from_micros(at.as_micros().saturating_sub(by.as_micros()))
+}
+
+/// What a nap showed but for the beacon behind it.
+#[derive(Default)]
+struct Gone {
+    shut: u32,
+    away: Option<AwayFor>,
 }
 
 /// How a pass ended.
@@ -817,10 +866,21 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         key: Option<service::Key>,
         timer: &DataTimer<'_>,
     ) -> Result<Option<FrameEnd>, Refusal> {
-        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         let own = self.identity.station.get().octets();
         let before = ends();
         let owed = role::probe(self.on(timer.now()), own, key)?;
+        self.ended(owed, before, timer).await
+    }
+
+    /// The end of the frame of the station's whose sending left `owed`, and which went behind `before` ends; `None` where the
+    /// port asked for its stop first.
+    async fn ended(
+        &mut self,
+        owed: Owed,
+        before: u32,
+        timer: &DataTimer<'_>,
+    ) -> Result<Option<FrameEnd>, Refusal> {
+        let until = timer.now().checked_add(BOUND).ok_or(Refusal::StepFailed)?;
         self.owed = self.owed.and(owed);
         loop {
             let (owed, end) = role::probed(self.on(timer.now()));
@@ -988,27 +1048,53 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
             Some(service::Measure::Count(install)) => return self.triggers(install),
             None => {}
         }
-        if !(1..=service::MOST_FRAMES).contains(&asked.frames) {
-            return Probed::Refused(Refusal::Frames);
+        match self.sends(Own::Probes, asked.frames, timer).await {
+            Ok(went) => Probed::Sent(went),
+            Err(refusal) => Probed::Refused(refusal),
         }
-        let mut sent = 0_u16;
-        for _ in 0..asked.frames {
-            match self.probe(None, timer).await {
-                Ok(Some(FrameEnd::Delivered)) => sent = sent.saturating_add(1),
-                Ok(Some(FrameEnd::NotAcknowledged | FrameEnd::NotSent(_))) => {}
-                Ok(None) => break,
-                Err(refusal) => return Probed::Refused(refusal),
-            }
-            let Some(until) = timer.now().checked_add(BETWEEN_PROBES) else {
-                break;
+    }
+
+    /// Send `frames` of `own`, one as the other ended: how many went. An access point answers one Probe Request at a time, so
+    /// each goes behind the time that the last one's answer has.
+    async fn sends(
+        &mut self,
+        own: Own,
+        frames: u16,
+        timer: &DataTimer<'_>,
+    ) -> Result<u16, Refusal> {
+        if !(1..=service::MOST_FRAMES).contains(&frames) {
+            return Err(Refusal::Frames);
+        }
+        let mut went = 0_u16;
+        for number in 0..frames {
+            let end = match own {
+                Own::Probes => self.probe(None, timer).await?,
+                Own::Forged(asked) => {
+                    let from = service::forged(asked.first.wrapping_add(number));
+                    let before = ends();
+                    let owed = role::forge(self.on(timer.now()), from, &asked)?;
+                    self.ended(owed, before, timer).await?
+                }
             };
-            while timer.now() < until {
+            match end {
+                // Nobody answers a Probe Request, and nobody hears who answers a forged frame.
+                Some(FrameEnd::Delivered | FrameEnd::NotAcknowledged) => {
+                    went = went.saturating_add(1)
+                }
+                Some(FrameEnd::NotSent(_)) => {}
+                None => break,
+            }
+            let behind = match own {
+                Own::Probes => timer.now().checked_add(BETWEEN_PROBES),
+                Own::Forged(_) => None,
+            };
+            while let Some(until) = behind.filter(|until| timer.now() < *until) {
                 if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
-                    return Probed::Sent(sent);
+                    return Ok(went);
                 }
             }
         }
-        Probed::Sent(sent)
+        Ok(went)
     }
 
     /// Frames for `to` are to go, by its address: what settles is counted from here on.
@@ -1535,6 +1621,179 @@ impl<'r, 'e, 'p, 'id> Radio<'_, 'r, 'e, 'p, 'id> {
         (reply, run)
     }
 
+    /// Behind what was sent, away from the last beacon until ahead of the one `beats` later, and a wait for that one.
+    async fn naps(
+        &mut self,
+        run: OnAir<'id>,
+        (away, behind): (Away, u16),
+        (beats, lead): (u8, Duration),
+        timer: &DataTimer<'_>,
+    ) -> (Reply, OnAir<'id>) {
+        if !cfg!(feature = "naps") {
+            return (Reply::Refused(Refusal::Role), run);
+        }
+        let Settling::Settled(settled) = self.settling(behind, timer).await else {
+            return (Reply::Hung, run);
+        };
+        let OnAir::Runs(running) = run else {
+            return (Reply::Refused(Refusal::NotUp), run);
+        };
+        let beat = Duration::from_micros(service::BEACON_MICROS.into());
+        // The last one may be of another nap long ago.
+        let fresh = earlier(timer.now(), beat);
+        let Some(last) = self
+            .beacon_behind(fresh, beat.saturating_mul(3), timer)
+            .await
+        else {
+            return (Reply::Hung, OnAir::Runs(running));
+        };
+        let due = last.saturating_add(beat.saturating_mul(beats.into()));
+        let until = earlier(due, lead);
+        let passes = crate::nap::passes();
+        let (gone, running) = match away {
+            Away::Runs => {
+                while timer.now() < until {
+                    if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                        return (Reply::Hung, OnAir::Runs(running));
+                    }
+                }
+                (Gone::default(), running)
+            }
+            Away::Quiet | Away::Closed => {
+                let doze = Doze {
+                    until,
+                    closes: away == Away::Closed,
+                };
+                match self.goes(running, doze, timer).await {
+                    Ok(gone) => gone,
+                    Err(run) => return (Reply::Hung, run),
+                }
+            }
+        };
+        let back = timer.now().saturating_duration_since(until).record_micros();
+        let waits = Duration::from_micros(service::NAP_WAITS_MICROS.into());
+        let within = due
+            .saturating_add(waits)
+            .saturating_duration_since(timer.now());
+        let heard = self.read_beacon(until, within, timer).await;
+        let turn = Turn {
+            shut: gone.shut,
+            away: gone.away,
+            back,
+            behind: heard.map(|at| at.saturating_duration_since(due).record_micros()),
+            passes: crate::nap::passes().wrapping_sub(passes),
+        };
+        (Reply::Napped(settled, turn), OnAir::Runs(running))
+    }
+
+    /// The gate shut, the MAC quiet, the session away for `doze`, and all of it back.
+    async fn goes(
+        &mut self,
+        running: Running<'id>,
+        doze: Doze,
+        timer: &DataTimer<'_>,
+    ) -> Result<(Gone, Running<'id>), OnAir<'id>> {
+        let Some(home) = channel(crate::channel::CHANNEL) else {
+            return Err(OnAir::Runs(running));
+        };
+        let began = timer.now();
+        let left = match self.engine.gate_now() {
+            EngineGate::Open(open) => open.leaves(&Leaves::Station, self.port, began),
+            EngineGate::Closing | EngineGate::Shut(_) => return Err(OnAir::Runs(running)),
+        };
+        let Ok(owed) = left else {
+            return Err(OnAir::Runs(running));
+        };
+        self.owed = self.owed.and(owed);
+        let bound = began.saturating_add(BOUND);
+        while !matches!(self.engine.gate_now(), EngineGate::Shut(_)) {
+            if self.pass(timer, timer.wait_until(bound)).await.ends() {
+                return Err(OnAir::Runs(running));
+            }
+        }
+        let shut = timer.now();
+        let waker = waker().await;
+        let mut cx = Context::from_waker(&waker);
+        let mut retuning = self.port.retune(running, home, shut);
+        // The first poll that waits has the MAC quiet and the channel asked. The session runs below this level, so it
+        // finds both questions.
+        let Word::Home(asks) = core::mem::replace(self.naps, Word::Out) else {
+            return Err(OnAir::Moving(retuning));
+        };
+        retuning = match self.port.poll_retune(retuning, &mut cx, timer.now()) {
+            Ok(RetunePoll::Running(running)) => return Err(OnAir::Runs(running)),
+            Ok(RetunePoll::Pending(retuning)) => retuning,
+            Err(RetuneFailure { failed, cause: _ }) => return Err(OnAir::Unmoved(failed)),
+        };
+        let asked = asks.ask(doze);
+        let running = loop {
+            if let Passed::NeedsStop = self.pass(timer, pending()).await {
+                return Err(OnAir::Moving(retuning));
+            }
+            retuning = match self.port.poll_retune(retuning, &mut cx, timer.now()) {
+                Ok(RetunePoll::Running(running)) => break running,
+                Ok(RetunePoll::Pending(retuning)) => retuning,
+                Err(RetuneFailure { failed, cause: _ }) => return Err(OnAir::Unmoved(failed)),
+            };
+        };
+        if let EngineGate::Shut(gate) = self.engine.gate_now() {
+            let (_arrived, owed) = gate.arrives(&Arrival::Home, &running, self.port, timer.now());
+            self.owed = self.owed.and(owed);
+        }
+        // The channel is answered behind the nap.
+        let Ok((Ok(Some(dozed)), asks)) = asked.try_answered() else {
+            return Err(OnAir::Runs(running));
+        };
+        *self.naps = Word::Home(asks);
+        let micros =
+            |from: Instant, to: Instant| to.saturating_duration_since(from).record_micros();
+        let gone = Gone {
+            shut: micros(began, shut),
+            away: Some(AwayFor {
+                closes: micros(shut, dozed.closed),
+                rested: micros(dozed.closed, dozed.begins),
+                late: micros(doze.until, dozed.begins),
+                wakes: micros(dozed.begins, dozed.open),
+                raised: dozed.raised,
+                raised_bits: dozed.raised_bits,
+            }),
+        };
+        Ok((gone, running))
+    }
+
+    /// The time of a beacon that was read behind `behind`, waited for so long.
+    async fn beacon_behind(
+        &mut self,
+        behind: Instant,
+        within: Duration,
+        timer: &DataTimer<'_>,
+    ) -> Option<Instant> {
+        let _read = self.read_beacon(behind, within, timer).await?;
+        let (read, late) = self.ends.told.beacon?;
+        Some(earlier(read, late))
+    }
+
+    /// When a beacon was read behind `behind`, waited for so long.
+    async fn read_beacon(
+        &mut self,
+        behind: Instant,
+        within: Duration,
+        timer: &DataTimer<'_>,
+    ) -> Option<Instant> {
+        let until = timer.now().saturating_add(within);
+        loop {
+            if let Some((read, _)) = self.ends.told.beacon.filter(|(read, _)| *read > behind) {
+                return Some(read);
+            }
+            if timer.now() >= until {
+                return None;
+            }
+            if let Passed::NeedsStop = self.pass(timer, timer.wait_until(until)).await {
+                return None;
+            }
+        }
+    }
+
     /// The chains that the port took back in the run.
     fn taken_back(&self) -> TakenBack {
         let counts = self.port.transmit_counts();
@@ -1891,6 +2150,10 @@ fn sounds(asked: u32) -> [service::Window; service::WINDOWS] {
     for window in &mut told {
         window.lasted = all.next().unwrap_or(0);
         window.busy = all.next().unwrap_or(0);
+    }
+    // The collision of queue 5 is taken back, by its clear.
+    if measured_word(0x2010_4cb4) >> 5 & 1 == 1 {
+        measure_word(0x2010_4cb0, 1 << 5);
     }
     armed.store((asked >> 16 & 1) << 31 | asked & 0xffff, SeqCst);
     told

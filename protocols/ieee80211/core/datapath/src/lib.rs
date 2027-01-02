@@ -32,6 +32,7 @@ pub mod network;
 pub mod numbers;
 pub mod plane;
 pub mod queues;
+pub mod quiet;
 pub mod record;
 
 #[cfg(test)]

@@ -260,3 +260,69 @@ fn a_part_of_a_segment_without_a_record_counts_as_the_whole() {
     assert_eq!(flight.first_lost(), Some(range(10, 20)));
     assert_eq!(flight.segments(), 2);
 }
+
+/// A look that ends at the first that went later finds what a look at every segment finds, whatever went again meanwhile,
+/// was acknowledged, lost or put together.
+#[test]
+fn a_look_that_ends_early_misses_nothing() {
+    for seed in 0..400 {
+        let mut chance = Chance(seed);
+        let (mut early, mut whole) = (Flight::<12>::new(), Flight::<12>::new());
+        let both = [early.view_mut(), whole.view_mut()];
+        let [early, whole] = both;
+        early.begin(number(0));
+        whole.begin(number(0));
+        let (mut una, mut high, mut now) = (0, 0, 0);
+        for _ in 0..80 {
+            now += chance.below(3);
+            match chance.below(6) {
+                0..=2 if !early.is_full() => {
+                    let to = high + 10;
+                    for flight in [&mut *early, &mut *whole] {
+                        flight.goes(number(high), number(to), at(now));
+                    }
+                    high = to;
+                }
+                // One of them goes again.
+                3 if una != high => {
+                    let from = una + 10 * chance.below((high - una) / 10);
+                    for flight in [&mut *early, &mut *whole] {
+                        if flight.begins_at(number(from)).is_some() {
+                            flight.goes(number(from), number(from + 10), at(now));
+                        }
+                    }
+                }
+                4 if una != high => {
+                    una += 10 * chance.below((high - una) / 10 + 1);
+                    for flight in [&mut *early, &mut *whole] {
+                        flight.acknowledge(number(una), &[], |_| {});
+                    }
+                }
+                _ if chance.below(8) == 0 => {
+                    for flight in [&mut *early, &mut *whole] {
+                        flight.lose_larger(span(5));
+                    }
+                }
+                _ => {
+                    let newest = at(now.saturating_sub(chance.below(6)));
+                    let judge = |later: Fate| {
+                        move |segment: &super::Delivered| {
+                            if segment.sent < newest {
+                                Fate::Lost
+                            } else {
+                                later
+                            }
+                        }
+                    };
+                    early.lose(judge(Fate::WentLater));
+                    whole.lose(judge(Fate::Stays));
+                }
+            }
+            assert_eq!(
+                (early.lost(), early.under_way(), early.first_lost()),
+                (whole.lost(), whole.under_way(), whole.first_lost()),
+                "seed {seed}"
+            );
+        }
+    }
+}

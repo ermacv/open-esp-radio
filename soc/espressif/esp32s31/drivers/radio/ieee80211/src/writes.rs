@@ -26,8 +26,8 @@ use crate::places::MacPlaces;
 use oer_ip_espressif_modem_pwr_block::{MAC_TIME_RATE, MacTime};
 use oer_ip_espressif_wifi_mac_block::registers::dictionaries::Interface as MacInterface;
 use oer_ip_espressif_wifi_mac_block::{
-    MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid, MacInterfaceCipher,
-    MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
+    Keyless, MacAddress, MacBssid, MacCcmpKeyIdentity, MacCryptoInterface, MacHeTid,
+    MacInterfaceCipher, MacRxAgreementIndex, MacRxAgreementWindow, ReceivePolicy,
     registers::{
         dictionaries::{SppAmsdu, TriggerBasedTid},
         entry_peer_control,
@@ -42,6 +42,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     Receives, RxCryptoStatus, RxHead, RxHeader, StationReceive, SupportedBlockAck, VifRole,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_wire::multiple_bssid::NamedBss;
 use oer_protocols_ieee80211_wire::qos::Tid;
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, security::Spp};
 
@@ -67,11 +68,11 @@ const KEYS: usize = entry_peer_control::COUNT;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Rule {
     Off,
-    /// The interface has this address, and receives by these rules: those of a BSS in `bssid`,
+    /// The interface has this address, and receives by these rules: those of a BSS in `bss`,
     /// when it is in one.
     Set {
         address: Eui48,
-        bssid: Option<Eui48>,
+        bss: Option<NamedBss>,
         filter: ReceiveFilter,
     },
 }
@@ -158,13 +159,13 @@ impl Interface {
     fn asks(&self, head: &RxHead) -> Asked {
         let Rule::Set {
             address,
-            bssid,
+            ref bss,
             filter,
         } = self.rule
         else {
             return Asked::ByNone;
         };
-        let by = ReceiveRule::admitting(head, address, bssid);
+        let by = ReceiveRule::admitting(head, address, bss.as_ref());
         match filter.intersection(by).is_empty() {
             false => Asked::For,
             true => Asked::ByNone,
@@ -275,8 +276,11 @@ impl LinkWrites {
         let of = |interface: &Interface| {
             let addressed = match interface.rule {
                 Rule::Off => return Keys::Settled,
-                Rule::Set { address, bssid, .. } => {
-                    header.receiver == address || group && bssid == Some(header.transmitter)
+                Rule::Set {
+                    address, ref bss, ..
+                } => {
+                    let sends = |bss: &NamedBss| bss.bssid().get() == header.transmitter;
+                    header.receiver == address || group && bss.as_ref().is_some_and(sends)
                 }
             };
             match (addressed, group) {
@@ -329,13 +333,8 @@ impl LinkWrites {
         // and an access point's the broadcast address (`ap/wpa_auth.c`,
         // `wpa_group_config_group_keys`).
         let address = match (role, self.interface(role).rule) {
-            (
-                VifRole::Station,
-                Rule::Set {
-                    bssid: Some(bssid), ..
-                },
-            ) => bssid,
-            (VifRole::Station, Rule::Set { bssid: None, .. } | Rule::Off)
+            (VifRole::Station, Rule::Set { bss: Some(bss), .. }) => bss.bssid().get(),
+            (VifRole::Station, Rule::Set { bss: None, .. } | Rule::Off)
             | (VifRole::AccessPoint, _) => Eui48::BROADCAST,
         };
         let identity = MacCcmpKeyIdentity::Group {
@@ -425,13 +424,13 @@ impl LinkWrites {
         address: Eui48,
         rule: Receives<K>,
     ) {
-        let (bssid, filter) = match rule {
+        let (bss, filter) = match rule {
             Receives::Station(StationReceive::OtherBssManagement) => {
                 mac.mac_mut().receive_as_scanning_station();
                 (None, ReceiveRule::OtherBssManagement.set())
             }
-            Receives::Station(StationReceive::Bss { bssid, filter }) => {
-                let (bssid, filter) = (bssid.get(), filter.get());
+            Receives::Station(StationReceive::Bss { network, filter }) => {
+                let (bssid, filter) = (network.bssid().get(), filter.get());
                 if filter.contains(ReceiveRule::OtherBssManagement) {
                     mac.mac_mut()
                         .receive_as_scanning_station_of(MacBssid::new(bssid.octets()));
@@ -439,22 +438,30 @@ impl LinkWrites {
                     mac.mac_mut()
                         .receive_as_station(MacBssid::new(bssid.octets()));
                 }
-                (Some(bssid), filter)
+                (Some(network), filter)
             }
             Receives::AccessPoint(access_point) => {
+                let filter = access_point.filter.get();
+                let keyless = if filter.contains(ReceiveRule::Keyless) {
+                    Keyless::Told
+                } else {
+                    Keyless::Dropped
+                };
                 // This policy passes the Probe Requests to everybody too.
                 //
                 // SOURCE(esp32s31): HW_WIFIMAC_ACCESS_POINT_GETS_PROBE_REQUESTS_20261225.
                 mac.mac_mut()
                     .set_receive_policy(ReceivePolicy::AccessPoint {
                         address: MacAddress::new(address.octets()),
+                        keyless,
                     });
-                (Some(address), access_point.filter.get())
+                let own = IndividualAddress::new(address).and_then(NamedBss::alone);
+                (own, filter)
             }
         };
         self.interface(role).rule = Rule::Set {
             address,
-            bssid,
+            bss,
             filter,
         };
     }

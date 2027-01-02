@@ -38,6 +38,33 @@ pub enum ApSecurity {
 }
 
 impl ApSecurity {
+    fn duplicate(&self) -> Self {
+        match self {
+            Self::Open => Self::Open,
+            Self::Wpa2 { pmk } => Self::Wpa2 {
+                pmk: pmk.duplicate(),
+            },
+            Self::Wpa2AndWpa3 {
+                pmk,
+                credential,
+                transition,
+                overriding,
+            } => Self::Wpa2AndWpa3 {
+                pmk: pmk.duplicate(),
+                credential: credential.duplicate(),
+                transition: *transition,
+                overriding: *overriding,
+            },
+            Self::Wpa3 {
+                credential,
+                transition,
+            } => Self::Wpa3 {
+                credential: credential.duplicate(),
+                transition: *transition,
+            },
+        }
+    }
+
     /// What the network offers.
     pub const fn policy(&self) -> ApSecurityPolicy {
         match self {
@@ -47,6 +74,16 @@ impl ApSecurity {
             Self::Wpa3 { .. } => ApSecurityPolicy::Wpa3,
         }
     }
+}
+
+/// How a network of ours shows that it has WPA3.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Shown {
+    /// What a client that came by SAE is told of the whole network. The word
+    /// [`Over`](PersonalTransition::Over) is the application's alone to give ([`ApSecurity`]).
+    pub transition: PersonalTransition,
+    /// How it shows the pre-shared key and SAE, where it has both.
+    pub overriding: RsnOverriding,
 }
 
 /// How many clients a network admits: one to the `CLIENTS` places the access
@@ -91,6 +128,18 @@ pub struct ApProfile<const CLIENTS: usize> {
     pub limit: ApClientLimit<CLIENTS>,
 }
 
+impl<const CLIENTS: usize> ApProfile<CLIENTS> {
+    /// A second owner of the same, with its secrets.
+    pub fn duplicate(&self) -> Self {
+        Self {
+            ssid: self.ssid,
+            security: self.security.duplicate(),
+            dtim_period: self.dtim_period,
+            limit: self.limit,
+        }
+    }
+}
+
 impl<const CLIENTS: usize> core::fmt::Debug for ApProfile<CLIENTS> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("ApProfile")
@@ -100,10 +149,6 @@ impl<const CLIENTS: usize> core::fmt::Debug for ApProfile<CLIENTS> {
             .finish_non_exhaustive()
     }
 }
-
-/// The access point serves its present network: it takes another once it told that it stopped.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ApServes;
 
 #[cfg(test)]
 mod tests {

@@ -21,7 +21,7 @@ use oer_soc_espressif_family_platform_runtime::Refused;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_runtime::{starts::Start, trap};
 
-pub use oer_soc_espressif_esp32s31_hal::system::platform::observed::Observed;
+pub use oer_soc_espressif_esp32s31_platform::observed::Observed;
 
 /// The previous boot's observations, without printing or clearing them:
 /// read before the runtime prints and clears the record, so that the boot can serve them.
@@ -59,7 +59,7 @@ pub(crate) fn tell(early: &mut impl EarlyLog, line: &EarlyLine) {
 }
 
 /// Print the task stack's watchpoint, which the runtime's handoff armed on
-/// the stack's bottom word. The HAL reserves watchpoint zero for stack
+/// the stack's bottom word. The platform reserves watchpoint zero for stack
 /// monitoring and respects a debugger's ownership.
 #[cfg(target_arch = "riscv32")]
 pub(crate) fn report_stack_guard(early: &mut impl EarlyLog) {

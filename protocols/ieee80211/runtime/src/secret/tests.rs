@@ -12,9 +12,11 @@ use std::task::Wake;
 use std::vec::Vec;
 
 use oer_portable_crypto_contracts_engine::curve::Operation;
+use oer_protocols_ieee80211_core_roles_ap::security_policy::RsnOverriding;
 use oer_protocols_ieee80211_core_security_rsn::sae::station::SaeCommitting;
 use oer_protocols_ieee80211_testing_model::engines::{HashRuns, Unstopped, refusing, software};
 use oer_protocols_ieee80211_wire::security::SaePwe;
+use oer_protocols_ieee80211_wire::security::transition::PersonalTransition;
 
 type CurveAnswers<'a> = Answering<'a, Computes<TokenAsker>, Completion<TokenAsker>>;
 
@@ -246,8 +248,8 @@ fn a_question_that_is_let_go_leaves_nothing() {
             }
             let ends = polled(asked.as_mut()).is_ready();
             drop(asked);
-            assert_eq!(asker.network.is_here(), ends);
-            assert!(asker.network.is_here() || !asker.let_go.is_here());
+            assert_eq!(asker.network.is_free(), ends);
+            assert!(asker.network.is_free() || !asker.let_go.is_free());
             // One turn and it is gone, whatever the curve's owner does meanwhile.
             making.turn(&mut software(), &mut cx);
             assert!(matches!(making.work, Work::Nothing));
@@ -274,7 +276,7 @@ fn an_answer_that_nobody_took_is_erased() {
     assert!(polled(asked.as_mut()).is_pending());
     makes(&mut making, &mut curve, &mut software());
     drop(asked);
-    assert!(asker.network.is_here() && asker.let_go.is_here());
+    assert!(asker.network.is_free() && asker.let_go.is_free());
 }
 
 /// An engine that stops behind any of its runs, and a curve's owner that is gone, end the work by their
@@ -361,4 +363,52 @@ fn a_wait_has_a_turn_of_the_work_beside_it_and_ends_as_it_would() {
     assert!(polled(asked).is_ready());
     ends.set(true);
     assert_eq!(wait.poll(&mut cx), Poll::Ready(7));
+}
+
+/// A secret is what an access point's network goes by: of what it was made for and nothing else, shown as the application
+/// says. One whose password has a name serves none, for an access point has no name for its password.
+#[test]
+fn a_secret_serves_the_network_of_an_access_point() {
+    let mut places = Places::new();
+    let (mut asker, mut making, mut curve) = places.split();
+    let shown = Shown {
+        transition: PersonalTransition::Over,
+        overriding: RsnOverriding::With,
+    };
+    for serves in EACH {
+        for identifier in [None, Some(&b"guests"[..])] {
+            let secret = made(
+                (&mut asker, &mut making, &mut curve),
+                &mut software(),
+                network(serves, identifier),
+            );
+            let secret = secret.unwrap();
+            let refused = identifier.is_some() && serves != For::Wpa2;
+            match secret.serves(shown) {
+                Err(NamedPassword) => assert!(refused, "{serves:?}"),
+                Ok(ApSecurity::Wpa2 { pmk }) => {
+                    assert_eq!(serves, For::Wpa2);
+                    assert!(is_the_key(&pmk));
+                }
+                Ok(ApSecurity::Wpa3 {
+                    credential,
+                    transition: PersonalTransition::Over,
+                }) => {
+                    assert!(!refused && serves == For::Wpa3);
+                    assert_eq!(token_of(&credential), token_of(&derived(None)));
+                }
+                Ok(ApSecurity::Wpa2AndWpa3 {
+                    pmk,
+                    credential,
+                    transition: PersonalTransition::Over,
+                    overriding: RsnOverriding::With,
+                }) => {
+                    assert!(!refused && serves == For::Both);
+                    assert!(is_the_key(&pmk));
+                    assert_eq!(token_of(&credential), token_of(&derived(None)));
+                }
+                Ok(other) => panic!("{serves:?}: {:?}", other.policy()),
+            }
+        }
+    }
 }

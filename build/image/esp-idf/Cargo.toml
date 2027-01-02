@@ -12,8 +12,8 @@ description = "ESP-IDF projects built against a chip's pinned ESP-IDF in the hos
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-boot-chain = { path = "../../chip/boot-chain" }
 hex = { workspace = true }
-oer-os-files = { path = "../../../os/files" }
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-files = { path = "../../../host-os/files" }
+oer-host-os-process = { path = "../../../host-os/process" }
 oer-build-repository-checkout = { path = "../../repository/checkout" }
 oer-build-pins-artifacts = { path = "../../pins/artifacts" }
 serde = { workspace = true, features = ["derive"] }
@@ -21,7 +21,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
-oer-os-files = { path = "../../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../../host-os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

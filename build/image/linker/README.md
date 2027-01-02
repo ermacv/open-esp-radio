@@ -12,7 +12,7 @@ An input or member it cannot read (an unreadable archive or member, a
 malformed object, a thin archive's member, LLVM bitcode) fails the link
 before LLD runs, named with its reason.
 
-Its `main` routes the process stub of `oer-os-process`: `rust-lld`,
+Its `main` routes the process stub of `oer-host-os-process`: `rust-lld`,
 and the download of a ROM ELF the store lacks, start under the stub and end
 with the linker. Each `rust-lld` start costs one more exec of the linker
 binary, as the stub, and a socket pair.
@@ -52,16 +52,19 @@ it never omits a handler to fit. Image budgets and limits are unchanged.
 function whose input section is `.uncached.text.<module path>::<name>`, which its mark writes. The
 runtime's link gathers such functions in `.uncached.text`, in the SRAM. Every function that a root
 reaches by direct calls goes to the SRAM with the strict code, and so do the read-only data that this
-code names, the tables that the compiler makes of a `match` among them. No image switches it off, as it
-does a hot level. The link is refused, with the path of calls from the root, where
+code names, the tables that the compiler makes of a `match` among them. No image switches it off. The link is refused, with the path of calls from the root, where
 
 - a function or a datum of the reach lies in no input section that can be moved;
 - the reach names data in cached memory that the program writes: their owner places them;
-- the SRAM has no room: the refusal says how many octets each root wants, and its largest function.
+- the SRAM has no room: the refusal says how many octets each root wants, and its largest function;
+- a hart reaches the root from its task's root with its task stack in cached memory: the code runs on its caller's
+  stack, so the stack has to lie where the code does. The image lays the stack into the SRAM
+  ([`region`](../build/README.md#the-harts-and-their-stacks)), or a level's task makes the call, whose stack is an
+  interrupt's. What the code is passed by a pointer is its owner's to place.
 
 An indirect call, the executor's waker among them, is not followed: what it enters is another's. A read
 through a pointer that the code is passed is not seen, so the data's owner gives them their place by
-type. `runtime-hot-reach.txt` has each root with its functions and tables, by octets, and names
+type. `runtime-sram-reach.txt` has each root with its functions and tables, by octets, and names
 who makes an indirect call.
 
 The analysis-only first link places every used interrupt stack at the stack
@@ -91,13 +94,17 @@ unused (`[core.N.interrupt_stack] unused = true`), or a launch template the
 image does not declare in its `harts`, gets 0 bytes in both links and takes
 no part in the sizing.
 
-Before the first link it writes the runtime's two parts beside the
+Before the first link it writes the link's part of the runtime's script beside the
 specification, which it adds to the linker's search path
-(`oer_build_chip_render::parts`): `image.x`, from the image's `hot` level,
-an output section `.hot.<N>.text` in SRAM a level the image takes, the
-same in both links ([`#[hot]`](../../../portable/memory/hot/src/lib.rs));
-and `link.x`, each hart's stack sizes and guards (the image's allocations
-or the policy's analysis placeholders) with no strict section.
+(`oer_build_chip_render::parts`): `link.x`, each hart's stack sizes and guards (the image's allocations
+or the policy's analysis placeholders) with no strict section; and
+`path-in-sram.x` and `path-in-order.x`, empty.
+
+**The path of the image's role**, where the image asks for one
+([image build](../build/README.md#the-path-of-a-roles-frames)), is found in the first link: the functions by their
+names without types, and those that are inlined everywhere by the DWARF. The second link takes the two lists, a line
+`*(.text.<symbol>)` a function; strict code is in neither, for it has its place. A role of which no case has 90 % of what runs found fails
+the link, with the largest functions that are missing.
 
 One second link rewrites `link.x` with each used hart's
 `ISR_STACK_HART<N>_BYTES` and the strict code and the data it reaches, each

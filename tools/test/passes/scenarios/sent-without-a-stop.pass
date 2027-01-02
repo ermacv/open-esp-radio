@@ -1,0 +1,7 @@
+scenario sent-without-a-stop
+of both
+
+# A program that gives all that it has the credit for: the network waits for room all the while, and the air ends a chain only as
+# nothing more can be given.
+go
+  program sends 32 datagrams to peer 1, without a stop

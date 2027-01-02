@@ -37,6 +37,7 @@ impl Links {
 }
 
 impl FramePort for Links {
+    const STATIONS: usize = 0;
     fn priority(dscp: Dscp) -> Priority {
         priority(dscp.class_selector())
     }
@@ -89,13 +90,21 @@ impl FramePort for Links {
     }
 }
 
-type Net<'n, B> = NetworkOwner<'n, B, SIZE, 2, 2, 2, 4, Links, u32>;
+type Net<'n, B, const SOCKETS: usize = 2, const CREDITS: usize = 2> =
+    NetworkOwner<'n, B, SIZE, SOCKETS, CREDITS, 2, 4, Links, u32>;
 
 /// A core over `links` that knows both peers, whose answers have gone.
 fn world(links: Links, test: impl for<'n> FnOnce(&mut Net<'n, LocalNetwork<'n>>)) {
+    sized_world::<2, 2>(links, test);
+}
+
+fn sized_world<const SOCKETS: usize, const CREDITS: usize>(
+    links: Links,
+    test: impl for<'n> FnOnce(&mut Net<'n, LocalNetwork<'n>, SOCKETS, CREDITS>),
+) {
     with_local_network(|right| {
         let (pool, brand) = claimed(right);
-        let mut net: Net<'_, _> =
+        let mut net: Net<'_, _, SOCKETS, CREDITS> =
             NetworkOwner::new(brand, interface(OUR_IP, 24, None), pool, Links::default());
         net.port_mut().links = vec![(Reaches::Everyone, Priorities::NONE)];
         for peer in [(PEER, PEER_IP), (OTHER, OTHER_IP)] {
@@ -108,7 +117,10 @@ fn world(links: Links, test: impl for<'n> FnOnce(&mut Net<'n, LocalNetwork<'n>>)
 }
 
 /// Let `net` fill a buffer for each of `asked`, and the destinations and payloads that went.
-fn lends<B: core::fmt::Debug>(net: &mut Net<'_, B>, asked: &[(Reaches, u8)]) -> Vec<([u8; 6], u8)> {
+fn lends<B: core::fmt::Debug, const SOCKETS: usize, const CREDITS: usize>(
+    net: &mut Net<'_, B, SOCKETS, CREDITS>,
+    asked: &[(Reaches, u8)],
+) -> Vec<([u8; 6], u8)> {
     let mut next = net.raise(at(1), |_| true, &());
     let asked = asked
         .iter()
@@ -235,5 +247,119 @@ fn a_frame_to_a_group_goes_to_the_groups_link() {
             went.iter().map(|(to, _)| *to).collect::<Vec<_>>(),
             [[0xFF; 6]; 2]
         );
+    });
+}
+
+/// A second address of the station [`PEER`], and who else the datagrams below are for.
+const SECOND_IP: [u8; 4] = [192, 0, 2, 6];
+const HOSTS: [([u8; 4], [u8; 6]); 4] = [
+    (PEER_IP, PEER),
+    (OTHER_IP, OTHER),
+    (SECOND_IP, PEER),
+    ([192, 0, 2, 255], [0xff; 6]),
+];
+
+/// **Each buffer has the oldest datagram of a neighbor of its station's, and none is left behind**, whatever came and went
+/// before: against a plain list. Each neighbor's datagrams go in their order, a buffer comes back unused only where nothing
+/// waits for its station, and the port hears of no more than wait for it.
+#[test]
+fn whatever_waits_for_a_station_goes_to_it_in_its_order() {
+    let all = [STATION, ANOTHER, Reaches::Groups];
+    for seed in 1..=60_u32 {
+        sized_world::<1, 8>(Links::of(&all), |net| {
+            let knows = arp_frame(Operation::Request, (PEER, SECOND_IP), OUR_IP);
+            net.input(at(0), &knows, &mut ());
+            let _reply = lends(net, &[(STATION, LOW)]);
+            let socket = net.open(5000, dscp(LOW)).unwrap();
+            let mut random = seed;
+            let mut draw = |below: u32| {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (random >> 16) % below
+            };
+            let mut waits: Vec<(usize, u8)> = Vec::new();
+            for number in 0..120_u8 {
+                let host = draw(4) as usize;
+                if draw(3) != 0 && waits.len() < 8 {
+                    let block = filled(net.pool(), &[number]);
+                    let _command = net.send(at(1), &socket, to(HOSTS[host].0), block).unwrap();
+                    waits.push((host, number));
+                }
+                let asked = draw(3) as usize;
+                let station = [PEER, OTHER, [0xff; 6]][asked];
+                let is_its = |(host, _): &(usize, u8)| HOSTS[*host].1 == station;
+                if !waits.iter().any(is_its) && !raised(net, all[asked]) {
+                    continue;
+                }
+                let (unused, told) = (net.port().unused, net.port().more.len());
+                let went = lends(net, &[(all[asked], LOW)]);
+                let Some((to, number)) = went.first().copied() else {
+                    assert!(!waits.iter().any(is_its), "seed {seed}: {waits:?}");
+                    assert_eq!(net.port().unused, unused + 1);
+                    continue;
+                };
+                assert_eq!(to, station, "seed {seed}");
+                let at = waits.iter().position(|(_, this)| *this == number).unwrap();
+                let (host, _) = waits.remove(at);
+                let before = waits.get(..at).unwrap();
+                assert!(
+                    before.iter().all(|(other, _)| *other != host),
+                    "seed {seed}: {number} went before one of {waits:?}"
+                );
+                let left = waits.iter().filter(|it| is_its(it)).count();
+                let more = net.port().more.get(told).unwrap();
+                assert!(
+                    usize::from(more.frames()) <= left,
+                    "seed {seed}: {more:?} of {left}"
+                );
+                assert_eq!(*more == More::NONE, left == 0, "seed {seed}: {waits:?}");
+            }
+        });
+    }
+}
+
+/// Whether the port was told of something for the link `to`.
+fn raised<B: core::fmt::Debug>(net: &Net<'_, B, 1, 8>, to: Reaches) -> bool {
+    let raised = net.port().links.iter().find(|(link, _)| *link == to);
+    raised.is_some_and(|(_, priorities)| priorities.has(Links::priority(dscp(LOW))))
+}
+
+/// What a socket prepared for a remote is another's place too, where the last bits of the two addresses are the same: each
+/// frame has its own headers for all that.
+#[test]
+fn two_remotes_of_one_place_have_each_its_own_headers() {
+    sized_world::<1, 8>(Links::of(&[STATION]), |net| {
+        let knows = arp_frame(Operation::Request, (PEER, SECOND_IP), OUR_IP);
+        net.input(at(0), &knows, &mut ());
+        let _reply = lends(net, &[(STATION, LOW)]);
+        let socket = net.open(5000, dscp(LOW)).unwrap();
+        for address in [PEER_IP, SECOND_IP, PEER_IP, SECOND_IP] {
+            let block = filled(net.pool(), b"x");
+            let _command = net.send(at(1), &socket, to(address), block).unwrap();
+            net.port_mut()
+                .lends
+                .push_back((STATION, Links::priority(dscp(LOW))));
+            let next = net.raise(at(1), |_| true, &());
+            net.publish(at(1), next, unproduced, |_| true, &()).unwrap();
+            let frame = net.port_mut().sent.pop().unwrap();
+            let (_, packet) = EthernetHeader::parse(&frame).unwrap();
+            let header = Ipv4Header::parse(packet).unwrap();
+            assert_eq!(header.destination().octets(), address);
+        }
+    });
+}
+
+/// A neighbor that moved to another station is sent to there, by the next datagram and by one that waits.
+#[test]
+fn a_neighbor_that_moved_is_sent_to_where_it_is() {
+    sized_world::<1, 8>(Links::of(&[STATION, ANOTHER]), |net| {
+        let socket = net.open(5000, dscp(LOW)).unwrap();
+        for (data, station, reaches) in [(b"1", PEER, STATION), (b"2", OTHER, ANOTHER)] {
+            let block = filled(net.pool(), data);
+            let _command = net.send(at(1), &socket, to(PEER_IP), block).unwrap();
+            let moved = arp_frame(Operation::Request, (station, PEER_IP), OUR_IP);
+            net.input(at(1), &moved, &mut ());
+            let went = lends(net, &[(reaches, LOW), (reaches, LOW)]);
+            assert_eq!(went.last(), Some(&(station, data[0])), "{went:?}");
+        }
     });
 }

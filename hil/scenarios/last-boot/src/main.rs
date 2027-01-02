@@ -6,7 +6,10 @@
 //! before it left; every step is measured before any is judged. Another cuts the power again
 //! and again: each start has to answer. See the README.
 
+mod baseband;
 mod console;
+mod gates;
+mod harts;
 
 use std::time::{Duration, Instant};
 
@@ -79,6 +82,31 @@ const CASES: &[Case] = &[
         name: "the-supply-is-watched",
         within: Duration::from_secs(180),
         run: watched,
+    },
+    Case {
+        name: "the-gates-are-shut-alone",
+        within: Duration::from_secs(180),
+        run: gates::are_shut_alone,
+    },
+    Case {
+        name: "the-harts-go-to-the-crystal-and-back",
+        within: Duration::from_secs(180),
+        run: harts::go_to_the_crystal_and_back,
+    },
+    Case {
+        name: "the-baseband-pll-is-on-behind-every-start",
+        within: Duration::from_secs(180),
+        run: baseband::is_on_behind_every_start,
+    },
+    Case {
+        name: "the-baseband-pll-has-its-own-words",
+        within: Duration::from_secs(180),
+        run: baseband::has_words_of_the_chip_s_own,
+    },
+    Case {
+        name: "the-baseband-pll-goes-off-and-back",
+        within: Duration::from_secs(180),
+        run: baseband::goes_off_and_comes_back,
     },
     Case {
         name: "a-stack-s-guard-speaks",

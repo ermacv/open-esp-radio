@@ -102,6 +102,7 @@ pub(super) fn place_for_newcomer<const CLIENTS: usize>(
         .filter_map(|index| match &**index.entry(places) {
             Place {
                 client: Client::Authenticated(client),
+                ..
             } if client.proof <= proof && ready(index).rests() => {
                 Some(((client.proof, client.until), index))
             }

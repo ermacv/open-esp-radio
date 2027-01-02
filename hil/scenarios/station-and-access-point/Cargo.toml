@@ -1,0 +1,28 @@
+[package]
+name = "oer-hil-scenarios-station-and-access-point"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL scenario of a board that is a Wi-Fi station and an access point at once: it joins the stand's router and serves the laptop, in either order, each role ends and comes again beside the other, and the router leaves, moves and comes back meanwhile"
+
+[dependencies]
+oer-hil-host-echo = { path = "../../host/echo" }
+oer-hil-host-harness = { path = "../../host/harness" }
+oer-hil-scenarios-access-point = { path = "../access-point" }
+oer-hil-scenarios-station = { path = "../station" }
+oer-hil-services-access-point = { path = "../../services/access-point" }
+oer-hil-services-link = { path = "../../services/link" }
+oer-hil-services-station = { path = "../../services/station" }
+oer-lab-records = { path = "../../../lab/records" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+# `cargo hil` lists and runs it.
+hil-scenario = true

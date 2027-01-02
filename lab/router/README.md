@@ -242,6 +242,23 @@ lease file stay. A later station profile renders the network again, serving.
 The network's verification (`VerifyNetwork`) checks the network as rendered,
 serving DHCP, so it fails while the server is stopped.
 
+`station::network::serve_names` (the LAB operation `StationNames`) has that server answer questions of names too, or takes
+it away again. It knows one, `oer-router.test`, which is the router's address there and holds for 90 seconds; of any other in
+`test` it says that there is none, and one of anywhere else it refuses, as it asks nobody. A lease names it as the server of
+names (option 6) from then on. It hears them on port 10053: port 53 of every interface is the router's own server's, which is
+not touched, and a rule in a table of its own, `oer_station_names`, brings what a station asks of port 53 there. What it sets
+beside that is in the sections above and in `firewall.oer_station_names`; the operation takes all of it away, and so does
+the next station profile after a run that was cut. It is refused as `StationDhcp` is, with staged changes of `firewall` too.
+
+`station::network::unreach` (the LAB operation `StationUnreached`) has the router
+drop, without a word, what it would carry to one address of the station network
+and from it: for the host that station has gone, and for the station the host. The
+rules are a table of their own, before `fw4`'s chain and none of the router's
+configuration. The address stands in a set with a time limit, two minutes at the
+most, so the kernel ends the drop by itself, also where the service that asked is
+gone. `reach` (`StationReached`) takes the table away and reads back that it is
+gone; the next profile takes away one that was left.
+
 The DHCP instance uses OpenWrt's [per-instance DHCP
 configuration](https://openwrt.org/docs/guide-user/base-system/dhcp_configuration#multiple_dhcpdns_serverforwarder_instances).
 
@@ -262,6 +279,10 @@ With `forward_host` it carries that host's traffic: what the host sends to `10.2
 
 The rules are a table of their own (`oer_client`) and two rules in the forwarding chain of the router's firewall, known by
 their comment. `nft` takes all of them or none. A reload of the firewall drops the two; nothing reloads it meanwhile.
+
+`RouterOperation::JoinMany` does it with up to fifteen clients of the one radio, and `LeaveOne` has one of them leave. What the
+host sends to `10.231.0.2` and the addresses behind it goes by the first client and those behind it: each packet is marked as it
+comes, and goes by the table of routes of its client. Their rules are another table (`oer_clients`).
 
 ```console
 cargo stand router check --security wpa3 --format ht40
@@ -315,6 +336,11 @@ selected radio and BSS, by `RouterOperation::ApplyStationProfile`:
 - **What an HE network demands of each station** (`HeBasicSet`): HE-MCS 0 to 7, 0 to 9 or 0 to 11 of one stream, or
   0 to 7 of each of eight, a field of all zeroes that the router does not meet itself. OpenWrt
   has no setting for it: `he_basic_mcs_nss_set=N` goes into `hostapd_options` too.
+- **A network that it tells of** (`told`, a name, a passphrase and a security of its own; of an HE network alone, for OpenWrt
+  writes the radio's word for no other): the two are a set of two BSSIDs, and the profile's network sends one beacon for both
+  (IEEE Std 802.11-2024, 11.1.3.8). It is the section `oer_told` with the interface `oer-told`, in the same isolated network,
+  and the radio's `mbssid=1`. The two come by one commit; the next profile, the end state and a run behind one that was cut
+  take both away, and a radio's `mbssid` without our section is left as it is. `EndToldNetwork` ends it alone, and the profile's network goes on.
 - `wpa_group_rekey=30` for the run's GTK-change gate.
 
 Before anything is set, `router::admit` refuses a mode that the stand file's `phys` (`legacy`, `ht20`, `ht40`, `he20`,
@@ -355,7 +381,7 @@ the station. It calls the router's own hostapd ubus object
 also use the same redacted command log. Callers hold
 router and exclusive air ownership for the complete run.
 
-`station_wpa2::refresh_neighbor` checks native `ip` availability, then reads only the
+`station_wpa2::refresh_neighbor` (`RouterOperation::ForgetStation`) checks native `ip` availability, then reads only the
 station's neighbor entry on the isolated bridge. An absent entry is already
 the required state and is recorded without deletion. A present entry is
 deleted, then read again: even a nonzero deletion status requires an observed

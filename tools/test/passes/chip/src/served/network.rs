@@ -1,0 +1,405 @@
+//! The cases of an access point on one hart: a program with a socket, the network's service with its DHCP server, the
+//! bridge, the engine of an access point with places for fifteen clients, and the chip's port, whole. The data's level is
+//! the product's own (`level::serve`), as in a station's cases beside this. A beacon goes where a scenario
+//! has them: the BSS is begun then, and in the others it is not. What the controller does is not in it.
+
+use alloc::boxed::Box;
+use core::cell::{Cell, RefCell};
+use core::mem::MaybeUninit;
+use core::pin::pin;
+use core::task::{Context, Waker};
+use oer_portable_values_bounded::Index;
+
+use crate::port::Nobody;
+use oer_portable_memory_hand_over::{AtomicWaker, Circulation, Grant, generation};
+use oer_portable_memory_placement::Occupied;
+use oer_portable_time_values::{Duration, Instant};
+use oer_protocols_bridges_ieee80211_ethernet::{Interface as Between, Lanes, Marks};
+use oer_protocols_ieee80211_contracts_lower_mac::{
+    AccessPoint, AccessPointReceive, InterfaceProtection, InterfaceRights, PhyRate,
+    ReceiveRule as Rule, SupportedFilter, TransmitGate,
+};
+use oer_protocols_ieee80211_contracts_lower_mac::{StopRight, Stopped, SupportedChannel};
+use oer_protocols_ieee80211_core_datapath::engine::{
+    BssCommand, BssEndWord, BssKeys, BssTickets, Carrying, Client, ClientWord, EngineOfAccessPoint,
+    FragmentContext, InterfacePolicy, NamePlace, Part, PeerPlace, ReceiveRule, Starts, Turn,
+    WatchWord,
+};
+use oer_protocols_ieee80211_core_datapath::heard::UnitDesk;
+use oer_protocols_ieee80211_core_datapath::plane::BssData;
+use oer_protocols_ieee80211_core_installation::keeper::{Keeper, RadioCommand, RadioTickets};
+use oer_protocols_ieee80211_core_installation::mover::Mover;
+use oer_protocols_ieee80211_core_upper_mac::block_ack::{Agreed, Idleness};
+use oer_protocols_ieee80211_core_upper_mac::protection::RtsThreshold;
+use oer_protocols_ieee80211_core_upper_mac::rate_control::OneRate;
+use oer_protocols_ieee80211_runtime::access_point::{self, LaneTickets};
+use oer_protocols_ieee80211_runtime::heard::RadioUnits;
+use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::{self, Around, Up};
+use oer_protocols_ieee80211_runtime::radio;
+use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckTimeout, BlockAckWindow};
+use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
+use oer_protocols_network_core::{Brand, NetworkClaim, with_local_network};
+use oer_soc_espressif_esp32s31_ieee80211::{
+    CHAIN, Gathering as _, Gathers, HEARD, HEARD_SHARES, LENDING, LENT, MPDU, MSDU, RECEIVE,
+    STAGING, WINDOW,
+};
+use oer_tools_test_passes_told::{ASKED_FOR, BEACONS, LINKED, PLACES, TIMED, WATCHED};
+
+use crate::bss;
+use crate::clients;
+use crate::port::{Caps, ChipPort};
+use crate::radio::Session;
+use crate::role::{ACCESS_POINT, AGREED, AGREEMENTS, BUFFERS, CLIENTS, GROUPS, PEERS};
+use crate::says::{fact, over, told as asks};
+use crate::whole::{
+    CaseTime, Cut, Joined, NetLanes, NetPort, NetRadio, NoDraw, OfNetwork, OfRadio, Rounds,
+    address, plays,
+};
+
+type Engine<'r, 'p, 'id, S, C, Q, W> = EngineOfAccessPoint<
+    'r,
+    'id,
+    ChipPort<'p, 'id>,
+    OneRate,
+    PEERS,
+    CLIENTS,
+    LENT,
+    GROUPS,
+    AGREEMENTS,
+    MSDU,
+    MPDU,
+    BUFFERS,
+    STAGING,
+    WINDOW,
+    LaneTickets<S, C, Q, W, CLIENTS>,
+>;
+type OfAccessPoint<'r, 'p, 'id> =
+    Part<'r, 'id, ChipPort<'p, 'id>, AccessPoint, OneRate, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>;
+
+type OfTheLife<'id> = (
+    Stopped<'id>,
+    StopRight<'id>,
+    InterfaceRights<'id, AccessPoint, CLIENTS, GROUPS, AGREEMENTS>,
+    TransmitGate<'id>,
+);
+
+/// The scenario that the evaluator has.
+pub(crate) fn run<'id>(
+    port: &mut ChipPort<'_, 'id>,
+    life: OfTheLife<'id>,
+    session: Session<'_>,
+    channel: SupportedChannel<Caps>,
+) -> ! {
+    fact(PLACES, CLIENTS as u32);
+    let linked = asks(LINKED) as u8;
+    with_local_network(|right| {
+        let all = pin!(generation(async |radio| {
+            generation(async |bss| {
+                generation(async |clients| {
+                    generation(async |queries| {
+                        generation(async |watches| {
+                            generation(async |units| {
+                                access_point(
+                                    right,
+                                    port,
+                                    life,
+                                    (session, channel),
+                                    (radio, units),
+                                    (bss, clients, queries, watches),
+                                    linked,
+                                );
+                            })
+                            .await
+                        })
+                        .await
+                    })
+                    .await
+                })
+                .await
+            })
+            .await
+        }));
+        let _ = all.poll(&mut Context::from_waker(Waker::noop()));
+    });
+    over()
+}
+
+fn access_point<'id, B: Brand, R, U, S, C, Q, W>(
+    right: NetworkClaim<B>,
+    port: &mut ChipPort<'_, 'id>,
+    (stopped, release, rights, gate): OfTheLife<'id>,
+    (mut session, channel): (Session<'_>, SupportedChannel<Caps>),
+    grants: (Grant<R>, Grant<U>),
+    of_the_role: (Grant<S>, Grant<C>, Grant<Q>, Grant<W>),
+    linked: u8,
+) {
+    // The network's memory lives as long as what it borrows of this frame.
+    let lanes: &mut NetLanes<'_, B> = Box::leak(Box::new(Lanes::new(
+        OfNetwork(AtomicWaker::new()),
+        OfNetwork(AtomicWaker::new()),
+        OfRadio,
+        OfRadio,
+        OfRadio,
+        OfRadio,
+    )));
+    let (radio, net): (&mut NetRadio<'_, B>, &mut NetPort<'_, B>) = lanes.split(
+        Box::leak(Box::new(Marks::new())),
+        (
+            Box::leak(Box::new(MaybeUninit::uninit())),
+            Box::leak(Box::new(MaybeUninit::uninit())),
+        ),
+        Between::AccessPoint,
+    );
+    let now = CaseTime::from(Instant::from_micros(1));
+    let mut room = Box::new(MaybeUninit::uninit());
+    let mut fragments = [const { FragmentContext::new() }; 3];
+    let mut engine: Occupied<'_, Engine<'_, '_, '_, S, C, Q, W>> = Engine::place(
+        &mut room,
+        (Gathers::SHARES, LENDING),
+        RECEIVE,
+        (
+            address(ACCESS_POINT),
+            InterfacePolicy {
+                bss: BssData::unknown(),
+                rts: RtsThreshold::Off,
+                agreements: AGREED,
+                rates: PhyRate::Ht(clients::HT),
+            },
+        ),
+        rights,
+        gate,
+        &mut fragments,
+    );
+    let mut lanes = (Circulation::new(), Circulation::new());
+    let mut role = (
+        Circulation::new(),
+        Circulation::new(),
+        Circulation::new(),
+        Circulation::new(),
+    );
+    let radio_ends = lanes.0.split(grants.0);
+    let unit_ends = lanes.1.split(grants.1);
+    let mut radio_lane = radio::RadioEnd {
+        commands: radio_ends.receive,
+        ends: radio_ends.raise,
+    };
+    let mut controller = radio::ControllerEnd {
+        commands: radio_ends.send,
+        ends: radio_ends.take,
+    };
+    let bss = role.0.split(of_the_role.0);
+    let mut begins = bss.send;
+    macro_rules! ends {
+        ($lane:expr, $of:expr) => {{
+            let ends = $lane.split($of);
+            access_point::Receives {
+                commands: ends.receive,
+                ends: ends.raise,
+            }
+        }};
+    }
+    let clients = role.1.split(of_the_role.1);
+    let mut telling = clients.send;
+    let watches = role.3.split(of_the_role.3);
+    let mut watching = watches.send;
+    let mut role_lane = access_point::RadioEnd {
+        bss: access_point::Receives {
+            commands: bss.receive,
+            ends: bss.raise,
+        },
+        clients: access_point::Receives {
+            commands: clients.receive,
+            ends: clients.raise,
+        },
+        queries: ends!(role.2, of_the_role.2),
+        watches: access_point::Receives {
+            commands: watches.receive,
+            ends: watches.raise,
+        },
+    };
+    let mut told = Up::new(RadioUnits {
+        desk: UnitDesk::new::<WINDOW, STAGING>(unit_ends.tickets, HEARD_SHARES),
+        units: unit_ends.send,
+        read: unit_ends.take,
+    });
+    let (mut machine, mut mover, mut keeper) = (
+        MaybeUninit::uninit(),
+        MaybeUninit::uninit(),
+        MaybeUninit::uninit(),
+    );
+    let (machine, live) = MachineOf::<ChipPort<'_, 'id>>::place(&mut machine, stopped, release);
+    let mut level = radio::Level {
+        keeper: Keeper::place(&mut keeper, live),
+        mover: Mover::place(&mut mover),
+        machine,
+        lane: &mut radio_lane,
+    };
+    let mut net_radio = Joined(radio);
+    let (mut events, mut draws, mut reads) = ((), NoDraw, Rounds);
+    macro_rules! serve {
+        () => {
+            level::serve(
+                &mut level,
+                &mut role_lane,
+                &mut engine,
+                Around {
+                    port: &mut *port,
+                    network: &mut net_radio,
+                    events: &mut events,
+                    draws: &mut draws,
+                    reads: &mut reads,
+                },
+                &mut told,
+                (&Nobody, &Nobody),
+                &now,
+            )
+        };
+    }
+    {
+        let RadioTickets {
+            asks: asked,
+            runs: running,
+        } = RadioTickets::of(radio_ends.tickets);
+        controller.send(RadioCommand::Run {
+            asks: asked,
+            runs: running,
+            on: channel,
+        });
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut starts = pin!(serve!());
+        loop {
+            let _ = now.passes(Duration::from_micros(10));
+            let _ = starts.as_mut().poll(&mut cx);
+            session.answers(&mut cx);
+            if controller.take().is_some() {
+                break;
+            }
+        }
+    }
+    let dtim = asks(BEACONS);
+    let asked_for = asks(ASKED_FOR);
+    if dtim != 0 {
+        let facts = bss::says(dtim);
+        let start = BssCommand::Start(BssTickets::of(bss.tickets).start, facts, BssKeys::Open);
+        let (ticket, word) = start.part();
+        begins.send(ticket, word);
+        let mut cx = Context::from_waker(Waker::noop());
+        let _ = pin!(serve!()).poll(&mut cx);
+        let mut ends = bss.take;
+        let Some((_, BssEndWord::Started(Starts::Started(_), _))) = ends.take() else {
+            panic!("the BSS is begun");
+        };
+    }
+    macro_rules! turn {
+        () => {
+            Turn::<
+                ChipPort<'_, 'id>,
+                (
+                    Joined<'_, NetRadio<'_, B>>,
+                    (),
+                    Up<'_, U, _, _, PEERS, HEARD>,
+                    NoDraw,
+                ),
+            > {
+                port: &mut *port,
+                network: &mut net_radio,
+                events: &mut (),
+                told: &mut told,
+                draws: &mut NoDraw,
+                now: now.get(),
+            }
+        };
+    }
+    let Some(filter) = SupportedFilter::new(Rule::BSS_MEMBER) else {
+        panic!("the model filters so");
+    };
+    let Some(mut data) = engine.interface::<OfAccessPoint<'_, '_, '_>>() else {
+        panic!("the data flows");
+    };
+    // Where it is set, the BSS has set it.
+    if let ReceiveRule::Off(off) = data.rule() {
+        off.set(
+            &AccessPointReceive { filter },
+            InterfaceProtection::Open,
+            &mut *port,
+        );
+    }
+    for client in 0..linked {
+        let (Some(mut data), Ok(at)) = (engine.access_point(), Index::new(usize::from(client)))
+        else {
+            panic!("the data flows, and it is a client of the fifteen");
+        };
+        let at = Client::of_index(at);
+        let PeerPlace::Free(place) = data.client(at) else {
+            panic!("no client is there");
+        };
+        let link = clients::to_client(client);
+        let _ = place.link(link, Carrying::Carrying, &mut turn!());
+        let PeerPlace::Linked(mut linked) = data.client(at) else {
+            panic!("the client is linked");
+        };
+        let NamePlace::Unnamed(tids) = linked.naming() else {
+            panic!("no TID is named");
+        };
+        if tids.name(WmmUserPriority::UP0, &mut turn!()).is_err() {
+            panic!("a link with QoS has TIDs");
+        }
+        // Its agreement begins by the controller's word, below.
+        if asked_for == TIMED {
+            continue;
+        }
+        let NamePlace::Named(tid) = linked.naming() else {
+            panic!("nothing of the TID is on its way");
+        };
+        let _ = tid.tx_agreement(BlockAckWindow::constant::<{ CHAIN as u16 }>(), &mut turn!());
+    }
+    if asked_for == TIMED {
+        let Some(after) = BlockAckTimeout::from_bytes([0xff; 2]).after() else {
+            panic!("it is a time");
+        };
+        let agreed = Agreed::Window(
+            BlockAckWindow::constant::<{ CHAIN as u16 }>(),
+            Idleness::After(after),
+        );
+        let clients = Index::every().zip(clients.tickets);
+        for (client, ticket) in clients.take(usize::from(linked)) {
+            let word = ClientWord::Agreement(WmmUserPriority::UP0, agreed);
+            telling.send(ticket, (Client::of_index(client), word));
+        }
+    }
+    if let WATCHED | TIMED = asked_for {
+        for (client, ticket) in Index::every()
+            .zip(watches.tickets)
+            .take(usize::from(linked))
+        {
+            let word = WatchWord {
+                of: Priorities::ALL,
+            };
+            watching.send(ticket, (Client::of_index(client), word));
+        }
+    }
+
+    // The data's level as the product serves it: a wake is a poll.
+    let mut served = core::mem::ManuallyDrop::new(Box::pin(serve!()));
+    let level = RefCell::new(|| {
+        let mut cx = Context::from_waker(Waker::noop());
+        if served.as_mut().poll(&mut cx).is_ready() {
+            panic!("the installation is not released");
+        }
+    });
+    let meanwhile = Cell::new(false);
+    let mut cut = Cut {
+        port: net,
+        level: &level,
+        meanwhile: &meanwhile,
+    };
+    let interface = clients::serves();
+    plays::<clients::OfAnAccessPoint, _, _, _>(
+        (right, interface),
+        &mut cut,
+        (&level, &meanwhile),
+        &now,
+        linked,
+    );
+}

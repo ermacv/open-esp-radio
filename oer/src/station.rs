@@ -7,21 +7,18 @@ pub use oer_portable_crypto_contracts_engine::engines::{Engines, Pair};
 /// A set of formats.
 pub use oer_portable_values_bounded::Set;
 pub use oer_portable_values_power::Decibels;
-/// What the engine refused of what it received, by its reasons.
-pub use oer_protocols_ieee80211_contracts_lower_mac::JoinedUnits;
 /// Channels of an application, of a country's domain.
 pub use oer_protocols_ieee80211_contracts_lower_mac::{
     Channel, ChannelRefused, ChannelWidth, PhyFormat, Width,
 };
-/// How visits of other channels lie beside the link.
-pub use oer_protocols_ieee80211_core_arbiter::ArbiterPolicy;
+/// How visits of other channels lie beside the link, and why the radio's arbiter ends a link.
+pub use oer_protocols_ieee80211_core_arbiter::{ArbiterPolicy, LeaveReason};
 /// What follows a failure of the radio, and one of the station.
 pub use oer_protocols_ieee80211_core_controller::{
     failing::{RadioPolicy, RadioPolicyValues},
     retry::{Attempts, RetryPolicy, RetryPolicyValues},
-    station::{Connected, Link, StationFailure, StationPolicy, StationRefusal},
+    station::{Connected, Link, StationFailure, StationPolicy},
 };
-pub use oer_protocols_ieee80211_core_datapath::engine::{RxRefusals, UnitsInParts};
 /// The network of the station, and the numbers of its joins and of its link.
 pub use oer_protocols_ieee80211_core_roles_sta::{
     association::{HeDemand, StaPhyRequest, StaPhyRequestError},
@@ -31,11 +28,11 @@ pub use oer_protocols_ieee80211_core_roles_sta::{
     },
     link_monitor::StaLinkPolicy,
     machine::{
-        BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds, StaDisconnectReason,
-        StaProfile, StaSecurity,
+        AirStands, BeaconContradiction, BeaconRefusals, BeaconsStand, ScanEnds,
+        StaDisconnectReason, StaProfile, StaSecurity,
     },
     policy::{StaPolicy, UnmetHe},
-    request::StationListenInterval,
+    request::{PowerSave, SleepTimes, Sleeps, StationListenInterval, Wakes},
 };
 /// The secrets of a network, and how an access point is asked about an association.
 pub use oer_protocols_ieee80211_core_security_rsn::{
@@ -52,15 +49,15 @@ pub use oer_protocols_ieee80211_core_security_rsn::{
 pub use oer_protocols_ieee80211_core_upper_mac::block_ack::{
     Idleness, TxBlockAckPolicy, TxBlockAckPolicyValues, TxBlockAckRetry,
 };
+/// The station as the program has it: its handle and its watch. Each says what a wait that is let go leaves.
+pub use oer_protocols_ieee80211_runtime::handles::{
+    ConnectRefused, Station, StationWatch, Unserved,
+};
 /// The secret of a network made of its password: the question, its answer and the end that asks.
 pub use oer_protocols_ieee80211_runtime::secret::{Asker, Network, NoSecret, Password, Secret};
-/// Where the station stands, and its answers.
+/// Where the station stands.
 pub use oer_protocols_ieee80211_runtime::station_alone::application::{
-    Asks, ConnectEnd, LinkStands, Named, Standing, Transition,
-};
-/// What the data's level counted, and in an image of the `trace` class the chains that the station sent.
-pub use oer_protocols_ieee80211_runtime::station_alone::chains::{
-    Chains, Counted, FRAMES_A_BIN, Hears, Lost,
+    Failures, Handles, LinkStands, Standing, Transition,
 };
 pub use oer_protocols_ieee80211_wire::{
     block_ack::frame::BlockAckWindow,

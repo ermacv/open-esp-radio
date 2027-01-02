@@ -26,7 +26,7 @@
 use crate::sequence::SequenceSpace;
 use oer_protocols_ieee80211_wire::block_ack::frame::{BlockAckWindow, WindowWithin};
 
-use oer_portable_values_bounded::{Index, Length};
+use oer_portable_values_bounded::{Index, IndexOctet, Length};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 /// The positions of the widest window a [`RxReorderBuffer`] holds. 64 is our choice, and the limit
@@ -147,7 +147,7 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
         }
         // Past the run, so within the window that begins behind it.
         let position = reorder.position(distance.wrapping_sub(span));
-        *position.slot(&mut reorder.slots) = Some(frame.slot);
+        *position.slot(&mut reorder.slots) = Some(IndexOctet::of(frame.slot));
         RxReorderMoved {
             released,
             missing,
@@ -168,7 +168,7 @@ pub struct RxReorderBuffer<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: us
     head: Index<WINDOW_CAPACITY>,
     /// The slot of the MPDU at each position, whose distance from the head is its
     /// sequence number's from `next_sequence`.
-    slots: [Option<Index<SLOT_CAPACITY>>; WINDOW_CAPACITY],
+    slots: [Option<IndexOctet<SLOT_CAPACITY>>; WINDOW_CAPACITY],
 }
 
 impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
@@ -420,10 +420,14 @@ impl<const WINDOW_CAPACITY: usize, const SLOT_CAPACITY: usize>
 
     /// The MPDU at `distance` from the window's start, taken out.
     fn take_at(&mut self, distance: u16) -> Option<RxReorderMpdu<SLOT_CAPACITY>> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the window's MPDUs lie in a store of fixed size, and this empties a place of it"
+        )]
         let slot = self.position(distance).slot(&mut self.slots).take()?;
         Some(RxReorderMpdu {
             sequence: self.next_sequence.wrapping_add(distance),
-            slot,
+            slot: slot.at(),
         })
     }
 

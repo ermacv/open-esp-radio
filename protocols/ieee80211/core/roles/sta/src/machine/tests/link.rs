@@ -70,16 +70,12 @@ fn the_handed_over_link_has_the_retry_of_the_stations_agreements() {
         installed(|mint| {
             let world = World::with_builder::<2>(mint, 3, |mut config, resources| {
                 config.tx_block_ack = policy;
-                let (mut station, credits) = Station::build(
+                Station::build(
                     std::boxed::Box::leak(std::boxed::Box::new(MaybeUninit::uninit())),
                     config,
                     resources,
                     CAPACITY,
-                );
-                station
-                    .set_profile(test_profile(StaSecurity::Open))
-                    .unwrap();
-                (station, credits)
+                )
             });
             let world = connect_open_world(world);
             let link = world.link.as_ref().expect("the holder keeps the link");
@@ -231,7 +227,7 @@ fn a_repeated_message_3_is_answered_beside_the_wait() {
             assert!(world.station.is_connected());
             assert!(world.awaits_opening.is_none());
             let State::Associated(Associated {
-                link: Link::Connected(connected),
+                link: Link::Open(connected) | Link::Rsn(_, RsnStep::Connected(connected, _)),
                 ..
             }) = &world.station.state
             else {

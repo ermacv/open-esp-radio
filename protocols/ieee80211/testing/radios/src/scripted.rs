@@ -204,6 +204,8 @@ impl Scripted<'_, '_, '_, '_> {
             RadioWord::Move(Move::Station { .. } | Move::Bss(_)) => {
                 RadioAnswer::Moved { next_beacon: None }
             }
+            // It slept, and is back at its time.
+            RadioWord::Move(Move::Sleep { back, .. }) => RadioAnswer::Slept { open: back },
             RadioWord::Halt => {
                 assert!(!self.linked, "a halt under a link");
                 assert!(
@@ -284,7 +286,11 @@ impl Scripted<'_, '_, '_, '_> {
             StationWord::Rest() => EndWord::Rested(done),
             StationWord::Receive(..) => EndWord::Receives(done),
             StationWord::He(_) => EndWord::He(done),
+            StationWord::Power(_) => EndWord::Power(done),
+            StationWord::Quiet(_) => EndWord::Quiet(done),
             StationWord::Is(..) => EndWord::Is(sent),
+            // It has no data.
+            StationWord::Idles(_) => EndWord::Idle(),
             StationWord::Stop() => {
                 self.linked = false;
                 EndWord::Stopped()

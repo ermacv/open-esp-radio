@@ -2,12 +2,41 @@
 //! window comes down after a loss.
 //!
 //! SOURCE: RFC 5681, 3.1 (Slow Start and Congestion Avoidance) and 4.1
-//! (Restarting Idle Connections); RFC 9937, 6 (Proportional Rate Reduction),
+//! (Restarting Idle Connections); RFC 6928, 2 (the first window); RFC 9937, 6 (Proportional Rate Reduction),
 //! which spreads the halving over a round trip and serves a peer with
 //! selective acknowledgements and one without alike.
 
 use oer_portable_time_values::Instant;
 use oer_protocols_network_wire::tcp::{SegmentSize, SequenceNumber, Span, Way};
+
+/// How many segments slow start grows by for one acknowledgement at the most.
+///
+/// DEPARTURE: RFC 5681, 3.1, has one, and so a peer that acknowledges each second
+/// segment, or a chain of them at once, makes the start slower than it is meant.
+/// RFC 9406, 4.2, has up to eight for who does not pace, beside a way out of slow
+/// start as the round trip grows, which is not here: so it is half of that. The
+/// owner's word, 2027-01-02, for now.
+const GROWS_BY: u8 = 4;
+/// The first window of a connection, and the one behind a rest, in segments.
+///
+/// DEPARTURE: RFC 5681, 3.1, has two to four, [`CAREFUL`]. RFC 6928, 2, an
+/// experiment that became what the Internet does, has ten. The owner's word,
+/// 2027-01-02, for now.
+const BEGINS_WITH: u8 = 10;
+/// RFC 6928, 2, equation (1): of larger segments ten are fewer, so that they are
+/// no more octets than these, or two.
+const BEGINS_WITHIN: Span = match Span::new(14_600) {
+    Ok(octets) => octets,
+    Err(_) => panic!("a window"),
+};
+/// RFC 6928, 2, has who lost some of a first window, with more than these sent,
+/// begin with fewer behind a rest. Here it is who lost some while the window was
+/// not yet twice the first one: in the first round trips, or on a way that never
+/// carries much more.
+const TELLS: Span = match Span::new(4096) {
+    Ok(octets) => octets,
+    Err(_) => panic!("a window"),
+};
 
 /// The congestion window of one connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,7 +50,17 @@ pub(crate) struct Reno {
     threshold: Span,
     /// Octets acknowledged toward the next growth from `threshold` on.
     counted: Span,
+    begins: Begins,
     recovery: Recovery,
+}
+
+/// How a window begins behind a rest.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Begins {
+    /// With [`BEGINS_WITH`] segments.
+    Widely,
+    /// The way lost some of a window not twice as large: as RFC 5681, 3.1 has it.
+    Carefully,
 }
 
 /// What a loss is still being mended by. Each ends when `until`, SND.NXT at
@@ -99,6 +138,7 @@ impl Reno {
             window: segment.span(),
             threshold: Span::MAX,
             counted: Span::ZERO,
+            begins: Begins::Widely,
             recovery: Recovery::None,
         };
         if matches!(syn, SynWent::Once) {
@@ -107,13 +147,33 @@ impl Reno {
         reno
     }
 
-    /// IW: two, three or four segments by their size.
+    /// IW, and RW as far as the window had grown.
     const fn initial(&self) -> Span {
+        let (ten, two) = (self.segments(BEGINS_WITH), self.two());
+        match self.begins {
+            Begins::Widely if ten.get() <= BEGINS_WITHIN.get() => ten,
+            Begins::Widely if two.get() <= BEGINS_WITHIN.get() => BEGINS_WITHIN,
+            Begins::Widely => two,
+            Begins::Carefully => self.careful(),
+        }
+    }
+
+    /// Two, three or four segments by their size.
+    const fn careful(&self) -> Span {
         let two = self.two();
         match self.segment.get() {
             2191.. => two,
             1096.. => two.saturating_and(self.segment.span()),
             _ => two.saturating_and(two),
+        }
+    }
+
+    /// So many segments.
+    const fn segments(&self, segments: u8) -> Span {
+        let octets = self.segment.span().get().saturating_mul(segments as u32);
+        match Span::new(octets) {
+            Ok(span) => span,
+            Err(_) => Span::MAX,
         }
     }
 
@@ -161,18 +221,21 @@ impl Reno {
             }
             Recovery::TimedOut { until } if until.to(first) != Way::Behind => {
                 self.recovery = Recovery::None;
-                self.grows(new);
+                self.grows(new, 1);
                 return Ended::Yes;
             }
             Recovery::Fast { .. } => {}
-            Recovery::None | Recovery::TimedOut { .. } => self.grows(new),
+            Recovery::None => self.grows(new, GROWS_BY),
+            // What one says then may have arrived long ago (RFC 3465, 2.3).
+            Recovery::TimedOut { .. } => self.grows(new, 1),
         }
         Ended::No
     }
 
-    fn grows(&mut self, new: Span) {
+    /// Grow by what was acknowledged: below the threshold by so many `segments` at most.
+    fn grows(&mut self, new: Span, segments: u8) {
         if self.window < self.threshold {
-            let on = new.min(self.segment.span());
+            let on = new.min(self.segments(segments));
             self.window = self.window.saturating_and(on);
             return;
         }
@@ -180,6 +243,13 @@ impl Reno {
         if self.counted >= self.window {
             self.counted = self.counted.less(self.window);
             self.window = self.window.saturating_and(self.segment.span());
+        }
+    }
+
+    /// A loss was found with `outstanding` octets under way, before the window comes down.
+    fn tells(&mut self, outstanding: Span) {
+        if self.window.half() < self.initial() && outstanding > TELLS {
+            self.begins = Begins::Carefully;
         }
     }
 
@@ -197,7 +267,10 @@ impl Reno {
     /// say.
     pub(crate) fn lost(&mut self, now: Instant, sent: Instant, losing: &Losing, under_way: Span) {
         self.threshold = match self.recovery {
-            Recovery::None => self.half(losing.outstanding),
+            Recovery::None => {
+                self.tells(losing.outstanding);
+                self.half(losing.outstanding)
+            }
             Recovery::Fast { rate, .. } if sent >= rate.since => {
                 self.threshold.half().max(self.two())
             }
@@ -258,6 +331,7 @@ impl Reno {
     /// would leave (RFC 8985, 7.4.2).
     pub(crate) fn mended(&mut self, outstanding: Span) {
         if self.recovery == Recovery::None {
+            self.tells(outstanding);
             self.threshold = self.half(outstanding);
             self.window = self.threshold;
             self.counted = Span::ZERO;
@@ -269,6 +343,7 @@ impl Reno {
     /// segment leaves the threshold.
     pub(crate) fn ran_out(&mut self, flight: Span, until: SequenceNumber, again: Again) {
         if again == Again::First {
+            self.tells(flight);
             self.threshold = flight.half().max(self.two());
         }
         self.window = self.segment.span();
@@ -340,15 +415,15 @@ mod tests {
         Span::new(octets).unwrap()
     }
 
+    /// RFC 6928, 2, equation (1).
     #[test]
     fn the_first_window_is_by_the_segments_size() {
         for (segment, window) in [
-            (536, 4 * 536),
-            (1095, 4 * 1095),
-            (1096, 3 * 1096),
-            (1460, 3 * 1460),
-            (2190, 3 * 2190),
-            (2191, 2 * 2191),
+            (536, 5360),
+            (1460, 14_600),
+            (1461, 14_600),
+            (7300, 14_600),
+            (7301, 14_602),
         ] {
             assert_eq!(
                 Reno::new(size(segment), SynWent::Once).window(),
@@ -362,12 +437,61 @@ mod tests {
     }
 
     #[test]
-    fn slow_start_grows_by_what_is_acknowledged_a_segment_at_most() {
+    fn slow_start_grows_by_what_is_acknowledged_four_segments_at_most() {
         let mut reno = Reno::new(size(1000), SynWent::Repeated);
-        reno.acknowledged(FAR, span(1));
-        assert_eq!(reno.window(), span(1001));
-        reno.acknowledged(FAR, span(5000));
-        assert_eq!(reno.window(), span(2001));
+        for (acknowledged, window) in [(1, 1001), (2000, 3001), (4000, 7001), (9000, 11_001)] {
+            reno.acknowledged(FAR, span(acknowledged));
+            assert_eq!(reno.window(), span(window), "{acknowledged}");
+        }
+    }
+
+    /// RFC 3465, 2.3: until all that went before the timer ran out is
+    /// acknowledged, one segment for each, however many it is of.
+    #[test]
+    fn behind_the_timer_it_grows_by_one_until_the_flight_is_acknowledged() {
+        let mut reno = Reno::new(size(1000), SynWent::Once);
+        for _ in 0..10 {
+            reno.acknowledged(FAR, span(4000));
+        }
+        reno.ran_out(span(50_000), SequenceNumber::new(50_000), Again::First);
+        for (at, window) in [
+            (20_000, 2000),
+            (40_000, 3000),
+            (50_000, 4000),
+            (54_000, 8000),
+        ] {
+            reno.acknowledged(SequenceNumber::new(at), span(4000));
+            assert_eq!(reno.window(), span(window), "{at}");
+        }
+    }
+
+    /// RFC 6928, 2: a loss of more than 4 KB, before the window was twice the first
+    /// one, has the next ones begin as RFC 5681, 3.1. A later one says nothing of it.
+    #[test]
+    fn a_beginning_that_lost_is_followed_by_careful_ones() {
+        for (segment, acknowledgements, flight, begins) in [
+            (1000, 0, 5000, 4000),
+            (1460, 0, 5000, 3 * 1460),
+            (2191, 0, 5000, 2 * 2191),
+            (1000, 2, 5000, 4000),
+            (1000, 3, 5000, 10_000),
+            (1000, 0, 4096, 10_000),
+        ] {
+            let mut reno = Reno::new(size(segment), SynWent::Once);
+            for _ in 0..acknowledgements {
+                reno.acknowledged(FAR, span(4000));
+            }
+            reno.ran_out(span(flight), FAR, Again::First);
+            for _ in 0..40 {
+                reno.acknowledged(FAR, span(20_000));
+            }
+            reno.rested();
+            assert_eq!(
+                reno.window(),
+                span(begins),
+                "{segment} {acknowledgements} {flight}"
+            );
+        }
     }
 
     /// From the threshold on: a segment for each window acknowledged, in one
@@ -409,9 +533,9 @@ mod tests {
         for _ in 0..10 {
             reno.acknowledged(FAR, span(1000));
         }
-        assert_eq!(reno.window(), span(14_000));
+        assert_eq!(reno.window(), span(20_000));
         reno.rested();
-        assert_eq!(reno.window(), span(4000));
+        assert_eq!(reno.window(), span(10_000));
         reno.ran_out(span(4000), FAR, Again::First);
         reno.rested();
         assert_eq!(reno.window(), span(1000));

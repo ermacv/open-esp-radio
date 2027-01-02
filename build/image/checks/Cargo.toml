@@ -24,10 +24,12 @@ oer-build-image-stack = { path = "../stack" }
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-image-bundle = { path = "../bundle" }
 oer-build-image-report = { path = "../report" }
+oer-build-image-path = { path = "../path" }
+oer-analysis-profile = { path = "../../../analysis/profile" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-render = { path = "../../chip/render" }
-oer-os-files = { path = "../../../os/files" }
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-files = { path = "../../../host-os/files" }
+oer-host-os-process = { path = "../../../host-os/process" }
 oer-build-pins-artifacts = { path = "../../pins/artifacts" }
 rustc-demangle = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -42,9 +44,8 @@ test-support = []
 [dev-dependencies]
 oer-build-link-script = { path = "../../link/script" }
 oer-build-image-checks = { path = ".", features = ["test-support"] }
-oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
-oer-os-files = { path = "../../../os/files", features = ["test-support"] }
-oer-os-process = { path = "../../../os/process", features = ["test-support"] }
+oer-host-os-files = { path = "../../../host-os/files", features = ["test-support"] }
+oer-host-os-process = { path = "../../../host-os/process", features = ["test-support"] }
 oer-build-repository-toolchain = { path = "../../repository/toolchain" }
 object = { workspace = true, features = ["elf", "read", "std", "write"] }
 rustix = { workspace = true, features = ["fs"] }

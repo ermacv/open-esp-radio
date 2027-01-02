@@ -82,6 +82,7 @@ impl Clients {
 const VOICE: Priority = Priority::new(oer_portable_values_bounded::bits::U8::constant::<6>());
 
 impl FramePort for Port {
+    const STATIONS: usize = 0;
     fn priority(dscp: Dscp) -> Priority {
         if dscp == Dscp::default() {
             Priority::BEST_EFFORT

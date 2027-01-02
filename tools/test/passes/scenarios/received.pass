@@ -1,0 +1,6 @@
+scenario received
+of station
+
+go
+  peer 1 sends 1 4 8 32 datagrams
+  program reads

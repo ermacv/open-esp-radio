@@ -29,6 +29,7 @@ use oer_protocols_radio_contracts_installation::PoolPath;
 
 pub mod access_point;
 pub mod both;
+pub mod clients;
 pub mod failing;
 pub mod permission;
 mod radio;
@@ -108,8 +109,8 @@ pub trait Roles<'id>: Sealed {
     type Parts;
     type Channel: InstanceChannel;
     type ArbiterPath: PoolPath;
-    /// What the application asks of them.
-    type Ask;
+    /// What the application asks of them, with what it lends for that.
+    type Ask<'a>;
     /// What was not taken, with why.
     type Refused;
     /// The application's permissions, one a kind of [`Self::Ask`].
@@ -140,7 +141,7 @@ pub trait Roles<'id>: Sealed {
     #[doc(hidden)]
     fn permissions(&self) -> Self::Permissions;
     #[doc(hidden)]
-    fn command(&mut self, ask: Self::Ask, life: Stays) -> Result<(), Self::Refused>;
+    fn command(&mut self, ask: Self::Ask<'_>, life: Stays) -> Result<(), Self::Refused>;
     /// Nobody wants any of them any more.
     #[doc(hidden)]
     fn goes_down(&mut self);
@@ -177,6 +178,9 @@ pub trait Roles<'id>: Sealed {
     fn due(&mut self, now: Instant, events: &mut impl EventSink<Self::Event>);
     #[doc(hidden)]
     fn deadline(&self) -> Option<Instant>;
+    /// The radio's last move ended so.
+    #[doc(hidden)]
+    fn moved(&mut self, done: MoveDone);
     #[doc(hidden)]
     fn not_started(&mut self, now: Instant, on: On, why: Unreached);
     /// The radio failed for the last time: each role that is wanted is given up, before it hears of that failure.
@@ -368,7 +372,7 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     /// # Errors
     ///
     /// The role does not take it: it comes back, and nothing changed. A shutdown is always taken.
-    pub fn command(&mut self, command: Command<'id, R::Ask>) -> Result<(), R::Refused> {
+    pub fn command(&mut self, command: Command<'id, R::Ask<'_>>) -> Result<(), R::Refused> {
         match command {
             Command::Role(ask) => {
                 let life = match self.life {
@@ -398,8 +402,9 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
                 let on = self.radio_failed(now, RadioFailure::Start(why));
                 self.roles.not_started(now, on, why);
             }
-            Heard::Moved => self.arbiter.moved(MoveDone::Moved),
-            Heard::NotBegun => self.arbiter.moved(MoveDone::NotBegun),
+            Heard::Moved => self.moved(MoveDone::Moved),
+            Heard::NotBegun => self.moved(MoveDone::NotBegun),
+            Heard::Woke(open) => self.arbiter.woke(open),
         }
     }
 
@@ -557,8 +562,13 @@ impl<'a, 'id, R: Roles<'id>, T, D> Controller<'a, 'id, R, T, D> {
     where
         R: 's,
     {
-        self.arbiter.moved(MoveDone::NotBegun);
+        self.moved(MoveDone::NotBegun);
         Action::Again
+    }
+
+    fn moved(&mut self, done: MoveDone) {
+        self.arbiter.moved(done);
+        self.roles.moved(done);
     }
 
     /// What the radio is asked for the roles: to run for one that is tried, and to stop when no one of

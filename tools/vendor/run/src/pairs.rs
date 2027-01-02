@@ -30,7 +30,7 @@ use oer_portable_machine_model::{
     Read, Region, RunDuration, Write,
 };
 use oer_portable_values_address_space::{Address, Image as Space, Offset};
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Address as Analog;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Address as Analog;
 use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::radio::stand;
@@ -43,6 +43,7 @@ use oer_soc_espressif_esp32s31_testing_models::{phy::devices::PhyDevices, region
 use crate::ours::Counting;
 use crate::within::Within;
 
+pub mod access_point_rule;
 pub mod ampdu_delimiters;
 pub mod bssid_set;
 pub mod bt_tx_pwctrl;
@@ -1364,6 +1365,8 @@ pub enum Paired {
     /// `ic_set_rx_policy`, then `ic_set_rx_policy_ubssid_check`: a station's receive rule in a scan,
     /// against ours.
     ScanRule,
+    /// `ic_set_bssid`, then `ic_set_rx_policy`: an access point's receive rule, against ours.
+    AccessPointRule,
     /// `hal_init`'s accesses to the words of the MAC's block that others own, against our write-back
     /// behind the block's reset.
     ForeignWords,
@@ -1404,7 +1407,7 @@ pub enum Paired {
 
 impl Paired {
     /// Every pair.
-    pub const ALL: [Self; 71] = [
+    pub const ALL: [Self; 72] = [
         Self::TsensTempRead,
         Self::OpenI2cXpd,
         Self::OpenI2cXpdResetReleased,
@@ -1459,6 +1462,7 @@ impl Paired {
         Self::KeyEnd,
         Self::InterfaceEnd,
         Self::ScanRule,
+        Self::AccessPointRule,
         Self::ForeignWords,
         Self::StationRuleEnd,
         Self::InterfaceEdca,
@@ -1535,6 +1539,7 @@ impl Paired {
             Self::KeyEnd => key_end::PAIR.name,
             Self::InterfaceEnd => interface_end::PAIR.name,
             Self::ScanRule => scan_rule::PAIR.name,
+            Self::AccessPointRule => access_point_rule::PAIR.name,
             Self::ForeignWords => foreign_words::PAIR.name,
             Self::StationRuleEnd => station_rule_end::PAIR.name,
             Self::InterfaceEdca => interface_edca::PAIR.name,
@@ -1612,6 +1617,7 @@ impl Paired {
             Self::KeyEnd => key_end::PAIR.vendor,
             Self::InterfaceEnd => interface_end::PAIR.vendor,
             Self::ScanRule => scan_rule::PAIR.vendor,
+            Self::AccessPointRule => access_point_rule::PAIR.vendor,
             Self::ForeignWords => foreign_words::PAIR.vendor,
             Self::StationRuleEnd => station_rule_end::PAIR.vendor,
             Self::InterfaceEdca => interface_edca::PAIR.vendor,
@@ -1691,6 +1697,7 @@ impl Paired {
             Self::KeyEnd => key_end::PAIR.standing(),
             Self::InterfaceEnd => interface_end::PAIR.standing(),
             Self::ScanRule => scan_rule::PAIR.standing(),
+            Self::AccessPointRule => access_point_rule::PAIR.standing(),
             Self::ForeignWords => foreign_words::PAIR.standing(),
             Self::StationRuleEnd => station_rule_end::PAIR.standing(),
             Self::InterfaceEdca => interface_edca::PAIR.standing(),
@@ -1768,6 +1775,7 @@ impl Paired {
             Self::KeyEnd => key_end::PAIR.differences.len(),
             Self::InterfaceEnd => interface_end::PAIR.differences.len(),
             Self::ScanRule => scan_rule::PAIR.differences.len(),
+            Self::AccessPointRule => access_point_rule::PAIR.differences.len(),
             Self::ForeignWords => foreign_words::PAIR.differences.len(),
             Self::StationRuleEnd => station_rule_end::PAIR.differences.len(),
             Self::InterfaceEdca => interface_edca::PAIR.differences.len(),
@@ -1845,6 +1853,7 @@ impl Paired {
             Self::KeyEnd => key_end::PAIR.starts,
             Self::InterfaceEnd => interface_end::PAIR.starts,
             Self::ScanRule => scan_rule::PAIR.starts,
+            Self::AccessPointRule => access_point_rule::PAIR.starts,
             Self::ForeignWords => foreign_words::PAIR.starts,
             Self::StationRuleEnd => station_rule_end::PAIR.starts,
             Self::InterfaceEdca => interface_edca::PAIR.starts,
@@ -1922,6 +1931,7 @@ impl Paired {
             Self::KeyEnd => key_end::PAIR.start,
             Self::InterfaceEnd => interface_end::PAIR.start,
             Self::ScanRule => scan_rule::PAIR.start,
+            Self::AccessPointRule => access_point_rule::PAIR.start,
             Self::ForeignWords => foreign_words::PAIR.start,
             Self::StationRuleEnd => station_rule_end::PAIR.start,
             Self::InterfaceEdca => interface_edca::PAIR.start,
@@ -2149,6 +2159,11 @@ impl Paired {
             Self::ScanRule => report(&scan_rule::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),
+            Self::AccessPointRule => {
+                report(&access_point_rule::PAIR, image, functions, hold, |case| {
+                    format!("{case:?}")
+                })
+            }
             Self::ForeignWords => report(&foreign_words::PAIR, image, functions, hold, |case| {
                 format!("{case:?}")
             }),

@@ -3,16 +3,19 @@
 | File | Holds | Read by |
 | --- | --- | --- |
 | `chip.toml` | the chip layer of the [chip facts](../../../../build/chip/facts/README.md): properties, address map with its attributes, harts, revisions, reset cause | `oer-build-chip-facts`, `oer-build-chip-profile` and everything that loads a profile |
-| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`) | `oer-build-chip-facts` |
+| `rom-rev0.toml` | the ROM layer: the revision 0 mask ROM (its ELF pin), what it uses of the internal SRAM and how it loads the first image (`[rom.boot]`, but for the read mode, which is ours) | `oer-build-chip-facts` |
 | `parts/esp32-s31nrv16.toml` | the part layer: the ESP32-S31NRV16, with the 16 MB of PSRAM in its package | `oer-build-chip-facts` |
 | `modules/esp32-s31-wroom.toml` | the module layer: the part it carries (by `extends`), the flash fitted on it and its antenna's gain | `oer-build-chip-facts` |
 | `boards/esp32-s31-function-coreboard-1.toml` | the board layer: the board that carries the module | `oer-build-chip-facts` |
-| `stack.toml` | the chip's stack policy, of every image | `oer-build-chip-profile` (`policy`), the image stack check |
+
+What we decided of the chip lies beside them, in `../decisions`: `layers/boot.toml` and
+`layers/memory.toml`, read as layers, and `stack.toml`, the stack policy of every image
+(`oer-build-chip-profile`, the image stack check).
 
 No image calls into the ROM: the part script declares no ROM symbol, the
 ROM layer names no entry point and no function summary, and the image's
 stack and interrupt checks fail a root whose walk reaches the ROM's code,
-the `rom` row of `chip.toml`'s address map (`[pma-chain]`). What the ROM
+the `rom` row of `chip.toml`'s `[windows]`. What the ROM
 layer keeps, and why:
 
 - `elf`: the pinned ROM ELF, the stack analysis's companion, so that a
@@ -83,14 +86,14 @@ router and rests until a program lends it a run
 boot wait (`secondary-entered` 10 ms, `secondary-ready` 50 ms) under a 100
 ms launch deadline; any failure after the release records its stage and
 observations and resets.
-SOURCE: `hal/src/system/cores/launch.rs`, `platform-runtime/src/secondary.rs` and
+SOURCE: `soc/espressif/esp32s31/platform/src/cores/launch.rs`, `soc/espressif/family/platform/runtime/src/secondary.rs` and
 `entry.rs`, `HW_S31_HART1_ENTRY_20261031`
 for the ROM entry state, and the image checks' cores and stack gates.
 
 The local CLIC is context-relative; indexed matrix/boot-word families do not
 grant another hart's execution authority. The model marks the CLIC instance
-`hart-local`, and the PAC claims its parts once per hart; element `h` is used
-only on hart `h` (the HAL's per-hart grant). HAL explicitly selects MNLBITS,
+`hart-local`, and the PAC claims its parts once per hart, each a type of its hart, used
+only there (the platform's per-hart grant). Its registers are the unit's (`ip/riscv/clic`). The platform selects MNLBITS explicitly,
 each hart for its own CLIC.
-SOURCE: `HW1_S31_CLIC_20261026` in `registers/evidence/hw-interrupts.toml`;
+SOURCE: `HW1_S31_CLIC_20261026` in `ip/riscv/clic/facts/sources.toml`;
 inherited rev0 MNLBITS is one, independently of the header reset value.

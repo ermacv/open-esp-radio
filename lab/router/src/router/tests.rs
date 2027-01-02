@@ -489,7 +489,9 @@ fn station_wpa2_key_is_only_in_uci_stdin_and_is_quoted_without_shell_expansion()
         let (batch, suffix) = rest.split_once("\nOER_STATION_WPA2_KEY\n").unwrap();
         assert_eq!(
             prefix,
-            "set +x\n{\nuci -q delete wireless.lab_ap.hostapd_bss_options\ndiagnostic=$("
+            "set +x\n{\nif uci -q get wireless.oer_told >/dev/null; then uci delete wireless.oer_told; \
+             { uci -q delete wireless.radio9.mbssid || true; }; fi\n\
+             uci -q delete wireless.lab_ap.hostapd_bss_options\ndiagnostic=$("
         );
         assert_eq!(
             shlex::split(batch).unwrap(),
@@ -1047,7 +1049,7 @@ fn values_are_validated_without_being_repeated() {
 fn nothing_secret_is_shown() {
     let profile = profile();
     let applied = apply(&mut first_run(), &profile).unwrap();
-    let ssh = crate::ssh::Ssh::new(oer_os_process::Parent::test_owner(), TARGET).unwrap();
+    let ssh = crate::ssh::Ssh::new(oer_host_os_process::Parent::test_owner(), TARGET).unwrap();
     let info = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
     let wireless = Wireless::parse(&show_profiled(), SSID).unwrap();
     let shown = [
@@ -1548,4 +1550,114 @@ fn a_network_that_heeds_others_may_be_narrow_and_one_that_ignores_them_may_not()
     assert!(narrow.mismatch(wide, false).is_some());
     let elsewhere = parse_iw_info(&iw(6, "20 MHz", SSID), SSID).unwrap();
     assert!(elsewhere.mismatch(wide, true).is_some());
+}
+
+/// The network of which the made-up router tells.
+fn told_network() -> RouterToldNetwork {
+    RouterToldNetwork {
+        ssid: "made-up-guest".to_owned(),
+        passphrase: "another made-up key".to_owned(),
+        security: RouterSecurity::Wpa3,
+    }
+}
+
+fn telling() -> Profile {
+    station_wpa2_on(StationChannel::new(6, he(RouterChannelWidth::Mhz20)).unwrap())
+        .telling(&told_network())
+        .unwrap()
+}
+
+/// Each profile takes a cut run's told network away before it makes its own, and no command names its key.
+#[test]
+fn a_told_network_is_a_section_of_ours_and_goes_by_each_profile_and_by_the_end() {
+    let away = "uci delete wireless.oer_told;";
+    let plain = station_wpa2_profile();
+    let plain = plain.apply_script().unwrap();
+    assert!(plain.contains(away) && !plain.contains("oer_told=wifi-iface"));
+    assert!(!plain.contains("mbssid=1"));
+
+    let telling = telling();
+    let script = telling.apply_script().unwrap();
+    let (before, rest) = script.split_once("<<'OER_STATION_WPA2_KEY'\n").unwrap();
+    let (batch, behind) = rest.split_once("\nOER_STATION_WPA2_KEY\n").unwrap();
+    assert!(before.contains(away));
+    assert!(batch.contains("set wireless.oer_told=wifi-iface\n"));
+    assert!(batch.contains("another made-up key"));
+    assert!(!before.contains("another") && !behind.contains("another"));
+    for setting in [
+        "radio9.mbssid=1",
+        "oer_told.device=radio9",
+        "oer_told.ssid=made-up-guest",
+        "oer_told.encryption=sae+ccmp",
+        "oer_told.ieee80211w=2",
+        "oer_told.disabled=0",
+    ] {
+        let at = behind.find(&format!("uci set wireless.{setting}"));
+        let at = at.or_else(|| behind.find(&format!("uci set 'wireless.{setting}'")));
+        assert!(at.unwrap() < behind.find("uci commit wireless").unwrap());
+    }
+
+    let end = park_script("radio9", "lab_ap").unwrap();
+    assert!(end.find(away).unwrap() < end.find("uci commit wireless").unwrap());
+    assert!(end.contains("wireless.radio9.mbssid"));
+}
+
+#[test]
+fn a_network_without_he_tells_of_none() {
+    assert!(station_wpa2_profile().telling(&told_network()).is_err());
+    let he = || station_wpa2_on(StationChannel::new(6, he(RouterChannelWidth::Mhz20)).unwrap());
+    let named = |ssid: &str, passphrase: &str| {
+        let network = RouterToldNetwork {
+            ssid: ssid.to_owned(),
+            passphrase: passphrase.to_owned(),
+            ..told_network()
+        };
+        he().telling(&network).is_ok()
+    };
+    assert!(named("another", "long enough"));
+    assert!(!named(SSID, "long enough") && !named("another", "short") && !named("", "long enough"));
+}
+
+#[test]
+fn the_told_network_is_held_against_what_runs() {
+    let applied = Applied {
+        bssid: Mac::parse("02:5e:c0:de:f6:d0").unwrap(),
+        channel: on(6).channel(),
+        country: PLACEHOLDER,
+    };
+    let held = |answer: &str| {
+        let mut remote = Canned::new(vec![("set +x", vec![Ok(answer.to_owned())])]);
+        tells(&mut remote, &telling(), &applied)
+    };
+    let whole = "mbssid=1\nieee80211w=2\nwpa_key_mgmt=SAE\naddr=02:5e:c0:de:f6:d1\n";
+    assert_eq!(held(whole), Ok(()));
+    for (from, to) in [
+        ("mbssid=1", "mbssid=0"),
+        ("ieee80211w=2", "ieee80211w=1"),
+        ("=SAE", "=WPA-PSK"),
+        ("SAE\n", "SAE\nrsn_override_key_mgmt=SAE\n"),
+        ("f6:d1", "f6:d3"),
+        ("addr=02:5e:c0:de:f6:d1\n", ""),
+    ] {
+        assert!(held(&whole.replace(from, to)).is_err(), "{to}");
+    }
+    // A profile that tells of none asks nothing.
+    let mut nobody = Canned::new(Vec::new());
+    assert_eq!(
+        tells(&mut nobody, &station_wpa2_profile(), &applied),
+        Ok(())
+    );
+}
+
+#[test]
+fn a_told_network_has_ended_once_its_interface_is_gone() {
+    let mut remote = Canned::new(vec![
+        ("set -e\ntest", vec![Ok(String::new())]),
+        (
+            "if iw dev oer-told",
+            vec![Ok("there\n".to_owned()), Ok("gone\n".to_owned())],
+        ),
+    ]);
+    end_told(&mut remote).unwrap();
+    assert_eq!(remote.pauses, 1);
 }

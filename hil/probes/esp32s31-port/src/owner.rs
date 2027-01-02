@@ -6,14 +6,14 @@ use oer_hil_agent::{
     serve::{Ran, Run, Unanswered},
 };
 use oer_hil_services_wifi_port::{
-    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Ending,
-    GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken, Listening, Long, Moved,
-    MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet, Received, Refusal, Reinstalled, Relayed,
-    Relays, Renewed, Sent, Settled, Stopped, Taken,
+    self as service, Agreed, BroughtUp, BssStarted, Category, ChannelWatched, Command, Disturbed,
+    Ending, Forged, GroupHeard, GroupSent, InterfaceEnded, Joined, Leave, Left, LinesTaken,
+    Listening, Long, MemoryWatched, Moved, MovedUnder, Next, Pace, PowerModeSet, Probed, RateSet,
+    Received, Refusal, Reinstalled, Relayed, Relays, Renewed, Sent, Settled, Stopped, Taken,
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
-use crate::ask::{Ask, Reply, Settling, To};
+use crate::ask::{Ask, Own, Reply, Settling, To, Turn};
 use crate::image::{Answer, DataNotify};
 use crate::network::{Came, Offer, Order, Said};
 
@@ -131,6 +131,33 @@ impl Owner {
         )
     }
 
+    /// The MAC is disturbed once half of the frames settled.
+    async fn send_without_an_end(
+        &mut self,
+        asked: service::SendWithoutAnEnd,
+    ) -> Result<Sent, Unanswered> {
+        step!(
+            self.offers_at_once(asked.to, 0, asked.frames).await?,
+            Sent::Refused
+        );
+        let half = step!(self.settles(asked.frames / 2).await?, Sent::Refused);
+        let ended = match half {
+            Settling::Settled(_) => {
+                let disturb = Ask::Disturb(service::Disturbance::NoEnd);
+                if let Reply::Refused(refusal) = self.radio(disturb).await? {
+                    return Ok(Sent::Refused(*refusal));
+                }
+                step!(self.settles(asked.frames).await?, Sent::Refused)
+            }
+            Settling::Hung(_) | Settling::NeedsStop(_) => half,
+        };
+        Ok(match ended {
+            Settling::Settled(settled) => Sent::Sent(settled),
+            Settling::Hung(settled) => Sent::Hung(settled),
+            Settling::NeedsStop(settled) => Sent::NeedsStop(settled),
+        })
+    }
+
     /// Nobody acknowledges a frame to the group, and no rate controller learns of one.
     async fn send_group(&mut self, asked: &service::SendGroup) -> Result<GroupSent, Unanswered> {
         let frames = (
@@ -245,7 +272,7 @@ impl Owner {
         asked: &service::MoveUnder,
     ) -> Result<MovedUnder, Unanswered> {
         let mut all = Settled::default();
-        let (mut longest, mut deaf, mut unheard) = (0, service::Deaf::NONE, 0_u16);
+        let (mut longest, mut deaf, mut unheard) = (0, service::Span::NONE, 0_u16);
         for round in 0..u16::from(asked.rounds) {
             let first = asked.first.wrapping_add(round.wrapping_mul(asked.frames));
             let offered = self.offers_at_once(asked.to, first, asked.frames);
@@ -290,6 +317,45 @@ impl Owner {
                 other => return Ok(MovedUnder::Refused(other.refusal())),
             },
         })
+    }
+
+    /// Away again and again, with a few frames behind each return.
+    async fn nap(&mut self, asked: &service::Nap) -> Result<service::Napped, Unanswered> {
+        crate::work::computes(asked.computes_micros);
+        let napped = self.naps(asked).await;
+        crate::work::computes(0);
+        napped
+    }
+
+    async fn naps(&mut self, asked: &service::Nap) -> Result<service::Napped, Unanswered> {
+        use service::Napped;
+        let mut all = service::Naps::none();
+        for turn in 0..asked.turns {
+            let first = asked.first.wrapping_add(turn.wrapping_mul(asked.frames));
+            let offered = self.offers_at_once(asked.to, first, asked.frames);
+            step!(offered.await?, Napped::Refused);
+            let ask = Ask::Nap {
+                away: asked.away,
+                beats: asked.beats,
+                lead_micros: asked.lead_micros,
+                behind: asked.frames,
+            };
+            match self.radio(ask).await? {
+                Reply::Napped(settled, turn) => {
+                    if settled.acknowledged == 0 {
+                        all.unheard = all.unheard.saturating_add(1);
+                    }
+                    all.settled = sum(&all.settled, settled);
+                    counted(&mut all, turn);
+                }
+                Reply::Refused(refusal) => return Ok(Napped::Refused(*refusal)),
+                _ => {
+                    let _done = self.network(Order::Withdraw).await?;
+                    return Ok(Napped::Hung(all));
+                }
+            }
+        }
+        Ok(Napped::Napped(all))
     }
 
     async fn relay(&mut self, asked: &service::Relay) -> Result<Relays, Unanswered> {
@@ -364,48 +430,54 @@ impl Owner {
     }
 
     async fn answers(&mut self, command: &Command) -> Result<Answer, Unanswered> {
-        Ok(match command {
-            Command::BringUp(_) => self.whole(command, Ask::BringUp).await?,
-            Command::Stop(_) => self.whole(command, Ask::Stop).await?,
-            Command::Reinstall(_) => self.whole(command, Ask::Reinstall).await?,
-            Command::Join(join) => self.whole(command, Ask::Join(*join)).await?,
-            Command::Renew(renew) => self.whole(command, Ask::Renew(*renew)).await?,
-            Command::Agree(asked) => {
-                self.whole(command, Ask::Agree(asked.at, asked.category))
-                    .await?
+        // What the data's level answers alone is asked at one place below: a future for each would lie in this one's frame.
+        let ask = match command {
+            Command::BringUp(_) => Ask::BringUp,
+            Command::Stop(_) => Ask::Stop,
+            Command::Reinstall(_) => Ask::Reinstall,
+            Command::Disturb(asked) => Ask::Disturb(asked.by),
+            Command::WatchMemory(asked) => Ask::WatchMemory(asked.look),
+            Command::Join(join) => Ask::Join(*join),
+            Command::Renew(renew) => Ask::Renew(*renew),
+            Command::Agree(asked) => Ask::Agree(asked.at, asked.category),
+            Command::StartBss(asked) => Ask::StartBss(*asked),
+            Command::HearGroup(asked) => Ask::HearGroup(asked.key),
+            Command::Probe(asked) => Ask::Own(Own::Probes, asked.frames),
+            Command::Forge(asked) => Ask::Own(Own::Forged(*asked), asked.frames),
+            Command::Listen(asked) => Ask::Listen(*asked),
+            Command::SetPowerMode(asked) => Ask::SetPowerMode(asked.mode),
+            Command::Move(asked) => Ask::Move(*asked),
+            Command::SetRate(asked) => Ask::SetRate(asked.rate),
+            Command::WatchChannel(asked) => Ask::WatchChannel(asked.micros),
+            Command::AskLines(_) => Ask::Lines,
+            Command::Send(asked) => return Ok(Answer::Sent(self.send(asked).await?)),
+            Command::SendWithoutAnEnd(asked) => {
+                return Ok(Answer::Sent(self.send_without_an_end(*asked).await?));
             }
-            Command::StartBss(asked) => self.whole(command, Ask::StartBss(*asked)).await?,
-            Command::HearGroup(asked) => self.whole(command, Ask::HearGroup(asked.key)).await?,
-            Command::Probe(asked) => self.whole(command, Ask::Probe(*asked)).await?,
-            Command::Listen(asked) => self.whole(command, Ask::Listen(*asked)).await?,
-            Command::SetPowerMode(asked) => {
-                self.whole(command, Ask::SetPowerMode(asked.mode)).await?
+            Command::SendGroup(asked) => {
+                return Ok(Answer::GroupSent(self.send_group(asked).await?));
             }
-            Command::Move(asked) => self.whole(command, Ask::Move(*asked)).await?,
-            Command::SetRate(asked) => self.whole(command, Ask::SetRate(asked.rate)).await?,
-            Command::WatchChannel(asked) => {
-                self.whole(command, Ask::WatchChannel(asked.micros)).await?
-            }
-            Command::AskLines(_) => self.whole(command, Ask::Lines).await?,
-            Command::Send(asked) => Answer::Sent(self.send(asked).await?),
-            Command::SendGroup(asked) => Answer::GroupSent(self.send_group(asked).await?),
-            Command::Leave(asked) => Answer::Left(self.leave(asked).await?),
+            Command::Leave(asked) => return Ok(Answer::Left(self.leave(asked).await?)),
             Command::EndInterface(asked) => {
-                Answer::InterfaceEnded(self.end_interface(asked).await?)
+                return Ok(Answer::InterfaceEnded(self.end_interface(asked).await?));
             }
-            Command::MoveUnder(asked) => Answer::MovedUnder(self.move_under(asked).await?),
-            Command::Relay(asked) => Answer::Relays(self.relay(asked).await?),
-            Command::EndRelay(_) => Answer::Relayed(self.end_relay().await?),
-            Command::Take(_) => Answer::Taken(self.take().await?),
+            Command::MoveUnder(asked) => {
+                return Ok(Answer::MovedUnder(self.move_under(asked).await?));
+            }
+            Command::Nap(asked) => return Ok(Answer::Napped(self.nap(asked).await?)),
+            Command::Relay(asked) => return Ok(Answer::Relays(self.relay(asked).await?)),
+            Command::EndRelay(_) => return Ok(Answer::Relayed(self.end_relay().await?)),
+            Command::Take(_) => return Ok(Answer::Taken(self.take().await?)),
             Command::End(asked) => {
                 // The counts of a radio that is up.
                 if let Taken::Refused(refusal) = self.take().await? {
                     return Ok(refused(command, refusal));
                 }
                 let _came = self.network(Order::Receives(asked.behind)).await?;
-                Answer::Ending(Ending::Ends)
+                return Ok(Answer::Ending(Ending::Ends));
             }
-        })
+        };
+        self.whole(command, ask).await
     }
 }
 
@@ -420,6 +492,34 @@ impl Run<Owner> for Command {
             owner.ends.ready().await.send(asked.way);
         }
         Ok(owner.answer)
+    }
+}
+
+/// `all` with one more `turn`.
+fn counted(all: &mut service::Naps, turn: &Turn) {
+    all.turns = all.turns.saturating_add(1);
+    all.passes = all.passes.saturating_add(turn.passes);
+    all.shuts = all.shuts.and(turn.shut);
+    all.back = all.back.and(turn.back);
+    match turn.behind {
+        Some(behind) => {
+            all.heard = all.heard.saturating_add(1);
+            all.behind = all.behind.and(behind);
+        }
+        None => {
+            all.missed = all.missed.saturating_add(1);
+            if turn.passes > 0 {
+                all.missed_at_a_pass = all.missed_at_a_pass.saturating_add(1);
+            }
+        }
+    }
+    if let Some(away) = turn.away {
+        all.closes = all.closes.and(away.closes);
+        all.rested = all.rested.and(away.rested);
+        all.late = all.late.and(away.late);
+        all.wakes = all.wakes.and(away.wakes);
+        all.raised = all.raised.saturating_add(away.raised);
+        all.raised_bits |= away.raised_bits;
     }
 }
 
@@ -462,9 +562,10 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::HearGroup(_) => Answer::GroupHeard(GroupHeard::Refused(refusal)),
         Command::SendGroup(_) => Answer::GroupSent(GroupSent::Refused(refusal)),
         Command::Probe(_) => Answer::Probed(Probed::Refused(refusal)),
+        Command::Forge(_) => Answer::Forged(Forged::Refused(refusal)),
         Command::Leave(_) => Answer::Left(Left::Refused(refusal)),
         Command::EndInterface(_) => Answer::InterfaceEnded(InterfaceEnded::Refused(refusal)),
-        Command::Send(_) => Answer::Sent(Sent::Refused(refusal)),
+        Command::Send(_) | Command::SendWithoutAnEnd(_) => Answer::Sent(Sent::Refused(refusal)),
         Command::SetRate(_) => Answer::RateSet(RateSet::Refused(refusal)),
         Command::WatchChannel(_) => Answer::ChannelWatched(ChannelWatched::Refused(refusal)),
         Command::Relay(_) => Answer::Relays(Relays::Refused(refusal)),
@@ -474,6 +575,9 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
         Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
+        Command::Nap(_) => Answer::Napped(service::Napped::Refused(refusal)),
+        Command::Disturb(_) => Answer::Disturbed(Disturbed::Refused(refusal)),
+        Command::WatchMemory(_) => Answer::MemoryWatched(MemoryWatched::Refused(refusal)),
         Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
         Command::End(_) => Answer::Ending(Ending::Refused(refusal)),
     }

@@ -9,7 +9,7 @@ publish = false
 description = "The host tools repository builds run: their lookup"
 
 [dependencies]
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-process = { path = "../../../host-os/process" }
 oer-build-repository-checkout = { path = "../checkout" }
 
 [lints]

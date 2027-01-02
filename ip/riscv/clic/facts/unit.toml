@@ -1,0 +1,98 @@
+# How a hart's CLIC divides among its owners, and what it asks of the SoC around it. Each hart reaches its own at one
+# address, so every owner says its hart.
+
+hart-local = true
+
+[inputs]
+clocks = ["core"]
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]
+
+[[divisions]]
+name = "Lines"
+registers = ["ATTR%s", "CTL%s"]
+observes = ["IP%s", "IE%s"]
+description = "The lines' attribute and control bytes, which the hart's controller alone writes. It reads each line's pending and enable byte beside them and stores neither."
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]
+
+[[divisions]]
+name = "Config"
+registers = ["INT_CONFIG", "INT_INFO", "INT_THRESH"]
+description = "The level bits, which the hart sets as its controller is built, the implemented geometry and the legacy threshold, which nobody writes."
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]
+
+[[divisions]]
+name = "Pending"
+registers = ["IP%s"]
+shared = true
+description = "The lines' pending bytes, one a line: every context of the hart stores a line's whole byte, pended or cleared, through `&self` with that hart's proof, and reads none. A level task's raisers pend its line and the router clears it at its bind."
+sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
+
+[[divisions]]
+name = "Enables"
+registers = ["IE%s"]
+shared = true
+description = "The lines' enable bytes, one a line: a line's whole byte is stored, enabled or disabled, through `&self` with the hart's proof, and read by none of its writers."
+sources = ["ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
+
+# A line's pending byte stored whole as 0x01: run 241 stored exactly this
+# byte (one volatile byte write, no read of the word), which entered the
+# edge-triggered line once and left the line's other three bytes unchanged.
+# Bits 7:1, unassigned in the header, are written zero; the run read only
+# bit 0 and did not observe them. The other hart's byte, stored by its window, is
+# the same image, which entered the line there as a pend of its own hart does.
+[[images]]
+name = "pend_line"
+register = "IP%s"
+value = 0x01
+sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "HW_S31_DOORS_BETWEEN_HARTS_20261227", "ESP_IDF_4D59230D_S31_CLIC"]
+
+# The same byte stored whole as 0x00, the line's pending bit cleared. Bits
+# 7:1 are written zero as by the pend; the header names only bit 0. The
+# 2026-11-19 runs stored this image after a pend of an enabled edge line in
+# a handler above it (no entry, the bit read clear, a hundred trials), before
+# a task line's bind (no entry after its enable) and on each hart's own copy
+# (the other hart's unchanged).
+[[images]]
+name = "clear_line"
+register = "IP%s"
+value = 0x00
+sources = ["HW_S31_LEVEL_TASK_WAKE_20261119", "HW_S31_CLIC_PENDING_PER_HART_20261119", "ESP_IDF_4D59230D_S31_CLIC", "HW_S31_CLIC_LINE_BYTES_20261119"]
+
+# A line's enable byte stored whole as 0x01, the line enabled. Run 241 stored
+# the IE byte with MIE cleared and the line disabled: the store changed its
+# own byte and no other byte of the line's word, and the stored-back byte
+# restored it. Bits 7:1, unassigned in the header, are written zero, as the
+# pending byte's images write them; the header names only bit 0.
+[[images]]
+name = "enable_line"
+register = "IE%s"
+value = 0x01
+sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
+
+# The same byte stored whole as 0x00, the line disabled. Bits 7:1 are written
+# zero as by the enable.
+[[images]]
+name = "disable_line"
+register = "IE%s"
+value = 0x00
+sources = ["HW_S31_CLIC_LINE_BYTES_20261119", "ESP_IDF_4D59230D_S31_CLIC"]
+
+[[record-words]]
+register = "IP%s"
+reason = "A line's observation in the interrupt table's and the executor's route faults and the S31 exception record: each of its four bytes as the hardware has it."
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]
+
+[[record-words]]
+register = "IE%s"
+reason = "A line's observation in the interrupt table's and the executor's route faults and the S31 exception record: each of its four bytes as the hardware has it."
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]
+
+[[record-words]]
+register = "ATTR%s"
+reason = "A line's observation in the interrupt table's and the executor's route faults and the S31 exception record: each of its four bytes as the hardware has it."
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]
+
+[[record-words]]
+register = "CTL%s"
+reason = "A line's observation in the interrupt table's and the executor's route faults and the S31 exception record: each of its four bytes as the hardware has it."
+sources = ["ESP_IDF_4D59230D_S31_CLIC"]

@@ -22,12 +22,12 @@ fn ht_capability() -> [u8; 28] {
 }
 
 /// An HE Capabilities element with HE-MCS 0..9 both ways on one stream.
-const HE_CAPABILITY: [u8; 24] = [
+pub(super) const HE_CAPABILITY: [u8; 24] = [
     255, 22, 35, 0x01, 0x18, 0x9c, 0xca, 0x10, 0x80, 0x00, 0x10, 0x8a, 0x1b, 0x00, 0x00, 0x00,
     0x00, 0x02, 0x80, 0x01, 0xfd, 0xff, 0xfd, 0xff,
 ];
 /// An HE Operation element: BSS color 27, default PE 4, ER-SU disabled.
-const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
+pub(super) const HE_OPERATION: [u8; 9] = [255, 7, 36, 0x04, 0x00, 0x01, 0x1b, 0xfc, 0xff];
 
 /// The station's own elements.
 pub(super) static ELEMENTS: AssociationCapabilities = AssociationCapabilities {
@@ -63,7 +63,9 @@ fn power() -> StaHePower {
 }
 
 /// The beacon of channel 6 with HT, and with HE when `he`.
-fn access_point_beacon(format: oer_protocols_ieee80211_contracts_lower_mac::PhyFormat) -> Vec<u8> {
+pub(super) fn access_point_beacon(
+    format: oer_protocols_ieee80211_contracts_lower_mac::PhyFormat,
+) -> Vec<u8> {
     use oer_protocols_ieee80211_wire::ht::ht_operation_ie;
     let mut frame = with_element(&beacon(), &ht_capability());
     frame = with_element(
@@ -82,7 +84,7 @@ fn access_point_beacon(format: oer_protocols_ieee80211_contracts_lower_mac::PhyF
 
 /// The open network's successful Association Response, with HT
 /// Capabilities, and with `he`'s HE elements.
-fn response(he: &[&[u8]]) -> Vec<u8> {
+pub(super) fn response(he: &[&[u8]]) -> Vec<u8> {
     let mut frame = with_element(&open_association_response(), &ht_capability());
     for element in he {
         frame = with_element(&frame, element);
@@ -92,7 +94,7 @@ fn response(he: &[&[u8]]) -> Vec<u8> {
 
 /// Each element of an Association Request: its ID, and for an extension
 /// element its Element ID Extension.
-fn request_elements(frame: &[u8]) -> Vec<(u8, Option<u8>)> {
+pub(super) fn request_elements(frame: &[u8]) -> Vec<(u8, Option<u8>)> {
     let mut elements = Vec::new();
     let mut rest = &frame[28..];
     while let [id, length, tail @ ..] = rest {
@@ -123,12 +125,7 @@ fn associating<'id>(
 ) -> (World<'id>, Vec<u8>) {
     let mut world = World::new(mint, 3);
     world.station.config.association = &ELEMENTS;
-    world
-        .station
-        .profile
-        .as_mut()
-        .expect("the world's profile")
-        .phy = request;
+    world.joins.phy = request;
     let request = join(&mut world, 0, 1, beacon);
     (world, request)
 }
@@ -203,14 +200,21 @@ fn an_he_access_point_gets_the_he_request_and_an_he_link() {
             oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::HE
         );
         assert_eq!(
-            peer.associated.format.he().unwrap().state.bss_color().get(),
+            peer.associated
+                .format
+                .he()
+                .unwrap()
+                .association
+                .color()
+                .transmit_color()
+                .get(),
             27
         );
         assert!(
             peer.associated
                 .format
                 .he()
-                .is_some_and(|he| he.state.extended_range_single_user_disabled())
+                .is_some_and(|he| !he.peer.extended_range_single_user_permitted)
         );
         assert!(world.take().iter().any(|seen| matches!(
             seen,
@@ -292,7 +296,14 @@ fn a_probe_says_what_the_station_is() {
                 assert_eq!(of(59), Some(&std::vec![81, 81]));
                 // Its reports of overlapping networks are of a station that is able of 40 MHz.
                 let reports = ht.map_or(0, |ht| (ht[0] >> 1) & 1);
-                assert_eq!(of(127), Some(&std::vec![0x04 | reports]));
+                // An HE station finds a network by another's beacon, and answers a request to go to another network.
+                let first = 0x04 | reports;
+                let says = if he {
+                    std::vec![first, 0, 0x48]
+                } else {
+                    std::vec![first]
+                };
+                assert_eq!(of(127), Some(&says));
             };
             check(&world, scanning, formats.contains(PhyFormat::He));
             world.station.config.policy = waits(crate::link_monitor::tests::POLICY);
@@ -426,19 +437,28 @@ fn the_response_s_bss_color_is_the_link_s() {
         peer.format.mode(),
         oer_protocols_ieee80211_core_upper_mac::phy_mode::PhyMode::HE
     );
-    assert_eq!(peer.format.he().unwrap().state.bss_color().get(), 5);
+    assert_eq!(
+        peer.format
+            .he()
+            .unwrap()
+            .association
+            .color()
+            .transmit_color()
+            .get(),
+        5
+    );
     // Its other HE Operation parameters are the response's too: default PE
     // 2 and ER-SU permitted where the beacon said 4 and disabled.
     let mut operation = HE_OPERATION;
     operation[3] = 0x02;
     operation[5] = 0x00;
     let Answer { peer, .. } = answered(&[&HE_CAPABILITY, &operation]);
-    let state = peer.unwrap().format.he().unwrap().state;
+    let he = *peer.unwrap().format.he().unwrap();
     assert_eq!(
-        state.default_packet_extension_duration(),
+        he.association.default_packet_extension(),
         oer_protocols_ieee80211_wire::he::DefaultPeDuration::Us8
     );
-    assert!(state.extended_range_single_user_permitted());
+    assert!(he.peer.extended_range_single_user_permitted);
 }
 
 #[test]
@@ -464,8 +484,7 @@ fn a_basic_set_beyond_its_own_access_point_is_what_the_policy_says() {
             let mut world = World::new(mint, 3);
             world.station.config.association = &ELEMENTS;
             world.station.config.policy.unmet_he = unmet;
-            let profile = world.station.profile.as_mut();
-            profile.expect("the world's profile").phy = prefer();
+            world.joins.phy = prefer();
             let network =
                 access_point_beacon(oer_protocols_ieee80211_contracts_lower_mac::PhyFormat::Ht);
             let network = with_element(&with_element(&network, &HE_CAPABILITY), &operation);
@@ -501,7 +520,7 @@ fn an_access_point_of_he_mcs_0_to_7_is_an_he_link() {
     assert!(answer.connected);
     let format = answer.peer.unwrap().format;
     assert_eq!(
-        format.he().unwrap().capabilities.receive_nss1(),
+        format.he().unwrap().peer.capabilities.receive_nss1(),
         oer_protocols_ieee80211_wire::he::HeMcsNssSupport::Mcs0To7
     );
 }
@@ -572,7 +591,9 @@ fn he_without_ht_is_nothing_to_a_request_without_he() {
 }
 
 /// The HE states the station set, in order of the actions it took.
-fn he_settings(seen: &[Seen]) -> Vec<oer_protocols_ieee80211_contracts_lower_mac::StationHe> {
+pub(super) fn he_settings(
+    seen: &[Seen],
+) -> Vec<oer_protocols_ieee80211_contracts_lower_mac::StationHe> {
     seen.iter()
         .filter_map(|seen| match seen {
             Seen::He(he) => Some(*he),
@@ -588,11 +609,12 @@ fn position(seen: &[Seen], pick: impl Fn(&Seen) -> bool) -> Option<usize> {
 
 /// The HE BSS the beacon's HE Operation names: color 27, enabled.
 fn scanned_bss() -> oer_protocols_ieee80211_contracts_lower_mac::StationHe {
-    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Bss(
-        oer_protocols_ieee80211_contracts_lower_mac::HeBssColor::of(
+    oer_protocols_ieee80211_contracts_lower_mac::StationHe::Bss {
+        color: oer_protocols_ieee80211_contracts_lower_mac::HeBssColor::of(
             &oer_protocols_ieee80211_wire::he::parse_he_operation(&HE_OPERATION).unwrap(),
         ),
-    )
+        set: None,
+    }
 }
 
 /// The HE request the joins below ask for.
@@ -605,12 +627,7 @@ fn a_profile_whose_request_admits_no_he_gets_the_ht_request() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        world.joins.phy = request(PHY_NON_HT_AND_HT, Width::Mhz20);
         let request = join(
             &mut world,
             0,
@@ -662,7 +679,7 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
             )
         });
         let edca = position(&seen, |seen| matches!(seen, Seen::Edca(_)));
-        let association = position(&seen, |seen| matches!(seen, Seen::He(StationHe::He(_))));
+        let association = position(&seen, |seen| matches!(seen, Seen::He(StationHe::He { .. })));
         let connected = position(&seen, |seen| {
             matches!(seen, Seen::Notify(StaNotice::Connected { .. }))
         });
@@ -676,7 +693,11 @@ fn an_he_join_sets_its_bss_before_authentication_and_its_association_before_its_
         );
         let settings = he_settings(&seen);
         assert_eq!(settings.len(), 2, "{seen:?}");
-        let StationHe::He(association) = settings[1] else {
+        let StationHe::He {
+            association,
+            set: None,
+        } = settings[1]
+        else {
             panic!("the association: {seen:?}");
         };
         // The response's AID (0xc02a less its two top bits), the access
@@ -737,7 +758,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
         assert!(
             matches!(
                 first[..],
-                [StationHe::Bss(_), StationHe::He(_), StationHe::Off]
+                [StationHe::Bss { .. }, StationHe::He { .. }, StationHe::Off]
             ),
             "{first:?}"
         );
@@ -777,7 +798,7 @@ fn he_then_ht_then_he_sets_each_bss_and_association_and_ends_each() {
         );
         let again = he_settings(&world.take());
         assert!(
-            matches!(again[..], [StationHe::Bss(_), StationHe::He(_)]),
+            matches!(again[..], [StationHe::Bss { .. }, StationHe::He { .. }]),
             "{again:?}"
         );
     });
@@ -869,7 +890,14 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
         operation[6] = 5;
         world.receive(at(31), &response(&[&HE_CAPABILITY, &operation]));
         let settings = he_settings(&world.take());
-        let [StationHe::Bss(scanned), StationHe::He(association)] = settings[..] else {
+        let [
+            StationHe::Bss {
+                color: scanned,
+                set: None,
+            },
+            StationHe::He { association, .. },
+        ] = settings[..]
+        else {
             panic!("the BSS and the association: {settings:?}");
         };
         assert_eq!(scanned.get().0, BssColor::new(27).unwrap());
@@ -890,18 +918,19 @@ fn the_association_carries_the_response_s_color_over_the_scan_s() {
                 .format
                 .he()
                 .unwrap()
-                .state
-                .bss_color()
+                .association
+                .color()
+                .transmit_color()
                 .get(),
             5
         );
     });
 }
 
-/// The data plane's link names the color the Association Response enabled:
-/// its number, and none of a disabled one.
+/// The data plane's link names the color of the Association Response, disabled or not
+/// (IEEE Std 802.11-2024, 26.11.4).
 #[test]
-fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
+fn a_link_s_he_ppdus_take_the_response_s_color_disabled_or_not() {
     use oer_protocols_ieee80211_wire::he::BssColor;
     let link_color = |beacon, elements: &[&[u8]]| {
         installed(|mint| {
@@ -923,7 +952,7 @@ fn a_link_s_he_ppdus_take_the_response_s_color_while_it_is_enabled() {
     operation[6] = 0x80 | 5;
     assert_eq!(
         link_color(PhyFormat::He, &[&HE_CAPABILITY, &operation]),
-        BssColor::ZERO
+        BssColor::new(5).unwrap()
     );
 }
 
@@ -947,7 +976,7 @@ fn a_restarted_station_sets_no_he_off_for_an_association_of_its_last_run() {
         assert!(he_settings(&seen).is_empty(), "{seen:?}");
         // The port's stop ended the receive rule too: nothing is owed.
         assert_eq!(seen, []);
-        assert!(!world.station.he);
+        assert_eq!(world.station.he, HeldHe::None);
     });
 }
 
@@ -1019,7 +1048,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
         {
             let decided = negotiate(
                 asked,
-                (Some(power()), UnmetHe::Binding),
+                (Some(power().ul_mu_power), UnmetHe::Binding),
                 access_point,
                 &[below],
                 scanned,
@@ -1037,7 +1066,6 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
                     phy,
                     NegotiatedPhy::He {
                         peer: peer.unwrap(),
-                        power_capability: power().power_capability,
                         he_ul_mu_power: power().ul_mu_power,
                     }
                 ),
@@ -1051,7 +1079,7 @@ fn the_negotiation_takes_the_admitted_format_first_then_the_width() {
     let decided = |formats| {
         negotiate(
             &request(formats, Width::Mhz20),
-            (Some(power()), UnmetHe::Binding),
+            (Some(power().ul_mu_power), UnmetHe::Binding),
             &bare,
             &[below],
             scanned,
@@ -1075,12 +1103,7 @@ fn an_he_only_request_refuses_an_access_point_without_he_before_any_frame() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = request(PHY_NONE.union(PHY_HE), Width::Mhz20);
+        world.joins.phy = request(PHY_NONE.union(PHY_HE), Width::Mhz20);
         let sent = world.frames.len();
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
@@ -1159,12 +1182,7 @@ fn an_he_access_point_without_ht_capabilities_is_refused_by_name() {
     installed(|mint| {
         let mut world = World::new(mint, 3);
         world.station.config.association = &ELEMENTS;
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20);
+        world.joins.phy = request(PHY_NON_HT_AND_HT.union(PHY_HE), Width::Mhz20);
         let sent = world.frames.len();
         world.command(at(0), 1, StaCommand::Connect).unwrap();
         world.run(at(0));
@@ -1235,12 +1253,7 @@ fn an_he_request_carries_the_power_of_its_channel() {
         };
         world.station.config.channels =
             scans([scanned(channel(1)), ScanChannel::with_he(channel(6), lower)]);
-        world
-            .station
-            .profile
-            .as_mut()
-            .expect("the world's profile")
-            .phy = prefer();
+        world.joins.phy = prefer();
         let request = join(
             &mut world,
             0,
@@ -1335,6 +1348,169 @@ fn the_threshold_of_time_follows_the_beacons_that_name_one() {
     }
 }
 
+/// The HE Operation element of the association with the color information `color`.
+fn colored(color: u8) -> [u8; HE_OPERATION.len()] {
+    let mut element = HE_OPERATION;
+    element[6] = color;
+    element
+}
+
+/// The network's color is the one that its HE Operation element named last (IEEE Std 802.11-2024, 26.11.4): what is
+/// sent carries it, disabled or not, and the port is told of each change once, of the disabled one too.
+#[test]
+fn the_color_follows_the_beacons_that_name_one() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{HeBssColor, PhyFormat, StationHe};
+    use oer_protocols_ieee80211_wire::he::BssColorInformation;
+    let of = |color| HeBssColor::named(BssColorInformation::from_bytes([color]));
+    installed(|mint| {
+        let (mut world, _) = associating(mint, prefer(), &access_point_beacon(PhyFormat::He));
+        world.receive(at(31), &response(&[&HE_CAPABILITY, &colored(5)]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let _joined = world.take();
+        told(&mut world);
+        assert_eq!(rules(&world).color.get(), 5);
+        // What the beacon names, or that it has no HE Operation element; the color that is sent from there on; how
+        // often the engine is told of other rules; what the port is told.
+        let rows: [(Option<u8>, u8, usize, Option<u8>); 7] = [
+            (Some(5), 5, 0, None),
+            (None, 5, 0, None),
+            // It counts down to another one: the use of the old one is disabled.
+            (Some(0x80 | 5), 5, 0, Some(0x80 | 5)),
+            (Some(0x80 | 5), 5, 0, None),
+            (Some(6), 6, 1, Some(6)),
+            (None, 6, 0, None),
+            (Some(0x40 | 6), 6, 0, Some(0x40 | 6)),
+        ];
+        for (turn, (says, sent, rules_told, port_told)) in rows.into_iter().enumerate() {
+            let mut frame = access_point_beacon(PhyFormat::Ht);
+            if let Some(color) = says {
+                frame = with_element(&frame, &colored(color));
+            }
+            let now = at(40 + turn as u32);
+            world.receive(now, &frame);
+            world.run(now);
+            assert_eq!(rules(&world).color.get(), sent, "{turn}");
+            assert_eq!(told(&mut world), rules_told, "{turn}");
+            let expected: Vec<_> = port_told
+                .map(|color| StationHe::Color(of(color)))
+                .into_iter()
+                .collect();
+            assert_eq!(he_settings(&world.take()), expected, "{turn}");
+        }
+    });
+}
+
+/// The access point's announcement that it has `color` in `left` of its beacons.
+const fn announced(left: u8, color: u8) -> [u8; 5] {
+    [255, 3, 42, left, color]
+}
+
+/// An associated station of the network of color 5, which has told all that it had to.
+fn of_color_5<'id>(mint: Mint<'id, TestPools>) -> World<'id> {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    let (mut world, _) = associating(mint, prefer(), &access_point_beacon(PhyFormat::He));
+    world.receive(at(31), &response(&[&HE_CAPABILITY, &colored(5)]));
+    world.run(at(31));
+    assert!(world.station.is_connected());
+    let _joined = world.take();
+    told(&mut world);
+    world
+}
+
+/// The network counts down to another color, its own disabled meanwhile. The station sends by the old one until the count
+/// is over, and by the new one from then on, though no beacon is heard any more (IEEE Std 802.11-2024, 26.17.3.4). The
+/// engine and the port are told once, at that time.
+#[test]
+fn an_announced_color_comes_with_the_end_of_its_count() {
+    use oer_protocols_ieee80211_contracts_lower_mac::{HeBssColor, PhyFormat, StationHe};
+    use oer_protocols_ieee80211_wire::he::BssColorInformation;
+    let of = |color| HeBssColor::named(BssColorInformation::from_bytes([color]));
+    // The interval of its beacons is 100 time units.
+    let interval = Duration::from_micros(102_400);
+    for lost in 0..3 {
+        installed(|mint| {
+            let mut world = of_color_5(mint);
+            let first = at(100);
+            for left in (1 + lost..=3).rev() {
+                let now = first.saturating_add(interval.saturating_mul(u64::from(3 - left)));
+                let mut frame =
+                    with_element(&access_point_beacon(PhyFormat::Ht), &colored(0x80 | 5));
+                frame = with_element(&frame, &announced(left, 41));
+                world.receive(now, &frame);
+                world.run(now);
+                assert_eq!(rules(&world).color.get(), 5, "{left} left");
+            }
+            let ends = first.saturating_add(interval.saturating_mul(3));
+            let before = ends.checked_sub(Duration::from_micros(1)).unwrap();
+            world.run(before);
+            assert_eq!(
+                he_settings(&world.take()),
+                [StationHe::Color(of(0x80 | 5))],
+                "{lost} lost"
+            );
+            assert_eq!(rules(&world).color.get(), 5);
+            assert!(world.station.poll_deadline().is_some_and(|at| at <= ends));
+            world.run(ends);
+            assert_eq!(he_settings(&world.take()), [StationHe::Color(of(41))]);
+            assert_eq!(rules(&world).color.get(), 41);
+            assert_eq!(told(&mut world), 1);
+            // The beacon of the new color is no news, and what a later one names goes before the announcement.
+            for (now, color, port) in [(410, 41, None), (510, 6, Some(6))] {
+                let frame = with_element(&access_point_beacon(PhyFormat::Ht), &colored(color));
+                world.receive(at(now), &frame);
+                world.run(at(now));
+                assert_eq!(rules(&world).color.get(), color);
+                let expected: Vec<_> = port
+                    .map(|color| StationHe::Color(of(color)))
+                    .into_iter()
+                    .collect();
+                assert_eq!(he_settings(&world.take()), expected);
+            }
+        });
+    }
+}
+
+/// An Action frame of its access point announces it as well, by the interval of the beacons before it.
+#[test]
+fn an_action_frame_announces_a_color_too() {
+    installed(|mint| {
+        let mut world = of_color_5(mint);
+        let mut body = std::vec![31, 0];
+        body.extend_from_slice(&announced(2, 41));
+        let mut theirs = super::switch::action(&body);
+        theirs[16] ^= 2;
+        world.receive(at(100), &theirs);
+        world.run(at(400));
+        assert_eq!(rules(&world).color.get(), 5);
+        world.receive(at(400), &super::switch::action(&body));
+        world.run(at(604));
+        assert_eq!(rules(&world).color.get(), 5);
+        world.run(at(605));
+        assert_eq!(rules(&world).color.get(), 41);
+    });
+}
+
+/// A station that associated as an HT one has no color, whatever the beacons say.
+#[test]
+fn an_ht_station_takes_no_color() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    installed(|mint| {
+        let ht = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        let (mut world, _) = associating(mint, ht, &access_point_beacon(PhyFormat::Ht));
+        world.receive(at(31), &response(&[]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let _joined = world.take();
+        let frame = with_element(&access_point_beacon(PhyFormat::Ht), &colored(6));
+        let frame = with_element(&frame, &announced(0, 41));
+        world.receive(at(40), &frame);
+        world.run(at(40));
+        assert_eq!(rules(&world).color.get(), 0);
+        assert_eq!(he_settings(&world.take()), []);
+    });
+}
+
 /// A station that associated as an HT one goes by no threshold of time, whatever the beacons say.
 #[test]
 fn an_ht_station_takes_no_threshold_of_time() {
@@ -1392,7 +1568,7 @@ fn the_width_and_the_protection_follow_every_beacon() {
         world.station.config.association = &ELEMENTS;
         let on = active(channel(wide));
         world.station.config.wide_channels = std::vec![on].leak();
-        world.station.profile.as_mut().expect("the profile").phy = ht40;
+        world.joins.phy = ht40;
         join(&mut world, 0, 1, &scanned);
         world.receive(
             at(31),
@@ -1482,5 +1658,74 @@ fn the_width_and_the_protection_follow_every_beacon() {
             world.run(now);
             assert_eq!(told(&mut world), 0);
         }
+    });
+}
+
+/// `frame` of a network that manages the spectrum: Germany's 20 dBm on channels 1 to 13, less `constraint`.
+fn managed(frame: &[u8], constraint: u8) -> Vec<u8> {
+    let mut frame = with_element(frame, &[7, 6, b'D', b'E', b' ', 1, 13, 20]);
+    frame = with_element(&frame, &[32, 1, constraint]);
+    frame[35] |= 1;
+    frame
+}
+
+/// The network's most power is told before the first frame to it, once a change of it, and taken back as the station
+/// leaves; a beacon that says nothing of it ends it, and so does one of a network that manages the spectrum no more.
+#[test]
+fn the_networks_most_power_is_followed_from_the_join_to_the_leave() {
+    use oer_protocols_ieee80211_contracts_lower_mac::PhyFormat;
+    use oer_protocols_ieee80211_wire::network_power::NetworkPower;
+    let most = |dbm| NetworkPower::AtMost(oer_portable_values_power::Dbm::new(dbm));
+    let powers = |seen: &[Seen]| -> Vec<NetworkPower> {
+        seen.iter()
+            .filter_map(|seen| match seen {
+                Seen::Power(limit) => Some(*limit),
+                _ => None,
+            })
+            .collect()
+    };
+    installed(|mint| {
+        let ht = access_point_beacon(PhyFormat::Ht);
+        let request = request(PHY_NON_HT_AND_HT, Width::Mhz20);
+        let (mut world, sent) = associating(mint, request, &managed(&ht, 6));
+        // The request says that the station manages the spectrum, and the powers that it can send at.
+        assert_eq!(sent[25] & 1, 1);
+        assert!(
+            sent.windows(4)
+                .any(|element| element == [33, 2, (-11_i8) as u8, 20])
+        );
+        // Behind them the channels that it scans.
+        let powers_at = sent.windows(2).position(|element| element == [33, 2]);
+        let behind = powers_at.map(|place| &sent[place + 4..place + 10]);
+        assert_eq!(behind, Some(&[36, 4, 1, 1, 6, 1][..]));
+        let before = world.take();
+        assert_eq!(powers(&before), [most(14)]);
+        let told = position(&before, |seen| matches!(seen, Seen::Power(_)));
+        let first = position(
+            &before,
+            |seen| matches!(seen, Seen::Transmit { subtype, .. } if *subtype == 0x00b0),
+        );
+        assert!(first.is_some() && told < first, "{before:?}");
+        world.receive(at(31), &response(&[]));
+        world.run(at(31));
+        assert!(world.station.is_connected());
+        let _joined = world.take();
+        let rows = [
+            (managed(&ht, 6), None),
+            (managed(&ht, 17), Some(most(3))),
+            (managed(&ht, 17), None),
+            (ht.clone(), Some(NetworkPower::Unlimited)),
+            (managed(&ht, 1), Some(most(19))),
+        ];
+        for (turn, (frame, expected)) in rows.into_iter().enumerate() {
+            let now = at(40 + turn as u32);
+            world.receive(now, &frame);
+            world.run(now);
+            let expected: Vec<_> = expected.into_iter().collect();
+            assert_eq!(powers(&world.take()), expected, "{turn}");
+        }
+        world.command(at(60), 2, StaCommand::Disconnect).unwrap();
+        world.run(at(60));
+        assert_eq!(powers(&world.take()), [NetworkPower::Unlimited]);
     });
 }

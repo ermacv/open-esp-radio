@@ -130,6 +130,7 @@ impl<
                 producer,
                 diagnostics,
                 seats,
+                names: (),
             },
         );
         Self { net, port }

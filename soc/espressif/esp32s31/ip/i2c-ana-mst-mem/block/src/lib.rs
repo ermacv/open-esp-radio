@@ -6,7 +6,7 @@
 //! with the fields there of a driver that names no register model: the [`brownout`]'s threshold and the [`bias`]
 //! reference's.
 //!
-//! The master and the memory together are the HAL's bus (`peripherals::analog_bus`).
+//! The master and the memory together are the root's bus (`analog_bus`).
 //!
 //! An address is routed by construction: a [`Request`] is made in a const item by
 //! [`routed`] or [`routed_field`], which refuse a block no host serves.
@@ -22,6 +22,10 @@ use oer_soc_espressif_esp32s31_pac::{
     i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
     instances,
 };
+
+/// The registers of the 480 MHz PLL's block, unrouted, for a diagnostic record of what a
+/// way off and back leaves in them.
+pub use oer_soc_espressif_esp32s31_pac::analog_i2c::bbpll;
 
 /// The brownout detector's threshold, unrouted: the detector's driver routes it and writes a level placed on it.
 pub mod brownout {

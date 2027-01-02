@@ -30,6 +30,10 @@ id = "ESP_IDF_4D80C1B2_S31_SYSTIMER_LL_H_L153"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h:153-157 (systimer_ll_set_alarm_target, sha256 792130ce07bdc66b2546d57c93a6b48686fa9d62db8d8f6f90b77fa415a46ae8), pinned in soc/espressif/esp32s31/vendor/artifacts.toml. The vendor stores `value >> 32` into the 20-bit TARGET_HI bitfield and `value & 0xFFFFFFFF` into TARGET_LO: its 64-bit target is cut to the comparator's 52 bits by the stores."
 
 [[sources]]
+id = "ESP_IDF_B30AD8BA_S31_SYSTIMER_LL_COUNTER"
+description = "SOURCE: ESP-IDF b30ad8ba components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h:128-149 (systimer_ll_set_counter_value: the count's bits above 31 to UNIT0_LOAD_HI, then its low 32 to UNIT0_LOAD_LO; systimer_ll_apply_counter_value: one to UNIT0_LOAD)."
+
+[[sources]]
 id = "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"
 description = "Vendor SVD pinned in artifacts.toml: https://github.com/ermacv/esp-pacs at a1f6cf68e199f4ee469dbc7cff9de5539e81d7da, esp32s31/svd/esp32s31.base.svd, sha256 aab379aadb23b2c1f40e3692291347f6be426d711b2fd4d974259e039d13748c (its licenseText). The import takes register and field names, offsets, address-block sizes, interrupt bindings and the reset of bits no header field states from it; every header disagreement is decided by the header."
 
@@ -54,3 +58,8 @@ description = "SOURCE: s31-c rev0, probe esp32s31-hart-1, scenario hart-1, case 
 id = "HW_S31_SYSTIMER_TWO_HARTS_20261225"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c rev0, probe esp32s31-hart-1, scenario hart-1, case both-harts-read-the-clock, 2026-12-25, both harts at 320 MHz, 20 cycles a count. Both harts strobe and read the latch of SYSTIMER unit 0 without rest by the system-timer driver's read, 8 runs, 2 000 000 reads by hart 0 and 2 008 126 by hart 1 beside them. Of all of them none was before the hart's own last, none before one that the other hart had finished when it began, and none after what the hart's cycles since its last held. Each agreed within the driver's 16 rounds: no read ended unverified, so the floor that such a read gives was not seen. The longest took 909 cycles on hart 0, whose interrupts may lie in it, and 531 on hart 1. One board. evidence/733-3c."
+
+[[sources]]
+id = "HW_S31_SYSTIMER_FIRST_LOAD_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, the probe esp32s31-light-sleep with both harts at work, evidence 766-1/first-load. Comparator 1 was given twenty targets in a boot, each 50 ms ahead. In four boots of six its alarm came 21 times: once behind each of the twenty sleeps that a target fell due in, and once more. Where that one was looked for (two of the four) it was the first target's of the boot, and where its time was taken (one of them) it came 2 us behind the load. In the other two boots, and in five of the same probe with one hart, none came too often. The runs light-sleep-1798895454923466909, light-sleep-1798895750468959627, light-sleep-1798895848056893227, light-sleep-1798896061563055549 had it; light-sleep-1798895769441033381 and light-sleep-1798896031601600028 had not. Why some boots do is not known."

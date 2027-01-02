@@ -1,0 +1,7 @@
+scenario received-behind-a-hole
+of station
+
+# A chain as an access point makes them, eight an interrupt, and the first of it lost: the reorder keeps the others.
+go
+  peer 1 sends 4 24 datagrams, the first last, before the network has its turn
+  program reads

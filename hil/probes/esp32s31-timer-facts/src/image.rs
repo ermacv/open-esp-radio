@@ -32,10 +32,10 @@ use oer_soc_espressif_esp32s31_composition::{
     secondary::{OnHart1, Wake1},
     start::{self, Alarm0, Chip, Last, StartFault, SystemClock, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_root::system_timer::{
     Alarm, Enables, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerTarget1,
 };
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 use oer_soc_espressif_family_platform_executor::{Root, Waits, level};
 
@@ -43,7 +43,7 @@ use crate::level::{AlarmPart, LevelPend};
 use crate::trial::{Cycle, Cycles, Rate, Seen, before, classify, distance, expected};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; level: 2; level_alarm: 3; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     level: LevelTask = TaskPart => crate::level::Level, line 17, context level, hart 0, Task;
@@ -126,7 +126,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (writer, rights) = chip.rights.next();
     let (line, bound) = level::bind::<crate::level::Level, _, 0, _>(hart.router(), level_task);
     let pend = || LevelPend::of_task(&bound, chip.pend_lines.line::<17>());
-    let timg0 = chip.timg0_alarm.take();
+    // Taken, shut again and taken anew: every case of the level stands on the second.
+    let (timg0, group) = chip.timg0_alarm.take();
+    let (timg0, _group) = group.shut(timg0).take();
     let alarm = hart.router().bind(
         level_alarm,
         AlarmPart {

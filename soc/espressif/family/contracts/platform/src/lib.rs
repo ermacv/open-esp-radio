@@ -1,10 +1,10 @@
 #![no_std]
 #![forbid(unsafe_code)]
-//! The Espressif family's platform contracts. A chip HAL implements them on
+//! The Espressif family's platform contracts. A chip's platform implements them on
 //! its own types, so family crates name a contract, never a chip, and the
 //! dependency runs from the chip to the family.
 //!
-//! The HAL also selects its chip through this package's chip feature (an id
+//! It also selects its chip through this package's chip feature (an id
 //! of `oer_build_chip_facts::tracked::ids`), which enables no dependency. The
 //! build script then generates the chip's hart geometry ([`HARTS`],
 //! [`BOOT_HART`], the checked [`Hart`]) with the PAC's generator over the
@@ -143,7 +143,7 @@ pub enum RomClock {
 /// the stop of every other hart, what the chip reads of its interrupt blocks after an
 /// exception and the chip's software reset. The family's
 /// staged runtime keeps the policy (what a path records and when it resets);
-/// the chip HAL holds the proof and the owned words.
+/// the chip's platform holds the proof and the owned words.
 #[cfg(chip_geometry)]
 pub trait Platform: 'static {
     /// Proof that this hart runs a fatal path with its interrupts masked;
@@ -202,7 +202,7 @@ pub trait Platform: 'static {
 }
 
 /// A secondary hart's release, which the staged runtime's launch orders
-/// around its handshake. The chip HAL closes the hart's interrupt routes and
+/// around its handshake. The chip's platform closes the hart's interrupt routes and
 /// releases it into `entry`, consuming
 /// the root's one-shot `Permit`; the runtime then waits for the entry, retires
 /// the boot word and acknowledges. No other path starts a hart.

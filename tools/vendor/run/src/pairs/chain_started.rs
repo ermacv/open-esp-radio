@@ -25,7 +25,7 @@ use oer_portable_memory_dma::{
 use oer_portable_memory_placement::{OfOneTest as _, Own, own_series, zeroed::ZeroedStatic};
 use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::{Index, bits::U16};
-use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
+use oer_soc_espressif_esp32s31_root::layouts::DmaWindow;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use super::dis_hw_set_freq::MAC_LOCAL_TIME;
@@ -151,11 +151,8 @@ fn given(case: Case) -> Vec<Segment> {
 }
 
 fn flags(segment: &Segment, case: Case) -> Segment {
-    let interface = match case {
-        Case::Ht => 1 << 2,
-        _ => 0,
-    };
-    let lane = case.frame().ends << 4;
+    let frame = case.frame();
+    let (interface, lane) = (frame.interface(), frame.ends << 4);
     let born = program::FILL.wrapping_sub(1024).to_le_bytes();
     super::restated(
         segment,
@@ -174,8 +171,8 @@ const ROOM: usize = longest_mpdu(Tx::SIZE);
 
 own_series! { Buffers; }
 oer_portable_memory_dma::arena! {
-    Tx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 1, size 640, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "chain_started",
+    Tx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 1, size 640, floor 56,
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "chain_started",
         for Own<Buffers>;
 }
 

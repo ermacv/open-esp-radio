@@ -36,8 +36,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_phy::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     registers::SensedHardware, registers::access::CalibrationAccess,
 };
-use oer_soc_espressif_esp32s31_hal::analog_i2c;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::analog_i2c;
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog::{BehindTheSupply, ChargePump};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
@@ -66,7 +66,7 @@ pub const OUTSIDE: [(&str, ImageAddress<Space>); 3] = [
 /// SOURCE: the register model's `XTAL` (ESP-IDF 4d80c1b2
 /// `soc/esp32s31/include/soc/clk_tree_defs.h:126`, `SOC_XTAL_FREQ_40M =
 /// 40`, the enum's value in MHz).
-const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_hal::clock_sources::XTAL.get() / 1_000_000;
+const XTAL_MHZ: u32 = oer_soc_espressif_esp32s31_root::clock_sources::XTAL.get() / 1_000_000;
 
 /// The calls of [`OUTSIDE`] the run answers: `rtc_clk_xtal_freq_get`.
 const ANSWERED: [(ImageAddress<Space>, run::Answered); 1] =
@@ -570,7 +570,7 @@ pub fn calls<'c>(
 pub fn settle_the_sensor<A: oer_portable_machine_model::Answers>(counter: &Counting<'_, A>) {
     oer_soc_espressif_esp32s31_drivers_radio_phy::wait::short_settle(
         counter,
-        oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SAR_I2C_RESET_SETTLE,
+        oer_soc_espressif_esp32s31_root::temperature_sensor::SAR_I2C_RESET_SETTLE,
     );
 }
 

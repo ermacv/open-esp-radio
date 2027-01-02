@@ -34,6 +34,7 @@ use oer_lab_router::{
     },
     station_wpa2,
 };
+use oer_lab_station::client::crowd::{MOST, Members, join as join_many};
 use oer_lab_station::client::{Client, Member, join};
 use serde::Serialize;
 
@@ -61,7 +62,7 @@ pub(crate) struct Fixture {
     phys: Vec<String>,
 }
 
-pub(crate) fn fixture(parent: oer_os_process::Parent, stand: &Stand) -> Result<Fixture> {
+pub(crate) fn fixture(parent: oer_host_os_process::Parent, stand: &Stand) -> Result<Fixture> {
     let router = stand
         .router
         .as_ref()
@@ -93,7 +94,7 @@ fn json(value: impl Serialize) -> Result<serde_json::Value> {
 /// Run `operation` on the router of `stand`; a change of the router's
 /// airtime limits goes into `journal`; `ssh` starts under `parent`.
 pub(crate) fn run(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     operation: &RouterOperation,
     stand: &Stand,
     io: &OperationIo,
@@ -114,6 +115,7 @@ pub(crate) fn run(
             security,
             coexistence,
             forward_host,
+            told,
         } => {
             if !router.channels.contains(channel) {
                 return Err(format!(
@@ -145,8 +147,13 @@ pub(crate) fn run(
                 Some(host) => profile.forwarding_host(*host),
                 None => profile,
             };
+            let profile = match told {
+                Some(network) => profile.telling(network)?,
+                None => profile,
+            };
             let applied = router::apply(&mut router.ssh, &profile)?;
             router::runs(&mut router.ssh, &profile)?;
+            router::tells(&mut router.ssh, &profile, &applied)?;
             json(applied.describe())
         }
         RouterOperation::Join {
@@ -195,8 +202,69 @@ pub(crate) fn run(
                 )),
             }
         }
+        RouterOperation::JoinMany {
+            profile,
+            clients,
+            held,
+            forward_host,
+        } => {
+            let client = Client::new(profile)?;
+            if !router.channels.contains(&profile.channel) {
+                return Err(format!(
+                    "channel {} is not among the router's channels {:?} in the stand file",
+                    profile.channel, router.channels
+                ));
+            }
+            router.ssh.run(&client::many_leave_script())?;
+            let crowd = client::crowd(&router.radio)?;
+            let mut rules = router.ssh.parallel();
+            let mut members = Membership {
+                io,
+                stands: |joined: &[StationJoined]| {
+                    if let Some(rate) = held {
+                        for (number, _) in (0..).zip(joined) {
+                            held::hold_rate(&mut rules, &crowd.interface(number), *rate)?;
+                        }
+                    }
+                    match forward_host {
+                        Some(host) => rules
+                            .run(&client::forward_many_script(*host, joined))
+                            .map(drop)
+                            .map_err(|error| {
+                                format!("the host's way to the access point: {error}")
+                            }),
+                        None => Ok(()),
+                    }
+                },
+            };
+            let left = join_many(&mut router.ssh, &crowd, (&client, *clients), &mut members);
+            let clean = router.ssh.run(&client::many_leave_script());
+            match (left, clean) {
+                (Ok(left), Ok(_)) => json(left),
+                (Err(why), Ok(_)) => Err(why),
+                (Ok(_), Err(error)) => {
+                    Err(format!("the clients' rules were not taken away: {error}"))
+                }
+                (Err(why), Err(error)) => Err(format!(
+                    "{why}; the clients' rules were not taken away: {error}"
+                )),
+            }
+        }
+        RouterOperation::LeaveOne { client: number } => {
+            if *number >= MOST {
+                return Err(format!("client {number} is none of {}", MOST));
+            }
+            router
+                .ssh
+                .run(&client::crowd(&router.radio)?.one_leaves_script(*number))?;
+            Ok(serde_json::Value::Null)
+        }
         RouterOperation::StopAccessPoint => {
             router::stop(&mut router.ssh, &router.radio, &router.interface)?;
+            Ok(serde_json::Value::Null)
+        }
+        RouterOperation::EndToldNetwork => {
+            router::end_told(&mut router.ssh)?;
             Ok(serde_json::Value::Null)
         }
         RouterOperation::VanishAccessPoint => {
@@ -238,6 +306,12 @@ pub(crate) fn run(
         RouterOperation::Ping { address, count } => {
             json(station::ping(&router.ssh, *address, *count)?)
         }
+        RouterOperation::ForgetStation { address } => json(station_wpa2::refresh_neighbor(
+            execute(&router.ssh),
+            station::network::BRIDGE,
+            *address,
+            |_| {},
+        )?),
         RouterOperation::Deauthenticate { mac: station } => {
             station_wpa2::deauthenticate(execute(&router.ssh), &router.interface, mac(station)?)?;
             Ok(serde_json::Value::Null)
@@ -245,9 +319,21 @@ pub(crate) fn run(
         RouterOperation::StationDhcp { serve } => Ok(serde_json::json!({
             "serving": station::network::serve_dhcp(&mut router.ssh, *serve)?,
         })),
+        RouterOperation::StationNames { serve } => Ok(serde_json::json!({
+            "serving": station::network::serve_names(&mut router.ssh, *serve)?,
+        })),
+        RouterOperation::StationUnreached { address, seconds } => {
+            let lasts = Duration::from_secs((*seconds).into());
+            station::network::unreach(&mut router.ssh, *address, lasts)?;
+            Ok(serde_json::Value::Null)
+        }
+        RouterOperation::StationReached => {
+            station::network::reach(&mut router.ssh)?;
+            Ok(serde_json::Value::Null)
+        }
         RouterOperation::PrepareNetwork => json(station::network::prepare(&mut router.ssh)?),
         RouterOperation::VerifyNetwork { before } => {
-            station::network::verify(&mut router.ssh, &router.interface, before, None)?;
+            station::network::verify(&mut router.ssh, (&router.interface, None), before, None)?;
             Ok(serde_json::Value::Null)
         }
         RouterOperation::CaptureEchoes { address, count } => {
@@ -385,15 +471,31 @@ pub(crate) struct Membership<'a, F> {
 impl<F: FnMut(&StationJoined) -> Result<()>> Member for Membership<'_, F> {
     fn joined(&mut self, joined: &StationJoined) -> Result<()> {
         (self.stands)(joined)?;
-        let told = serde_json::to_vec(joined).map_err(|error| error.to_string())?;
-        self.io.output.try_write(&told)?;
-        self.io.output.ready();
-        Ok(())
+        told(self.io, joined)
     }
 
     fn cancelled(&self) -> bool {
         self.io.stop.load(Ordering::SeqCst)
     }
+}
+
+impl<F: FnMut(&[StationJoined]) -> Result<()>> Members for Membership<'_, F> {
+    fn joined(&mut self, joined: &[StationJoined]) -> Result<()> {
+        (self.stands)(joined)?;
+        told(self.io, joined)
+    }
+
+    fn cancelled(&self) -> bool {
+        self.io.stop.load(Ordering::SeqCst)
+    }
+}
+
+/// How it joined is the operation's output, and then its asker hears that it stands.
+fn told(io: &OperationIo, joined: &(impl serde::Serialize + ?Sized)) -> Result<()> {
+    let told = serde_json::to_vec(joined).map_err(|error| error.to_string())?;
+    io.output.try_write(&told)?;
+    io.output.ready();
+    Ok(())
 }
 
 /// The capture's stream: the operation's output, which refuses what its
@@ -521,7 +623,11 @@ const AP_DOWN: Duration = Duration::from_secs(20);
 /// mac80211's defaults, journaled in `journal`. Both are attempted
 /// whatever the other's outcome; the end state is confirmed only when both
 /// are.
-pub(crate) fn park(parent: oer_os_process::Parent, stand: &Stand, journal: &Journal) -> Result<()> {
+pub(crate) fn park(
+    parent: oer_host_os_process::Parent,
+    stand: &Stand,
+    journal: &Journal,
+) -> Result<()> {
     let mut router = fixture(parent, stand)?;
     let quiet = quiet(&mut router);
     let airtime = restore_airtime(&mut router, journal);
@@ -543,6 +649,7 @@ fn end_state(quiet: Result<()>, airtime: Result<()>) -> Result<()> {
 fn quiet(router: &mut Fixture) -> Result<()> {
     // A client that was cut: its program would outlive its interface, and its rules both.
     router.ssh.run(&client::leave_script())?;
+    router.ssh.run(&client::many_leave_script())?;
     router
         .ssh
         .run(&router::park_script(&router.radio, &router.ap_section)?)?;

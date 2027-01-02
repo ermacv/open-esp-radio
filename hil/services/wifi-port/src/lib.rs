@@ -69,6 +69,8 @@ oer_protocols_host_link_wire::messages! {
     topic GroupSent = "port/group-sent";
     endpoint Probe = "port/probe" => Probed;
     topic Probed = "port/probed";
+    endpoint Forge = "port/forge" => Forged;
+    topic Forged = "port/forged";
     endpoint Listen = "port/listen" => Listening;
     topic Listening = "port/listening";
     endpoint SetPowerMode = "port/set-power-mode" => PowerModeSet;
@@ -83,6 +85,8 @@ oer_protocols_host_link_wire::messages! {
     topic InterfaceEnded = "port/interface-ended";
     endpoint MoveUnder = "port/move-under" => MovedUnder;
     topic MovedUnder = "port/moved-under";
+    endpoint Nap = "port/nap" => Napped;
+    topic Napped = "port/napped";
     endpoint Send = "port/send" => Sent;
     topic Sent = "port/sent";
     endpoint SetRate = "port/set-rate" => RateSet;
@@ -101,6 +105,11 @@ oer_protocols_host_link_wire::messages! {
     topic Moved = "port/moved";
     endpoint Stop = "port/stop" => Stopped;
     topic Stopped = "port/stopped";
+    endpoint Disturb = "port/disturb" => Disturbed;
+    topic Disturbed = "port/disturbed";
+    endpoint SendWithoutAnEnd = "port/send-without-an-end" => Sent;
+    endpoint WatchMemory = "port/watch-memory" => MemoryWatched;
+    topic MemoryWatched = "port/memory-watched";
     endpoint Reinstall = "port/reinstall" => Reinstalled;
     topic Reinstalled = "port/reinstalled";
     endpoint AskStart = "port/start" => Started;
@@ -397,27 +406,24 @@ impl Raw {
                 micros,
                 length,
             } => {
-                let plain = Self::Trigger {
-                    ap: *ap,
-                    to: [0xff; 6],
-                    aid: *aid,
-                    sense: false,
-                    kind: *kind,
-                    units: None,
-                    target: 60,
-                    after_millis: 0,
+                let common = u64::from(*kind)
+                    | u64::from(*length) << 4
+                    | 1 << 20
+                    | 40 << 28
+                    | 1 << 36
+                    | 0x1ff << 54;
+                let user = u64::from(*aid) | 61 << 13 | 60 << 32;
+                let [low, high] = micros.to_le_bytes();
+                let [a, b, c, d, e, ..] = user.to_le_bytes();
+                put(&[0x24, 0, low, high]);
+                put(&[0xff; 6]);
+                put(ap);
+                put(&common.to_le_bytes());
+                put(&[a, b, c, d, e]);
+                if *kind == 0 {
+                    put(&[1 << 2]);
                 }
-                .octets();
-                // Behind the sixteen octets of the header: the type in 3:0, UL Length in 15:4.
-                let said = (*length << 4 | u16::from(*kind)).to_le_bytes();
-                for (at, octet) in plain.iter().enumerate() {
-                    put(&[match at {
-                        2 | 3 => micros.to_le_bytes().get(at.wrapping_sub(2)).copied(),
-                        16 | 17 => said.get(at.wrapping_sub(16)).copied(),
-                        _ => None,
-                    }
-                    .unwrap_or(*octet)]);
-                }
+                put(&[0xff; 16]);
             }
             Self::Announcement { ap, to, aid } => {
                 put(&[0x54, 0, 0, 0]);
@@ -832,6 +838,42 @@ pub enum Probed {
     Refused(Refusal),
     /// MEASURE: the Triggers taken, the answers, their QoS Nulls, the answers withheld.
     Counts([u16; 4]),
+}
+
+/// Send `frames` Data frames of 802.11 to the access point `to` straight one behind another, each from another address, which
+/// nobody has ([`forged`]). The board's station need not be linked, and nothing that answers is told.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Forge {
+    pub to: [u8; 6],
+    pub body: Body,
+    /// The number of the first address.
+    pub first: u16,
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
+/// Whether a forged frame says that it is sealed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Body {
+    Open,
+    /// With a CCMP header and the octets of a MIC that no key made.
+    Sealed,
+}
+
+/// The address of number `number` that nobody has: a locally administered one.
+#[must_use]
+pub const fn forged(number: u16) -> [u8; 6] {
+    let [high, low] = number.to_be_bytes();
+    [0x02, 0xf0, 0x12, 0x9e, high, low]
+}
+
+/// What became of a [`Forge`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Forged {
+    /// So many went.
+    Sent(u16),
+    /// Nothing was sent.
+    Refused(Refusal),
 }
 
 /// Begin an agreement on blocks of frames with peer `at`, whose link has QoS: the board asks for it
@@ -1320,7 +1362,9 @@ impl FromPeer {
         if self.last.is_some_and(|last| number <= last) {
             self.behind = self.behind.saturating_add(1);
         }
-        self.first.get_or_insert(number);
+        if self.first.is_none() {
+            self.first = Some(number);
+        }
         self.last = Some(number);
     }
 }
@@ -1529,18 +1573,17 @@ pub struct MoveUnder {
     pub computes_micros: u32,
 }
 
-/// How long the tunings of a [`MoveUnder`] took, each from the shut gate to the open one, where the radio
-/// hears nobody: in microseconds.
+/// How long something took each time, in microseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Deaf {
+pub struct Span {
     pub times: u32,
     pub least: u32,
     pub most: u32,
     pub all: u32,
 }
 
-impl Deaf {
-    /// Of no tuning yet.
+impl Span {
+    /// Of none yet.
     pub const NONE: Self = Self {
         times: 0,
         least: u32::MAX,
@@ -1568,6 +1611,112 @@ impl Deaf {
     }
 }
 
+/// Be away for a while again and again, each time from behind a beacon of the access point's until ahead of a later one,
+/// and send a few frames behind each return. The station is linked and hears its network.
+///
+/// The image has to be built with `naps`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Nap {
+    /// The peer's number.
+    pub to: u8,
+    /// The number of the first frame.
+    pub first: u16,
+    /// The frames behind each return.
+    pub frames: u16,
+    pub turns: u16,
+    /// From one beacon that is heard to the next, in beacon intervals.
+    pub beats: u8,
+    /// So long before that one is due the way back begins, in microseconds.
+    pub lead_micros: u32,
+    pub away: Away,
+    /// As in [`MoveUnder`].
+    pub computes_micros: u32,
+}
+
+/// What a nap does to the radio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Away {
+    /// Nothing: it runs on. What the others are compared with.
+    Runs,
+    /// The gate is shut and the MAC quiet, as for a retune, and RF stays open.
+    Quiet,
+    /// The same, and RF is closed and woken.
+    Closed,
+}
+
+/// What the naps of a [`Nap`] showed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Naps {
+    pub turns: u16,
+    /// The frames behind every return.
+    pub settled: Settled,
+    /// The returns behind which no frame was answered.
+    pub unheard: u16,
+    /// The beacons that were waited for and came within [`NAP_WAITS_MICROS`] of their time.
+    pub heard: u16,
+    /// Those that did not.
+    pub missed: u16,
+    /// Of those, the ones beside a tracking pass of the PHY's.
+    pub missed_at_a_pass: u16,
+    /// The passes of the PHY's tracking.
+    pub passes: u32,
+    /// From a beacon's time to its being read.
+    pub behind: Span,
+    /// From the word to leave to the shut gate.
+    pub shuts: Span,
+    /// From the quiet MAC to closed RF, the way to the session's task in it.
+    pub closes: Span,
+    /// How long RF was closed.
+    pub rested: Span,
+    /// From the instant at which the way back was to begin to its beginning in the session's task.
+    pub late: Span,
+    /// The waking of RF alone.
+    pub wakes: Span,
+    /// From the instant at which the way back was to begin to the open gate.
+    pub back: Span,
+    /// The entries of the MAC's handler while RF was closed, and the events that it found then.
+    pub raised: u32,
+    pub raised_bits: u32,
+}
+
+impl Naps {
+    /// Of none yet.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            turns: 0,
+            settled: Settled::default(),
+            unheard: 0,
+            heard: 0,
+            missed: 0,
+            missed_at_a_pass: 0,
+            passes: 0,
+            behind: Span::NONE,
+            shuts: Span::NONE,
+            closes: Span::NONE,
+            rested: Span::NONE,
+            late: Span::NONE,
+            wakes: Span::NONE,
+            back: Span::NONE,
+            raised: 0,
+            raised_bits: 0,
+        }
+    }
+}
+
+/// How long behind its time a beacon is waited for.
+pub const NAP_WAITS_MICROS: u32 = 25_000;
+
+/// What became of a [`Nap`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Napped {
+    /// Every turn ended.
+    Napped(Naps),
+    /// This turn did not: what came before it.
+    Hung(Naps),
+    Refused(Refusal),
+}
+
 /// What became of a [`MoveUnder`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum MovedUnder {
@@ -1577,7 +1726,8 @@ pub enum MovedUnder {
         settled: Settled,
         /// The longest that a gate took to shut over them, in microseconds.
         shut_micros: u32,
-        deaf: Deaf,
+        /// The tunings, each from the shut gate to the open one, where the radio hears nobody.
+        deaf: Span,
         /// The rounds in which no frame was answered: each behind a tuning that nobody heard.
         unheard: u16,
         /// What the port took back in the run before the air.
@@ -1600,6 +1750,74 @@ pub struct TakenBack {
     pub gate_closed: u32,
     /// The chains that an RTS error without a name ended.
     pub rts_unnamed: u32,
+}
+
+/// Write the word of the running MAC by which a chain goes or ends, `CCA_CONTROL`. It stays so until another such write or the
+/// MAC's reset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Disturb {
+    pub by: Disturbance,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Disturbance {
+    /// `FORCE` is 3: no chain finds the channel free, until the port takes one back, whose sequence ends with 0 in it.
+    Held,
+    /// `FORCE` is 0, as the port writes it at its start.
+    Free,
+    /// 2 in bits 15:14: a chain that is on the air has no end, and one that is not finds no free channel.
+    NoEnd,
+    /// 0 in them, as at the port's start.
+    Ends,
+}
+
+/// Send as [`Send`] does, and do [`Disturbance::NoEnd`] once half of the frames settled, when the next chain is on the air.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct SendWithoutAnEnd {
+    /// The peer's number.
+    pub to: u8,
+    /// How many, [`MOST_FRAMES`] at the most.
+    pub frames: u16,
+}
+
+/// What became of a [`Disturb`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Disturbed {
+    /// The word, before and behind.
+    Written { before: u32, behind: u32 },
+    /// The radio is down.
+    Refused(Refusal),
+}
+
+/// Fill the frames' buffers of a radio at rest with a pattern and look whether anything writes to them or to the two
+/// descriptor tables, for a second.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct WatchMemory {
+    pub look: Looks,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Looks {
+    /// At what the hardware writes.
+    AtItself,
+    /// The probe writes one word itself before the first look: it is to be counted.
+    AtOneSpoiled,
+}
+
+/// How many looks a [`WatchMemory`] takes: at once, and 1, 20 and 1 000 ms behind the pattern.
+pub const LOOKS: usize = 4;
+
+/// What a [`WatchMemory`] saw.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum MemoryWatched {
+    Watched {
+        /// The words that were looked at.
+        words: u32,
+        /// Those that were otherwise than they had been left, at each look.
+        changed: [u32; LOOKS],
+    },
+    /// The radio is up, or stopped by itself and nobody asked yet.
+    Refused(Refusal),
 }
 
 /// Release the stopped radio's installation and make the next one over the same memory: the next
@@ -1714,6 +1932,7 @@ oer_protocols_host_link_device::service! {
         HearGroup(HearGroup) => command hear_group,
         SendGroup(SendGroup) => command send_group,
         Probe(Probe) => command probe,
+        Forge(Forge) => command forge,
         Listen(Listen) => command listen,
         SetPowerMode(SetPowerMode) => command set_power_mode,
         Agree(Agree) => command agree,
@@ -1721,6 +1940,7 @@ oer_protocols_host_link_device::service! {
         Leave(Leave) => command leave,
         EndInterface(EndInterface) => command end_interface,
         MoveUnder(MoveUnder) => command move_under,
+        Nap(Nap) => command nap,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         WatchChannel(WatchChannel) => command watch_channel,
@@ -1730,6 +1950,9 @@ oer_protocols_host_link_device::service! {
         AskLines(AskLines) => command ask_lines,
         Move(Move) => command move_radio,
         Stop(Stop) => command stop,
+        Disturb(Disturb) => command disturb,
+        SendWithoutAnEnd(SendWithoutAnEnd) => command send_without_an_end,
+        WatchMemory(WatchMemory) => command watch_memory,
         Reinstall(Reinstall) => command reinstall,
         AskStart(AskStart) => observe ask_start,
         End(End) => command end,

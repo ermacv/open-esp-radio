@@ -14,8 +14,9 @@ use crate::coordinator::{
     ApFollowPolicy, ApSchedule, ChannelCoordinator, CoordinatorAction, JoinAway,
 };
 use crate::{
-    AbsencePlace, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason, LeaseId,
-    LeasePlace, LeaveReason, MoveDone, MoveOrder, Refusal, StationNotice, UpstreamFact, Visit,
+    AbsencePlace, AccessPointCommand, AccessPointFact, ArbiterPolicy, CancelReason, InTheWay,
+    LeaseId, LeasePlace, LeaveReason, MoveDone, MoveOrder, Refusal, SleepEnd, StationNotice,
+    UpstreamFact, Visit,
 };
 
 /// What the access point is owed: one command, or its stop with the start behind it.
@@ -74,10 +75,12 @@ pub(super) struct Owed<C> {
 }
 
 impl<C> Owed<C> {
-    pub(super) const NOTHING: Self = Self {
-        access_point: ToAccessPoint::Nothing,
-        leave: ToLeave::No,
-    };
+    pub(super) const fn nothing() -> Self {
+        Self {
+            access_point: ToAccessPoint::Nothing,
+            leave: ToLeave::No,
+        }
+    }
 
     /// The station is to leave. The run's own end is the reason above every other.
     pub(super) const fn leave(&mut self, reason: LeaveReason) {
@@ -165,6 +168,18 @@ impl Span {
     }
 }
 
+/// How far a sleep is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SleepAt {
+    /// Its move goes as soon as it is asked for: no later than `latest`, and the way back begins at `back`.
+    Asked {
+        from: Instant,
+        latest: Instant,
+        back: Instant,
+    },
+    Out,
+}
+
 /// How far an absence is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum AwayAt {
@@ -249,11 +264,20 @@ pub(super) enum Primary<'id, C, Path: PoolPath> {
     Ended(EndsAs, LeasePlace<'id, Path>),
 }
 
-/// The connected station's absence.
+/// The connected station's absence, or its radio's sleep: it has one place for both.
 pub(super) enum Absence<'id, C, Path: PoolPath> {
     Free,
     Leased(LeaseId<'id, Path>, C, AbsencePlace<'id, Path>, Span, AwayAt),
     Ended(EndsAs, AbsencePlace<'id, Path>),
+    Sleeps(AbsencePlace<'id, Path>, SleepAt),
+    Woke(SleepEnd, AbsencePlace<'id, Path>),
+}
+
+impl<C, Path: PoolPath> Absence<'_, C, Path> {
+    /// Whether the station has one: nothing else is asked of the radio before its end.
+    const fn is_leased(&self) -> bool {
+        matches!(self, Self::Leased(..) | Self::Sleeps(..))
+    }
 }
 
 /// Both.
@@ -263,10 +287,12 @@ pub(super) struct Leases<'id, C, Path: PoolPath> {
 }
 
 impl<'id, C: InstanceChannel, Path: PoolPath> Leases<'id, C, Path> {
-    pub(super) const FREE: Self = Self {
-        primary: Primary::Free,
-        absence: Absence::Free,
-    };
+    pub(super) const fn free() -> Self {
+        Self {
+            primary: Primary::Free,
+            absence: Absence::Free,
+        }
+    }
 
     /// The primary lease ends now, however far it is.
     fn end_primary(&mut self, end: EndsAs) -> FollowEnds {
@@ -285,16 +311,33 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Leases<'id, C, Path> {
     fn end_absence(&mut self, end: EndsAs) {
         self.absence = match mem::replace(&mut self.absence, Absence::Free) {
             Absence::Leased(_, _, place, ..) => Absence::Ended(end, place),
-            other @ (Absence::Free | Absence::Ended(..)) => other,
+            Absence::Sleeps(place, _) => Absence::Woke(SleepEnd::NotBegun, place),
+            other @ (Absence::Free | Absence::Ended(..) | Absence::Woke(..)) => other,
         };
     }
 
-    /// The absence is off: at once before its move, and as the port is home behind it.
+    /// The sleep that was out ended so.
+    fn sleep_ends(&mut self, end: SleepEnd) {
+        self.absence = match mem::replace(&mut self.absence, Absence::Free) {
+            Absence::Sleeps(place, _) => Absence::Woke(end, place),
+            other @ (Absence::Free
+            | Absence::Leased(..)
+            | Absence::Ended(..)
+            | Absence::Woke(..)) => other,
+        };
+    }
+
+    /// The absence is off: at once before its move, and as the port is home behind it. A sleep that is out ends by
+    /// itself.
     fn cancel_absence(&mut self, reason: CancelReason) {
-        if let Absence::Leased(_, _, _, _, AwayAt::Out(_, end)) = &mut self.absence {
-            *end = EndsAs::Cancelled(reason);
-        } else {
-            self.end_absence(EndsAs::Cancelled(reason));
+        match &mut self.absence {
+            Absence::Leased(_, _, _, _, AwayAt::Out(_, end)) => *end = EndsAs::Cancelled(reason),
+            Absence::Sleeps(_, SleepAt::Out) => {}
+            Absence::Free
+            | Absence::Leased(..)
+            | Absence::Ended(..)
+            | Absence::Sleeps(..)
+            | Absence::Woke(..) => self.end_absence(EndsAs::Cancelled(reason)),
         }
     }
 
@@ -373,7 +416,10 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Leases<'id, C, Path> {
             Absence::Ended(EndsAs::Cancelled(reason), place) => {
                 return Some(StationNotice::AbsenceCancelled(reason, place));
             }
-            other @ (Absence::Free | Absence::Leased(..)) => self.absence = other,
+            Absence::Woke(end, place) => return Some(StationNotice::SleepEnded(end, place)),
+            other @ (Absence::Free | Absence::Leased(..) | Absence::Sleeps(..)) => {
+                self.absence = other;
+            }
         }
         match mem::replace(&mut self.primary, Primary::Free) {
             Primary::Ended(EndsAs::Ended, place) => {
@@ -400,6 +446,8 @@ enum Out<C> {
     Primary,
     /// Of the station's absence.
     Absence,
+    /// Of the station's sleep.
+    Sleep,
     /// Of the pair, to this channel.
     Pair(C),
     /// Of the station's upstream, which widened, to this channel.
@@ -674,6 +722,58 @@ impl<C: InstanceChannel> Working<C> {
             .1
     }
 
+    /// What is in the way of a sleep, whenever it would end; `None`: nothing is. A sleep that is out is in nobody's way.
+    pub(super) fn in_the_way<Path: PoolPath>(
+        &self,
+        leases: &Leases<'_, C, Path>,
+    ) -> Option<InTheWay> {
+        if !matches!(self.is_beside(), Beside::Nobody) {
+            return Some(InTheWay::AccessPoint);
+        }
+        // A stay that is given back ends first.
+        if !matches!(
+            &leases.primary,
+            Primary::Leased(
+                _,
+                _,
+                _,
+                PrimaryAt::Runs {
+                    ends: Ends::Never,
+                    ..
+                }
+            )
+        ) {
+            return Some(InTheWay::NotThere);
+        }
+        let moves = !matches!(
+            (&self.pair, &self.out),
+            (Pair::Stays, Out::Nothing | Out::Sleep)
+        );
+        moves.then_some(InTheWay::Move)
+    }
+
+    /// The times of a sleep from `now` on, whose way back begins at `back`, or what is in its way.
+    pub(super) fn sleeps<Path: PoolPath>(
+        &self,
+        now: Instant,
+        back: Instant,
+        policy: &ArbiterPolicy,
+        leases: &Leases<'_, C, Path>,
+    ) -> Result<SleepAt, InTheWay> {
+        if let Some(what) = self.in_the_way(leases) {
+            return Err(what);
+        }
+        let latest = before(back, policy.way());
+        if latest <= now {
+            return Err(InTheWay::TooShort);
+        }
+        Ok(SleepAt::Asked {
+            from: now,
+            latest,
+            back,
+        })
+    }
+
     pub(super) fn want_access_point<Path: PoolPath>(
         &mut self,
         now: Instant,
@@ -876,6 +976,7 @@ impl<C: InstanceChannel> Working<C> {
                     leases.end_absence(end);
                 }
             }
+            Out::Sleep => leases.sleep_ends(SleepEnd::NotBegun),
             Out::Primary => match &mut leases.primary {
                 Primary::Leased(_, channel, _, at) => match *at {
                     PrimaryAt::Away(_, AwayAt::Out(_, end)) => {
@@ -935,6 +1036,14 @@ impl<C: InstanceChannel> Working<C> {
                     }
                 }
             },
+        }
+    }
+
+    /// The radio slept and its gate was open again at `open`.
+    pub(super) fn woke<Path: PoolPath>(&mut self, open: Instant, leases: &mut Leases<'_, C, Path>) {
+        if let Out::Sleep = self.out {
+            self.out = Out::Nothing;
+            leases.sleep_ends(SleepEnd::Slept { open });
         }
     }
 
@@ -1068,9 +1177,7 @@ impl<C: InstanceChannel> Working<C> {
             self.pair = Pair::Stays;
             return None;
         }
-        if matches!(leases.absence, Absence::Leased(..))
-            || matches!(self.is_beside(), Beside::Between)
-        {
+        if leases.absence.is_leased() || matches!(self.is_beside(), Beside::Between) {
             return None;
         }
         self.pair = Pair::Stays;
@@ -1113,6 +1220,17 @@ impl<C: InstanceChannel> Working<C> {
         policy: &ArbiterPolicy,
         leases: &mut Leases<'_, C, Path>,
     ) -> Option<MoveOrder<C>> {
+        if let Absence::Sleeps(_, at) = &mut leases.absence
+            && let SleepAt::Asked { from, latest, back } = *at
+        {
+            if latest < now {
+                leases.sleep_ends(SleepEnd::NotBegun);
+                return None;
+            }
+            *at = SleepAt::Out;
+            self.out = Out::Sleep;
+            return Some(MoveOrder::Sleep { from, latest, back });
+        }
         let Absence::Leased(_, channel, _, span, at) = &mut leases.absence else {
             return None;
         };
@@ -1136,7 +1254,7 @@ impl<C: InstanceChannel> Working<C> {
         policy: &ArbiterPolicy,
         leases: &mut Leases<'_, C, Path>,
     ) -> Option<MoveOrder<C>> {
-        let absent = matches!(leases.absence, Absence::Leased(..));
+        let absent = leases.absence.is_leased();
         let beside = self.is_beside();
         let Primary::Leased(_, channel, _, at) = &mut leases.primary else {
             return None;
@@ -1225,14 +1343,15 @@ impl<C: InstanceChannel> Working<C> {
         let pair = match &self.pair {
             Pair::Moves { at, .. } if !between => Some(before(*at, policy.lead)),
             // It is due as soon as nothing is in its way, whose end is told.
-            Pair::Widens(_) if !between && !matches!(leases.absence, Absence::Leased(..)) => {
+            Pair::Widens(_) if !between && !leases.absence.is_leased() => {
                 Some(Instant::from_micros(0))
             }
             Pair::Moves { .. } | Pair::Widens(_) | Pair::Stays => None,
         };
         let absence = match &leases.absence {
             Absence::Leased(_, _, _, span, at) => away(span, at),
-            Absence::Free | Absence::Ended(..) => None,
+            Absence::Sleeps(_, SleepAt::Asked { from, .. }) => Some(*from),
+            Absence::Free | Absence::Ended(..) | Absence::Sleeps(..) | Absence::Woke(..) => None,
         };
         let primary = match &leases.primary {
             Primary::Leased(_, channel, _, at) => match at {
@@ -1252,7 +1371,7 @@ impl<C: InstanceChannel> Working<C> {
                 },
                 PrimaryAt::Runs {
                     ends: Ends::At(at), ..
-                } if absence.is_none() => Some(*at),
+                } if !leases.absence.is_leased() => Some(*at),
                 PrimaryAt::Runs { .. } | PrimaryAt::Goes { .. } => None,
             },
             Primary::Free | Primary::Ended(..) => None,

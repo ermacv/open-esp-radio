@@ -64,8 +64,10 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | --- | --- | --- | --- |
 | `Stopped` | the install, a confirmed stop, a failed start | the installation machine | `start`, `retire` |
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
-| `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
-| `Running` | a confirmed start or retune | the machine | `retune`, `stop`; lent to `ShutGate::open` and to what makes the data flow |
+| `Closing`, `Waking` | `sleep`, `wake` | the machine | their polls, `stop` |
+| `Asleep` | a confirmed sleep | the machine | `wake`, `stop` |
+| `RetuneFailed` | a failed retune, sleep or waking (`RetuneFailure`, the error of their polls) | the machine | `stop` |
+| `Running` | a confirmed start, retune or waking | the machine | `retune`, `sleep`, `stop`; lent to `ShutGate::open` and to what makes the data flow |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | the engine's end, `TransmitGate::rooms_home` |
 | `RoomsHome` | the installation's one gate, which its engine holds, of `Retired` | who releases | `release` |
@@ -126,6 +128,10 @@ protected frames (`InterfaceProtection`); `RuleSet::change` gives the last two a
 interface is still installed, as its last key goes: then the hardware is as before the setting. Receiving nothing is the
 right off, no value of a rule.
 
+An access point's rule may ask for what it has no key for (`ReceiveRule::Keyless`): Data to its own address that says it is
+sealed. Of such a frame the port gives the header alone (`RxHead::Keyless`) and no octet, so nobody takes it for a frame; one
+of a port that has none offers no such rule in its capabilities.
+
 `InterfaceProtection` is one value for all the interface's associations: open, or CCMP-128 with one
 decision of SPP A-MSDUs. Under it the port gives a protected data frame, and a protected
 individually addressed management frame, verified or not at all. It changes only while the
@@ -148,14 +154,14 @@ place at rest writes only its own state.
 
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
 `poll_start`, `retune(running, channel, now)` and
-`poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
+`poll_retune`, `sleep(running, now)` and `poll_sleep`, `wake(asleep, now)` and `poll_wake`, `stop(&mut StopRight, from)` and `poll_stop`,
 `poll_units_home`, `retire(stopped, units)` and
-`release(rooms, right)`. The two polls answer `Result`: a start that
+`release(rooms, right)`. The polls but the stop's answer `Result`: a start that
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
 radio opened and untuned, `RetuneFailed`, and its `RetuneCause`), which only a stop
 leaves. Each cause names the level that failed: of a start the radio, the MAC or the channel; of a
-retune the MAC, which did not go quiet, or the channel. A stop always ends in `Stopped`, with what the hardware held of
+retune the MAC, which did not go quiet, or the channel; of a sleep and a waking RF besides. A stop always ends in `Stopped`, with what the hardware held of
 every interface ended: its pairwise and group keys, its receive agreements
 and its receive rule cleared, the gate shut and what was on the air ended.
 `poll_units_home` answers once every unit the network held is home, and every
@@ -164,11 +170,17 @@ the data, so whoever polls it lets the engine take them first.
 The data's stop writes none of these ends: each place writes its rest by
 the radio's `Stopped`.
 
-A run is one value, `Running`, which a confirmed start or retune makes and nothing else does
+A run is one value, `Running`, which a confirmed start, retune or waking makes and nothing else does
 (`tests/ui/forged_right.rs`, `copied_running.rs`). A stop and a retune take it. Lent, it is the proof
 that opens the gate and lets the data flow, so nobody but its one holder, the installation machine, can
 say that the radio runs. A retune is asked under the shut gate: it begins with the gate shut, and until
 it ends there is no `Running` to open the gate by. There is no restart.
+
+**A radio that sleeps** has RF closed and holds all else: its channel, its keys, its agreements, its rules, its values, and a
+TSF of ours. `sleep` is asked under the shut gate like a retune and gives `Asleep`, which is no `Running`: nothing goes and
+nothing is heard until it woke, and by the type nobody opens the gate meanwhile. `wake` names no channel, since the port knows
+its own. What an operation of the other traits writes while the radio sleeps (a key, an agreement, a receive rule, a value) is
+the MAC's and holds behind the waking; none of them needs RF. What the ring holds from before is read as ever.
 
 Between the retirement and the release the engine ends: it gives back every room that crossed to it
 with a command (a key's, a link's, a BSS's), and its gate makes `RoomsHome` of `Retired`, which the
@@ -205,7 +217,7 @@ each a list of its own (`TxQueue`, which names by what its chains contend, and
 through it the hardware queue), each frame with the engine's record `R`, in the port's `FRAMES` buffers of
 `BYTES` octets, sent as the engine's publications at rates of the port's
 capabilities `K`. The buffers, their book and the hardware queues are the
-port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
+port's (`oer-protocols-ieee80211-transmit-book`): the engine sees
 no index or view, and of a buffer only that it was lent one. A record is the engine's: the port
 carries it, gives it back and never reads it. A publication is the
 engine's too, and of its call (`Publish<'c, ..>`): the port gives it to its hardware as the rate and the format
@@ -225,7 +237,8 @@ answered yes is in the chain that starts, so the publication knows how long the 
 contention the chain's lifetime is asked once
 (`Publish::lifetime`, shown the chain's frames): the largest remaining
 MSDU lifetime among them, in whole TU, at least one, at most the 500 TU a
-`SupportedEdca` admits (`RemainingLifetime`). A device whose hardware
+`SupportedEdca` admits (`RemainingLifetime`). Where something other than their age ends the chain's wait, a quiet
+interval of the network's, the lifetime is no longer than that, rounded down (`RemainingLifetime::within`). A device whose hardware
 cuts a chain that waits too long on its queue cuts it at that time; a port
 takes back what its hardware does not cut. Either ends as `Withdrawn`:
 nothing went, so its frames stay with their numbers, no attempt is spent and

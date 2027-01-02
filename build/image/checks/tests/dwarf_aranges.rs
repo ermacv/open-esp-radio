@@ -75,7 +75,8 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
         let output = |name: &str| directory.join(name).into_os_string().into_string().unwrap();
         let compiler = || {
             let mut compiler = Command::new(
-                program(oer_os_process::Parent::test_owner(), Tool::Rustc).expect("pinned rustc"),
+                program(oer_host_os_process::Parent::test_owner(), Tool::Rustc)
+                    .expect("pinned rustc"),
             );
             // The compiler's own temporaries stay in its build directory.
             compiler
@@ -176,6 +177,8 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
                 .is_some_and(|file| file.ends_with("leaf.rs"))
                 && frame.line == Some(5)
         }));
+        let code = oer_analysis_elf::dwarf::code(&load(fixed.contents()).unwrap()).unwrap();
+        let mut deepest = 0;
         for function in
             oer_analysis_riscv_program::code::functions(&fixed).expect("fixture functions")
         {
@@ -185,6 +188,20 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
                 let frames = copied
                     .frames(oer_portable_values_address_space::Address::new(address))
                     .expect("staged frames");
+                // The one walk of all code names at each address what the question of that address does.
+                let mut asked: Vec<_> = frames
+                    .iter()
+                    .filter_map(|frame| frame.function.as_deref())
+                    .collect();
+                let mut walked: Vec<_> = code
+                    .iter()
+                    .filter(|code| (code.begins..code.ends).contains(&u64::from(address)))
+                    .map(|code| code.function.as_str())
+                    .collect();
+                asked.sort_unstable();
+                walked.sort_unstable();
+                assert_eq!(asked, walked, "{address:#x}");
+                deepest = deepest.max(walked.len());
                 assert_eq!(
                     frames,
                     original
@@ -199,5 +216,6 @@ fn staged_links_keep_cu_ranges_without_the_malformed_lto_accelerator() {
                 );
             }
         }
+        assert!(deepest > 1, "the fixture has inlined functions");
     }
 }

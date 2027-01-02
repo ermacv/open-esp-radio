@@ -434,8 +434,8 @@ pub struct Router {
     pub lan_address: Option<std::net::Ipv4Addr>,
 }
 
-/// `[phone]`: a person's phone on this host's USB, worked over ADB in its
-/// Wi-Fi settings alone.
+/// `[phone]`: a person's phone on this host's USB, worked over ADB by the
+/// commands of its Wi-Fi.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Phone {
@@ -513,7 +513,7 @@ impl Stand {
     /// The stand file at `path` of `fs`.
     /// The stand file holds the stand's credentials: one that others may
     /// read, mode other than 0600, is refused unread ([`Self::readable`]).
-    pub fn load(fs: &dyn oer_os_files::FileSystem, path: &Path) -> Result<Self> {
+    pub fn load(fs: &dyn oer_host_os_files::FileSystem, path: &Path) -> Result<Self> {
         let unread = |error: std::io::Error| format!("read stand file {}: {error}", path.display());
         Self::readable(path, fs.metadata(path).map_err(unread)?.mode)?;
         let text = String::from_utf8(fs.read(path).map_err(unread)?)

@@ -653,6 +653,7 @@ const fn stopped_at(stop: Stop) -> Option<Address<Image>> {
         | Stop::FloatOperation { .. }
         | Stop::Rounding { .. }
         | Stop::ReservedRounding { .. }
+        | Stop::Before
         | Stop::Budget => None,
     }
 }

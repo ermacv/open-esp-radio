@@ -138,7 +138,8 @@ static COUNTRY: BssCountry = {
 /// What the BSS says of itself: an open network, whatever its keys are.
 fn says() -> Option<BssSays> {
     Some(BssSays {
-        advertisement: ADVERTISEMENT,
+        he: None,
+        advertisement: &ADVERTISEMENT,
         ssid: Ssid::new(oer_hil_services_wifi_port::SSID).ok()?,
         channel: ApChannel::new(crate::channel::CHANNEL.into(), &ADVERTISEMENT)?,
         country: &COUNTRY,
@@ -200,7 +201,12 @@ pub(crate) fn start_bss(on: On<'_, '_, '_, '_, '_>, group: Protection) -> Result
             }
         }
         Some(
-            BssEnd::Frame(..) | BssEnd::Protected(..) | BssEnd::Switches(..) | BssEnd::Stopped(..),
+            BssEnd::Frame(..)
+            | BssEnd::Protected(..)
+            | BssEnd::Switches(..)
+            | BssEnd::GroupKeyed(..)
+            | BssEnd::Closes(_)
+            | BssEnd::Stopped(..),
         )
         | None => Err(Refusal::StepFailed),
     }
@@ -282,7 +288,10 @@ pub(crate) fn leaves(end: AccessPointEnd<(), Caps, CLIENTS>, words: &mut Crossin
             BssEnd::Stopped(_, None)
             | BssEnd::Frame(..)
             | BssEnd::Protected(..)
-            | BssEnd::Switches(..),
+            | BssEnd::Switches(..)
+            // The probe changes none.
+            | BssEnd::GroupKeyed(..)
+            | BssEnd::Closes(_),
         )
         | AccessPointEnd::Client(_)
         | AccessPointEnd::Query(_)

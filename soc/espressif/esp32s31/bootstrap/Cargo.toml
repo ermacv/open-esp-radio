@@ -9,6 +9,7 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+oer-portable-values-voltage = { path = "../../../../portable/values/voltage" }
 oer-protocols-host-link-line = { path = "../../../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../../../protocols/host-link/wire" }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }
@@ -17,13 +18,16 @@ oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
-oer-soc-espressif-esp32s31-platform-layout.workspace = true
+oer-soc-espressif-esp32s31-layout.workspace = true
 oer-soc-espressif-family-contracts-layout.workspace = true
 oer-soc-espressif-family-starts.workspace = true
 oer-soc-espressif-family-memory-map.workspace = true
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-soc-espressif-family-platform-bootstrap = { path = "../../family/platform/bootstrap" }
-oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-platform = { path = "../platform" }
+oer-soc-espressif-esp32s31-ip-efuse-block = { path = "../ip/efuse/block" }
+oer-soc-espressif-esp32s31-root = { path = "../root" }
+oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../drivers/baseband-pll" }
 oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../drivers/automatic-voltage" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-drivers-bias-reference = { path = "../drivers/bias-reference" }
@@ -33,7 +37,6 @@ oer-soc-espressif-esp32s31-drivers-lp-clocks = { path = "../drivers/lp-clocks" }
 oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../drivers/cpu-clock" }
 oer-soc-espressif-esp32s31-drivers-psram = { path = "../drivers/psram" }
 oer-soc-espressif-esp32s31-drivers-flash = { path = "../drivers/flash" }
-oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }

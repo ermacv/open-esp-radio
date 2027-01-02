@@ -1,7 +1,7 @@
 # ESP32-S31 PHY architecture
 
 This crate owns S31 RF algorithms, calibration state and the PHY's
-procedures over the hardware. It consumes typed HAL operations; it does not link the vendor PHY
+procedures over the hardware. It consumes typed operations of the blocks; it does not link the vendor PHY
 library. Protocol runtimes own their MAC, descriptors, interrupt routes and
 connection state. In the built tree a probe holds the shared radio domain
 and calls the PHY's lifecycle, retune and tracking itself.
@@ -65,7 +65,7 @@ flowchart TD
     T[The owner's tracking timer] --> L
     P[tracking_due over the PHY state] --> T
     L --> E[PHY procedures]
-    E --> H[HAL / semantic PAC]
+    E --> H[blocks / semantic PAC]
     H --> RF[Shared RF / PLL / analog buses / baseband]
     E --> G[Grant-protect request]
     G --> C[Hardware coex timer bank]
@@ -272,8 +272,7 @@ The take-down, the guard's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
 it holds `PHY` (so the registers are clocked), makes each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
-values (`registers::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
-the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
+values (`registers::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface;
 `RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
 update mode, the 40 MHz state, the tick's target) to the next take, and
 releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the
@@ -308,7 +307,7 @@ compile while the guard lives, and that no guard is forged.
 | 3 | the PHY's hardware is up exactly while a guard exists | the guard is made in one piece with the first write; its destructor | **does not hold:** up, with no guard |
 | 4 | one registration at a time | the borrow of the right and the domain | **does not hold:** a second one builds over hardware that is up |
 | 5 | the reunion only with the PHY down | the borrow | **does not hold** |
-| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the HAL's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten guard left and makes it idle. A warm reset that kept hardware up is the same case |
+| 6 | a registration is as the first, whatever it finds | the take: the registration's opening makes the block's state idle with its hardware and writes what it sets whole; not the previous take-down | holds; the take finds what the forgotten guard left and makes it idle. A warm reset that kept hardware up is the same case |
 | 7 | the order of operations | every operation moves its state's view, and RF's state lies in the place | holds for what exists |
 | 8 | the take-down is right from any point | its writes depend on no leaf; its analog writes are bounded | by reasoning; the stand samples it from RF open, from RF closed and from inside a registration let go. With the analog bus dead it rests on reasoning alone: the close's three analog-I2C writes, each two bounded polls, so no more than six settles of 20 µs; no stand means made that bus fail |
 
@@ -376,7 +375,7 @@ the take-down's, else the body's answer. No procedure holds a level's
 guard.
 Other required 1–20 us hardware settles are `oer_portable_time_contracts_settle` holds on
 the settle counter the caller gives beside its timer (`wait::PhyTimer`):
-on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
+on the chip, the platform's `CycleCounter` at the CPU rate the runtime handover adopted.
 A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle),
 with the time asked and taken by the image's clock, and of every poll that `Polled` names,

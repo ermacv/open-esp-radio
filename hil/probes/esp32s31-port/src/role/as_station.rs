@@ -2,7 +2,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_hil_services_wifi_port::{Hears, Key, PowerMode, Reserves, Traffic};
+use oer_hil_services_wifi_port::{Body, Forge, Hears, Key, PowerMode, Reserves, Traffic};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 use oer_protocols_ieee802_wire::{Eui48, IndividualAddress};
@@ -31,6 +31,7 @@ use oer_protocols_ieee80211_wire::{
     frame::FrameProtection,
     he::{BssColor, HeTxopDurationRtsThreshold},
     management::ProbeRequest,
+    multiple_bssid::NamedBss,
     phy::LegacyRate,
     rates::{AdvertisedRate, SupportedRate},
 };
@@ -68,10 +69,9 @@ fn peer<'a, 'r, 'e, 'p, 'id>(
 
 /// What is received: the BSS of `peer`.
 fn rule(peer: IndividualAddress) -> Option<StationReceive<Caps>> {
-    SupportedFilter::new(AdmissionRule::BSS_MEMBER).map(|filter| StationReceive::Bss {
-        bssid: peer,
-        filter,
-    })
+    let filter = SupportedFilter::new(AdmissionRule::BSS_MEMBER)?;
+    let network = NamedBss::alone(peer)?;
+    Some(StationReceive::Bss { network, filter })
 }
 
 /// Link the peer.
@@ -134,7 +134,7 @@ pub(crate) fn listens(on: On<'_, '_, '_, '_, '_>, to: Hears) -> Result<(), Refus
         Hears::Others => StationReceive::OtherBssManagement,
         Hears::Network => rule(network()?).ok_or(Refusal::StepFailed)?,
         Hears::Both => StationReceive::Bss {
-            bssid: network()?,
+            network: NamedBss::alone(network()?).ok_or(Refusal::Address)?,
             filter: SupportedFilter::new(
                 AdmissionRule::BSS_MEMBER.union(AdmissionRule::OtherBssManagement.set()),
             )
@@ -320,6 +320,67 @@ pub(crate) fn raw(
     };
     oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::RESERVES
         .store(reserves, core::sync::atomic::Ordering::SeqCst);
+    let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
+    Ok(on.engine.command(
+        StationCommand::Frame(ticket, frame),
+        &mut on.ends.turn(on.port, on.now),
+    ))
+}
+
+/// The octets of the SNAP header and the datagram's beginning of a forged frame, and of its CCMP header and its MIC.
+const OPEN: [u8; 16] = [
+    0xaa, 0xaa, 0x03, 0, 0, 0, 0x08, 0, 0x45, 0, 0, 28, 0, 0, 0, 0,
+];
+const SEALED: [u8; 24] = [
+    1, 0, 0, 0x20, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+];
+
+/// Give the engine one Data frame of `asked` from the address `from`. It goes as a management frame would: the engine has no link of
+/// that address, and the port sends the octets that it is given.
+pub(crate) fn forge(
+    on: On<'_, '_, '_, '_, '_>,
+    from: [u8; 6],
+    asked: &Forge,
+) -> Result<Rest, Refusal> {
+    let order = FrameOrder {
+        class: FrameClass::Management,
+        sealed: FrameProtection::Unprotected,
+        plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, NonZeroU8::MIN),
+        until: on.now.checked_add(PATIENCE).ok_or(Refusal::StepFailed)?,
+        goes: FrameGoes::Home,
+    };
+    // Data, to the distribution system, and Protected Frame (IEEE Std 802.11-2024, 9.2.4.1).
+    let (flags, body): (u8, &[u8]) = match asked.body {
+        Body::Open => (0x01, &OPEN),
+        Body::Sealed => (0x41, &SEALED),
+    };
+    let header = [
+        &[0x08, flags, 0, 0],
+        asked.to.as_slice(),
+        &from,
+        &asked.to,
+        &[0, 0],
+        body,
+    ];
+    let block = on.port.lend_block().map_err(|_| Refusal::StepFailed)?;
+    let encoded = GivenFrame::encode(block, order, |octets| {
+        let mut length = 0_usize;
+        for part in header {
+            let end = length.checked_add(part.len())?;
+            for (octet, of) in octets.get_mut(length..end)?.iter_mut().zip(part) {
+                *octet = *of;
+            }
+            length = end;
+        }
+        octets.get_mut(..length)
+    });
+    let frame = match encoded {
+        Ok(frame) => frame,
+        Err(block) => {
+            on.port.block_unused(block);
+            return Err(Refusal::StepFailed);
+        }
+    };
     let ticket = StationTickets::of([(); STATION_COMMANDS]).frame;
     Ok(on.engine.command(
         StationCommand::Frame(ticket, frame),

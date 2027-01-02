@@ -5,7 +5,7 @@ use crate::places::PhyPlaces;
 use crate::registers::PhyHardware;
 use crate::registers::SensedHardware;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{WifiBusHeld, WithCalibration, WithPhy};
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioPhyPeripherals;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioPhyPeripherals;
 
 pub(crate) mod sealed {
 

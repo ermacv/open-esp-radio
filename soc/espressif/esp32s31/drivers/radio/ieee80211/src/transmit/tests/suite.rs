@@ -17,10 +17,10 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_testing_conformance::transmit::{
     self, Answer, Contended, Record, TxHarness, a_contention, block_ack,
 };
+use oer_protocols_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 use oer_protocols_ieee80211_wire::ccmp::CCMP_MIC_LEN;
 use oer_protocols_ieee80211_wire::extensions::wmm::WmmParameterSet;
 use oer_protocols_ieee80211_wire::tsf::TimeUnits;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Book, BookPlace, Chain, Port};
 
 use oer_protocols_ieee80211_contracts_lower_mac::Ieee80211Capabilities;
 

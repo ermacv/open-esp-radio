@@ -59,6 +59,20 @@ fn what_proves_nothing_never_takes_the_last_unit() {
     assert_eq!(taken(Station, &without), [true, true, false]);
 }
 
+/// The word of one without a link is out once, whoever sends: a ticket stays for who joins, and the word takes the
+/// second where a joiner has the first.
+#[test]
+fn a_flood_of_forged_addresses_leaves_a_ticket_to_who_joins() {
+    use Class::{Lost, Stranger};
+    let flood = [(Lost, 1), (Lost, 2), (Lost, 1), (Stranger, 3), (Lost, 4)];
+    assert_eq!(
+        taken(VifRole::AccessPoint, &flood),
+        [true, false, false, true, false]
+    );
+    let beside = [(Stranger, 1), (Lost, 2), (Stranger, 3)];
+    assert_eq!(taken(VifRole::AccessPoint, &beside), [true, true, false]);
+}
+
 /// A unit that was read makes room for the next of its kind; each frame without a ticket is
 /// counted by its kind.
 #[test]

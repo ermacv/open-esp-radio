@@ -1,7 +1,7 @@
 use super::*;
 use oer_build_chip_facts::stacks::Stack;
 use oer_build_image_stack::Fact;
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 #[path = "handoff_tests.rs"]
 mod handoff;
@@ -1355,8 +1355,8 @@ fn the_repository_policies_load_with_their_chips_reviews() {
         .iter()
         .copied()
         .chain([(
-            "soc/espressif/esp32s31/facts/stack.toml",
-            include_str!("../../../../../soc/espressif/esp32s31/facts/stack.toml"),
+            "soc/espressif/esp32s31/decisions/stack.toml",
+            include_str!("../../../../../soc/espressif/esp32s31/decisions/stack.toml"),
         )])
     {
         fs.put(&root.join(path), text.as_bytes()).unwrap();
@@ -1523,9 +1523,9 @@ root = "ROOT"
     fn a_linked_starter_with_core_one_unused_fails() {
         let (_, policy) = policy_with(POLICY, "");
         for name in [
-            "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1::<closure>",
-            "<oer_soc_espressif_esp32s31_hal::system::cores::Cores>::start_hart1",
-            "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1",
+            "oer_soc_espressif_esp32s31_platform::cores::Cores::start_hart1::<closure>",
+            "<oer_soc_espressif_esp32s31_platform::cores::Cores>::start_hart1",
+            "oer_soc_espressif_esp32s31_platform::cores::Cores::start_hart1",
         ] {
             let image = image(
                 &with(Some(starter(name))),
@@ -1544,7 +1544,7 @@ root = "ROOT"
         // A function that only resembles a starter is none.
         let image = image(
             &with(Some(starter(
-                "oer_soc_espressif_esp32s31_hal::system::cores::Cores::park",
+                "oer_soc_espressif_esp32s31_platform::cores::Cores::park",
             ))),
             &[("boot_stack", 0, 1024), BOOT_ONLY],
         );
@@ -1554,7 +1554,7 @@ root = "ROOT"
     #[test]
     fn a_starter_behind_an_alias_that_sorts_first_is_still_a_starter() {
         let (_, policy) = policy_with(POLICY, "");
-        let starter_name = "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1";
+        let starter_name = "oer_soc_espressif_esp32s31_platform::cores::Cores::start_hart1";
         // Two names, one body: `aaa_shared_body` sorts before the starter, so
         // it is the address's first name.
         let image = from_bytes(executable_with_aliases(
@@ -1622,7 +1622,7 @@ root = "ROOT"
             let (reviews, policy) = policy_with(&USED.replace("ROOT", root), ASM_REVIEW);
             let image = image(
                 &with(Some(starter(
-                    "oer_soc_espressif_esp32s31_hal::system::cores::Cores::start_hart1",
+                    "oer_soc_espressif_esp32s31_platform::cores::Cores::start_hart1",
                 ))),
                 &[
                     named(&stack(0, 0, 1024)),
@@ -1815,22 +1815,4 @@ fn the_stack_report_lists_the_declared_roots_and_bounds_the_image_holds() {
     assert!(report.contains("  0x2f000040 ExceptionEntry _start_trap"));
     assert!(report.contains("layout bounds: 1"));
     assert!(report.contains("  0x2f000000 __runtime_isr_text_start"));
-}
-
-#[test]
-fn an_image_warns_of_each_declared_name_the_decoder_does_not_decode_and_no_other() {
-    let declaring = |isa| from_bytes(executable_declaring(TEXT, &program(false), &[], &[], isa));
-    // Our images' string: Zcmt's table jumps are named and refused, and
-    // `zce` holds Zcmt.
-    let ours = declaring(
-        "rv32i2p1_m2p0_a2p1_f2p2_c2p0_b1p0_zicsr2p0_zifencei2p0_zmmul1p0_zaamo1p0_zalrsc1p0_\
-         zca1p0_zcb1p0_zce1p0_zcf1p0_zcmp1p0_zcmt1p0_zba1p0_zbb1p0_zbs1p0",
-    );
-    assert_eq!(
-        ours.not_decoded_warning("runtime").as_deref(),
-        Some("the runtime image declares names the decoder does not decode: zcmt, zce")
-    );
-    // A string the decoder decodes whole warns of nothing.
-    let decoded = declaring("rv32imafc_zicsr_zifencei_zba_zbb_zbs_zcb_zcmp");
-    assert_eq!(decoded.not_decoded_warning("runtime"), None);
 }

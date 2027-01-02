@@ -5,6 +5,7 @@ use oer_ip_espressif_wifi_mac_block::{Addresses as MacAddresses, MacAddress};
 use oer_portable_crypto_contracts_engine::random::{RandomRefused, RandomSource};
 use oer_portable_time_values::Duration;
 use oer_protocols_radio_regulatory::{Mbm, PowerLimits};
+use oer_soc_espressif_esp32s31_board as board;
 use oer_soc_espressif_esp32s31_composition::addresses::Addresses;
 use oer_soc_espressif_esp32s31_composition::platform::Entropy;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, Reference};
@@ -16,12 +17,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::registers::WifiRxDmaRegi
 use oer_soc_espressif_esp32s31_drivers_radio_phy::PhyTxTargetPowerProfile;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_session::parts::RadioPartitions;
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::{
+use oer_soc_espressif_esp32s31_root::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_root::radio_parts::RadioParts;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::{
     SensorPlacement, SensorSupply, ShutSensor,
 };
-use oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts;
-use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
-use oer_soc_espressif_esp32s31_platform_board as board;
 
 /// What the session owns, everything off.
 pub struct SessionParts {
@@ -89,8 +89,8 @@ pub(crate) const fn cold(identity: &Identity) -> (Sources, MacColdStartConfig) {
         },
         MacColdStartConfig {
             addresses: MacAddresses {
-                station: MacAddress::new(identity.addresses.station.get().octets()),
-                access_point: MacAddress::new(identity.addresses.access_point.get().octets()),
+                station: MacAddress::new(identity.addresses.station().get().octets()),
+                access_point: MacAddress::new(identity.addresses.access_point().get().octets()),
             },
             slow_clock: identity.slow_clock,
         },

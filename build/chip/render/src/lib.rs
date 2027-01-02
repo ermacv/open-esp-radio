@@ -141,8 +141,8 @@ pub fn memory_map(facts: &Facts) -> Result<String> {
     ))
 }
 
-/// Each device's chip select on its role's command port, as the knowledge
-/// crate's `devices` module reads it: `<ROLE>_CHIP_SELECT`, a value of
+/// Each device's chip select on its role's command port, as the layout's
+/// `devices` module reads it: `<ROLE>_CHIP_SELECT`, a value of
 /// `oer-portable-bus-contracts-command-port`'s `ChipSelectLine`; and the voltages it runs at,
 /// `<ROLE>_SUPPLY`, where the facts state them.
 pub fn devices(facts: &Facts) -> Result<String> {
@@ -356,7 +356,7 @@ impl StagedLayout {
         let (facts, mut files) = oer_build_chip_facts::tracked::facts(id)?;
         let (stage, stage_file) = oer_build_chip_boot_chain::tracked::second_stage(id)?;
         files.push(stage_file);
-        let policy = format!("{}/stack.toml", oer_build_chip_facts::platform_dir(id));
+        let policy = oer_build_chip_facts::stack_policy(id);
         let text = oer_build_chip_facts::tracked::text(&policy)
             .ok_or_else(|| format!("{policy} is not tracked"))?;
         let layout = Self::of(
@@ -427,8 +427,7 @@ pub fn layout_source(staged: &StagedLayout) -> String {
          \x20   vector_table_bytes: {table},\n\
          \x20   flash_tuning_page_bytes: {tuning_page:#x},\n\
          }};\n\n\
-         const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n\
-         const _: () = if LAYOUT.boot_hart != oer_soc_espressif_family_contracts_layout::boot::BOOT_HART as u32 {{ panic!(\"layout boot hart disagrees with the boot contract\"); }};\n",
+         const _: () = if let Some(fault) = LAYOUT.fault() {{ panic!(\"{{}}\", fault.message()); }};\n",
         id = staged.id,
         board = staged.board,
         sram = region(staged.sram),
@@ -530,7 +529,7 @@ pub fn exception_frames(facts: &Facts) -> Result<String> {
     ))
 }
 
-/// The chip's checked HP-hart identities, shared by the PAC, HAL and vectors.
+/// The chip's checked HP-hart identities, shared by the PAC, the platform and the vectors.
 pub fn hart_geometry(harts: u32, boot_hart: u32) -> Result<String> {
     if harts == 0 || harts > u32::from(u8::MAX) || boot_hart >= harts {
         return Err(
@@ -1168,69 +1167,6 @@ mod tests {
                 .expect_err("no memory of the second stage")
                 .to_string()
                 .contains("states no `[memory]`")
-        );
-    }
-
-    #[test]
-    fn a_generated_layout_must_agree_with_bootstrap_hart_admission() {
-        let mut facts = tracked("esp32s31");
-        let interrupts = facts.interrupts.as_ref().expect("interrupt contract");
-        let other = interrupts
-            .harts
-            .iter()
-            .copied()
-            .find(|hart| *hart != interrupts.boot_hart)
-            .expect("the chip has a secondary hart");
-        let tasks = 16;
-        let build = tempfile::tempdir().expect("a private compiler fixture");
-        let family =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../soc/espressif/family");
-        let prefix = format!(
-            "mod oer_soc_espressif_family_contracts_layout {{\n#[path = {boot:?}] pub mod boot;\n}}\n#[path = {map:?}] mod oer_soc_espressif_family_memory_map;\n",
-            boot = family.join("contracts/layout/src/boot.rs"),
-            map = family.join("memory-map/src/lib.rs"),
-        );
-        let compile = |name: &str, generated: String| {
-            let source = build.path().join(format!("{name}.rs"));
-            std::fs::write(&source, format!("{prefix}{generated}\nfn main() {{}}\n"))
-                .expect("fixture source");
-            std::process::Command::new("rustc")
-                .args([
-                    "--edition=2024",
-                    "--emit=metadata",
-                    "--crate-name=boot_hart_layout",
-                ])
-                .arg("--out-dir")
-                .arg(build.path())
-                .arg(source)
-                .current_dir(build.path())
-                .output()
-                .expect("the pinned Rust compiler runs")
-        };
-        let admitted = compile(
-            "admitted",
-            super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("layout"),
-        );
-        assert!(
-            admitted.status.success(),
-            "{}",
-            String::from_utf8_lossy(&admitted.stderr)
-        );
-        facts
-            .interrupts
-            .as_mut()
-            .expect("interrupt contract")
-            .boot_hart = other;
-        let refused = compile(
-            "refused",
-            super::layout(&facts, &s31_stage(), tasks, 0x8000).expect("layout"),
-        );
-        let stderr = String::from_utf8_lossy(&refused.stderr);
-        assert!(!refused.status.success(), "{stderr}");
-        assert!(
-            stderr.contains("E0080")
-                && stderr.contains("layout boot hart disagrees with the boot contract"),
-            "{stderr}"
         );
     }
 

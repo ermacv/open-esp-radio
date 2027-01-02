@@ -264,6 +264,7 @@ fn output_sources(output: &Output) -> Result<()> {
             Statement::Symbol(symbol) => source(&symbol.source)?,
             Statement::Align(_, row)
             | Statement::Dot(_, row)
+            | Statement::Include(_, row)
             | Statement::Word(_, row)
             | Statement::Byte(_, row) => source(row)?,
         }
@@ -476,7 +477,7 @@ pub fn check(scripts: &[&Script]) -> Result<()> {
         }
         for statement in &output.body {
             match statement {
-                Statement::Inputs(_) | Statement::Selected { .. } => {}
+                Statement::Inputs(_) | Statement::Selected { .. } | Statement::Include(..) => {}
                 Statement::Symbol(symbol) => link.expr(&symbol.value, &symbol.source)?,
                 Statement::Align(expr, by)
                 | Statement::Dot(expr, by)

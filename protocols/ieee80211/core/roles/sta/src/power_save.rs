@@ -123,8 +123,7 @@ mod tests {
 
     fn tim(unicast: BufferedTraffic) -> Option<StaTimObservation> {
         Some(StaTimObservation {
-            dtim_count: 0,
-            dtim_period: 1,
+            dtim: None,
             unicast,
             group: oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic::Clear,
         })

@@ -1,0 +1,22 @@
+[package]
+name = "oer-soc-espressif-esp32s31-layout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Staged-boot address map of ESP32-S31-Function-CoreBoard-1, its memory's windows and its devices' chip selects"
+
+[dependencies]
+oer-portable-bus-contracts-command-port = { path = "../../../../portable/bus/contracts/command-port" }
+oer-portable-values-voltage = { path = "../../../../portable/values/voltage" }
+oer-soc-espressif-family-memory-map = { path = "../../family/memory-map" }
+oer-soc-espressif-family-stage-two = { path = "../../family/stage-two" }
+
+[build-dependencies]
+oer-build-chip-facts = { path = "../../../../build/chip/facts" }
+oer-build-chip-render = { path = "../../../../build/chip/render" }
+
+[lints]
+workspace = true

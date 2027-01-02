@@ -73,7 +73,10 @@ impl Machine {
     fn put(&mut self, address: Address<Image>, value: u32) -> Result<(), Stop> {
         self.arrivals.clear();
         match self.memory.store(address, Width::Word, value) {
-            Some(Ok(())) => Ok(()),
+            Some(Ok(())) => {
+                self.instructions.written(address, 4);
+                Ok(())
+            }
             Some(Err(Fault::ReadOnly)) => Err(Stop::ReadOnly { address }),
             Some(Err(Fault::Unmapped(_) | Fault::NotCode | Fault::Unwritten(_))) => {
                 Err(Stop::Unmapped {

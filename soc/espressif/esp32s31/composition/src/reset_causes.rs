@@ -2,12 +2,11 @@
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_protocols_host_link_line::EarlyLine;
 use oer_soc_espressif_esp32s31_drivers_watchdog::HangReset;
-pub use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::{HpcoreResetCause, ResetCause};
+use oer_soc_espressif_esp32s31_platform::BOOT_HART;
 #[cfg(any(test, target_arch = "riscv32"))]
-use oer_soc_espressif_esp32s31_hal::system::platform::Hart;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::reset_cause::ResetCauses, system::platform::BOOT_HART,
-};
+use oer_soc_espressif_esp32s31_platform::Hart;
+use oer_soc_espressif_esp32s31_root::ResetCauses;
+pub use oer_soc_espressif_esp32s31_root::{HpcoreResetCause, ResetCause};
 #[cfg(any(test, target_arch = "riscv32"))]
 use oer_soc_espressif_family_platform_runtime::diagnostics;
 use oer_soc_espressif_family_platform_runtime::last::Before;
@@ -53,7 +52,7 @@ mod tests {
 
     /// Both harts' causes as `code`, which lies above each word's lowest bit.
     fn causes(code: u32) -> ResetCauses {
-        use oer_soc_espressif_esp32s31_hal::peripherals::reset_cause::ResetCauseRegisters;
+        use oer_soc_espressif_esp32s31_root::ResetCauseRegisters;
         let mut words = vec![code << 1; 1024];
         ResetCauses::read(ResetCauseRegisters::host(&mut words).unwrap())
     }

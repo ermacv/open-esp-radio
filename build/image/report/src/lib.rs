@@ -25,13 +25,14 @@ macro_rules! push_line {
     }};
 }
 
+pub mod attention;
 pub mod compare;
 pub mod copies;
 pub mod futures;
 pub mod generics;
 pub mod growth;
 pub mod harts;
-pub mod hot;
+pub mod index;
 pub mod interrupts;
 pub mod masks;
 pub mod memory;
@@ -39,7 +40,9 @@ pub mod page;
 pub mod panics;
 pub mod placement;
 pub mod polls;
+mod role_path;
 pub mod sites;
+pub mod sram_reach;
 pub mod stack;
 pub mod steps;
 
@@ -191,9 +194,13 @@ pub enum Part {
     Futures { futures: futures::Futures },
     /// The runtime's generic functions, each with all its instances.
     Generics { generics: generics::Generics },
-    /// The runtime's hot code calling cold, and SRAM code nothing hot
+    /// The runtime's interrupt code outside SRAM, and SRAM code nothing there
     /// reaches.
-    HotReach { reach: hot::HotReach },
+    SramReach { reach: sram_reach::SramReach },
+    /// What the runtime has of its role's path.
+    Path {
+        path: oer_build_image_path::record::Record,
+    },
     /// The runtime's placement against the chip's contract.
     Placement { placement: placement::Placement },
     /// The bootstrap's cache-off placement.
@@ -265,7 +272,8 @@ pub enum Order {
     RuntimeFrames,
     InterruptReachability,
     InterruptProfiles,
-    HotReach,
+    SramReach,
+    Path,
     InterruptStack,
     InterruptPlacement,
     RuntimeMainStacks,
@@ -289,7 +297,7 @@ pub enum Order {
 
 impl Order {
     /// Every place, in the record's order.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Cores,
         Self::Masks,
         Self::Stretches,
@@ -297,7 +305,8 @@ impl Order {
         Self::RuntimeFrames,
         Self::InterruptReachability,
         Self::InterruptProfiles,
-        Self::HotReach,
+        Self::SramReach,
+        Self::Path,
         Self::InterruptStack,
         Self::InterruptPlacement,
         Self::RuntimeMainStacks,
@@ -373,7 +382,8 @@ impl Order {
             Self::RuntimeFrames => "runtime-frames.txt",
             Self::InterruptReachability => "interrupt-reachability.txt",
             Self::InterruptProfiles => "interrupt-stack-profile.txt",
-            Self::HotReach => "runtime-hot-reach.txt",
+            Self::SramReach => "runtime-sram-reach.txt",
+            Self::Path => "runtime-path.txt",
             Self::InterruptStack => "interrupt-stack.txt",
             Self::InterruptPlacement => "interrupt-placement.txt",
             Self::RuntimeMainStacks => "runtime-stack.txt",
@@ -421,7 +431,8 @@ impl Part {
             Self::Copies { .. } => Order::Copies,
             Self::Futures { .. } => Order::Futures,
             Self::Generics { .. } => Order::Generics,
-            Self::HotReach { .. } => Order::HotReach,
+            Self::SramReach { .. } => Order::SramReach,
+            Self::Path { .. } => Order::Path,
             Self::Placement { .. } => Order::Placement,
             Self::BootstrapPlacement { .. } => Order::BootstrapPlacement,
             Self::BootstrapLoader { .. } => Order::BootstrapLoader,
@@ -451,7 +462,8 @@ impl Part {
             Self::Copies { copies } => copies.render(),
             Self::Futures { futures } => futures.render(),
             Self::Generics { generics } => generics.render(),
-            Self::HotReach { reach } => reach.render(),
+            Self::SramReach { reach } => reach.render(),
+            Self::Path { path } => role_path::render(path),
             Self::Placement { placement } => placement.render(),
             Self::BootstrapPlacement { placement } => placement.render(),
             Self::BootstrapLoader { loader } => loader.render(),
@@ -572,7 +584,7 @@ impl Verdict {
 impl Report {
     /// The record of `directory` in `fs`, refused where another tree's build
     /// wrote it in another form.
-    pub fn read(fs: &dyn oer_os_files::FileSystem, directory: &Path) -> Result<Self> {
+    pub fn read(fs: &dyn oer_host_os_files::FileSystem, directory: &Path) -> Result<Self> {
         Self::from_bytes(&fs.read(&directory.join(FILE))?)
     }
 

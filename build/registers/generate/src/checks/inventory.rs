@@ -276,7 +276,7 @@ fn region_of(regions: &[Region], address: u32) -> Option<&str> {
 /// register element of the chip root (`soc/<vendor>/<soc>/registers/chip.toml`)
 /// and every instance's window.
 pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Region>)> {
-    let chip = oer_build_registers_model::Chip::load(&oer_os_files::Host, root, chip)?;
+    let chip = oer_build_registers_model::Chip::load(&oer_host_os_files::Host, root, chip)?;
     let model = &chip.model;
     let regions = model
         .instances()
@@ -305,7 +305,7 @@ pub fn model(root: &Path, chip: &str) -> Result<(Vec<DeclaredRegister>, Vec<Regi
             .instances()
             .iter()
             .find(|instance| instance.name == register.instance)
-            .and_then(|instance| model.types().get(&instance.block_type))
+            .and_then(|instance| model.types().get(instance.block.type_name()?))
             .and_then(|block| block.templates.get(&register.key));
         let reserved = (register.reserved != 0).then(|| DeclaredReserved {
             mask: u128::from(register.reserved),

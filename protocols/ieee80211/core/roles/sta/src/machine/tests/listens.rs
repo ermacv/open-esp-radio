@@ -33,13 +33,7 @@ fn world<'id>(mint: Mint<'id, TestPools>) -> World<'id, 2, StationChannel<Caps>>
         3,
         POLICY.alone().unwrap(),
         channels(),
-        |config, resources| {
-            let (mut station, credits) = build_station::<2, _>(config, resources);
-            station
-                .set_profile(test_profile(StaSecurity::Open))
-                .unwrap();
-            (station, credits)
-        },
+        |config, resources| build_station::<2, _>(config, resources),
     )
 }
 

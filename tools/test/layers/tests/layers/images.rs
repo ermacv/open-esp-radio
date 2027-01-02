@@ -9,7 +9,7 @@ use crate::tree::{
     Built, Member, TREE, kind, member, packages, read_to_string, root, rust_files,
     workspace_members,
 };
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -17,11 +17,13 @@ use std::path::{Path, PathBuf};
 /// What an image on `oer` may take besides it: what knows no chip. Its start names
 /// the chip's parts by `oer` alone, in an example and in a HIL image alike; a HIL
 /// image adds only the chip's HIL agent, the HIL protocol
-/// and agent, and its services' dictionaries.
+/// and agent, its services' dictionaries and the images' library, which takes those dictionaries alone.
 fn beside_the_entry(from: Role, to: Role) -> bool {
     match to {
         Role::Application | Role::Portable => true,
-        Role::HilChipAgent | Role::HilAgent | Role::HilProtocol | Role::HilBinding => {
+        Role::HilBinding => matches!(from, Role::HilImage | Role::HilLibrary),
+        Role::HilPlan => from == Role::HilLibrary,
+        Role::HilChipAgent | Role::HilAgent | Role::HilProtocol | Role::HilLibrary => {
             from == Role::HilImage
         }
         _ => false,
@@ -37,8 +39,12 @@ fn outside_the_entry(members: &[Member]) -> BTreeSet<Edge> {
         .map(|member| member.name.clone())
         .collect::<BTreeSet<_>>();
     let on_the_entry = |member: &Member| {
-        matches!(role(&member.path), Some(Role::Image | Role::HilImage))
-            && !member.dependencies.is_disjoint(&application)
+        matches!(
+            role(&member.path),
+            Some(Role::Image | Role::HilImage | Role::HilLibrary)
+        ) && !member.dependencies.is_disjoint(&application)
+            // A probe may use whatever it needs, over an image's start too.
+            && !member.path.starts_with("hil/probes/")
     };
     forbidden_edges(members, |from, to| {
         on_the_entry(from)
@@ -57,6 +63,13 @@ fn an_image_on_oer_takes_nothing_else_that_knows_a_chip() {
     for (from, to, allowed) in [
         (Role::HilImage, Role::HilChipAgent, true),
         (Role::HilImage, Role::HilBinding, true),
+        (Role::HilImage, Role::HilLibrary, true),
+        (Role::Image, Role::HilLibrary, false),
+        (Role::HilLibrary, Role::HilBinding, true),
+        (Role::HilLibrary, Role::HilPlan, true),
+        (Role::HilImage, Role::HilPlan, false),
+        (Role::HilLibrary, Role::HilChipAgent, false),
+        (Role::HilLibrary, Role::Composition, false),
         (Role::Image, Role::Application, true),
         (Role::Image, Role::HilChipAgent, false),
         (Role::HilImage, Role::Composition, false),
@@ -92,7 +105,7 @@ fn names_a_chip(source: &str, chips: &BTreeSet<String>) -> bool {
 }
 
 /// Of an image its start alone names the chip, and every other module takes what the
-/// start hands over. An image whose library begins another's has that start there, in a file
+/// start hands over. What the images have in common has no start and names none. An image whose library begins another's has that start there, in a file
 /// of the same name.
 #[test]
 fn an_images_start_alone_names_its_chip() {
@@ -111,7 +124,10 @@ fn an_images_start_alone_names_its_chip() {
     assert!(chips.contains("esp32s31"));
     let mut images = 0;
     for (path, _) in packages(&root) {
-        if !path.starts_with("examples/") && !path.starts_with("hil/images/") {
+        if !path.starts_with("examples/")
+            && !path.starts_with("hil/images/")
+            && role(&path) != Some(Role::HilLibrary)
+        {
             continue;
         }
         images += 1;
@@ -125,7 +141,8 @@ fn an_images_start_alone_names_its_chip() {
             })
             .map(|file| file.file_name().and_then(|name| name.to_str()))
             .collect();
-        assert!(!naming.is_empty(), "{path} has a start");
+        let has_none = role(&path) == Some(Role::HilLibrary);
+        assert_eq!(naming.is_empty(), has_none, "{path}: {naming:?}");
         assert!(
             naming.iter().all(|file| *file == Some("start.rs")),
             "{path}: {naming:?}"
@@ -140,7 +157,7 @@ fn a_chip_is_named_by_a_path_and_not_by_a_comment() {
     for (source, names) in [
         ("use oer::esp32s31::Chip;", true),
         ("use oer::{esp32s31::{Chip}, time};", true),
-        ("fn f() { oer_soc_espressif_esp32s31_hal::go() }", true),
+        ("fn f() { oer_soc_espressif_esp32s31_root::go() }", true),
         ("// On the esp32s31.\nuse oer::time;", false),
         ("const CHIP: &str = \"esp32s31\";", false),
     ] {

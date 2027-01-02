@@ -18,8 +18,8 @@
 use crate::{registers::access::CalibrationAccess, registers::prelude};
 use oer_ip_espressif_fe_block::registers::frequency_control::HardwareFrequencyDisable as PhyFrequencyControl;
 use oer_ip_espressif_i2c_ana_mst_block::BbpllCalMode;
-use oer_soc_espressif_esp32s31_hal::analog_i2c::Host;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable;
+use oer_soc_espressif_esp32s31_root::analog_i2c::Host;
 
 use super::{PhyObserver, Timer};
 use crate::{

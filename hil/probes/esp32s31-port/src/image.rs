@@ -31,14 +31,14 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as driver, MacRaise, link::Link, mac_hand_over,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace, wait::PhyTimer};
-use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, Release};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        system_timer::SystimerAlarm1,
-        timer_group::{AlarmInterrupt, Group0},
-    },
-    system::{cores::Cores, platform::LinePend},
+#[cfg(not(feature = "naps"))]
+use oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
+use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
+use oer_soc_espressif_esp32s31_platform::{LinePend, cores::Cores};
+use oer_soc_espressif_esp32s31_root::{
+    system_timer::SystimerAlarm1,
+    timer_group::{AlarmInterrupt, Group0},
 };
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{
@@ -48,13 +48,14 @@ use oer_soc_espressif_family_platform_executor::{
 use crate::ask::{Ask, Reply};
 use crate::lines::{LINES, Lines};
 use crate::memory::Memory;
+use crate::nap::{Naps, Word};
 use crate::network::{self, Network, Order, Said};
 use crate::owner::Owner;
 use crate::radio::{self, Identity, PortParts};
 use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; data_plane: 2; radio: 4; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     data: DataTask = TaskPart => DataLevel, line 17, context data_plane, hart 0, Task;
@@ -92,6 +93,25 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The samples of the MAC's handler that held a chain's end.
     static ENDS: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_ends";
 }
+#[cfg(feature = "naps")]
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The looks of the MAC's handler that found an event, and the events of them since [`seen_bits`].
+    static ENTRIES: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_entries";
+    static SEEN_BITS: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_seen";
+}
+
+/// How often the handler found an event.
+#[cfg(feature = "naps")]
+pub(crate) fn entries() -> u32 {
+    // ORDERING: as at `ends`.
+    ENTRIES.load(Ordering::Relaxed)
+}
+
+/// The events that it found since this was asked last.
+#[cfg(feature = "naps")]
+pub(crate) fn seen_bits() -> u32 {
+    SEEN_BITS.swap(0, Ordering::SeqCst)
+}
 
 /// The chains' ends that the handler has seen.
 pub(crate) fn ends() -> u32 {
@@ -112,6 +132,12 @@ impl MacEvents for Counted<'_> {
         // The look behind a clear, which finds nothing but for an event that came meanwhile.
         if status.is_empty() {
             return status;
+        }
+        #[cfg(feature = "naps")]
+        {
+            // ORDERING: as at `ends`.
+            ENTRIES.fetch_add(1, Ordering::Relaxed);
+            SEEN_BITS.fetch_or(self.0.raw_word(), Ordering::SeqCst);
         }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
         let ends = [
@@ -157,7 +183,7 @@ pub(crate) type RadioRun = impl core::future::Future<Output = Infallible>;
 
 oer_soc_espressif_family_platform_executor::level_task! {
     pub(crate) DataLevel: DataTask, Esp32s31 {
-        start: Occupied<'static, RadioStart>, future: RadioRun, output: Infallible,
+        start: Occupied<'static, RadioStart>, future: RadioRun,
     } = radio_run;
 }
 
@@ -165,22 +191,17 @@ oer_soc_espressif_family_platform_executor::level_task! {
 #[define_opaque(RadioRun)]
 fn radio_run(start: Occupied<'static, RadioStart>, own: OwnLevel) -> RadioRun {
     async move {
-        // Kept whole where it lies between the waits.
-        let (mut start, _place) = start.vacate();
-        let timer = LevelTimer::new(start.clock);
-        pinned!(
-            body = async {
-                pinned!(
-                    served = run::serve(
-                        (&mut start.around, &mut start.lines, own.hart()),
-                        start.memory,
-                        &timer,
-                    )
-                );
-                served.await
-            }
-        );
-        let mut alarm = start.alarm.on(own.hart());
+        let (start, _place) = start.vacate();
+        let RadioStart {
+            mut around,
+            mut lines,
+            mut alarm,
+            memory,
+            clock,
+        } = start;
+        let timer = LevelTimer::new(clock);
+        pinned!(body = run::serve((&mut around, &mut lines, own.hart()), memory, &timer));
+        let mut alarm = alarm.on(own.hart());
         level::drive(&timer, &mut alarm, body).await
     }
 }
@@ -198,6 +219,7 @@ pub(crate) enum Answer {
     Relays(service::Relays),
     Relayed(service::Relayed),
     Probed(service::Probed),
+    Forged(service::Forged),
     Listening(service::Listening),
     PowerModeSet(service::PowerModeSet),
     Agreed(service::Agreed),
@@ -205,11 +227,14 @@ pub(crate) enum Answer {
     Left(service::Left),
     InterfaceEnded(service::InterfaceEnded),
     MovedUnder(service::MovedUnder),
+    Napped(service::Napped),
     Sent(service::Sent),
     Taken(service::Taken),
     Lines(service::LinesTaken),
     Stopped(service::Stopped),
     Moved(service::Moved),
+    Disturbed(service::Disturbed),
+    MemoryWatched(service::MemoryWatched),
     Reinstalled(service::Reinstalled),
     Ending(service::Ending),
 }
@@ -230,6 +255,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Relays(answer) => frame.write(answer),
             Self::Relayed(answer) => frame.write(answer),
             Self::Probed(answer) => frame.write(answer),
+            Self::Forged(answer) => frame.write(answer),
             Self::Listening(answer) => frame.write(answer),
             Self::PowerModeSet(answer) => frame.write(answer),
             Self::Agreed(answer) => frame.write(answer),
@@ -237,11 +263,14 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Left(answer) => frame.write(answer),
             Self::InterfaceEnded(answer) => frame.write(answer),
             Self::MovedUnder(answer) => frame.write(answer),
+            Self::Napped(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
             Self::Taken(answer) => frame.write(answer),
             Self::Lines(answer) => frame.write(answer),
             Self::Stopped(answer) => frame.write(answer),
             Self::Moved(answer) => frame.write(answer),
+            Self::Disturbed(answer) => frame.write(answer),
+            Self::MemoryWatched(answer) => frame.write(answer),
             Self::Reinstalled(answer) => frame.write(answer),
             Self::Ending(answer) => frame.write(answer),
         }
@@ -302,7 +331,8 @@ const IMAGE: oer_hil_agent::Image = oer_hil_agent::Image {
 
 static WRITER: Place<First, oer_hil_agent::Writer> = Place::new(oer_hil_agent::Writer::new());
 type OfLink = Next<First>;
-static LINK: Place<OfLink, MaybeUninit<Link<DataNotify>>> = Place::new(MaybeUninit::uninit());
+static LINK: Place<OfLink, MaybeUninit<Link<DataNotify, PassFailed>>> =
+    Place::new(MaybeUninit::uninit());
 type OfCommands = Next<OfLink>;
 static COMMANDS: Place<OfCommands, MaybeUninit<lent::Lent<'static, Ask, Reply, DataNotify>>> =
     Place::new(MaybeUninit::uninit());
@@ -335,8 +365,11 @@ static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, Told, Told>> =
 type OfLane = Next<OfEnds>;
 /// The lane of the data's task. The host asks for its lines, or it is off.
 static LANE: Place<OfLane, LanePlace<LINES>> = Place::new(LanePlace::new(Logs::WhenAsked));
+type OfNaps = Next<OfLane>;
+/// The port's word to the session to be away.
+static NAPS: Place<OfNaps, MaybeUninit<Naps>> = Place::new(MaybeUninit::uninit());
 /// The port's own places, from here on ([`run::Memory::take`]).
-pub(crate) type OfPort = Next<OfLane>;
+pub(crate) type OfPort = Next<OfNaps>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -368,8 +401,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .map_err(|_| oer_soc_espressif_family_platform_runtime::name!("factory-address"; 32))?;
     let identity = Identity {
         seed,
-        station: addresses.station,
-        ap: addresses.access_point,
+        station: addresses.station(),
+        ap: addresses.access_point(),
         slow_clock: oer_soc_espressif_esp32s31_composition::slow_clock_period()?,
     };
 
@@ -387,6 +420,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (release, rights) = rights.next();
     let (endings, rights) = rights.next();
     let (lane, rights) = rights.next();
+    let (naps, rights) = rights.next();
 
     // The data's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
@@ -403,7 +437,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             pend: raise,
         },
     );
-    let timer = chip.timg0_alarm.take();
+    let (timer, _group) = chip.timg0_alarm.take();
     let alarm_line = hart.router().bind(
         data_alarm_token,
         DataAlarmPart {
@@ -437,6 +471,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .take(commands)
         .write(lent::exchange(DataNotify::new(pend())))
         .split();
+    #[cfg_attr(
+        not(feature = "naps"),
+        expect(
+            unused_mut,
+            unused_variables,
+            reason = "the product's session knows no nap"
+        )
+    )]
+    let (naps, mut dozes) = NAPS
+        .take(naps)
+        .write(Naps::with_notifies(
+            AtomicWaker::new(),
+            DataNotify::new(pend()),
+        ))
+        .split();
     let (memory, network) = Memory::take(
         rights,
         walker,
@@ -459,6 +508,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                     cycles,
                     clock: time.clock,
                     work,
+                    naps: Word::Home(naps),
                 },
                 lines: Lines::new(lane, time.clock, chip.cycles),
                 alarm,
@@ -474,19 +524,33 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
     let phy = PhyPlace::place(&mut phy, &mut session.clocks, &mut session.phy, &phy_timer);
+    let radio_parts = session::Radio {
+        place: phy,
+        sensor: oer_ip_espressif_tsens_driver::TemperatureSensor::take(
+            &mut session.sensor,
+            &mut session.sensor_supply,
+        ),
+        timer: &phy_timer,
+    };
     // Nobody asks for the radio back: it is this program's for its life.
     let (_asking, mut released) = RELEASE.take(release).split();
     pinned!(
         radio = async {
+            #[cfg(feature = "naps")]
+            {
+                let _nobody = &mut released;
+                match crate::nap::session(
+                    radio_parts,
+                    session.wifi,
+                    &mut session_link,
+                    &radio::POLICY,
+                    &mut dozes,
+                )
+                .await {}
+            }
+            #[cfg(not(feature = "naps"))]
             match session::session(
-                session::Radio {
-                    place: phy,
-                    sensor: oer_ip_espressif_tsens_driver::TemperatureSensor::take(
-                        &mut session.sensor,
-                        &mut session.sensor_supply,
-                    ),
-                    timer: &phy_timer,
-                },
+                radio_parts,
                 session.wifi,
                 &mut session_link,
                 &mut released,

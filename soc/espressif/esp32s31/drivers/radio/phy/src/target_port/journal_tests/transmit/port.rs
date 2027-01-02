@@ -480,7 +480,7 @@ fn an_observer_is_told_every_conversion_of_the_search() {
 /// `phy_txdc_cal_pwdet_init`'s two fields around the procedure, ready
 /// or not: the level's set-up before the procedure's first access, its
 /// take-down after its last, on the failure's way out too. The two
-/// operations' values are the HAL's (`power_detector`'s tests); the
+/// operations' values are the block's (`power_detector`'s tests); the
 /// procedure between them is its own subject (`order`); the vendor's
 /// reads of the two fields are its pair's (`tools/vendor/run`).
 ///

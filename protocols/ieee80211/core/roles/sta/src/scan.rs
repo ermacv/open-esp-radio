@@ -8,22 +8,25 @@ use oer_portable_values_bounded::Length;
 use oer_portable_values_power::Dbm;
 use oer_protocols_ieee80211_core_security_rsn::announced::RsnParametersDigest;
 use oer_protocols_ieee80211_wire::channel::Channel;
+use oer_protocols_ieee80211_wire::element::Element;
+use oer_protocols_ieee80211_wire::multiple_bssid::Profile;
 use oer_protocols_ieee80211_wire::scan::{ElementList, ScanFrame, ScanRecord};
 use oer_protocols_ieee80211_wire::security::overriding::{RsnParameters, RsnVariant};
 
 use crate::security::{StaSecurityPolicy, select_association_rsn};
 
-/// What a scan table did with one frame.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// What a scan table did with one frame. Of a frame that tells of several BSSs it is what says most, the last of these that
+/// one of them came to.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ScanObservation {
     /// It is no beacon or probe response of a BSS on a channel, or of none that the scan is for.
     Ignored,
-    /// A new BSS took a free record, behind the others.
-    Inserted,
-    /// A known BSS's record changed.
-    Updated,
     /// A known BSS's record stayed as it was.
     Duplicate,
+    /// A known BSS's record changed.
+    Updated,
+    /// A new BSS took a free record, behind the others.
+    Inserted,
     /// A new BSS found the table full: the result misses at least that one.
     Dropped,
 }
@@ -61,7 +64,7 @@ pub enum Overriding {
 }
 
 impl Overriding {
-    /// Read `frame`, whose own elements `record` holds.
+    /// Read `elements`, a BSS's own, of which `record` holds what is its RSN and its RSNXE.
     ///
     /// The first of RSNE Override 2, RSNE Override and the RSN element is taken that `policy` admits, whole
     /// and alone, and the RSNXE Override wherever there is one (Wi-Fi Alliance, WPA3 Specification 4.0,
@@ -71,13 +74,13 @@ impl Overriding {
     /// # Errors
     ///
     /// The engine stopped as they were digested: what the access point says is not known.
-    fn read<E: Engines>(
-        frame: &ScanFrame<'_>,
+    fn read<'a, E: Engines>(
+        elements: impl Iterator<Item = Element<'a>> + Clone,
         record: &mut ScanRecord,
         policy: StaSecurityPolicy,
         engines: &mut E,
     ) -> Result<Self, E::Stop> {
-        let elements = || frame.elements().map(|element| element.bytes);
+        let elements = || elements.clone().map(|element| element.bytes);
         let said = |wanted| {
             let mut each = elements()
                 .filter_map(RsnParameters::read)
@@ -100,7 +103,7 @@ impl Overriding {
             // As an RSNXE that no record has room for.
             record.information_elements = ElementList::Truncated;
         }
-        let own = *record;
+        let own = record.kept_rsn();
         let taken = [
             (RsnParameters::RsneOverride2, RsnVariant::RsneOverride2),
             (RsnParameters::RsneOverride, RsnVariant::RsneOverride),
@@ -111,7 +114,7 @@ impl Overriding {
             select_association_rsn(record, policy).ok().map(|_| variant)
         });
         let variant = taken.unwrap_or_else(|| {
-            *record = own;
+            record.keep_rsn(own);
             RsnVariant::Rsne
         });
         Ok(Self::By {
@@ -119,6 +122,14 @@ impl Overriding {
             digest: RsnParametersDigest::of(elements(), engines)?,
         })
     }
+}
+
+/// For whom a scan is: which BSS enters the table that it does not hold.
+#[derive(Clone, Copy)]
+enum For<'a> {
+    Every,
+    /// Those of this name.
+    Network(&'a [u8]),
 }
 
 /// The place of a [`ScanTable`]'s cells.
@@ -180,12 +191,13 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     }
 
     /// Parse and merge one beacon/probe response by BSSID, received on
-    /// `receive_channel`. Of an access point with RSN overriding the element that `policy` takes is kept.
+    /// `receive_channel`: the BSS that sent it, and each other one that it tells of (IEEE Std 802.11-2024, 11.1.3.8).
+    /// Of an access point with RSN overriding the element that `policy` takes is kept.
     ///
     /// # Errors
     ///
-    /// The engine stopped as its overriding elements were digested. The table is as it was: an access
-    /// point is not taken for one without them.
+    /// The engine stopped as its overriding elements were digested: an access point is not taken for one
+    /// without them. The table is as it was, but for the BSSs that the frame told of before that one.
     pub fn observe_management<E: Engines>(
         &mut self,
         frame: &[u8],
@@ -194,7 +206,7 @@ impl<'r, const N: usize> ScanTable<'r, N> {
         policy: StaSecurityPolicy,
         engines: &mut E,
     ) -> Result<ScanObservation, E::Stop> {
-        self.observe(frame, (receive_channel, rssi), policy, |_| true, engines)
+        self.observe(frame, (receive_channel, rssi), policy, For::Every, engines)
     }
 
     /// As [`Self::observe_management`], but a BSS the table does not hold
@@ -203,6 +215,8 @@ impl<'r, const N: usize> ScanTable<'r, N> {
     /// A held BSS is still updated by any of its frames, so a hidden
     /// network's empty-SSID beacon refreshes the record its probe response
     /// made.
+    ///
+    /// A BSS that another one's frame tells of is taken by its own name.
     ///
     /// # Errors
     ///
@@ -219,31 +233,63 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             frame,
             (receive_channel, rssi),
             policy,
-            |record| record.ssid_bytes() == ssid,
+            For::Network(ssid),
             engines,
         )
     }
 
     fn observe<E: Engines>(
         &mut self,
-        frame: &[u8],
-        (receive_channel, rssi): (Channel, Option<Dbm>),
+        octets: &[u8],
+        heard: (Channel, Option<Dbm>),
         policy: StaSecurityPolicy,
-        admit: impl FnOnce(&ScanRecord) -> bool,
+        admit: For<'_>,
         engines: &mut E,
     ) -> Result<ScanObservation, E::Stop> {
-        let Some(frame) = ScanFrame::parse(frame) else {
+        let Some(frame) = ScanFrame::parse(octets) else {
             return Ok(ScanObservation::Ignored);
         };
+        let mut most = self.hears(&frame, None, heard, policy, admit, engines)?;
+        for profile in frame.profiles() {
+            let one = self.hears(&frame, Some(&profile), heard, policy, admit, engines)?;
+            most = most.max(one);
+        }
+        Ok(most)
+    }
+
+    /// Take the BSS that sent `frame`, or that of `profile`, one of the frame's.
+    fn hears<'a, E: Engines>(
+        &mut self,
+        frame: &ScanFrame<'a>,
+        profile: Option<&Profile<'a>>,
+        (receive_channel, rssi): (Channel, Option<Dbm>),
+        policy: StaSecurityPolicy,
+        admit: For<'_>,
+        engines: &mut E,
+    ) -> Result<ScanObservation, E::Stop> {
+        let bssid = profile.map_or(frame.bssid(), |profile| profile.set().network());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the networks lie in a store of fixed size, and this fills its free place"
+        )]
         let heard = self.free.insert(BssObservation {
-            record: ScanRecord::new(frame.bssid(), frame.beacon_interval()),
+            record: ScanRecord::new(bssid, frame.beacon_interval()),
             channel: receive_channel.primary(),
             erp: crate::association::erp_protection(frame.erp_elements()),
             overriding: Overriding::Nothing,
             rssi,
         });
-        frame.decode(&mut heard.record, receive_channel.band());
-        heard.overriding = Overriding::read(&frame, &mut heard.record, policy, engines)?;
+        let band = receive_channel.band();
+        heard.overriding = match profile {
+            None => {
+                frame.decode(&mut heard.record, band);
+                Overriding::read(frame.elements(), &mut heard.record, policy, engines)?
+            }
+            Some(profile) => {
+                frame.decode_profile(profile, &mut heard.record, band);
+                Overriding::read(profile.elements(), &mut heard.record, policy, engines)?
+            }
+        };
         // A frame without a DS Parameter Set names no channel: the BSS is
         // taken to be where the frame was heard. One that names no channel of the band is nowhere.
         match heard.record.ds_channel {
@@ -297,7 +343,9 @@ impl<'r, const N: usize> ScanTable<'r, N> {
             return Ok(ScanObservation::Updated);
         }
 
-        if !admit(&heard.record) {
+        if let For::Network(ssid) = admit
+            && heard.record.ssid_bytes() != ssid
+        {
             return Ok(ScanObservation::Ignored);
         }
         let Some(vacant) = self.cells.get_mut(self.length.get()) else {

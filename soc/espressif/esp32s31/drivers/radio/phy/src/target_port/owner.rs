@@ -50,7 +50,7 @@ use oer_portable_machine_mmio::ChipPlaces;
 use oer_protocols_radio_regulatory::QuarterDbm;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::ShowsWifiBus;
 use oer_soc_espressif_esp32s31_drivers_radio_clocks::{RadioClocks, WifiBusHeld};
-use oer_soc_espressif_esp32s31_hal::peripherals::temperature_sensor::SensorSupply;
+use oer_soc_espressif_esp32s31_root::temperature_sensor::SensorSupply;
 
 use crate::tracking::{
     decision::{Decided, Measured},
@@ -570,14 +570,10 @@ where
             // it stays until the owner's word.
             crate::registers::modem_baseband(&mut registers)
                 .set_wifi(oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiEnable::Disabled);
-            radio_lifecycle::observe_temperature_with_hal(timer, &mut registers, state)?;
+            radio_lifecycle::observe_temperature(timer, &mut registers, state)?;
             // The override's release of the sensor after `phy_close_rf`
             // is the sensor's owner's, after this close.
-            radio_lifecycle::execute_rf_close_with_hal::<_>(
-                timer,
-                &mut registers,
-                state.record_mut(),
-            )?;
+            radio_lifecycle::execute_rf_close::<_>(timer, &mut registers, state.record_mut())?;
         }
         clocked.release();
         place.rf = RfState::Closed(channel);
@@ -615,7 +611,7 @@ where
             } = &mut *place;
             let mut clocked = module.clocked();
             let mut calibrating = clocked.calibrating();
-            let woken = radio_lifecycle::execute_rf_wake_with_hal(
+            let woken = radio_lifecycle::execute_rf_wake(
                 *timer,
                 &mut calibrating.hardware(),
                 state,
@@ -695,11 +691,11 @@ pub(in crate::target_port) fn take_down_phy_registers<
     // The take-down's own record: a bus write that missed its bound is in
     // its answer; the close's writes all run whatever one of them met.
     let mut record = crate::record::PhyRecord::CLEAN;
-    let close_control =
-        match radio_lifecycle::execute_rf_close_with_hal::<_>(timer, registers, &mut record) {
-            Ok(()) => Written::Made,
-            Err(_) => Written::Missed,
-        };
+    let close_control = match radio_lifecycle::execute_rf_close::<_>(timer, registers, &mut record)
+    {
+        Ok(()) => Written::Made,
+        Err(_) => Written::Missed,
+    };
     crate::hardware::end_phy_bandwidth(registers);
     crate::registers::own_fields::switch_off(registers);
     close_control

@@ -21,7 +21,7 @@ client's release answers with what was left unavailable.
 | `router/` | the lab router and its SSH |
 | `laptop/` | the Wi-Fi radio of the service's host |
 | `capture/` | a capture of the air, on the observer's radio, the router's or the laptop's |
-| `phone/` | a person's phone on USB, worked in its Wi-Fi settings |
+| `phone/` | a phone on USB, worked by the commands of its Wi-Fi |
 | `access/` | the way to a board, for a program that works on one: directly, or through the service |
 | `arbiter/`, `model/`, `records/` | the leases, the stand file's model, and the records the stand's programs exchange and store |
 | `service/`, `client/`, `cli/`, `stand/` | the LAB service, its client, the client commands, and `cargo stand` over both |

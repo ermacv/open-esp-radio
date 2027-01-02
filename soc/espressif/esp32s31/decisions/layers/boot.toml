@@ -1,0 +1,33 @@
+# Ours, and no fact of a chip: how this chip's images start.
+# Read as a layer beside the facts (build/chip/facts/README.md).
+
+# Current startup policy: keep the XTAL frequency used after the bootloader.
+# SOURCE: ESP-IDF 4d59230ddff16327812782151ef0afef202dc6d7
+# components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:968-1000
+# (supported RTC_FAST sources); components/soc/esp32s31/include/soc/clk_tree_defs.h:108
+# (XTAL default). RC_FAST needs a separate power/readiness policy.
+lp-fast-source = "xtal"
+
+# The bootstrap's `Flash::tune_120mhz` needs at least fifteen distinct 4-KiB
+# XIP pages.
+[staged]
+flash-tuning-reference-bytes = 0x1_0000
+
+# The ROM's `[rom.boot]` is a fact but for this.
+[rom.boot]
+# The read mode that our first image's header names. The ROM takes any mode up
+# to 10 (0x2f8071b2), sets both its flash controllers to it and reads the
+# segments so (0x2f806f88, 0x2f80ed6e). For QIO (0) it first writes the flash
+# chip's status register, to set its quad enable, bit 9 (0x2f80edc8,
+# 0x2f80e900): a write that outlives the power. DIO asks the chip for nothing,
+# and the stages after it begin from it.
+first-image-mode = "dio"
+
+# A secondary hart starts only through the image's declared hart set and the
+# runtime root's one-shot launch permit: the platform's `Cores::start_secondary`
+# releases it into the runtime's generated `_runtime_start_h<N>`. An image
+# that links either declares that hart (`[package.metadata.open-radio] harts`)
+# and proves its stack policy; any other image links neither.
+[core-start]
+ipc = []
+starters = ["*Cores*::start*", "_runtime_start_h*"]

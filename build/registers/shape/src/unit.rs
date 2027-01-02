@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::Deserialize;
 
 use crate::{
@@ -26,13 +26,16 @@ use crate::{
     mmio::{
         BlockType, DMA_REGION, Definitions, ExpansionBudget, FieldClass, InterruptOutput, ONE_BIT,
         Register, Space, VendorNarrowing, bytes,
-        forms::{self, FixedRegisterSequence, InterruptSnapshot, Site, ZeroBasedFieldWrite},
+        forms::{
+            self, FixedRegisterSequence, InterruptSnapshot, Proven, Site, StoredImage,
+            ZeroBasedFieldWrite,
+        },
         owner::{self, Division, Held, Owner, Reached},
         parse_bits,
         render::{Addressed, TypePlan, clean, render_type},
     },
     names::{self, push_doc},
-    source::Sources,
+    source::{Source, Sources},
 };
 
 #[cfg(test)]
@@ -42,12 +45,21 @@ mod tests;
 /// `Block::divide`).
 const PARTS: usize = 4;
 
+/// The proof that the code runs on a hart, generic over the hart.
+const HART_PROOF: &str = "oer_portable_machine_riscv::OnHart";
+
 /// The unit's file, `facts/unit.toml`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 struct UnitFile {
     inputs: Inputs,
+    /// Each hart reaches its own copy of the block at one address: every division is one type a hart.
+    #[serde(default)]
+    hart_local: bool,
     divisions: Vec<DivisionEntry>,
+    /// The stores of the shared divisions of a block that each hart has its own of.
+    #[serde(default)]
+    images: Vec<StoredImage>,
     #[serde(default)]
     undivided: Option<Undivided>,
     #[serde(default)]
@@ -114,6 +126,9 @@ pub struct DivisionEntry {
     /// (`%s`) with every element.
     #[serde(default)]
     pub registers: Vec<String>,
+    /// Byte registers of shared divisions that it reads and never writes.
+    #[serde(default)]
+    pub observes: Vec<String>,
     /// Its fields of words of write triggers that divisions split.
     #[serde(default)]
     pub triggers: Vec<TriggerFields>,
@@ -199,6 +214,7 @@ pub struct Unit {
     layouts: Vec<MemoryLayout>,
     /// The division that has each form but a narrowing, by the form's name.
     holders: BTreeMap<String, usize>,
+    sources: Vec<Source>,
 }
 
 /// What a word is still to be given: whole, or its trigger fields.
@@ -256,7 +272,7 @@ impl Unit {
         layouts::check_carries(&block, &layouts)
             .map_err(|error| Error::new(&error.entity, error.kind))?;
         Self::check_pointers(&block, &layouts, &ids)?;
-        Self::check(block, file, layouts, &ids)
+        Self::check(block, file, layouts, sources.sources, &ids)
     }
 
     /// The layouts of `facts/layouts`, none where there is no such directory:
@@ -370,6 +386,11 @@ impl Unit {
         Ok(())
     }
 
+    /// Whether each hart reaches its own copy of the block, so that every owner of it says its hart.
+    pub fn hart_local(&self) -> bool {
+        self.file.hart_local
+    }
+
     /// The type's name.
     pub fn name(&self) -> &str {
         self.block.name()
@@ -445,6 +466,11 @@ impl Unit {
         alone.chain(joined).collect()
     }
 
+    /// What its facts cite, in the file's order.
+    pub fn sources(&self) -> &[Source] {
+        &self.sources
+    }
+
     fn stem(&self) -> String {
         names::snake(self.name())
     }
@@ -458,14 +484,15 @@ impl Unit {
         block: BlockType,
         mut file: UnitFile,
         layouts: Vec<MemoryLayout>,
-        sources: &BTreeSet<String>,
+        sources: Vec<Source>,
+        ids: &BTreeSet<String>,
     ) -> Result<Self, Error> {
         let name = block.name().to_owned();
         let cite = |entity: &str, cited: &[String]| -> Result<(), Error> {
             if cited.is_empty() {
                 return Err(Error::new(entity, "it cites no source"));
             }
-            match cited.iter().find(|id| !sources.contains(*id)) {
+            match cited.iter().find(|id| !ids.contains(*id)) {
                 Some(id) => Err(Error::new(
                     entity,
                     format!("cites {id}, no source of the unit"),
@@ -479,11 +506,11 @@ impl Unit {
         if let Some(element) = block
             .elements
             .iter()
-            .find(|element| bytes(element.width) != 4)
+            .find(|element| !matches!(bytes(element.width), 1 | 4))
         {
             return Err(Error::new(
                 &format!("{name}.{}", element.name),
-                "a unit's division holds 32-bit words",
+                "a unit's division holds 32-bit words and bytes",
             ));
         }
         cite(&name, &file.inputs.sources)?;
@@ -570,11 +597,18 @@ impl Unit {
             if division.shared {
                 check_shared(&block, &entity, &words, division.copy)?;
             }
+            if division.copy && file.hart_local {
+                return Err(Error::new(
+                    &entity,
+                    "a hart's own copy of the words has one value, not copies",
+                ));
+            }
             if division.copy && !division.shared {
                 return Err(Error::new(&entity, "only a shared division is copied"));
             }
             reached.push(words);
         }
+        observe(&block, &file.divisions, &mut reached)?;
         if let Some(undivided) = &file.undivided {
             let entity = format!("{name}.undivided");
             if undivided.reason.trim().is_empty() {
@@ -625,7 +659,19 @@ impl Unit {
                 .map_err(|reason| Error::new(&snapshot.name, reason))?
                 .to_owned();
         }
-        let holders = hold(&block, &forms, &reached, &cite)?;
+        let holders = hold(&block, &forms, &file.images, &reached, &cite)?;
+        for image in &file.images {
+            let shared = holders
+                .get(&image.name)
+                .and_then(|position| file.divisions.get(*position))
+                .is_some_and(|division| division.shared);
+            if !file.hart_local || !shared {
+                return Err(Error::new(
+                    &image.name,
+                    "a stored image is a shared division's, of a block that each hart has its own of",
+                ));
+            }
+        }
         record_words(&block, &file.record_words, &reached, &cite)?;
         // A shared division reads, strobes, stores one field whole and
         // acknowledges a sample: another form writes a word others write.
@@ -659,6 +705,7 @@ impl Unit {
             forms,
             layouts,
             holders,
+            sources,
         })
     }
 
@@ -673,12 +720,13 @@ impl Unit {
             sources: &division.sources,
             held: if division.shared {
                 Held::Shared {
-                    hart_proof: false,
+                    hart_proof: self.file.hart_local,
                     copy: division.copy,
                 }
             } else {
                 Held::Owned
             },
+            hart_local: self.file.hart_local,
             words: self.reached.get(position)?,
             division: self.joined.contains(&position).then(|| self.joined_name()),
             place: None,
@@ -771,17 +819,18 @@ impl Unit {
                 continue;
             };
             owner::render_owner(&mut output, &plan, &owner)?;
+            let (hart, hart_use) = owner.hart();
             // One output names the owner's `InterruptSource`; several, only its
             // `InterruptSources`, so that it never stands where one is expected.
             let implements = match division.interrupt.as_slice() {
                 [] => None,
                 [output] => Some(format!(
-                    "InterruptSource for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                    "InterruptSource for {}<{hart_use}oer_portable_machine_mmio::At<I>> {{\n\
                      const SOURCE: oer_portable_machine_mmio::SourceNumber = I::{output};\n}}\n",
                     division.name
                 )),
                 outputs => Some(format!(
-                    "InterruptSources for {}<oer_portable_machine_mmio::At<I>> {{\n\
+                    "InterruptSources for {}<{hart_use}oer_portable_machine_mmio::At<I>> {{\n\
                      const SOURCES: &'static [oer_portable_machine_mmio::SourceNumber] = &[{}];\n}}\n",
                     division.name,
                     outputs
@@ -794,11 +843,25 @@ impl Unit {
             if let Some(implements) = implements {
                 line(
                     &mut output,
-                    format_args!("impl<I: Outputs> oer_portable_machine_mmio::{implements}"),
+                    format_args!("impl<{hart}I: Outputs> oer_portable_machine_mmio::{implements}"),
                 );
             }
             let mut body = String::new();
             owner::render_accessors(&mut body, &plan, &owner)?;
+            if self.file.hart_local && division.shared {
+                forms::render_proven_images(
+                    &mut body,
+                    &mut output,
+                    &plan,
+                    Proven {
+                        entity: &owner.entity,
+                        of: owner.of,
+                        owned: &owner.words.owned,
+                        proof: HART_PROOF,
+                    },
+                    self.held(position, &self.file.images, |image| &image.name),
+                )?;
+            }
             let site = Site {
                 plan: &plan,
                 owner: &owner,
@@ -844,6 +907,7 @@ impl Unit {
 fn hold(
     block: &BlockType,
     forms: &Forms,
+    images: &[StoredImage],
     reached: &[Reached],
     cite: &impl Fn(&str, &[String]) -> Result<(), Error>,
 ) -> Result<BTreeMap<String, usize>, Error> {
@@ -904,6 +968,10 @@ fn hold(
     for snapshot in &forms.snapshots {
         begin(&snapshot.name, &snapshot.sources)?;
         place(&snapshot.name, &[&snapshot.status, &snapshot.clear])?;
+    }
+    for image in images {
+        begin(&image.name, &image.sources)?;
+        place(&image.name, &[&image.register])?;
     }
     for write in &forms.zero_based_field_writes {
         begin(&write.name, &write.sources)?;
@@ -1099,6 +1167,9 @@ fn take(
             match left.remove(&element.offset) {
                 Some(Left::Word) => {
                     reached.owned.insert(element.offset);
+                    if bytes(element.width) == 1 {
+                        reached.bytes.insert(element.offset);
+                    }
                 }
                 Some(Left::Fields(_)) | None => {
                     return Err(Error::new(
@@ -1165,6 +1236,46 @@ fn take(
             .extend(split.fields.iter().cloned());
     }
     Ok(reached)
+}
+
+/// Give each division the bytes that it observes: whole registers of a shared division, whose holders all store them,
+/// so that one more who reads them takes nothing from anybody.
+fn observe(
+    block: &BlockType,
+    divisions: &[DivisionEntry],
+    reached: &mut [Reached],
+) -> Result<(), Error> {
+    for (position, division) in divisions.iter().enumerate() {
+        for name in &division.observes {
+            let fail = |why: &str| {
+                let entity = format!("{}.{}", block.name(), division.name);
+                Error::new(&entity, format!("{name} {why}"))
+            };
+            let observed = block
+                .elements
+                .iter()
+                .filter(|element| element.key == *name)
+                .map(|element| element.offset)
+                .collect::<BTreeSet<_>>();
+            if observed.is_empty() {
+                return Err(fail("is no register of the type"));
+            }
+            let shared = divisions.iter().zip(reached.iter()).any(|(holder, words)| {
+                holder.shared
+                    && observed.is_subset(&words.owned)
+                    && observed.is_subset(&words.bytes)
+            });
+            if !shared || division.shared {
+                return Err(fail(
+                    "is observed, which is for the bytes of a shared division, by one that is not",
+                ));
+            }
+            if let Some(words) = reached.get_mut(position) {
+                words.observed_shared.extend(observed);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The words of a shared division: whole ones, each a register every context
@@ -1284,7 +1395,7 @@ fn join(name: &str, reached: &[Reached]) -> Result<Vec<usize>, Error> {
 ///
 /// The unit does not load or render, or the module is not written.
 pub fn render_into(directory: &Path, out: &Path) -> Result<[PathBuf; 1], Error> {
-    let unit = Unit::load(&oer_os_files::Host, directory)?;
+    let unit = Unit::load(&oer_host_os_files::Host, directory)?;
     let path = out.join("registers.rs");
     std::fs::write(&path, unit.render()?)
         .map_err(|error| Error::new(&path.display().to_string(), error))?;

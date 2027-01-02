@@ -858,11 +858,11 @@ fn a_unit_longer_than_the_walker_s_list_is_a_length_anomaly() {
     );
 }
 
-// The HAL gives the unit's buffer out for each of these: a second one would
+// The root gives the unit's buffer out for each of these: a second one would
 // give one buffer twice.
 assert_not_impl_any!(oer_ip_espressif_wifi_mac_receive_order::Exchangeable<2, ()>: Clone, Copy, Default);
 
-// The HAL gives the walker the unit's buffers for each of these: a second one
+// The root gives the walker the unit's buffers for each of these: a second one
 // would give them while the processor holds them.
 assert_not_impl_any!(oer_ip_espressif_wifi_mac_receive_order::Rearmable<2>: Clone, Copy, Default);
 

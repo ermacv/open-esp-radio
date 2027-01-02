@@ -166,12 +166,10 @@ impl Sends<ModelRoom, 1, MSDU> for Net {
         self.linked = false;
         self.home.extend(self.waiting.drain(..));
     }
-    fn raised(&mut self) -> QueueSet<1> {
-        let mut raised = QueueSet::EMPTY;
+    fn raised(&mut self, into: &mut QueueSet<1>) {
         if core::mem::take(&mut self.raised) {
-            raised.insert(QueueId::of_tid(WmmUserPriority::UP0));
+            into.insert(QueueId::of_tid(WmmUserPriority::UP0));
         }
-        raised
     }
     type Way<'n>
         = &'n mut Self
@@ -423,7 +421,10 @@ impl Meeting<'_, '_> {
                 | StationEnd::Watched(..)
                 | StationEnd::Receives(..)
                 | StationEnd::Stopped(_)
-                | StationEnd::He(..) => panic!("nobody asked for it"),
+                | StationEnd::He(..)
+                | StationEnd::Power(..)
+                | StationEnd::Idle(..)
+                | StationEnd::Quiet(..) => panic!("nobody asked for it"),
             };
             self.told.told.push_back(EngineTold::Ended(end));
         }
@@ -487,6 +488,9 @@ impl DataEngine for Meeting<'_, '_> {
             | StationCommand::Watch(..)
             | StationCommand::Receive(..)
             | StationCommand::He(..)
+            | StationCommand::Power(..)
+            | StationCommand::Quiet(..)
+            | StationCommand::Idles(..)
             | StationCommand::Stop(_) => panic!("the test's network has none"),
         };
         let _ = self.engine.command(command, &mut turn!(self, now));
@@ -509,8 +513,8 @@ impl DataEngine for Meeting<'_, '_> {
         // The same rule at the model's capabilities.
         let rule: StationReceive<ModelCaps> = match rule {
             StationReceive::OtherBssManagement => StationReceive::OtherBssManagement,
-            StationReceive::Bss { bssid, filter } => StationReceive::Bss {
-                bssid: *bssid,
+            StationReceive::Bss { network, filter } => StationReceive::Bss {
+                network: *network,
                 filter: SupportedFilter::new(filter.get()).expect("the model receives it"),
             },
         };

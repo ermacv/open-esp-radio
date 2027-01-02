@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem as _, Memory};
+use oer_host_os_files::{FileSystem as _, Memory};
 
 use oer_build_registers_evidence::{FactAccuracy, NameOrigin};
 use oer_build_registers_model::{
@@ -489,6 +489,58 @@ fn mmio(model: &ChipModel, identity: &str) -> TestResult<u64> {
         Some(Location::Mmio { address }) => Ok(address),
         other => Err(format!("{identity} is at {other:?}").into()),
     }
+}
+
+/// The fixture with every instance of its root in the file `rows.toml`.
+fn in_a_file() -> TestResult<Fixture> {
+    let fixture = Fixture::new()?;
+    let root = fixture.read("root.toml")?;
+    let start = root.find("[[instances]]").ok_or("no instance")?;
+    let end = root.find("[[interrupts]]").ok_or("no interrupt")?;
+    let (head, rest) = (&root[..start], &root[end..]);
+    fixture.write("rows.toml", &root[start..end])?;
+    fixture.write(
+        "root.toml",
+        &format!("instance-files = [\"rows.toml\"]\n{head}{rest}"),
+    )?;
+    Ok(fixture)
+}
+
+/// Rows in a file of their own are the root's instances, and a row that is refused names that
+/// file.
+#[test]
+fn a_file_s_instances_are_the_root_s() -> TestResult {
+    let fixture = in_a_file()?;
+    let registers = |model: &ChipModel| -> Vec<(String, Location)> {
+        model
+            .registers()
+            .iter()
+            .map(|register| (register.identity.clone(), register.location))
+            .collect()
+    };
+    assert_eq!(
+        registers(&fixture.load()?),
+        registers(&Fixture::new()?.load()?)
+    );
+    fixture.edit("rows.toml", "type = \"TIMG\"", "type = \"NONE\"")?;
+    let error = fixture.rejection()?;
+    assert_eq!(error.path, Path::new("/registers/rows.toml"));
+    assert!(matches!(error.kind, ErrorKind::UnknownType(_)), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_root_with_files_has_no_instance_of_its_own() -> TestResult {
+    let fixture = in_a_file()?;
+    let row = fixture.read("rows.toml")?;
+    fixture.edit(
+        "root.toml",
+        "[[interrupts]]",
+        &format!("{row}\n[[interrupts]]"),
+    )?;
+    let error = fixture.rejection()?;
+    assert!(matches!(error.kind, ErrorKind::InstanceOfRoot), "{error}");
+    Ok(())
 }
 
 #[test]
@@ -1949,6 +2001,8 @@ fn a_hart_local_instance_needs_hart_facts_sources_and_no_dim() -> TestResult {
 mod controls;
 #[path = "chip_model/facts.rs"]
 mod facts;
+#[path = "chip_model/tree.rs"]
+mod tree;
 
 /// The fixture's `timg` type with a one-bit dictionary `GATE` before its
 /// header.

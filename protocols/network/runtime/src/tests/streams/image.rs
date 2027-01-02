@@ -95,6 +95,7 @@ fn open<B: Brand + 'static>(
             producer: (),
             diagnostics: (),
             seats: ends,
+            names: (),
         },
     );
     let [client, server, _] = seats;

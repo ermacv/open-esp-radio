@@ -16,7 +16,7 @@ use std::{
 };
 
 use oer_build_registers_evidence::NameOrigin;
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::Deserialize;
 
 use crate::{
@@ -1392,7 +1392,7 @@ pub fn render(layouts: &[MemoryLayout], reach: Reach<'_>) -> Result<String> {
 /// The typed addresses of the DMA region: a buffer address and a reference
 /// to a layout placed there, `oer-portable-memory-dma`'s types bound to this chip's
 /// window. Their constructors are `unsafe` in `oer-portable-memory-dma`: the caller
-/// promises an address inside a static the HAL placed in the region.
+/// promises an address inside a static the chip's root placed in the region.
 fn render_addresses(
     output: &mut String,
     layouts: &[MemoryLayout],

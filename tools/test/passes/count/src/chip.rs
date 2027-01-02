@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use oer_analysis_riscv_decode::Width;
 use oer_analysis_riscv_execute::{Bus, Called, Loaded, Reg, Registers, Repeat, Stored};
@@ -24,8 +25,12 @@ use oer_portable_values_bounded::bits::{U16, U32};
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use crate::count::Seen;
+use oer_tools_test_passes_told as told;
+
 use crate::image::{At, Image};
+use crate::played::Played;
+use crate::radio::Play;
+use crate::run::Seen;
 
 /// The memory that the MAC reaches.
 pub(crate) struct Dma {
@@ -59,19 +64,35 @@ impl Dma {
         (self.base & !0xf_ffff) | (low & 0xf_ffff)
     }
 
-    /// The frames of the chain that begins at `head`: its descriptors up to the one that names no next.
-    fn frames(&self, head: u32) -> u32 {
+    /// The descriptors of the chain that begins at `head`, one a frame, up to the one that names no next.
+    fn chain(&self, head: u32) -> impl Iterator<Item = u32> {
         let next = |at: &u32| {
             let next = self.load(at.checked_add(8)?, 4)?;
             (next & 0xf_ffff != 0).then(|| self.descriptor_at(next))
         };
         let chain = core::iter::successors(Some(self.descriptor_at(head)), next);
         // No chain is longer than the window of an agreement.
-        chain
-            .take(u64::BITS as usize)
-            .zip(1..)
-            .last()
-            .map_or(0, |(_, count)| count)
+        chain.take(u64::BITS as usize)
+    }
+
+    /// The frames of the chain that begins at `head`.
+    fn frames(&self, head: u32) -> u32 {
+        let counted = self.chain(head).zip(1..).last();
+        counted.map_or(0, |(_, count)| count)
+    }
+
+    /// The octets of each frame of the chain that begins at `head`, up to the end of the memory where it lies in the last of it:
+    /// what of them is the frame says the frame. One that lies nowhere is without any.
+    fn sent(&self, head: u32) -> Vec<Vec<u8>> {
+        let memory = self.octets.borrow();
+        let frame = |at: u32| {
+            let from = self.load(at.checked_add(4)?, 4)?.checked_add(MPDU_AT)?;
+            let from = self.inside(from, 1)?.start;
+            let to = from.saturating_add(LONGEST).min(memory.len());
+            Some(memory.get(from..to)?.to_vec())
+        };
+        let chain = self.chain(head);
+        chain.map(|at| frame(at).unwrap_or_default()).collect()
     }
 
     fn store(&self, at: u32, octets: &[u8]) -> Option<()> {
@@ -140,6 +161,8 @@ impl Reached for Dma {
 
 /// Where a transmitted frame begins behind its descriptor's address: behind the entry that the hardware reads.
 const MPDU_AT: u32 = 8;
+/// The octets of a frame with an Ethernet's packet, and no fewer.
+const LONGEST: usize = 1_600;
 /// Sequence Control in a header of three addresses.
 ///
 /// SOURCE: IEEE Std 802.11-2024, 9.3.2.1.
@@ -167,12 +190,25 @@ pub(crate) struct Chip<'a> {
     seen: &'a Seen,
     mark: u32,
     /// The function that asks for the case, and the case.
-    chosen: (u32, u32),
+    chosen: (Option<u32>, u32),
+    /// The function that asks what the air ended.
+    aired: Option<u32>,
+    pauses: Vec<u32>,
+    /// The functions by which the application of a scenario asks, and says something.
+    told: Option<u32>,
+    fact: Option<u32>,
+    played: Option<Played>,
     cycles: u32,
 }
 
 impl<'a> Chip<'a> {
-    pub(crate) fn new(image: &Image, chosen: (u32, u32), seen: &'a Seen) -> Self {
+    pub(crate) fn new(
+        image: &Image,
+        chosen: (Option<u32>, u32),
+        aired: Option<u32>,
+        play: Option<Arc<Play>>,
+        seen: &'a Seen,
+    ) -> Self {
         let dma = Rc::new(image.dma());
         let busy = BusyFor::Time(IDLE_BEHIND_A_STOP);
         let log = Log::new(Mac::at_reset(
@@ -235,6 +271,11 @@ impl<'a> Chip<'a> {
             seen,
             mark: image.mark,
             chosen,
+            aired,
+            pauses: image.pauses(),
+            told: image.enters.and_then(|enters| enters.told),
+            fact: image.enters.and_then(|enters| enters.fact),
+            played: play.map(Played::new),
             cycles: 0,
         }
     }
@@ -277,11 +318,26 @@ impl Chip<'_> {
         Ok(())
     }
 
-    /// The air takes every chain that is published, and each is acknowledged whole.
-    pub(crate) fn airs(&self) -> Result<(), String> {
+    /// What the image has no room for of the scenario that is played.
+    pub(crate) fn left_out(&self) -> Option<&str> {
+        self.played.as_ref()?.left_out.as_deref()
+    }
+
+    /// Why the scenario that is played does not hold.
+    pub(crate) fn failure(&self) -> Option<&str> {
+        self.played.as_ref()?.failure.as_deref()
+    }
+
+    /// The air takes every chain that is published, and each is acknowledged whole: how many they were, and the frames, each
+    /// as its buffer has it, for a scenario that is played.
+    fn airs(&self) -> (usize, Vec<Vec<u8>>) {
         let mac = self.log.answers();
         let started = mac.started();
+        let mut frames = Vec::new();
         for chain in &started {
+            if self.played.is_some() {
+                frames.extend(self.dma.sent(chain.head));
+            }
             if let Some(start) = self.first_number(chain.head) {
                 // The numbers that went, and no other: an acknowledgement of one that never went has the engine
                 // send what follows alone.
@@ -296,7 +352,7 @@ impl Chip<'_> {
         if !started.is_empty() {
             mac.interrupts().raise(status::TX_COMPLETE_MASK);
         }
-        Ok(())
+        (started.len(), frames)
     }
 
     /// The sequence number of the frame whose descriptor's address has the low bits `head`; none where it is no data
@@ -378,9 +434,41 @@ impl Bus for Chip<'_> {
     fn call(&mut self, target: At, registers: &mut Registers) -> Called {
         self.seen.calls(target, registers, self.mark);
         let (asks, case) = self.chosen;
-        if target.get() == asks {
+        if Some(target.get()) == asks {
             registers.set(Reg::A0, case);
             return Called::Taken;
+        }
+        if Some(target.get()) == self.aired {
+            let (chains, frames) = self.airs();
+            if let Some(played) = &mut self.played {
+                for frame in &frames {
+                    played.aired(frame);
+                }
+            }
+            let ended = u32::try_from(chains).unwrap_or(u32::MAX);
+            registers.set(Reg::A0, ended);
+            return Called::Taken;
+        }
+        let argument = |register| registers.get(register).unwrap_or(0);
+        let (first, second) = (argument(Reg::A0), argument(Reg::A1));
+        if Some(target.get()) == self.told {
+            // It lands frames meanwhile, which is the chip's to do.
+            let mut played = self.played.take();
+            let answer = played.as_mut().map_or(told::OVER, |played| {
+                played.told(first, |frame| self.lands(frame))
+            });
+            self.played = played;
+            registers.set(Reg::A0, answer);
+            return Called::Taken;
+        }
+        if Some(target.get()) == self.fact {
+            if let Some(played) = &mut self.played {
+                played.says(first, second);
+            }
+            return Called::Taken;
+        }
+        if self.pauses.contains(&target.get()) {
+            return Called::Paused;
         }
         Called::NotTaken
     }
@@ -414,5 +502,22 @@ mod tests {
         for (head, frames) in [(0, 3), (2, 1), (3, 2)] {
             assert_eq!(dma.frames(at(head) & 0xf_ffff), frames, "from {head}");
         }
+    }
+
+    /// Each frame of a chain is read where its own descriptor names it, and one that lies nowhere has nothing in it.
+    #[test]
+    fn the_frames_of_a_chain_are_read_where_they_lie() {
+        const BASE: u32 = 0x2f00_1000;
+        let dma = Dma::new(BASE, vec![0; 100]);
+        for (descriptor, buffer, next) in [(0, BASE + 40, BASE + 12), (1, BASE + 200, 0)] {
+            let at = BASE + descriptor * 12;
+            dma.store(at + 4, &u32::to_le_bytes(buffer)).unwrap();
+            dma.store(at + 8, &u32::to_le_bytes(next)).unwrap();
+        }
+        dma.store(BASE + 40 + MPDU_AT, &[1, 2, 3]).unwrap();
+        let sent = dma.sent(BASE & 0xf_ffff);
+        assert_eq!((sent.len(), &sent[0][..3]), (2, &[1, 2, 3][..]));
+        assert_eq!(sent[0].len(), 100 - 48);
+        assert!(sent[1].is_empty());
     }
 }

@@ -18,8 +18,11 @@ near = ["oer-hil-images-station/near"]
 oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "station"] }
 oer-hil-images-station = { path = "../station", default-features = false }
 oer-hil-services-station = { path = "../../services/station" }
-oer-hil-agent = { path = "../../agent" }
+oer-hil-services-link = { path = "../../services/link" }
+oer-hil-echo = { path = "../../echo", features = ["long-window"] }
+oer-hil-agent = { path = "../../agent", features = ["radio"] }
 oer-hil-services-profile = { path = "../../services/profile" }
+oer-portable-crypto-contracts-engine = { path = "../../../portable/crypto/contracts/engine" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 embassy-futures = "0.1.2"
@@ -28,6 +31,8 @@ embassy-futures = "0.1.2"
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "station", sram = 10240 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 harts = { boot = {}, 1 = {} }
@@ -43,9 +48,3 @@ gathers = "beside-the-air"
 ring = 32
 units-over-buffers = 4
 highest-format = "ht"
-
-[package.metadata.open-radio.panic-budget]
-# Reachable panic sites by layer (the image check's `*-panics.txt`): each a
-# report with a target of 0, never a build gate.
-runtime = {}
-bootstrap = {}

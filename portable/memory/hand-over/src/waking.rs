@@ -393,6 +393,10 @@ impl<'sender, T, const DEPTH: usize, C: QueueNotify, P: QueueNotify, W: Word> Fu
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the poll that ends the wait gives the sender away in its permit"
+        )]
         let Some(sender) = this.sender.take() else {
             return Poll::Pending;
         };

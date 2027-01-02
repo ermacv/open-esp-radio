@@ -28,8 +28,8 @@ pub trait Source {
 }
 
 /// The resolved layers of one file: the merged table, without the layer
-/// keys (`extends`, `override`), and every file read, parents
-/// first, the resolved file last.
+/// keys (`extends`, `override`), and every file read, those beside it and its
+/// parents first, the resolved file last.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layers {
     pub table: Table,
@@ -43,10 +43,22 @@ impl Layers {
     }
 }
 
-/// Resolve the file at `path` with every layer it extends.
-pub fn resolve(source: &mut dyn Source, path: &str) -> Result<Layers> {
+/// Resolve the file at `path` with every layer it extends, and the layers
+/// `beside` it, with which neither it nor they share a key.
+pub fn resolve(source: &mut dyn Source, beside: &[String], path: &str) -> Result<Layers> {
     let mut files = Vec::new();
-    let merged = resolve_file(source, path, &mut Vec::new(), &mut files)?;
+    let mut merged = Merged::default();
+    for path in beside.iter().map(String::as_str).chain([path]) {
+        let layer = resolve_file(source, path, &mut Vec::new(), &mut files)?;
+        join(
+            &mut merged.table,
+            layer.table,
+            "",
+            &merged.origin,
+            &layer.origin,
+        )?;
+        merged.origin.extend(layer.origin);
+    }
     Ok(Layers {
         table: merged.table,
         files,
@@ -345,7 +357,7 @@ mod tests {
     }
 
     fn resolve_in(files: Vec<(&'static str, &'static str)>, path: &str) -> Result<Layers> {
-        resolve(&mut Files(files), path)
+        resolve(&mut Files(files), &[], path)
     }
 
     fn error(files: Vec<(&'static str, &'static str)>, path: &str) -> String {

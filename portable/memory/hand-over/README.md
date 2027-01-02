@@ -36,7 +36,7 @@ the frame of the task that has it.
 Beside the queue it has two forms of cells. `Bell` counts how often something happened,
 for one task that waits. `Latest` is the last value one side said, for one that reads it.
 
-## The four forms
+## The five forms
 
 | Form | What moves | A full place |
 |---|---|---|
@@ -44,6 +44,7 @@ for one task that waits. `Latest` is the last value one side said, for one that 
 | `Latch<S>` | a set of facts (`LatchSet`), ORed in by one raiser, taken whole by one reader | never full: a raise after a take is the next take's |
 | `Circulation<T, E, DEPTH>` | `DEPTH` tickets, a memory's handles or the permits of commands: down by a queue, each with a value of `T`, and up by another, each with its end of `E`, both in order. A split takes a `Grant` of a new brand, a type, and mints the brand's `DEPTH` tickets; the reunion takes the down queue's two ends, the up queue's reader and every ticket and gives `Whole`; the up queue's raiser stays with the one it was given to and ends with it | never full: each queue has a cell for every ticket of the brand, so `send` and `raise` answer nothing. **One circulation a brand**: a second circulation takes another. A brand is a scope's fresh lifetime (`generation`), which nothing leaves, or a type of one value in the program's life, a right of its series, which the grant uses up (`Grant::of`): so the ends of a static place go to a level's task |
 | `Lending<T, N>` | `N` values out and home again, in no order: `Lender::lend` gives one with its way home (`Lent`), a cell of its own. The value stays in its place beside the cells, which are filled once, so one out is a machine word. A second cell a value leads to a third context, which hears of it before its lender has it again: `Lent::hand_in`, and `HandedIn::take` there | never full: the cells are the value's and empty while it is out, so `give_back` and `hand_in` answer nothing, and no other lender's value can enter them |
+| `Standstill<C>` | the right to hold the other side still: one side says that it rests until the counter `C` stands at a reading, the other asks for that rest and has it or not. The rester looks at its own work once more before it says yes. A question is taken back by an exchange, as the answer is given, so an answer that comes late holds nobody | nothing is refused for want of room. The side that is held reads the word until it is let go: the one place here where a side waits for the other, and its bound is the holder's |
 
 ## The forms that wait
 
@@ -64,6 +65,9 @@ for one task that waits. `Latest` is the last value one side said, for one that 
   keeps of the question what it wants, so an owner that goes with a question is never lost.
   **Whoever takes a question or an answer out erases its place**, so either may carry a secret. Every other form
   leaves a value's octets in the cell until the next one lies there.
+  `exchange::Line` is the asking end in its owner's place, for who asks again and again by `&mut self`: a wait that is let go
+  loses neither the end nor the next answer, for what came of its question is taken first by the next. It is the one such
+  wrapper: a handle of an application's, a command of the host's and a secret's asker are made over it.
 
 - `LossyQueue`: the queue of a sender that may not wait and has nowhere to keep a value. What
   finds no room is not made, but lost and counted by the sender, and each value carries the count, so the
@@ -95,7 +99,7 @@ each have a data cache brings its own layout with that fact.
 
 The unit tests and Miri run each form in one thread. Between two, every schedule of at
 most three preemptions is run by `loom`, with each load free to answer what the orders let
-it: the ring, the ends that wait, the latch and the one that wakes, the lossy queue, the exchange, its question let
+it: the ring, the side that is held still, the ends that wait, the latch and the one that wakes, the lossy queue, the exchange, its question let
 go and its answering end gone, and the lending (`src/model.rs`). A slot is the checker's cell there, so two accesses that nothing orders
 fail, and a wake that is lost leaves its thread asleep, which fails too. The circulation is
 not among them.

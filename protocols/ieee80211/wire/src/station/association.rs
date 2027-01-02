@@ -2,14 +2,15 @@
 
 use super::{
     ASSOCIATION_FIXED_BODY_LEN, ASSOCIATION_REQUEST_FRAME_CONTROL,
-    ASSOCIATION_RESPONSE_FRAME_CONTROL, HE_UL_MU_POWER_CAPABILITY_IE_LEN, LinkProtection,
-    MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN, POWER_CAPABILITY_IE_LEN,
-    SUPPORTED_RATES_ELEMENT_CAPACITY, ScanRecord, SelectedRsn, SequenceNumber, StationFrameError,
-    WmmParameterSet, management_header, parse_wmm_parameter_element, split_received_management,
+    ASSOCIATION_RESPONSE_FRAME_CONTROL, HE_UL_MU_POWER_CAPABILITY_IE_LEN, JoinRecord,
+    LinkProtection, MANAGEMENT_HEADER_LEN, MAX_SSID_LEN, MAX_SUPPORTED_RATES_LEN,
+    POWER_CAPABILITY_IE_LEN, SUPPORTED_RATES_ELEMENT_CAPACITY, SelectedRsn, SequenceNumber,
+    StationFrameError, WmmParameterSet, management_header, parse_wmm_parameter_element,
+    split_received_management,
 };
 use crate::address::OwnAddress;
 use crate::channel_switch::{
-    OperatingClass, OperatingClassSaid, SupportedOperatingClasses, station_extended_capabilities,
+    OperatingClass, OperatingClassSaid, StationExtendedCapabilities, SupportedOperatingClasses,
 };
 use crate::element::{ElementId, ElementIdExtension};
 use crate::ht::{
@@ -18,6 +19,7 @@ use crate::ht::{
 };
 use crate::management::AidField;
 use crate::security::overriding::{RSN_SELECTION_LEN, RsnVariant};
+use crate::spectrum::SupportedChannels;
 use crate::station_beacon::HtOperationSaid;
 use crate::status::StatusCode;
 use oer_portable_values_bounded::Length;
@@ -134,9 +136,6 @@ pub struct AssociationCapabilities {
     pub wmm: [u8; 9],
 }
 
-/// The Extended Capabilities element of each request.
-const EXTENDED_CAPABILITIES_LEN: usize = station_extended_capabilities(None).len();
-
 /// The PHY elements a request carries, chosen with its access point
 /// before the request is built: an HE request carries its power elements
 /// by type, and a request of another format carries none.
@@ -148,12 +147,11 @@ pub enum AssociationPhyElements<'a> {
     Ht {
         ht_capability: [u8; HT_CAPABILITY_IE_LEN],
     },
-    /// HE: the HT Capabilities beside it, its HE Capabilities, the HE Power
-    /// Capability and the HE UL-MU power capability.
+    /// HE: the HT Capabilities beside it, its HE Capabilities and the HE UL-MU
+    /// power capability. Its request has the Power Capability too.
     He {
         ht_capability: [u8; HT_CAPABILITY_IE_LEN],
         he_capability: &'a [u8; 24],
-        power_capability: StaPowerCapability,
         he_ul_mu_power: HeUlMuPowerCapability,
     },
 }
@@ -161,11 +159,18 @@ pub enum AssociationPhyElements<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AssociationRequest<'a> {
     pub source: OwnAddress,
-    pub access_point: &'a ScanRecord,
+    /// The network's name.
+    pub ssid: &'a [u8],
+    pub access_point: &'a JoinRecord,
     pub sequence_number: SequenceNumber,
     pub listen_interval: crate::management::ListenInterval,
     /// The PHY elements chosen with the access point.
     pub phy: AssociationPhyElements<'a>,
+    /// The least and the most power that the station can send at on the channel. The request has them where it is one of HE,
+    /// and where the network manages the spectrum, as the station does there (IEEE Std 802.11-2024, 11.7.1, 11.7.2).
+    pub power: StaPowerCapability,
+    /// The channels that it can use, which it says where the network manages the spectrum (11.8.2.1).
+    pub channels: SupportedChannels,
     /// The operating classes of the station, which follows an extended channel switch and says so.
     pub operates: SupportedOperatingClasses,
     /// The security elements this station selected for the access point.
@@ -196,12 +201,13 @@ pub const ASSOCIATION_REQUEST_CAPACITY: usize = {
         + MAX_SUPPORTED_RATES_LEN
         + super::SELECTED_SECURITY_IES_CAPACITY
         + super::POWER_CAPABILITY_IE_LEN
+        + SupportedChannels::CAPACITY
         + SupportedOperatingClasses::CAPACITY
         + HT_CAPABILITY_IE_LEN
         + he.len()
         + super::HE_UL_MU_POWER_CAPABILITY_IE_LEN
         + wmm.len()
-        + EXTENDED_CAPABILITIES_LEN
+        + StationExtendedCapabilities::LONGEST
         + RSN_SELECTION_LEN
 };
 
@@ -211,7 +217,7 @@ impl AssociationRequest<'_> {
         output: &'o mut [u8],
         capabilities: &AssociationCapabilities,
     ) -> Result<&'o mut [u8], AssociationRequestError> {
-        let ssid = self.access_point.ssid_bytes();
+        let ssid = self.ssid;
         let ssid_len = Length::<MAX_SSID_LEN>::new(ssid.len())
             .map_err(|_| AssociationRequestError::Frame(StationFrameError::SsidTooLong))?;
 
@@ -238,18 +244,16 @@ impl AssociationRequest<'_> {
         let first_rates_len = rates_len.min(SUPPORTED_RATES_ELEMENT_CAPACITY);
         let selected_rsn = self.security;
         let selection = self.selection.map(RsnVariant::selection);
-        let (ht_capability, he_capability, power_capability, he_ul_mu_power) = match &self.phy {
-            AssociationPhyElements::NonHt => (None, None, None, None),
-            AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None, None),
+        let (ht_capability, he_capability, he_ul_mu_power) = match &self.phy {
+            AssociationPhyElements::NonHt => (None, None, None),
+            AssociationPhyElements::Ht { ht_capability } => (Some(ht_capability), None, None),
             AssociationPhyElements::He {
                 ht_capability,
                 he_capability,
-                power_capability,
                 he_ul_mu_power,
             } => (
                 Some(ht_capability),
                 Some(*he_capability),
-                Some(*power_capability),
                 Some(*he_ul_mu_power),
             ),
         };
@@ -258,9 +262,9 @@ impl AssociationRequest<'_> {
             &mut fixed,
             &management_header(
                 ASSOCIATION_REQUEST_FRAME_CONTROL,
-                self.access_point.bssid.get(),
+                self.access_point.bssid().get(),
                 self.source.get(),
-                self.access_point.bssid.get(),
+                self.access_point.bssid().get(),
                 self.sequence_number,
             ),
         );
@@ -271,6 +275,9 @@ impl AssociationRequest<'_> {
             .with_ess(true)
             .with_short_preamble(advertised.short_preamble())
             .with_short_slot(advertised.short_slot())
+            // The station manages the spectrum in a network that does (11.7.1). It says the powers that it can send at and the
+            // channels that it can use.
+            .with_spectrum_management(advertised.spectrum_management())
             .with_privacy(matches!(
                 self.security.security().link_protection(),
                 LinkProtection::Ccmp
@@ -301,11 +308,12 @@ impl AssociationRequest<'_> {
             ElementId::EXTENDED_SUPPORTED_RATES.value(),
             extended_rates_len.to_u8(),
         ];
-        let power_capability = power_capability.map(|value| value.encode());
+        let says_power = he_capability.is_some() || advertised.spectrum_management();
+        let power_capability = says_power.then(|| self.power.encode());
         let he_ul_mu_power = he_ul_mu_power.map(|value| value.encode());
         // The Extended Capabilities stand before the WMM element, a vendor-specific one, which is the last
         // (IEEE Std 802.11-2024, Table 9-64). The vendor's HE request has them behind it.
-        let extended = station_extended_capabilities(ht_capability);
+        let extended = StationExtendedCapabilities::of(ht_capability, he_capability);
         // SOURCE(esp32s31): complete `libnet80211.a[ieee80211_output.o]::
         // ieee80211_assoc_req_construct` appends Extended Supported Rates
         // only after the selected RSN and the HE Power Capability.
@@ -319,6 +327,11 @@ impl AssociationRequest<'_> {
             power_capability
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
+            if advertised.spectrum_management() {
+                self.channels.as_bytes()
+            } else {
+                &[]
+            },
             if extended_rates.is_empty() {
                 &[]
             } else {
@@ -331,7 +344,7 @@ impl AssociationRequest<'_> {
             he_ul_mu_power
                 .as_ref()
                 .map_or(&[], |value| value.as_slice()),
-            &extended,
+            extended.as_slice(),
             if ht_capability.is_some() {
                 &capabilities.wmm
             } else {
@@ -370,6 +383,8 @@ pub struct AssociationResponse {
     /// an access point that refuses a protected association temporarily
     /// (status 30) names it.
     pub association_comeback: Option<crate::tsf::ComebackTime>,
+    /// How long the access point keeps the station without a word of it, where it says so.
+    pub max_idle: Option<crate::management::MaxIdlePeriod>,
 }
 
 impl AssociationResponse {
@@ -493,6 +508,7 @@ pub fn parse_association_response(
     let mut wmm_element = crate::scan::ElementPresence::Absent;
     let mut wmm_parameters = None;
     let mut association_comeback = None;
+    let mut max_idle = None;
     let mut remaining = information_elements;
     while let [id, length, ..] = *remaining {
         let length = usize::from(length);
@@ -507,6 +523,9 @@ pub fn parse_association_response(
             }
             (ElementId::SUPPORTED_OPERATING_CLASSES, [_, _, current, ..]) => {
                 class = OperatingClassSaid::Operates(OperatingClass::new(*current));
+            }
+            (ElementId::BSS_MAX_IDLE_PERIOD, _) => {
+                max_idle = crate::management::MaxIdlePeriod::read(element).or(max_idle);
             }
             _ => {}
         }
@@ -537,10 +556,11 @@ pub fn parse_association_response(
         wmm_element,
         wmm_parameters,
         association_comeback,
+        max_idle,
     })
 }
 
-fn copy_rates(access_point: &ScanRecord, output: &mut [u8]) {
+fn copy_rates(access_point: &JoinRecord, output: &mut [u8]) {
     let rates = access_point
         .supported_rates_bytes()
         .iter()

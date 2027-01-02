@@ -15,7 +15,7 @@ use oer_build_chip_profile::Profile;
 use oer_build_image_bundle::{ImageBundle, Purpose};
 use oer_build_image_checks::{Enforced, interrupts::Required};
 use oer_build_image_report::Analyzed;
-use oer_os_files::{FileSystem, Kind};
+use oer_host_os_files::{FileSystem, Kind};
 
 /// The chip every image is built for.
 pub const CHIP: &str = "esp32s31";
@@ -288,7 +288,7 @@ pub fn bundle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     /// The repository's root in a test's file system.
     const ROOT: &str = "/repository";
@@ -368,7 +368,7 @@ mod tests {
                 assert_eq!(speed.application, spec.application);
                 assert_eq!(
                     spec.stack_policy,
-                    Path::new("soc/espressif/esp32s31/facts/stack.toml")
+                    Path::new("soc/espressif/esp32s31/decisions/stack.toml")
                 );
                 assert!(spec.runtime_environment.is_empty());
                 let gates = spec.checks.unwrap();
@@ -413,8 +413,7 @@ mod tests {
                 .hold(&fs, root, image, &record(checks))
                 .map_err(|refused| refused.to_string())
         };
-        // The panics report alone.
-        assert!(hold(WhenBroken::Refused, "hil-aes", &["panics"]).is_ok());
+        assert!(hold(WhenBroken::Refused, "hil-aes", &["panics"]).is_err());
         assert!(hold(WhenBroken::Refused, "hil-aes", &["frames"]).is_err());
         let refused = hold(WhenBroken::Refused, "esp32s31-hart-1", &["futures"]).unwrap_err();
         // The check, the function and the figure.

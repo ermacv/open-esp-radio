@@ -1,7 +1,12 @@
 //! The HIL console over the chip's USB console on the
 //! ESP32-S31: the one mount of probes and of images on `oer` alike.
 
+#[cfg(feature = "radio")]
+mod own_stops;
 pub mod profile;
+
+#[cfg(feature = "radio")]
+pub use own_stops::RadioTells;
 
 pub use oer_soc_espressif_esp32s31_composition::host_link::{
     Image, Mount, SaysWell, boot_identity,
@@ -10,10 +15,10 @@ pub use oer_soc_espressif_esp32s31_composition::host_link::{
 use oer_portable_time_contracts_clock::{Clock, counted_at};
 use oer_protocols_hil_agent::evidence::{Beside, Boot, Observers};
 use oer_protocols_hil_protocol::{
-    BootEvidence, CrashStack, DeviceTime, End, ExceptionFault, FoundAddress, GetBootStatus,
-    GetCrashStack, GetStackDepths, GetTime, GetUnservedLines, HartStacks, LockupException,
-    PlatformPanic, RefusedStep, ResetReason, StackDepths, Stood, TrapObservation, TrapState,
-    UnservedLines,
+    BootEvidence, CrashStackTold, DeviceTime, End, ExceptionFault, FoundAddress, GetBootStatus,
+    GetCrashStack, GetStackDepths, GetTime, GetUnservedLines, HartStacks, KeepsAddresses,
+    LockupException, PlatformPanic, RefusedStep, ResetReason, StackDepths, Stood, TrapObservation,
+    TrapState, UnservedLines,
 };
 use oer_protocols_host_link_device::{
     lanes::LogLanes,
@@ -106,16 +111,26 @@ impl<C: Clock> Boot for Observed<'_, C> {
         }
     }
 
-    fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStack {
-        let mut told = CrashStack::default();
-        crash_stack::last(|found| {
-            // The chip keeps no more than the protocol takes, which its runtime checks as it is built.
-            let _taken = told.found.push(FoundAddress {
-                words: found.words,
-                address: found.address,
-            });
-        });
-        told
+    type CrashStack<'a>
+        = CrashStackTold<LastStack>
+    where
+        Self: 'a;
+
+    fn crash_stack(&mut self, GetCrashStack: GetCrashStack) -> CrashStackTold<LastStack> {
+        CrashStackTold(LastStack(crash_stack::last()))
+    }
+}
+
+/// What the exception before this start left of its stack. The chip keeps no more than the protocol takes,
+/// which its runtime checks as it is built.
+struct LastStack(crash_stack::Last);
+
+impl KeepsAddresses for LastStack {
+    fn found(&self) -> impl Iterator<Item = FoundAddress> {
+        self.0.found().map(|found| FoundAddress {
+            words: found.words,
+            address: found.address,
+        })
     }
 }
 

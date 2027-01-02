@@ -20,7 +20,7 @@ use oer_lab_records::{
     router::{
         CaptureWidth, EchoCount, HeBasicSet, HeGuard, HeldRate, ManagementProtection,
         PersonalTransition, RouterAccessCategory, RouterChannelWidth, RouterCoexistence,
-        RouterFormat, RouterOperation, RouterSecurity, RsnOverriding,
+        RouterFormat, RouterOperation, RouterSecurity, RouterToldNetwork, RsnOverriding,
     },
     standing::Standing,
     station_link::{
@@ -320,18 +320,35 @@ fn a_laptop_operation_keeps_its_form() {
 #[test]
 fn a_phone_operation_and_its_results_keep_their_forms() {
     use oer_lab_records::phone::{
-        PhoneEchoes, PhoneJoined, PhoneLink, PhoneOperation, PhoneSecurity, PhoneWifi,
+        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneKey, PhoneLink, PhoneOperation,
+        PhoneSecurity, PhoneWifi,
     };
     let address = Ipv4Addr::new(10, 0, 0, 1);
     form(&PhoneOperation::State, r#"{"phone":"state"}"#);
+    form(&PhoneOperation::Country, r#"{"phone":"country"}"#);
+    form(&PhoneCountry { code: "DE".into() }, r#"{"code":"DE"}"#);
+    form(
+        &PhoneOperation::Hears { ssid: "s".into() },
+        r#"{"phone":"hears","ssid":"s"}"#,
+    );
+    form(&PhoneOperation::RestartWifi, r#"{"phone":"restart-wifi"}"#);
+    form(&PhoneHears::Nothing, r#"{"hears":"nothing"}"#);
+    form(
+        &PhoneHears::It {
+            frequency_mhz: 2_472,
+            dbm: -45,
+        },
+        r#"{"hears":"it","frequency_mhz":2472,"dbm":-45}"#,
+    );
     let join = PhoneOperation::Join {
         ssid: "s".to_owned(),
-        passphrase: Some("a-secret".to_owned()),
+        by: PhoneKey::Wpa3("a-secret".to_owned()),
     };
     form(
         &join,
-        r#"{"phone":"join","ssid":"s","passphrase":"a-secret"}"#,
+        r#"{"phone":"join","ssid":"s","by":{"wpa3":"a-secret"}}"#,
     );
+    form(&PhoneKey::Open, r#""open""#);
     assert!(!format!("{join:?}").contains("a-secret"));
     form(
         &PhoneOperation::Ping {
@@ -388,8 +405,17 @@ fn a_router_operation_is_tagged_by_its_name() {
                 },
                 coexistence: RouterCoexistence::Heeded { scan_seconds: 30 },
                 forward_host: Some(address),
+                told: Some(RouterToldNetwork {
+                    ssid: "t".to_owned(),
+                    passphrase: "q".to_owned(),
+                    security: RouterSecurity::Wpa3,
+                }),
             },
-            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","password_identifier":"i","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1"}"#,
+            r#"{"router":"apply-station-profile","ssid":"s","passphrase":"p","password_identifier":"i","channel":6,"format":{"ht":"mhz40-below"},"security":{"wpa2-and-wpa3":{"overriding":"without","transition":"open"}},"coexistence":{"heeded":{"scan_seconds":30}},"forward_host":"10.0.0.1","told":{"ssid":"t","passphrase":"q","security":"wpa3"}}"#,
+        ),
+        (
+            RouterOperation::EndToldNetwork,
+            r#"{"router":"end-told-network"}"#,
         ),
         (
             RouterOperation::VerifyObservationTools,
@@ -437,6 +463,25 @@ fn a_router_operation_is_tagged_by_its_name() {
         (
             RouterOperation::StationDhcp { serve: false },
             r#"{"router":"station-dhcp","serve":false}"#,
+        ),
+        (
+            RouterOperation::StationNames { serve: true },
+            r#"{"router":"station-names","serve":true}"#,
+        ),
+        (
+            RouterOperation::StationUnreached {
+                address,
+                seconds: 35,
+            },
+            r#"{"router":"station-unreached","address":"10.0.0.1","seconds":35}"#,
+        ),
+        (
+            RouterOperation::ForgetStation { address },
+            r#"{"router":"forget-station","address":"10.0.0.1"}"#,
+        ),
+        (
+            RouterOperation::StationReached,
+            r#"{"router":"station-reached"}"#,
         ),
         (
             RouterOperation::PrepareNetwork,
@@ -797,7 +842,10 @@ fn a_station_s_membership_keeps_its_form() {
     use oer_lab_records::{
         laptop::LaptopOperation,
         router::{EchoCount, RouterChannelWidth, RouterOperation},
-        station::{StationAddress, StationJoined, StationLeft, StationProfile, StationSecurity},
+        station::{
+            StationAddress, StationJoined, StationLeft, StationPower, StationProfile,
+            StationSecurity, StationTells, StationTried,
+        },
     };
     let address = core::net::Ipv4Addr::new(192, 0, 2, 8);
     let access_point = core::net::Ipv4Addr::new(192, 0, 2, 1);
@@ -808,13 +856,15 @@ fn a_station_s_membership_keeps_its_form() {
         channel: 9,
         security,
         address,
+        power: StationPower::Awake,
+        tells: StationTells::Events,
     };
     let laptop = LaptopOperation::Join {
         profile: profile(StationSecurity::Wpa3, StationAddress::Dhcp),
     };
     form(
         &laptop,
-        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp"}}"#,
+        r#"{"laptop":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa3","address":"dhcp","power":"awake","tells":"events"}}"#,
     );
     assert!(!format!("{laptop:?}").contains("a-secret"));
     let router = RouterOperation::Join {
@@ -830,9 +880,24 @@ fn a_station_s_membership_keeps_its_form() {
     };
     form(
         &router,
-        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}}},"forward_host":"192.0.2.8"}"#,
+        r#"{"router":"join","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":{"static":{"address":"192.0.2.8","prefix":24,"access_point":"192.0.2.1"}},"power":"awake","tells":"events"},"forward_host":"192.0.2.8"}"#,
     );
     assert!(!format!("{router:?}").contains("a-secret"));
+    let many = RouterOperation::JoinMany {
+        profile: profile(StationSecurity::Wpa2, StationAddress::Dhcp),
+        clients: 15,
+        held: Some(HeldRate::Ht { mcs: 7 }),
+        forward_host: Some(address),
+    };
+    form(
+        &many,
+        r#"{"router":"join-many","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"awake","tells":"events"},"clients":15,"held":{"ht":{"mcs":7}},"forward_host":"192.0.2.8"}"#,
+    );
+    assert!(!format!("{many:?}").contains("a-secret"));
+    form(
+        &RouterOperation::LeaveOne { client: 3 },
+        r#"{"router":"leave-one","client":3}"#,
+    );
     form(
         &LaptopOperation::Ping {
             address,
@@ -849,12 +914,43 @@ fn a_station_s_membership_keeps_its_form() {
         },
         r#"{"address":"192.0.2.8","access_point":"192.0.2.1","width":"mhz40-below","management_protected":true}"#,
     );
+    let tries = LaptopOperation::Try {
+        profile: StationProfile {
+            power: StationPower::Saves,
+            ..profile(StationSecurity::Wpa2, StationAddress::Dhcp)
+        },
+        seconds: 15,
+    };
+    form(
+        &tries,
+        r#"{"laptop":"try","profile":{"ssid":"s","passphrase":"a-secret","channel":9,"security":"wpa2","address":"dhcp","power":"saves","tells":"events"},"seconds":15}"#,
+    );
+    assert!(!format!("{tries:?}").contains("a-secret"));
+    form(&StationSecurity::Wpa2Unprotected, r#""wpa2-unprotected""#);
+    form(
+        &StationTried {
+            joins: 0,
+            refusals: vec!["DISCONNECTED reason=15".into()],
+        },
+        r#"{"joins":0,"refusals":["DISCONNECTED reason=15"]}"#,
+    );
     form(
         &StationLeft {
             joins: 1,
             sent: 2,
             received: 3,
+            igtk: None,
         },
         r#"{"joins":1,"sent":2,"received":3}"#,
     );
+    form(
+        &StationLeft {
+            joins: 1,
+            sent: 2,
+            received: 3,
+            igtk: Some(4),
+        },
+        r#"{"joins":1,"sent":2,"received":3,"igtk":4}"#,
+    );
+    form(&StationTells::Keys, r#""keys""#);
 }

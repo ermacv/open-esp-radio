@@ -10,7 +10,7 @@ description = "A capture of the air on a radio of the laboratory's, whichever ma
 
 [dependencies]
 oer-lab-records = { path = "../records" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-process = { path = "../../host-os/process" }
 oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 rustix = { workspace = true, features = ["event", "pipe"] }
 shlex = { workspace = true }

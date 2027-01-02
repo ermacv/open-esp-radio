@@ -1,0 +1,162 @@
+# What the tree of the peripherals stands on: the buses, the power domains and the dividers of the
+# harts' clock (`chip.toml`, `instances/`).
+
+[[sources]]
+id = "TRM_S31_V02_ADDRESS_MAP"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2, https://documentation.espressif.com/esp32-s31_technical_reference_manual_en.pdf (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9): table 5.3-2 (pp.319-323), each module's first and last address, and the reserved ranges between them. The manual's chapter 6, Reset and Clock, is not written in this version."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_HP_PERI0_PMS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/hp_peri0_pms_reg.h: HP_PERI0_PMS_<peripheral>_CTRL_REG, one access control for each peripheral behind this bridge, 31 names: the DMA controllers, the codecs, the USB host's core, the Ethernet, the flash's and the PSRAM's controllers, the cache, the cryptographic blocks, the traces and the monitors, CNNT_SYS and PVT0 among them."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_HP_PERI1_PMS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/hp_peri1_pms_reg.h: HP_PERI1_PMS_<peripheral>_CTRL_REG, one access control for each peripheral behind this bridge, 39 names: the serial blocks, the timers and the timer groups, the pads, the interrupt matrix, HP_SYS, HP_CLKRST and HP_ALIVE_SYS among them."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LP_PERI_PMS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/lp_peri_pms_reg.h: LP_PERI_PMS_<peripheral>_CTRL_REG, one access control for each peripheral of the low-power side, 29 names."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/esp_hal_pmu/include/hal/pmu_types.h:59-66 (pmu_hp_power_domain_t of this chip: TOP, HPALIVE, MODEMPWR, HPCPU, HPCNNT, MODEM); components/esp_hw_support/port/esp32s31/private_include/pmu_param.h:290-318 (the sleep's word takes each off by its bit, and the low-power peripherals by one of their own). Which block lies in which domain no list of it says."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_CNNT_AFTER_TOP"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hw_support/sleep_modes.c:3025-3030: the CNNT domain is taken off only where the TOP domain is, \"only after the TOP power domain has been powered off is the CNNT power domain allowed to power down\"."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_TOP_RETENTION"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/include/soc/retention_periph_defs.h:18-89 (the modules from PLL_SOURCE to PPA are is_top_domain_module); components/esp_hw_support/port/esp32s31/system_periph_retention.c (SYS_PERIPH: the interrupt matrix, HP_SYS, the access filters of HP_APM and HP_MEM_APM, IO_MUX and GPIO, both controllers of the flash and of the PSRAM, IOMUX_MSPI_PIN's PSRAM words, SYSTIMER); components/esp_hw_support/lowpower/port/esp32s31/sleep_clock.c:54-77 (CLOCK_SYSTEM: HP_SYS_CLKRST); the modules UART0 to 3, TG0 and TG1, AXI_DMA and ETM0 by their own retention. What is written back behind a sleep with this domain off lay in it: the vendor's account, not seen on a board of ours."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MODEM_RETENTION"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/include/soc/retention_periph_defs.h:73-81 (\"Modem module, which includes WiFi, BLE and 802.15.4\": WIFI_MAC, WIFI_BB, BLE_MAC, BT_BB, 802154_MAC, CLOCK_MODEM, MODEM_PHY, PHY_FE); components/esp_hw_support/lowpower/port/esp32s31/sleep_clock.c:80-100 (CLOCK_MODEM: MODEM_SYSCON and MODEM_LPCON, written back behind a sleep with the modem's domain off). The vendor's account, not seen on a board of ours."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ROOT_DIVIDERS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h: :608-654 (SOC_CLK_SEL selects the root: 0 the crystal, 1 the CPLL, 2 RC_FAST, 3 PLL_F240M), :657-760 (CPU_CLK is HP_ROOT_CLK, MEM_CLK and SYS_CLK are CPU_CLK and APB_CLK is SYS_CLK, each divided by its field and one; the hardware may take another divider of APB_CLK than the one written)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_REF_80M"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:134-153 (REF_80M_SEL: 0 the BBPLL's divided 80 MHz, 1 the crystal's doubled 80 MHz); components/soc/esp32s31/include/soc/clk_tree_defs.h:73, :149."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LP_CLOCKS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/clk_tree_defs.h:161-166 (LP_DYN_FAST is RTC_SLOW_CLK in the low-power sleep and RTC_FAST_CLK otherwise; LP_PERI is LP_DYN_FAST divided), :814-821 (the temperature sensor runs from LP_PERI)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ETM_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/hal/esp32s31/include/hal/etm_ll.h:43-95: HP_SYS_CLKRST.ETM_CTRL0: ETM_APB_CLK_EN is the bus clock, SOC_ETM_CLK_EN the function's, SOC_ETM_CLK_SEL 0 the crystal, 1 RC_FAST, 2 REF_F80M, ETM_RST_EN the reset of its registers."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LP_AON_RESETS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/lp_aonclkrst_reg.h: LP_AONCLKRST_TIMER_REG.LP_TIMER_RST_EN and LP_AONCLKRST_ANAPERI_REG.LP_ANAPERI_RST_EN, each a reset by its name alone: nothing of the vendor's writes them."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_REG_BASE_H"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/reg_base.h:8-122: DR_REG_<peripheral>_BASE, the base of each peripheral outside the modem."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/cnnt_sys_reg.h: the gates and the resets of the USB host and of the Ethernet, each by its name."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_TOP_MODULES"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/retention_periph_defs.h:30-89: AHB_DMA, UART1 to 3, RMT, I2S, I2C, TWAI, PARLIO, GPSPI, LEDC, MCPWM, SDM (the sigma-delta words of GPIO_EXT), LCDCAM, JPEG, DMA2D and PPA are modules of the TOP domain (is_top_domain_module), which the vendor writes back behind a sleep with it off. The same range holds the low-power DMA controller, so it is no proof for a block of the low-power side. The vendor's account, not seen on a board of ours."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ASRC_RETENTION"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hw_support/port/esp32s31/peripheral_domain_pd.c:15-113: the domain of the peripherals may go off only where SLEEP_RETENTION_MODULE_ASRC, as the other modules of TOP, is written back. The vendor's account, not seen on a board of ours."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CNNT_PADS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/soc_caps.h:125: \"EMAC has dedicated CNNT-domain pad control registers\"."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/clk_tree_defs.h:43-52 (from the crystal: CPLL, MPLL, BBPLL, APLL), :113-121 (RTC_FAST_CLK: 0 RC_FAST, 1 the crystal), :144-160 (PLL_F20M, F60M and F120M are the BBPLL's, divided by 24, 8 and 4; F25M and F50M come of ref_500m, 0 the CPLL and 1 the MPLL; an external clock is a pin's); components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:765-775 (REF_500M_SEL)."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_dma/esp32s31/include/hal/gdma_channel.h:10-67: SOC_GDMA_TRIG_PERIPH_<peripheral>, the number that a channel is bound by, and the bus of its controller (AHB, AXI, LP)."
+
+[[sources]]
+id = "TRM_S31_V02_DMA_REQUESTS"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2 (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), tables 3.4-1 (GDMA-AHB-HP: 0 to 8, 10 to 13; 9 a dummy, 14 to 63 invalid), 3.4-2 (GDMA-AHB-LP) and 3.4-3 (GDMA-AXI), pp.101-102."
+
+[[sources]]
+id = "TRM_S31_V02_DMA2D_REQUESTS"
+description = "SOURCE: ESP32-S31 TRM pre-release v0.2 (sha256 87cc211d102691e054ceb091b06d437e4d09b913b83761402992deafcaf016a9), tables 4.4-2 and 4.4-3 (p.243): out of the memory 0 JPEG, 1 the PPA's SRM module, 2 its BLEND0, 3 its BLEND1; into it 0 JPEG, 1 SRM, 2 the blend channel."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_SLEEP_MAPS"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/include/soc/pmu_icg_mapping.h:11-104: the bits of the power unit's two maps, PMU_ICG_APB_ENA_* (the bus clocks) and PMU_ICG_FUNC_ENA_* (the function clocks). PMU_ICG_APB_ENA_UART3 and PMU_ICG_APB_ENA_PARL are both 13, so that the header errs in one of them or in every number behind. Which of them no board has shown."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_SDMMC_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_sd/esp32s31/include/hal/sdmmc_ll.h:262-277: SDIO_LS_CLK_SRC_SEL: 0 the MPLL, the one source that the vendor takes."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_EMAC_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_emac/esp32s31/include/hal/emac_ll.h:1050-1100: EMAC_REF_CLK_SEL: 0 the MPLL, 1 the CPLL, 2 the APLL; EMAC_PTP_REF_CLK_SEL: 0 the crystal, 1 REF_F80M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_RMT_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_rmt/esp32s31/include/hal/rmt_ll.h:170-190: RMT_CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 REF_F80M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_MCPWM_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_mcpwm/esp32s31/include/hal/mcpwm_ll.h:176-205: MCPWM0 to 3, CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 PLL_F160M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_I2C_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_i2c/esp32s31/include/hal/i2c_ll.h:840-850, :1278-1290: I2C0 and I2C1, CLK_SRC_SEL: 0 the crystal, 1 RC_FAST; LP_I2C_CLK_SEL: 0 LP_FAST, 1 the crystal."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_I2S_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_i2s/esp32s31/include/hal/i2s_ll.h:240-270, :343-435: I2S0 and I2S1, TX and RX CLK_SRC_SEL: 0 the crystal, 1 the APLL, 2 RC_FAST, 3 an external clock; MST_CLK_SEL takes the master clock of the pin from the receiver or the transmitter."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_UART_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_uart/esp32s31/include/hal/uart_ll.h:125-140, :424-455: UART0 to 3, CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 REF_F80M; LP_UART_CLK_SEL: 0 the low-power fast clock (the source calls it RC_FAST), 1 the crystal."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_PARLIO_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_parlio/esp32s31/include/hal/parlio_ll.h:97-122, :426-451: PARLIO, RX and TX CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 PLL_F160M, 3 an external clock."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_GPSPI_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_gpspi/esp32s31/include/hal/spi_ll.h:195-220: GPSPI2 and GPSPI3, CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 the BBPLL."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LEDC_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_ledc/esp32s31/include/hal/ledc_ll.h:350-375 with components/soc/esp32s31/include/soc/clk_tree_defs.h:323: LEDC0 and LEDC1, CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 the PLL's, which is REF_F80M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_TWAI_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_twai/esp32s31/include/hal/twai_ll.h:160-185: TWAI0 and TWAI1, CLK_SRC_SEL: 0 the crystal, 2 REF_F80M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LCD_CAM_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_lcd/esp32s31/include/hal/lcd_ll.h:115-200 and components/esp_hal_cam/esp32s31/include/hal/cam_ll.h:75-157: LCDCAM_CLK_SRC_SEL, the core's: 0 the crystal, 1 PLL_F120M, 2 the APLL; LCD_CLK_SRC_SEL and CAM_CLK_SRC_SEL: 0 the crystal, 1 PLL_F160M, 2 the APLL; 3 is written where there is none."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_ANA_CMPR_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_ana_cmpr/esp32s31/include/hal/ana_cmpr_ll.h:98-112: ZERO_DET_CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 REF_F80M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_CORDIC_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_cordic/esp32s31/include/hal/cordic_ll.h:75-90: CORDIC_CLK_SRC_SEL: 0 the crystal, 1 RC_FAST, 2 PLL_F160M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_GPIO_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_gpio/esp32s31/include/hal/gpio_ll.h:708-720: IOMUX_CLK_SRC_SEL: 0 the crystal, 1 REF_F80M."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_LP_ADC_DAC_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_ana_conv/esp32s31/include/hal/adc_ll.h:130-140 and dac_ll.h:48-57: LP_ADC_CLK_SEL and LP_DAC_CLK_SEL: 0 the low-power fast clock (the ADC's source calls it RC_FAST), 1 the crystal."
+
+[[sources]]
+id = "ESP_IDF_B30AD8BA_S31_CNNT_MODULES"
+description = "SOURCE: ESP-IDF b30ad8bac20b2d768f14438f5ccce8fe98412223 components/soc/esp32s31/include/soc/retention_periph_defs.h:86-93: \"Connectivity module (CNNT), which includes EMAC, USB, SDMMC\"; EMAC alone is a module of is_cnnt_domain_module. The vendor's account, not seen on a board of ours."

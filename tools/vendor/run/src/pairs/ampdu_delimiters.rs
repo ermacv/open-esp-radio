@@ -35,6 +35,7 @@ use oer_portable_values_address_space::{Address, Image as Space};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::owner::Station;
 use oer_protocols_ieee80211_contracts_lower_mac::{AggregatePpdu, PhyRate, Seal};
+use oer_protocols_ieee80211_transmit_book::{Device as _, Laid, Links as _};
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::he::BssColor;
 use oer_protocols_ieee80211_wire::ht::MinimumMpduStartSpacing;
@@ -42,12 +43,11 @@ use oer_protocols_ieee80211_wire::phy::{
     HtGuardInterval, HtMcs, HtRate, Nanoseconds, PpduBandwidth,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::transmit::{
-    TX_QUEUES, TxAir, TxDevice, TxIndication, TxMac, TxParts,
+    TX_QUEUES, TxAir, TxAnomalyRecord, TxDevice, TxIndication, TxMac, TxParts,
 };
-use oer_soc_espressif_esp32s31_hal::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
+use oer_soc_espressif_esp32s31_root::layouts::WifiTxMetadataEntryMut;
 use oer_soc_espressif_esp32s31_testing_models::phy::devices::PhyDevices;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{Device as _, Laid, Links as _};
 
 use super::rates::{Minted, minting};
 use super::{Devices, Made, Pair, Start, Step, Structures, structure, unused};
@@ -279,8 +279,8 @@ const ROOM: usize = longest_mpdu(Tx::SIZE);
 
 own_series! { Buffers; }
 oer_portable_memory_dma::arena! {
-    Tx: window oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, count 2, size 640, floor 56,
-        placed by oer_soc_espressif_esp32s31_hal::dma_static in block "ampdu_delimiters",
+    Tx: window oer_soc_espressif_esp32s31_root::layouts::DmaWindow, count 2, size 640, floor 56,
+        placed by oer_soc_espressif_esp32s31_root::dma_static in block "ampdu_delimiters",
         for Own<Buffers>;
 }
 
@@ -297,7 +297,7 @@ static ROOMS: LazyLock<Mutex<Rooms>> = LazyLock::new(|| {
 struct Unraised;
 
 impl TxIndication for Unraised {
-    fn raise(&mut self) {}
+    fn raise(&mut self, _: TxAnomalyRecord) {}
 }
 
 /// Ours: the frame and one after it laid through the device and linked as
@@ -349,7 +349,7 @@ fn link<'c>(
         return Err("a room a frame".to_owned());
     };
     let table: &'static ZeroedStatic<
-        TxTable<oer_soc_espressif_esp32s31_hal::layouts::DmaWindow, FRAMES>,
+        TxTable<oer_soc_espressif_esp32s31_root::layouts::DmaWindow, FRAMES>,
     > = Box::leak(Box::new(ZeroedStatic::new()));
     let table = Placed::host(table.try_take().ok_or("the place is taken")?);
     let mut installation = MaybeUninit::uninit();

@@ -15,7 +15,7 @@ fn panics(report: &mut Report) -> &mut crate::panics::Panics {
         .iter_mut()
         .find_map(|part| match part {
             Part::Panics {
-                elf: CheckedElf::Runtime,
+                elf: crate::CheckedElf::Runtime,
                 panics,
             } => Some(panics),
             _ => None,
@@ -55,7 +55,7 @@ fn a_gate_whose_verdict_changes_is_named_with_both() {
     let mut head = record();
     let gate = analyzed(&mut head).gates.first_mut().unwrap();
     gate.verdict = Verdict::Refused(crate::Finding::Failed("too deep".into()));
-    let name = format!("{} {}", elf_name(gate.elf), gate.check);
+    let name = format!("{} {}", gate.elf.name(), gate.check);
     let comparison = compare(&base, &head);
     assert!(!comparison.same());
     assert_eq!(comparison.gates.len(), 1);

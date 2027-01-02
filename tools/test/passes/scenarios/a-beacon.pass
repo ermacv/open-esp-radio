@@ -1,0 +1,12 @@
+scenario a-beacon
+of access point
+
+there
+  clients 1 4 15
+  beacons with DTIM 1
+
+# What an access point pays ten times a second with nothing to say.
+go
+  102400 us pass
+  air ends
+  expect a beacon

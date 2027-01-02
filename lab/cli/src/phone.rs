@@ -13,7 +13,9 @@ use oer_lab_records::{
         spectrum::{Emits, Need, Spectrum},
     },
     laptop::{LaptopNetwork, LaptopOperation, SERVED_ADDRESS},
-    phone::{PhoneEchoes, PhoneJoined, PhoneOperation, PhoneWifi},
+    phone::{
+        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneKey, PhoneOperation, PhoneWifi,
+    },
     readiness::{LAPTOP, PHONE, ROUTER},
     router::{
         EchoCount, HeBasicSet, ManagementProtection, PersonalTransition, RouterChannelWidth,
@@ -23,7 +25,7 @@ use oer_lab_records::{
 
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use crate::{Result, laptop::NetworkArg};
 
@@ -37,11 +39,23 @@ pub(crate) struct PhoneCli {
 #[derive(clap::Subcommand)]
 enum PhoneCommand {
     /// Print where the phone's Wi-Fi is as JSON; a network that is not ours
-    /// has no name there. The phone lies on USB, unlocked.
+    /// has no name there. The phone lies on USB.
     State,
+    /// Print the country whose rules the phone's Wi-Fi goes by, as JSON: with one that has no channel 13 its list shows no
+    /// network there.
+    Country,
+    /// The laptop serves a network, and the phone's radio scans for it: what it heard, whatever its settings show.
+    Hears {
+        /// One of 1 to 13; the stand file's else.
+        #[arg(long, value_parser = clap::value_parser!(u8).range(1..=13))]
+        channel: Option<u8>,
+        /// The phone's Wi-Fi goes off and on again before.
+        #[arg(long)]
+        restart_wifi: bool,
+    },
     /// The phone joins the router's network, twenty echoes go each way
     /// and it forgets the network: a line for each. The phone lies on USB,
-    /// unlocked, and nobody works it meanwhile.
+    /// and nobody works it meanwhile.
     Check(CheckArgs),
 }
 
@@ -59,7 +73,7 @@ struct CheckArgs {
     /// The laptop is the access point and not the router.
     #[arg(long, conflicts_with = "restart")]
     laptop: bool,
-    /// The network stops and starts once: the phone leaves it, and joins it again by a tap.
+    /// The network stops and starts once: the phone leaves it, and comes back by itself.
     #[arg(long)]
     restart: bool,
 }
@@ -93,6 +107,21 @@ impl SecurityArg {
             Self::MixedOverriding => mixed(RsnOverriding::With, PersonalTransition::Open),
             Self::MixedOverridingAlone => mixed(RsnOverriding::Alone, PersonalTransition::Open),
             Self::MixedTransitionOver => mixed(RsnOverriding::Without, PersonalTransition::Over),
+        }
+    }
+}
+
+impl SecurityArg {
+    /// By what the phone joins a network of it. It knows nothing of elements that override, and takes SAE where the RSN element
+    /// has it.
+    fn of_the_phone(self, passphrase: String) -> PhoneKey {
+        match self {
+            Self::Wpa2 | Self::Wpa2Offered | Self::Wpa2Required | Self::MixedOverridingAlone => {
+                PhoneKey::Wpa2(passphrase)
+            }
+            Self::Wpa3 | Self::Mixed | Self::MixedOverriding | Self::MixedTransitionOver => {
+                PhoneKey::Wpa3(passphrase)
+            }
         }
     }
 }
@@ -173,8 +202,10 @@ pub(crate) const SENT: usize = SERIES * 10;
 
 /// The first of the channels that the stand file allows the router.
 pub(crate) fn channel() -> Result<u8> {
-    let stand =
-        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
+    let stand = oer_lab_model::Stand::load(
+        &oer_host_os_files::Host,
+        &oer_lab_model::paths::stand_file()?,
+    )?;
     stand
         .router
         .as_ref()
@@ -193,6 +224,50 @@ pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -
             )?;
             let wifi: PhoneWifi = asks(&mut client, PhoneOperation::State)?;
             println!("{}", serde_json::to_string_pretty(&wifi)?);
+            Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+        }
+        PhoneCommand::Country => {
+            let mut client = crate::service::lease(
+                owner,
+                String::from("stand phone country"),
+                vec![Claim::exclusive(PHONE)],
+            )?;
+            let country: PhoneCountry = asks(&mut client, PhoneOperation::Country)?;
+            println!("{}", serde_json::to_string_pretty(&country)?);
+            Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
+        }
+        PhoneCommand::Hears {
+            channel: on,
+            restart_wifi,
+        } => {
+            let channel = match on {
+                Some(channel) => channel,
+                None => channel()?,
+            };
+            oer_lab_fixture::hostapd::build(parent, root)?;
+            let air = Spectrum::wifi(FormatArg::Ht20.over(channel)?, Need::Strict, Emits::Normal);
+            let mut client = crate::service::lease(
+                owner,
+                String::from("stand phone hears"),
+                [Claim::exclusive(PHONE), Claim::exclusive(LAPTOP)]
+                    .into_iter()
+                    .chain(air.claims())
+                    .collect(),
+            )?;
+            if restart_wifi {
+                let () = asks(&mut client, PhoneOperation::RestartWifi)?;
+                println!("the phone's Wi-Fi went off and is on again");
+            }
+            let (ssid, passphrase) = (format!("oer-phone-{}", random(4)?), random(16)?);
+            let network = FormatArg::Ht20.of_the_laptop(channel, SecurityArg::Wpa2.is(), None)?;
+            let running = serves(&mut client, channel, network, &ssid, &passphrase)?;
+            for _ in 0..3 {
+                let heard: PhoneHears =
+                    asks(&mut client, PhoneOperation::Hears { ssid: ssid.clone() })?;
+                println!("{}", serde_json::to_string(&heard)?);
+            }
+            running.cancel()?;
+            running.finish(&mut std::io::sink())?;
             Ok(crate::service::end_lease(&mut client, ExitCode::SUCCESS))
         }
         PhoneCommand::Check(args) => {
@@ -228,13 +303,13 @@ pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -
 
 fn asks<T: serde::de::DeserializeOwned>(client: &mut Client, request: PhoneOperation) -> Result<T> {
     // A person who ends the check ends it before its next step; the lease's end takes the rest back.
-    oer_os_process::check_cancelled()?;
+    oer_host_os_process::check_cancelled()?;
     let answer = crate::service::run(client, Operation::Phone { request })?;
     Ok(serde_json::from_value(answer)?)
 }
 
 fn router(client: &mut Client, request: RouterOperation) -> Result<serde_json::Value> {
-    oer_os_process::check_cancelled()?;
+    oer_host_os_process::check_cancelled()?;
     crate::service::run(client, Operation::Router { request })
 }
 
@@ -242,14 +317,14 @@ fn router(client: &mut Client, request: RouterOperation) -> Result<serde_json::V
 fn until(
     client: &mut Client,
     longest: std::time::Duration,
-    holds: impl Fn(&PhoneWifi) -> bool,
+    mut holds: impl FnMut(&PhoneWifi) -> bool,
 ) -> Result<std::time::Duration> {
     let began = std::time::Instant::now();
     while !holds(&asks(client, PhoneOperation::State)?) {
         if began.elapsed() > longest {
             return Err(format!("the phone did not say so in {} s", longest.as_secs()).into());
         }
-        oer_os_process::sleep(std::time::Duration::from_secs(1))?;
+        oer_host_os_process::sleep(std::time::Duration::from_secs(1))?;
     }
     Ok(began.elapsed())
 }
@@ -281,18 +356,21 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
                         RouterCoexistence::Heeded { scan_seconds }
                     }),
                 forward_host: None,
+                told: None,
             },
         )?;
         println!("network: {:?}, {profile}", args.security);
         None
     };
-    let join = || PhoneOperation::Join {
-        ssid: ssid.clone(),
-        passphrase: Some(passphrase.clone()),
-    };
-    let joined: PhoneJoined = asks(client, join())?;
+    let joined: PhoneJoined = asks(
+        client,
+        PhoneOperation::Join {
+            ssid: ssid.clone(),
+            by: args.security.of_the_phone(passphrase.clone()),
+        },
+    )?;
     println!(
-        "joined: {:?} at {} MHz, {} ms from the tap to the address",
+        "joined: {:?} at {} MHz, {} ms from the offer to the address",
         joined.link.security, joined.link.frequency_mhz, joined.took_ms
     );
     let mut address = joined
@@ -304,17 +382,21 @@ fn check(client: &mut Client, channel: u8, args: &CheckArgs) -> Result<bool> {
         // The phone notices some time later. What comes back has first to be gone.
         let left = until(client, NOTICES, |wifi| !matches!(wifi, PhoneWifi::Ours(_)))?;
         router(client, RouterOperation::StartAccessPoint)?;
-        // It may be on its owner's network by now, which it prefers: ours is tapped again, and asks for nothing.
-        let again: PhoneJoined = asks(client, join())?;
+        // The offer stands, and nobody asks it to come back.
+        let mut again = None;
+        let took = until(client, NOTICES, |wifi| match wifi {
+            PhoneWifi::Ours(link) => {
+                again = link.address;
+                again.is_some()
+            }
+            PhoneWifi::Off | PhoneWifi::Nowhere | PhoneWifi::Another => false,
+        })?;
         println!(
-            "stopped and started: the phone left {} s behind the stop, and was back {} ms behind a tap",
+            "stopped and started: the phone left {} s behind the stop, and came back by itself {} s behind the start",
             left.as_secs(),
-            again.took_ms
+            took.as_secs()
         );
-        address = again
-            .link
-            .address
-            .ok_or("the phone joined again without an address")?;
+        address = again.ok_or("the phone joined again without an address")?;
     }
     let mut from_the_phone = Vec::new();
     for _ in 0..SERIES {

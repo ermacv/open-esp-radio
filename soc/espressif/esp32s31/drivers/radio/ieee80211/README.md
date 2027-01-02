@@ -1,6 +1,6 @@
 # oer-soc-espressif-esp32s31-drivers-radio-ieee80211
 
-The ESP32-S31 Wi-Fi driver over the HAL, which fulfils the lower MAC's
+The ESP32-S31 Wi-Fi driver over its unit, which fulfils the lower MAC's
 contract: its receive side over the receive
 ring, its transmit device (`transmit`), the map of the port's keys to the entries of the
 MAC's key table (`transmit::entries`) and the MAC's run (`run`).
@@ -21,7 +21,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   ended before the ring's end. The reason stands until a walk is made. The
   service of a round walks always: the end of a removed key's doubt stands on it.
 - **An anomaly of the walk** is kept by the server, which serves nothing after it and asks for the
-  port's stop. The stop's outcome tells it (`RingOutcome`).
+  port's stop. It hands the anomaly over once, to the port's record.
 - **The ring's path runs without the cache**, code and state, so that a walk waits for nothing that
   the engine or the network did to it. Its functions are `#[uncached]`: the link places them and all
   that they reach in SRAM, or is refused with the path. Its state is taken by its type alone
@@ -53,11 +53,16 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   leaving out what it does not want (HE, 40 MHz, a rate) and by its buffers' figures; a port over a set
   that names more does not build, and the error names the first such thing. A form that no run has shown
   over the MAC's queues is not in it.
+- **Sealed Data without a key** comes up where an access point's rule asks for it: the MAC writes its first 28 octets in a
+  state of their own, of which the port takes the header. Any other rule leaves the MAC to drop it.
 - **The HE state** (`he`) goes to the MAC in the vendor's order, but for a padding of each constellation's
   own and a leave that writes the start's values (the pairs `he-packet-padding` and `he-leave`). An
   association's color is always its response's; the vendor's own rule is read and was not run.
 - **The port's life** (`life`) has two things. `Needs` joins those that ask for a
   stop (the ring's server, the transmit device, the session, the MAC's handler) into the contract's one signal, which stands until its answer.
+  Beside it lies the port's one record of them (`StopRecord`, `Port::own_stops`): how many stops it asked for itself since
+  its parts were made, and what each of the four saw at the last, apart from the others, so that two at once are both told.
+  It outlives the runs behind it. Nothing is decided by it; an application reads it with what the radio counts.
   `Rights` makes the contract's rights: the radio is said to be stopped for a MAC at
   its reset, which is lent to the call, or for one that never came.
 - **The MAC bank's handler** (`wifi_interrupt`) samples STATUS,
@@ -134,13 +139,16 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
   frames' programs, and the MAC's words, which `PreparedMac::open` and `RunQuiet::resume` write
   before the MAC runs there.
 - **The radio's life** (`wifi/radio.rs`) is one state, and a right of the contract names where its poll
-  drives it: a start to a run, a stop to rest, a move to its channel. A poll goes on from whatever it
+  drives it: a start to a run, a stop to rest, a move to its channel, a sleep to RF closed, a waking to a run. A poll goes on from whatever it
   finds, so none waits for nobody. A move leaves the MAC alone until the last chain has its end, by the
   air, by its queue's timeout or at its bound; one that has no end before the MAC's reset fails it.
+  A sleep makes the MAC quiet as a move does, has the session close RF and leaves the MAC quiet; its timers go on. A waking
+  has RF opened, the same channel tuned anew, as the board was shown to hear by
+  (`HW_S31_RF_CLOSED_UNDER_A_QUIET_MAC_20270102`), and the MAC resumed.
 - **The link** (`link`) is what the port asks of the radio's session, on the
-  level below: its MAC, a channel, the halted MAC's reset, and the MAC sent home.
-  Each question is an exchange of its own. Where the session's future is let go with one, a start and a
-  move end by it (`NoRadio::LetGo`, the channel's failure), and the MAC stays the port's, which asks
+  level below: its MAC, a channel, RF closed or woken, the halted MAC's reset, and the MAC sent home.
+  Each question is an exchange of its own. Where the session's future is let go with one, a start, a
+  move, a sleep and a waking end by it (`NoRadio::LetGo`, the channel's or RF's failure), and the MAC stays the port's, which asks
   for its reset and for its home again. The session's one indication, that a
   stop is needed, is a latch the port empties when it asks for its MAC.
 - **The receive header** (`received`) is the port's to read: how a frame was
@@ -180,7 +188,7 @@ MAC's key table (`transmit::entries`) and the MAC's run (`run`).
 
 The crate names no executor and no hart. Its code
 builds and is tested on the host over a scripted ring (`ServedRing`). The
-HAL's ring implements `ServedRing` (`HalRing`); a port publishes and releases it itself as
+unit's ring implements `ServedRing` (`HalRing`); a port publishes and releases it itself as
 `PublishedRing` (`OwnRing`, at rest `RingRest`).
 
 ## Wi-Fi's level

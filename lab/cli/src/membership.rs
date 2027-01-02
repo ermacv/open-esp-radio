@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use oer_host_os_process::Parent;
 use oer_lab_client::{
     client::{Client, Event, Running},
     protocol::Operation,
@@ -22,11 +23,10 @@ use oer_lab_records::{
     readiness::{LAPTOP, ROUTER},
     router::{EchoCount, RouterCoexistence, RouterOperation, RouterSecurity, RsnOverriding},
     station::{
-        ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationProfile,
-        StationSecurity,
+        ACCESS_POINT_OVER_THE_ROUTER, StationAddress, StationJoined, StationLeft, StationPower,
+        StationProfile, StationSecurity, StationTells,
     },
 };
-use oer_os_process::Parent;
 
 use crate::{
     Result,
@@ -101,7 +101,7 @@ fn end(running: Running) -> Result<serde_json::Value> {
 fn echoes(client: &mut Client, ping: impl Fn(EchoCount) -> Operation) -> Result<Vec<u32>> {
     let mut all = Vec::new();
     for _ in 0..SERIES {
-        oer_os_process::check_cancelled()?;
+        oer_host_os_process::check_cancelled()?;
         all.extend(answered(&crate::service::run(
             client,
             ping(EchoCount::Ten),
@@ -161,6 +161,8 @@ pub(crate) fn check(
         } else {
             StationAddress::Dhcp
         },
+        power: StationPower::Awake,
+        tells: StationTells::Events,
     };
     let whole = match joins {
         Joins::TheLaptop(password) => {
@@ -176,6 +178,7 @@ pub(crate) fn check(
                         security: args.security.is(),
                         coexistence: RouterCoexistence::Ignored,
                         forward_host: None,
+                        told: None,
                     },
                 },
             )?;

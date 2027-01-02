@@ -20,7 +20,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     BssChannel, Ieee80211Capabilities, SignalMetadata,
 };
 use oer_protocols_ieee80211_core_arbiter::{
-    AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterEnd, MoveOrder,
+    AccessPointCommand, AccessPointFact, Arbiter, ArbiterAction, ArbiterEnd, MoveDone, MoveOrder,
 };
 use oer_protocols_ieee80211_core_datapath::engine::{
     AccessPointTickets, Announced, BssCommand, BssEnd, ClientCommand, ClientEnd,
@@ -32,7 +32,7 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint, AccessPointPermits, AccessPointTypes, ApAction, ApDrop, ApLeaveCause, ApLent,
     ApNotServing, ApNotice, ApReceived, ApStartRefused,
 };
-use oer_protocols_ieee80211_core_roles_ap::profile::{ApProfile, ApServes};
+use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
 use oer_protocols_ieee80211_core_security_rsn::sae::responder::ResponderAsker;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_wire::channel::Channel;
@@ -42,10 +42,7 @@ use oer_protocols_radio_contracts_installation::PoolPath;
 use crate::failing::RadioFailure;
 use crate::permission::{Asked, Permission, kind};
 use crate::retry::{Failed, RetryPolicy, Tries, Wish};
-use crate::{
-    AllHome, Arbitrated, Controller, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants,
-    stays,
-};
+use crate::{AllHome, Arbitrated, Lent, On, PortChannel, Roles, Sealed, Stays, Step, Wants, stays};
 
 type BssTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Bss;
 type ClientTicket<T> = <<T as AccessPointTypes>::Tickets as AccessPointTickets>::Client;
@@ -63,11 +60,31 @@ pub struct AccessPointPolicy<K: 'static> {
 /// What the application asks of an access point.
 #[must_use = "a command holds its permission"]
 #[derive(Debug)]
-pub enum AccessPointAsk<'id> {
-    /// The network of its profile is to run.
-    Start(Permission<'id, kind::Start>),
+pub enum AccessPointAsk<'a, 'id, const CLIENTS: usize> {
+    /// This network is to run. What it has is a copy.
+    Start(Permission<'id, kind::Start>, &'a ApProfile<CLIENTS>),
     /// No network is to run. It is taken in every state.
     Stop(Permission<'id, kind::Stop>),
+    /// The client of this address is to go.
+    Remove(Permission<'id, kind::Remove>, IndividualAddress),
+}
+
+/// A command of an access point by its kind, with the permission that it was asked by.
+#[must_use = "it holds a permission"]
+#[derive(Debug)]
+pub enum AccessPointAsked<'id> {
+    Start(Permission<'id, kind::Start>),
+    Stop(Permission<'id, kind::Stop>),
+    Remove(Permission<'id, kind::Remove>),
+}
+
+/// What a removal came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Removed {
+    /// The client leaves: [`AccessPointTold::Left`] follows, as it is told of its end, for which one that sleeps is waited for.
+    Leaves,
+    /// No client has the address, or it leaves already.
+    NotThere,
 }
 
 /// Its permissions, as its controller is made.
@@ -76,21 +93,20 @@ pub enum AccessPointAsk<'id> {
 pub struct AccessPointPermissions<'id> {
     pub start: Permission<'id, kind::Start>,
     pub stop: Permission<'id, kind::Stop>,
+    pub remove: Permission<'id, kind::Remove>,
 }
 
 /// A command that was not taken: it comes back, and nothing changed.
 #[must_use = "the refused command holds its permission"]
 #[derive(Debug)]
 pub struct AccessPointRefused<'id> {
-    pub ask: AccessPointAsk<'id>,
+    pub ask: AccessPointAsked<'id>,
     pub why: AccessPointRefusal,
 }
 
 /// Why it was not.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AccessPointRefusal {
-    /// No profile names a network.
-    NoNetwork,
     /// The network runs already.
     Serves,
     /// The controller shuts down.
@@ -131,6 +147,8 @@ pub enum AccessPointTold<'id, const CLIENTS: usize> {
     Started(Permission<'id, kind::Start>, Started),
     /// Its Stop ended: no network runs.
     Stopped(Permission<'id, kind::Stop>),
+    /// Its Remove was taken, and came to this.
+    Removed(Permission<'id, kind::Remove>, Removed),
     /// The network runs again, on this channel.
     Serves(Channel),
     /// The network is over, and the policy makes another from then on.
@@ -226,16 +244,18 @@ enum Switch<C> {
     Asked(C),
     /// They were.
     Told(C, Announced),
+    /// The radio goes there with the network.
+    Goes(C),
 }
 
 /// The machine from one run of the radio to the next.
-enum Life<T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
+enum Life<'p, T: AccessPointTypes, K: 'static, const CLIENTS: usize> {
     /// It serves the present run, or is ready for the next one.
     Lives,
     /// The last run is over.
     Ends,
     /// It begins no more.
-    Gone(AccessPointPermits<T, K, CLIENTS>),
+    Gone(Occupied<'p, AccessPointPermits<T, K, CLIENTS>>),
 }
 
 /// What failed.
@@ -267,12 +287,13 @@ enum News {
 /// What an access point's side is made of.
 pub struct AccessPointParts<
     'r,
+    'p,
     T: AccessPointTypes,
     K: 'static,
     const CLIENTS: usize,
     const EXCHANGES: usize,
 > {
-    pub machine: Occupied<'r, AccessPoint<'r, T, K, CLIENTS, EXCHANGES>>,
+    pub machine: Occupied<'r, AccessPoint<'r, 'p, T, K, CLIENTS, EXCHANGES>>,
     pub policy: AccessPointPolicy<K>,
 }
 
@@ -280,6 +301,7 @@ pub struct AccessPointParts<
 /// `Path`.
 pub struct AccessPointAlone<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: 'static,
@@ -288,24 +310,25 @@ pub struct AccessPointAlone<
     const CLIENTS: usize,
     const EXCHANGES: usize,
 > {
-    machine: Occupied<'r, AccessPoint<'r, T, K, CLIENTS, EXCHANGES>>,
-    side: Side<'id, K>,
-    life: Life<T, K, CLIENTS>,
+    machine: Occupied<'r, AccessPoint<'r, 'p, T, K, CLIENTS, EXCHANGES>>,
+    side: Side<'id, K, CLIENTS>,
+    life: Life<'p, T, K, CLIENTS>,
     of: PhantomData<fn() -> (M, Path)>,
 }
 
 /// What the controller holds of an access point beside its machine.
-struct Side<'id, K: 'static> {
+struct Side<'id, K: 'static, const CLIENTS: usize> {
     policy: AccessPointPolicy<K>,
-    wish: Wish,
+    wish: Wish<ApProfile<CLIENTS>>,
     stands: Stands<BssChannel<K>>,
     switch: Switch<BssChannel<K>>,
     start: Asked<'id, kind::Start, Started>,
     stop: Asked<'id, kind::Stop, ()>,
+    remove: Asked<'id, kind::Remove, Removed>,
     owes: Owes,
 }
 
-impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
+impl<'id, K: Ieee80211Capabilities, const CLIENTS: usize> Side<'id, K, CLIENTS> {
     fn out(&mut self) -> Stands<BssChannel<K>> {
         core::mem::replace(&mut self.stands, Stands::Idle)
     }
@@ -331,12 +354,15 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
     }
 
     /// Whatever is told next.
-    fn tells<const CLIENTS: usize>(&mut self) -> Option<AccessPointTold<'id, CLIENTS>> {
+    fn tells(&mut self) -> Option<AccessPointTold<'id, CLIENTS>> {
         if let Some((permission, end)) = self.start.told() {
             return Some(AccessPointTold::Started(permission, end));
         }
         if let Some((permission, ())) = self.stop.told() {
             return Some(AccessPointTold::Stopped(permission));
+        }
+        if let Some((permission, end)) = self.remove.told() {
+            return Some(AccessPointTold::Removed(permission, end));
         }
         match core::mem::replace(&mut self.owes, Owes::Nothing) {
             Owes::Nothing => None,
@@ -350,7 +376,7 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
     }
 
     /// What the machine said: it is told on, or changes where the network stands.
-    fn noticed<Path: PoolPath, const CLIENTS: usize>(
+    fn noticed<Path: PoolPath>(
         &mut self,
         now: Instant,
         on: On,
@@ -461,6 +487,7 @@ impl<'id, K: Ieee80211Capabilities> Side<'id, K> {
 
 impl<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
@@ -468,13 +495,8 @@ impl<
     Path: PoolPath,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
+> AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
-    /// Name the network of the next start, in place of the last one.
-    pub(crate) fn names(&mut self, profile: &ApProfile<CLIENTS>) -> Result<(), ApServes> {
-        self.machine.set_profile(profile)
-    }
-
     /// Say to the arbiter what the wish needs now, and start what it said to. Whether anything changed.
     fn asks<R: RandomSource>(
         &mut self,
@@ -491,7 +513,7 @@ impl<
         if on != On::Runs {
             return false;
         }
-        let (stands, changed) = match (side.out(), side.wish) {
+        let (stands, changed) = match (side.out(), &side.wish) {
             (Stands::Idle, Wish::Up { at: Tries::Now, .. }) => {
                 arbiter.want_access_point(now, side.policy.on);
                 (Stands::Awaits, true)
@@ -514,8 +536,9 @@ impl<
                 arbiter.unwant_access_point();
                 (Stands::Stops(Behind::Nothing), true)
             }
-            (Stands::Starts(to), Wish::Up { .. }) => {
-                match self.machine.start(to, arbiter.beacon_interval(), random) {
+            (Stands::Starts(to), Wish::Up { network, .. }) => {
+                let interval = arbiter.beacon_interval();
+                match self.machine.start(network, to, interval, random) {
                     Ok(()) => (Stands::Comes(to), true),
                     Err(why) => {
                         arbiter.access_point(AccessPointFact::Stopped);
@@ -577,7 +600,7 @@ impl<
 
     /// Where the radio is to go with the network: as its clients were told.
     pub(crate) fn moves(
-        &self,
+        &mut self,
         to: BssChannel<K>,
         at: Instant,
     ) -> Arbitrated<PortChannel<BssChannel<K>>> {
@@ -588,17 +611,21 @@ impl<
                 let go = BssMove::new(announced, not_after, |_| {
                     Ok::<_, Infallible>(to.supported())
                 });
+                self.side.switch = Switch::Goes(to);
                 match go {
                     Ok(go) => Arbitrated::Moves(Move::Bss(go)),
                 }
             }
-            Switch::Told(..) | Switch::Asked(_) | Switch::Nothing => Arbitrated::StaysHere,
+            Switch::Told(..) | Switch::Asked(_) | Switch::Goes(_) | Switch::Nothing => {
+                Arbitrated::StaysHere
+            }
         }
     }
 }
 
 impl<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
@@ -606,7 +633,7 @@ impl<
     Path: PoolPath,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
+> AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
     /// The radio did not start for the roles.
     pub(crate) fn radio_failed(
@@ -664,7 +691,7 @@ impl<
             return Step::Again;
         }
         let Self { machine, side, .. } = self;
-        let notice = match machine.poll_action(now, engines) {
+        let notice = match machine.poll_action(now, ApLent { engines, random }) {
             None => return Step::Rests,
             Some(ApAction::Bss(command)) => {
                 return Step::Orders(AccessPointOrder::Bss(command));
@@ -702,12 +729,13 @@ type StepOf<'a, 'id, T, K, const CLIENTS: usize> =
     Step<AccessPointOrder<T, K, CLIENTS>, AccessPointTold<'id, CLIENTS>, Asks<'a, T>>;
 
 impl<T: AccessPointTypes, K, M, Path, const CLIENTS: usize, const EXCHANGES: usize> Sealed
-    for AccessPointAlone<'_, '_, T, K, M, Path, CLIENTS, EXCHANGES>
+    for AccessPointAlone<'_, '_, '_, T, K, M, Path, CLIENTS, EXCHANGES>
 {
 }
 
 impl<
     'r,
+    'p,
     'id,
     T: AccessPointTypes,
     K: Ieee80211Capabilities,
@@ -715,12 +743,12 @@ impl<
     Path: PoolPath,
     const CLIENTS: usize,
     const EXCHANGES: usize,
-> Roles<'id> for AccessPointAlone<'r, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
+> Roles<'id> for AccessPointAlone<'r, 'p, 'id, T, K, M, Path, CLIENTS, EXCHANGES>
 {
-    type Parts = AccessPointParts<'r, T, K, CLIENTS, EXCHANGES>;
+    type Parts = AccessPointParts<'r, 'p, T, K, CLIENTS, EXCHANGES>;
     type Channel = BssChannel<K>;
     type ArbiterPath = Path;
-    type Ask = AccessPointAsk<'id>;
+    type Ask<'a> = AccessPointAsk<'a, 'id, CLIENTS>;
     type Refused = AccessPointRefused<'id>;
     type Permissions = AccessPointPermissions<'id>;
     type Told = AccessPointTold<'id, CLIENTS>;
@@ -735,7 +763,7 @@ impl<
     type Completion = (Completion<ResponderAsker>, T::Curve);
     /// What its machine drops it answers to who gave it, and it has nothing else to say.
     type Event = Infallible;
-    type Permits = AccessPointPermits<T, K, CLIENTS>;
+    type Permits = Occupied<'p, AccessPointPermits<T, K, CLIENTS>>;
 
     fn of(parts: Self::Parts) -> Self {
         let AccessPointParts { machine, policy } = parts;
@@ -748,6 +776,7 @@ impl<
                 switch: Switch::Nothing,
                 start: Asked::Nothing,
                 stop: Asked::Nothing,
+                remove: Asked::Nothing,
                 owes: Owes::Nothing,
             },
             life: Life::Lives,
@@ -759,34 +788,42 @@ impl<
         AccessPointPermissions {
             start: Permission::new(),
             stop: Permission::new(),
+            remove: Permission::new(),
         }
     }
 
-    fn command(
-        &mut self,
-        ask: AccessPointAsk<'id>,
-        life: Stays,
-    ) -> Result<(), AccessPointRefused<'id>> {
-        let serves = matches!(self.side.stands, Stands::Serves) && self.side.wish != Wish::Down;
+    fn command(&mut self, ask: Self::Ask<'_>, life: Stays) -> Result<(), AccessPointRefused<'id>> {
+        let serves = matches!(self.side.stands, Stands::Serves) && !self.side.wish.is_down();
         let why = match &ask {
             _ if life == Stays::ShutsDown => Some(AccessPointRefusal::ShutsDown),
-            AccessPointAsk::Start(_) if !self.machine.has_profile() => {
-                Some(AccessPointRefusal::NoNetwork)
+            AccessPointAsk::Start(..) if serves => Some(AccessPointRefusal::Serves),
+            AccessPointAsk::Start(..) | AccessPointAsk::Stop(_) | AccessPointAsk::Remove(..) => {
+                None
             }
-            AccessPointAsk::Start(_) if serves => Some(AccessPointRefusal::Serves),
-            AccessPointAsk::Start(_) | AccessPointAsk::Stop(_) => None,
         };
         if let Some(why) = why {
+            let ask = match ask {
+                AccessPointAsk::Start(permission, _) => AccessPointAsked::Start(permission),
+                AccessPointAsk::Stop(permission) => AccessPointAsked::Stop(permission),
+                AccessPointAsk::Remove(permission, _) => AccessPointAsked::Remove(permission),
+            };
             return Err(AccessPointRefused { ask, why });
         }
         match ask {
-            AccessPointAsk::Start(permission) => {
+            AccessPointAsk::Start(permission, network) => {
                 self.side.start.asks(permission);
-                self.side.wish = Wish::UP;
+                self.side.wish = Wish::up(network.duplicate());
             }
             AccessPointAsk::Stop(permission) => {
                 self.side.stop.asks(permission);
                 self.goes_down();
+            }
+            AccessPointAsk::Remove(permission, client) => {
+                self.side.remove.asks(permission);
+                self.side.remove.ends(match self.machine.remove(client) {
+                    Ok(()) => Removed::Leaves,
+                    Err(ApNotServing) => Removed::NotThere,
+                });
             }
         }
         Ok(())
@@ -820,9 +857,9 @@ impl<
             }
             // There is no station: it is told nothing, and nothing goes away for it.
             ArbiterAction::Station(_) => Arbitrated::Taken,
-            ArbiterAction::Move(MoveOrder::Absence { .. } | MoveOrder::Widens { .. }) => {
-                Arbitrated::StaysHere
-            }
+            ArbiterAction::Move(
+                MoveOrder::Absence { .. } | MoveOrder::Widens { .. } | MoveOrder::Sleep { .. },
+            ) => Arbitrated::StaysHere,
             ArbiterAction::Move(MoveOrder::Bss { to, at }) => self.moves(to, at),
             ArbiterAction::Move(MoveOrder::Home { to, from }) => Arbitrated::Moves(stays(to, from)),
         }
@@ -842,7 +879,7 @@ impl<
                 self.machine
                     .receive(now, frame, evidence, ApLent { engines, random })
             }
-            AccessPointUnit::Stranger(address) => self.machine.stranger(address),
+            AccessPointUnit::Stranger(address) => self.machine.stranger(now, address),
         };
         match received {
             ApReceived::Taken => Ok(()),
@@ -874,12 +911,23 @@ impl<
             .min()
     }
 
+    fn moved(&mut self, done: MoveDone) {
+        let Switch::Goes(to) = self.side.switch else {
+            return;
+        };
+        self.side.switch = Switch::Nothing;
+        // A network that is to stop says that instead.
+        if let (MoveDone::Moved, Stands::Serves) = (done, &self.side.stands) {
+            self.side.owes = Owes::Tells(News::Serves(to.channel()));
+        }
+    }
+
     fn not_started(&mut self, now: Instant, on: On, why: Unreached) {
         self.radio_failed(now, on, AccessPointFailure::Radio(why), Beside::Rests);
     }
 
     fn radio_off(&mut self, why: RadioFailure) {
-        if self.side.wish == Wish::Down {
+        if self.side.wish.is_down() {
             return;
         }
         self.side.wish = Wish::Down;
@@ -897,7 +945,7 @@ impl<
     }
 
     fn wants(&self) -> Wants<BssChannel<K>> {
-        match (&self.side.stands, self.side.wish, &self.life) {
+        match (&self.side.stands, &self.side.wish, &self.life) {
             (Stands::Idle, Wish::Up { at: Tries::Now, .. }, _) => Wants::Run(self.side.policy.on),
             (Stands::Idle, Wish::Down, Life::Lives) => Wants::Nothing,
             (Stands::Idle, Wish::Down, Life::Gone(_)) => Wants::Gone(AllHome(())),
@@ -947,7 +995,7 @@ impl<
 
     fn begins_no_more(&mut self) {
         if let Life::Ends = self.life
-            && self.side.wish == Wish::Down
+            && self.side.wish.is_down()
             && let Stands::Idle = self.side.stands
             && let Some(permits) = self.machine.give()
         {
@@ -963,27 +1011,5 @@ impl<
                 None
             }
         }
-    }
-}
-
-impl<
-    'id,
-    T: AccessPointTypes,
-    K: Ieee80211Capabilities,
-    M: SignalMetadata,
-    Path: PoolPath,
-    L,
-    D,
-    const CLIENTS: usize,
-    const EXCHANGES: usize,
-> Controller<'_, 'id, AccessPointAlone<'_, 'id, T, K, M, Path, CLIENTS, EXCHANGES>, L, D>
-{
-    /// Name the network of the next start; its machine keeps a copy of `profile`.
-    ///
-    /// # Errors
-    ///
-    /// The network runs, or its last run is not over ([`AccessPoint::set_profile`]).
-    pub fn set_profile(&mut self, profile: &ApProfile<CLIENTS>) -> Result<(), ApServes> {
-        self.roles.names(profile)
     }
 }

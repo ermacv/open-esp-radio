@@ -22,7 +22,7 @@
 //!   per clock gate or reset link on the part holding the field's word;
 //! - the irreducible policy items ([`irreducible`]): whole-word images,
 //!   proven write-one-to-clear acknowledgements, interrupt snapshots and
-//!   writes with sourced whole-word bits; every other transaction is HAL
+//!   writes with sourced whole-word bits; every other transaction is a block's
 //!   code over the accessors;
 //! - the analog-I2C dictionary ([`analog`]): block codes, routes, byte
 //!   addresses, fields and register facts;
@@ -33,7 +33,7 @@
 //! own byte accesses; a 16-bit register has its register module but no
 //! owner accessor: a part that reaches one is refused. Analog-I2C types
 //! have no owners: their bytes are reached through
-//! the HAL's analog host.
+//! the analog bus's host.
 
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -101,7 +101,7 @@ fn narrowings_of<'m>(
         let Some(of) = model.instances().iter().find(|of| of.name == instance) else {
             return Err(Error::new(entity, "it names no instance"));
         };
-        if of.block_type != type_name {
+        if of.block.type_name() != Some(type_name) {
             continue;
         }
         let known = model
@@ -165,7 +165,7 @@ fn render_parts(model: &ChipModel, policy: &ChipPolicy) -> Result<(String, Strin
             .instances()
             .iter()
             .find(|candidate| candidate.name == instance)
-            .map(|candidate| candidate.block_type.as_str())
+            .and_then(|candidate| candidate.block.type_name())
             .ok_or_else(|| Error::new(entity, format!("{instance} is no instance")))?;
         let template = plans
             .get_mut(block)
@@ -370,10 +370,10 @@ fn render_clock_sources(output: &mut String, model: &ChipModel) {
 fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&str, TypePlan<'_>>) {
     output.push_str("/// The MMIO instances of the root: their types, bases and interrupt sources.\npub mod instances {\n");
     for instance in model.instances() {
-        let of = match (
-            plans.get(instance.block_type.as_str()),
-            model.units().get(&instance.block_type),
-        ) {
+        let Some(type_name) = instance.block.type_name() else {
+            continue;
+        };
+        let of = match (plans.get(type_name), model.units().get(type_name)) {
             (Some(plan), _) => format!("super::{}", plan.module),
             (None, Some(placed)) => placed.module(),
             (None, None) => continue,
@@ -384,7 +384,7 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
              pub mod {} {{\n/// The instance's base address.\npub const BASE: usize = 0x{:x};\n\
              /// The bytes of the instance's window.\npub const SIZE: usize = 0x{:x};\n",
             instance.name,
-            instance.block_type,
+            type_name,
             instance.sources.join(", "),
             names::ident(&names::snake(&instance.name)),
             instance.base,
@@ -420,7 +420,7 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
         );
         if model
             .units()
-            .get(&instance.block_type)
+            .get(type_name)
             .is_some_and(|placed| placed.unit.addresses_memory())
         {
             let _ = writeln!(
@@ -430,7 +430,7 @@ fn render_instances(output: &mut String, model: &ChipModel, plans: &BTreeMap<&st
                 names::camel(&instance.name)
             );
         }
-        if let Some(placed) = model.units().get(&instance.block_type)
+        if let Some(placed) = model.units().get(type_name)
             && !placed.unit.outputs().is_empty()
         {
             let _ = writeln!(

@@ -97,12 +97,17 @@ impl Failures {
 }
 
 /// What the application wants of a role.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Wish {
+#[derive(Debug)]
+pub(crate) enum Wish<N> {
     /// Nothing.
     Down,
-    /// It is to run, `failures` behind it, and is tried `at` this.
-    Up { failures: Failures, at: Tries },
+    /// It is to run with `network`, `failures` behind it, and is tried `at` this. Each attempt is lent the network, so there
+    /// is none without one.
+    Up {
+        network: N,
+        failures: Failures,
+        at: Tries,
+    },
 }
 
 /// When a role is tried.
@@ -114,12 +119,19 @@ pub(crate) enum Tries {
     From(Instant),
 }
 
-impl Wish {
-    /// To run, from the first attempt on.
-    pub(crate) const UP: Self = Self::Up {
-        failures: Failures::NONE,
-        at: Tries::Now,
-    };
+impl<N> Wish<N> {
+    /// To run with `network`, from the first attempt on.
+    pub(crate) const fn up(network: N) -> Self {
+        Self::Up {
+            network,
+            failures: Failures::NONE,
+            at: Tries::Now,
+        }
+    }
+
+    pub(crate) const fn is_down(&self) -> bool {
+        matches!(self, Self::Down)
+    }
 
     /// Whether the pause of a role that failed is over at `now`; then it is tried.
     pub(crate) fn is_due(&mut self, now: Instant) {
@@ -132,12 +144,12 @@ impl Wish {
     }
 
     /// When a pause ends.
-    pub(crate) const fn deadline(self) -> Option<Instant> {
+    pub(crate) const fn deadline(&self) -> Option<Instant> {
         match self {
             Self::Up {
                 at: Tries::From(from),
                 ..
-            } => Some(from),
+            } => Some(*from),
             Self::Down | Self::Up { at: Tries::Now, .. } => None,
         }
     }
@@ -162,6 +174,7 @@ impl Wish {
         let Self::Up {
             failures,
             at: at @ Tries::Now,
+            ..
         } = self
         else {
             return Failed::Counted;

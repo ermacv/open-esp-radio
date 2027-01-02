@@ -1,0 +1,9 @@
+scenario sent-to-a-sleeper
+of access point
+
+go
+  client 1 sleeps
+  program sends 8 datagrams to client 1
+  expect the air is empty
+  client 1 wakes
+  air ends

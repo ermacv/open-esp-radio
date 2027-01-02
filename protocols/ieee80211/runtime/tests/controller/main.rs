@@ -24,13 +24,14 @@ use oer_protocols_ieee80211_testing_radios::network::{NETWORK_ON, Network, REPEA
 use oer_protocols_ieee80211_testing_radios::own;
 use oer_protocols_ieee80211_testing_radios::rules::Seen;
 use oer_protocols_ieee80211_testing_radios::stand::{
-    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, failing, ms, retry,
-    shows,
+    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, PowerSave, STEADY, Shown, Told, failing,
+    ms, retry, shows,
 };
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
 /// More than the failures that a search makes: each spends one attempt.
 static ENOUGH: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(4).unwrap()));
+static ONCE: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::MIN));
 static TWICE: RetryPolicy = retry(Attempts::AtMost(NonZeroU16::new(2).unwrap()));
 /// The same with a pause in which a test may do something.
 static SLOWLY: RetryPolicy = match RetryPolicy::new(RetryPolicyValues {
@@ -63,6 +64,7 @@ fn runs_on(radio: &'static RadioPolicy, policy: &'static RetryPolicy, script: &[
             ether: None,
             silence: FOREVER,
             talks: 0,
+            power_save: PowerSave::Awake,
         })
     };
     let is = |shown: &Shown| {
@@ -361,14 +363,16 @@ fn a_connect_begins_the_attempts_anew() {
     assert_eq!(shown.told, [Told::Linked, refused]);
 }
 
-/// The attempts go on with the network that was named last, in a pause between two of them too, and a run
-/// that ended keeps it.
+/// A Connect to a network that is nowhere ends by a Disconnect alone, and the next one is to another: the attempts behind it
+/// are for that, and a run that ended keeps it.
 #[test]
-fn the_attempts_are_for_the_network_named_last() {
+fn the_attempts_are_for_the_network_of_the_last_connect() {
     let script = [
         Do::Names(false),
         Do::Connect,
+        Do::Disconnect,
         Do::Names(true),
+        Do::Connect,
         Do::Waits(1_000),
         Do::Stops,
     ];
@@ -376,7 +380,51 @@ fn the_attempts_are_for_the_network_named_last() {
         after: BEHIND_A_LINK,
     };
     let told = runs(&ENDLESS, &script).told;
-    assert_eq!(told, [Told::Linked, interrupted, Told::LinkedAgain]);
+    let behind = [Told::Linked, interrupted, Told::LinkedAgain];
+    let [replaced, disconnected, linked @ ..] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(
+        (replaced, disconnected),
+        (&Told::Replaced, &Told::Disconnected)
+    );
+    assert_eq!(linked, behind);
+}
+
+/// Right behind the end of a Disconnect, and behind a station that was given up, a Connect is taken, to another network too:
+/// what the machine has left to do of the last one is waited for, and is no failure.
+#[test]
+fn a_connect_behind_an_end_is_taken_to_another_network() {
+    let given_up = [Do::Names(false), Do::Connect, Do::Names(true), Do::Connect];
+    let shown = runs(&ONCE, &given_up);
+    assert!(
+        matches!(shown.told[..], [Told::GivenUp(_), Told::Linked]),
+        "{:?}",
+        shown.told
+    );
+    let left = [
+        Do::Connect,
+        Do::Disconnect,
+        Do::Names(false),
+        Do::Connect,
+        Do::Names(true),
+        Do::Connect,
+    ];
+    let shown = runs(&ONCE, &left);
+    let told = &shown.told[..];
+    assert!(
+        matches!(
+            told,
+            [
+                Told::Linked,
+                Told::Disconnected,
+                Told::GivenUp(_),
+                Told::Linked
+            ]
+        ),
+        "{told:?}"
+    );
+    assert_eq!(shown.failed, [], "the next network is not tried twice");
 }
 
 /// A scan is of a linked station, and the link stays.
@@ -397,6 +445,8 @@ fn a_refused_join_is_tried_again() {
     let shown = runs(&TWICE, &script);
     let failed = StationFailure::Station(StaDisconnectReason::AuthenticationFailed);
     assert_eq!(shown.told, [Told::GivenUp(failed)]);
+    // The one before it is told as it fails.
+    assert_eq!(shown.failed, [failed]);
     let script = [
         Do::Admits(false),
         Do::Connect,
@@ -441,6 +491,7 @@ fn holds(script: &[Do], (by, network, pace): (By, Network, Pace), cuts: &[(usize
         ether: None,
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     });
     let retired = shown.told.contains(&Told::Retired);
     let is = (retired, shown.linked, shown.on);
@@ -583,6 +634,7 @@ fn a_message1_in_front_of_the_link_is_the_only_one() {
             ether: None,
             silence: FOREVER,
             talks: 0,
+            power_save: PowerSave::Awake,
         });
         assert_eq!(shown.told, [Told::Linked]);
         assert_eq!(shown.said, 1, "{spacing:?} {late:?}");
@@ -610,6 +662,7 @@ fn both_show_on(radio: &'static RadioPolicy, policy: &'static RetryPolicy, scrip
         ether: None,
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     })
 }
 
@@ -659,7 +712,15 @@ fn our_own_network_does_not_wait_for_one_that_is_gone() {
         Do::Waits(15_000),
     ];
     let shown = both_show(&SLOWLY, &script);
-    assert_eq!(shown.told, [Told::Own(Own::Serves(OWN_ON)), Told::Linked]);
+    // The application hears where its network is from then on.
+    assert_eq!(
+        shown.told,
+        [
+            Told::Own(Own::Serves(OWN_ON)),
+            Told::Own(Own::ServesAgain(NETWORK_ON)),
+            Told::Linked
+        ]
+    );
     assert!(shown.serves && shown.linked);
 }
 
@@ -722,6 +783,7 @@ fn own_shows(script: &[Do]) -> Shown {
         ether: None,
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     };
     let [alone, both] = [own::shows, both::shows].map(|shows| shows(&plan));
     let is = |shown: &Shown| {
@@ -767,8 +829,8 @@ fn data_without_a_link_is_answered_once() {
     assert_eq!(shown.told[1..], [Told::Retired]);
 }
 
-/// Data of many addresses takes the strangers' tickets alone: a client that says in the same moment that it
-/// leaves is heard, and what found no ticket is counted.
+/// Data of many addresses takes one of the strangers' tickets and no other: a client that says in the same moment
+/// that it leaves is heard, and what found no ticket is counted.
 #[test]
 fn strangers_data_takes_no_ticket_of_a_client() {
     const STRANGERS: &[u8] = &[1, 2, 3, 4, 5, 6];
@@ -781,9 +843,9 @@ fn strangers_data_takes_no_ticket_of_a_client() {
     let shown = own_shows(&script);
     let [joined, left] = [Own::Joined(7), Own::Left(7)].map(Told::Own);
     assert_eq!(shown.told[1..], [joined, left]);
-    assert_eq!(shown.unheard, 4);
+    assert_eq!(shown.unheard, 5);
     let told = shown.sent.iter().filter(|(control, _)| *control == 0xc0);
-    assert!(told.count() <= 2, "{:?}", shown.sent);
+    assert!(told.count() <= 1, "{:?}", shown.sent);
 }
 
 /// What the searches of both begin from.
@@ -829,6 +891,7 @@ fn every_place_over_both_comes_to_rest() {
                     ether: None,
                     silence: FOREVER,
                     talks: 0,
+                    power_save: PowerSave::Awake,
                 });
                 let is = (shown.linked, shown.serves, shown.on);
                 assert_eq!(
@@ -878,6 +941,7 @@ fn every_move_that_comes_to_nothing_comes_to_rest() {
                         ether: None,
                         silence: FOREVER,
                         talks: 0,
+                        power_save: PowerSave::Awake,
                     });
                     assert!(shown.linked && shown.on, "{by:?} {cuts:?} {:?}", shown.told);
                     shown
@@ -947,6 +1011,7 @@ fn talking(
             ether: Some(ether),
             silence: FOREVER,
             talks,
+            power_save: PowerSave::Awake,
         }
     }
     let (station, own, went) = ether::meet(
@@ -973,10 +1038,12 @@ fn our_station_and_our_access_point_send_aggregates_to_each_other() {
 /// end, both ways; nobody waits for the other for good.
 #[test]
 fn a_frame_in_trouble_keeps_no_station_from_its_aggregates() {
-    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 40);
+    // The network's data lasts longer than the station waits for the answer to its Association Request, which is the first
+    // frame of these: one that is lost is asked for again only then.
+    let shows = |trouble| talking(Network::Open, (JOINS, SERVES), trouble, 60);
     let (undisturbed, _, frames) = shows(None);
     let mut fewer = 0;
-    // Behind the join: the first data, the request and its answer.
+    // The last of the join; the first data, the request and its answer.
     for which in 6..frames.min(26) {
         for trouble in [Trouble::Lost, Trouble::Twice, Trouble::Late(ms(130))] {
             let (station, own, _) = shows(Some((which, trouble)));
@@ -1127,6 +1194,7 @@ fn our_network_gives_way_to_a_station_that_lost_its_own() {
         ether: None,
         silence: NonZeroDuration::constant::<3_000_000>(),
         talks: 0,
+        power_save: PowerSave::Awake,
     };
     // Each time the policy's half minute behind the loss, and behind a search that found nothing.
     let gone = [Do::Both, Do::Network(false), Do::Waits(70_000)];

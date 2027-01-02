@@ -53,9 +53,11 @@ use oer_protocols_ieee80211_core_installation::keeper::{
 use oer_protocols_ieee80211_core_installation::mover::{BssMove, Move, Mover};
 use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
-    ApLeaveCause, ApLent, ApNotice, ClientPermits,
+    ApLeaveCause, ApLent, ApNotice, Apart, BssPermits, ClientRooms, ClientTickets,
 };
-use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
+use oer_protocols_ieee80211_core_roles_ap::policy::{
+    ApPolicy, ApPolicyValues, ClientAgreements, GroupRenewal,
+};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_security_rsn::frames::{
     OwnedAssociationSecurityIes, RsnTxFrame, SecureBit,
@@ -68,10 +70,11 @@ use oer_protocols_ieee80211_core_security_rsn::{EapolKeyFrame, Pmk, Ptk, PtkCont
 use oer_protocols_ieee80211_core_upper_mac::block_ack::BankShare;
 use oer_protocols_ieee80211_core_upper_mac::receive::Integrity;
 use oer_protocols_ieee80211_runtime::access_point::{
-    self, ControllerEnd, LaneTickets, OfClient, RadioEnd, give_ends, take_commands,
+    self, ControllerEnd, LaneTickets, OfClient, RadioEnd,
 };
-use oer_protocols_ieee80211_runtime::data::{self, Came, NetworkReady};
+use oer_protocols_ieee80211_runtime::data::{self, Came, Clock, NetworkReady};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
+use oer_protocols_ieee80211_runtime::level::RolesLanes as _;
 use oer_protocols_ieee80211_runtime::radio;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, MODEL_AGREEMENTS, MODEL_GROUPS, MODEL_PLACES, MODEL_TX_BUFFERS,
@@ -165,9 +168,7 @@ impl Sends<ModelRoom, PEERS, MSDU> for Nobody {
 
     fn linked(&mut self, _: Peer<PEERS>, _: Eui48, _sleeps: Duration) {}
     fn left(&mut self, _: Peer<PEERS>) {}
-    fn raised(&mut self) -> QueueSet<PEERS> {
-        QueueSet::EMPTY
-    }
+    fn raised(&mut self, _into: &mut QueueSet<PEERS>) {}
     type Way<'n>
         = NoWay
     where
@@ -255,6 +256,7 @@ macro_rules! pass {
         let came = Came {
             port: $port.poll_facts(&mut cx, NOW),
             network: NetworkReady::default(),
+            clock: Clock::default(),
         };
         let mut turn = Section {
             port: &mut $port,
@@ -264,9 +266,9 @@ macro_rules! pass {
             draws: &mut Nobody,
             now: NOW,
         };
-        let owed = take_commands($engine, $radio, Rest::Event, &mut turn);
+        let owed = $radio.take_commands($engine, Rest::Event, &mut turn);
         let owed = data::turn($engine, owed, came, &mut turn);
-        give_ends($engine, $radio, owed, &mut turn).access_point
+        $radio.give_ends($engine, owed, &mut turn).controller
     }};
 }
 
@@ -467,7 +469,8 @@ fn facts() -> Occupied<'static, BssFacts<ModelCaps>> {
             core::num::NonZeroU8::new(4).unwrap(),
         ),
         says: BssSays {
-            advertisement: ADVERTISEMENT,
+            he: None,
+            advertisement: &ADVERTISEMENT,
             ssid: Ssid::new(b"ap").unwrap(),
             channel: ApChannel::new(
                 Channel::ghz2_4(1, ChannelWidth::Mhz20).unwrap(),
@@ -608,6 +611,8 @@ fn a_bss_lives_through_the_pump_and_its_lanes_end_whole() {
             start,
             protection: bss_tickets.protection,
             switch: bss_tickets.switch,
+            group_key: bss_tickets.group_key,
+            closes: bss_tickets.closes,
             stop,
         };
         (
@@ -655,7 +660,13 @@ macro_rules! serve {
         let mut idle = 0;
         while idle < 4 {
             idle += 1;
-            while let Some(action) = $ap.poll_action($now, &mut software()) {
+            while let Some(action) = $ap.poll_action(
+                $now,
+                ApLent {
+                    engines: &mut software(),
+                    random: $random,
+                },
+            ) {
                 idle = 0;
                 match action {
                     ApAction::Bss(command) => $end.send_bss(command),
@@ -745,10 +756,30 @@ static COUNTRY: BssCountry = {
     }
 };
 
+/// How long the keys of the group last in a network that is stopped over their change.
+const KEYS_LAST: Duration = Duration::from_secs(2);
+
+/// `config` with keys of that time.
+fn short_lived(config: ApConfig<ModelCaps>) -> ApConfig<ModelCaps> {
+    let values = *config.policy.values();
+    let group_renewal = GroupRenewal {
+        every: NonZeroDuration::new(KEYS_LAST).unwrap(),
+        ..values.group_renewal
+    };
+    ApConfig {
+        policy: ApPolicy::new(ApPolicyValues {
+            group_renewal,
+            ..values
+        })
+        .unwrap(),
+        ..config
+    }
+}
+
 fn config() -> ApConfig<ModelCaps> {
     ApConfig {
         address: address(OWN),
-        advertisement: ADVERTISEMENT,
+        advertisement: &ADVERTISEMENT,
         country: &COUNTRY,
         edca: SupportedEdca::new(EdcaParameterSet::WMM_DEFAULT).unwrap(),
         policy: ApPolicy::new(ApPolicyValues {
@@ -772,6 +803,11 @@ fn config() -> ApConfig<ModelCaps> {
                 retry: NonZeroDuration::constant::<200_000>(),
                 timeout: NonZeroDuration::constant::<1_024_000>(),
             },
+            stranger: NonZeroDuration::constant::<1_000_000>(),
+            group_renewal: GroupRenewal {
+                behind_a_leave: NonZeroDuration::constant::<500_000>(),
+                every: NonZeroDuration::constant::<86_400_000_000>(),
+            },
             agreements: ClientAgreements::Nothing,
         })
         .unwrap(),
@@ -794,28 +830,34 @@ fn eapol(sequence: u16, message: RsnTxFrame<512>, ptk: &Ptk) -> Vec<u8> {
     uplink([0x08, 0x01], sequence, &body)
 }
 
-/// The permits of the machine of the lanes' `tickets`, its blocks lent by `$port`.
+/// A place that outlives the test.
+fn leaked<V>() -> &'static mut MaybeUninit<V> {
+    Box::leak(Box::new(MaybeUninit::uninit()))
+}
+
+/// The permits of the machine of the lanes' `tickets`, its blocks lent by `$port`, in `$place`.
 macro_rules! permits {
-    ($tickets:expr, $port:expr) => {{
-        let (tickets, [of_first, of_second], [asks_first, asks_second], [first, second]) = $tickets;
-        let of_client = |word, query, watch| ClientPermits {
-            word,
-            query,
-            watch,
-            link: Box::leak(Box::new(MaybeUninit::uninit())),
-            key: Box::leak(Box::new(MaybeUninit::uninit())),
-        };
-        AccessPointPermits {
-            tickets,
-            blocks: core::array::from_fn(|_| $port.lend_block().unwrap()),
-            bss: Box::leak(Box::new(MaybeUninit::uninit())),
-            key: Box::leak(Box::new(MaybeUninit::uninit())),
-            clients: [
-                of_client(of_first, asks_first, first),
-                of_client(of_second, asks_second, second),
-            ],
-            curve: (),
-        }
+    ($place:expr, $tickets:expr, $port:expr) => {{
+        let (tickets, words, queries, watches) = $tickets;
+        AccessPointPermits::place(
+            $place,
+            BssPermits {
+                tickets,
+                blocks: core::array::from_fn(|_| $port.lend_block().unwrap()),
+                bss: leaked(),
+                key: leaked(),
+                curve: (),
+            },
+            ClientTickets {
+                words,
+                queries,
+                watches,
+            },
+            ClientRooms {
+                links: core::array::from_fn(|_| leaked()),
+                keys: core::array::from_fn(|_| leaked()),
+            },
+        )
     }};
 }
 
@@ -847,15 +889,15 @@ fn profile() -> ApProfile<CLIENTS> {
 #[test]
 fn a_response_behind_a_switch_names_the_new_channel() {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
-        let mut slot = MaybeUninit::uninit();
+        let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
-            permits!(tickets, port),
+            permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
-        ap.set_profile(&profile()).unwrap();
-        ap.start(channel(1), BEACONS, &mut random).unwrap();
+        ap.start(&profile(), channel(1), BEACONS, &mut random)
+            .unwrap();
         macro_rules! run {
             () => {
                 serve!(engine, radio, access_point, port, ap, &mut random)
@@ -894,21 +936,15 @@ fn a_response_behind_a_switch_names_the_new_channel() {
         }
         ap.stop().unwrap();
         let _told = run!();
-        let AccessPointPermits {
+        let Apart {
             tickets,
             blocks,
-            clients: [first, second],
-            ..
-        } = ap.give().expect("every command ended");
+            clients,
+        } = ap.give().expect("every command ended").apart().unwrap();
         for block in blocks {
             port.block_unused(block);
         }
-        (
-            tickets,
-            [first.word, second.word],
-            [first.query, second.query],
-            [first.watch, second.watch],
-        )
+        (tickets, clients.words, clients.queries, clients.watches)
     });
 }
 
@@ -916,17 +952,43 @@ fn a_response_behind_a_switch_names_the_new_channel() {
 /// network, its data goes, the network stops, and every permit is home.
 #[test]
 fn a_machine_serves_a_client_over_its_lanes() {
+    serves_and_stops(StopsOver::Listener);
+}
+
+/// What a stop finds: a client that listens, or one that sleeps and for which a frame waits in the engine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StopsOver {
+    Listener,
+    /// The farewell of a client that the application removed.
+    Farewell,
+    /// The message of the group's next key.
+    Message,
+}
+
+/// The network stops over a farewell that waits for a client that sleeps, and does not wait for it: no time goes by.
+#[test]
+fn a_stop_waits_for_no_farewell_to_a_client_that_sleeps() {
+    serves_and_stops(StopsOver::Farewell);
+}
+
+/// The same over a message of the group's key, which would hold the farewells back too.
+#[test]
+fn a_stop_waits_for_no_message_to_a_client_that_sleeps() {
+    serves_and_stops(StopsOver::Message);
+}
+
+fn serves_and_stops(over: StopsOver) {
     on_lanes!(|engine, radio, access_point, port, _life, tickets| {
         let free = port.buffers_free().get();
-        let mut slot = MaybeUninit::uninit();
+        let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
-            config(),
-            permits!(tickets, port),
+            short_lived(config()),
+            permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
-        ap.set_profile(&profile()).unwrap();
-        ap.start(channel(1), BEACONS, &mut random).unwrap();
+        ap.start(&profile(), channel(1), BEACONS, &mut random)
+            .unwrap();
         macro_rules! run {
             () => {
                 serve!(engine, radio, access_point, port, ap, &mut random)
@@ -998,32 +1060,51 @@ fn a_machine_serves_a_client_over_its_lanes() {
         };
         assert_eq!(hear!(eapol(4, fourth.unwrap(), &ptk)), [joined]);
 
+        // The moment of the stop: the keys' time is over where a message of theirs is to wait.
+        let mut now = NOW;
+        if over != StopsOver::Listener {
+            // A Null that says it sleeps.
+            assert_eq!(hear!(uplink([0x48, 0x11], 5, &[])), []);
+            let before = port.published().len();
+            if over == StopsOver::Farewell {
+                ap.remove(address(CLIENT)).unwrap();
+            } else {
+                now = NOW.saturating_add(KEYS_LAST);
+            }
+            let told = serve!(engine, radio, access_point, port, ap, &mut random, now);
+            assert_eq!(told, []);
+            let went = port.published()[before..].iter().flat_map(|w| &w.frames);
+            assert!(went.clone().all(|frame| frame[0] == 0x80), "it waits");
+        }
         ap.stop().unwrap();
         let left = ApNotice::Left {
             client,
             address: address(CLIENT),
-            cause: ApLeaveCause::Stopped,
+            cause: match over {
+                StopsOver::Listener | StopsOver::Message => ApLeaveCause::Stopped,
+                StopsOver::Farewell => ApLeaveCause::Removed,
+            },
         };
-        assert_eq!(run!(), [left, ApNotice::Stopped]);
-        assert_eq!(went!(2), [0xa0, 0xc0], "the client was told");
+        let told = serve!(engine, radio, access_point, port, ap, &mut random, now);
+        assert_eq!(told, [left, ApNotice::Stopped], "{over:?}");
+        let went = match over {
+            StopsOver::Listener => went!(2) == [0xa0, 0xc0],
+            StopsOver::Farewell => went!(1) == [0xc0],
+            StopsOver::Message => went!(3) == [0x08, 0xa0, 0xc0],
+        };
+        assert!(went, "{over:?}");
         assert_eq!(port.state().access_point.receive, None);
 
-        let AccessPointPermits {
+        let Apart {
             tickets,
             blocks,
-            clients: [first, second],
-            ..
-        } = ap.give().expect("every command ended");
+            clients,
+        } = ap.give().expect("every command ended").apart().unwrap();
         for block in blocks {
             port.block_unused(block);
         }
         assert_eq!(port.buffers_free().get(), free);
-        (
-            tickets,
-            [first.word, second.word],
-            [first.query, second.query],
-            [first.watch, second.watch],
-        )
+        (tickets, clients.words, clients.queries, clients.watches)
     });
 }
 
@@ -1035,19 +1116,19 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
     on_lanes!(|engine, radio, access_point, port, life, tickets| {
         let free = port.buffers_free().get();
         let (mut right, mut running) = life;
-        let mut slot = MaybeUninit::uninit();
+        let (mut slot, mut place) = (MaybeUninit::uninit(), MaybeUninit::uninit());
         let mut ap = ApMachine::<Shares<'_, '_, '_, '_>, ModelCaps, CLIENTS, 1>::build(
             &mut slot,
             config(),
-            permits!(tickets, port),
+            permits!(&mut place, tickets, port),
         );
         let mut random = Counts(0);
-        ap.set_profile(&profile()).unwrap();
         let on = channel(1).supported();
         let mut cx = Context::from_waker(Waker::noop());
         for _ in 0..3 {
             let before = port.published().len();
-            ap.start(channel(1), BEACONS, &mut random).unwrap();
+            ap.start(&profile(), channel(1), BEACONS, &mut random)
+                .unwrap();
             started!(
                 serve!(engine, radio, access_point, port, ap, &mut random),
                 port
@@ -1083,22 +1164,16 @@ fn the_next_run_starts_behind_a_port_that_stopped_under_a_network() {
             assert_eq!(port.counts().tsf_stopped_twice, 0);
             flows!(engine, port, &running);
         }
-        let AccessPointPermits {
+        let Apart {
             tickets,
             blocks,
-            clients: [first, second],
-            ..
-        } = ap.give().expect("every command ended");
+            clients,
+        } = ap.give().expect("every command ended").apart().unwrap();
         for block in blocks {
             port.block_unused(block);
         }
         assert_eq!(port.buffers_free().get(), free);
-        (
-            tickets,
-            [first.word, second.word],
-            [first.query, second.query],
-            [first.watch, second.watch],
-        )
+        (tickets, clients.words, clients.queries, clients.watches)
     });
 }
 
@@ -1282,6 +1357,8 @@ fn the_radio_moves_with_the_bss_that_announced_it() {
         let tickets = BssTickets {
             start,
             switch,
+            group_key: bss_tickets.group_key,
+            closes: bss_tickets.closes,
             ..bss_tickets
         };
         (tickets, clients, queries, watches)
