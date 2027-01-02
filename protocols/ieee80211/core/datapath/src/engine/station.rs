@@ -17,7 +17,7 @@ use core::mem::MaybeUninit;
 use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 
 use oer_portable_memory_placement::Occupied;
-use oer_portable_time_values::Instant;
+use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::{Index, Length};
 use oer_protocols_ieee80211_contracts_lower_mac::{
     FrameRoom, GroupIs, InterfaceProtection, InterfaceRole, KeyStays, KeyWritten, LinkCommands,
@@ -125,6 +125,17 @@ pub struct FrameOrder {
     pub goes: FrameGoes,
 }
 
+impl FrameOrder {
+    /// The same of a frame that is kept for a client that may sleep as long as `sleeps`.
+    #[must_use]
+    pub const fn kept(self, sleeps: Duration) -> Self {
+        Self {
+            until: self.until.saturating_add(sleeps),
+            ..self
+        }
+    }
+}
+
 /// What the access point told of a group's key.
 pub enum GroupWord {
     /// This key: a frame is received under it above this packet number, the highest that the access
@@ -184,9 +195,9 @@ pub enum Then {
     /// Once it is delivered the keys are installed, a pairwise one in the place of the link's.
     Keys(FrameKeys),
     /// However it ends, the link ends behind it. The link's data rests from the taking of the
-    /// frame on.
+    /// frame on, or, of a frame that waits for a client that sleeps, from its going on.
     Unlink,
-    /// Another farewell. The link's data rests from the taking of this one on.
+    /// Another farewell. The link's data rests as with [`Self::Unlink`].
     Farewell,
 }
 
@@ -194,6 +205,11 @@ impl Then {
     /// Whether the link's data rests from the taking of the frame on.
     pub(super) const fn rests(&self) -> bool {
         matches!(self, Self::Unlink | Self::Farewell)
+    }
+
+    /// Whether another frame follows it at once.
+    pub(super) const fn is_followed(&self) -> bool {
+        matches!(self, Self::Farewell)
     }
 }
 

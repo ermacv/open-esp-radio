@@ -24,7 +24,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Width};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientReading, Done, FrameEnd, LastHeard, Then, Watched,
+    ClientReading, Done, FrameEnd, LastHeard, Then, Unsent, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
@@ -658,6 +658,8 @@ pub(crate) enum Under {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Leave {
     Say(Farewell, Under),
+    /// The second of two farewells, behind the first: if that one waited in vain for a client that sleeps, nobody listens.
+    Behind(Farewell, Under),
     /// The link of a client that is told nothing ends.
     Unlink,
     /// What is on its way ends.
@@ -669,6 +671,8 @@ pub(crate) struct Leaving {
     pub peer: Peer,
     pub stage: Stage,
     pub cause: ApLeaveCause,
+    /// How long it may sleep: each farewell waits for it as long.
+    pub sleeps: Duration,
     pub step: Leave,
 }
 
@@ -972,6 +976,8 @@ pub(crate) struct SayFarewell<'p> {
     pub kind: ApPeerDisconnectKind,
     pub reason: ReasonCode,
     pub under: Under,
+    /// How long the client may sleep: the frame waits for it as long.
+    pub sleeps: Duration,
     step: Saying<'p>,
 }
 
@@ -1101,8 +1107,14 @@ impl Place {
         }
     }
 
-    /// Whether the client is being told of the group's newest key: its message is on its way, or its number is.
-    pub const fn is_told(&self) -> bool {
+    /// Whether a frame for the client may wait in the engine for its waking: a message of the group's newest key, or its
+    /// number is on its way, or a farewell.
+    pub const fn may_wait(&self, ready: Ready) -> bool {
+        matches!(self.client, Client::Leaving(_)) && !ready.frame() || self.is_told()
+    }
+
+    /// Whether it is being told of the group's newest key.
+    const fn is_told(&self) -> bool {
         matches!(
             self.client,
             Client::Authorized(Authorized {
@@ -1170,6 +1182,18 @@ impl Place {
     /// End the client for `cause`: it is told, then its link ends. A free place and a leaving
     /// client stay as they are.
     pub fn leave(&mut self, cause: ApLeaveCause) {
+        // One whose port is open may sleep. Another asks to be taken in, and listens.
+        let sleeps = match &self.client {
+            // A network that stops waits for nobody.
+            Client::Authorized(client) if cause != ApLeaveCause::Stopped => client.facts.sleeps,
+            Client::Authorized(_)
+            | Client::Free
+            | Client::Authenticated(_)
+            | Client::Associating(_)
+            | Client::Handshaking(_)
+            | Client::Leaving(_)
+            | Client::Left(..) => Duration::ZERO,
+        };
         let (peer, stage, under) = match &self.client {
             Client::Free | Client::Leaving(_) | Client::Left(..) => return,
             Client::Authenticated(client) => (client.peer, Stage::Authenticated, Under::Nobody),
@@ -1209,6 +1233,7 @@ impl Place {
             peer,
             stage,
             cause,
+            sleeps,
             step,
         });
     }
@@ -1391,24 +1416,30 @@ impl Place {
                 ) => None,
             },
             Client::Authorized(ref mut client) => client.owes(now, ready, telling),
-            Client::Leaving(Leaving { ref mut step, .. }) => match *step {
+            Client::Leaving(Leaving {
+                sleeps,
+                ref mut step,
+                ..
+            }) => match *step {
                 Leave::Unlink => ready.word().then_some(Owes::Unlink(EndLink::Leaving(step))),
-                Leave::Say(farewell, under) => {
+                Leave::Say(farewell, under) | Leave::Behind(farewell, under) => {
                     let goes = match under {
                         Under::Nobody => ready.frame(),
-                        Under::Link(_) => ready.on_link(),
+                        // It may wait in the engine, with its block.
+                        Under::Link(_) => ready.on_link() && telling.another.here(),
                     };
                     let (kind, reason, next) = farewell.frame().filter(|_| goes)?;
                     let next = match next {
                         Farewell::Silent => Leave::Clear,
                         next @ (Farewell::Disassociation(..) | Farewell::Deauthentication(_)) => {
-                            Leave::Say(next, under)
+                            Leave::Behind(next, under)
                         }
                     };
                     Some(Owes::Farewell(SayFarewell {
                         kind,
                         reason,
                         under,
+                        sleeps,
                         step: Saying::Leaving(step, next),
                     }))
                 }
@@ -1508,6 +1539,13 @@ impl Place {
                 management: Management::Ccmp(protection),
                 ..
             }) => protection.frame_ended(end),
+            Client::Leaving(Leaving {
+                step: step @ Leave::Behind(_, Under::Link(_)),
+                sleeps,
+                ..
+            }) if end == FrameEnd::NotSent(Unsent::Over) && *sleeps != Duration::ZERO => {
+                *step = Leave::Unlink
+            }
             Client::Free
             | Client::Authenticated(_)
             | Client::Associating(_)
@@ -1820,6 +1858,8 @@ impl Associating {
                 kind: ApPeerDisconnectKind::Disassociation,
                 reason: ReasonCode::PREVIOUS_AUTHENTICATION_INVALID,
                 under: Under::Link(FrameProtection::Protected),
+                // It asks to be taken in, and so it listens.
+                sleeps: Duration::ZERO,
                 step: Saying::Associating(step),
             })),
             Accepting::Unlink if ready.word() => Some(Owes::Unlink(EndLink::Associating(step))),

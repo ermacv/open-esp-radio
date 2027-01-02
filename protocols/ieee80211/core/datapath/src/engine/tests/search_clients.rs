@@ -60,7 +60,9 @@ enum Move {
     Ends(bool),
     Unlinks,
     Stops,
-    /// The time of the questions is over.
+    /// The network closes: nothing waits for a client that sleeps any more.
+    Closes,
+    /// The time of the questions and of the frames to A is over.
     Late,
 }
 
@@ -72,6 +74,10 @@ enum Fact {
     AskedByTheWaking,
     /// One ended by its time, by its link's end.
     AskedNever,
+    /// A frame waited for a client that sleeps, and a poll brought it.
+    GivenByAPoll,
+    /// One waited, and went as the network closed.
+    GivenByTheClosing,
     /// Frames to both clients lay beside each other.
     SideBySide,
     /// A frame ended without the link that it needed.
@@ -80,7 +86,9 @@ enum Fact {
     StoppedBehindAFrame,
 }
 
-const MUST: [Fact; 6] = [
+const MUST: [Fact; 8] = [
+    Fact::GivenByAPoll,
+    Fact::GivenByTheClosing,
     Fact::AskedByAPoll,
     Fact::AskedByTheWaking,
     Fact::AskedNever,
@@ -116,6 +124,7 @@ struct World<'w, 'id> {
     asked: bool,
     unlinking: bool,
     stop: Stop,
+    closed: bool,
     published: usize,
     reached: Vec<Fact>,
     problems: Vec<&'static str>,
@@ -139,7 +148,14 @@ impl World<'_, '_> {
                 moves.push(Move::Ends(false));
             }
         }
+        if !self.closed && self.stop != Stop::Told {
+            moves.push(Move::Closes);
+        }
         if self.stop != Stop::Not {
+            // What waits for a client that sleeps holds the stop back until then.
+            if !self.late && self.kept() {
+                moves.push(Move::Late);
+            }
             return moves;
         }
         if self.frames > 0 && self.given.contains(&None) {
@@ -175,6 +191,7 @@ impl World<'_, '_> {
     fn apply(&mut self, action: Move) {
         self.around.micros = if self.late { LATE } else { NOW };
         let waited = self.waits();
+        let kept = self.kept();
         match action {
             Move::Gives(kind) => self.gives(kind),
             Move::Asks => {
@@ -220,6 +237,11 @@ impl World<'_, '_> {
                 let stop = BssCommand::Stop(tickets().stop);
                 let _ = self.engine.bss(stop, &mut self.around.turn());
             }
+            Move::Closes => {
+                self.closed = true;
+                let closes = BssCommand::Closes(tickets().closes);
+                let _ = self.engine.bss(closes, &mut self.around.turn());
+            }
             Move::Late => {
                 self.late = true;
                 self.around.micros = LATE;
@@ -239,6 +261,13 @@ impl World<'_, '_> {
                 _ => {}
             }
         }
+        if kept && self.went_a_given() {
+            match action {
+                Move::Polls => self.reached.push(Fact::GivenByAPoll),
+                Move::Closes => self.reached.push(Fact::GivenByTheClosing),
+                _ => {}
+            }
+        }
         self.reads();
         self.check();
     }
@@ -255,7 +284,15 @@ impl World<'_, '_> {
             Kind::Sealed | Kind::Farewell => (A, FrameProtection::Protected),
             Kind::Other => (B, FrameProtection::Unprotected),
         };
-        let given = frame(&mut self.around, order(FrameClass::Management, sealed), 1);
+        let order = order(FrameClass::Management, sealed);
+        let order = FrameOrder {
+            until: match kind {
+                Kind::Sealed | Kind::Farewell => Instant::from_micros(LATE),
+                Kind::Other => order.until,
+            },
+            ..order
+        };
+        let given = frame(&mut self.around, order, 1);
         let given = match kind {
             Kind::Farewell => given.then(Then::Unlink),
             Kind::Sealed | Kind::Other => given,
@@ -263,6 +300,22 @@ impl World<'_, '_> {
         let ticket = tickets().frames.into_iter().nth(at).unwrap();
         let command = BssCommand::Frame(ticket, FrameTo::Client(to), given);
         let _ = self.engine.bss(command, &mut self.around.turn());
+    }
+
+    /// Whether a frame for A is kept while that one sleeps.
+    fn kept(&mut self) -> bool {
+        let of_a = [Some(Kind::Sealed), Some(Kind::Farewell)];
+        self.asleep
+            && !self.closed
+            && !self.late
+            && self.linked()
+            && self.given.iter().any(|given| of_a.contains(given))
+    }
+
+    fn went_a_given(&self) -> bool {
+        let went = self.around.port.published().iter().skip(self.published);
+        went.flat_map(|went| &went.frames)
+            .any(|mpdu| mpdu[0] == 0xc0)
     }
 
     /// Whether a question waits for A, which sleeps.
@@ -326,9 +379,11 @@ impl World<'_, '_> {
                     }
                     self.stop = Stop::Told;
                 }
+                BssEndWord::Closes if self.closed => {}
                 BssEndWord::Started(..)
                 | BssEndWord::Protected(_)
                 | BssEndWord::Switches(_)
+                | BssEndWord::Closes
                 | BssEndWord::GroupKeyed(..) => {
                     self.problems.push("C1 nobody asked for it");
                 }
@@ -361,9 +416,13 @@ impl World<'_, '_> {
         }
         self.published = self.around.port.published().len();
         // What nothing holds back is on the air or has ended.
-        let given = self.given.iter().any(Option::is_some);
+        let kept = self.kept();
+        let given = self
+            .given
+            .iter()
+            .any(|given| given.is_some() && (!kept || *given == Some(Kind::Other)));
         let question = self.asked && !self.asleep;
-        let leaves = self.unlinking || self.stop == Stop::Asked;
+        let leaves = self.unlinking || (self.stop == Stop::Asked && !kept);
         if !self.on_air() && (given || question || leaves) {
             self.problems
                 .push("C2 a command waits, and nobody has a step that ends it");
@@ -386,7 +445,8 @@ impl World<'_, '_> {
                 self.polled,
                 self.asked,
                 self.unlinking,
-                self.watched
+                self.watched,
+                self.closed
             ),
             self.given,
             self.stop,
@@ -429,6 +489,7 @@ fn replay(bounds: Bounds, path: &[Move]) -> Visit<Move, Fact> {
             asked: false,
             unlinking: false,
             stop: Stop::Not,
+            closed: false,
             published,
             reached: Vec::new(),
             problems: Vec::new(),

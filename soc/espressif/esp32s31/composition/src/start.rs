@@ -380,8 +380,7 @@ type BringUpClock = BootClock<SystimerCounter>;
 /// Hart 0 before its interrupts are enabled: its entries are bound, nothing runs.
 pub struct Hart0<T: Table> {
     adopted: Adopted<InterruptController, T>,
-    /// What the program has no hand in, the memory that it runs from among it: kept with the hart
-    /// that runs, and lent to nobody.
+    /// What the program has no hand in: kept with the hart that runs, and lent to nobody.
     _kept: Kept,
 }
 

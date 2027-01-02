@@ -26,6 +26,7 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::Index;
+use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     BssChannel, Channel, FrameRoom, Ieee80211Capabilities, SignalMetadata, SupportedChannel,
 };
@@ -34,7 +35,7 @@ use oer_protocols_ieee80211_core_controller::Controller;
 use oer_protocols_ieee80211_core_controller::access_point::{
     AccessPointAlone, AccessPointAsk, AccessPointAsked, AccessPointFailure, AccessPointParts,
     AccessPointPermissions, AccessPointPolicy, AccessPointRefusal, AccessPointRefused,
-    AccessPointTold, Started,
+    AccessPointTold, Removed, Started,
 };
 use oer_protocols_ieee80211_core_controller::clients::{ClientStands, Clients, Went};
 use oer_protocols_ieee80211_core_controller::failing::RadioPolicy;
@@ -83,6 +84,7 @@ pub enum NetworkStands {
 pub struct Desk<'t, const CLIENTS: usize> {
     serve: Exchange<ApProfile<CLIENTS>, ServeEnd>,
     halt: Exchange<(), ()>,
+    remove: Exchange<IndividualAddress, Removed>,
     standing: Exchange<(), NetworkStands>,
     clients: Exchange<&'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
 }
@@ -91,6 +93,7 @@ pub struct Desk<'t, const CLIENTS: usize> {
 pub struct Answers<'d, 't, const CLIENTS: usize> {
     serve: Answering<'d, ApProfile<CLIENTS>, ServeEnd>,
     halt: Answering<'d, (), ()>,
+    remove: Answering<'d, IndividualAddress, Removed>,
     standing: Answering<'d, (), NetworkStands>,
     clients: Answering<'d, &'t mut Clients<CLIENTS>, &'t mut Clients<CLIENTS>>,
 }
@@ -101,6 +104,7 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
         Self {
             serve: Exchange::new(),
             halt: Exchange::new(),
+            remove: Exchange::new(),
             standing: Exchange::new(),
             clients: Exchange::new(),
         }
@@ -114,17 +118,19 @@ impl<'t, const CLIENTS: usize> Desk<'t, CLIENTS> {
     ) -> (Handles<'_, 't, CLIENTS>, Answers<'_, 't, CLIENTS>) {
         let (ask_serve, serve) = self.serve.split();
         let (ask_halt, halt) = self.halt.split();
+        let (ask_remove, remove) = self.remove.split();
         let (ask_standing, standing) = self.standing.split();
         let (ask_clients, clients) = self.clients.split();
         (
             Handles {
-                access_point: handles::AccessPoint::new(ask_serve, ask_halt),
+                access_point: handles::AccessPoint::new(ask_serve, ask_halt, ask_remove),
                 network: NetworkWatch::new(ask_standing),
                 clients: ClientsWatch::new(ask_clients, table),
             },
             Answers {
                 serve,
                 halt,
+                remove,
                 standing,
                 clients,
             },
@@ -267,6 +273,7 @@ enum Say {
 pub(crate) struct ItsPermits<'id> {
     start: Permit<'id, kind::Start>,
     halt: Permit<'id, kind::Stop>,
+    remove: Permit<'id, kind::Remove>,
 }
 
 /// What the task keeps for the application, over all of its controllers: where the network stands, its clients, and
@@ -315,6 +322,7 @@ impl<const CLIENTS: usize> Book<CLIENTS> {
 pub(crate) enum Next {
     Serve,
     Halt,
+    Remove,
 }
 
 /// What the application asks of an access point, and is told of it.
@@ -339,11 +347,15 @@ where
         ItsPermits {
             start: Permit::Here(permissions.start),
             halt: Permit::Here(permissions.stop),
+            remove: Permit::Here(permissions.remove),
         }
     }
 
     fn asked(&mut self, permits: &ItsPermits<'id>, cx: &mut Context<'_>) -> Option<Next> {
         let mut next = None;
+        if permits.remove.is_here() && self.answers.remove.poll_arrived(cx).is_ready() {
+            next = Some(Next::Remove);
+        }
         if permits.start.is_here() && self.answers.serve.poll_arrived(cx).is_ready() {
             next = Some(Next::Serve);
         }
@@ -364,6 +376,10 @@ where
             Next::Serve => self.answers.serve.look(|network| {
                 let permission = permits.start.take()?;
                 Some(takes(AccessPointAsk::Start(permission, network)))
+            })?,
+            Next::Remove => self.answers.remove.look(|client| {
+                let permission = permits.remove.take()?;
+                Some(takes(AccessPointAsk::Remove(permission, *client)))
             })?,
             Next::Halt => {
                 let permission = permits.halt.take()?;
@@ -386,6 +402,11 @@ where
             AccessPointAsked::Stop(permission) => {
                 permits.halt = Permit::Here(permission);
                 give(&mut self.answers.halt, ());
+            }
+            // All goes down, and every client with it.
+            AccessPointAsked::Remove(permission) => {
+                permits.remove = Permit::Here(permission);
+                give(&mut self.answers.remove, Removed::NotThere);
             }
         }
     }
@@ -410,6 +431,10 @@ where
                 permits.halt = Permit::Here(permission);
                 self.book.stands(NetworkStands::None);
                 give(&mut self.answers.halt, ());
+            }
+            AccessPointTold::Removed(permission, end) => {
+                permits.remove = Permit::Here(permission);
+                give(&mut self.answers.remove, end);
             }
             AccessPointTold::Serves(on) => self.book.stands(NetworkStands::Serves(on)),
             AccessPointTold::Interrupted { why, again } => {

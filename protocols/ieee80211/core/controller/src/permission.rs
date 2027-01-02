@@ -39,6 +39,8 @@ pub mod kind {
     pub enum Start {}
     /// Its stop.
     pub enum Stop {}
+    /// Its removal of a client.
+    pub enum Remove {}
     /// The controller's shutdown.
     pub enum Shutdown {}
 }

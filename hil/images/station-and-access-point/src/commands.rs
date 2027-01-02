@@ -52,6 +52,10 @@ impl<K: 'static, C: Clock> own::Commander for Commands<'_, K, C> {
         self.access_point.halt(asked).await
     }
 
+    async fn remove(&mut self, asked: own::Remove) -> own::Removed {
+        self.access_point.remove(asked).await
+    }
+
     async fn restart(&mut self, asked: own::Restart) -> own::Restarts {
         self.access_point.restart(asked)
     }

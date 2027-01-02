@@ -13,10 +13,12 @@ build = "build.rs"
 oer-hil-services-light-sleep = { path = "../../services/light-sleep" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 embassy-futures = "0.1.2"
+oer-ip-espressif-i2c-ana-mst-block = { path = "../../../ip/espressif/i2c-ana-mst/block" }
 oer-hil-agent = { path = "../../agent" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-memory-uncached = { path = "../../../portable/memory/uncached" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
@@ -24,8 +26,15 @@ oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../../../soc/espressif/esp32s31/drivers/automatic-voltage" }
+oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
+oer-soc-espressif-esp32s31-drivers-psram = { path = "../../../soc/espressif/esp32s31/drivers/psram" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
+oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../../../soc/espressif/esp32s31/ip/modem-lpcon/block" }
+oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../../../soc/espressif/esp32s31/ip/modem-syscon/block" }
+oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../soc/espressif/esp32s31/ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../../soc/espressif/family/boot" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }
@@ -43,3 +52,5 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run light-sleep`'s.
 console = "hil"
+# The PSRAM loses its clocks under the code of this hart, whose stack lies apart from it.
+harts = { boot = { stack = { region = "sram" } } }

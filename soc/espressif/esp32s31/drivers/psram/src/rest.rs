@@ -140,7 +140,7 @@ pub(crate) const MR6_ENTER: [u8; 2] = [
 /// SOURCE: ESP-IDF 4d59230d `components/esp_hw_support/port/esp32s31/pmu_sleep.c`
 /// (`pmu_sleep_start`: the source to the crystal, the core clock, the module's clocks, the PLL) and
 /// `components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:213-219` (`clk_ll_mpll_disable`).
-fn clocks_off<A: Placement, B: Placement, C: Placement, D: Placement>(
+pub(crate) fn clocks_off<A: Placement, B: Placement, C: Placement, D: Placement>(
     clock: &mut PsramControllerClock<A>,
     power: &mut BootPower<B>,
     gates: &mut PllGates<C>,
@@ -151,6 +151,49 @@ fn clocks_off<A: Placement, B: Placement, C: Placement, D: Placement>(
     power.untie_memory_pll();
     gates.close_mpll_500m();
     active.release_memory_pll();
+}
+
+/// The way back from [`clocks_off`]: the controllers' bus clock, the memory PLL, which `values` set, the
+/// controllers on it, and the pads let go. It may be made again from its start.
+///
+/// # Errors
+/// A wait of the memory PLL ran out: the pads are held and the controllers' function clock is shut still.
+pub(crate) fn clocks_on<A, B, C, D, E, F, G, N, Q, K>(
+    devices: &mut PsramDevices<'_, A, B, C, D, E, F, G, N, Q>,
+    values: MemoryPllAnalog,
+    waits: PsramWaits,
+    deadline: &BootDeadline<'_, K>,
+) -> Result<(), PsramStartFailure>
+where
+    A: Placement,
+    B: Placement,
+    C: Placement,
+    D: Placement,
+    E: Placement,
+    F: Placement,
+    G: Placement,
+    N: Placement,
+    Q: Placement,
+    K: Clock<Boot> + ?Sized,
+{
+    devices.clock.open_bus();
+    memory_pll_on(
+        MemoryPll {
+            clocks: &mut *devices.clocks,
+            power: &mut *devices.power,
+            gates: &mut *devices.gates,
+            divider: &mut *devices.divider,
+            active: &mut *devices.active,
+            analog: devices.analog.renew(),
+        },
+        values,
+        waits,
+        deadline,
+    )?;
+    devices.clock.select_memory_pll();
+    devices.clock.open_function();
+    devices.pads.hold(PadHold::Following);
+    Ok(())
 }
 
 /// The PSRAM to half sleep, its clocks and the memory PLL off; it keeps its supply and its content:
@@ -280,35 +323,11 @@ where
     Q: Placement,
     K: Clock<Boot> + ?Sized,
 {
+    let mut devices = devices;
+    clocks_on(&mut devices, values, waits, deadline)?;
     let PsramDevices {
-        clocks,
-        clock,
-        power,
-        gates,
-        divider,
-        active,
-        analog,
-        controller,
-        port,
-        pads,
+        controller, port, ..
     } = devices;
-    clock.open_bus();
-    memory_pll_on(
-        MemoryPll {
-            clocks,
-            power,
-            gates,
-            divider,
-            active,
-            analog,
-        },
-        values,
-        waits,
-        deadline,
-    )?;
-    clock.select_memory_pll();
-    clock.open_function();
-    pads.hold(PadHold::Following);
 
     controller.drive_chip_select();
     deadline

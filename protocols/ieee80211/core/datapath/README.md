@@ -1058,7 +1058,7 @@ from then on it has one end, which brings the ticket back.
 
 | Lane | Its tickets | Commands |
 |---|---|---|
-| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, one of its group's key, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `GroupKey` changes the key of the group's frames and ends once none goes under the last one; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
+| the BSS's | one of its start, one of its stop, one of its protection, one of its switch, one of its group's key, one that it closes, and `GIVEN_FRAMES` of frames | `Start` sets the receive rule, links the group, installs its key and starts the TSF, by which the beacons go; `Protection` gives the protection that the members ask for; `Switch` announces another channel and the instant of the move; `GroupKey` changes the key of the group's frames and ends once none goes under the last one; `Closes` has nothing of the controller's wait for a client that sleeps any more; `Frame` sends a frame to a client or to an address without one; `Stop` lets the frames given before go, by their time at the latest, and leaves the interface empty, its TSF stopped |
 | the clients' | one a client | `Link`, held; `Release`; `Agreement`, as a station's; `Unlink`, whose end is told once no key is left; `Reads`, which ends in the same pass with when the client was last heard and the last packet number of the group's key |
 | the questions' | one a client | a `Question`, whose end is what its frame came to: an SA Query Request, the ADDBA Request that a station's `Ask` is, or the DELBA that ends an agreement of ours |
 | the watches' | one a client | the `Watch` of a station, of this client's TIDs |
@@ -1070,6 +1070,14 @@ from then on it has one end, which brings the ticket back.
   says so, and a poll or the waking brings it (IEEE Std 802.11-2024, 11.2.3.6). The controller says nothing of that and
   gives the time alone, by which the frame ends; its block waits with it, and is not taken for the network's want of
   buffers. On a link that is held it goes: a handshake is what opens that.
+- **A management frame waits for a client that sleeps** too: a Deauthentication, a Disassociation and an Action are
+  bufferable (11.2.2). All clients share one list of such frames in the port, so it waits unlaid in its own place, with its
+  block, draws no number and holds up nobody's. The beacon says so; a poll brings it before the data, and the waking does, or
+  the client's own request to be taken in, for who asks that listens for the answer. Its time ends it, which the deadline
+  has. The link's data rests as a farewell goes and not as it is taken, so the second of two goes at once behind the first,
+  which says by More Data that it comes.
+- **A network that closes waits for nobody** (`Closes`): what waits goes at the word, and nothing is kept from then on. The
+  data that is kept stays so until its link ends. The next start keeps again.
 - **A frame has a place, and not its client**: the controller has as many tickets of frames as blocks,
   so two clients' frames lie beside each other, and each ends by its own fate and its own time. One
   that is over behind another in the interface's list is given up there, as behind data.

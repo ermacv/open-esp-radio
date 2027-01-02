@@ -10,8 +10,11 @@ use serde::{Deserialize, Serialize};
 oer_protocols_host_link_wire::messages! {
     endpoint Sleep = "light-sleep/sleep" => Going;
     endpoint AskRecord = "light-sleep/record" => Record;
+    endpoint Rest = "light-sleep/rest" => Going;
+    endpoint AskRest = "light-sleep/rested" => Rested;
     topic Going = "light-sleep/going";
     topic Record = "light-sleep/record-is";
+    topic Rested = "light-sleep/rested-is";
 }
 
 /// Take the console off USB, sleep, and put the console back.
@@ -59,6 +62,47 @@ pub struct Last {
     pub slow_hz: u32,
 }
 
+/// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the
+/// console back. Before each turn the program writes [`PATTERN_WORDS`] anew and behind it reads them: four times what the data cache
+/// holds, so most of them come from the die, and those written last are dirty in the cache as the clocks go.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rest {
+    pub times: u16,
+    /// How long the PSRAM has no clock each time, in milliseconds.
+    pub for_ms: u32,
+}
+
+/// 256 KiB.
+pub const PATTERN_WORDS: usize = 65_536;
+
+/// Ask for the record of the last [`Rest`], of this start or one before.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskRest;
+
+/// What was done of the last [`Rest`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Rested {
+    /// None where the memory holds no record.
+    pub last: Option<Turns>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Turns {
+    pub asked: u16,
+    pub for_ms: u32,
+    /// The turns that were begun, and those whose clocks were back and whose pattern was read.
+    pub begun: u16,
+    pub ended: u16,
+    /// Of those, in which the PSRAM kept its clocks: something was not quiet.
+    pub refused: u16,
+    /// The words that were not as they were written, in all turns.
+    pub wrong: u32,
+    /// The shortest and the longest from the ask to the return, in microseconds: the time without a clock
+    /// and the way there and back.
+    pub shortest_us: u32,
+    pub longest_us: u32,
+}
+
 /// How a sleep ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Ended {
@@ -76,5 +120,7 @@ oer_protocols_host_link_device::service! {
     pub enum Request (observer = Observer, commands = Command, commander = Commander) {
         Sleep(Sleep) => command sleep,
         AskRecord(AskRecord) => command ask_record,
+        Rest(Rest) => command rest,
+        AskRest(AskRest) => command ask_rest,
     }
 }

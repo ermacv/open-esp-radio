@@ -348,6 +348,8 @@ pub fn own_told<'id>(
             home(stop, permission);
             Own::Stopped
         }
+        // No script of these asks for it.
+        AccessPointTold::Removed(..) => panic!("nobody was removed"),
         AccessPointTold::Serves(on) => Own::ServesAgain(on.number()),
         AccessPointTold::Interrupted { again, .. } => Own::Interrupted {
             after: again.saturating_duration_since(now),
@@ -368,6 +370,7 @@ pub fn own_refused<'id>(
     match ask {
         AccessPointAsked::Start(permission) => home(start, permission),
         AccessPointAsked::Stop(permission) => home(stop, permission),
+        AccessPointAsked::Remove(_) => panic!("nobody was removed"),
     }
     Own::Refused(why)
 }
