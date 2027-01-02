@@ -305,6 +305,7 @@ impl Scenario<'_> {
                     brand,
                     pool,
                     interface: interface(),
+                    groups: &mut [],
                     tcp: NoTcp,
                     memory: self.memory,
                     turn: LongestTurn::CHAIN,

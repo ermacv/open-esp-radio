@@ -109,6 +109,7 @@ The MAC answers a Trigger within a SIFS by itself, once an HE association gave i
 | CCMP-128, data and management frames | **used** | Seals and opens (`HW_WIFIMAC_MANAGEMENT_SEALED_20261224`, `HW_WIFIMAC_MANAGEMENT_OPENED_20261224`) | |
 | GCMP, TKIP, WEP and SMS4 | **not asked** | The key entry has a code for each (`BLOB_MAC_KEY_CIPHER_FORMAT_20261104`) | All of them on a board |
 | Two roles at once | **seen** | A station of one network and the access point of another, a group key of one Key ID in each (`HW_WIFIMAC_ONE_KEY_ID_IN_BOTH_ROLES_20261225`) | |
+| Frames to a group's address | **used** | A station receives those to every group, with none named to the MAC (`HW_WIFIMAC_EVERY_GROUP_IS_RECEIVED_20270102`) | |
 | Beacons at their time | **used** | Queue 4 (`HW_WIFIMAC_BEACON_ON_QUEUE_4_20261227`) | |
 | The last receive buffer kept for a frame that matters | **used** | By a table of rules (`HW_WIFIMAC_LAST_RX_BUFFER_KEEPS_FOR_20261230`) | |
 | What is received sorted into rings, by TID or access category | **none known** | One ring, and the vendor's software has one list behind it (`BLOB_LIBPP_ONE_RECEIVE_RING_20270101`) | What registers without a name do |

@@ -386,6 +386,7 @@ fn network<'n, B: Brand + 'n, const PEERS: usize, const LANE: usize>(
         brand,
         pool: pool.plain(),
         interface,
+        groups: &mut [],
         tcp: NoTcp,
         memory: MemoryPolicy::KEEP,
         turn: LongestTurn::CHAIN,

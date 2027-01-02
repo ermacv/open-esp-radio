@@ -8,6 +8,7 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Reaches, Taken, Way,
 };
+use oer_protocols_network_wire::address::Ipv4Group;
 use oer_protocols_network_wire::dns::Name;
 use oer_protocols_network_wire::ip::Dscp;
 
@@ -15,13 +16,14 @@ use crate::block::{Block, CoreBrand, Group, Pool};
 use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::{Count, counted};
 use crate::dns::{Asker, Looked, Looks, Names, NoNames};
+use crate::groups::MembershipPlace;
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
     Alike, Arrival, Configuration, Core, CoreRoom, DatagramSize, Declined, Demand, Ends, Evicted,
-    Eviction, FillFailed, FirstSocket, Flow, Grant, LinkNews, NetEvent, OpenRefused, Outcome,
-    Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
-    Undelivered, Went, WorkId,
+    Eviction, FillFailed, FirstSocket, Flow, Grant, JoinRefused, LinkNews, NetEvent, OpenRefused,
+    Outcome, Queued, Remote, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState,
+    TimeToLive, Undelivered, Went, WorkId,
 };
 use crate::neighbor::NeighborWrites;
 use crate::payload::Payload;
@@ -786,6 +788,47 @@ impl<
         group: Group<B>,
     ) -> Result<SocketId<B>, OpenRefused> {
         self.core.open_in(port, dscp, group)
+    }
+
+    /// See [`Core::groups_in`].
+    pub fn groups_in(&mut self, places: &'m mut [MembershipPlace]) {
+        self.core.groups_in(places);
+    }
+
+    /// See [`Core::join_group`].
+    ///
+    /// # Errors
+    /// [`JoinRefused`].
+    pub fn join_group(
+        &mut self,
+        socket: &SocketId<B>,
+        group: Ipv4Group,
+    ) -> Result<(), JoinRefused> {
+        self.core.join_group(socket, group)
+    }
+
+    /// See [`Core::leave_group`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn leave_group(
+        &mut self,
+        socket: &SocketId<B>,
+        group: Ipv4Group,
+    ) -> Result<(), StaleSocket> {
+        self.core.leave_group(socket, group)
+    }
+
+    /// See [`Core::to_groups_within`].
+    ///
+    /// # Errors
+    /// [`StaleSocket`].
+    pub fn to_groups_within(
+        &mut self,
+        socket: &SocketId<B>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        self.core.to_groups_within(socket, time)
     }
 
     /// See [`Core::queued`].

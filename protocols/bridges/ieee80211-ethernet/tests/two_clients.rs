@@ -573,6 +573,7 @@ fn sends(to: To, chains: usize) -> Shown {
                         brand,
                         pool,
                         interface,
+                        groups: &mut [],
                         tcp: NoTcp,
                         memory: MemoryPolicy::KEEP,
                         turn: LongestTurn::CHAIN,

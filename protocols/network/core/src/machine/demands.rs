@@ -15,6 +15,7 @@ use crate::serial::Serial;
 use crate::tcp::noted::Has;
 use crate::tcp::table::{Carries, Streams};
 
+use super::groups::station_of_all;
 use super::sockets::{Flow, Socket, SocketId};
 use super::work::{Demand, Grant, Work, WorkId};
 use super::{BEST_EFFORT, Core};
@@ -261,7 +262,7 @@ impl<
                 Some((found.holds(), found.hardware.get()))
             }
         };
-        let peer = found.map_or(Eui48::BROADCAST, |(_, peer)| peer);
+        let peer = found.map_or_else(|| station_of_all(remote.address), |(_, peer)| peer);
         Some(Demand {
             peer,
             dscp: socket.dscp,

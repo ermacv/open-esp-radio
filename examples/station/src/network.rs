@@ -59,6 +59,7 @@ pub fn network<B: Brand, P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'st
             brand,
             pool: pool.plain(),
             interface: Interface::dhcp(own, Mtu::ETHERNET, AGE, seed),
+            groups: &mut [],
             tcp: NoTcp,
             memory: MemoryPolicy::KEEP,
             turn: LongestTurn::CHAIN,

@@ -88,6 +88,7 @@ fn open<B: Brand + 'static>(
             brand,
             pool,
             interface,
+            groups: &mut [],
             tcp: table,
             memory,
             turn: crate::LongestTurn::CHAIN,

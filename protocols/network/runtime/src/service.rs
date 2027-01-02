@@ -18,10 +18,12 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     Block, CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted, Eviction, Flow, Grant,
-    Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused, Looks, NeighborWrites,
-    NetEvent, NetworkOwner, NoNames, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks,
-    Pool, Serves, SocketEnd, SocketId, StaleSocket, Streams, Tells, Told, Unsent, Went, Whose,
+    Group, Intake, Interface, JoinRefused, LentDatagram, LinkNews, LoansRefused, Looks,
+    MembershipPlace, NeighborWrites, NetEvent, NetworkOwner, NoNames, NoServer, NoTcp, OpenRefused,
+    Outcome, Payload, PlaceOfBlocks, Pool, Serves, SocketEnd, SocketId, StaleSocket, Streams,
+    Tells, TimeToLive, Told, Unsent, Went, Whose,
 };
+use oer_protocols_network_wire::address::Ipv4Group;
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::diagnostics::{Diagnostics, Stage, Tally};
@@ -424,6 +426,8 @@ pub struct Opening<
     pub brand: CoreBrand<B, R::Table>,
     pub pool: Pool<'m, B, SIZE>,
     pub interface: Interface<S>,
+    /// A place for each membership of a socket in a group ([`Service::join_group`]): `&mut []` for none.
+    pub groups: &'m mut [MembershipPlace],
     /// The table of connections: [`NoTcp`] for none.
     pub tcp: T::Table,
     pub memory: MemoryPolicy,
@@ -706,6 +710,7 @@ impl<
             brand,
             pool,
             interface,
+            groups,
             tcp,
             memory,
             turn,
@@ -738,7 +743,61 @@ impl<
             watch: None,
             diagnostics,
         };
-        Occupied::fill(service, made)
+        let mut service = Occupied::fill(service, made);
+        service.owner.groups_in(groups);
+        service
+    }
+
+    /// `socket` hears what is sent to `group` and its port, from here on until it leaves or closes, or until the network
+    /// ends: between two runs, as a bind. Once more is the same as once. Nobody joins a group to send to it.
+    ///
+    /// # Errors
+    /// [`JoinRefused`]: nothing changed. [`JoinRefused::Stale`] is of another service's socket too.
+    pub fn join_group(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        group: Ipv4Group,
+    ) -> Result<(), JoinRefused> {
+        let id = Self::id_of(&self.bound, socket).ok_or(JoinRefused::Stale)?;
+        self.owner.join_group(id, group)
+    }
+
+    /// `socket` hears `group` no more. What its lane has of it already stays there.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal, also of another service's socket.
+    pub fn leave_group(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        group: Ipv4Group,
+    ) -> Result<(), StaleSocket> {
+        let id = Self::id_of(&self.bound, socket).ok_or(StaleSocket)?;
+        self.owner.leave_group(id, group)
+    }
+
+    /// What `socket` sends to groups from here on lives for `time`: [`TimeToLive::THIS_NETWORK`] until this is called.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal, also of another service's socket.
+    pub fn to_groups_within(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        let id = Self::id_of(&self.bound, socket).ok_or(StaleSocket)?;
+        self.owner.to_groups_within(id, time)
+    }
+
+    /// The number of `socket` while it is open here.
+    fn id_of<'b>(
+        bound: &'b [Occupied<'m, Seated<'m, B, SIZE, RECEIVED, CREDITS, P::Held>>],
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+    ) -> Option<&'b SocketId<B>> {
+        let of_it = bound
+            .iter()
+            .filter_map(|place| place.as_ref())
+            .find(|bound| matches!(&bound.side, Served::Copies(side) if socket.is_of(side.ears)))?;
+        of_it.stands.open().map(|open| &open.id)
     }
 
     /// Say the interface's address in `watch` from now on: at once, then at the

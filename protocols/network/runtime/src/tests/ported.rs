@@ -9,7 +9,8 @@ use oer_portable_records_contracts_events::EventSink;
 use oer_portable_time_contracts_clock::Timer;
 use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
 use oer_protocols_network_core::{
-    Connections, CoreBrand, Interface, NetEvent, NoServer, NoTcp, PlaceOfBlocks, Pool, Serves,
+    Connections, CoreBrand, Interface, MembershipPlace, NetEvent, NoServer, NoTcp, PlaceOfBlocks,
+    Pool, Serves,
 };
 use std::boxed::Box;
 
@@ -123,6 +124,7 @@ impl<
                 brand,
                 pool,
                 interface,
+                groups: Box::leak(Box::new([MembershipPlace::FREE])),
                 tcp,
                 memory,
                 turn,

@@ -32,6 +32,7 @@ use crate::dhcp::server::{NoServer, ServerEvent, Serves};
 use crate::dhcp::{Client, DhcpDrop};
 use crate::dns::{Looks, NoNames};
 use crate::echo::{Echoes, IcmpDrop};
+use crate::groups::Memberships;
 use crate::interface::{Addressing, Interface, Station};
 use crate::loans::NotLent;
 use crate::neighbor::Neighbors;
@@ -43,6 +44,7 @@ mod address;
 mod connections;
 mod demands;
 mod frames;
+mod groups;
 mod names;
 mod needs;
 mod published;
@@ -56,6 +58,7 @@ pub use address::{AddressState, Configuration, LinkNews};
 pub(crate) use demands::Alike;
 use frames::ARP_FRAME;
 pub use frames::FillFailed;
+pub use groups::{JoinRefused, TimeToLive};
 pub use received::{LendTo, Undelivered, WhyUndelivered};
 pub use sockets::{
     Arrival, Datagram, DatagramSize, Ends, Evicted, Eviction, FirstSocket, Flow, OpenRefused,
@@ -245,6 +248,8 @@ pub struct Core<
     tcp: X,
     /// The questions of its askers, or nothing.
     names: N,
+    /// The groups that its sockets hear.
+    groups: Memberships<'m>,
     /// The port's link, as last observed.
     link: LinkSnapshot,
     brand: Tag<B>,
@@ -376,6 +381,7 @@ impl<
             echoes: Echoes::new(),
             tcp,
             names: brand.names,
+            groups: Memberships::default(),
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
         }
@@ -405,6 +411,7 @@ impl<
         }
         self.neighbors.forget();
         self.replies.clear();
+        self.groups.forget();
         self.echoes.begins();
         self.cursor = 0;
         self.link = LinkSnapshot::DOWN;
@@ -445,6 +452,7 @@ impl<
         self.echoes.take_all(|owed| pool.give(owed.block));
         self.tcp.retire(pool);
         self.names.retire();
+        self.groups.forget();
         // The link is down, and a leased address gone, for whoever reads them.
         self.configured();
     }

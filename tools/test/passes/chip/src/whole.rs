@@ -484,6 +484,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
             brand,
             pool,
             interface,
+            groups: &mut [],
             tcp,
             memory: MemoryPolicy::KEEP,
             turn: LongestTurn::CHAIN,

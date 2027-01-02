@@ -67,6 +67,7 @@ fn names<'n, B: Brand + 'n>(right: NetworkClaim<B>) -> Names<'n, B> {
                 Mtu::ETHERNET,
                 AGE,
             ),
+            groups: &mut [],
             tcp: NoTcp,
             memory: MemoryPolicy::KEEP,
             turn: LongestTurn::CHAIN,

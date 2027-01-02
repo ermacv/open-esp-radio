@@ -274,6 +274,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
             brand,
             pool,
             interface: interface(),
+            groups: &mut [],
             tcp: NoTcp,
             memory: MemoryPolicy::KEEP,
             turn: LongestTurn::CHAIN,

@@ -604,14 +604,7 @@ fn no_route_refuses_and_returns_the_block() {
 fn what_is_no_host_is_refused_beside_a_router() {
     world!(|stack| {
         let socket = stack.open(5000, best_effort()).unwrap();
-        for address in [
-            [0, 0, 0, 0],
-            [127, 0, 0, 1],
-            [192, 0, 2, 0],
-            [224, 0, 0, 251],
-            [239, 255, 255, 250],
-            [240, 0, 0, 1],
-        ] {
+        for address in [[0, 0, 0, 0], [127, 0, 0, 1], [192, 0, 2, 0], [240, 0, 0, 1]] {
             let block = filled(stack.pool(), b"nowhere");
             let to = Remote {
                 address: Ipv4Address::new(address),
@@ -2197,6 +2190,7 @@ mod demands;
 mod dhcp;
 mod echo;
 mod ends;
+mod groups;
 mod idle;
 mod lending;
 mod links;

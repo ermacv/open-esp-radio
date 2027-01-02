@@ -687,6 +687,26 @@ have. A core asks that an answer has 1 232 octets at most (RFC 6891), for it put
 Two departures, each marked at the top of `dns.rs`: nothing is kept of an answer or a failure (RFC 1123, 6.1.3.3), and no
 question goes over TCP (RFC 7766, 5). A third is at the first of the times.
 
+## Groups of hosts
+
+**Anybody sends to a group** (RFC 1112, 2): a datagram to 224.0.0.0 to 239.255.255.255 goes at once, as a broadcast does,
+to the station address that the group has, 01-00-5E and the last 23 bits (6.4). No neighbor is asked for and nobody joins
+for it. It lives for one network (6.1), or as long as its socket says with `to_groups_within`; what goes to one host is not changed.
+
+**A socket hears the groups that it joined**, on its own port: `join_group`, `leave_group`. A core keeps that in places that
+its composition gives (`groups_in`), one for each socket in each group; without them it hears none. A close leaves all, and so does
+the network's end.
+
+A frame to a group of stations is taken where somebody hears a group of that station address, and it has a datagram to a
+group of hosts (RFC 1122, 3.3.6). 32 groups share each station address, so the datagram says which it is. One that came to
+our station alone counts too: an access point may send a group's frames so, to each of its own. What is to a group is
+never an answer to DHCP or to a question of names, and an echo request to one is not answered (RFC 1122, 3.2.2.6, leaves that open).
+
+One departure, at `Core::send`: what goes to a group never comes back to its own host (RFC 1112, 6.2).
+
+**No router is told of a group** (IGMP is not here). One network carries a group without that; an access point or a
+switch that looks who is in a group may leave us out of all but 224.0.0.0/24, which goes everywhere (RFC 4541, 2.1.2).
+
 ## Answering echoes
 
 An echo request for the interface's own address owes a reply from that

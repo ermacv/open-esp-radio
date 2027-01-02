@@ -37,6 +37,7 @@ fn a_network_serves_from_its_birth_and_its_next_run_opens_the_same_again() {
             brand,
             pool,
             interface: Interface::new(Eui48::new(LOCAL), ipv4.unwrap(), Mtu::ETHERNET, AGE),
+            groups: &mut [],
             tcp,
             memory: MemoryPolicy::KEEP,
             turn: crate::LongestTurn::CHAIN,

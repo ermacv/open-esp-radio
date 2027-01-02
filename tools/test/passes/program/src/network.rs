@@ -356,6 +356,7 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
             brand,
             pool,
             interface,
+            groups: &mut [],
             tcp,
             memory: MemoryPolicy::KEEP,
             turn: LongestTurn::CHAIN,

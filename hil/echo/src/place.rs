@@ -7,8 +7,8 @@ use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
 use oer::network::core::{
-    Age, BlockStorage, Brand, ConnectionStorage, CoreBrand, Group, Interface, NetworkClaim,
-    NoNames, PlaceOfBlocks, Secret, Servers, Serves,
+    Age, BlockStorage, Brand, ConnectionStorage, CoreBrand, Group, Interface, MembershipPlace,
+    NetworkClaim, NoNames, PlaceOfBlocks, Secret, Servers, Serves,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
@@ -21,6 +21,9 @@ use oer_hil_plan::{CONNECTIONS, TERMS};
 pub use oer_hil_plan::{ONE_WAITS, SOCKET, listen};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
+
+/// The groups of hosts that an image's echo may hear.
+const GROUPS: usize = 3;
 
 /// What waits longer than this is for nobody.
 pub const AGE: Age = match Age::new(Duration::from_secs(5)) {
@@ -107,6 +110,7 @@ pub struct Places<
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
     stop: MaybeUninit<StopLane>,
+    groups: MaybeUninit<[MembershipPlace; GROUPS]>,
     names: R::Memory,
     service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R>>,
 }
@@ -195,6 +199,7 @@ pub fn network<
             brand,
             pool,
             interface,
+            groups: places.groups.write([MembershipPlace::FREE; GROUPS]),
             tcp,
             memory: MemoryPolicy::KEEP,
             turn: LongestTurn::CHAIN,

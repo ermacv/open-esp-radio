@@ -1,7 +1,7 @@
 //! What came: a frame of the port's, to whom it is, and what it asks for.
 
-use oer_protocols_ieee802_wire::{EtherType, Eui48, IndividualAddress};
-use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_ieee802_wire::{EtherType, Eui48, Eui48Kind, GroupAddress, IndividualAddress};
+use oer_protocols_network_wire::address::{Ipv4Address, Ipv4Group};
 use oer_protocols_network_wire::ip::IpProtocol;
 
 use oer_portable_records_contracts_events::{EventSink, report};
@@ -346,7 +346,10 @@ impl<
         events: &mut impl EventSink<NetEvent>,
     ) -> Option<Arrived<'f, B, SOCKETS>> {
         if frame.destination != self.station.hardware && frame.destination != Eui48::BROADCAST {
-            return None;
+            match frame.destination.kind() {
+                Eui48Kind::Group(station) if self.for_a_group(station, &frame) => {}
+                Eui48Kind::Group(_) | Eui48Kind::Individual(_) => return None,
+            }
         }
         let ether_type = frame.ether_type;
         if ether_type == EtherType::ARP {
@@ -362,6 +365,17 @@ impl<
         } else {
             None
         }
+    }
+
+    /// Whether `frame`, which came to the group `station`, has a datagram to a group of hosts, and somebody hears one
+    /// that has this station address.
+    ///
+    /// SOURCE: RFC 1122, 3.3.6: a datagram that came to a group of stations is let go unless it is to a group of hosts.
+    fn for_a_group(&self, station: GroupAddress, frame: &EthernetFrameView<'_>) -> bool {
+        frame.ether_type == EtherType::IPV4
+            && self.groups.listens_at(station)
+            && Ipv4Header::parse(frame.payload)
+                .is_ok_and(|packet| Ipv4Group::new(packet.destination()).is_some())
     }
 
     fn input_arp(&mut self, now: Instant, payload: &[u8], events: &mut impl EventSink<NetEvent>) {
@@ -429,15 +443,21 @@ impl<
             return None;
         };
         let (source, destination) = (packet.source(), packet.destination());
-        let ours = self
-            .address
-            .ipv4()
-            .is_some_and(|ipv4| ipv4.address() == destination)
+        // The frame may have come to our station alone: an access point may send a group's so, to each of its own.
+        let group = Ipv4Group::new(destination);
+        let heard = group.is_some_and(|group| self.groups.any_hears(group));
+        let ours = heard
+            || self
+                .address
+                .ipv4()
+                .is_some_and(|ipv4| ipv4.address() == destination)
             || self.is_broadcast(destination);
         // RFC 2131, 2 and 4.1: before its address, a client takes what a
         // server unicasts to the address it offers; the client's own checks
         // decide.
-        let leasing = self.address.client().is_some() && packet.protocol() == IpProtocol::UDP;
+        let leasing = group.is_none()
+            && self.address.client().is_some()
+            && packet.protocol() == IpProtocol::UDP;
         if !ours && !leasing {
             return None;
         }
@@ -450,7 +470,8 @@ impl<
             report(events, || NetEvent::Checksum);
             return None;
         }
-        if self.is_broadcast(source) {
+        // RFC 1112, 7.2, and RFC 1122, 3.2.1.3: a datagram is from one host.
+        if self.is_broadcast(source) || Ipv4Group::new(source).is_some() {
             report(events, || NetEvent::BadSource);
             return None;
         }
@@ -504,8 +525,9 @@ impl<
         });
         let data = Unsummed { data, before };
         let port = header.ports.destination;
-        let own = (self.address.client().is_some() && port == dhcp::CLIENT_PORT)
-            || (self.address.server().is_some() && port == dhcp::SERVER_PORT);
+        let own = group.is_none()
+            && ((self.address.client().is_some() && port == dhcp::CLIENT_PORT)
+                || (self.address.server().is_some() && port == dhcp::SERVER_PORT));
         // Asked before the sockets: a question's port is drawn, and one may have it since.
         if self.names.awaits(source, header.ports) == Has::Something
             && self
@@ -531,7 +553,13 @@ impl<
             .find_map(|(index, socket)| match &socket.opened {
                 Opened::Open {
                     port: bound, mode, ..
-                } if *bound == port && ours && !own => Some((index, mode)),
+                } if *bound == port
+                    && ours
+                    && !own
+                    && group.is_none_or(|group| self.groups.hears(index.erased(), group)) =>
+                {
+                    Some((index, mode))
+                }
                 Opened::Open { .. } | Opened::Closed => None,
             });
         // A socket's is summed as it is taken.
@@ -555,7 +583,7 @@ impl<
             report(events, || NetEvent::Checksum);
             return None;
         };
-        if self.address.client().is_some() && port == dhcp::CLIENT_PORT {
+        if group.is_none() && self.address.client().is_some() && port == dhcp::CLIENT_PORT {
             if header.ports.source == dhcp::SERVER_PORT {
                 self.input_dhcp(now, source, data, pool, events);
             } else {
@@ -566,7 +594,8 @@ impl<
         if !ours {
             return None;
         }
-        if port == dhcp::SERVER_PORT
+        if group.is_none()
+            && port == dhcp::SERVER_PORT
             && let Some(server) = self.address.server_mut()
         {
             let cast = if server.ipv4().address() == destination {
