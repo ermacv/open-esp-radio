@@ -7,9 +7,15 @@ use super::registers::{
     dbias_timer, pmup_bitmap_low0, pmup_channel_cfg, pmup_drv_cfg,
 };
 use super::{LoopDistance, VoltageMonitor};
-use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use std::{vec, vec::Vec};
+
+/// The tests' instance of the block.
+struct Unit;
+impl oer_portable_machine_mmio::Instance for Unit {
+    const BASE: usize = 0x1000;
+    const BYTES: usize = registers::SIZE;
+}
 
 fn memory(fill: u32) -> Vec<u32> {
     vec![fill; registers::SIZE.div_ceil(4)]
@@ -52,8 +58,9 @@ fn the_loop_s_distance_is_eight_codes_less_than_the_measured_one_and_held_at_min
 /// SOURCE: HW_S31_VOLTAGE_MONITOR_20261224, `evidence/748/voltage/vendor-s31-b.log`.
 #[test]
 fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
-    let mut words = (0..registers::SIZE / 4)
-        .map(|word| oer_ip_espressif_testing_words::PVT.at_reset(Offset::new(4 * word as u32)))
+    let mut words = oer_portable_machine_model::Region::of::<Unit>()
+        .words()
+        .map(|offset| oer_ip_espressif_testing_words::PVT.at_reset(offset))
         .collect::<Vec<_>>();
     let mut monitor = VoltageMonitor::new(Loop::host(&mut words).expect("holds the block"));
     monitor.open();
