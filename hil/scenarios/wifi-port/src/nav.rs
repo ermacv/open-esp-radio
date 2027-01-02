@@ -115,6 +115,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             within: Duration::from_secs(90),
             run: |cx| uplink(cx, &LAST),
         },
+        Case {
+            name: "random-bits",
+            within: Duration::from_secs(400),
+            run: random_bits,
+        },
     ],
 )
 .leasing(&NEEDS);
@@ -1753,11 +1758,12 @@ fn the_laptop_reads_the_answers() -> String {
     the_laptop_reads_the_answers_to(Cycle::AP)
 }
 
-fn the_laptop_reads_the_answers_to([a, b, c, d, e, f]: [u8; 6]) -> String {
-    let whose = format!(
-        "0x{:x} {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}\n",
-        Cycle::AID
-    );
+fn the_laptop_reads_the_answers_to(network: [u8; 6]) -> String {
+    the_laptop_reads_the_answers_of(Cycle::AID, network)
+}
+
+fn the_laptop_reads_the_answers_of(aid: u16, [a, b, c, d, e, f]: [u8; 6]) -> String {
+    let whose = format!("0x{aid:x} {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}\n");
     let file = "/sys/kernel/debug/iwlwifi/0000:00:14.3/iwlmvm/he_sniffer_params";
     let mut last = String::new();
     for _ in 0..40 {
@@ -2437,6 +2443,178 @@ fn sends(
         category,
     };
     Ok(format!("{:?}", cx.device(asks)?.call(send, STEP)?))
+}
+
+/// What the third board's ear had since it was asked last: how long that was and how long its channel was busy, in
+/// microseconds, and its counts by the format and by what was wrong.
+fn ear_of_the_third(cx: &mut Cx<'_>) -> Result<(u32, u32, serde_json::Value), Failure> {
+    let told = cx.device(AP)?.call(WatchChannel { micros: 200 }, STEP)?;
+    let oer_hil_services_wifi_port::ChannelWatched::Watched(windows) = told else {
+        return Err(Failure::Fail(format!("{told:?}")));
+    };
+    let [.., last] = windows;
+    Ok((last.lasted, last.busy, serde_json::json!(windows)))
+}
+
+/// What the asked board counts: the Triggers that it took and the answers that it sent.
+fn answered(cx: &mut Cx<'_>) -> Result<[u32; 2], Failure> {
+    let [asks, _] = STATIONS;
+    let told = cx.device(asks)?.call(READ, STEP)?;
+    let oer_hil_services_wifi_port::ChannelWatched::Watched(windows) = told else {
+        return Err(Failure::Fail(format!("{told:?}")));
+    };
+    let counts = windows
+        .get(10)
+        .ok_or_else(|| Failure::Defect("no counts".to_owned()))?;
+    Ok([counts.lasted & 0xffff, counts.busy])
+}
+
+/// What one part of a state gave.
+struct Part {
+    taken: u32,
+    busy: u32,
+    told: serde_json::Value,
+}
+
+/// MEASURE (tasks/766, 89): whether the asked board contends for a unit that is for whoever comes, with each unnamed bit of
+/// UORA_CONTROL set by itself, and as it is between two of them.
+fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const ONE: Option<(u8, u8)> = Some((61, 1));
+    const fn one_bit(bits: u32) -> u32 {
+        0xf6c0_0000 | bits
+    }
+    let [asks, speaks] = STATIONS;
+    let (ap, _) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let ap = ap.octets();
+    start(cx, speaks)?;
+    let link = Join {
+        at: 0,
+        peer: Cycle::AP,
+        protection: Protection::Open,
+        traffic: Traffic::Qos,
+        reserves: Reserves::Nothing,
+    };
+    join(cx, speaks, link)?;
+    crate::he::goes_at(cx, asks, 4, oer_hil_services_wifi_port::HeGuard::Ltf2xNs800)?;
+    count(cx, Some(Cycle::AID))?;
+    let trigger = |aid, kind, units| Raw::Trigger {
+        ap,
+        to: [0xff; 6],
+        aid,
+        sense: false,
+        kind,
+        units,
+        target: 60,
+        after_millis: 2,
+    };
+    let listening = ear::the_laptop_listens(cx, "random-bits.pcap", CHANNEL)?;
+    let mut first = 0_u16;
+    let mut ground = [0_u32; 2];
+    for state in 0..37_u32 {
+        let bit = (state % 2 == 1).then_some(state / 2);
+        let name = bit.map_or_else(
+            || format!("{:02}-as-it-is", state / 2),
+            |bit| format!("{bit:02}-set"),
+        );
+        let bits = bit.map_or(0, |bit| 1 << bit);
+        // A part anew where the air had more than was asked.
+        let mut tries = 0;
+        let parts = loop {
+            sets(cx, PLAIN)?;
+            sets(cx, [windows(0, 0), for_all(0), one_bit(bits)])?;
+            let mut parts = Vec::new();
+            for (what, aid, kind, units, times) in [
+                ("a", 0, 4_u8, ONE, 200_u8),
+                ("b", 0, 0, ONE, 200),
+                ("c", Cycle::AID, 4, None, 50),
+            ] {
+                sets(cx, PLAIN)?;
+                if what == "a" {
+                    sets(cx, [software(2, 5_000), control(2, 0), valid(4, 1)])?;
+                }
+                let laptop = the_laptop_reads_the_answers_of(aid, ap);
+                let was = answered(cx)?;
+                let _since = ear_of_the_third(cx)?;
+                let probe = Probe {
+                    frames: 0,
+                    measure: Some(Measure::Frames(trigger(aid, kind, units), times)),
+                };
+                let (went, sent) = if what == "b" {
+                    // The queue, prepared, stands still until the timer's end.
+                    sets(
+                        cx,
+                        [
+                            valid(0, 0xff),
+                            asked(0, 1 << 18 | 15),
+                            asked(5, 2 << 16 | 1 << 13 | 1 << 12 | 80),
+                            asked(2, 0),
+                        ],
+                    )?;
+                    let posted = cx.device(speaks)?.post(probe)?;
+                    let sent = sends(
+                        cx,
+                        first,
+                        2,
+                        crate::Pace::AtOnce,
+                        crate::Long::Short,
+                        crate::Category::BestEffort,
+                    )?;
+                    first = first.wrapping_add(2);
+                    (cx.device(speaks)?.wait(posted, STEP)?, Some(sent))
+                } else {
+                    (cx.device(speaks)?.call(probe, STEP)?, None)
+                };
+                let (lasted, busy, ear) = ear_of_the_third(cx)?;
+                let now = answered(cx)?;
+                if what == "b" {
+                    sets(cx, [asked(5, 2 << 16), asked(0, 0)])?;
+                }
+                let taken = now[0].wrapping_sub(was[0]) & 0xffff;
+                let told = serde_json::json!({
+                    "taken": taken, "answered": [was[1], now[1]], "lasted": lasted, "busy": busy,
+                    "went": format!("{went:?}"), "sent": sent, "laptop": laptop, "ear": ear,
+                });
+                parts.push(Part { taken, busy, told });
+            }
+            let extra = bit.is_some()
+                && parts
+                    .iter()
+                    .zip(&ground)
+                    .any(|(part, ground)| part.taken == 0 && part.busy > ground + 60_000);
+            tries += 1;
+            if !extra || tries == 2 {
+                check(!extra, format!("{name}: more on the air than was asked"))?;
+                break parts;
+            }
+        };
+        let stands = looks(cx)?;
+        sets(cx, [one_bit(0)])?;
+        let back = looks(cx)?;
+        let told: Vec<_> = parts.iter().map(|part| &part.told).collect();
+        keep(
+            cx,
+            asks,
+            &format!("bits/{name}"),
+            &serde_json::json!({ "parts": told, "stands": stands, "back": back }),
+        );
+        let [a, b, c] = parts.as_slice() else {
+            return Err(Failure::Defect("three parts".to_owned()));
+        };
+        check(
+            c.taken >= 45,
+            format!("{name}: its own unit answered {} of 50", c.taken),
+        )?;
+        if bit.is_none() {
+            ground = [a.busy, b.busy];
+            check(
+                state > 0 || a.taken + b.taken == 0,
+                format!("as it is, {} and {} were answered", a.taken, b.taken),
+            )?;
+        }
+    }
+    sets(cx, PLAIN)?;
+    sets(cx, [windows(7, 31), for_all(0)])?;
+    ear::heard(listening).map(|_| ())
 }
 
 /// The number of the first frame of the chain that was started or ended last.

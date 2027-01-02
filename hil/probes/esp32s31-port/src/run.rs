@@ -1737,6 +1737,10 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
         9 => change(0x2010_4038, 0x7ff << 11, (asked & 0x7ff) << 11),
         10 => change(0x2010_4048, 0x1fff, asked & 0x1fff),
         11 => change(DEFAULTS, 1 << 29, (asked & 1) << 29),
+        // Bits 17:0 of UORA_CONTROL, one at the most.
+        12 if (asked & 0x3_ffff).count_ones() <= 1 => {
+            change(0x2010_4c84, 0x3_ffff, asked & 0x3_ffff);
+        }
         // Bits 16:0 of a queue's control word, whose banks go the other way round.
         7 => measure_word(
             0x2010_4d68_usize.wrapping_sub(queue.wrapping_mul(0x10)),
