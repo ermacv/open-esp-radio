@@ -796,6 +796,10 @@ fn build(chip: &Chip<'_>, image: SectionImage, rows: &[&Row], index: usize) -> R
     for input in &row.inputs {
         body.push(match input {
             Input::Sections(patterns) => Statement::Inputs(patterns.clone()),
+            Input::List(list) => Statement::Include(
+                crate::parts::list(list.list).into(),
+                link_row("`[package.metadata.open-radio] path`: what the image's link lists"),
+            ),
             Input::Mark(mark) => Statement::Symbol(Symbol {
                 name: mark.mark.clone(),
                 value: if mark.offset == 0 {
@@ -1941,7 +1945,7 @@ mod tests {
         let code = row(&mut inputs.rows, SectionImage::Runtime, ".text")
             .requires
             .clone();
-        for name in [".isr.text", ".uncached.text", ".isr.end"] {
+        for name in [".isr.text", ".uncached.text", ".path.text", ".isr.end"] {
             let anchor = row(&mut inputs.rows, SectionImage::Runtime, name);
             anchor.region = LinkRegion::Psram;
             anchor.requires.clone_from(&code);

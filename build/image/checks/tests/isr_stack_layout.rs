@@ -64,15 +64,28 @@ fn link_stacks(
     )
 }
 
-/// [`link_stacks`] with the task stacks' guards `task_guards`, of a runtime whose code watches the guards that
-/// `watched` marks.
+/// [`link_whole`] of no function but the entries.
 fn link_guarded(
     allocations: &[u32],
     tasks: &[u32],
     guards: &[u32],
     task_guards: &[u32],
+    watched: (Purpose, &[&str]),
+    origin: u32,
+) -> Result<Vec<u8>, String> {
+    let stacks = [allocations, tasks, guards, task_guards];
+    link_whole(stacks, watched, origin, (&[], [&[], &[]]))
+}
+
+/// [`link_stacks`] with the task stacks' guards `task_guards`, of a runtime whose code watches the guards that
+/// `watched` marks.
+///
+/// It has `functions` of its own, each in its section, and the lists of a path `lists`.
+fn link_whole(
+    [allocations, tasks, guards, task_guards]: [&[u32]; 4],
     (purpose, watched): (Purpose, &[&str]),
     origin: u32,
+    (functions, lists): (&[&str], [&[String]; 2]),
 ) -> Result<Vec<u8>, String> {
     let harts = allocations.len() as u32;
     assert_eq!(tasks.len(), allocations.len());
@@ -104,7 +117,7 @@ fn link_guarded(
             .collect(),
         strict: oer_build_chip_render::parts::Strict::default(),
     };
-    let script = runtime_link(&facts, harts, &data);
+    let script = runtime_link(&facts, harts, &data, lists);
 
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text._start".to_vec(), SectionKind::Text);
@@ -119,6 +132,24 @@ fn link_guarded(
         section: SymbolSection::Section(text),
         flags: SymbolFlags::None,
     });
+    for function in functions {
+        let section = object.add_section(
+            Vec::new(),
+            format!(".text.{function}").into_bytes(),
+            SectionKind::Text,
+        );
+        object.append_section_data(section, &0x00008067_u32.to_le_bytes(), 4);
+        object.add_symbol(Symbol {
+            name: function.as_bytes().to_vec(),
+            value: 0,
+            size: 4,
+            kind: SymbolKind::Text,
+            scope: SymbolScope::Linkage,
+            weak: false,
+            section: SymbolSection::Section(section),
+            flags: SymbolFlags::None,
+        });
+    }
     for mark in watched {
         object.add_symbol(Symbol {
             name: mark.as_bytes().to_vec(),
@@ -474,4 +505,36 @@ fn an_omitted_guard_links_without_dividing_by_zero_or_reserving_guard_storage() 
         32768
     );
     Ok(())
+}
+
+/// The functions of an image's path lie as its two lists say, whatever the order of the objects, and one that the link
+/// does not have is none; what no list names lies behind them.
+#[test]
+fn a_path_lies_in_the_order_of_its_lists() {
+    let origin = 0x20000000;
+    let list = |names: &[&str]| names.iter().map(|of| (*of).to_owned()).collect::<Vec<_>>();
+    let (sram, order) = (list(&["last", "first"]), list(&["third", "gone", "second"]));
+    let functions = ["first", "other", "second", "third", "last"];
+    let linked = |lists: [&[String]; 2]| {
+        let bytes = link_whole(
+            [&[32768], &[8192], &[4096], &[0]],
+            (Purpose::Image, &[]),
+            origin,
+            (&functions, lists),
+        )
+        .unwrap();
+        let elf = object::File::parse(&*bytes).unwrap();
+        functions.map(|name| elf.symbol_by_name(name).unwrap().address())
+    };
+    let [first, other, second, third, last] = linked([&sram, &order]);
+    let in_sram =
+        |address: u64| (u64::from(origin)..u64::from(origin) + 0x8_0000).contains(&address);
+    assert!(
+        in_sram(last) && last < first && in_sram(first),
+        "{last:#x} {first:#x}"
+    );
+    assert!(!in_sram(third) && third < second && second < other);
+    // Without a list nothing of them is in the SRAM, and the order is the objects'.
+    let plain = linked([&[], &[]]);
+    assert!(plain.is_sorted() && !plain.into_iter().any(in_sram));
 }

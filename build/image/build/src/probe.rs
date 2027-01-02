@@ -273,6 +273,9 @@ fn analysis(
     profile: &oer_build_chip_profile::Profile,
     manifest: &crate::manifest::Manifest,
 ) -> Result<oer_build_image_checks::linker::strict::Spec> {
+    if manifest.declared.path.is_some() {
+        return Err("a probe plays no role: `path` is an image's alone".into());
+    }
     Ok(oer_build_image_checks::linker::strict::Spec {
         root: root.to_owned(),
         chip: profile.facts.id.clone(),
@@ -281,6 +284,7 @@ fn analysis(
         sections: manifest.declared.sections,
         installed_traps: manifest.declared.installed.clone(),
         stack_reviews: manifest.declared.reviews.clone(),
+        path: None,
     })
 }
 

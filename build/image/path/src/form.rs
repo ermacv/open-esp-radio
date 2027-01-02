@@ -2,7 +2,7 @@
 //! the stretches of code that ran, two words each, the least octet first.
 //!
 //! ```text
-//! {"path":1,"elf":"<sha-256>","cache":{…},"functions":[["a::b",120],…],"cases":[{"name":"…","frames":32,"goes":[3,…]}]}\n
+//! {"path":2,"elf":"<sha-256>","cache":{…},"functions":[["a::b",120],…],"cases":[{"name":"…","frames":32,"goes":[3,…]}],"left-out":[…]}\n
 //! <function, the top bit the other hart><where it begins, by halfwords; its end above it> …
 //! ```
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::cache::Geometry;
 
 /// The form's version: whoever changes what is said, or how, raises it.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// What ran for the frames of a role.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -22,6 +22,19 @@ pub struct Path {
     pub cache: Geometry,
     pub functions: Vec<Function>,
     pub cases: Vec<Case>,
+    /// What of the path did not run.
+    pub left_out: Vec<LeftOut>,
+}
+
+/// A case of the path that the image whose numbers the program has has no room for.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LeftOut {
+    pub case: String,
+    /// What it asks for, and what there is.
+    pub why: String,
+    /// The smaller one that ran in its place; none where the way has nothing that the image has room for.
+    pub instead: Option<String>,
 }
 
 /// A function of the path.
@@ -91,13 +104,14 @@ pub enum Refusal {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Head {
     path: u32,
     elf: String,
     cache: Geometry,
     functions: Vec<(String, u32)>,
     cases: Vec<HeadCase>,
+    left_out: Vec<LeftOut>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -194,6 +208,7 @@ impl Path {
                     goes: case.goes.iter().map(Vec::len).collect(),
                 })
                 .collect(),
+            left_out: self.left_out.clone(),
         };
         let mut octets =
             serde_json::to_vec(&head).map_err(|error| Refusal::Head(error.to_string()))?;
@@ -289,6 +304,7 @@ impl Path {
                         .collect(),
                 })
                 .collect(),
+            left_out: head.left_out,
         };
         path.check()?;
         Ok(path)

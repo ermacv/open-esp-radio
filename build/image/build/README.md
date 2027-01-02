@@ -271,9 +271,9 @@ The link's part `link.x` selects the strict sections after `.isr.text`,
 `.critical.rodata`, `.critical.data` and `.critical.bss`; with none
 selected the second link is the first. A cached runtime link is reused only when the SHA-256 fingerprint
 in `strict-placement.toml` matches the final ELF, image linker, specification
-and analysis inputs, and `link.x` selects exactly
+and analysis inputs (what the role's runner told among them, where the image asks for its path), and `link.x` selects exactly
 the placement record's sections. A link Cargo reports Fresh runs no linker: the record
-and the part (`link.x`) the last build left in the output, read before the build
+and the parts (`link.x` and the lists of the path) the last build left in the output, read before the build
 empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
@@ -366,6 +366,30 @@ there. The checks hold each section to the place that the image gave it. Strict 
 their own in a section that lies in the SRAM: `runtime-sram-reach.txt` says which of them lie there by
 the image's word alone, with the octets of the code, since an image that takes the word back gets them
 into its strict sections.
+
+## The path of a role's frames
+
+What runs for each frame lies together, in the order in which it runs, and the part of it that costs the most
+lines of the code's cache lies in the SRAM. An image asks for it, naming its role and the SRAM that it gives:
+
+```toml
+[package.metadata.open-radio]
+path = { of = "station", sram = 10240 }
+```
+
+`of` is what a program says that it `plays` in `[[package.metadata.passes]]` of its package. Each build compiles
+that program with the numbers of this image's radio (in `target/passes/<image>`) and starts for it the host tool
+that the table names by `runs-by`, which tells what ran ([path](../path/README.md)). The image linker
+then finds these functions in its first link and writes the two lists that the second one takes,
+`path-in-sram.x` and `path-in-order.x`. No file of the tree holds a name.
+
+`sram = 0` is the order alone. The octets are counted by the first link; a call out of the SRAM is longer than one
+within the code, so the section may be a hundred octets above what was asked, and `runtime-path.txt` has
+the octets of the last link. That report also has the share of what runs that has a place, every function that the image
+does not show, and the cases of the role that the image has no room for, with what ran in their place.
+
+The build stops where the role has no such program, where its runner fails, and where less than 90 % of the octets that
+run have a place: the program and the image have then grown apart. A probe plays no role and is refused the key.
 
 ## Boot chain
 

@@ -31,6 +31,7 @@ use std::{
 };
 
 pub mod isr_stacks;
+pub mod path;
 pub mod stack;
 pub mod strict;
 use oer_analysis_elf::{File, Reason};
@@ -421,6 +422,7 @@ fn link(
         directory.join(parts::LINK),
         parts::link(&rows, &data)?.as_bytes(),
     )?;
+    path_lists(fs, directory, &[], &[])?;
     arguments.push("-L".into());
     arguments.push(directory.into());
     laps.lap("the specification");
@@ -432,6 +434,23 @@ fn link(
     let mut placement =
         strict::analyze(parent, fs, &spec, directory, &output, sections, &mut inputs)?;
     laps.lap("the analysis after the first link");
+    let mut in_sram = Vec::new();
+    if let Some(asked) = &spec.path {
+        let harts = spec.harts.len();
+        let lists = path::lists(
+            fs,
+            asked,
+            harts,
+            &output,
+            &placement,
+            sections.code,
+            &mut inputs,
+        )?;
+        path_lists(fs, directory, &lists.sram, &lists.order)?;
+        placement.path = Some(lists.record);
+        in_sram = lists.sram;
+        laps.lap("the path of the image's role");
+    }
     let analysis = |fact: String| parts::Datum {
         value: 0,
         source: parts::Source::new(fact, strict::PLACEMENT),
@@ -495,10 +514,31 @@ fn link(
         sections.data,
         &mut inputs,
     )?;
+    if let Some(record) = &mut placement.path {
+        path::final_sizes(record, &in_sram, &fs.read(&output)?)?;
+    }
     laps.lap("the analysis after the last link");
     strict::save(fs, placement, directory, &output, inputs)?;
     laps.lap("the placement's record");
     Ok(0)
+}
+
+/// The functions of the image's path as the runtime's script includes them: those of the SRAM and the others.
+fn path_lists(
+    fs: &dyn FileSystem,
+    directory: &Path,
+    sram: &[String],
+    order: &[String],
+) -> crate::Result<()> {
+    use oer_build_chip_facts::sections::PathList;
+    for (list, symbols) in [(PathList::PathInSram, sram), (PathList::PathInOrder, order)] {
+        crate::write_over(
+            fs,
+            directory.join(parts::list(list)),
+            parts::path_list(symbols)?.as_bytes(),
+        )?;
+    }
+    Ok(())
 }
 
 /// The link's own failure `code`, which has said its cause. Where the image itself puts sections

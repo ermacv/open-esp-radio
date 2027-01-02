@@ -25,6 +25,7 @@ pub(crate) fn cargo(
         own_reviews,
         panics,
         radio,
+        path,
         output,
         previous_link,
         log,
@@ -46,6 +47,17 @@ pub(crate) fn cargo(
     // Every image uplifts into the same `<target>/firmware` of the
     // checkout's cache: each build holds it until its ELF and dependency information
     // are copied out.
+    let path = path
+        .map(|asked| {
+            let image = crate::role::Image {
+                root,
+                chip: &spec.chip,
+                package: &spec.application.package,
+                output,
+            };
+            crate::role::told(parent, image, asked, log, &mut laps)
+        })
+        .transpose()?;
     let release = cache.join(target).join(spec.level.profile());
     let runtime_elf = {
         let runtime_cache = crate::compiler::lock_compile_cache(&cache)?;
@@ -72,6 +84,7 @@ pub(crate) fn cargo(
             sections,
             installed_traps: installed.to_vec(),
             stack_reviews: own_reviews.to_vec(),
+            path: path.clone(),
         };
         let specification = strict::configure(&Host, &mut runtime, &analysis, output, strict)?;
         crate::cargo::ensure_fetched(parent, root)?;
@@ -137,13 +150,21 @@ pub(crate) fn cargo(
             files::RUNTIME_ELF,
         )?;
         {
-            use oer_build_image_checks::linker::strict::{PARTS, PLACEMENT, SPEC_FILE};
+            use oer_build_image_checks::linker::strict::{PARTS, PLACEMENT, Placement, SPEC_FILE};
             let parts = if strict { &PARTS[..] } else { &[] };
             for file in parts.iter().copied().chain([PLACEMENT, SPEC_FILE]) {
                 if !output.join(file).is_file() {
                     return Err(format!("the runtime linker did not produce {file}").into());
                 }
                 bundle.reports.push(file.to_owned());
+            }
+            // What the image has of its role's path; the linker recorded it.
+            if let Some(path) = Placement::read(&Host, output)?.path {
+                let part = oer_build_image_report::Part::Path { path };
+                crate::write_new(&Host, &output.join(part.file()), part.render().as_bytes())?;
+                bundle.reports.push(part.file().into());
+                bundle.reports.push(crate::role::PATH_FILE.to_owned());
+                oer_build_image_report::place(&mut sizes.analyzed.parts, part);
             }
         }
         if let Some(line) = runtime_cache

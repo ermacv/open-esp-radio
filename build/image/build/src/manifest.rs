@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::{
     Result, cached_polls, console, flash_window, harts, installed_trap, instrumentation,
-    panic_budget, radio, sections, stack_reviews,
+    panic_budget, radio, role, sections, stack_reviews,
 };
 
 /// The table's name in a manifest.
@@ -92,6 +92,8 @@ pub(crate) struct Declared {
     pub(crate) flash_window: oer_build_chip_facts::FlashWindow,
     pub(crate) reviews: Vec<CoverageReview>,
     pub(crate) radio: Option<oer_build_image_radio::Numbers>,
+    /// The path of its role; none where it asks for none.
+    pub(crate) path: Option<role::Declared>,
     /// None where the package declares none, which an image's build refuses.
     pub(crate) budget: Budget,
 }
@@ -114,6 +116,7 @@ impl Declared {
         let flash_window = table.take(flash_window::KEY);
         let reviews = table.take(stack_reviews::KEY);
         let radio = table.take(radio::KEY);
+        let path = table.take(role::KEY);
         let budget = table.take(panic_budget::KEY);
         // The two that are no word to an image: the layer tests' and `cargo hil`'s.
         let _: Option<&Value> = table.take("layer");
@@ -131,6 +134,7 @@ impl Declared {
             flash_window: flash_window::read(package, flash_window)?,
             reviews: stack_reviews::read(package, reviews)?,
             radio: radio::read(package, radio)?,
+            path: role::read(package, path)?,
             budget: panic_budget::read(package, budget)?,
         })
     }
@@ -191,6 +195,15 @@ impl Manifest {
         profile: &oer_build_chip_profile::Profile,
     ) -> Result<Vec<oer_build_chip_profile::image_harts::ImageHart>> {
         harts::of_chip(&self.package, self.declared.harts.as_ref(), profile)
+    }
+
+    /// The path that the image asks for, with the workspace whose packages have its role's program.
+    pub(crate) fn path(&self) -> Option<role::InWorkspace<'_>> {
+        let declared = self.declared.path.as_ref()?;
+        Some(role::InWorkspace {
+            declared,
+            workspace: &self.workspace,
+        })
     }
 
     /// Whether the image's start paints its stacks.
