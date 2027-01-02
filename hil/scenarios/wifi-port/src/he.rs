@@ -641,7 +641,7 @@ fn power_ladder(cx: &mut Cx<'_>) -> Result<(), Failure> {
 }
 
 /// The board's data goes so many steps of the gain table weaker; the board refuses one below the table's beginning.
-fn weaker_by(cx: &mut Cx<'_>, role: &str, steps: u32) -> Result<(), Failure> {
+pub(crate) fn weaker_by(cx: &mut Cx<'_>, role: &str, steps: u32) -> Result<(), Failure> {
     use oer_hil_services_wifi_port::ChannelWatched;
     let told = cx
         .device(role)?

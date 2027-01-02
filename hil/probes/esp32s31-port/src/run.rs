@@ -1745,7 +1745,10 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
                 _ => (0x2010_4400, 17),
             };
             let before = measured_word(word);
-            change(word, 1 << bit, (asked >> 4 & 1) << bit);
+            // 5 set, it is read alone.
+            if asked >> 5 & 1 == 0 {
+                change(word, 1 << bit, (asked >> 4 & 1) << bit);
+            }
             let mut told = [service::Window::default(); service::WINDOWS];
             let [first, ..] = &mut told;
             (first.lasted, first.busy) = (before, measured_word(word));

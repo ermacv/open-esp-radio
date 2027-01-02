@@ -123,7 +123,12 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
         Case {
             name: "start-bits",
             within: Duration::from_secs(400),
-            run: start_bits,
+            run: |cx| start_bits(cx, TWO_BITS, false),
+        },
+        Case {
+            name: "start-bit-17",
+            within: Duration::from_secs(1_500),
+            run: |cx| start_bits(cx, BIT_17, true),
         },
     ],
 )
@@ -2673,25 +2678,69 @@ const START_ROWS: [(&str, StartRow); 12] = {
     ]
 };
 
-/// MEASURE (tasks/766, 89): each bit that the start of HE sets, cleared by itself, between two states as they are.
-fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
+/// A state: its name, the bit that is cleared in it, by how many steps the asked board's data is weaker.
+type StartState = (&'static str, Option<u32>, u32);
+const TWO_BITS: &[StartState] = &[
+    ("0-as-it-is", None, 0),
+    ("1-c98-2-clear", Some(0), 0),
+    ("2-as-it-is", None, 0),
+    ("3-cc0-31-clear", Some(1), 0),
+    ("4-as-it-is", None, 0),
+    ("5-c98-2-clear", Some(0), 0),
+    ("6-as-it-is", None, 0),
+    ("7-cc0-31-clear", Some(1), 0),
+    ("8-as-it-is", None, 0),
+];
+const BIT_17: &[StartState] = &[
+    ("0-least", None, 10),
+    ("1-least-clear", Some(2), 10),
+    ("2-least", None, 10),
+    ("3-least-clear", Some(2), 10),
+    ("4-least", None, 10),
+    ("5-own", None, 0),
+    ("6-own-clear", Some(2), 0),
+    ("7-own", None, 0),
+];
+
+/// The levels of what the asked board sent in a capture, in dBm, in their order: of its own address, and the Acks and CTS
+/// that go to the access point.
+fn levels(octets: &[u8], own: [u8; 6], ap: [u8; 6]) -> Result<Vec<i8>, Failure> {
+    use oer_hil_host_air::{Records, radiotap};
+    let refused =
+        |error| Failure::NotJudged(oer_hil_host_harness::Cause::Stand, format!("{error:?}"));
+    let mut levels = Vec::new();
+    for record in Records::new(octets).map_err(refused)? {
+        let record = record.map_err(refused)?;
+        let Some(received) = radiotap::read(record.octets) else {
+            continue;
+        };
+        let frame = received.frame;
+        let answers =
+            matches!(frame.first(), Some(0xd4 | 0xc4)) && frame.get(4..10) == Some(&ap[..]);
+        if let (true, Some(level)) = (
+            answers || frame.get(10..16) == Some(&own[..]),
+            received.signal,
+        ) {
+            levels.push(level.get());
+        }
+    }
+    levels.sort_unstable();
+    Ok(levels)
+}
+
+/// MEASURE (tasks/766, 89): each bit that the start of HE sets, cleared by itself, between two states as they are. With
+/// `by_level` the laptop listens for each row by itself, and a row that is too loud ends the run.
+fn start_bits(cx: &mut Cx<'_>, states: &[StartState], by_level: bool) -> Result<(), Failure> {
     const fn start_bit(number: u32, set: bool) -> u32 {
         0xf6d0_0000 | number | (set as u32) << 4
     }
-    const STATES: [(&str, Option<u32>); 9] = [
-        ("0-as-it-is", None),
-        ("1-c98-2-clear", Some(0)),
-        ("2-as-it-is", None),
-        ("3-cc0-31-clear", Some(1)),
-        ("4-as-it-is", None),
-        ("5-c98-2-clear", Some(0)),
-        ("6-as-it-is", None),
-        ("7-cc0-31-clear", Some(1)),
-        ("8-as-it-is", None),
-    ];
+    /// The bit's word as it stands, nothing written.
+    const fn stands(number: u32) -> u32 {
+        0xf6d0_0000 | number | 1 << 5
+    }
     let [asks, speaks] = STATIONS;
-    let (ap, _) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
-    let ap = ap.octets();
+    let (ap, own) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let (ap, own) = (ap.octets(), own.octets());
     start(cx, speaks)?;
     let link = Join {
         at: 0,
@@ -2702,12 +2751,26 @@ fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     };
     join(cx, speaks, link)?;
     count(cx, Some(Cycle::AID))?;
-    let listening = ear::the_laptop_listens(cx, "start-bits.pcap", CHANNEL)?;
-    let laptop = the_laptop_reads_the_answers_to(ap);
-    keep(cx, asks, "start/laptop", &laptop);
+    let mut whole_run = if by_level {
+        None
+    } else {
+        let listening = ear::the_laptop_listens(cx, "start-bits.pcap", CHANNEL)?;
+        let laptop = the_laptop_reads_the_answers_to(ap);
+        keep(cx, asks, "start/laptop", &laptop);
+        Some(listening)
+    };
+    let beside = |told: &serde_json::Value| {
+        told.pointer("/Watched/0/busy")
+            .and_then(serde_json::Value::as_u64)
+            .map(|word| word & !(1 << 17))
+    };
+    let found = reads(cx, stands(2))?;
+    keep(cx, asks, "start/found", &found);
+    let mut loud: Vec<Option<(i8, i8)>> = vec![None; START_ROWS.len()];
     let mut first = 0_u16;
     let mut ground = [u32::MAX; START_ROWS.len()];
-    for (state, cleared) in STATES {
+    for &(state, cleared, steps) in states {
+        crate::he::weaker_by(cx, asks, steps)?;
         let turned = match cleared {
             Some(number) => Some(reads(cx, start_bit(number, false))?),
             None => None,
@@ -2717,6 +2780,14 @@ fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
         for (place, (name, row)) in START_ROWS.into_iter().enumerate() {
             let mut tries = 0;
             loop {
+                let listening = if by_level {
+                    let file = format!("{state}-{name}.pcap");
+                    let listening = ear::the_laptop_listens(cx, &file, CHANNEL)?;
+                    let _laptop = the_laptop_reads_the_answers_to(ap);
+                    Some(listening)
+                } else {
+                    None
+                };
                 sets(cx, PLAIN)?;
                 let was = answered(cx)?;
                 let _before = crate::take(cx, AP)?;
@@ -2767,7 +2838,7 @@ fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
                             sense: kind == 3,
                             kind,
                             units: None,
-                            target: 60,
+                            target: if steps == 0 { 60 } else { 30 },
                             after_millis: 2,
                         };
                         let probe = Probe {
@@ -2819,6 +2890,34 @@ fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 };
                 let to_ap = whole(cx, AP)?;
                 let to_asked = whole(cx, asks)?;
+                let mut level = None;
+                if let Some(listening) = listening {
+                    let (octets, _) = ear::heard(listening)?;
+                    let heard = levels(&octets, own, ap)?;
+                    let median = heard.get(heard.len() / 2).copied();
+                    level = median.zip(heard.last().copied());
+                    let now = reads(cx, stands(2))?;
+                    check(
+                        beside(&now).is_some() && beside(&now) == beside(&found),
+                        format!("{state}/{name}: beside the bit {now} for {found}"),
+                    )?;
+                    keep(
+                        cx,
+                        asks,
+                        &format!("start-level/{state}/{name}"),
+                        &serde_json::json!({ "heard": heard.len(), "median": median, "loudest": heard.last(), "least": heard.first() }),
+                    );
+                    if let (Some(_), Some((median, loudest)), Some(Some((was, most)))) =
+                        (cleared, level, loud.get(place))
+                    {
+                        check(
+                            median <= was.saturating_add(3) && loudest <= most.saturating_add(3),
+                            format!(
+                                "{state}/{name}: {median} and {loudest} dBm for {was} and {most}"
+                            ),
+                        )?;
+                    }
+                }
                 told.insert(
                     name.to_owned(),
                     serde_json::json!({
@@ -2836,6 +2935,9 @@ fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     )?;
                     if let (None, Some(ground)) = (cleared, ground.get_mut(place)) {
                         *ground = busy;
+                        if let Some(loud) = loud.get_mut(place) {
+                            *loud = level;
+                        }
                     }
                     break;
                 }
@@ -2856,7 +2958,11 @@ fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
             format!("{state}: nothing of its own was acknowledged"),
         )?;
     }
-    ear::heard(listening).map(|_| ())
+    crate::he::weaker_by(cx, asks, 0)?;
+    match whole_run.take() {
+        Some(listening) => ear::heard(listening).map(|_| ()),
+        None => Ok(()),
+    }
 }
 
 /// The number of the first frame of the chain that was started or ended last.
