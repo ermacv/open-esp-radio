@@ -3,14 +3,26 @@
 //!
 //! [`Sleep`], the words with the waits of the chip's slow clock, implements the family sleep port
 //! (`oer_soc_espressif_family_drivers_pmu::sleep::Registers`), one register operation per
-//! method. The state it writes powers no domain down and keeps the PLLs, the
-//! main crystal and the fast RC oscillator on, with the regulators at the active
-//! state's fixed code ([`ACTIVE_OUTPUT`]; not at the code of the automatic voltage's loop,
-//! which drives the active state on a calibrated chip): only the CPU stalls, and the clock gates follow the
-//! request. The active state a wake returns to is the bootstrap's
+//! method. The state it writes is the vendor's for a light sleep but that no domain is powered down: the
+//! PLLs, the main crystal and, with the LP system asleep, the fast RC oscillator are off, the
+//! regulators at a sleep's codes, the CPU stalls, and the clock gates follow the
+//! request. Who asks has the harts on the crystal, the voltage's loop stopped and the PSRAM out of its clocks, and
+//! runs from the SRAM. The active state a wake returns to is the bootstrap's
 //! (`oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower`), written at the start.
 //!
-//! SOURCE: ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/pmu_sleep.c:203-353`
+//! Who asks for a deep one has two words more, beside these:
+//! - the LP system's fast clock from the fast RC oscillator. On the crystal, which this sleep switches off, neither
+//!   the timer's wake comes nor the watchdog's reset;
+//! - the baseband's analog I2C powered in the active state, without which the 480 MHz PLL does not calibrate
+//!   behind a wake. A shallow sleep needs that too.
+//!
+//! Ours besides: the vendor powers the modem's top domain and the LP peripherals down too, clears the force bits of
+//! every domain, which stand here as the reset leaves them, and writes the modem's state between a sleep and the
+//! active one. A wake needs none of it.
+//!
+//! SOURCE: HW_S31_DEEP_SLEEP_WAKES_20270102.
+//!
+//! SOURCE: HW_S31_VENDOR_SLEEP_WAKES_20270102 (the words as written); ESP-IDF 4d80c1b2 `components/esp_hw_support/port/esp32s31/pmu_sleep.c:203-353`
 //! (`pmu_sleep_config_default`, `pmu_sleep_init`: the light-sleep power,
 //! digital, analog and wait parameters), `.../private_include/pmu_param.h:22-56,258-275,361-534`
 //! (the light-sleep defaults and machine constants), `pmu_param.c:87-173`
@@ -72,12 +84,6 @@ const MIN_SLEEP: Duration = Duration::from_micros(450);
 ///
 /// SOURCE: `pmu_param.h:502` (`lp.analog_wait_time_us` 154).
 const LP_ANALOG_WAIT: Duration = Duration::from_micros(154);
-/// The main crystal's stabilization while it stays on, on the slow clock.
-///
-/// SOURCE: `pmu_param.h:503` (`lp.xtal_wait_stable_time_us` 250) and
-/// `pmu_sleep.c:191-195` (slow-clock cycles while the crystal is on).
-const XTAL_STABLE: Duration = Duration::from_micros(250);
-
 /// `$wait` as its field counts it on the fast clock, rounded up; checked where the crate
 /// compiles.
 macro_rules! fast {
@@ -106,6 +112,12 @@ const fn field<C, const WIDTH: u32>(counts: Ticks<C, u64>) -> Option<U32<WIDTH>>
 ///
 /// SOURCE: `pmu_param.h:515` (`hp.analog_wait_time_us` 154).
 const HP_ANALOG_WAIT: U32<16> = fast!(Duration::from_micros(154));
+/// The main crystal's stabilization as a wake brings it back.
+///
+/// SOURCE: `pmu_param.h:527` (`hp.xtal_wait_stable_time_us` 250) and `pmu_sleep.c:195-199` (cycles of the
+/// fast clock where the crystal was off).
+const XTAL_STABLE: U32<16> = fast!(XTAL_WAIT);
+const XTAL_WAIT: Duration = Duration::from_micros(250);
 /// The PLLs' stabilization.
 ///
 /// SOURCE: `pmu_param.h:528` (`hp.pll_wait_stable_time_us` 50).
@@ -130,6 +142,7 @@ const CONTROL_WAIT: U32<8> = fast!(Duration::from_micros(1));
 pub struct SlowWaits {
     min_sleep: U32<8>,
     lp_analog: U32<8>,
+    /// The crystal's, where it stays on: the slow clock counts it then.
     crystal: U32<16>,
 }
 
@@ -141,7 +154,7 @@ impl SlowWaits {
         match (
             field(rate.ticks_up(MIN_SLEEP)),
             field(rate.ticks_up(LP_ANALOG_WAIT)),
-            field(rate.ticks_up(XTAL_STABLE)),
+            field(rate.ticks_up(XTAL_WAIT)),
         ) {
             (Some(min_sleep), Some(lp_analog), Some(crystal)) => Some(Self {
                 min_sleep,
@@ -227,10 +240,11 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
     }
 
     /// The owner of a sleep whose slow waits are `waits`.
-    pub const fn with_waits(self, waits: SlowWaits) -> Sleep<P, Q, T> {
+    pub const fn with_waits(self, waits: SlowWaits, depth: Depth) -> Sleep<P, Q, T> {
         Sleep {
             registers: self,
             waits,
+            depth,
         }
     }
 }
@@ -244,9 +258,24 @@ pub struct Sleep<
 > {
     registers: SleepRegisters<P, Q, T>,
     waits: SlowWaits,
+    depth: Depth,
+}
+
+/// How deep a sleep goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Depth {
+    /// The harts stall, and all else stands as it is awake.
+    Shallow,
+    /// The PLLs and the crystal go off, and the regulators to a sleep's codes.
+    Deep,
 }
 
 impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
+    /// The next sleep goes to `depth`.
+    pub const fn to(&mut self, depth: Depth) {
+        self.depth = depth;
+    }
+
     /// The words, at rest.
     pub fn into_registers(self) -> SleepRegisters<P, Q, T> {
         self.registers
@@ -280,6 +309,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             SleepClocks::Running => u32::MAX,
             SleepClocks::Gated => 0,
         };
+        let deep = self.depth == Depth::Deep;
         let state = &mut self.registers.state;
         state.modify_hp_sleep_dig_power(|w| {
             w.set_hp_sleep_vdd_spi_pd_en(PowerDown::Powered)
@@ -307,22 +337,18 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         state.modify_hp_sleep_icg_modem(|w| {
             w.set_hp_sleep_dig_icg_modem_code(HpSleepDigIcgModemCode::Sleep);
         });
-        // The PLLs stay on, so the system clock keeps its source through
-        // the sleep: the PMU does not switch it to the crystal, and nothing
-        // restores the CPU clock after the wake. The vendor switches it
-        // (`sysclk_slp_sel` 1, `pmu_param.c:160-173`) because its sleep
-        // powers the PLLs down.
+        // The system clock comes from the crystal's side, to which the harts went before the request: the
+        // PLLs are off in the sleep, and a wake finds the harts where they stood
+        // (`pmu_param.c:160-173`, `sysclk_slp_sel` 1).
         state.modify_hp_sleep_sysclk(|w| {
             w.clear_hp_sleep_dig_sys_clk_no_div()
                 .assign_hp_sleep_icg_sys_clock_en(matches!(clocks, SleepClocks::Running))
-                .clear_hp_sleep_sys_clk_slp_sel()
+                .assign_hp_sleep_sys_clk_slp_sel(deep)
                 .set_hp_sleep_icg_slp_sel()
                 .set_hp_sleep_dig_sys_clk_sel(HpSleepDigSysClkSel::Xtal);
         });
-        // No domain powers down: the pads keep their active configuration
-        // (the vendor selects their sleep configuration only with the
-        // PSRAM pins held, `pmu_sleep.c:354-366`) and the C channel stays
-        // open; the watchdogs count on, for a sleep that nothing ends is ended by the RTC
+        // The pads take their configuration of a sleep, with the PSRAM's held (`pmu_param.h:361-368`). The C
+        // channel stays open; the watchdogs count on, for a sleep that nothing ends is ended by the RTC
         // watchdog alone, and the CPU stalls. The vendor lets them count where its caller has that
         // watchdog run through the sleep (`RTC_SLEEP_USE_RTC_WDT`, `pmu_param.h:366`).
         // SOURCE: HW_S31_WATCHDOG_ENDS_A_SLEEP_20270102.
@@ -331,28 +357,32 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_hp_sleep_uart_wakeup_en()
                 .set_hp_sleep_lp_pad_hold_all(PadHold::Released)
                 .set_hp_sleep_hp_pad_hold_all(PadHold::Released)
-                .clear_hp_sleep_dig_pad_slp_sel()
+                .assign_hp_sleep_dig_pad_slp_sel(deep)
                 .set_hp_sleep_dig_pause_wdt(WatchdogPause::Running)
                 .set_hp_sleep_dig_cpu_stall(CpuStall::Stalled);
         });
-        // The CPU, baseband and MSPI PLLs and their analog I2C stay powered
-        // as in the active state; the audio PLL stays off.
+        // Every PLL is off with its analog I2C, whose registers are isolated and keep what they hold, and the
+        // crystal is off.
         state.modify_hp_sleep_hp_ck_power(|w| {
             w.clear_hp_sleep_xpd_xtalx2()
-                .set_hp_sleep_i2c_iso_en(HpSleepI2cIsoEn::NotIsolated)
-                .clear_hp_sleep_i2c_retention()
-                .set_hp_sleep_xpd_bb_i2c()
-                .set_hp_sleep_xpd_cpll_i2c()
-                .set_hp_sleep_xpd_bbpll_i2c()
+                .set_hp_sleep_i2c_iso_en(if deep {
+                    HpSleepI2cIsoEn::Isolated
+                } else {
+                    HpSleepI2cIsoEn::NotIsolated
+                })
+                .assign_hp_sleep_i2c_retention(deep)
+                .assign_hp_sleep_xpd_bb_i2c(!deep)
+                .assign_hp_sleep_xpd_cpll_i2c(!deep)
+                .assign_hp_sleep_xpd_bbpll_i2c(!deep)
                 .clear_hp_sleep_xpd_apll_i2c()
-                .set_hp_sleep_xpd_mpll_i2c()
-                .set_hp_sleep_xpd_cpll()
-                .set_hp_sleep_xpd_bbpll()
+                .assign_hp_sleep_xpd_mpll_i2c(!deep)
+                .assign_hp_sleep_xpd_cpll(!deep)
+                .assign_hp_sleep_xpd_bbpll(!deep)
                 .clear_hp_sleep_xpd_apll()
-                .set_hp_sleep_xpd_mpll();
+                .assign_hp_sleep_xpd_mpll(!deep);
         });
         state.modify_hp_sleep_xtal(|w| {
-            w.set_hp_sleep_xpd_xtal();
+            w.assign_hp_sleep_xpd_xtal(!deep);
         });
         state.modify_hp_sleep_bias(|w| {
             w.clear_hp_sleep_xpd_bias()
@@ -360,9 +390,9 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_hp_sleep_pd_cur(PowerDown::Powered)
                 .set_sleep();
         });
-        // Both regulators keep the active state's fixed code while the crystal stays on.
-        // SOURCE: `pmu_sleep.c:229-234` (kept unless the crystal and the fast RC
-        // oscillator both power down).
+        // Each regulator at the code of a light sleep, as the crystal and the fast RC oscillator are off.
+        // SOURCE: `pmu_sleep.c:229-234` and `pmu_param.h` (`PMU_HP_DBIAS_LIGHTSLEEP_0V6`,
+        // `PMU_LP_DBIAS_LIGHTSLEEP_0V7`); HW_S31_VENDOR_SLEEP_WAKES_20270102 (the two codes as written).
         state.modify_hp_sleep_hp_regulator0(|w| {
             w.clear_hp_sleep_hp_regulator_slp_connect_en()
                 .clear_hp_sleep_hp_regulator_slp_mem_xpd()
@@ -370,13 +400,24 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_hp_sleep_hp_regulator_xpd()
                 .set_hp_sleep_hp_regulator_slp_mem_dbias(U32::constant::<0>())
                 .set_hp_sleep_hp_regulator_slp_logic_dbias(U32::constant::<0>())
-                .set_hp_sleep_hp_regulator_dbias(ACTIVE_OUTPUT);
+                .set_hp_sleep_hp_regulator_dbias(if deep {
+                    U32::constant::<1>()
+                } else {
+                    ACTIVE_OUTPUT
+                });
         });
         state.modify_hp_sleep_hp_regulator1(|w| {
             w.set_hp_sleep_hp_regulator_drv_b(U32::constant::<0>());
         });
-        // The LP system's sleep: its peripherals and the fast RC oscillator
-        // stay on, the 32 kHz oscillators stay off.
+        // The fast RC oscillator runs while the harts alone sleep, for the PMU works by it.
+        state.modify_hp_sleep_lp_ck_power(|w| {
+            w.clear_hp_sleep_xpd_xtal32k()
+                .clear_hp_sleep_xpd_rc32k()
+                .set_hp_sleep_xpd_fosc_clk()
+                .clear_hp_sleep_pd_osc_clk();
+        });
+        // The LP system's sleep: its peripherals stay powered, which the vendor's do not, and its
+        // oscillators are off but the slow clock.
         state.modify_lp_sleep_lp_dig_power(|w| {
             w.clear_lp_sleep_lp_mem_dslp()
                 .clear_lp_sleep_pd_lp_peri_pd_en();
@@ -384,11 +425,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         state.modify_lp_sleep_lp_ck_power(|w| {
             w.clear_lp_sleep_xpd_xtal32k()
                 .clear_lp_sleep_xpd_rc32k()
-                .set_lp_sleep_xpd_fosc_clk()
+                .assign_lp_sleep_xpd_fosc_clk(!deep)
                 .clear_lp_sleep_pd_osc_clk();
         });
         state.modify_lp_sleep_xtal(|w| {
-            w.set_lp_sleep_xpd_xtal();
+            w.assign_lp_sleep_xpd_xtal(!deep);
         });
         state.modify_lp_sleep_bias(|w| {
             w.clear_lp_sleep_xpd_bias()
@@ -400,7 +441,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             w.clear_lp_sleep_lp_regulator_slp_xpd()
                 .set_lp_sleep_lp_regulator_xpd()
                 .set_lp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
-                .set_lp_sleep_lp_regulator_dbias(ACTIVE_OUTPUT);
+                .set_lp_sleep_lp_regulator_dbias(if deep {
+                    U32::constant::<12>()
+                } else {
+                    ACTIVE_OUTPUT
+                });
         });
         state.modify_lp_sleep_lp_regulator1(|w| {
             w.set_lp_sleep_lp_regulator_drv_b(U32::constant::<0>());
@@ -412,6 +457,10 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         const LP_POWER_UP: U32<7> = fast!(POWER_WAIT);
         const LP_SUPPLY: U32<9> = fast!(POWER_WAIT);
         let waits = self.waits;
+        let crystal = match self.depth {
+            Depth::Shallow => waits.crystal,
+            Depth::Deep => XTAL_STABLE,
+        };
         let control = &mut self.registers.control;
         control.modify_slp_wakeup_cntl3(|w| {
             w.set_lp_min_slp_val(waits.min_sleep.to_u8())
@@ -440,7 +489,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_dg_hp_rst_wait_timer(wait);
         });
         control.modify_power_ck_wait_cntl(|w| {
-            w.set_pmu_wait_xtl_stable(waits.crystal.to_u16())
+            w.set_pmu_wait_xtl_stable(crystal.to_u16())
                 .set_pmu_wait_pll_stable(PLL_STABLE.to_u16());
         });
     }

@@ -10,7 +10,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 }
 
 /// What tells a record from what another image, or none, left here.
-const MARK: u32 = 0x6c73_6c70;
+const MARK: u32 = 0x6c73_6c72;
 
 /// The record as the memory has it: every bit pattern is a value.
 #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
@@ -28,6 +28,8 @@ struct Words {
     shortest: u32,
     longest: u32,
     slow_hz: u32,
+    wrong: u32,
+    pll: [u32; 2],
 }
 
 const WOKE: u32 = 1;
@@ -56,9 +58,19 @@ impl Kept {
                 shortest: u32::MAX,
                 longest: 0,
                 slow_hz,
+                wrong: 0,
+                pll: [NEVER; 2],
             },
         );
         Some(Self(words))
+    }
+
+    /// The 480 MHz PLL calibrated ahead of the sleeps and behind the last of them.
+    pub fn pll(&mut self, before: Option<u32>, behind: Option<u32>) {
+        write_volatile(
+            &mut self.0.pll,
+            [before, behind].map(|us| us.unwrap_or(NEVER)),
+        );
     }
 
     /// A sleep is asked for next.
@@ -67,9 +79,11 @@ impl Kept {
         write_volatile(&mut self.0.begun, begun);
     }
 
-    /// It ended so, after `steps` of the slow clock.
-    pub fn ended(&mut self, ended: Ended, steps: u32) {
+    /// It ended so, after `steps` of the slow clock, and `wrong` words of the pattern were changed behind it.
+    pub fn ended(&mut self, ended: Ended, steps: u32, wrong: u32) {
         let words = &mut *self.0;
+        let wrong = words.wrong.saturating_add(wrong);
+        write_volatile(&mut words.wrong, wrong);
         let (how, causes) = match ended {
             Ended::Woke(causes) => (WOKE, causes),
             Ended::Refused(causes) => (REFUSED, causes),
@@ -98,6 +112,13 @@ impl Kept {
     }
 }
 
+/// A PLL that did not calibrate within its wait.
+const NEVER: u32 = u32::MAX;
+
+fn took(us: u32) -> Option<u32> {
+    (us != NEVER).then_some(us)
+}
+
 /// The record of the last request, of this start or one before.
 pub fn last() -> Record {
     let words = RECORD
@@ -122,6 +143,9 @@ pub fn last() -> Record {
             shortest: words.shortest,
             longest: words.longest,
             slow_hz: words.slow_hz,
+            wrong: words.wrong,
+            pll_before_us: took(words.pll[0]),
+            pll_behind_us: took(words.pll[1]),
         }),
     }
 }

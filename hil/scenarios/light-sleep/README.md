@@ -11,3 +11,7 @@ of the reset.
 The case `the-psram-rests` has no sleep. The program, whose code and data lie in the PSRAM, takes it out of its clocks and back a
 hundred times for 1 ms and as often for 100 ms. Before each turn it writes 256 KiB of a pattern, four times what the data cache holds,
 and behind it reads them: no word may be wrong, and the same boot has to answer.
+
+In the case `a-shallow-sleep-wakes` the harts stall alone, ten times for a second. In `a-deep-sleep-wakes` the PLLs and the crystal go off:
+once for a second, then a hundred times each for 10 ms, 100 ms and a second. `a-thousand-deep-sleeps-wake` has a thousand of 10 ms. Each sleep has to
+be ended by its timer, on one boot, with no word of the pattern wrong and the 480 MHz PLL back, by which USB answers.

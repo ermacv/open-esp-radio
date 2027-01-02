@@ -27,6 +27,8 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../../../soc/espressif/esp32s31/drivers/automatic-voltage" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
+oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../../../soc/espressif/esp32s31/drivers/baseband-pll" }
+oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../../../soc/espressif/esp32s31/drivers/cpu-clock" }
 oer-soc-espressif-esp32s31-drivers-psram = { path = "../../../soc/espressif/esp32s31/drivers/psram" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }

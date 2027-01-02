@@ -7,7 +7,9 @@
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_services_light_sleep::{AskRecord, AskRest, Last, Request, Rest, Sleep, Turns};
+use oer_hil_services_light_sleep::{
+    AskRecord, AskRest, Ended, How, Last, Request, Rest, Sleep, Turns,
+};
 use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
 
@@ -34,6 +36,27 @@ const CASES: &[Case] = &[
         within: Duration::from_secs(120),
         run: psram_rests,
     },
+    Case {
+        name: "a-shallow-sleep-wakes",
+        within: Duration::from_secs(120),
+        run: |cx| wakes(cx, How::Shallow, &[(10, 1_000)]),
+    },
+    Case {
+        name: "a-deep-sleep-wakes",
+        within: Duration::from_secs(600),
+        run: |cx| {
+            wakes(
+                cx,
+                How::Deep,
+                &[(1, 1_000), (100, 10), (100, 100), (100, 1_000)],
+            )
+        },
+    },
+    Case {
+        name: "a-thousand-deep-sleeps-wake",
+        within: Duration::from_secs(600),
+        run: |cx| wakes(cx, How::Deep, &[(1_000, 10)]),
+    },
 ];
 
 fn main() -> oer_hil_host_harness::Main {
@@ -56,6 +79,7 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Sleep {
             times: 0,
             for_ms: 0,
+            how: How::Shallow,
         },
         ANSWER,
     )?;
@@ -69,6 +93,7 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let asked = Sleep {
             times: 1,
             for_ms: TEN_MINUTES_MS,
+            how: How::Shallow,
         };
         cx.call(asked, ANSWER)?;
         let began = Instant::now();
@@ -139,6 +164,68 @@ fn psram_rests(cx: &mut Cx<'_>) -> Result<(), Failure> {
         };
         if turns != whole {
             return Err(Failure::Fail(format!("the PSRAM did not rest: {turns:?}")));
+        }
+    }
+    Ok(())
+}
+
+/// How long the program waits for a question behind its sleeps, and ends by the watchdog then.
+const UNHEARD: Duration = Duration::from_secs(30);
+
+/// What a sleep takes beside its time, at the most: the pattern by harts on the crystal, and its share of the waits in
+/// which the watchdog is fed.
+const A_SLEEP: Duration = Duration::from_millis(330);
+/// The bit of the LP timer among the power unit's wake causes.
+///
+/// SOURCE: `soc/espressif/esp32s31/registers/dictionaries.toml`, `PMU_WAKE_SOURCE`.
+const BY_THE_TIMER: u32 = 1 << 13;
+
+/// `times` sleeps of `for_ms`, asked for as `how`: the record of them, and whether the same boot told it. One that
+/// does not end is ended by the watchdog, and the next start has the record.
+fn sleeps(cx: &mut Cx<'_>, how: How, (times, for_ms): (u16, u32)) -> Result<(Last, bool), Failure> {
+    let asked = Sleep { times, for_ms, how };
+    cx.call(asked, ANSWER)?;
+    cx.leaves_its_boot(ANSWER)?;
+    let each = Duration::from_millis(for_ms.into()).saturating_add(A_SLEEP);
+    std::thread::sleep(each.saturating_mul(times.into()));
+    let same_boot = match cx.console_returned() {
+        Ok(()) => true,
+        Err(_) => {
+            cx.follow_restart_unread(UNHEARD.saturating_add(WATCHDOG))?;
+            false
+        }
+    };
+    let last = record(cx)?;
+    cx.measure(
+        format!("{how:?}-{times}-of-{for_ms}-ms"),
+        serde_json::json!({ "same_boot": same_boot, "record": last }),
+    );
+    Ok((last, same_boot))
+}
+
+/// Whether each of `last`'s sleeps was ended by its timer, on the one boot, the PSRAM held what it held, and the
+/// 480 MHz PLL came back.
+fn woke(last: &Last, same_boot: bool) -> bool {
+    let whole = Last {
+        begun: last.asked,
+        ended: last.asked,
+        woke: last.asked,
+        refused: 0,
+        outcome: Some(Ended::Woke(BY_THE_TIMER)),
+        wrong: 0,
+        ..*last
+    };
+    same_boot && *last == whole && last.pll_behind_us.is_some()
+}
+
+/// Each of `turns`, so many sleeps of so many milliseconds, asked for as `how`: every one has to be ended by its timer.
+fn wakes(cx: &mut Cx<'_>, how: How, turns: &[(u16, u32)]) -> Result<(), Failure> {
+    for &of in turns {
+        let (last, same_boot) = sleeps(cx, how, of)?;
+        if !woke(&last, same_boot) {
+            return Err(Failure::Fail(format!(
+                "a sleep did not end by its timer, on the same boot {same_boot}: {last:?}"
+            )));
         }
     }
     Ok(())

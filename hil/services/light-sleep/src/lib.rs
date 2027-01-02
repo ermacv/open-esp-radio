@@ -17,13 +17,24 @@ oer_protocols_host_link_wire::messages! {
     topic Rested = "light-sleep/rested-is";
 }
 
-/// Take the console off USB, sleep, and put the console back.
+/// Take the console off USB, the harts to the crystal and the PSRAM out of its clocks, sleep, and put all of it
+/// back. A pattern is written to the PSRAM before each sleep and read behind it, as for [`Rest`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Sleep {
     /// How often; with none the console goes and comes back, and no sleep is between.
     pub times: u16,
     /// The time to the target of each, in milliseconds.
     pub for_ms: u32,
+    pub how: How,
+}
+
+/// How deep a sleep goes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum How {
+    /// The harts stall and all else stands as awake, on their PLL and with the PSRAM's clocks.
+    Shallow,
+    /// The PLLs and the crystal off, from the harts' crystal and with the PSRAM out of its clocks.
+    Deep,
 }
 
 /// The console goes [`LEAVES_MS`] from here.
@@ -60,6 +71,12 @@ pub struct Last {
     pub longest: u32,
     /// The slow clock's rate as the bootstrap measured it, in hertz.
     pub slow_hz: u32,
+    /// The words of the pattern ([`PATTERN_WORDS`]) that were not as they were written, in all sleeps.
+    pub wrong: u32,
+    /// How long the 480 MHz PLL took to calibrate with no sleep before it, and behind the last that ended, in
+    /// microseconds; none where it did not within its wait.
+    pub pll_before_us: Option<u32>,
+    pub pll_behind_us: Option<u32>,
 }
 
 /// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the
