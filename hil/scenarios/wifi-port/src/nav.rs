@@ -2527,6 +2527,7 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
                 ("a", 0, 4_u8, ONE, 200_u8),
                 ("b", 0, 0, ONE, 200),
                 ("c", Cycle::AID, 4, None, 50),
+                ("d", Cycle::AID, 0, None, 50),
             ] {
                 sets(cx, PLAIN)?;
                 if what == "a" {
@@ -2539,35 +2540,36 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
                     frames: 0,
                     measure: Some(Measure::Frames(trigger(aid, kind, units), times)),
                 };
-                let (went, sent) = if what == "b" {
-                    // The queue, prepared, stands still until the timer's end.
+                let (went, sent) = if let "b" | "d" = what {
+                    // The queue, prepared, contends long: each frame meets several Triggers.
                     sets(
                         cx,
                         [
                             valid(0, 0xff),
                             asked(0, 1 << 18 | 15),
-                            asked(5, 2 << 16 | 1 << 13 | 1 << 12 | 80),
+                            asked(1, 3 << 14 | 15 << 10 | 1_023),
                             asked(2, 0),
                         ],
                     )?;
+                    let frames = u16::from(times / 10);
                     let posted = cx.device(speaks)?.post(probe)?;
                     let sent = sends(
                         cx,
                         first,
-                        2,
-                        crate::Pace::AtOnce,
+                        frames,
+                        crate::Pace::Every { micros: 20_000 },
                         crate::Long::Short,
                         crate::Category::BestEffort,
                     )?;
-                    first = first.wrapping_add(2);
+                    first = first.wrapping_add(frames);
                     (cx.device(speaks)?.wait(posted, STEP)?, Some(sent))
                 } else {
                     (cx.device(speaks)?.call(probe, STEP)?, None)
                 };
                 let (lasted, busy, ear) = ear_of_the_third(cx)?;
                 let now = answered(cx)?;
-                if what == "b" {
-                    sets(cx, [asked(5, 2 << 16), asked(0, 0)])?;
+                if let "b" | "d" = what {
+                    sets(cx, [asked(1, 0), asked(0, 0)])?;
                 }
                 let taken = now[0].wrapping_sub(was[0]) & 0xffff;
                 let told = serde_json::json!({
@@ -2597,8 +2599,8 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
             &format!("bits/{name}"),
             &serde_json::json!({ "parts": told, "stands": stands, "back": back }),
         );
-        let [a, b, c] = parts.as_slice() else {
-            return Err(Failure::Defect("three parts".to_owned()));
+        let [a, b, c, _] = parts.as_slice() else {
+            return Err(Failure::Defect("four parts".to_owned()));
         };
         check(
             c.taken >= 45,
