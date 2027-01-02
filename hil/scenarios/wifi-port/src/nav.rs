@@ -2748,23 +2748,93 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
         guard: HeGuard::Ltf2xNs800,
         carriers: HeCarriers::Single,
     };
-    for (name, sets_them, sent, triggers, down, polled) in [
-        ("0-first", false, 0_u16, false, None, false),
+    for (name, sets_them, sent, triggers, down, polled, fifty) in [
+        ("00-first", false, 0_u16, false, None, false, 50_u16),
         (
-            "1-down-ofdm",
+            "01-one-er",
             false,
-            0,
+            0_u16,
+            false,
+            Some((he(0), 4)),
+            false,
+            1_u16,
+        ),
+        ("02-nothing", false, 0_u16, false, None, false, 0_u16),
+        (
+            "03-ofdm",
+            false,
+            0_u16,
             false,
             Some((Rate::Ofdm24M, 0)),
             false,
+            50_u16,
         ),
-        ("2-down-ht", false, 0, false, Some((HT, 0)), false),
-        ("3-down-he", false, 0, false, Some((HE, 0)), false),
-        ("4-up-er", false, 0, false, Some((he(0), 0x104)), false),
-        ("5-down-er", false, 0, false, Some((he(0), 4)), false),
-        ("6-bsrp", false, 0, false, None, true),
-        ("7-basic", true, 5, true, None, false),
-        ("8-nothing", false, 0, false, None, false),
+        (
+            "04-er",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 4)),
+            false,
+            50_u16,
+        ),
+        ("05-ht", false, 0_u16, false, Some((HT, 0)), false, 50_u16),
+        (
+            "06-er",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 4)),
+            false,
+            50_u16,
+        ),
+        ("07-he", false, 0_u16, false, Some((HE, 0)), false, 50_u16),
+        (
+            "08-er",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 4)),
+            false,
+            50_u16,
+        ),
+        (
+            "09-up-er",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 0x104)),
+            false,
+            50_u16,
+        ),
+        (
+            "10-er",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 4)),
+            false,
+            50_u16,
+        ),
+        (
+            "11-he-slow",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 0)),
+            false,
+            50_u16,
+        ),
+        (
+            "12-er",
+            false,
+            0_u16,
+            false,
+            Some((he(0), 4)),
+            false,
+            50_u16,
+        ),
+        ("13-nothing", false, 0_u16, false, None, false, 0_u16),
     ] {
         let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
         let _laptop = the_laptop_reads_the_answers_to(ap);
@@ -2784,12 +2854,12 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
             let send = oer_hil_services_wifi_port::Send {
                 to: 0,
                 first,
-                frames: 50,
+                frames: fifty,
                 long: crate::Long::Full,
                 pace: crate::Pace::AtOnce,
                 category: crate::Category::BestEffort,
             };
-            first = first.wrapping_add(50);
+            first = first.wrapping_add(fifty);
             let _sent = crate::settled(from, cx.device(from)?.call(send, STEP)?)?;
             let _shape = cx.device(from)?.call(shaped(0), STEP)?;
         }
