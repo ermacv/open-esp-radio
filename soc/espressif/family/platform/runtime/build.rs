@@ -1,6 +1,6 @@
 //! Generates the runtime's vector entries, the constructor of an image's vector
 //! tables and the interrupt table's CPU lines from the facts of the
-//! chip the HAL selects through the platform port, whose build publishes its
+//! chip that its platform selects through the platform port, whose build publishes its
 //! id as the port's `chip` metadata (`DEP_OER_SOC_ESPRESSIF_FAMILY_CONTRACTS_PLATFORM_CHIP`)
 //! (`oer_build_chip_render::vectors`):
 //! `vectors.rs`, `vector-tables.rs`, `vector-markers.rs`, `vectors.s`, the

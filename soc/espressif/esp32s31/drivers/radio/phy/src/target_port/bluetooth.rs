@@ -1,5 +1,5 @@
 //! `phy_bt_tx_gain_init`, whole, as one procedure: its calls in the
-//! vendor's order, each a procedure or a HAL operation, its values locals
+//! vendor's order, each a procedure or a block's operation, its values locals
 //! of the text. Its TX power, `phy_bt_tx_pwctrl_init`, runs inside one
 //! level: the analog control's restore prepared and its calibration
 //! configured, the TX calibration's environment entered; the control

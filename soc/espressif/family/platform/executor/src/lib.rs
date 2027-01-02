@@ -3,7 +3,7 @@
 //! Scheduler-free executor for Espressif
 //! staged-boot applications. The executor names no chip: its code is
 //! generic over a chip binding `B` (`Binding`), whose platform port the chip
-//! HAL implements, and the chip's composition crate declares the binding's
+//! platform implements, and the chip's composition crate declares the binding's
 //! statics once with `bind!`: the storage of what every context reads and the
 //! one waker vtable. The reset root
 //! supplies the port's owned blocks; interrupt parts are bound through the

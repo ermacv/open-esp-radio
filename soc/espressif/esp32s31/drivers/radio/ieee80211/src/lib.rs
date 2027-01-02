@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The ESP32-S31 Wi-Fi port's receive side: the HAL's receive ring served by the port's own task,
+//! The ESP32-S31 Wi-Fi port's receive side: the unit's receive ring served by the port's own task,
 //! and the port's start and stop around it.
 //!
 //! - The ring is served as the port takes units down ([`server`]): the walk's units go through
@@ -18,7 +18,7 @@
 //! - The port's start begins the service with the published ring (the acceptance point), before the
 //!   handler's line opens; its stop closes the line, ends the service and halts the MAC, its banks closed.
 //!
-//! The service is written over [`ServedRing`], which the HAL's ring
+//! The service is written over [`ServedRing`], which the unit's ring
 //! implements ([`HalRing`]); the port names no other chip.
 
 #[cfg(test)]

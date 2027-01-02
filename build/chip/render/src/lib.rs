@@ -529,7 +529,7 @@ pub fn exception_frames(facts: &Facts) -> Result<String> {
     ))
 }
 
-/// The chip's checked HP-hart identities, shared by the PAC, HAL and vectors.
+/// The chip's checked HP-hart identities, shared by the PAC, the platform and the vectors.
 pub fn hart_geometry(harts: u32, boot_hart: u32) -> Result<String> {
     if harts == 0 || harts > u32::from(u8::MAX) || boot_hart >= harts {
         return Err(

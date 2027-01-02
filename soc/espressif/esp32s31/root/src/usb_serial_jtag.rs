@@ -4,7 +4,7 @@
 //!
 //! The root gives the block as [`ConsoleParts`]. The bootstrap compares it and
 //! sets it up where it differs, and makes the one early writer of it
-//! (`system::boot::EarlyConsole`); a program's root makes the writer of the block as its
+//! (`boot::EarlyConsole`); a program's root makes the writer of the block as its
 //! bootstrap left it. The console's driver takes the writer whole
 //! ([`early::Early::retire`]), and no line is written by it any more. No path
 //! that ends the program has the console: it writes its record, and the next

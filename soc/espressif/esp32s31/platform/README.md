@@ -3,7 +3,7 @@
 The harts, their interrupts, the clock every context reads and the chip's reset, over the PAC and
 the blocks, as the family's platform contract
 ([contracts/platform](../../family/contracts/platform)) asks for them. It stands below the root,
-which gives it its parts once (the [HAL](../hal/README.md)), and below every driver; it knows
+which gives it its parts once (the [root](../root/README.md)), and below every driver; it knows
 neither. It holds atoms: no wait but the counted confirmation of a stall, no policy, no start's order.
 
 | Module | What it has |

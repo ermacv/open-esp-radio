@@ -114,7 +114,7 @@ category together. A changed ACM applies to the next MSDU; a numbered one keeps 
 `monitor` selects the frames a monitor keeps
 and revalidates a retained injection request; the channels it visits
 (`monitor/channels.rs`) are outside the build. These owners accept decoded wire
-values and retain no executor, HAL or chip dependency.
+values and retain no executor, PAC or chip dependency.
 
 A TX Block Ack session asks for a window of 64 frames at most. It holds no number of the data:
 the window's head, what was delivered of it and the BlockAckReq are whose who numbers the frames,

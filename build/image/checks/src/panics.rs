@@ -49,7 +49,7 @@ pub enum Layer {
 }
 
 impl Layer {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Self::Pac,
         Self::Soc,
         Self::Portable,

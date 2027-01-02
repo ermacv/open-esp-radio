@@ -56,7 +56,7 @@ one placement: code and data in PSRAM; the task stacks in the region the chip's
 per-hart interrupt stacks, code that runs without the cache, critical state and DMA state in
 internal SRAM. The shared panic handler and compiler panic entry helpers
 also stay in SRAM, since an exception or interrupt may reach them with
-caches unavailable. HAL owns the register-only reset preparation for each
+caches unavailable. The chip's platform owns the register-only reset preparation for each
 chip; it must not reacquire locks held by the failing context.
 An interrupt-context panic
 omits text/location metadata that the compiler may have placed in PSRAM.

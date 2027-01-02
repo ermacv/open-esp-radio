@@ -26,7 +26,7 @@ case's instructions by whose they are, with each subject's owners, and sixty fun
 | Package | |
 |---|---|
 | `program` | The cases: the engine of an access point of fifteen places over the [model of the port](../../../protocols/ieee80211/testing/model/src/lib.rs), and a network that reads, sends or relays |
-| `chip` | The programs over the ESP32-S31's own port: two whose cases are written in Rust, of the port without a network and with the bridge to one, and three with a whole radio and an application that scenarios tell, a station's, an access point's and a radio's of both: the driver, its ring, the staging, the book, the HAL and the entry of the MAC's interrupt, as the product has them |
+| `chip` | The programs over the ESP32-S31's own port: two whose cases are written in Rust, of the port without a network and with the bridge to one, and three with a whole radio and an application that scenarios tell, a station's, an access point's and a radio's of both: the driver, its ring, the staging, the book, the blocks and the entry of the MAC's interrupt, as the product has them |
 | `told` | What the application of a scenario is told, by the numbers that it and the counter agree on |
 | `count` | Compiles them as an image is compiled ([the pipeline](../../../build/image/build/README.md)'s profile, flags and extensions), runs each case on [riscv-execute](../../../analysis/riscv-execute/README.md) and prints the report |
 

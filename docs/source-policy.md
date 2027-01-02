@@ -5,7 +5,7 @@ knowledge it uses.
 
 Included:
 
-- the radio libraries: protocols, PAC, HAL, PHY and drivers;
+- the radio libraries: protocols, PAC, blocks, PHY and drivers;
 - reviewed hardware descriptions (`soc/<vendor>/<soc>/registers/`) and the PAC generated from them;
 - recovered hardware tables and calibration coefficients, including values
   recovered from vendor binaries, represented in production source;

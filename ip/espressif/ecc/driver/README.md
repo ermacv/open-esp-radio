@@ -18,7 +18,7 @@ EccCurve::new(accelerator, supply, waits, counter)   on; its destructor: off
 
 - **What it is given.** The accelerator, lent, and its `Supply`: the interface
   by which the block asks its chip for the memories' power, the gate, the reset's
-  line and the clock's rate. On the S31 it is the HAL's `EccSupply`, over ECC's view of the
+  line and the clock's rate. On the S31 it is the root's `EccSupply`, over ECC's view of the
   crypto clocks and the power of its memories, so the clocks do not change while the
   engine is on, and off and on again is as the first time.
 - **The accelerator holds the right to its handler** (`Ecc<P, L: Right>`), the

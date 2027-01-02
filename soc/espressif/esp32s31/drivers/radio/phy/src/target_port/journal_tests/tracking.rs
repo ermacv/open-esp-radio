@@ -1368,7 +1368,7 @@ fn power_gain_base(state: &PhyState) -> crate::tx::gain::GainBase {
     .gain_base
 }
 
-/// `phy_txpwr_cal_track_new` for Wi-Fi written out as HAL operations: the
+/// `phy_txpwr_cal_track_new` for Wi-Fi written out as the blocks' operations: the
 /// BBPLL calibration on; `phy_wifi_set_tx_gain_new`'s grant, force, the 32
 /// records of Wi-Fi's bank from the table memory's base, release and
 /// grant released; the BBPLL calibration off (SOURCE: libphy, Blobray

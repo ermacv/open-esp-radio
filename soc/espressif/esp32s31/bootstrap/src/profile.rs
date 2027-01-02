@@ -1,4 +1,4 @@
-//! S31 profiles and cold-start platform binding, separate from HAL atoms.
+//! S31 profiles and cold-start platform binding, separate from the blocks' atoms.
 #![forbid(unsafe_code)]
 use oer_portable_memory_placement::Place;
 use oer_portable_time_values::{CounterRate, Duration};
@@ -157,7 +157,7 @@ const _: () = {
 };
 
 /// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
-/// memory PLL's analog values the HAL names.
+/// memory PLL's analog values the root names.
 pub const PSRAM: psram::PsramProfile = const {
     let size = match psram::Size::new(LAYOUT.psram.length() as usize) {
         Ok(size) => size,

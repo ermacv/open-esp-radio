@@ -24,7 +24,7 @@ flash-tuning-reference-bytes = 0x1_0000
 first-image-mode = "dio"
 
 # A secondary hart starts only through the image's declared hart set and the
-# runtime root's one-shot launch permit: the HAL's `Cores::start_secondary`
+# runtime root's one-shot launch permit: the platform's `Cores::start_secondary`
 # releases it into the runtime's generated `_runtime_start_h<N>`. An image
 # that links either declares that hart (`[package.metadata.open-radio] harts`)
 # and proves its stack policy; any other image links neither.

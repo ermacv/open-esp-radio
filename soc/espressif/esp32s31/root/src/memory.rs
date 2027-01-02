@@ -1,4 +1,4 @@
-//! The memory map's windows the HAL maps ([`map`]), and the statics of the DMA
+//! The memory map's windows the root maps ([`map`]), and the statics of the DMA
 //! window ([`dma_static!`](crate::dma_static!)).
 
 /// The flash and PSRAM windows: the facts as the layout renders them, each

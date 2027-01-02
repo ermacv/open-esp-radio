@@ -38,7 +38,7 @@ The router that gives the proof of a bound interrupt is a mechanism, with a tabl
 and vectors of its own that every driver uses, so its package lies beside the
 family's `contracts/` and not in it (`interrupt-table`). Where a block of `unsafe`
 relies on a proof and another package sees what the proof claims, the proof's
-constructor is `unsafe` and that package calls it: the HAL for a buffer the
+constructor is `unsafe` and that package calls it: the block for a buffer the
 hardware let go, the runtime for the hand-off between the stages, the interrupt
 table for the hart its entry runs on. Where no block relies on it, the value's
 package gives the other a key to make it with, and nothing is `unsafe`
@@ -234,11 +234,11 @@ only for code proved neutral.
 | Word | Meaning |
 | --- | --- |
 | `soc/<vendor>/<soc>/ip/<block>` | A block of the chip's own, whose words are the list of this chip's blocks (the keepers of its clocks, resets and power, the pad mux, the fuses' map), or one that has no facts or no render of its own yet, which becomes a unit of the root's `ip/` when it has both, never before: `block/`, its devices and their atoms over its PAC partitions, on the PAC, the facts (the chip's `knowledge`), `portable/` and the MMIO alone; and `model/`, its host model, which answers the writes to that block's words (the command port's model turns them into a transaction) |
-| `hal` | Owners and hardware atoms over the PAC; one crate per chip; the chip's composition of its IP blocks |
-| `drivers/`, a `driver` | Sequences and state over HAL atoms, a register port or IP blocks; a driver on IP blocks names no HAL item |
+| `root` | The one claim of a chip and its split into owned parts for the bootstrap and for a program; the blocks joined with what the chip has around them; the names of the PAC that what lies above takes. One crate per chip |
+| `drivers/`, a `driver` | Sequences and state over a block's atoms, a register port or IP blocks; a driver on IP blocks names no item of the root |
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
 | `engine` | Who computes behind a contract: the data plane over the lower MAC's; software or a block over the cipher's |
-| `policy` | In a family's `radio/<protocol>/`: the family's values behind a core's seam, above the port; it names no driver and no HAL item |
+| `policy` | In a family's `radio/<protocol>/`: the family's values behind a core's seam, above the port; it names no driver and nothing of the root |
 | `contracts/` | What a chip's platform and the family's agree on: the platform's side of a chip and the staged layout |
 | `starts`, `stage-two`, `memory-map` | In a family's root, what separate programs read of a staged boot: the words that a start leaves in retained memory, the header of the stage-two image, the type of a chip's address map |
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
@@ -251,11 +251,10 @@ only for code proved neutral.
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency |
 
-`soc/<vendor>/<soc>/hal/src/` groups its modules in `peripherals`
-and `system`, the first used by the second alone; `peripherals` there holds a block's atoms, not
-its driver.
+In `soc/<vendor>/<soc>/root/` a module of a block's name joins the block with what the chip has around it, its clock and
+its power; it is not its driver.
 `soc/<vendor>/<soc>/drivers/radio/` holds the crates that make the radio of the partitions that
-the HAL hands out: its clocks (`clocks`), the PHY's driver, the radio's session and each protocol's driver, which fulfils its
+the root hands out: its clocks (`clocks`), the PHY's driver, the radio's session and each protocol's driver, which fulfils its
 contract (`ieee80211`).
 
 ## Names
@@ -295,7 +294,7 @@ stands on it and on a socket of that runtime. The IEEE 802 wire holds the addres
 network codecs carry and stands on `oer-portable-values-wire` alone. A package
 `ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
 MMIO among it, and names no chip; the PAC depends on it, which makes its
-instances and claims their words, and so do the HAL and the chip's drivers on
+instances and claims their words, and so do the root and the chip's drivers on
 blocks. Its `driver` stands on it and `portable/`, and a chip's composition takes it. A unit whose facts say that it lies beside the SoC takes no MMIO and no
 instructions, and the PAC does not depend on it. A model
 (`ip/<vendor>/<unit>/model`, `soc/<vendor>/<soc>/ip/<block>/model`) is given its
@@ -314,14 +313,14 @@ is `ip/<vendor>/testing/words`, taken as a model is.
 - Two packages have a role their folder does not say
   ([the table](../tools/test/layers/README.md#roles)), each until its code is what
   the folder says.
-- HAL production files that wait or poll are listed with exact counts: those of
-  `system::boot`, until the boot's sequence leaves the HAL.
+- The root's and the platform's production files that wait or poll are listed with exact counts: those of
+  `boot`, until the boot's sequence leaves the root.
 
 - `soc/espressif/esp32s31/drivers/{brownout,cache}` are each one unit's sequence in
   substance: what holds them in the chip's folder is the family's boot wait and, for the caches, one
   clock of the keeper. They stay by choice until a second chip reads them, which shows what the
   interface of the unit's driver is.
 
-The layer tests hold the roles and the HAL's files each in a list of its own,
+The layer tests hold the roles and the root's files each in a list of its own,
 with what ends it, that only shrinks. No normal dependency is outside
 its role, and no package of the family depends on a chip's.

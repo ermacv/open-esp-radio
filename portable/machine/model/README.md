@@ -145,6 +145,6 @@ asks of time, and its ways out of a failure. It proves none of these:
 
 The pointers of a test are the host's, 64 bits wide.
 
-The HAL takes the crate only under its `test-support` feature, and the
+The chip's packages take the crate only under its `test-support` feature, and the
 layer tests hold that no image and no library build of a product package
 reaches it ([test support](../../../tools/test/layers/README.md#test-support)).

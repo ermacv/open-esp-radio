@@ -1,7 +1,7 @@
 //! A state is a sum: the flags, the parameters and the slots that are not.
 
+use crate::atoms::production_files;
 use crate::debts::{NO_ATTRIBUTE, assert_scan, claims_scope};
-use crate::hal::production_files;
 use crate::lints::chip_table;
 use crate::roles::unit_code;
 use crate::source::{

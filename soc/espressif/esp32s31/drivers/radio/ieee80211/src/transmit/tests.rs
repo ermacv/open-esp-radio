@@ -1,5 +1,5 @@
 //! The transmit device over the journal of register accesses, the MAC's
-//! queues answered by the HAL's model of them: how an aggregate's frames are
+//! queues answered by the unit's model of them: how an aggregate's frames are
 //! linked, what a chain's end reads as, what an anomaly does, and what the MAC's reset ends.
 
 extern crate std;

@@ -11,7 +11,7 @@ It owns no register and keeps no state. No code of this tree changes the
 table: a chip takes the priority of an event at its build (`priority::<EVENT>()`). On the
 ESP32-S31 Wi-Fi's cold initialisation publishes four of them to its MAC, and the PHY's
 grant-protect request on timer 5 takes the priority of event 48
-([`oer-soc-espressif-esp32s31-hal`](../../../esp32s31/hal/README.md)).
+([`oer-soc-espressif-esp32s31-root`](../../../esp32s31/root/README.md)).
 
 `CoexPti` admits only the four-bit domain, so a value that a field receives
 needs no runtime range check. A priority is a request to

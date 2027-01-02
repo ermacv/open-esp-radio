@@ -28,7 +28,7 @@ pub fn owner(path: &str) -> Option<Owner> {
 pub enum Group {
     /// The data engine's, and its protocol's.
     Engine,
-    /// The driver's, with the block, the ring's order, the book, the HAL and the interrupt's entry.
+    /// The driver's, with the block, the ring's order, the book, the blocks and the interrupt's entry.
     Driver,
     /// The bridge's between the engine and the network.
     Bridge,

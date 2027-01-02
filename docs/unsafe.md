@@ -136,9 +136,9 @@ package. Where the package lies says the one rule of the tree
 | what a word or a buffer shared with the hardware is, and who holds its bytes | in `portable/memory/dma` |
 | what an instruction or a register's access means | in `portable/machine` |
 | that the chip's registers are claimed once | in the PAC |
-| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the unit or the HAL (its release proofs, its typed DMA addresses, its placement constructor), the PSRAM's driver, the board |
+| what the hardware does or follows: it let a buffer go, it reads this address, it maps this window | with the block that observed or placed it: the unit (its release proofs, its typed DMA addresses) or the root (its placement constructor), the PSRAM's driver, the board |
 | when a line's entry runs, which hart runs it, who polls | in the interrupt table, the executor, the runtime |
-| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
+| a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the root the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
 | that the hand-off between the stages happened once | with its proof, in the staged layout, which the runtime makes |
 | what this computer's system gives | in `host-os/process` and `host-os/serial` |
 
@@ -168,7 +168,7 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `ip/espressif/wifi-mac/block` | release proofs of the receive ring, which it observed |
 | `soc/espressif/esp32s31/platform` | the stores of a task line, which its proof of the hart makes its own |
-| `soc/espressif/esp32s31/root` | DMA addresses, the placement constructor |
+| `soc/espressif/esp32s31/root` | the placement constructor of the DMA window |
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
 | `hil/probes/` | whatever a probe needs, but no `asm!` |
@@ -432,9 +432,9 @@ interrupts, the memory's attributes) before the first Rust function runs.
 ## Who may name the PAC
 
 The consumers of the PAC are listed apart from `unsafe` (`pac_authority` of the
-layer tests): the chip's HAL, its platform, its blocks and models, the probes that claim words a
+layer tests): the chip's root, its platform, its blocks and models, the probes that claim words a
 second time, and some drivers for their tests alone. Every other package reaches a
-register through a HAL owner, and gets no raw pointer, no lifetime it could
+register through an owner of theirs, and gets no raw pointer, no lifetime it could
 stretch and no callback over PAC types.
 
 ## An owner that is let go

@@ -25,7 +25,7 @@
 //! the chip for its first right ([`Handoff`]) and its hart's
 //! routes and lines ([`Entered::adopt`]), binds its interrupts through the
 //! [`Router`](oer_soc_espressif_family_interrupt_table::Router) it gets back and enables
-//! interrupts ([`Adopted::enable_interrupts`]). The chip HAL selects the
+//! interrupts ([`Adopted::enable_interrupts`]). The chip's platform selects the
 //! chip through the platform port (`oer-soc-espressif-family-contracts-platform`), whose
 //! metadata names it to the build; the build generates the vector tables'
 //! constructor, every hart's line entries and the interrupt
@@ -38,7 +38,7 @@
 //! panic record ([`panic`]) and
 //! the fatal paths (`fatal`: the end of a hart and the chip's reset, over the
 //! port's [`Platform`](oer_soc_espressif_family_contracts_platform::Platform), which lends
-//! the chip HAL's fatal-path proof), built for size whatever the image's level is, since
+//! the chip's platform's fatal-path proof), built for size whatever the image's level is, since
 //! they lie in SRAM and nobody waits for a crash; the interrupt table's router writes the
 //! routes and the CLIC lines through the chip's controller.
 #[doc(hidden)]
@@ -347,7 +347,7 @@ pub fn halt() -> ! {
 /// chip's and fails where the probe asks.
 ///
 /// ```ignore
-/// // `Port`: the chip HAL's implementation of the platform port.
+/// // `Port`: the chip's platform's implementation of the platform port.
 /// oer_soc_espressif_family_platform_runtime::entry!(main, Port);
 /// fn main(handoff: oer_soc_espressif_family_platform_runtime::Handoff<Port>) -> ! { … }
 /// ```

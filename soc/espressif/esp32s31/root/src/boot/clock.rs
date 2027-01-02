@@ -1,4 +1,4 @@
-//! The chip's clock tree as the HAL composes it: the CPU's rates. The clock words
+//! The chip's clock tree as the root composes it: the CPU's rates. The clock words
 //! themselves are the ip crates' devices.
 
 use oer_ip_espressif_i2c_ana_mst_block::space::Request;

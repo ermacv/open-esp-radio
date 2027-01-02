@@ -39,7 +39,7 @@
 //! Wi-Fi's clocks close over no bank that is open and over no request that stands: a MAC at rest is as
 //! its reset left it, or as it was clocked.
 //!
-//! The runtime MAC HAL needs no radio domain, because the Wi-Fi hot path
+//! The runtime MAC needs no radio domain, because the Wi-Fi hot path
 //! touches Wi-Fi registers only.
 
 use core::mem::MaybeUninit;

@@ -1338,7 +1338,7 @@ fn writes_of(log: &Log, body: impl FnOnce()) -> Vec<oer_portable_machine_model::
 }
 
 cases! {
-    // Each write is the HAL's own transaction, and the zero is the clock's instant behind it.
+    // Each write is the unit's own transaction, and the zero is the clock's instant behind it.
     the_access_points_tsf_counts_from_the_ports_clock: AccessPointModel<1>, "wifi_test_tsf",
         |stand, rights| {
             let mut cx = Context::from_waker(Waker::noop());

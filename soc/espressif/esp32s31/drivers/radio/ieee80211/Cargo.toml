@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
-description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contract: its receive side over the HAL's ring (its service, the queues it fills, the port's start and stop) and its transmit device over the MAC's queues"
+description = "The ESP32-S31 Wi-Fi driver, which fulfils the lower MAC's contract: its receive side over the unit's ring (its service, the queues it fills, the port's start and stop) and its transmit device over the MAC's queues"
 readme = "README.md"
 
 [features]

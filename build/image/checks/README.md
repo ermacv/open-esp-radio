@@ -69,7 +69,7 @@ that declares no stack is refused for such a function.
 The stack check also proves each core of the chip: `cores.txt` lists every
 core's task stack and interrupt stack, used with its linked bytes or `unused`
 (0 bytes). An unused stack fails the build when the image links a core starter
-(`[core-start]` of `chip.toml`: the HAL's `Cores::start*` and the runtime's
+(`[core-start]` of `chip.toml`: the platform's `Cores::start*` and the runtime's
 generated `_runtime_start_h*`), links storage for it, or routes an interrupt
 to its core; a used secondary core's task stack is sized as the boot hart's,
 from its proven bound or the image's declared size. The stage-two header's

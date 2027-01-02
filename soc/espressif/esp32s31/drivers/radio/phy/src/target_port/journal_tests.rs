@@ -226,7 +226,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
 }
 
 /// The close's edges in the vendor's order (`phy_close_rf`), each an
-/// operation of the HAL or a bus write with its literal address and value;
+/// operation of a block or a bus write with its literal address and value;
 /// the PMU's immediate ties written zero inside `phy_xpd_rf_new`.
 ///
 /// SOURCE: BLOB_LIBPHY_PHY_CLOSE_RF, BLOB_LIBPHY_PHY_XPD_RF_NEW_20260907.

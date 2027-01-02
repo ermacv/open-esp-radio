@@ -10,7 +10,7 @@ description = "Scheduler-free executor for Espressif staged-boot applications"
 [features]
 default = []
 # The executor over a chip binding (`bind!`), which the
-# chip's composition crate selects together with the HAL's chip.
+# chip's composition crate selects together with the chip of its platform.
 chip = [
     "dep:portable-atomic",
     "dep:oer-soc-espressif-family-platform-runtime",

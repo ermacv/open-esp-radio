@@ -668,7 +668,7 @@ fn close(
 }
 
 /// Our side's grant protect: it keeps each edge, the request at its
-/// guard's making and the release at its end, as the HAL's guard writes
+/// guard's making and the release at its end, as the block's guard writes
 /// them. The
 /// vendor's `phy_acquire_grant_protect` and `phy_release_grant_protect`
 /// in the pinned `libphy.a` are weak stubs (`phy_track.o`, 4 bytes each);

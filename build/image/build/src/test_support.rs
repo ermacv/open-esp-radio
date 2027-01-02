@@ -70,7 +70,7 @@ pub fn refuse(
 mod tests {
     #[test]
     fn no_image_may_link_test_support_cases() {
-        let tree = "oer-protocols-ieee80211-contracts-lower-mac v0.1.0 (/port)|test-support\noer-soc-espressif-esp32s31-root v0.1.0 (/hal)|test-support\n";
+        let tree = "oer-protocols-ieee80211-contracts-lower-mac v0.1.0 (/port)|test-support\noer-soc-espressif-esp32s31-root v0.1.0 (/root)|test-support\n";
         assert_eq!(
             super::forbidden_packages(tree),
             [
@@ -81,7 +81,7 @@ mod tests {
     }
     #[test]
     fn an_image_with_test_support_is_named() {
-        let tree = "oer-hil-probes-esp32s31-hart-1 v0.1.0 (/hart-1)|\noer-soc-espressif-esp32s31-root v0.1.0 (/hal)|test-support\noer-portable-memory-placement v0.1.0 (/m)|serde,test-support\nbytemuck v1.0.0|derive\n";
+        let tree = "oer-hil-probes-esp32s31-hart-1 v0.1.0 (/hart-1)|\noer-soc-espressif-esp32s31-root v0.1.0 (/root)|test-support\noer-portable-memory-placement v0.1.0 (/m)|serde,test-support\nbytemuck v1.0.0|derive\n";
         assert_eq!(
             super::packages(tree),
             [

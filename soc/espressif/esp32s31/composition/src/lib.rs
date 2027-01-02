@@ -18,7 +18,7 @@
 //!   (`Executor<Esp32s31, 0>`).
 //!
 //! It also holds what the chip adds to the runtime's fault records, which needs both the
-//! HAL's types and the runtime's records, so neither of them can hold it:
+//! The root's types and the runtime's records, so neither of them can hold it:
 //!
 //! - [`exception`]: what the port read of the interrupt blocks after a trap, as the next boot
 //!   reports it beside the runtime's trap-time frame.

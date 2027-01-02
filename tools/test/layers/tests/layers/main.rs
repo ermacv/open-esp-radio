@@ -1,11 +1,11 @@
 //! Structural rules read from package manifests and sources, a file for each family of
 //! them (`README.md`).
 
+mod atoms;
 mod bans;
 mod boundary;
 mod debts;
 mod edges;
-mod hal;
 mod images;
 mod lints;
 mod names;

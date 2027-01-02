@@ -634,9 +634,9 @@ fn the_program_writes_its_results_into_the_state() {
 /// Which branch of the ROM's `phy_rfrx_sat_rst` a run of an atom took.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Branch {
-    /// `phy_rfrx_sat_rst(0)`: the HAL's `disable_rf_rx_saturation`.
+    /// `phy_rfrx_sat_rst(0)`: the block's `disable_rf_rx_saturation`.
     Off,
-    /// `phy_rfrx_sat_rst(1)`: the HAL's `enable_rf_rx_saturation`.
+    /// `phy_rfrx_sat_rst(1)`: the block's `enable_rf_rx_saturation`.
     On,
 }
 
@@ -685,7 +685,7 @@ impl Atom {
 }
 
 /// The receive side resets the RF RX saturation as the vendor's
-/// `phy_bb_init` does: the ROM's `phy_rfrx_sat_rst(0)` (the HAL's
+/// `phy_bb_init` does: the ROM's `phy_rfrx_sat_rst(0)` (the block's
 /// disabling branch) before `phy_check_rx_sat`, `phy_rfrx_sat_rst(1)` (its
 /// enabling branch) after `phy_set_rx_gain_table` (SOURCE: Blobray
 /// `call-arguments`, pin `esp32s31/libphy`, `phy_bb_init` +0x10a and

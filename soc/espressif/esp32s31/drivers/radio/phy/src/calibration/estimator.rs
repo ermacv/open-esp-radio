@@ -143,7 +143,7 @@ pub struct PhyDcIqEstimateOutcome {
     pub readiness_activity_edges: u16,
 }
 
-/// One of the estimator's two enable writes, with the HAL's name of what it
+/// One of the estimator's two enable writes, with the block's name of what it
 /// writes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PhyDcIqEnable {

@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn the_budget_and_the_layers_of_the_workspace_are_read() {
         let contract = contract_of(
-            metadata(serde_json::json!({ "runtime": { "hal": 2 }, "bootstrap": { "core": 1 } })),
+            metadata(serde_json::json!({ "runtime": { "soc": 2 }, "bootstrap": { "core": 1 } })),
             "image",
         )
         .unwrap();

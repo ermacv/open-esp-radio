@@ -219,7 +219,7 @@ mod pac_authority {
     }
 
     #[test]
-    fn only_the_hal_the_platform_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac()
+    fn only_the_root_the_platform_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac()
      {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let workspace: toml::Value =
@@ -370,7 +370,7 @@ fn a_unit_s_order_stands_on_values_alone_and_its_block_on_it() {
 fn a_unit_s_driver_stands_on_its_block_and_names_no_chip() {
     let driver = "ip/espressif/ecc/driver";
     assert_eq!(role(driver), Some(Role::UnitDriver));
-    // A chip's drivers know more than it and take it as it is; the HAL gives what it stands on.
+    // A chip's drivers know more than it and take it as it is; the root gives what it stands on.
     for from in [Role::HardwareDriver, Role::ChipAdapter] {
         assert!(role_allows(from, Role::UnitDriver, driver), "{from:?}");
     }

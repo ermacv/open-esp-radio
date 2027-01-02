@@ -1,4 +1,4 @@
-//! The HAL and the platform below it hold atoms: no wait, no sequence, no decision.
+//! The root and the platform below it hold atoms: no wait, no sequence, no decision.
 
 use crate::source::{count_differences, marker_counts};
 use crate::tree::{TREE, crate_roots, packages, read_to_string, root, tree};
@@ -6,11 +6,11 @@ use oer_host_os_files::{FileSystem, Host, Memory};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Whether an identifier in HAL production code marks waiting or
+/// Whether an identifier in their production code marks waiting or
 /// sequencing: an asynchronous item, task polling, an unconditional `loop`,
 /// a spin, a deadline, a boot wait or a time instant. `while` is not a
 /// marker: const functions iterate with it.
-fn hal_sequence_marker(word: &str) -> bool {
+fn sequence_marker(word: &str) -> bool {
     [
         "async",
         "await",
@@ -26,17 +26,17 @@ fn hal_sequence_marker(word: &str) -> bool {
         || word.to_ascii_lowercase().contains("deadline")
 }
 
-/// HAL files whose markers a review found to be atoms, not waits or
+/// Files of theirs whose markers a review found to be atoms, not waits or
 /// sequences, with the exact count and what each marker is. A changed count
 /// fails like a sequence; a new file never joins without that review.
-const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[(
+const MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[(
     "soc/espressif/esp32s31/platform/src/cores.rs",
     4,
     "a terminal halt after the fatal path requested reset",
 )];
 
 #[test]
-fn hal_production_code_gains_no_waits_or_sequences() {
+fn the_root_and_the_platform_gain_no_waits_or_sequences() {
     let root = root();
     let mut packages = packages(&root);
     let mut found = BTreeMap::new();
@@ -46,36 +46,31 @@ fn hal_production_code_gains_no_waits_or_sequences() {
     ] {
         let manifest = packages.remove(package).expect("a workspace member");
         for crate_root in crate_roots(&root.join(package), &manifest) {
-            found.extend(marker_counts(
-                &Host,
-                &root,
-                &crate_root,
-                &hal_sequence_marker,
-            ));
+            found.extend(marker_counts(&Host, &root, &crate_root, &sequence_marker));
         }
     }
-    let known = HAL_MARKERS_IN_ATOMS
+    let known = MARKERS_IN_ATOMS
         .iter()
         .map(|(file, count, _)| (*file, *count))
         .collect::<Vec<_>>();
     let files = known.iter().map(|(file, _)| *file).collect::<BTreeSet<_>>();
-    assert_eq!(files.len(), known.len(), "a HAL file is listed twice");
+    assert_eq!(files.len(), known.len(), "a file is listed twice");
     let differences = count_differences(&found, &known);
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// HAL production code that decides (state machines, error policy,
+/// The root's production code that decides (state machines, error policy,
 /// quarantine) beside its owners and atoms, by path below
 /// `soc/espressif/esp32s31/root/src/`: a file, or a directory (`…/`) whose production
 /// files count together, each with its lines and the change that removes
-/// it. The list only shrinks; under [`HAL_DECISION_FILE_ROOTS`] every
+/// it. The list only shrinks; under [`ROOT_DECISION_FILE_ROOTS`] every
 /// production file has an entry of its own, so no new file joins there.
-const HAL_DECISIONS: &[(&str, usize, &str)] = &[];
+const ROOT_DECISIONS: &[(&str, usize, &str)] = &[];
 
-/// Directories below the HAL's sources whose every production file is an
-/// entry of [`HAL_DECISIONS`] by itself. The MAC's DMA is its unit's: none is
+/// Directories below the root's sources whose every production file is an
+/// entry of [`ROOT_DECISIONS`] by itself. The MAC's DMA is its unit's: none is
 /// left there.
-const HAL_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
+const ROOT_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
 
 /// The production files reachable from `crate_root`, by path below `root`:
 /// every module the production tree follows, its test modules skipped.
@@ -132,12 +127,12 @@ fn decision_lines(
 }
 
 #[test]
-fn hal_code_that_decides_is_listed_and_only_shrinks() {
+fn root_code_that_decides_is_listed_and_only_shrinks() {
     let root = root();
     let package = "soc/espressif/esp32s31/root";
     let manifest = packages(&root)
         .remove(package)
-        .expect("the HAL is a workspace member");
+        .expect("the root is a workspace member");
     let mut files = BTreeSet::new();
     for crate_root in crate_roots(&root.join(package), &manifest) {
         files.extend(production_files(&root, &crate_root));
@@ -147,10 +142,10 @@ fn hal_code_that_decides_is_listed_and_only_shrinks() {
         &root,
         "soc/espressif/esp32s31/root/src/",
         &files,
-        HAL_DECISIONS,
-        HAL_DECISION_FILE_ROOTS,
+        ROOT_DECISIONS,
+        ROOT_DECISION_FILE_ROOTS,
     );
-    let known = HAL_DECISIONS
+    let known = ROOT_DECISIONS
         .iter()
         .map(|(entry, lines, _)| (*entry, *lines))
         .collect::<Vec<_>>();
@@ -194,7 +189,7 @@ fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file
 }
 
 #[test]
-fn hal_markers_name_waits_and_leave_settles_and_const_iteration() {
+fn markers_name_waits_and_leave_settles_and_const_iteration() {
     for word in [
         "async",
         "await",
@@ -208,12 +203,12 @@ fn hal_markers_name_waits_and_leave_settles_and_const_iteration() {
         "deadline",
         "DeadlineLease",
     ] {
-        assert!(hal_sequence_marker(word), "{word}");
+        assert!(sequence_marker(word), "{word}");
     }
     for word in [
         "while", "for", "settle", "Settle", "write", "modify", "Timer",
     ] {
-        assert!(!hal_sequence_marker(word), "{word}");
+        assert!(!sequence_marker(word), "{word}");
     }
     let fs = tree(&[
         (
@@ -236,13 +231,13 @@ fn hal_markers_name_waits_and_leave_settles_and_const_iteration() {
     ]);
     let root = Path::new(TREE);
     assert_eq!(
-        marker_counts(&fs, root, &root.join("src/lib.rs"), &hal_sequence_marker),
+        marker_counts(&fs, root, &root.join("src/lib.rs"), &sequence_marker),
         BTreeMap::from([("src/boot.rs".into(), 3), ("src/boot/wait.rs".into(), 2)])
     );
 }
 
 #[test]
-fn the_hal_ratchet_fails_on_a_new_file_a_changed_count_and_a_gone_entry() {
+fn the_ratchet_fails_on_a_new_file_a_changed_count_and_a_gone_entry() {
     let found = BTreeMap::from([
         ("same.rs".to_owned(), 2),
         ("grown.rs".to_owned(), 3),

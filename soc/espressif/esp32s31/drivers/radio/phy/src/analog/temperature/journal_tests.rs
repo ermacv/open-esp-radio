@@ -1,6 +1,6 @@
 //! The temperature read on the journal of register accesses, over the
 //! analog master's and the sensor's models: each order against the
-//! vendor's, written out as HAL operations on a second journal; the DAC it
+//! vendor's, written out as the blocks' operations on a second journal; the DAC it
 //! leaves, read from the analog model; the fault at each command, the DAC
 //! outside the table and the bound, read from the models and the record.
 
@@ -131,7 +131,7 @@ enum Step {
 /// the vendor's busy poll, 20 µs.
 const OBSERVATION: Duration = Duration::from_micros(20);
 
-/// `steps` as the HAL's operations, to the first that the bus refuses.
+/// `steps` as the blocks' operations, to the first that the bus refuses.
 fn vendor(counter: &RunCounter<'_, Devices>, hardware: &mut Hardware<'_, '_>, steps: &[Step]) {
     let field = routed_field(DAC).expect("a host serves the block");
     for &step in steps {

@@ -1,6 +1,6 @@
 # ESP32-S31 image composition
 
-`Esp32s31` binds the family executor to the S31 HAL port, and `start::Chip` takes the ground over in its order.
+`Esp32s31` binds the family executor to the chip's platform, and `start::Chip` takes the ground over in its order.
 Images choose their interrupt table, credentials and terminal policy.
 
 `platform::Entropy` is the entropy owner a program's start draws its

@@ -1,14 +1,13 @@
-# ESP32-S31 HAL
+# ESP32-S31: the root
 
-Owners and hardware atoms over the thin PAC (docs/architecture.md,
-"Layers"): the reset root and its partitions, typestate, register atoms,
-fixed sourced vendor write series, implementations of the
-family drivers' register ports, and the typed
-DMA addresses with the placement of statics in their window. A sequence that waits, polls, retries or decides on a read value
-is driver code. The analog bus is the unit
+The one claim of the chip and its split into owned parts, for the bootstrap and for a program, and
+the joinings that the split gives out: a block with what this chip has around it, its clock, its
+reset and its power. Beside them lie the bootstrap's devices, the statics of the DMA window with
+their placement, and the names of the PAC and of the blocks that what lies above may not take from
+there itself. A sequence that waits, polls, retries or decides on a read value is driver code. The analog bus is the unit
 `oer-ip-espressif-i2c-ana-mst-block`, the master with its whole transactions, and
 `oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block`, the command memory and the chip's routes;
-`peripherals::analog_bus` is the device of the two. Each transaction is a plain
+`analog_bus` is the device of the two. Each transaction is a plain
 function lent the master by `&mut` and given its caller's wait by value; each of its waits (an idle
 host before a command's start, the command's completion) is a copy of it,
 counted from its own start, so a byte takes two and a field write four. The
@@ -16,25 +15,21 @@ wait's kind and bound stay the caller's (the PHY's 20 µs observation
 settle, the boot's `bod-threshold` poll under the boot deadline). An address reaches a transaction routed
 by construction, a `Request` made in a const item.
 
-`root` claims the chip and splits its partitions. What the chip's code runs on, the harts, their
+`Root` claims the chip and splits its partitions. What the chip's code runs on, the harts, their
 interrupts, the clock every context reads and the chip's reset, lies below it
 ([platform](../platform/README.md)): the root gives it its parts, and pairs each hart's CLIC parts with
-that hart's route bank by it. Ordinary blocks are `peripherals::<block>`:
-`aes`, `analog_bus`, `efuse`, `reset_cause`,
-`system_timer`, `temperature_sensor`, `timer_group` and `usb_serial_jtag`. `system`
-is above every other module and joins them: the reset root (`root`), the memory map's
-windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
-exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `instances` are the names by which a driver says where
+that hart's route bank by it. The joinings are `aes`, `analog_bus`, `ecc`, `sha`, `system_timer`,
+`temperature_sensor`, `timer_group` and `usb_serial_jtag`. `memory` has the memory map's windows and the
+statics of the DMA window (the `dma_static!` macro is exported at the crate root), and `boot` the bootstrap's
+owners with the console's early writer. `instances` are the names by which a driver says where
 its blocks lie. No module is the radio's: its clocks and its registers are its drivers' (`drivers/radio`), and the root
-hands its partitions out as they are (`system::radio_parts`). The root drops the PAC's owners of their
+hands its partitions out as they are (`radio_parts`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the Bluetooth and IEEE 802.15.4 baseband words with them.
-
-The modules use each other in one direction: `types`, then `peripherals`, then `system`.
 
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
 ([layer tests](../../../../tools/test/layers/README.md)): the boot policy and waits in
-`system::boot`. The list only shrinks; no
+`boot`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
 The analog bus's whole
@@ -77,22 +72,22 @@ jump (`Bootstrap::rest`).
 A refused core-control installation keeps its reason name. The console has none to refuse: it is
 one value, the early writer (`EarlyConsole`) until its driver's device is made of it.
 
-The HAL keeps no PSRAM owner: its root hands the bootstrap the PSRAM's
+The root keeps no PSRAM owner: it hands the bootstrap the PSRAM's
 devices (`PsramParts`: the cache's controller, the command port, the pads and
 the PSRAM MMU, each of its IP block), and the PSRAM's driver
 (`soc/espressif/esp32s31/drivers/psram`) brings the PSRAM up, maps it and lends its
-bytes once. It keeps no flash owner either: the root hands the bootstrap
+bytes once. It keeps no flash owner either: it hands the bootstrap
 the flash's two controllers (`boot::FlashParts`: the cache-side controller
 with the flash MMU, and the command port, each of its IP block), which the
 flash's driver (`soc/espressif/esp32s31/drivers/flash`) owns, takes and tunes. The flash and PSRAM windows and the MMU's page are the
 layout's render of the facts (`oer-soc-espressif-esp32s31-layout`'s
-`memory`), which the HAL's `system::memory::map` gives as layout regions.
+`memory`), which the root's `memory::map` gives as layout regions.
 
 A timer group is shut while nobody uses it (`TimerGroup0Clock`, `TimerGroup1Clock` of `ip/hp-sys-clkrst`),
 and its registers are given out shut. The start opens each group, stops its main watchdog and shuts the group; group
 one is reset first, group zero never, since a reset gives the watchdog its flash boot protection back.
 The alarms are the timer group's own operations (`ip/espressif/timg`: `Alarm`, off, `AlarmOn`,
-its guard, and `AlarmInterrupt`, the handler's part). `peripherals::timer_group` holds what the chip
+its guard, and `AlarmInterrupt`, the handler's part). `timer_group` holds what the chip
 says of them: the two instances, and the crystal that drives each group's timer 0, whose cycles in a
 microsecond are the divider. `Hardware::timg0_alarm` and `timg1_alarm` are the alarms with their groups shut: `take`
 opens the group for the image's life, its timer 0 from the crystal and no other clock of it, for the alarm lies in the
@@ -178,7 +173,7 @@ The generator of random numbers is a block (`ip/trng`), and the order of a draw 
 gives its words out.
 The system timer is a unit (`ip/espressif/systimer`): its block has the registers, its
 `access-order` latch settling and LO/HI/LO verification: 64 VALID polls per settle and 16 verification rounds,
-preserving the unverified floor. The platform says its place and its counter's rate (`counter`), the HAL its clocks. The executor reaches the
+preserving the unverified floor. The platform says its place and its counter's rate (`counter`), the root its clocks. The executor reaches the
 owned counter through the family's `contracts/platform` and its binding requires the
 family's latch port. The generic `Monotonic::start_initial_latch_check` explicitly
 names the initial bounded check, before a `BootDeadline` exists. The reset
@@ -228,7 +223,7 @@ The temperature sensor is a device beside the radio's partitions, handed out by 
 from `Root::into_bootstrap`. It is the unit `ip/espressif/tsens`: its words, the table of its
 ranges and, in the unit's driver, its power-on, its switch-off and when it can be read.
 
-The HAL gives what it stands on here, `SensorSupply`, the unit's `Supply`, whose guard `SensorOn`
+The root gives what it stands on here, `SensorSupply`, the unit's `Supply`, whose guard `SensorOn`
 has the one proof that the sensor's clock is open (`SensorClocked`):
 
 - the analog side (`SarSide` of `ip/pmu`), the SAR's analog-I2C power and reset word
@@ -290,8 +285,8 @@ local timer0 pending. These stand facts do not qualify TBTT, beacon or opaque
 lanes, nor simultaneous set/clear priority.
 SOURCE: `HW8_S31_WIFI_TSF_MASK_20261026`.
 
-The radio's partitions are handed out as the PAC gives them, in one struct, `system::radio_parts::RadioParts`, with the DMA
-memory of the program that the MAC's receive walker is held to. The HAL has no operation on any of them. The
+The radio's partitions are handed out as the PAC gives them, in one struct, `radio_parts::RadioParts`, with the DMA
+memory of the program that the MAC's receive walker is held to. The root has no operation on any of them. The
 [session](../drivers/radio/session/README.md) puts them together into what each driver owns (`parts::split`) and gives them
 back whole (`parts::reunite`). Under `test-support`, `radio_parts::hooked` gives the same over a journal.
 

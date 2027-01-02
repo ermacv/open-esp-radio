@@ -36,7 +36,7 @@ fn image<const N: usize>() -> Image<N> {
     }
 }
 
-/// The entries of [`image`] from the memory's entry `first`, by the HAL's operation.
+/// The entries of [`image`] from the memory's entry `first`, by the block's operation.
 fn vendor_bank(
     hardware: &mut impl crate::registers::access::SharedPhyAccess,
     first: u8,

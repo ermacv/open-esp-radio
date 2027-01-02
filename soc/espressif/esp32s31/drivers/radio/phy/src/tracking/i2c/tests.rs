@@ -56,7 +56,7 @@ fn temperature_partition_matches_all_reviewed_boundaries() {
 
 // The procedure on the journal of register accesses, over the analog
 // master's model: its two field writes against the vendor's, written out
-// as HAL operations on a second journal, the band written in the state,
+// as the blocks' operations on a second journal, the band written in the state,
 // and the record of a write that ran out.
 
 fn state(temperature: i16) -> PhyState {

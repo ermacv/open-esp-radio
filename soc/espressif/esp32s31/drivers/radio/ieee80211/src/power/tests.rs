@@ -1,4 +1,4 @@
-//! The power bank's opening over the HAL's own registers, placed on a journal.
+//! The power bank's opening over the blocks' own registers, placed on a journal.
 
 extern crate std;
 

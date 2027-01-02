@@ -5,7 +5,7 @@ the silicon defines and which the CPU and the hardware hand to each other.
 They are part of the hardware just as registers are, and need the same
 discipline: one reviewed description, evidence for every field, `_OPAQUE` for
 what is unknown, generated accessors, no hand-written masks. This document
-describes how the register model, the PAC and the HAL describe them.
+describes how the register model, the PAC and the blocks describe them.
 
 ## Which structures
 
@@ -73,7 +73,7 @@ microsecond, a write-back of as many written ones five
 ## Three layers
 
 Same split as for registers: the model says what lies where and who writes
-it; the HAL says in which order and who owns it.
+it; the block says in which order and who owns it.
 
 ### 1. Layout: the register model and the generated PAC
 
@@ -85,7 +85,7 @@ A field may declare `values = [{ name = "COMMON_TX", value = 2 }]` for
 established hardware encodings. Its resolved field review supplies the
 sources. The generated word/range image exposes `<FIELD>_<VALUE>` in the
 field's native type, plus `<FIELD>_WIDTH` and `<FIELD>_MAX`; these are the
-dictionary and geometry HAL uses. Sequence-specific images remain in HAL.
+dictionary and geometry the blocks use. Sequence-specific images remain in them.
 
 ```toml
 [layout]
@@ -161,7 +161,7 @@ writer = "phased"
 phases = [{ name = "arm", writer = "cpu" }, { name = "complete", writer = "hardware" }]
 ```
 
-The generated documentation records these phases; the HAL enforces their
+The generated documentation records these phases; the block enforces their
 order and handover. A single-writer field does not declare phases.
 
 A fixed array declares `[layout.array]` with `element = "<LAYOUT>"` and
@@ -243,16 +243,15 @@ The PAC's recipe emits, in the chip's PAC:
   panics), the shape `prefix.rs` already follows by hand; a byte layout
   with CPU-written fields also gets a writer over `&mut [u8; N]` with typed
   setters;
-- the placement as constants the HAL checks against (`placement.rs`).
+- the placement as constants the block checks against (`placement.rs`).
 
 The PAC supplies layout types and accessors. Ordering, fences and the
-CPU/hardware ownership protocol belong to the block: its unit, and the HAL
-until it has one.
+CPU/hardware ownership protocol belong to the block.
 
 ### 2. Protocol: the block
 
 Hand-written and typed, as in the receive ring (`receive.rs` of
-`ip/espressif/wifi-mac/block`) and the transmit installation (`transmit.rs` of the HAL): the custody of each buffer (held or lent, the arena's), the
+`ip/espressif/wifi-mac/block`) and the transmit installation (`transmit.rs` beside it): the custody of each buffer (held or lent, the arena's), the
 publication order (buffer address, then `CONTROL` with `OWNER = 1`, a fence,
 the doorbell), the proofs of the start and the stop (`WalkerStart`,
 `WalkerEnabled`, `WalkerEdge`) and the states of the MAC they are made over
@@ -260,9 +259,9 @@ the doorbell), the proofs of the start and the stop (`WalkerStart`,
 through the generated types; `CLAUDE.md`'s rule against local masks extends
 to hardware-shared memory.
 
-### 3. Placement: platform and HAL
+### 3. Placement: platform and root
 
-A DMA static is declared with the chip HAL's `dma_static!`: a zeroed
+A DMA static is declared with the chip root's `dma_static!`: a zeroed
 `DmaStatic<N, T>` in the `.dma.bss.<block>` section of the block it names (the
 macro takes the name from the layout's `section!`, so no other section can
 be written), which names the right `N` of its program that opens it, as a `Place`
@@ -318,7 +317,7 @@ Wi-Fi DMA splits by what each part answers:
 | Concern | Question | Home |
 | --- | --- | --- |
 | Format | Which bits mean what | Register model and PAC (`layouts/`) |
-| Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s placed statics and their addresses; the section and the chip's window by the HAL's `dma_static!` |
+| Memory | Where it lies and how long it stays | `oer-portable-memory-dma`'s placed statics and their addresses; the section and the chip's window by the root's `dma_static!` |
 | Ownership | Who may touch this descriptor now | the MAC's unit, `receive`, for the ring; the port's transmit half (`drivers/radio/ieee80211`) for the transmit installation |
 | Engine | Which registers start and steer the walker | the MAC's unit, `receive` (the ring holds the walker's registers) |
 | Driver | What to do with a frame or a buffer | `drivers/radio/ieee80211` (the ring's service) |
@@ -337,7 +336,7 @@ carries no frames.
   a pointer names its target in the model (`points-to =
   "WIFI_RX_DMA_DESCRIPTOR"`), and the PAC accessor then takes a typed
   reference (`DmaRef<WifiRxDmaDescriptor>`), never a bare `u32`.
-- **The protocol is that block's HAL engine.** One HAL type owns both the
+- **The protocol is that block's own engine.** One type of its unit owns both the
   block's register token (from the ownership root) and its placed arena; the
   base register, the doorbell and every descriptor publication are its
   methods. Neither the registers nor the arena is reachable apart from it.
@@ -360,7 +359,7 @@ carries no frames.
   buffer is made, from the buffer's one handle. The one placement
   constructor lies there too, called by the macro that names the section
   (justified by
-  the region the render gives that section and a single claim); the HAL makes
+  the region the render gives that section and a single claim); the block makes
   the release proofs that give a handle back. Which packages hold `unsafe` is
   listed in [unsafe](unsafe.md#the-boundary).
 

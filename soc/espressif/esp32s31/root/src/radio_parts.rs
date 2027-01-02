@@ -1,4 +1,4 @@
-//! The radio's partitions as the root gives them out, all in one struct. The HAL has no operation on any of them but the loan of the word that the PLLs share: each
+//! The radio's partitions as the root gives them out, all in one struct. The root has no operation on any of them but the loan of the word that the PLLs share: each
 //! driver of the radio makes its registers of its own (`drivers/radio`), and the session puts them together and apart.
 
 use oer_portable_machine_mmio::{ChipPlaces, On, Places, RegisterOwner as _};

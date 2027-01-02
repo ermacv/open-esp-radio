@@ -44,7 +44,7 @@ fails it, and so does a stale entry.
 | No compatibility layers | `layers/` `compatibility_layers_are_listed_and_only_shrink`: a renamed re-export (`pub use … as …`), `deprecated` and `serde(default)`/`serde(alias)` in product code, listed in `COMPATIBILITY`, which only shrinks | build |
 | | Any other shape of a layer kept for old callers | review |
 | Chip ownership | `platform_crates.rs`: no `esp-*` package in the workspace, the lock or a manifest but `espflash`'s two, on which no other package depends; `espflash` a host tool only | build |
-| | `layers/` (`pac_authority`): only the HAL, the chip's `ip` blocks, its models and three probes (hart 1's, the receive ring's, the case C sender) depend on the PAC; a driver on `ip` for its tests alone | build |
+| | `layers/` (`pac_authority`): only the root, the chip's platform, its `ip` blocks, its models and three probes (hart 1's, the receive ring's, the case C sender) depend on the PAC; a driver on `ip` for its tests alone | build |
 | | `clippy.toml` bans `oer_portable_machine_mmio::assume_owned`; the PAC's root claim and `Root::take` are types | build |
 | Compile time first | The const checks themselves; the cases of the crates' `tests/ui` and `tests/chip-ui` fail when a refused value builds | build |
 | | Lints: `meta_variable_misuse`, `mixed_read_write_in_expression` | build |
@@ -70,7 +70,7 @@ fails it, and so does a stale entry.
 | | `// ORDERING:` at an atomic operation of product code ordered weaker than `SeqCst` | review |
 | A machine stays on its task | The hand-over queue's `T: Send` bound on what crosses | build |
 | | That a machine's handle, proof or view does not cross a task, and that no operation's future is dropped | review |
-| DMA memory | Custody's types (`oer-portable-memory-dma`, the HAL's release proofs); a typed address has no constructor outside that package | build |
+| DMA memory | Custody's types (`oer-portable-memory-dma`, the blocks' release proofs); a typed address has no constructor outside that package | build |
 | A state is a sum | Lints: `struct_excessive_bools`, `fn_params_excessive_bools`, with the root `clippy.toml`'s thresholds (`layers/` `the_clippy_configuration_holds_the_rules_thresholds`, `no_source_allows_or_expects_a_bool_lint`) | build |
 | | The lint `option_option`: an `Option` of an `Option` is an enum that names its cases | build |
 | | `layers/`: `hidden_flags_are_listed_and_only_shrink`, `hidden_bool_parameters_are_listed_and_only_shrink` | build |
@@ -87,7 +87,7 @@ fails it, and so does a stale entry.
 | | The order of a program's start: the chip whole until its adoption, the run by the time, the armed watchdog and its own rows of the table alone, no entry bound after it (`composition/tests/chip-ui`) | build |
 | | The right to a handler: one value a row of the table, given by the bind, and the one way to open its line (the interrupt table's `line.rs` and its compile-fail cases) | build |
 | | That a block's enable is one constant at its start and zero at its end, that its line is closed first at an end, and that no guard outlives its block | review |
-| | `layers/`: the HAL's list of production code that decides only shrinks | build |
+| | `layers/`: the root's list of production code that decides only shrinks | build |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | An application has handles | The ends that a role's desk gives are private to its handles and watches (`protocols/ieee80211/runtime/src/handles.rs`), so an application of a radio cannot hold one | build |
 | | The rest: an application's own exchanges, its logic in its start, a default of what it decides | review |
@@ -134,7 +134,7 @@ fails it, and so does a stale entry.
 | | No package of the runtime implements `critical-section`: a crate that enters one names two symbols nobody defines, and the image does not link | build |
 | | The image's interrupt check (`cargo fw build`): the strict code of a hardware handler and of the terminal path references no cached data (`hardware and terminal data`); the image linker places what it reaches in SRAM (selected from its files in the link's part `link.x`) | build |
 | | The lint `unused_async`: a function waits, or it is a plain one | build |
-| | `clippy.toml` bans `core::hint::spin_loop`; `layers/`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `hal_production_code_gains_no_waits_or_sequences` | build |
+| | `clippy.toml` bans `core::hint::spin_loop`; `layers/`: `only_hardware_code_settles`, `a_package_that_must_not_wait_takes_neither_the_clock_nor_the_settle`, `the_root_and_the_platform_gain_no_waits_or_sequences` | build |
 | | The instructions that mask interrupts or raise the threshold (`interrupt-masks.txt`) | report |
 | | A declared longest length of each stretch that holds a level off | nothing |
 | | Activities that share a level are one task: `interrupt_table!` refuses at compile time two `LevelTask` entries on one level and hart, and an entry with a source on the level of its hart's level task (the interrupt table's `lib.rs`) | build |
@@ -160,7 +160,7 @@ fails it, and so does a stale entry.
 | | Reserved bits kept, and a written register not read again to decide | review |
 | Hardware dictionaries and geometry | The register model loads and validates in its tests (`build/registers/model/tests/`, `tools/test/layers/tests/esp32s31_register_model.rs`) | build |
 | | Lints: `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`, `cast_lossless`, `cast_precision_loss`, `as_underscore`, `trivial_numeric_casts`, `float_cmp`, `lossy_float_literal`, `float_arithmetic` | build |
-| | `layers/` `hal_code_that_decides_is_listed_and_only_shrinks` (`HAL_DECISIONS`) | build |
+| | `layers/` `root_code_that_decides_is_listed_and_only_shrinks` (`ROOT_DECISIONS`) | build |
 | Air formats | `layers/`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
 | Tests | That a test holds no register's place or value as a number: the journal's access gives neither, `layers/`: `an_access_of_the_journal_has_its_numbers_for_the_vendors_comparison_alone`, `a_place_in_a_block_is_its_registers_generated_name` | build |

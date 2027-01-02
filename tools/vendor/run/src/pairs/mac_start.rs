@@ -527,7 +527,7 @@ pub(super) const GONE: [Gone; 36] = {
 ///    `HW_WIFIMAC_RX_LIMITS_HOLD_THE_WALKER_20261225`,
 ///    `HW_WIFIMAC_LIMITS_HOLD_THE_TRANSMISSION_20261226`,
 ///    `BLOB_LIBPP_RX_DESCRIPTOR_LIMITS_20261125`. No step of this pair shows it, for it publishes no
-///    ring: the HAL's test of the whole start does
+///    ring: the block's test of the whole start does
 ///    (`the_start_makes_each_operation_once_in_its_order`).
 /// 5. **Two words shared with the PHY** ([`word::SHARED`]) are written by the
 ///    block's reset (`WifiOn::first_reset`), which clears them. SOURCE:

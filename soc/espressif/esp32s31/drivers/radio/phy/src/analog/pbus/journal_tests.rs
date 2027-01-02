@@ -1,6 +1,6 @@
 //! The PBUS procedures on the journal of register accesses, over the PBUS,
 //! modem and table models: each order against the vendor's, written out as
-//! HAL operations on a second journal; the endings each reaches, its record
+//! the blocks' operations on a second journal; the endings each reaches, its record
 //! and its bound, read from the models; the table's entries and groups as
 //! its memory holds them.
 
@@ -154,7 +154,7 @@ fn the_clear_ends_done_with_or_without_its_pulse_or_at_the_test_that_ran_out() {
 }
 
 /// The clear as complete rev0 ROM `phy_pbus_clear_reg` (0x2f824572, size
-/// 0x90) runs it, as HAL operations: the debug mode, the twelve force
+/// 0x90) runs it, as the blocks' operations: the debug mode, the twelve force
 /// tests each in its 20 µs observation, the work mode, and with the Wi-Fi
 /// baseband enabled the pulse between its 1 µs and 2 µs delays.
 fn the_rom_s_clear(

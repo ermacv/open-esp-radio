@@ -1,6 +1,6 @@
 //! The RX gain's calibration and publication, whole, on two runs over the
 //! devices' models: the procedure and the vendor's `phy_set_rx_gain_table`
-//! written out as HAL operations with literal values and settles.
+//! written out as the blocks' operations with literal values and settles.
 
 use super::*;
 use crate::calibration::baseband::PhyRxGainMemoryParameters;

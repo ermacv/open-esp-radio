@@ -74,7 +74,7 @@ pub(crate) enum Role {
     /// What a chip's code runs on: its harts, their interrupts, its clock and its reset, as the family's
     /// contract asks for them. It stands on blocks and is given its parts by the root, above it.
     ChipPlatform,
-    /// Owners, partitions, typestate and single hardware atoms over the PAC.
+    /// The chip's one claim and its split, and the blocks joined with what the chip has around them.
     Root,
     /// `soc/<vendor>/<soc>/ip/*/block`: one IP block's devices and their atoms, each
     /// device over one PAC partition. It names no other block.
@@ -93,19 +93,19 @@ pub(crate) enum Role {
     UnitDriver,
     /// A chip driver on `ip` alone: its sequence, waits and failure over its
     /// blocks' devices, given every wanted value by its caller. It names no
-    /// HAL item.
+    /// item of the root.
     IpDriver,
     /// The operations of a block or subsystem: sequences, waits, errors and
-    /// recovery, over a register port or HAL atoms. Family or chip.
+    /// recovery, over a register port or a block's atoms. Family or chip.
     HardwareDriver,
     /// A chip's implementation of a protocol port or a family engine contract
-    /// over its HAL: the protocol's backend on this chip.
+    /// over its root: the protocol's backend on this chip.
     ChipAdapter,
     /// What joins a chip's drivers into one operation of the whole chip, which is no device's: its sleep.
     ChipOperation,
     /// Family policy that sits above the backend with the protocol cores.
     CoreSidePolicy,
-    /// Family platform contracts that the HAL implements or names: the
+    /// Family platform contracts that a chip's platform implements or names: the
     /// platform port, the interrupt table and the staged layout.
     PlatformContract,
     /// Startup order, staging, entry, executor and the board's platform data.
@@ -226,7 +226,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "pac"] => Role::Pac,
         ["soc", _, _, "platform"] => Role::ChipPlatform,
         ["soc", _, _, "root"] => Role::Root,
-        // The radio's drivers stand on the HAL until its blocks have
+        // The radio's drivers stand on the root until its blocks have
         // devices; what serves a protocol's port is an adapter.
         ["soc", _, _, "drivers", "radio", "clocks" | "phy"] => Role::HardwareDriver,
         ["soc", _, _, "drivers", "radio", ..] => Role::ChipAdapter,
@@ -339,7 +339,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         Role::Unit => matches!(to, Role::Portable | Role::HardwareAccess | Role::UnitOrder),
         // A unit's driver knows its block alone.
         Role::UnitDriver => matches!(to, Role::Portable | Role::HardwareAccess | Role::Unit),
-        // A block stands on its PAC partitions alone: no other block, no HAL.
+        // A block stands on its PAC partitions alone: no other block, no root.
         Role::ChipBlock => matches!(
             to,
             Role::Pac | Role::Facts | Role::Portable | Role::HardwareAccess
@@ -394,7 +394,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 | Role::Portable
                 | Role::HardwareAccess
         ),
-        // The HAL implements the register ports of the family drivers; it
+        // The root implements the register ports of the family drivers; it
         // runs no chip driver and no protocol.
         Role::Root => {
             family_driver
@@ -488,7 +488,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::HardwareAccess
                 )
         }
-        // A unit's block is reached through the HAL; the order over it names no register.
+        // A unit's block is reached through the root; the order over it names no register.
         Role::Composition => assembled || matches!(to, Role::UnitOrder | Role::ChipOperation),
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
@@ -1000,7 +1000,7 @@ fn what_the_code_runs_on_stands_on_blocks_and_knows_no_root() {
 }
 
 #[test]
-fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
+fn the_root_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
     assert_role_cases(
         Role::Root,
         &[
@@ -1077,7 +1077,7 @@ fn a_port_s_part_knows_the_port_and_no_chip() {
 }
 
 #[test]
-fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
+fn drivers_and_adapters_stand_on_the_root_and_the_port_never_above_it() {
     let below = [
         (Role::Root, "soc/espressif/esp32s31/root", true),
         (
@@ -1142,7 +1142,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
 }
 
 #[test]
-fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() {
+fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_root() {
     assert_role_cases(
         Role::CoreSidePolicy,
         &[

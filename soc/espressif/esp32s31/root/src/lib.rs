@@ -80,7 +80,9 @@ pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{AesClock, ShaClock};
 pub type CryptoClocksPlacement = At<instances::HpSysClkrst>;
 
 /// Whose accesses a counter of the L1 cache counts.
-pub use oer_ip_espressif_cache_block::counters::{Bus as CacheBus, DataBus, InstructionBus};
+pub type CacheBus = oer_ip_espressif_cache_block::counters::Bus;
+/// What the counters of a bus of each kind read.
+pub use oer_ip_espressif_cache_block::counters::{DataBus, InstructionBus};
 
 /// The access counters of the L1 cache at the chip's place of the caches.
 pub type CacheCounters = oer_ip_espressif_cache_block::counters::CacheCounters<CachesPlaced>;

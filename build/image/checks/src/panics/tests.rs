@@ -7,8 +7,8 @@ use crate::stack::tests::{
 use oer_portable_values_address_space::Address;
 use std::path::Path;
 
-const HAL: u32 = TEXT + 28;
-const PROTOCOL: u32 = HAL + 24;
+const CHIP: u32 = TEXT + 28;
+const PROTOCOL: u32 = CHIP + 24;
 const PANIC: u32 = PROTOCOL + 24;
 const PANIC_FMT: u32 = PANIC + 24;
 const UNREACHED: u32 = PANIC_FMT + 4;
@@ -29,7 +29,7 @@ fn caller(name: &'static str, at: u32, target: u32) -> Code {
     }
 }
 
-/// `root` calls a HAL function and a protocol function, each of which
+/// `root` calls a function of the chip and a protocol function, each of which
 /// calls `core::panicking::panic`, which calls `panic_fmt`; `unreached`
 /// also calls `panic`, but no root reaches it.
 fn program() -> Image {
@@ -44,7 +44,7 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
                 words: vec![
                     SP_DOWN_16,
                     SAVE_RA,
-                    call(TEXT + 8, HAL),
+                    call(TEXT + 8, CHIP),
                     call(TEXT + 12, PROTOCOL),
                     LOAD_RA,
                     SP_UP_16,
@@ -54,7 +54,7 @@ fn program_with_panic(entry: &'static str, protocol_target: u32) -> Image {
             },
             caller(
                 "oer_soc_espressif_esp32s31_root::register::write",
-                HAL,
+                CHIP,
                 PANIC,
             ),
             caller("oer_ieee80211_mac::receive", PROTOCOL, protocol_target),
@@ -130,9 +130,9 @@ fn a_reachable_panic_counts_once_in_the_layer_of_its_caller() {
     );
     assert_eq!(report.warnings(&contract), Vec::<String>::new());
     let text = report.render(&contract);
-    assert!(text.contains("hal\t1\t1"), "{text}");
+    assert!(text.contains("soc\t1\t1"), "{text}");
     assert!(text.contains("protocols\t1\t1"), "{text}");
-    assert!(text.contains("CPU0: 2 (hal 1, protocols 1)"), "{text}");
+    assert!(text.contains("CPU0: 2 (soc 1, protocols 1)"), "{text}");
     assert!(
         text.contains("oer_soc_espressif_esp32s31_root::register::write at 0x00001024 calls core::panicking::panic\t[CPU0, T0]"),
         "{text}"
@@ -190,14 +190,14 @@ fn a_layer_over_its_budget_refuses_and_one_under_it_asks_to_lower_it() {
     assert_eq!(
         report.warnings(&under),
         [
-            "runtime reaches 1 panic site in the hal layer, under the budget of 3: lower \
-          `panic-budget.runtime.hal` to 1"
+            "runtime reaches 1 panic site in the soc layer, under the budget of 3: lower \
+          `panic-budget.runtime.soc` to 1"
         ]
     );
     assert!(
         report
             .render(&under)
-            .contains("warning: runtime reaches 1 panic site in the hal layer")
+            .contains("warning: runtime reaches 1 panic site in the soc layer")
     );
 }
 
@@ -452,7 +452,7 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
             words: vec![
                 SP_DOWN_16,
                 SAVE_RA,
-                call(TEXT + 8, HAL),
+                call(TEXT + 8, CHIP),
                 call(TEXT + 12, PROTOCOL),
                 LOAD_RA,
                 SP_UP_16,
@@ -462,7 +462,7 @@ fn program_aliased(alias: &'static str, function: &'static str) -> Image {
         },
         caller(
             "oer_soc_espressif_esp32s31_root::register::write",
-            HAL,
+            CHIP,
             PANIC,
         ),
         caller("oer_ieee80211_mac::receive", PROTOCOL, PANIC),
@@ -492,7 +492,7 @@ fn a_panic_entry_behind_an_alias_that_sorts_first_is_still_one() {
     );
     let root = root(&image, "CPU0", true);
     let callers: Vec<u32> = root.sites.iter().map(|site| site.caller.get()).collect();
-    assert_eq!(callers, [HAL, PROTOCOL]);
+    assert_eq!(callers, [CHIP, PROTOCOL]);
     assert!(
         root.sites
             .iter()

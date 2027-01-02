@@ -66,7 +66,7 @@ struct Clocked;
 
 impl StandsOn<master::Master, Clocked> for MasterPlaced {}
 
-/// The analog master's clock, on; its end switches it off. The HAL's own of the bootstrap is made of the
+/// The analog master's clock, on; its end switches it off. The root's own of the bootstrap is made of the
 /// same two words, which a program has among its radio's.
 struct AnalogMasterOn<'a>(&'a mut RadioClocks);
 

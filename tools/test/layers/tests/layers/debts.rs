@@ -321,12 +321,12 @@ fn kept_out_at(tokens: &[TokenTree], at: usize) -> Option<String> {
 
 /// S7: a compatibility layer: a renamed re-export, `pub use … as …`. A
 /// publication of a generated name (a path from a PAC crate, `…_pac::`) is
-/// the HAL's API taking that name, not a layer kept for old callers.
+/// the root's API taking that name, not a layer kept for old callers.
 fn compatibility_at(tokens: &[TokenTree], at: usize) -> Option<String> {
     if ident_at(tokens, at)? != "use" {
         return None;
     }
-    // The registers' generated names, a PAC's or a unit's, under the HAL's own.
+    // The registers' generated names, a PAC's or a unit's, under the root's own.
     let generated = ident_at(tokens, at + 1).is_some_and(|root| {
         root.ends_with("_pac")
             || (root.starts_with("oer_ip_")

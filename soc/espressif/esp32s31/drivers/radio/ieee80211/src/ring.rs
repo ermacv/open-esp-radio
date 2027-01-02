@@ -1,4 +1,4 @@
-//! The HAL's receive ring as the port serves it.
+//! The unit's receive ring as the port serves it.
 
 use core::mem::MaybeUninit;
 
@@ -112,13 +112,13 @@ where
     }
 }
 
-/// The parts of the HAL's ring over the walker's registers of the MAC `M`.
+/// The parts of the unit's ring over the walker's registers of the MAC `M`.
 type Parts<B, const BYTES: usize, const N: usize, M> =
     RxRingParts<B, BYTES, N, WifiRxDmaRegisters<M>>;
-/// The HAL's ring over them.
+/// The unit's ring over them.
 type Ring<B, const BYTES: usize, const N: usize, M> = RxRing<B, BYTES, N, WifiRxDmaRegisters<M>>;
 
-/// The HAL's ring at rest: its parts in their place, and the empty place where it lies published.
+/// The unit's ring at rest: its parts in their place, and the empty place where it lies published.
 #[must_use = "every buffer of the ring lies here"]
 pub struct RingRest<
     B: Brand<Window = DmaWindow> + 'static,
@@ -158,7 +158,7 @@ impl<
     }
 }
 
-/// The HAL's ring as a port publishes and releases it: beside it the empty place of its parts.
+/// The unit's ring as a port publishes and releases it: beside it the empty place of its parts.
 pub struct OwnRing<
     B: Brand<Window = DmaWindow> + 'static,
     const BYTES: usize,
