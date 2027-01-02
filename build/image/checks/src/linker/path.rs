@@ -38,7 +38,7 @@ pub struct Asked {
 /// role. An image may leave out a part, TCP for one, and shows the others whole. Where no case reaches it the program that was run and
 /// the image have grown apart, and the image would silently be as if it had asked for nothing.
 ///
-/// The images of today show 99 % and more of a case that they have.
+/// The images of today show 98.8 % and more of a case that they have, and 84.5 % of one without its TCP.
 pub const LEAST: u64 = 900;
 
 /// What the link takes of the path.
