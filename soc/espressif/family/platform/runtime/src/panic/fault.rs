@@ -20,7 +20,7 @@ pub enum FaultReason {
     /// The external memory that the program lies in did not get its clock back. Observations: which step
     /// failed (1 a wait's bound, 2 its deadline, 3 a transaction of the analog bus, 4 another), and the
     /// address and the length of the wait's name in the image.
-    MemoryWithoutClock = 37,
+    MemoryWithoutClock = 41,
     // A number that named a reason once names no other: an older image's record may
     // hold it (the retired ones are in the record's test).
 }
@@ -41,7 +41,7 @@ impl FaultReason {
             8 => Some(Self::CounterLatchStuck),
             35 => Some(Self::SecondaryLaunch),
             36 => Some(Self::SecondaryEarlyFault),
-            37 => Some(Self::MemoryWithoutClock),
+            41 => Some(Self::MemoryWithoutClock),
             _ => None,
         }
     }
