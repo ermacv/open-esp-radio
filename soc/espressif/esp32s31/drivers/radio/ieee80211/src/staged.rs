@@ -350,7 +350,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 
     /// [`Self::stage`], the header of a unit in its buffer read by `header`: it lies below the
     /// floor, where the hardware alone writes.
-    #[oer_portable_memory_hot::uncached]
+    #[oer_portable_memory_uncached::uncached]
     pub(crate) fn stage_by<const BYTES: usize, const DOWN: usize, const PLACES: usize>(
         &mut self,
         arena: &Arena<H::Brand, BYTES>,
@@ -591,7 +591,7 @@ impl<H: Home, const L: usize, const STAGING: usize> Staging<H, L, STAGING> {
 /// Say in `unit` what the unit behind `header` is, of which the ring wrote `written` octets at the
 /// head of `bytes`, and the evidence of it: its frame's octets, or why it goes back, with which
 /// `unit` says nothing.
-#[oer_portable_memory_hot::uncached]
+#[oer_portable_memory_uncached::uncached]
 fn read(
     header: &[u8; HEADER],
     written: FrameBytes,

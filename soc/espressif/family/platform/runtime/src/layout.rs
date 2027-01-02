@@ -34,7 +34,7 @@ pub fn payload_crc32() -> u32 {
     oer_portable_machine_mmio::read_volatile(&__runtime_payload_crc32)
 }
 
-/// The ends of each span that holds the image's code: its text, the strict code and the hot one.
+/// The ends of each span that holds the image's code: its text and the strict code.
 ///
 /// The link writes them as words of the SRAM. An array of the symbols' addresses is a constant, and the
 /// compiler may put a constant's words into the code that reads it, wherever the array lies: the fatal

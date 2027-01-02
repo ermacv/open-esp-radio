@@ -25,7 +25,7 @@ oer-portable-values-counter = { path = "../../../../../../portable/values/counte
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-ip-espressif-wifi-mac-receive-order = { workspace = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table" }
-oer-portable-memory-hot = { path = "../../../../../../portable/memory/hot" }
+oer-portable-memory-uncached = { path = "../../../../../../portable/memory/uncached" }
 oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }

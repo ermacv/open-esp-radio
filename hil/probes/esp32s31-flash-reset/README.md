@@ -27,17 +27,17 @@ clock and reset) and the cache's owner
 | `flash-reset/read-shut-record` | the record of the last such request, of this boot or an earlier one: the step reached, the instruction bus read back while shut and after its opening, the words that equal the command port's, the first that does not, the cycles |
 | `flash-reset/read-page` | the recorded words of one of its reads |
 
-The pulse is one `#[hot(1)]` function (SRAM code). The runtime's code and
+The pulse is one `#[uncached]` function (SRAM code). The runtime's code and
 stacks lie in PSRAM, which is reached through the cache: the cache is not
 stopped, and nothing the probe runs reads the flash's window but the one
 request that does. The stretch is 101 instructions (the image's
 stretch report), two writes and nineteen reads over the peripheral bus,
-with nothing reached outside SRAM (its hot-reach report); its measured
+with nothing reached outside SRAM (its SRAM-reach report); its measured
 cycles are in the answer. A read through the
 window after the reset, without the take, ends the boot by a load's access fault: the scenario
 expects it.
 
-The take is one `#[hot(1)]` function too. The driver is made of the
+The take is one `#[uncached]` function too. The driver is made of the
 controllers' parts and keeps them, since a block gives no part back: from
 the take on, the three requests that read or reset the controllers answer
 `Driven`, and the read through the window alone goes on. The rest is
@@ -54,7 +54,7 @@ instruction bus to the cache is shut, by the caches'
 driver's own suspension (`oer-soc-espressif-esp32s31-drivers-cache`) and its end. The entry maps one flash page and then
 another, and is taken down after the reads; the lines are dropped before the loads, so that a line the
 cache kept answers with other words. The function that suspends is
-`#[hot(1)]`: the runtime's code is fetched over the bus it shuts. Before it
+`#[uncached]`: the runtime's code is fetched over the bus it shuts. Before it
 opens the bus it writes what it read to a record in the retained memory
 (`retained_static!`), since its return into the PSRAM's code may fault; the
 next boot gives the record back. After the resumption it reads the bus's

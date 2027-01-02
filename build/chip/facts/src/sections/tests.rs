@@ -185,13 +185,4 @@ fn an_insert_lies_inside_a_span_its_boot_copies_or_zeroes() {
     assert!(refused("after = \".isr.text\"", "after = \".isr.end\""));
     assert!(refused("after = \".isr.text\"", "after = \".text\""));
     assert!(refused("after = \".isr.text\"", "after = \".missing\""));
-    // The level's placeholder belongs to the hot levels alone.
-    assert!(refused(
-        "name = \".strict.text\"",
-        "name = \".strict.{level}\""
-    ));
-    assert!(refused(
-        "name = \".hot.{level}.text\"",
-        "name = \".hot.text.levels\""
-    ));
 }

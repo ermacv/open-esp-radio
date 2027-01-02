@@ -110,7 +110,7 @@ impl Sram {
                 }
             }
         }
-        // Include allocated SRAM sections too: a section such as .hot.text
+        // Include allocated SRAM sections too: a section such as .uncached.text
         // need not have its own placement range. NOLOAD stacks and DMA count.
         for section in elf
             .sections()
@@ -182,7 +182,7 @@ pub struct InterruptPlacement {
     objects: Objects,
     sram: Sram,
     code: recorded::CodeSummary,
-    by_region: Vec<(oer_build_image_report::hot::Place, usize, u64)>,
+    by_region: Vec<(oer_build_image_report::sram_reach::Place, usize, u64)>,
     paths: Vec<recorded::CachedPath>,
 }
 

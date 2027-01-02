@@ -142,7 +142,7 @@ it. Of each way the report tells
 ## The code that no case runs
 
 The functions that the words give an owner and that no case entered, not in the count, nor before it, nor as the program is set
-up. Those whose author marked them for a place (`#[hot]`, `#[uncached]`) come first, then the largest. The ELFs of the programs
+up. Those whose author marked them to run without the cache (`#[uncached]`) come first, then the largest. The ELFs of the programs
 name them, and nobody keeps a list: it is the code of the image's radio and network as far as a program holds it, so what the
 application's level alone has, the controllers, is not in it. It is told where every case of every program was counted.
 
@@ -318,7 +318,7 @@ its marks, and the loads and stores of registers: **they are a number and no tim
 - **Functions as they were written**: each instruction once,
   wherever the compiler inlined it. This list shows what is run needlessly.
 - **Functions of the image**: each instruction once too, by the function that
-  holds it, with its size. `#[hot]` moves these. The largest ones have
+  holds it, with its size. The largest ones have
   most of a pass in them, and what lies in them is told by the list above.
 - **Copies**: what a frame moves by calls of `memcpy` and `memmove`, who asked
   for each, how many octets and how often, the largest first. The program's

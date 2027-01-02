@@ -20,7 +20,6 @@ use crate::{Analyzed, CheckedElf, Finding, Part, Pass, Report, StackReport, Verd
 
 mod attention;
 mod copies;
-mod hot;
 mod line;
 mod panics;
 mod table;
@@ -998,20 +997,20 @@ fn stretches(out: &mut String, analyzed: &Analyzed) {
 }
 
 fn placement(out: &mut String, analyzed: &Analyzed) {
-    let hot = parts(analyzed, |part| match part {
-        Part::HotReach { reach } => Some(reach),
+    let reaches = parts(analyzed, |part| match part {
+        Part::SramReach { reach } => Some(reach),
         _ => None,
     });
     let stack = interrupt_stack(analyzed);
-    if hot.is_empty() && stack.is_none() {
+    if reaches.is_empty() && stack.is_none() {
         return;
     }
     out.push_str("<h2 id=\"placement\">Placement</h2><div class=\"tiles\">");
-    for reach in &hot {
+    for reach in &reaches {
         let outside = reach
             .interrupt_code
             .iter()
-            .filter(|(_, reached)| reached.place != crate::hot::Place::Sram)
+            .filter(|(_, reached)| reached.place != crate::sram_reach::Place::Sram)
             .count();
         out.push_str(&tile(
             &outside.to_string(),
@@ -1044,9 +1043,6 @@ fn placement(out: &mut String, analyzed: &Analyzed) {
         ));
     }
     out.push_str("</div>");
-    for reach in &hot {
-        hot::table(out, reach);
-    }
     if let Some(stack) = stack
         && !stack.classes.strict_data.is_empty()
     {

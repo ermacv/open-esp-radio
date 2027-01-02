@@ -156,7 +156,7 @@ impl<'a> Places<'a> {
             let to = self.half(function.begins.saturating_add(function.octets));
             let ran = ran.get(from..to).is_some_and(|ran| ran.contains(&true));
             let octets = function.octets.into();
-            let marked = self.image.marked(function.begins).map(str::to_owned);
+            let marked = self.image.marked(function.begins);
             let owner = owner.name.clone();
             all.add(
                 path,

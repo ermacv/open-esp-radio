@@ -307,11 +307,11 @@ fn load(address: Address<Image>, words: &mut FlashPage) -> Ticks<HartCycles> {
 /// shows what is enough. The bus as read back; `None` if a wait failed.
 ///
 /// The runtime's code lies in PSRAM and is fetched over the bus this
-/// shuts, so this function lies in SRAM and reaches nothing outside it
-/// (the image's hot-reach report). Its stack lies in PSRAM, which the data
+/// shuts, so this function lies in SRAM with all that it calls
+/// (the image's SRAM-reach report). Its stack lies in PSRAM, which the data
 /// bus keeps reaching; the record in the retained memory, which no cache
 /// serves. It runs with the hart's interrupts masked.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_uncached::uncached]
 fn load_shut(
     caches: &mut L1Cache,
     address: Address<Image>,

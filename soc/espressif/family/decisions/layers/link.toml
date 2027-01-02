@@ -76,13 +76,6 @@ at-boot = "zeroed"
 
 [[sections]]
 image = "runtime"
-id = "hot_text"
-bounds = ["__runtime_hot_text_start", "__runtime_hot_text_end"]
-load = ["__runtime_hot_text_load_start", "__runtime_hot_text_load_end"]
-at-boot = "copied"
-
-[[sections]]
-image = "runtime"
 id = "retained_unsupported"
 bounds = ["__runtime_retained_unsupported_start", "__runtime_retained_unsupported_end"]
 at-boot = "refused"
@@ -198,7 +191,7 @@ at-boot = "refused"
 #
 # An entry's directives: its architecture, its entry symbol, the symbols it
 # keeps without a reference in the image and the scripts it includes from
-# its search path (the image's `image.x` and `link.x`, the module's
+# its search path (the link's `link.x`, the module's
 # `module.x`).
 [link.runtime]
 arch = "riscv"
@@ -206,7 +199,7 @@ entry = "_runtime_start"
 # The trap's and the vectors' targets the image does not call: the exception
 # handler, the handler of the lines without a row and the vector table (`mtvt`).
 externs = ["oer_exception_handler", "oer_unserved_interrupt", "_runtime_mtvt"]
-includes = ["module.x", "image.x", "link.x"]
+includes = ["module.x", "link.x"]
 # The bootstrap copies stage two into PSRAM whole; the runtime's entry copies
 # each copied span from there.
 load = "psram"
@@ -229,9 +222,6 @@ payload-crc32 = "__runtime_payload_crc32"
 # images. The image pipeline writes it behind the link
 # (`build/image/build/src/texts.rs`), and the image says it to its host.
 texts-name = "__texts_name"
-# The marks round the marked hot functions that an image leaves with its ordinary code (`.text`'s
-# inputs), for the report of hot code.
-hot-left = ["__runtime_hot_left_start", "__runtime_hot_left_end"]
 # The end of what the bootstrap's image has in the flash's window, which the chain of the memory
 # attributes closes there.
 flash-end = "__bootstrap_flash_end"
@@ -301,13 +291,6 @@ access = "rw"
 absent = ["cached"]
 consumer = "strict code reads and writes it with the cache off or missing"
 
-# Hot code (`oer-portable-memory-hot`) runs from memory no cache miss slows.
-[[link.requirements]]
-name = "hot-code"
-access = "rx"
-absent = ["cached"]
-consumer = "hot code runs from it without a cache miss"
-
 # The radio's MAC is held to one pair of limits, round all of this memory: so its outputs lie one
 # behind the other with nothing else between (`one-span`, by whose name the runtime reads the whole).
 #
@@ -352,12 +335,11 @@ image = "bootstrap"
 inputs = [".note", ".note.*"]
 reason = "the toolchain's notes, which no reader takes"
 
-# What an image's own link adds to the runtime (its `link.x` and `image.x`):
+# What an image's own link adds to the runtime (its `link.x`):
 # after `after`, inside its span, in its region, for its consumer. The
 # strict sections hold what the first link's analysis finds the strict code
 # of the hardware handlers and of the terminal path reaches, by input section
-# (build/image/checks/src/linker/strict.rs); the hot levels, one section a
-# level the image takes (`[package.metadata.open-radio] hot`).
+# (build/image/checks/src/linker/strict.rs).
 [[link.inserts]]
 after = ".isr.text"
 name = ".strict.text"
@@ -377,14 +359,6 @@ carries = "strict-data"
 after = ".critical.bss"
 name = ".strict.bss"
 carries = "strict-zeroed"
-
-# SOURCE: the name `.hot.<N>.text.*` is oer-portable-memory-hot's: `#[hot(N)]` writes
-# it (portable/memory/hot/src/lib.rs, its contract), and no chip's row names it for
-# the code. These rows follow it.
-[[link.inserts]]
-after = ".hot.text"
-name = ".hot.{level}.text"
-carries = "hot-levels"
 
 # The architecture's metadata, which takes no memory, in every image.
 [[link.metadata]]
@@ -532,24 +506,6 @@ span = "isr"
 region = "sram"
 requires = "strict-code"
 
-# Hot code: a function marked `#[hot(N)]` (oer-portable-memory-hot) has an input
-# section of its own, `.hot.<N>.text.*`. The image linker inserts an output
-# section `.hot.<N>.text` a level the image takes between these two; the
-# levels it does not take fall into `.text`.
-[[link.outputs]]
-image = "runtime"
-name = ".hot.text"
-span = "hot_text"
-region = "sram"
-requires = "hot-code"
-
-[[link.outputs]]
-image = "runtime"
-name = ".hot.end"
-span = "hot_text"
-region = "sram"
-requires = "hot-code"
-
 # The read-only data the strict code reaches, which the image linker
 # inserts after `.critical.rodata` from its analysis, apart from
 # `.critical.data` so that it stays read-only (what reads it as a constant,
@@ -634,11 +590,6 @@ inputs = [
     [".text.runtime_trap"],
     [".text.instruction_stream"],
     [".text", ".text.*"],
-    # The marked functions of the levels that the image does not take, between two marks by
-    # which the report finds them (`hot-left`).
-    { mark = "__runtime_hot_left_start" },
-    [".hot.*.text.*"],
-    { mark = "__runtime_hot_left_end" },
     [".init", ".init.*"],
 ]
 

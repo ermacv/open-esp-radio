@@ -135,8 +135,8 @@ pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     let module = module(chip)?;
     let runtime = entry(chip, SectionImage::Runtime)?;
     let bootstrap = entry(chip, SectionImage::Bootstrap)?;
-    let (image, link) = taking_everything(chip)?;
-    check(&[&runtime, &module, &image, &link]).map_err(refused)?;
+    let link = taking_everything(chip)?;
+    check(&[&runtime, &module, &link]).map_err(refused)?;
     check(&[&bootstrap, &module]).map_err(refused)?;
     Ok(Scripts {
         runtime: render(&runtime).map_err(refused)?,
@@ -145,10 +145,10 @@ pub fn scripts(chip: &Chip<'_>) -> Result<Scripts> {
     })
 }
 
-/// The parts of an image that takes every insert row: a hot level, a strict
+/// The part of a link that takes every insert row: a strict
 /// section of each kind and both stacks of every hart, so that the engine
 /// checks each row against the runtime's entry.
-fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
+fn taking_everything(chip: &Chip<'_>) -> Result<Script> {
     use crate::parts::{Datum, HartStacks, LinkData, Selected, Strict};
     let datum = || Datum {
         value: 0,
@@ -190,10 +190,7 @@ fn taking_everything(chip: &Chip<'_>) -> Result<(Script, Script)> {
             zeroed: one(Carries::StrictZeroed)?,
         },
     };
-    Ok((
-        crate::parts::image_script(chip.rows, 1)?,
-        crate::parts::link_script(chip.rows, &data)?,
-    ))
+    crate::parts::link_script(chip.rows, &data)
 }
 
 /// A number as an expression.
@@ -1547,8 +1544,6 @@ mod tests {
                 "__runtime_text_end);",
                 "__runtime_isr_text_start);",
                 "__runtime_isr_text_end);",
-                "__runtime_hot_text_start);",
-                "__runtime_hot_text_end);",
             ]
         );
     }
@@ -1941,17 +1936,17 @@ mod tests {
     #[test]
     fn an_insert_whose_anchor_lies_in_place_is_refused() {
         let mut inputs = inputs();
-        // `.hot.text` loads where it runs: nothing copies it, so nothing
+        // `.isr.text` loads where it runs: nothing copies it, so nothing
         // can be inserted inside a copy after it.
         let code = row(&mut inputs.rows, SectionImage::Runtime, ".text")
             .requires
             .clone();
-        for name in [".hot.text", ".hot.end"] {
-            let hot = row(&mut inputs.rows, SectionImage::Runtime, name);
-            hot.region = LinkRegion::Psram;
-            hot.requires.clone_from(&code);
+        for name in [".isr.text", ".uncached.text", ".isr.end"] {
+            let anchor = row(&mut inputs.rows, SectionImage::Runtime, name);
+            anchor.region = LinkRegion::Psram;
+            anchor.requires.clone_from(&code);
         }
         let error = scripts_of(&inputs).unwrap_err().to_string();
-        assert!(error.contains(".hot.1.text"), "{error}");
+        assert!(error.contains(".strict.text"), "{error}");
     }
 }

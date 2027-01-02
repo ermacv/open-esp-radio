@@ -25,7 +25,7 @@ pub struct Ended<A, R: ServedRing> {
 /// The walk's anomaly.
 // As hot as the entries that call it: its place in SRAM does not hang on whether it is
 // inlined there.
-#[oer_portable_memory_hot::uncached]
+#[oer_portable_memory_uncached::uncached]
 fn service<
     R: ServedRing,
     const L: usize,

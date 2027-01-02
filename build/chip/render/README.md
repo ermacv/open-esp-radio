@@ -27,13 +27,12 @@ it.
   comes from; what follows from the rows (a span's bounds, a copy's step,
   each stack's place and checks, the DMA storage off its region's origin) is
   derived here, and the engine checks the entries
-  with the parts an image may add;
-- `parts`: an image's two parts of the runtime's link, which the runtime's
-  entry includes before its own sections: `image.x` (the hot levels the
-  image takes, the same in every link of it) and `link.x` (each hart's
+  with the part that a link adds;
+- `parts`: a link's part of the runtime's script, which the runtime's
+  entry includes before its own sections: `link.x` (each hart's
   stack sizes and guards, the sections the first link's analysis found
-  strict, each selected from its file), both from the family's
-  `[[link.inserts]]` rows. The image linker writes them before each link;
+  strict, each selected from its file, from the family's
+  `[[link.inserts]]` rows). The image linker writes it before each link;
 - `link`: the links of a chip's staged images. `configure_runtime` and
   `configure_bootstrap` are the one line of a build script that links a
   binary: they hand the linker the stage's rendered entry and the

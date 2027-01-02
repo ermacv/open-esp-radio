@@ -62,8 +62,8 @@ impl Location {
     }
 
     /// Where it is, as the record names it.
-    pub(crate) fn place(self) -> oer_build_image_report::hot::Place {
-        use oer_build_image_report::hot::Place;
+    pub(crate) fn place(self) -> oer_build_image_report::sram_reach::Place {
+        use oer_build_image_report::sram_reach::Place;
         match self {
             Self::Sram => Place::Sram,
             Self::Rom => Place::Rom,
@@ -380,7 +380,7 @@ impl CodePlacement {
     }
 
     /// The strict code by region, in the regions' order.
-    pub(super) fn totals(&self) -> Vec<(oer_build_image_report::hot::Place, usize, u64)> {
+    pub(super) fn totals(&self) -> Vec<(oer_build_image_report::sram_reach::Place, usize, u64)> {
         [
             Location::Sram,
             Location::Rom,

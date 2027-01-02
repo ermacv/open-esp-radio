@@ -34,7 +34,7 @@ fn line(line: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::ResetLine) -> R
 }
 
 /// The words as they read now. Inlined, so that the pulse's copy lies in
-/// SRAM with it (the image's hot-reach report).
+/// SRAM with it (the image's SRAM-reach report).
 #[inline(always)]
 pub fn read(flash: &FlashParts) -> Words {
     let spi0 = &flash.cache_side;
@@ -151,14 +151,14 @@ fn chunk(list: &[u32], first: u16) -> Option<[u32; RECORD_CHUNK]> {
 /// Pulse the flash controller's reset, both resets asserted and then both
 /// released, and read the words, with this hart's interrupts masked from
 /// before the first write to after the last read. Its code lies in SRAM
-/// and reaches nothing outside it (the image's hot-reach report); its
+/// and reaches nothing outside it (the image's SRAM-reach report); its
 /// stack and the words it returns lie in PSRAM, which the cache keeps
 /// reaching (the flash controller's reset is not the PSRAM's). Nothing it
 /// runs reads the flash's window. The stretch is 101 instructions (the
 /// image's stretch report): 2 writes and 19 reads of registers over the
 /// peripheral bus; the cycles it took are its answer, measured from the
 /// mask to the last read.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_uncached::uncached]
 pub fn pulse(flash: &mut FlashParts) -> (Words, Ticks<HartCycles>) {
     oer_portable_machine_riscv::interrupt_free(|| {
         let start = oer_portable_machine_riscv::cycle32();
@@ -229,9 +229,9 @@ fn start(start: FlashStart) -> Start {
 /// and waits; `None` if one of them failed. This image's code runs from
 /// PSRAM, through the bus the suspension shuts, so all of it lies in SRAM:
 /// this function's own body, and the suspension's, which has no other
-/// caller here and is inlined into it. The image's hot-reach report shows
-/// it (`runtime-hot-reach.txt`: no hot function reaches code outside SRAM).
-#[oer_portable_memory_hot::hot(1)]
+/// caller here and is inlined into it. The image's SRAM-reach report shows
+/// it (`runtime-sram-reach.txt`: what each marked function takes into the SRAM).
+#[oer_portable_memory_uncached::uncached]
 pub fn suspend<'a>(
     caches: &'a mut L1Cache,
     deadline: &BootDeadline<'_, Cycles, SinceBegun>,
@@ -249,7 +249,7 @@ pub fn suspend<'a>(
 /// core 0's fetch suspended. `None` if a wait of it failed. A function of
 /// its own in SRAM, so that the driver's reset and set-ups, inlined into
 /// it, run from there as the pulse does.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_uncached::uncached]
 fn once(
     driver: &mut Flash,
     caches: &mut L1Cache,
@@ -273,7 +273,7 @@ fn once(
 /// After the probe's pulse the first take finds the controllers' words at
 /// their reset values and resets them itself before both set-ups; the
 /// second shows what the first left.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_uncached::uncached]
 pub fn take(parts: FlashParts, caches: &mut L1Cache) -> Option<(Start, Start, Ticks<HartCycles>)> {
     let mut driver = Flash::new(
         FlashController::new(parts.cache_side),
