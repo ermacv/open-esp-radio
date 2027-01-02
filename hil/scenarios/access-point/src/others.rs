@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use oer_hil_host_air::{
-    Farewell, Joining, Refusal, behind_a_waking, block_acks, farewells, farewells_again, joining,
+    Farewell, Joining, Receiver, Refusal, block_acks, farewells, farewells_again, joining,
+    receivers,
 };
 use oer_hil_host_echo::link::{
     Beside, Goes, LASTS, from_the_device, from_the_device_at, moved, socket_from, socket_to,
@@ -360,13 +361,13 @@ fn a_farewell_to_a_sleeper(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (own, laptop) = (Eui48::new(own), Eui48::new(client.address));
     let told = farewells(&file, own, laptop).map_err(unread)?;
     let again = farewells_again(&file, own, laptop).map_err(unread)?;
-    let behind = behind_a_waking(&file, own, laptop).map_err(unread)?;
+    let were = receivers(&file, own, laptop).map_err(unread)?;
     cx.measure(
         "asleep",
         json!({
             "told": told,
             "again": again,
-            "behind_a_waking_us": behind.iter().map(|one| one.map(|one| one.as_micros())).collect::<Vec<_>>(),
+            "receiver": were,
             "joins": left.joins,
         }),
     );
@@ -382,13 +383,15 @@ fn a_farewell_to_a_sleeper(cx: &mut Cx<'_>) -> Result<(), Failure> {
         again <= TIMES,
         format!("the farewells went again {again} times"),
     )?;
-    let slept = behind.iter().flatten().any(|behind| *behind <= AT_ONCE);
+    let slept = were
+        .iter()
+        .any(|was| matches!(was, Receiver::Woke(behind) if *behind <= AT_ONCE));
     if slept {
         return Ok(());
     }
     Err(Failure::NotJudged(
         Cause::Stand,
-        format!("the laptop slept at none of them: {behind:?}"),
+        format!("the laptop slept at none of them: {were:?}"),
     ))
 }
 
@@ -396,7 +399,7 @@ fn a_farewell_to_a_sleeper(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// access point leaves, by each of the two frames in its own reason.
 fn a_farewell(cx: &mut Cx<'_>) -> Result<(), Failure> {
     /// Until a laptop that may sleep does.
-    const QUIET: Duration = Duration::from_secs(8);
+    const QUIET: Duration = Duration::from_secs(25);
     for (name, power) in [
         ("awake", StationPower::Awake),
         ("asleep", StationPower::Saves),
@@ -405,21 +408,33 @@ fn a_farewell(cx: &mut Cx<'_>) -> Result<(), Failure> {
         network.serves(cx)?;
         let joined = network.joined_by_the_laptop(cx, name, (StationSecurity::Wpa2, power))?;
         let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
-        std::thread::sleep(QUIET);
         let own = stands(cx)?.own;
         let listens = the_router_listens(cx, &format!("{name}.pcap"), KEPT)?;
-        std::thread::sleep(Duration::from_secs(1));
+        std::thread::sleep(QUIET);
         halts(cx)?;
         std::thread::sleep(Duration::from_secs(1));
         let file = heard(listens)?;
         let _left = joined.leaves()?;
-        let told = farewells(&file, Eui48::new(own), Eui48::new(client.address)).map_err(unread)?;
-        cx.measure(format!("told-{name}"), json!(told));
+        let (own, laptop) = (Eui48::new(own), Eui48::new(client.address));
+        let told = farewells(&file, own, laptop).map_err(unread)?;
+        let were = receivers(&file, own, laptop).map_err(unread)?;
+        cx.measure(
+            format!("told-{name}"),
+            json!({ "told": told, "receiver": were }),
+        );
         // IEEE Std 802.11-2024, Table 9-79: each of them has a reason for a station that leaves its BSS.
         check(
             told == [Farewell::Disassociation(8), Farewell::Deauthentication(3)],
             format!("the laptop, {name}, was told {told:?}"),
         )?;
+        // The stop of a network waits for nobody, so they go into its sleep.
+        let slept = were.first() == Some(&Receiver::Slept);
+        if power == StationPower::Saves && !slept {
+            return Err(Failure::NotJudged(
+                Cause::Stand,
+                format!("the laptop did not sleep as the network ended: {were:?}"),
+            ));
+        }
     }
     ends(cx)
 }

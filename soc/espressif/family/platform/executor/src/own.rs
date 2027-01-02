@@ -11,7 +11,7 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, silence};
+use oer_ip_espressif_systimer_access_order::{AlarmPart, AlarmTarget, Count, silence};
 use oer_portable_machine_riscv::OnHart;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, InterruptSource, Leaves, Line, LineByte, Open, SourceNumber,
@@ -155,6 +155,14 @@ pub trait Serve<B: Binding> {
     fn dispatch(&mut self);
     /// After them: have the comparator hold the earliest deadline.
     fn settle(&mut self) -> Next;
+    /// The earliest deadline, which the comparator holds; none where no task waits for a time.
+    fn until(&self) -> Option<Count>;
+    /// The hart's interrupts are masked, and no task is ready: wait by `wait` until an enabled line pends. `_works` says whether a task
+    /// was woken since.
+    #[inline(always)]
+    fn idle(&mut self, _works: impl Fn() -> bool, wait: impl FnOnce()) {
+        wait();
+    }
 }
 
 impl<B: Binding, const SWI: u8> WaitsBy<B, SWI> for NoWaits {
@@ -168,6 +176,9 @@ impl<B: Binding, const SWI: u8> WaitsBy<B, SWI> for NoWaits {
 
 impl<B: Binding> Serve<B> for NoWaits {
     fn dispatch(&mut self) {}
+    fn until(&self) -> Option<Count> {
+        None
+    }
     fn settle(&mut self) -> Next {
         Next::Sleep
     }
@@ -297,5 +308,9 @@ where
         } else {
             Next::Again
         }
+    }
+
+    fn until(&self) -> Option<Count> {
+        self.waits.earliest()
     }
 }

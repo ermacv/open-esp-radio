@@ -5,7 +5,7 @@ use super::rights::{ClockCounter, ConsoleEvents, Cpu1Line, Hart1Mail, Hart1Work}
 use super::{
     AddressFuseRegisters, BrownoutOn, CoreControlRegisters, EntropyRegisters, Group0, Group1,
     InterruptBlocks, L1Cache, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioParts,
-    ResetCauseRegisters, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
+    ResetCauseRegisters, SleepParts, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
 use crate::peripherals::cache::CacheCounters;
 use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
@@ -114,7 +114,7 @@ pub(super) struct RuntimeResources {
     pub(super) pend_lines: crate::system::platform::PendLines<'static>,
     pub(super) efuse: AddressFuseRegisters,
     pub(super) entropy: EntropyRegisters,
-    pub(super) sleep: crate::power::sleep::SleepRegisters,
+    pub(super) sleep: SleepParts,
     pub(super) core_voltage: super::CoreVoltageParts,
     pub(super) reset_cause: ResetCauseRegisters,
     pub(super) hart1: Hart1Parts,
@@ -229,7 +229,7 @@ pub struct Hardware {
     pub efuse: AddressFuseRegisters,
     pub entropy: EntropyRegisters,
     /// The PMU's light-sleep request and the LP timer that wakes it.
-    pub sleep: crate::power::sleep::SleepRegisters,
+    pub sleep: SleepParts,
     /// The regulators of the harts and of the LP system, and on a calibrated chip the loop
     /// that drives them, running, as the bootstrap handed it over. A read of the codes writes
     /// nothing; to let the parts go writes nothing either, and the loop runs on.

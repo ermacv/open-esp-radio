@@ -4,6 +4,8 @@
 //! README.
 
 #[cfg(target_arch = "riscv32")]
+mod both;
+#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
 mod late;
@@ -11,6 +13,8 @@ mod late;
 mod record;
 #[cfg(target_arch = "riscv32")]
 mod rest;
+#[cfg(target_arch = "riscv32")]
+mod second;
 #[cfg(target_arch = "riscv32")]
 mod voltage;
 #[cfg(not(target_arch = "riscv32"))]

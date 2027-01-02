@@ -41,16 +41,22 @@ pub fn farewells_again(octets: &[u8], from: Eui48, to: Eui48) -> Result<usize, R
     Ok(each.into_iter().filter(|(_, again)| *again).count())
 }
 
-/// For each of them, how long behind its receiver's waking it went: behind the first frame that said, after one that it sleeps,
-/// that it listens again. None for a receiver that had said nothing of a sleep.
+/// How the receiver of a farewell was as that went, by its own word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+pub enum Receiver {
+    /// It had said nothing of a sleep since the farewell before.
+    Listened,
+    /// It slept.
+    Slept,
+    /// So long before it had said, after a sleep, that it listens again.
+    Woke(Duration),
+}
+
+/// How the receiver was at each of them.
 ///
 /// # Errors
 /// As [`farewells`].
-pub fn behind_a_waking(
-    octets: &[u8],
-    from: Eui48,
-    to: Eui48,
-) -> Result<Vec<Option<Duration>>, Refusal> {
+pub fn receivers(octets: &[u8], from: Eui48, to: Eui48) -> Result<Vec<Receiver>, Refusal> {
     let mut behind = Vec::new();
     let (mut asleep, mut woke) = (false, None);
     for record in Records::new(octets)? {
@@ -79,7 +85,11 @@ pub fn behind_a_waking(
             && (addresses.transmitter(), addresses.receiver()) == (Some(from), to)
             && !control.retry()
         {
-            behind.push(woke.take().map(|woke| record.at.saturating_sub(woke)));
+            behind.push(match (asleep, woke.take()) {
+                (true, _) => Receiver::Slept,
+                (false, Some(woke)) => Receiver::Woke(record.at.saturating_sub(woke)),
+                (false, None) => Receiver::Listened,
+            });
         }
     }
     Ok(behind)

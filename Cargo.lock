@@ -2360,14 +2360,15 @@ dependencies = [
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
  "oer-soc-espressif-esp32s31-drivers-cache",
+ "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
  "oer-soc-espressif-esp32s31-sleep",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-pmu",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -3970,6 +3971,7 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-memory-waker",
  "oer-portable-values-bounded",
+ "oer-portable-values-counter",
  "static_assertions",
  "zeroize",
 ]
@@ -4754,6 +4756,7 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-soc-espressif-esp32s31-drivers-brownout",
+ "oer-soc-espressif-esp32s31-drivers-entropy",
  "oer-soc-espressif-esp32s31-drivers-psram",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
@@ -4871,6 +4874,19 @@ dependencies = [
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-entropy"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
+ "oer-soc-espressif-esp32s31-ip-trng-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -5159,13 +5175,14 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
+ "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
+ "oer-soc-espressif-esp32s31-ip-trng-block",
  "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-pmu",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-memory-map",
@@ -5401,6 +5418,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-ip-rtc-timer-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-trng-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-knowledge"
 version = "0.1.0"
 dependencies = [
@@ -5463,6 +5500,7 @@ dependencies = [
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
+ "oer-portable-memory-hand-over",
  "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
@@ -5481,8 +5519,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
  "oer-soc-espressif-family-boot",
- "oer-soc-espressif-family-drivers-pmu",
 ]
 
 [[package]]
@@ -5556,13 +5594,6 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
-]
-
-[[package]]
-name = "oer-soc-espressif-family-drivers-pmu"
-version = "0.1.0"
-dependencies = [
- "oer-portable-values-counter",
 ]
 
 [[package]]
@@ -5641,6 +5672,7 @@ dependencies = [
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-memory-uncached",
  "oer-portable-records-contracts-observer",
  "oer-portable-records-trace",
  "oer-portable-time-contracts-clock",
@@ -5746,6 +5778,32 @@ dependencies = [
  "oer-lab-access",
  "oer-protocols-host-link-line",
  "oer-protocols-host-link-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-tools-interop"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-build-repository-checkout",
+ "oer-host-os-command-line",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-controller",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-roles-ap",
+ "oer-protocols-ieee80211-core-security-cipher",
+ "oer-protocols-ieee80211-core-security-rsn",
+ "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-testing-radios",
+ "oer-protocols-ieee80211-wire",
+ "rustix",
+ "serde",
  "serde_json",
 ]
 

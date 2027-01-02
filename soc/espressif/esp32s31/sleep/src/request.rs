@@ -1,4 +1,4 @@
-//! One light sleep of the HP system until an LP-timer target.
+//! One sleep of the HP system until a target of the LP timer.
 //!
 //! [`sleep_until`] writes the PMU's sleep state for a sleep that powers no
 //! domain down, arms the LP main timer's first target as the only wake
@@ -11,36 +11,30 @@
 //! wake the HP system, since only the LP timer is a wake source, and no
 //! handler runs between the request and the outcome.
 
-use oer_portable_values_counter::{Reading, Ticks};
-
-use crate::Access;
+use oer_soc_espressif_esp32s31_ip_pmu_block::{
+    RawOutcome, RejectCauses, SleepClocks, WakeBy, WakeCauses,
+};
+use oer_soc_espressif_esp32s31_ip_rtc_timer_block::{COUNTER_BITS, Count, Counts};
 
 #[cfg(test)]
 mod tests;
 
-/// The slow clock, which the LP main timer counts.
-pub enum SlowClock {}
-/// Where the LP main timer stands, or a target of it.
-pub type Count = Reading<SlowClock, u64>;
-/// A span of its steps.
-pub type Counts = Ticks<SlowClock, u64>;
+/// The proof that a register operation runs inside this module's sequence.
+///
+/// Every register trait method takes one by value, and only this module
+/// makes one, so a chip implements the traits but no other code calls
+/// them.
+pub struct Access<'a>(core::marker::PhantomData<&'a mut ()>);
 
-/// The LP main timer's width: no reading and no target lies beyond it. At its rate it fills
-/// it in some sixty years, so of two readings the greater is the later.
-pub const COUNTER_BITS: u32 = 48;
+impl Access<'_> {
+    const fn new() -> Self {
+        Self(core::marker::PhantomData)
+    }
+}
 
 /// Whether the timer holds `at`.
 const fn holds(at: Count) -> bool {
     at.count() >> COUNTER_BITS == 0
-}
-
-/// The HP system's functional and bus clock gates while it sleeps.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SleepClocks {
-    /// Every gate the sleep state controls stays open: only the CPU stalls.
-    Running,
-    /// Every gate the sleep state controls closes.
-    Gated,
 }
 
 /// One sleep: when it ends and how long the outcome may take.
@@ -53,22 +47,6 @@ pub struct SleepRequest {
     pub give_up_after: Count,
     /// The clock gates while the HP system sleeps.
     pub clocks: SleepClocks,
-}
-
-/// The PMU's wake-cause word, for the record.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WakeCauses(pub u32);
-
-/// The PMU's reject-cause word, for the record: its bits are not the wake causes'.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct RejectCauses(pub u32);
-
-/// What wakes the HP system.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WakeBy {
-    /// The LP main timer's first target, alone.
-    Timer,
-    Nothing,
 }
 
 /// What ended the sleep request.
@@ -114,19 +92,6 @@ pub enum SleepError {
         /// The count that passed the bound.
         now: Count,
     },
-}
-
-/// The PMU's raw sleep outcome, read without acknowledgement.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RawOutcome {
-    /// Neither status is raised: the PMU is not through with the request.
-    Pending,
-    /// A wake source woke the HP system.
-    Woke,
-    /// A reject source refused the request.
-    Rejected,
-    /// Both statuses are raised.
-    WokeAndRejected,
 }
 
 /// Outcome polls between two readings of the LP timer.

@@ -9,7 +9,7 @@ One operation, `sleep`, goes down the levels that its depth needs, asks the powe
 | The LP system's fast clock on the RC oscillator (`lp-clocks`, `RcFast`) | a deep one: the power unit and the watchdog work by it, and the crystal goes off | the crystal again |
 | The harts on the crystal, their PLL off (`cpu-clock`, `OnCrystal`) | a deep one | the PLL calibrated, the harts on it |
 | The fetch over the cache shut, the PSRAM out of its clocks (`Psram::unclocked`) | a deep one | the clocks, then the fetch |
-| The power unit's request (`oer_soc_espressif_family_drivers_pmu::sleep`) | both | woken, or refused |
+| The power unit's request (`request`, on the words of `ip/pmu` and `ip/rtc-timer`) | both | woken, or refused |
 
 Each level is a guard of its device's driver, so a step that is refused takes back those before it. Behind them the 480 MHz PLL is calibrated, and the system
 timer, which stands in a deep sleep, goes forward by the time it missed.
@@ -19,7 +19,8 @@ What the caller holds, it shows by what it lends:
 - the clock tree whole (`BootClockTree`): every share came back for it, the console's and the voltage loop's among them, so the
   console is off USB, the loop is stopped and nobody reads the flash;
 - the radio's parts: the radio is at rest;
-- hart 1's parts: it was never started;
+- the other hart (`Other`): hart 1 was never started, or it is held still (`held`), which the caller asks ahead of the sleep, whichever hart was the last to
+  have nothing to do. Behind it the caller looks once more whether a task of its own hart was woken;
 - timer group 0's alarm, off: the slow clock's counter lies in that group;
 - its own task stack in the SRAM: the image's build refuses another.
 
@@ -35,7 +36,9 @@ A sleep that nothing ends is ended by the RTC watchdog, which has to be told to 
 **What a deep sleep costs**: 1.03 ms from its target to the program, of which the PSRAM takes 0.34, and 0.24 ms of measure ahead of it. No setting of
 the interrupts or of the clocks is another behind it.
 
-**A sleep of minutes is a row of pieces**, each with its own measure: the slow clock moved by 0.6 % within two minutes, and the error of the row is half of
+**A sleep ends ahead of the deadline that it is for**, by what the way back takes (`Piece::ending_by`, 1.5 ms).
+
+**A sleep of minutes is a row of pieces** of five seconds at the most (`Piece`), each with its own measure: the slow clock moved by 0.6 % within two minutes, and the error of the row is half of
 that times one piece. In pieces of five seconds two minutes came out 34 ms long. The watchdog, which counts through a sleep, asks for an end
 every few seconds anyway.
 

@@ -1,35 +1,43 @@
 //! The PSRAM out of its clocks and back, with a sleep between or none: the program's code and data lie in it, and a
 //! pattern beside them, written anew before each turn and read behind it.
 
-use oer_hil_services_light_sleep::{Ended, How, PATTERN_WORDS, Rest, Rested, Sleep, Turns};
+use oer_hil_services_light_sleep::{Both, Ended, How, PATTERN_WORDS, Rest, Rested, Sleep, Turns};
+use oer_ip_espressif_systimer_access_order::Stepped;
 use oer_portable_machine_mmio::{RegisterOwner as _, write_volatile};
+use oer_portable_memory_hand_over::{Holder, QueueNotify as _};
 use oer_portable_memory_placement::retained::RetainedGuard;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
-use oer_portable_time_values::{DomainDuration, Duration};
+use oer_portable_time_values::{CounterRate, DomainDuration, Duration};
 use oer_soc_espressif_esp32s31_composition::{
+    Esp32s31,
     console::ConsoleClock,
     start::{Timer, memory_without_clock, program_fault},
 };
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
+use oer_soc_espressif_esp32s31_drivers_watchdog::{RTC_WATCHDOG_BUDGET, RTC_WATCHDOG_FEED_PERIOD};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer::Enables, timer_group::ShutAlarm0},
-    power::sleep::{Depth, SleepRegisters},
     system::{
         boot::{BootClockTree, RunningClocks},
         cores::Cores,
         radio_parts::RadioParts,
-        root::{Hart1Parts, SlowClockParts},
+        root::SlowClockParts,
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
-use oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower;
-use oer_soc_espressif_esp32s31_sleep::{self as light_sleep, Cycles, Psram};
-use oer_soc_espressif_family_drivers_pmu::sleep::{
-    Outcome, RejectCauses, SleepError, Slept, WakeCauses,
+use oer_soc_espressif_esp32s31_ip_pmu_block::{
+    ActivePower, CoreSupply, Depth, RejectCauses, SleepClocks, WakeCauses,
 };
-use oer_soc_espressif_family_platform_runtime::{Name, name};
+use oer_soc_espressif_esp32s31_ip_rtc_timer_block::SlowClock;
+use oer_soc_espressif_esp32s31_sleep::{
+    self as light_sleep, Cycles, Piece, Psram,
+    request::{self as asleep, Outcome, SleepError, SleepRequest, Slept},
+    words::{SleepRegisters, SlowWaits},
+};
+use oer_soc_espressif_family_platform_executor::Raise;
+use oer_soc_espressif_family_platform_runtime::{Name, name, starts};
 
-use crate::{late::Late, record, voltage::Voltage};
+use crate::{late::Late, record, second, voltage::Voltage};
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
     static RECORD: Words;
@@ -132,8 +140,11 @@ pub struct By {
     pub slow_clock: SlowClockParts,
     /// The slow clock's counter lies in its group.
     pub timer_group: ShutAlarm0,
-    /// Hart 1 was never started.
-    pub hart1: Hart1Parts,
+    /// The end that holds hart 1 still, and its task's two.
+    pub holder: Holder<'static, Stepped>,
+    pub orders: second::Sends<second::Order>,
+    pub told: second::Receives<second::Told>,
+    pub answer: Duration,
     /// The system timer's load.
     pub enables: Enables,
     pub late: Late,
@@ -143,6 +154,7 @@ pub struct By {
 pub enum Asked<'a> {
     Rest(Rest),
     Sleep(Sleep, &'a mut By),
+    Both(Both, &'a mut By),
 }
 
 impl Owners {
@@ -172,71 +184,81 @@ impl Owners {
             parts: &mut owners.parts,
             cache: &mut owners.cache,
             tree: &mut tree,
+            supply: &mut owners.voltage.parts.supply,
         };
-        match asked {
-            Asked::Rest(rest) => {
-                let time = Duration::from_millis(rest.for_ms);
-                if let Some(mut kept) = Kept::new(rest) {
-                    for turn in 0..rest.times {
-                        one(&mut lent, pattern, (turn.into(), time), &mut kept, timer);
-                        waited(timer, BETWEEN).await;
-                    }
-                }
-            }
-            Asked::Sleep(sleep, by) => {
-                if let Some(mut kept) = record::Kept::new(sleep) {
-                    for turn in 0..sleep.times {
-                        kept.begins();
-                        let pattern = written(pattern, turn.into());
-                        by.late.arm(sleep.alarm_ms);
-                        let lent_to_it = light_sleep::Owners {
-                            tree: lent.tree,
-                            supply: &mut owners.voltage.parts.supply,
-                            radio: lent.parts,
-                            psram: lent.psram,
-                            cache: lent.cache,
-                            hart1: &by.hart1,
-                            timer: &mut by.enables,
-                            registers: &mut by.registers,
-                            slow_clock: &mut by.slow_clock,
-                            timer_group: &mut by.timer_group,
-                        };
-                        let ended = light_sleep::sleep(
-                            lent_to_it,
-                            of(sleep),
-                            timer,
-                            by.late.clock.latch(),
-                            memory_without_clock,
-                        );
-                        let awake = by.late.clock.count();
-                        let (outcome, reference, pll, rate, given) = match ended {
-                            light_sleep::Ended::Up {
-                                outcome,
-                                reference,
-                                calibrated,
-                                rate,
-                                given,
-                            } => (outcome, reference, calibrated, rate, given),
-                            light_sleep::Ended::Down { outcome, lost } => {
-                                let (how, steps) = told(outcome);
-                                kept.ended(how, steps, wrong(pattern, turn.into()));
-                                program_fault(owners.cores, named(lost))
-                            }
-                        };
-                        last = reference;
-                        let (how, steps) = told(outcome);
-                        kept.ended(how, steps, wrong(pattern, turn.into()));
-                        if let Some(rate) = rate {
-                            kept.measured(rate.get());
+        // What did not come back, if one did not: nothing else goes on then.
+        let lost = 'asked: {
+            match asked {
+                Asked::Both(both, by) => match crate::both::turns(&mut lent, by, both, timer).await
+                {
+                    Ok(Some(reference)) => last = reference,
+                    Ok(None) => {}
+                    Err(lost) => break 'asked Some(lost),
+                },
+                Asked::Rest(rest) => {
+                    let time = Duration::from_millis(rest.for_ms);
+                    if let Some(mut kept) = Kept::new(rest) {
+                        for turn in 0..rest.times {
+                            one_rest(&mut lent, pattern, (turn.into(), time), &mut kept, timer);
+                            waited(timer, BETWEEN).await;
                         }
-                        kept.back(micros(pll), micros(given));
-                        // The executor feeds the watchdog by the system timer, which has the slept time again.
-                        waited(timer, BETWEEN).await;
-                        let (times, after) = by.late.came(awake);
-                        kept.alarmed(times, after);
+                    }
+                }
+                Asked::Sleep(sleep, by) => {
+                    if let Some(mut kept) = record::Kept::new(sleep) {
+                        for turn in 0..sleep.times {
+                            kept.begins();
+                            let pattern = written(pattern, turn.into());
+                            by.late.arm(sleep.alarm_ms);
+                            let length = Duration::from_millis(sleep.for_ms);
+                            if light_sleep::Piece::LONGEST.is_shorter_than(length) {
+                                // Hart 1 has come to its rest by then.
+                                waited(timer, BETWEEN).await;
+                                let (how, steps) = told(endless(by, length, timer));
+                                kept.ended(how, steps, wrong(pattern, turn.into()));
+                                continue;
+                            }
+                            // Hart 1 has nothing to do but to come to its rest.
+                            let ended = loop {
+                                match one(&mut lent, by, of(sleep), timer) {
+                                    One::Slept(ended) => break ended,
+                                    One::Busy | One::Woken => waited(timer, BETWEEN).await,
+                                }
+                            };
+                            let awake = by.late.clock.count();
+                            let (outcome, reference, pll, rate, given) = match ended {
+                                light_sleep::Ended::Up {
+                                    outcome,
+                                    reference,
+                                    calibrated,
+                                    rate,
+                                    given,
+                                } => (outcome, reference, calibrated, rate, given),
+                                light_sleep::Ended::Down { outcome, lost } => {
+                                    let (how, steps) = told(outcome);
+                                    kept.ended(how, steps, wrong(pattern, turn.into()));
+                                    break 'asked Some(lost);
+                                }
+                            };
+                            last = reference;
+                            let (how, steps) = told(outcome);
+                            kept.ended(how, steps, wrong(pattern, turn.into()));
+                            if let Some(rate) = rate {
+                                kept.measured(rate.get());
+                            }
+                            kept.back(micros(pll), micros(given));
+                            // The executor feeds the watchdog by the system timer, which has the slept time again.
+                            waited(timer, BETWEEN).await;
+                            let (times, after) = by.late.came(awake);
+                            kept.alarmed(times, after);
+                        }
                     }
                 }
             }
+            None
+        };
+        if let Some(lost) = lost {
+            program_fault(owners.cores, named(lost));
         }
         let (tree, shares) = tree.share_out(last);
         owners.clocks = tree.running();
@@ -249,7 +271,7 @@ impl Owners {
     }
 }
 
-async fn waited(timer: &Timer<'_>, time: Duration) {
+pub async fn waited(timer: &Timer<'_>, time: Duration) {
     if let Some(until) = timer.now().checked_add(time) {
         timer.wait_until(until).await;
     }
@@ -258,12 +280,108 @@ async fn waited(timer: &Timer<'_>, time: Duration) {
 /// The executor runs between two turns.
 const BETWEEN: Duration = Duration::from_millis(2);
 
+/// What came of an ask for a sleep.
+pub enum One {
+    Slept(light_sleep::Ended),
+    /// Hart 1 does not rest, or has work.
+    Busy,
+    /// A task of this hart was woken meanwhile.
+    Woken,
+}
+
+/// One sleep, if hart 1 rests and nobody was woken: until the earlier of its deadline and the end of what is asked.
+pub fn one(lent: &mut Lent<'_>, by: &mut By, asked: light_sleep::Asked, timer: &Timer<'_>) -> One {
+    oer_portable_machine_riscv::interrupt_free(|| {
+        let began = timer.now();
+        let tells = || Raise::<Esp32s31, 1>::new().notify();
+        let Some(held) = light_sleep::held(&mut by.holder, tells, timer) else {
+            return One::Busy;
+        };
+        let now = timer.now();
+        by.answer = now.saturating_duration_since(began);
+        crate::both::held();
+        if timer.woken() {
+            return One::Woken;
+        }
+        crate::both::unwoken(&by.told);
+        let length = match held.until() {
+            None => Some(asked.length),
+            Some(until) => Piece::ending_by(now, by.late.clock.instant(until)).map(|piece| {
+                if piece.length() < asked.length.length() {
+                    piece
+                } else {
+                    asked.length
+                }
+            }),
+        };
+        let Some(length) = length.filter(|piece| piece.length() >= light_sleep::SHORTEST) else {
+            return One::Busy;
+        };
+        let owners = light_sleep::Owners {
+            tree: lent.tree,
+            supply: lent.supply,
+            radio: lent.parts,
+            psram: lent.psram,
+            cache: lent.cache,
+            other: light_sleep::Other::Held(&held),
+            timer: &mut by.enables,
+            registers: &mut by.registers,
+            slow_clock: &mut by.slow_clock,
+            timer_group: &mut by.timer_group,
+        };
+        One::Slept(light_sleep::sleep(
+            owners,
+            light_sleep::Asked { length, ..asked },
+            timer,
+            by.late.clock.latch(),
+            memory_without_clock,
+        ))
+    })
+}
+
+/// The watchdog, last fed as long ago as its feeder lets pass, outlives the longest sleep and the longest way back.
+const _: () = {
+    let asleep = light_sleep::Piece::LONGEST
+        .saturating_add(light_sleep::WAY_BACK)
+        .saturating_add(RTC_WATCHDOG_FEED_PERIOD);
+    if !asleep.is_shorter_than(RTC_WATCHDOG_BUDGET) {
+        panic!("a sleep that ends as it should is not ended by the watchdog");
+    }
+};
+
+/// A sleep that is longer than the driver makes one, for the watchdog to end: the request alone, the harts stalled and all else as
+/// it stands.
+fn endless(
+    by: &mut By,
+    length: Duration,
+    timer: &Timer<'_>,
+) -> Result<Slept, light_sleep::Failure> {
+    let clocks = SleepClocks::Running;
+    let wanting = light_sleep::Failure::Request(SleepError::Bound);
+    let rate = starts::slow_clock().ok_or(wanting)?;
+    let waits = SlowWaits::at(rate).ok_or(wanting)?;
+    let rate = CounterRate::<SlowClock>::new(rate);
+    oer_portable_machine_riscv::interrupt_free(|| {
+        let tells = || Raise::<Esp32s31, 1>::new().notify();
+        let _held = light_sleep::held(&mut by.holder, tells, timer).ok_or(wanting)?;
+        let mut words = by.registers.with_waits(waits, Depth::Shallow);
+        let wake_at = asleep::now(&mut words).after(rate.ticks_up(length));
+        let request = SleepRequest {
+            wake_at,
+            give_up_after: wake_at.after(rate.ticks_up(LATE)),
+            clocks,
+        };
+        asleep::sleep_until(&mut words, request).map_err(light_sleep::Failure::Request)
+    })
+}
+
 /// What one turn is lent.
-struct Lent<'a> {
-    psram: &'a mut Psram,
-    parts: &'a mut RadioParts,
-    cache: &'a mut L1Cache,
-    tree: &'a mut BootClockTree,
+pub struct Lent<'a> {
+    pub psram: &'a mut Psram,
+    pub parts: &'a mut RadioParts,
+    pub cache: &'a mut L1Cache,
+    pub tree: &'a mut BootClockTree,
+    pub supply: &'a mut CoreSupply,
 }
 
 /// What did not come back, for the next start to tell.
@@ -276,22 +394,22 @@ const fn named(lost: light_sleep::Lost) -> Name<32> {
 }
 
 /// `sleep` as the driver is asked for it.
-const fn of(sleep: Sleep) -> light_sleep::Asked {
+fn of(sleep: Sleep) -> light_sleep::Asked {
     light_sleep::Asked {
         depth: match sleep.how {
             How::Shallow => Depth::Shallow,
             How::Deep => Depth::Deep,
         },
-        length: Duration::from_millis(sleep.for_ms),
+        length: Piece::of(Duration::from_millis(sleep.for_ms)),
         late: LATE,
     }
 }
 
 /// How long past its target a sleep may be without an outcome before it is told so.
-const LATE: Duration = Duration::from_millis(1_000);
+pub const LATE: Duration = Duration::from_millis(1_000);
 
 /// How a sleep ended, and its steps of the slow clock.
-fn told(outcome: Result<Slept, light_sleep::Failure>) -> (Ended, u32) {
+pub fn told(outcome: Result<Slept, light_sleep::Failure>) -> (Ended, u32) {
     match outcome {
         Ok(slept) => {
             let steps = slept.resumed.since(slept.requested).count();
@@ -337,7 +455,7 @@ fn wrong(pattern: &Pattern, turn: u32) -> u32 {
 }
 
 /// One turn: the pattern written, the clocks off for as long as it is told, the pattern read.
-fn one(
+fn one_rest(
     lent: &mut Lent<'_>,
     pattern: &mut Pattern,
     (turn, time): (u32, Duration),

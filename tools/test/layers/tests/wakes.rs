@@ -82,6 +82,8 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("hil/probes/esp32s31-hart-1/src/image.rs", 2),
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
         ("hil/probes/esp32s31-light-sleep/src/image.rs", 2),
+        // A task of hart 0 and one of hart 1 tell each other: neither interrupts the other.
+        ("hil/probes/esp32s31-light-sleep/src/second.rs", 2),
         // The console's root and the network's ask each other, both on the application's level. The session waits there
         // too, and the radio's level, above it, tells it of a nap.
         ("hil/probes/esp32s31-port/src/image.rs", 4),

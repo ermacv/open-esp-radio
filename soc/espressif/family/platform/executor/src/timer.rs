@@ -20,7 +20,11 @@ use core::{
 use oer_ip_espressif_systimer_access_order::{Count, CounterLatch, count};
 use oer_portable_time_contracts_clock::{Clock, Timer as WaitsFor, counted_at, image_instant};
 use oer_portable_time_values::Instant;
+#[cfg(feature = "chip")]
+use oer_portable_values_bounded::Length;
 
+#[cfg(feature = "chip")]
+use crate::task::MAX_TASKS;
 use crate::{
     SoftwareInterrupt, Waits,
     task::{TaskId, Wakes},
@@ -53,6 +57,11 @@ impl<B: Counts> SystemClock<B> {
         self.0
     }
 
+    /// When the counter stands at `at`, by this clock.
+    pub fn instant(&self, at: Count) -> Instant {
+        image_instant(<B::Counter as CounterLatch>::RATE.counted(at))
+    }
+
     /// Where the counter itself stands, for who measures by its steps.
     pub fn count(&self) -> Count {
         count(self.0)
@@ -61,7 +70,7 @@ impl<B: Counts> SystemClock<B> {
 
 impl<B: Counts> Clock for SystemClock<B> {
     fn now(&self) -> Instant {
-        image_instant(<B::Counter as CounterLatch>::RATE.counted(self.count()))
+        self.instant(self.count())
     }
 }
 
@@ -76,6 +85,16 @@ impl<'t, B: Counts, const SWI: u8> Timer<'t, B, SWI> {
     /// The timer of the executor that serves `waits`.
     pub(crate) const fn of(clock: SystemClock<B>, waits: &'t Waits) -> Self {
         Self { clock, waits }
+    }
+
+    /// Whether a task of this executor was woken since its round began, by a handler or from the other hart: a task that is about to hold its
+    /// hart off for long asks, with the interrupts masked.
+    #[cfg(feature = "chip")]
+    pub fn woken(&self) -> bool {
+        crate::executor::woken(
+            const { SoftwareInterrupt::constant::<SWI>() },
+            const { Length::constant::<MAX_TASKS>() },
+        )
     }
 }
 

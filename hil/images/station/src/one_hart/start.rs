@@ -223,7 +223,7 @@ pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFau
     let station::Parts {
         session,
         controller,
-        mut controller_ends,
+        controller_ends,
         curve,
         handles,
         secrets,
@@ -284,7 +284,7 @@ pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFau
     let (of_the_link, lookups) = ((moves, commands), ());
     let mut commands = serving::<_, _, X>(of_the_link);
     match runs(
-        (session, (controller, &mut controller_ends), curves),
+        (session, (controller, controller_ends), curves),
         (
             &mut engines,
             &mut Watched {

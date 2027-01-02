@@ -92,6 +92,10 @@ pub mod __level {
 #[cfg(feature = "chip")]
 mod own;
 #[cfg(any(feature = "chip", test))]
+mod rest;
+#[cfg(feature = "chip")]
+mod resting;
+#[cfg(any(feature = "chip", test))]
 mod timer;
 #[cfg(any(feature = "chip", test))]
 mod waits;
@@ -105,6 +109,8 @@ pub use chip::publish_counter;
 pub use executor::{Executor, Looked, OwnLine, Raise, Wake};
 #[cfg(feature = "chip")]
 pub use own::{Alarm, HartAlarm, NoWaits, Own, RowAlarm, WaitsBy};
+#[cfg(feature = "chip")]
+pub use resting::Resting;
 #[cfg(any(feature = "chip", test))]
 pub use task::{Root, Roots, TaskId};
 #[cfg(any(feature = "chip", test))]

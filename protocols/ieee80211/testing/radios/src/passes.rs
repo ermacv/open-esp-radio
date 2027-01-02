@@ -108,6 +108,12 @@ macro_rules! passes {
                     || self.owed == Rest::Round
                     || stops.is_raised()
                     || self.woken.0.load(Ordering::SeqCst);
+                if let Some(ether) = &self.air.ether {
+                    ether.holds(Keys::of(&[
+                        self.port.interface_state::<oer_protocols_ieee80211_contracts_lower_mac::Station>(),
+                        self.port.interface_state::<AccessPointRole>(),
+                    ]));
+                }
                 let went = core::mem::take(self.port.published_mut());
                 self.aggregates += went.iter().filter(|went| went.frames.len() > 1).count();
                 for frame in went.iter().flat_map(|publication| &publication.frames) {

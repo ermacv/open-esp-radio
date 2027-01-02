@@ -1,0 +1,23 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-rtc-timer-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 IP block: the LP main timer's wake: its count of the slow clock and its first target"
+
+[features]
+# The words over host memory.
+test-support = ["oer-portable-machine-mmio/test-support"]
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-portable-values-counter = { path = "../../../../../../portable/values/counter" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }
+
+[lints]
+workspace = true

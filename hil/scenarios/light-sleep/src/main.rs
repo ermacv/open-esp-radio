@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_light_sleep::{
-    AskRecord, AskRest, Ended, How, Last, Request, Rest, Sleep, Turns,
+    AskBoth, AskRecord, AskRest, Both, BothDid, Ended, How, Last, Request, Rest, Sleep, Turns, What,
 };
 use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
@@ -56,6 +56,47 @@ const CASES: &[Case] = &[
         name: "an-alarm-that-falls-due-in-a-sleep-comes-once",
         within: Duration::from_secs(120),
         run: alarms,
+    },
+    Case {
+        name: "both-harts-keep-their-memory",
+        within: Duration::from_secs(300),
+        run: |cx| {
+            let (times, for_ms) = (1_000, 10);
+            let did = both(cx, What::Pattern, (times, for_ms), Duration::from_secs(20))?;
+            judged(did, did.slept == u32::from(times) && did.wrong == 0)
+        },
+    },
+    Case {
+        name: "a-wait-of-the-other-hart-falls-due-in-a-sleep",
+        within: Duration::from_secs(120),
+        run: |cx| {
+            let did = both(cx, What::DueWithin, (100, 40), Duration::from_secs(6))?;
+            // The chip sleeps until the earlier of the two deadlines, so none falls due within.
+            judged(did, did.came == 100 && did.late_us <= AT_ONCE_US)?;
+            let did = both(cx, What::DueFar, (100, 40), Duration::from_secs(6))?;
+            judged(did, did.came == 0 && did.slept == 100)
+        },
+    },
+    Case {
+        name: "the-chip-sleeps-where-both-harts-rest",
+        within: Duration::from_secs(120),
+        run: |cx| {
+            let did = both(cx, What::Turns, (1_000, 5), Duration::from_secs(12))?;
+            judged(
+                did,
+                did.slept > 0 && did.worked_us >= 3_000_000 && did.late_us <= AT_ONCE_US,
+            )
+        },
+    },
+    Case {
+        name: "no-wake-of-either-hart-is-slept-over",
+        within: Duration::from_secs(300),
+        run: |cx| {
+            let did = both(cx, What::Wakes, (60_000, 5), Duration::from_secs(12))?;
+            // Most answers are there before the question is asked; the rest are the meetings that it is for.
+            let met = did.held.saturating_add(did.busy);
+            judged(did, did.turns == 60_000 && met >= 5_000 && did.woken > 0)
+        },
     },
     Case {
         name: "a-thousand-deep-sleeps-wake",
@@ -288,6 +329,43 @@ fn alarms(cx: &mut Cx<'_>) -> Result<(), Failure> {
         }
     }
     Ok(())
+}
+
+/// Both harts at work as `what` says, `times` turns with sleeps of `for_ms` at the most, in `takes`: what came of it.
+fn both(
+    cx: &mut Cx<'_>,
+    what: What,
+    (times, for_ms): (u16, u32),
+    takes: Duration,
+) -> Result<BothDid, Failure> {
+    let asked = Both {
+        what,
+        times,
+        for_ms,
+    };
+    cx.call(asked, ANSWER)?;
+    cx.leaves_its_boot(ANSWER)?;
+    std::thread::sleep(AROUND.saturating_add(takes));
+    if let Err(failure) = cx.console_returned() {
+        cx.follow_restart_unread(UNHEARD.saturating_add(WATCHDOG))?;
+        let last = record(cx)?;
+        cx.measure(format!("{what:?}-{times}-record"), serde_json::json!(last));
+        return Err(failure);
+    }
+    let did = cx.call(AskBoth, ANSWER)?;
+    cx.measure(format!("{what:?}-{times}"), serde_json::json!(did));
+    Ok(did)
+}
+
+/// Whatever was asked: hart 1 was never held at work, and no wake of either hart was slept over.
+fn judged(did: BothDid, whole: bool) -> Result<(), Failure> {
+    if whole && did.overlaps == 0 && did.lost == [0; 2] && did.wrong == 0 {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "the harts did not rest together: {did:?}"
+        )))
+    }
 }
 
 /// The record of the last request.
