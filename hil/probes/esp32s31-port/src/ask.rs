@@ -4,8 +4,8 @@
 use core::num::NonZeroU8;
 
 use oer_hil_services_wifi_port::{
-    Category, Disturbance, Forge, Interface, Join, Key, Listen, Looks, Move, PowerMode, Queues,
-    Rate, Received, Refusal, Renew, Settled, StartBss,
+    self as service, Category, Disturbance, Forge, Interface, Join, Key, Listen, Looks, Move,
+    PowerMode, Queues, Rate, Received, Refusal, Renew, Settled, StartBss,
 };
 
 use crate::image::Answer;
@@ -70,6 +70,13 @@ pub(crate) enum Ask {
         home: u8,
         behind: u16,
     },
+    /// Once `behind` chains settled, be away from the last beacon until ahead of a later one, and wait for that.
+    Nap {
+        away: service::Away,
+        beats: u8,
+        lead_micros: u32,
+        behind: u16,
+    },
     /// Wait until the group's frames went: the network wrote them all.
     GroupWent,
     /// Frames of the first two peers go on to each other from now on.
@@ -105,6 +112,8 @@ pub(crate) enum Reply {
         /// How long the two tunings took, there and back.
         tuned_micros: [u32; 2],
     },
+    /// One nap, and what settled ahead of it.
+    Napped(Settled, Turn),
     /// Not within the bound.
     Hung,
     /// The group's frames went, in so many chains.
@@ -115,6 +124,31 @@ pub(crate) enum Reply {
     Relays([[u8; 6]; 2]),
     RelayWent(Settled),
     Took(Received),
+}
+
+/// What one nap showed, in microseconds.
+#[derive(Clone, Copy)]
+pub(crate) struct Turn {
+    pub(crate) shut: u32,
+    /// What the session told; nothing of a radio that ran on.
+    pub(crate) away: Option<AwayFor>,
+    /// From the instant of the way back to the open gate.
+    pub(crate) back: u32,
+    /// From the beacon's time to its being read; `None` where it did not come.
+    pub(crate) behind: Option<u32>,
+    /// The tracking's passes since the nap's beginning.
+    pub(crate) passes: u32,
+}
+
+/// The session's part of it.
+#[derive(Clone, Copy)]
+pub(crate) struct AwayFor {
+    pub(crate) closes: u32,
+    pub(crate) rested: u32,
+    pub(crate) late: u32,
+    pub(crate) wakes: u32,
+    pub(crate) raised: u32,
+    pub(crate) raised_bits: u32,
 }
 
 /// How a wait for chains' ends ended, with what settled.

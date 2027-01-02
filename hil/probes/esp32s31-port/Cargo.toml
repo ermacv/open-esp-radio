@@ -16,6 +16,8 @@ access-point = []
 both = []
 # The port has HE: HE rates beside the others.
 he = []
+# A station that shuts RF under its running MAC (`Nap`): the session is the probe's own.
+naps = []
 # Buffers for the longest aggregates that a port of ours takes, both ways, and a window as wide.
 long-aggregates = []
 

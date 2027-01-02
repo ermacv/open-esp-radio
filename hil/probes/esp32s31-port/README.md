@@ -43,6 +43,13 @@ where the hardware wrote them, the others in memory of its own, all in the order
 A command of the host's is asked in parts (`src/owner.rs`): what of it is the radio's and what the
 network's (`src/ask.rs`, `network::Order`). The answers are put together on the console's root.
 
+## Away between two beacons
+
+With the feature `naps` a station leaves the air from behind a beacon until ahead of a later one (`Nap`), and RF is closed
+meanwhile. Nothing of the product does that yet. The session is then the probe's own (`src/nap.rs`): the product's order over
+the product's `Run`, with one question more, which lies beside the channel's of a retune to the same channel. So RF is closed
+and woken where the port has its MAC quiet, and the channel is answered behind. Every other build runs the product's session.
+
 ## What is counted
 
 The MAC's handler is the port's own over events that the probe counts as they are read

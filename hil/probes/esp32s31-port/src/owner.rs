@@ -13,7 +13,7 @@ use oer_hil_services_wifi_port::{
 };
 use oer_portable_memory_hand_over::{AtomicWaker, WakingSpscSender, exchange::LetGo};
 
-use crate::ask::{Ask, Own, Reply, Settling, To};
+use crate::ask::{Ask, Own, Reply, Settling, To, Turn};
 use crate::image::{Answer, DataNotify};
 use crate::network::{Came, Offer, Order, Said};
 
@@ -272,7 +272,7 @@ impl Owner {
         asked: &service::MoveUnder,
     ) -> Result<MovedUnder, Unanswered> {
         let mut all = Settled::default();
-        let (mut longest, mut deaf, mut unheard) = (0, service::Deaf::NONE, 0_u16);
+        let (mut longest, mut deaf, mut unheard) = (0, service::Span::NONE, 0_u16);
         for round in 0..u16::from(asked.rounds) {
             let first = asked.first.wrapping_add(round.wrapping_mul(asked.frames));
             let offered = self.offers_at_once(asked.to, first, asked.frames);
@@ -317,6 +317,45 @@ impl Owner {
                 other => return Ok(MovedUnder::Refused(other.refusal())),
             },
         })
+    }
+
+    /// Away again and again, with a few frames behind each return.
+    async fn nap(&mut self, asked: &service::Nap) -> Result<service::Napped, Unanswered> {
+        crate::work::computes(asked.computes_micros);
+        let napped = self.naps(asked).await;
+        crate::work::computes(0);
+        napped
+    }
+
+    async fn naps(&mut self, asked: &service::Nap) -> Result<service::Napped, Unanswered> {
+        use service::Napped;
+        let mut all = service::Naps::none();
+        for turn in 0..asked.turns {
+            let first = asked.first.wrapping_add(turn.wrapping_mul(asked.frames));
+            let offered = self.offers_at_once(asked.to, first, asked.frames);
+            step!(offered.await?, Napped::Refused);
+            let ask = Ask::Nap {
+                away: asked.away,
+                beats: asked.beats,
+                lead_micros: asked.lead_micros,
+                behind: asked.frames,
+            };
+            match self.radio(ask).await? {
+                Reply::Napped(settled, turn) => {
+                    if settled.acknowledged == 0 {
+                        all.unheard = all.unheard.saturating_add(1);
+                    }
+                    all.settled = sum(&all.settled, settled);
+                    counted(&mut all, turn);
+                }
+                Reply::Refused(refusal) => return Ok(Napped::Refused(*refusal)),
+                _ => {
+                    let _done = self.network(Order::Withdraw).await?;
+                    return Ok(Napped::Hung(all));
+                }
+            }
+        }
+        Ok(Napped::Napped(all))
     }
 
     async fn relay(&mut self, asked: &service::Relay) -> Result<Relays, Unanswered> {
@@ -425,6 +464,7 @@ impl Owner {
             Command::MoveUnder(asked) => {
                 return Ok(Answer::MovedUnder(self.move_under(asked).await?));
             }
+            Command::Nap(asked) => return Ok(Answer::Napped(self.nap(asked).await?)),
             Command::Relay(asked) => return Ok(Answer::Relays(self.relay(asked).await?)),
             Command::EndRelay(_) => return Ok(Answer::Relayed(self.end_relay().await?)),
             Command::Take(_) => return Ok(Answer::Taken(self.take().await?)),
@@ -456,6 +496,34 @@ impl Run<Owner> for Command {
 }
 
 /// Two counts as one.
+/// `all` with one more `turn`.
+fn counted(all: &mut service::Naps, turn: &Turn) {
+    all.turns = all.turns.saturating_add(1);
+    all.passes = all.passes.saturating_add(turn.passes);
+    all.shuts = all.shuts.and(turn.shut);
+    all.back = all.back.and(turn.back);
+    match turn.behind {
+        Some(behind) => {
+            all.heard = all.heard.saturating_add(1);
+            all.behind = all.behind.and(behind);
+        }
+        None => {
+            all.missed = all.missed.saturating_add(1);
+            if turn.passes > 0 {
+                all.missed_at_a_pass = all.missed_at_a_pass.saturating_add(1);
+            }
+        }
+    }
+    if let Some(away) = turn.away {
+        all.closes = all.closes.and(away.closes);
+        all.rested = all.rested.and(away.rested);
+        all.late = all.late.and(away.late);
+        all.wakes = all.wakes.and(away.wakes);
+        all.raised = all.raised.saturating_add(away.raised);
+        all.raised_bits |= away.raised_bits;
+    }
+}
+
 const fn sum(one: &Settled, other: &Settled) -> Settled {
     Settled {
         by_interrupt: one.by_interrupt.saturating_add(other.by_interrupt),
@@ -507,6 +575,7 @@ const fn refused(command: &Command, refusal: Refusal) -> Answer {
         Command::Stop(_) => Answer::Stopped(Stopped::Refused(refusal)),
         Command::Move(_) => Answer::Moved(Moved::Refused(refusal)),
         Command::MoveUnder(_) => Answer::MovedUnder(MovedUnder::Refused(refusal)),
+        Command::Nap(_) => Answer::Napped(service::Napped::Refused(refusal)),
         Command::Disturb(_) => Answer::Disturbed(Disturbed::Refused(refusal)),
         Command::WatchMemory(_) => Answer::MemoryWatched(MemoryWatched::Refused(refusal)),
         Command::Reinstall(_) => Answer::Reinstalled(Reinstalled::Refused(refusal)),
