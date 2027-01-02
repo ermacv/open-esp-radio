@@ -795,7 +795,8 @@ impl<'id, C: PortTypes, T: TransmitSide, W: ReceiveSide<Ring: PublishedRing<Mac 
 
     /// The waking is noted. The polls bring RF back, and the port to its channel.
     ///
-    /// SOURCE: as [`Self::sleep`], `wifi_rf_phy_enable` by `pm_dream`: the PHY, then the MAC's stop let go.
+    /// SOURCE: as [`Self::sleep`] (complete pinned `libnet80211[ieee80211_ioctl.o]::wifi_rf_phy_enable`, as
+    /// `libpp[pm.o]::pm_dream` calls it): the PHY, then the MAC's stop let go.
     fn wake(&mut self, asleep: Asleep<'id>, _now: Instant) -> Waking<'id> {
         if let Radio::Runs(_, stands @ Stands::Asleep) = &mut self.parts.radio {
             *stands = Stands::Turns(RfTo::Wake);
