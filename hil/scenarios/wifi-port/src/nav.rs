@@ -120,6 +120,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             within: Duration::from_secs(400),
             run: random_bits,
         },
+        Case {
+            name: "start-bits",
+            within: Duration::from_secs(400),
+            run: start_bits,
+        },
     ],
 )
 .leasing(&NEEDS);
@@ -2616,6 +2621,241 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     sets(cx, PLAIN)?;
     sets(cx, [windows(7, 31), for_all(0)])?;
+    ear::heard(listening).map(|_| ())
+}
+
+/// What one row of the start's bits is.
+#[derive(Clone, Copy)]
+enum StartRow {
+    /// Frames of one board to another by a rate, of the shape's code.
+    Frames {
+        up: bool,
+        rate: oer_hil_services_wifi_port::Rate,
+        shape: u32,
+    },
+    /// Triggers of the kind to the asked board, with frames waiting or not.
+    Triggers { kind: u8, waiting: bool },
+}
+
+const START_ROWS: [(&str, StartRow); 12] = {
+    use oer_hil_services_wifi_port::{HeCarriers, HeGuard, Rate};
+    const OFDM: Rate = Rate::Ofdm24M;
+    const HT: Rate = Rate::Ht {
+        mcs: 4,
+        width: Width::Mhz20,
+    };
+    const fn he(mcs: u8) -> Rate {
+        Rate::He {
+            mcs,
+            guard: HeGuard::Ltf2xNs800,
+            carriers: HeCarriers::Single,
+        }
+    }
+    const fn frames(up: bool, rate: Rate, shape: u32) -> StartRow {
+        StartRow::Frames { up, rate, shape }
+    }
+    const fn triggers(kind: u8, waiting: bool) -> StartRow {
+        StartRow::Triggers { kind, waiting }
+    }
+    [
+        ("up-ofdm", frames(true, OFDM, 0)),
+        ("up-ht", frames(true, HT, 0)),
+        ("up-he", frames(true, he(4), 0)),
+        ("up-er", frames(true, he(0), 4)),
+        ("down-ofdm", frames(false, OFDM, 0)),
+        ("down-ht", frames(false, HT, 0)),
+        ("down-he", frames(false, he(4), 0)),
+        ("down-er", frames(false, he(0), 4)),
+        ("bsrp", triggers(4, false)),
+        ("basic", triggers(0, true)),
+        ("mu-rts", triggers(3, false)),
+        ("feedback", triggers(7, false)),
+    ]
+};
+
+/// MEASURE (tasks/766, 89): each bit that the start of HE sets, cleared by itself, between two states as they are.
+fn start_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const fn start_bit(number: u32, set: bool) -> u32 {
+        0xf6d0_0000 | number | (set as u32) << 4
+    }
+    const STATES: [(&str, Option<u32>); 9] = [
+        ("0-as-it-is", None),
+        ("1-c98-2-clear", Some(0)),
+        ("2-as-it-is", None),
+        ("3-cc0-31-clear", Some(1)),
+        ("4-as-it-is", None),
+        ("5-c98-2-clear", Some(0)),
+        ("6-as-it-is", None),
+        ("7-cc0-31-clear", Some(1)),
+        ("8-as-it-is", None),
+    ];
+    let [asks, speaks] = STATIONS;
+    let (ap, _) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let ap = ap.octets();
+    start(cx, speaks)?;
+    let link = Join {
+        at: 0,
+        peer: Cycle::AP,
+        protection: Protection::Open,
+        traffic: Traffic::Qos,
+        reserves: Reserves::Nothing,
+    };
+    join(cx, speaks, link)?;
+    count(cx, Some(Cycle::AID))?;
+    let listening = ear::the_laptop_listens(cx, "start-bits.pcap", CHANNEL)?;
+    let laptop = the_laptop_reads_the_answers_to(ap);
+    keep(cx, asks, "start/laptop", &laptop);
+    let mut first = 0_u16;
+    let mut ground = [u32::MAX; START_ROWS.len()];
+    for (state, cleared) in STATES {
+        let turned = match cleared {
+            Some(number) => Some(reads(cx, start_bit(number, false))?),
+            None => None,
+        };
+        let mut told = serde_json::Map::new();
+        let mut went_up = 0_u32;
+        for (place, (name, row)) in START_ROWS.into_iter().enumerate() {
+            let mut tries = 0;
+            loop {
+                sets(cx, PLAIN)?;
+                let was = answered(cx)?;
+                let _before = crate::take(cx, AP)?;
+                let _before = crate::take(cx, asks)?;
+                let (shape_up, shape_down) = match row {
+                    StartRow::Frames { up, shape, .. } if up => (shape, 0),
+                    StartRow::Frames { shape, .. } => (0, shape),
+                    StartRow::Triggers { .. } => (0, 0),
+                };
+                let shaped = |shape: u32| WatchChannel {
+                    micros: shape << 24 | 200,
+                };
+                let _shape = cx.device(asks)?.call(shaped(shape_up), STEP)?;
+                let _shape = cx.device(AP)?.call(shaped(shape_down), STEP)?;
+                let sent = match row {
+                    StartRow::Frames { up, rate, .. } => {
+                        let from = if up { asks } else { AP };
+                        let set = cx
+                            .device(from)?
+                            .call(oer_hil_services_wifi_port::SetRate { rate }, STEP)?;
+                        check(
+                            set == oer_hil_services_wifi_port::RateSet::Set,
+                            format!("{from}: {set:?}"),
+                        )?;
+                        let send = oer_hil_services_wifi_port::Send {
+                            to: 0,
+                            first,
+                            frames: 50,
+                            long: crate::Long::Full,
+                            pace: crate::Pace::AtOnce,
+                            category: crate::Category::BestEffort,
+                        };
+                        first = first.wrapping_add(50);
+                        let settled = crate::settled(from, cx.device(from)?.call(send, STEP)?)?;
+                        if up {
+                            went_up = went_up.saturating_add(settled.acknowledged.into());
+                        }
+                        format!("{settled:?}")
+                    }
+                    StartRow::Triggers { kind, waiting } => {
+                        if kind == 4 {
+                            sets(cx, [S0, valid(1, 0)])?;
+                        }
+                        let trigger = Raw::Trigger {
+                            ap,
+                            to: [0xff; 6],
+                            aid: Cycle::AID,
+                            sense: kind == 3,
+                            kind,
+                            units: None,
+                            target: 60,
+                            after_millis: 2,
+                        };
+                        let probe = Probe {
+                            frames: 0,
+                            measure: Some(Measure::Frames(trigger, 50)),
+                        };
+                        if waiting {
+                            crate::he::goes_at(
+                                cx,
+                                asks,
+                                4,
+                                oer_hil_services_wifi_port::HeGuard::Ltf2xNs800,
+                            )?;
+                            sets(
+                                cx,
+                                [
+                                    valid(0, 0xff),
+                                    asked(0, 1 << 18 | 15),
+                                    asked(1, 3 << 14 | 15 << 10 | 1_023),
+                                    asked(2, 0),
+                                ],
+                            )?;
+                            let posted = cx.device(speaks)?.post(probe)?;
+                            let pace = crate::Pace::Every { micros: 20_000 };
+                            let sent = sends(
+                                cx,
+                                first,
+                                5,
+                                pace,
+                                crate::Long::Short,
+                                crate::Category::BestEffort,
+                            )?;
+                            first = first.wrapping_add(5);
+                            let went = cx.device(speaks)?.wait(posted, STEP)?;
+                            sets(cx, [asked(1, 0), asked(0, 0)])?;
+                            format!("{went:?} {sent}")
+                        } else {
+                            format!("{:?}", cx.device(speaks)?.call(probe, STEP)?)
+                        }
+                    }
+                };
+                let (lasted, busy, ear) = ear_of_the_third(cx)?;
+                let _shape = cx.device(asks)?.call(shaped(0), STEP)?;
+                let now = answered(cx)?;
+                let whole = |cx: &mut Cx<'_>, role: &str| -> Result<String, Failure> {
+                    let received = crate::take(cx, role)?;
+                    let [of, ..] = received.from;
+                    Ok(format!("{of:?}"))
+                };
+                let to_ap = whole(cx, AP)?;
+                let to_asked = whole(cx, asks)?;
+                told.insert(
+                    name.to_owned(),
+                    serde_json::json!({
+                        "sent": sent, "to_ap": to_ap, "to_asked": to_asked, "lasted": lasted, "busy": busy, "ear": ear,
+                        "taken": now[0].wrapping_sub(was[0]) & 0xffff,
+                    }),
+                );
+                let before = ground.get(place).copied().unwrap_or(u32::MAX);
+                let extra = cleared.is_some() && busy > before.saturating_add(60_000);
+                tries += 1;
+                if !extra || tries == 2 {
+                    check(
+                        !extra,
+                        format!("{state}/{name}: more on the air than was asked"),
+                    )?;
+                    if let (None, Some(ground)) = (cleared, ground.get_mut(place)) {
+                        *ground = busy;
+                    }
+                    break;
+                }
+            }
+        }
+        let back = match cleared {
+            Some(number) => Some(reads(cx, start_bit(number, true))?),
+            None => None,
+        };
+        keep(
+            cx,
+            asks,
+            &format!("start/{state}"),
+            &serde_json::json!({ "turned": turned, "back": back, "rows": told }),
+        );
+        check(
+            went_up > 0,
+            format!("{state}: nothing of its own was acknowledged"),
+        )?;
+    }
     ear::heard(listening).map(|_| ())
 }
 

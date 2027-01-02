@@ -1737,6 +1737,20 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
         9 => change(0x2010_4038, 0x7ff << 11, (asked & 0x7ff) << 11),
         10 => change(0x2010_4048, 0x1fff, asked & 0x1fff),
         11 => change(DEFAULTS, 1 << 29, (asked & 1) << 29),
+        // One bit that the start of HE sets, by its number in 1:0, set as 4 says: its word ahead of that and behind it alone.
+        13 => {
+            let (word, bit) = match asked & 3 {
+                0 => (0x2010_4c98, 2),
+                1 => (0x2010_4cc0, 31),
+                _ => (0x2010_4400, 17),
+            };
+            let before = measured_word(word);
+            change(word, 1 << bit, (asked >> 4 & 1) << bit);
+            let mut told = [service::Window::default(); service::WINDOWS];
+            let [first, ..] = &mut told;
+            (first.lasted, first.busy) = (before, measured_word(word));
+            return told;
+        }
         // Bits 17:0 of UORA_CONTROL, one at the most.
         12 if (asked & 0x3_ffff).count_ones() <= 1 => {
             change(0x2010_4c84, 0x3_ffff, asked & 0x3_ffff);
