@@ -5690,6 +5690,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-tools-interop"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "oer-build-repository-checkout",
+ "oer-host-os-command-line",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-ieee80211-contracts-lower-mac",
+ "oer-protocols-ieee80211-contracts-security",
+ "oer-protocols-ieee80211-core-controller",
+ "oer-protocols-ieee80211-core-datapath",
+ "oer-protocols-ieee80211-core-roles-ap",
+ "oer-protocols-ieee80211-core-security-cipher",
+ "oer-protocols-ieee80211-core-security-rsn",
+ "oer-protocols-ieee80211-runtime",
+ "oer-protocols-ieee80211-testing-model",
+ "oer-protocols-ieee80211-testing-radios",
+ "oer-protocols-ieee80211-wire",
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "oer-tools-lint"
 version = "0.1.0"
 dependencies = [
