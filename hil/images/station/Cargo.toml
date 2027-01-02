@@ -60,6 +60,8 @@ oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "station", sram = 10240 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 

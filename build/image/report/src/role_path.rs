@@ -17,6 +17,15 @@ pub(crate) fn render(path: &Record) -> String {
         path.strict,
         path.missing.len(),
     );
+    for case in &path.cases {
+        push_line!(
+            out,
+            "  {}.{} % of \"{}\"",
+            case.share() / 10,
+            case.share() % 10,
+            case.case
+        );
+    }
     for of in &path.left_out {
         let instead = of.instead.as_deref().map_or_else(
             || "nothing stands in its place".to_owned(),
@@ -60,6 +69,7 @@ fn listed(out: &mut String, functions: &[Placed]) {
 mod tests {
     use super::*;
     use oer_build_image_path::form::LeftOut;
+    use oer_build_image_path::record::OfCase;
 
     #[test]
     fn the_report_says_what_has_no_place_and_what_had_no_room() {
@@ -75,6 +85,11 @@ mod tests {
             strict: 1,
             ran: 3_000,
             placed: 2_900,
+            cases: vec![OfCase {
+                case: "a stream".into(),
+                ran: 1_000,
+                placed: 604,
+            }],
             sram: vec![placed("a::hot", 100), placed("a::warm", 28)],
             in_order: 4,
             in_order_octets: 2_000,
@@ -87,6 +102,7 @@ mod tests {
         });
         for line in [
             "9 functions run for its frames, and 96.6 %",
+            "  60.4 % of \"a stream\"",
             "no room for \"32 datagrams\": there is room for 4; in its place stands \"4 datagrams\"",
             "in the SRAM: 2 functions, 128 octets",
             "     100 a::gone",
