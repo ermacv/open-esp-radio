@@ -294,7 +294,7 @@ impl Lent<'_> {
 }
 
 /// Keep the hart, so that nothing feeds the watchdog, which resets the chip.
-fn starve(timer: &Timer<'_>) -> ! {
+pub fn starve(timer: &Timer<'_>) -> ! {
     loop {
         let _ = timer.now();
     }

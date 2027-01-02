@@ -1,7 +1,10 @@
 //! The image: a staged boot and hart 0's executor with one future, the HIL agent's, which has the
 //! sleeper too: between two lives of the console it takes the chip to sleep.
 
-use core::convert::Infallible;
+use core::{
+    convert::Infallible,
+    sync::atomic::{AtomicBool, Ordering::SeqCst},
+};
 
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
@@ -28,7 +31,7 @@ use oer_soc_espressif_family_platform_runtime::{name, starts};
 use crate::{
     asleep::Sleeper,
     psram::Psram,
-    rest::{Asked, Owners, Pattern},
+    rest::{Asked, Owners, Pattern, starve},
     voltage::Voltage,
 };
 
@@ -153,6 +156,7 @@ async fn served(
     asked: &mut WakingSpscReceiver<'static, Ask, 1, Notify, Notify>,
     timer: &Timer<'_>,
 ) -> ! {
+    let mut behind_a_turn = false;
     loop {
         // The guard ends with this block.
         let ask = {
@@ -175,7 +179,18 @@ async fn served(
             );
             pinned!(
                 leave = async {
-                    let ask = received(asked).await;
+                    // A console that does not come back behind a sleep tells nobody of it: the watchdog ends the
+                    // program then, and the next start has the record.
+                    let first = select(waited(timer, UNHEARD), received(asked)).await;
+                    let ask = match first {
+                        Either::Second(ask) => ask,
+                        Either::First(()) => {
+                            if behind_a_turn && !HEARD.load(SeqCst) {
+                                starve(timer);
+                            }
+                            received(asked).await
+                        }
+                    };
                     waited(timer, LEAVES).await;
                     ask
                 }
@@ -195,8 +210,16 @@ async fn served(
         let (back, clock) = owners.turns(clock, pattern, asked, timer).await;
         owners = back;
         device = at_rest.sharing(clock);
+        HEARD.store(false, SeqCst);
+        behind_a_turn = true;
     }
 }
+
+/// Whether the host asked for a record since the last turn: the commander and the console's future are one
+/// task's.
+static HEARD: AtomicBool = AtomicBool::new(false);
+/// How long the host has to ask for the record of a turn, from the console's return on.
+const UNHEARD: Duration = Duration::from_millis(10_000);
 
 /// The time an answer has to leave.
 const LEAVES: Duration = Duration::from_millis(LEAVES_MS);
@@ -245,6 +268,7 @@ impl service::Commander for Asking {
     }
 
     async fn ask_record(&mut self, _: AskRecord) -> service::Record {
+        HEARD.store(true, SeqCst);
         crate::record::last()
     }
 
@@ -254,6 +278,7 @@ impl service::Commander for Asking {
     }
 
     async fn ask_rest(&mut self, _: AskRest) -> service::Rested {
+        HEARD.store(true, SeqCst);
         crate::rest::last()
     }
 }

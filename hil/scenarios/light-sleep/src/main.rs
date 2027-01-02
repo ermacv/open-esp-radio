@@ -42,6 +42,11 @@ const CASES: &[Case] = &[
         run: first_wake,
     },
     Case {
+        name: "a-wake-by-the-resets-force-bits",
+        within: Duration::from_secs(120),
+        run: wake_forced,
+    },
+    Case {
         name: "the-words-of-a-deep-sleep",
         within: Duration::from_secs(60),
         run: words_alone,
@@ -240,6 +245,11 @@ fn first_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
         return released;
     }
     wakes(cx, How::ShallowReleased, 10)
+}
+
+/// The harts stall alone, and every domain is forced to stay as it is: once.
+fn wake_forced(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    wakes(cx, How::Shallow, 1)
 }
 
 /// All that a deep sleep writes, and no sleep: the words stand to be read.
