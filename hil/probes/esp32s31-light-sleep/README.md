@@ -8,4 +8,7 @@ What it did lies in memory that a reset keeps, a mark ahead of each sleep and it
 program tells it when it is back, and the next start does where a sleep did not end. The RTC watchdog
 counts through the sleeps, so that one which nothing ends is ended by it.
 
+It also takes the PSRAM that it runs from out of its clocks and back with no sleep between, which it does from
+code in the SRAM. Its task stack lies there for that.
+
 [The scenario](../../scenarios/light-sleep/README.md) has the order and the verdict.

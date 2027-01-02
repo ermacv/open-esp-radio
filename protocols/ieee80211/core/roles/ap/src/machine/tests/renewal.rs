@@ -522,3 +522,75 @@ fn a_client_that_comes_and_goes_without_end_costs_one_change_in_the_policy_s_tim
         assert!(changes.len() >= 6, "{}", changes.len());
     }
 }
+
+/// A client that the application removed may sleep: its farewell waits for it for its Listen Interval. The change of the key does
+/// not wait for that, and nobody tells the next key to who leaves.
+#[test]
+fn the_key_changes_while_a_farewell_waits() {
+    let mut slot = MaybeUninit::uninit();
+    let (mut bench, [removed, mut stays]) = with::<2>(&mut slot, Client::new);
+    bench.ap.remove(removed.individual()).unwrap();
+    assert_eq!(bench.steps(), "0: deauthentication 2, then its link's end");
+    // Ten beacons of 100 time units.
+    let sleeps = Duration::from_micros(10 * 100 * 1024);
+    let waits = POLICY.frame.get().saturating_add(sleeps);
+    assert_eq!(bench.order.unwrap().until, at(0).saturating_add(waits));
+    assert_eq!(bench.at(BEHIND), "1: protected g1 #3");
+    bench.end_of(1, Delivered);
+    assert_eq!(
+        bench.hears(&stays.group_answer(3)).1,
+        "the group goes under 2"
+    );
+    bench.now = waits.as_micros();
+    let over = FrameEnd::NotSent(Unsent::Over);
+    assert_eq!(bench.end_of(0, over), "0: left Removed");
+    assert_eq!(bench.at(4 * BEHIND), "", "it was not told of the next key");
+}
+
+/// Of two farewells the second is not said where the first waited in vain.
+#[test]
+fn a_farewell_that_waited_in_vain_is_the_last() {
+    for (end, then) in [
+        (Delivered, "0: deauthentication 2, then its link's end"),
+        (
+            NotAcknowledged,
+            "0: deauthentication 2, then its link's end",
+        ),
+        (
+            FrameEnd::NotSent(Unsent::Over),
+            "0: link ended, 0: left Inactivity",
+        ),
+    ] {
+        let mut slot = MaybeUninit::uninit();
+        let (mut bench, _clients) = with::<1>(&mut slot, Client::new);
+        assert_eq!(
+            bench.at(POLICY.inactivity.get().as_micros()),
+            "0: disassociation 4, then more"
+        );
+        assert_eq!(bench.end_of(0, end), then);
+    }
+}
+
+/// Two farewells wait at once at the most, and leave two blocks for who joins. At a stop nobody is waited for, and each goes as
+/// there is a block.
+#[test]
+fn farewells_that_may_wait_leave_blocks_for_who_joins() {
+    for by_a_stop in [false, true] {
+        let mut slot = MaybeUninit::uninit();
+        let (mut bench, clients) = with::<3>(&mut slot, Client::new);
+        if by_a_stop {
+            bench.ap.stop().unwrap();
+            let all = "0: disassociation 8, then more, 1: disassociation 8, then more, \
+                       2: disassociation 8, then more";
+            assert_eq!(table::stops(&mut bench), all);
+            continue;
+        }
+        for client in clients {
+            bench.ap.remove(client.individual()).unwrap();
+        }
+        let gone = |at: usize| format!("{at}: deauthentication 2, then its link's end");
+        assert_eq!(bench.steps(), format!("{}, {}", gone(0), gone(1)));
+        let then = bench.end_of(1, Delivered);
+        assert!(then.contains(&gone(2)), "{then}");
+    }
+}

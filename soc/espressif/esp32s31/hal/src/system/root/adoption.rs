@@ -93,6 +93,7 @@ pub struct HandedOver {
 pub(super) struct RuntimeResources {
     pub(super) clocks: Clocks,
     pub(super) kept: super::Kept,
+    pub(super) psram: crate::system::boot::PsramParts,
     pub(super) rights: super::ProgramRights,
     pub(super) console_events: Right<ConsoleEvents>,
     pub(super) table: Right<TableRight>,
@@ -238,6 +239,9 @@ pub struct Hardware {
     pub cycles: crate::system::cycles::CycleCounter,
     /// The flash's controllers' partitions, at rest, with the word of their clock.
     pub flash: FlashParts,
+    /// The PSRAM that the program runs from, as its bootstrap brought it up: who takes it out of its clocks
+    /// lends these to its driver, and runs from the SRAM meanwhile.
+    pub psram: crate::system::boot::PsramParts,
     /// The L1 caches' suspension and sync engine, at rest. The
     /// runtime calls neither; a probe reads the flash under it.
     pub cache: L1Cache,
@@ -282,6 +286,7 @@ impl Unadopted {
         let RuntimeResources {
             clocks,
             kept,
+            psram,
             rights,
             console_events,
             table,
@@ -357,6 +362,7 @@ impl Unadopted {
                     oer_portable_time_values::CounterRate::new(Clocks::HARTS),
                 ),
                 flash,
+                psram,
                 cache,
             },
         })

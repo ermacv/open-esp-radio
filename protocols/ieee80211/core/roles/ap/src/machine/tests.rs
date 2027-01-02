@@ -635,6 +635,10 @@ impl<'p> Bench<'p> {
                 }
                 Some(word)
             }
+            BssCommand::Closes(ticket) => {
+                self.ap.bss_ended(BssEnd::Closes(ticket), at(self.now));
+                Some("bss closes".to_string())
+            }
             BssCommand::Stop(_) => Some("bss stops".to_string()),
         }
     }

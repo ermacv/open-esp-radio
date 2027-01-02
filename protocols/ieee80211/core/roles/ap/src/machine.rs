@@ -520,7 +520,18 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
         whose: (TxTag<CLIENTS>, FrameTo<CLIENTS>),
         write: impl FnOnce(&mut [u8; AP_FRAME_CAPACITY]) -> Length<AP_FRAME_CAPACITY>,
     ) -> Result<Made<T, CLIENTS>, NotMade> {
+        self.kept_management(whose, Duration::ZERO, write)
+    }
+
+    /// The same of one that waits for a client that may sleep as long as `sleeps`.
+    fn kept_management(
+        &mut self,
+        whose: (TxTag<CLIENTS>, FrameTo<CLIENTS>),
+        sleeps: Duration,
+        write: impl FnOnce(&mut [u8; AP_FRAME_CAPACITY]) -> Length<AP_FRAME_CAPACITY>,
+    ) -> Result<Made<T, CLIENTS>, NotMade> {
         let order = self.order(FrameClass::Management, FrameProtection::Unprotected);
+        let order = order.kept(sleeps);
         self.courier.frame(whose, order, |place| Some(write(place)))
     }
 
@@ -540,11 +551,10 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
         &mut self,
         whose: (TxTag<CLIENTS>, FrameTo<CLIENTS>),
         to: IndividualAddress,
-        kind: ApPeerDisconnectKind,
-        reason: ReasonCode,
+        (kind, reason, sleeps): (ApPeerDisconnectKind, ReasonCode, Duration),
     ) -> Result<Made<T, CLIENTS>, NotMade> {
         let access_point = self.access_point();
-        self.management(whose, |place| {
+        self.kept_management(whose, sleeps, |place| {
             write_ap_peer_disconnect(place, access_point, to.get(), kind, reason, UNNUMBERED)
         })
     }
@@ -565,15 +575,16 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
         })
     }
 
-    /// A management frame under the client's pairwise key.
+    /// A management frame under the client's pairwise key, which waits for a client that may sleep as long as `sleeps`.
     fn protected<const B: usize>(
         &mut self,
         client: Index<CLIENTS>,
-        to: IndividualAddress,
+        (to, sleeps): (IndividualAddress, Duration),
         subtype: ApManagementSubtype,
         body: &[u8; B],
     ) -> Result<Made<T, CLIENTS>, NotMade> {
         let order = self.order(FrameClass::Management, FrameProtection::Protected);
+        let order = order.kept(sleeps);
         let frame = ApProtectedManagementFrame {
             subtype,
             access_point: self.access_point(),
@@ -591,7 +602,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
         &mut self,
         client: Index<CLIENTS>,
         to: IndividualAddress,
-        (kind, reason, under): (ApPeerDisconnectKind, ReasonCode, Under),
+        (kind, reason, under, sleeps): (ApPeerDisconnectKind, ReasonCode, Under, Duration),
     ) -> Result<Made<T, CLIENTS>, NotMade> {
         let whose = match under {
             Under::Nobody => (TxTag::Client(client), FrameTo::Nobodys),
@@ -602,10 +613,10 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
                     ApPeerDisconnectKind::Deauthentication => ApManagementSubtype::Deauthentication,
                 };
                 let reason = ReasonCodeField::of(reason).to_bytes();
-                return self.protected(client, to, subtype, &reason);
+                return self.protected(client, (to, sleeps), subtype, &reason);
             }
         };
-        self.disconnect(whose, to, kind, reason)
+        self.disconnect(whose, to, (kind, reason, sleeps))
     }
 
     /// An SA Query frame, which went with this.
@@ -617,7 +628,12 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
     ) -> Result<Made<T, CLIENTS>, NotMade> {
         let body = send.query.encode();
         send.went();
-        self.protected(client, to, ApManagementSubtype::Action, &body)
+        self.protected(
+            client,
+            (to, Duration::ZERO),
+            ApManagementSubtype::Action,
+            &body,
+        )
     }
 
     /// The message that `write` writes into its place, in an unprotected data frame: QoS Data to a
@@ -643,11 +659,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> Desk<'_, '_, T, K, CLIENTS> {
     ) -> Result<Made<T, CLIENTS>, NotMade> {
         let class = FrameClass::Eapol(EAPOL_PRIORITY, qos);
         let order = self.order(class, FrameProtection::Protected);
-        let order = FrameOrder {
-            until: order.until.saturating_add(sleeps),
-            ..order
-        };
-        self.eapol_of(client, (to, qos), order, write)
+        self.eapol_of(client, (to, qos), order.kept(sleeps), write)
     }
 
     fn eapol_of(
@@ -1007,6 +1019,11 @@ impl<
     /// that is on its way is not waited for: its answer says nothing any more, and [`Self::give`] waits for
     /// the right that it brings. [`ApNotice::Stopped`] is the end.
     ///
+    /// DEPARTURE: IEEE Std 802.11-2024, 11.2.3.6 has an access point keep a bufferable frame for a client that sleeps, and
+    /// 11.2.2 has a Deauthentication and a Disassociation among those. Of a network that stops none waits, by the owner's
+    /// word: the engine is told first that it closes ([`BssCommand::Closes`]), and the farewells go whether their clients
+    /// sleep. To wait would make each stop as long as a sleep.
+    ///
     /// # Errors
     ///
     /// No network runs, or it stops already.
@@ -1142,6 +1159,9 @@ impl<
                 }
             }
             // One that did not go is of a network that stops.
+            BssEnd::Closes(ticket) => {
+                let _: Option<()> = self.courier.closed(ticket);
+            }
             BssEnd::GroupKeyed(ticket, done, room) => {
                 if let Some(()) = self.courier.group_keyed(ticket, room)
                     && done == Done::Done
@@ -1536,7 +1556,7 @@ impl<
             // A run that did not come up is told of, and an idle one owes nothing.
             return match security.step(MayStart::No) {
                 Some(RunStep::Notify(notice)) => Owed::Act(Act::Notify(notice)),
-                Some(RunStep::Start(_)) | None => Owed::Nothing,
+                Some(RunStep::Start(_) | RunStep::Closes) | None => Owed::Nothing,
             };
         };
         let asked = members.protection(air.channel.get().width());
@@ -1549,6 +1569,7 @@ impl<
             Some(RunStep::Start(key)) => {
                 return Owed::command(courier.start(network.facts(config, offered, air), key));
             }
+            Some(RunStep::Closes) => return Owed::command(courier.closes()),
             Some(RunStep::Notify(notice)) => return Owed::Act(Act::Notify(notice)),
             None => {}
         }
@@ -1594,10 +1615,15 @@ impl<
         let group = serves.and_then(|serves| serves.group);
         // Of a network without the keys nothing is settled.
         let numbers = group.map_or(Numbers::Engines, |group| group.numbers);
-        let told = places.iter().filter(|place| place.is_told()).count();
+        // Those to whom something may wait in the engine for their waking.
+        let may_wait = Index::every().zip(places.iter());
+        let wait = may_wait
+            .filter(|(client, place)| place.may_wait(courier.ready(*client)))
+            .count();
         let telling = Telling {
             numbers,
-            another: if told < TOLD_AT_ONCE {
+            // Nobody is waited for in a network that stops.
+            another: if serves.is_none() || wait < WAIT_AT_ONCE {
                 Lies::Here
             } else {
                 Lies::Away
@@ -1647,10 +1673,16 @@ impl<
                     desk.management(whose, |place| response.write(place))
                 }
                 Say::Deauthentication(reason) => {
-                    desk.disconnect(whose, to, ApPeerDisconnectKind::Deauthentication, reason)
+                    let says = (
+                        ApPeerDisconnectKind::Deauthentication,
+                        reason,
+                        Duration::ZERO,
+                    );
+                    desk.disconnect(whose, to, says)
                 }
                 Say::Disassociation(reason) => {
-                    desk.disconnect(whose, to, ApPeerDisconnectKind::Disassociation, reason)
+                    let says = (ApPeerDisconnectKind::Disassociation, reason, Duration::ZERO);
+                    desk.disconnect(whose, to, says)
                 }
             });
         }
@@ -1663,11 +1695,11 @@ impl<
     }
 }
 
-/// How many blocks are left for who joins while clients are told of the group's key: a client that sleeps may keep a message
-/// waiting for its whole Listen Interval.
+/// How many blocks are left for who joins while clients are told of the group's key or of their end: one that sleeps may keep
+/// a frame waiting for its whole Listen Interval.
 const LEFT_TO_JOIN: usize = 2;
-/// How many clients are told of it at once.
-const TOLD_AT_ONCE: usize = GIVEN_FRAMES - LEFT_TO_JOIN;
+/// How many clients are told of either at once.
+const WAIT_AT_ONCE: usize = GIVEN_FRAMES - LEFT_TO_JOIN;
 
 /// What became of the clients at `places` since this was asked last, and whether the engine may change the group's key as far as they go.
 fn of_clients<const CLIENTS: usize>(places: &mut [Occupied<'_, Place>; CLIENTS]) -> (Ended, Knows) {
@@ -1992,12 +2024,13 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                 end.went();
                 Owed::word(desk.courier.unlink(client))
             }
-            // DEPARTURE: IEEE Std 802.11-2024, 11.2.3.6 has an access point keep a bufferable frame for a client that
-            // sleeps, and 11.2.2 has a Deauthentication and a Disassociation among those. Ours go at once, whether the
-            // client sleeps. Of a network that stops that is by the owner's word: to wait would make each stop as long as
-            // a sleep. One to a single client alone is to wait, and does not yet.
             Owes::Farewell(farewell) => {
-                let says = (farewell.kind, farewell.reason, farewell.under);
+                let says = (
+                    farewell.kind,
+                    farewell.reason,
+                    farewell.under,
+                    farewell.sleeps,
+                );
                 match desk.farewell(client, address, says) {
                     Ok(made) => {
                         let made = made.then(farewell.then());

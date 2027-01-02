@@ -1,6 +1,6 @@
 //! The count over frames made here, as the octets of a file.
 
-use crate::farewells::{Farewell, farewells};
+use crate::farewells::{Farewell, behind_a_waking, farewells, farewells_again};
 use crate::group_keys;
 use std::time::Duration;
 
@@ -993,6 +993,36 @@ fn a_farewell_is_told_by_its_reason_or_as_encrypted() {
             Farewell::Deauthentication(3),
             Farewell::Protected,
         ])
+    );
+    assert_eq!(
+        farewells_again(&file.octets, Eui48::new(ap), Eui48::new(client)),
+        Ok(1)
+    );
+}
+
+/// A farewell is told with the time since its receiver woke for it: of one that said that it slept, and once.
+#[test]
+fn a_farewell_is_set_against_its_receivers_waking() {
+    const SLEEPS: [u8; 2] = [0x48, 0x11];
+    const LISTENS: [u8; 2] = [0x48, 0x01];
+    const ENDS: [u8; 2] = [0xc0, 0];
+    let (ap, client) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+    let mut file = File::new();
+    for frame in [
+        between(LISTENS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+        between(SLEEPS, client, ap, &[]),
+        between(LISTENS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+        between([0xc0, 0x08], ap, client, &[2, 0]),
+        between(ENDS, ap, client, &[2, 0]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let behind = behind_a_waking(&file.octets, Eui48::new(ap), Eui48::new(client)).unwrap();
+    assert_eq!(
+        behind.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [false, true, false]
     );
 }
 

@@ -43,7 +43,7 @@ pub use oer_protocols_ieee80211_core_upper_mac::block_ack::{
 pub use oer_protocols_ieee80211_runtime::access_point_alone::{Handles, NetworkStands};
 /// The access point's handle and its watches. Each says what a wait that is let go leaves.
 pub use oer_protocols_ieee80211_runtime::handles::{
-    AccessPoint, ClientsWatch, NetworkWatch, ServeRefused, Unserved,
+    AccessPoint, ClientsWatch, NetworkWatch, RemoveRefused, ServeRefused, Unserved,
 };
 /// The secret of a network made of its password: the question, its answer and the end that asks.
 pub use oer_protocols_ieee80211_runtime::secret::{
