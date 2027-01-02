@@ -23,6 +23,7 @@ use crate::block::{Block, BlockRefused, Pool};
 use crate::dhcp::server::{Cast, Serves};
 use crate::dns::Looks;
 use crate::echo::{IcmpDrop, Owed};
+use crate::groups::Alert;
 use crate::groups::Hears;
 use crate::interface::is_unicast;
 use crate::loans::Lender;
@@ -481,6 +482,8 @@ impl<
         let known = match protocol {
             IpProtocol::UDP | IpProtocol::ICMP => true,
             IpProtocol::TCP => self.tcp.places() != 0,
+            // Where no socket hears a group, no router's query is for us.
+            IpProtocol::IGMP => heard,
             _ => false,
         };
         if !known {
@@ -509,6 +512,16 @@ impl<
             } else {
                 report(events, || NetEvent::BadSource);
             }
+            return None;
+        }
+        if protocol == IpProtocol::IGMP {
+            let alert = if Ipv4Header::alerts_routers(payload) {
+                Alert::Given
+            } else {
+                Alert::Missing
+            };
+            let message = packet.payload();
+            self.input_query(now, (destination, alert), message, events);
             return None;
         }
         if protocol == IpProtocol::ICMP {
@@ -617,6 +630,28 @@ impl<
             None => NetEvent::NoSocket,
         });
         None
+    }
+
+    /// A router's query of groups, or a word of another host to one.
+    #[cold]
+    #[inline(never)]
+    fn input_query(
+        &mut self,
+        now: Instant,
+        (destination, alert): (Ipv4Address, Alert),
+        message: &[u8],
+        events: &mut impl EventSink<NetEvent>,
+    ) {
+        if !Checksum::new().with(message).verifies() {
+            report(events, || NetEvent::Checksum);
+            return;
+        }
+        let read = self
+            .groups
+            .input(now, destination, alert, message, &mut self.serial);
+        if let Err(why) = read {
+            report(events, || NetEvent::Query(why));
+        }
     }
 
     /// A TCP segment from another host to our own address.

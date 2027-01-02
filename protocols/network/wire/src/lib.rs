@@ -1,7 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! VLAN, ARP, IP addresses and headers, ICMP echo, UDP headers, TCP
+//! VLAN, ARP, IP addresses and headers, ICMP echo, IGMP, UDP headers, TCP
 //! headers and options, DHCP messages, DNS questions and answers, and the
 //! Internet checksum.
 //!
@@ -17,6 +17,7 @@ pub mod checksum;
 pub mod dhcp;
 pub mod dns;
 pub mod icmp;
+pub mod igmp;
 pub mod ip;
 pub mod tcp;
 pub mod transport;

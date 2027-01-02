@@ -38,6 +38,7 @@ use oer_protocols_network_wire::ip::IPV4_HEADER_LEN;
 use oer_protocols_network_wire::transport::UDP_HEADER_LEN;
 
 use crate::interface::{Ipv4, PrefixLength, is_unicast};
+use crate::random::Random;
 use crate::serial::{Serial, Serials};
 
 /// The first wait for an OFFER: a first DISCOVER can reach an access point
@@ -318,30 +319,6 @@ impl Outgoing {
     }
 }
 
-/// SplitMix64: the client's transaction identifiers and jitter. Any seed
-/// works, zero too.
-#[derive(Clone, Copy, Debug)]
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// `wait` less up to a quarter of it: the draw's high half scales the
-    /// quarter, so no 64-bit division runs.
-    fn jitter(&mut self, wait: Duration) -> Duration {
-        let quarter = wait.divided::<4>().record_micros();
-        let draw = u32::try_from(self.next() >> 32).unwrap_or(0);
-        let less = u64::from(draw).saturating_mul(u64::from(quarter)) >> 32;
-        wait.saturating_sub(Duration::from_micros(less))
-    }
-}
-
 /// What a phase that sends waits for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Turn {
@@ -482,7 +459,7 @@ const fn owe(serial: &mut Serials) -> Turn {
 
 impl Client {
     pub(crate) fn new(hardware: Eui48, mtu: Mtu, seed: u64) -> Self {
-        let mut random = Random(seed);
+        let mut random = Random::of(seed);
         let xid = xid(&mut random);
         Self {
             hardware,
