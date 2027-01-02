@@ -84,6 +84,8 @@ pub struct Last {
     pub alarms: u16,
     /// The least and the most that one came from the end of its sleep, before or behind, in microseconds.
     pub alarm_after_us: Option<[u32; 2]>,
+    /// Hart 1's count ahead of the last sleep, right behind it, and two milliseconds later.
+    pub second: [u32; 3],
 }
 
 /// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the

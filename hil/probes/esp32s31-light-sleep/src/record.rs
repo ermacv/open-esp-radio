@@ -33,6 +33,7 @@ struct Words {
     given: u32,
     alarms: u32,
     alarm_after: [u32; 2],
+    second: [u32; 3],
 }
 
 const WOKE: u32 = 1;
@@ -66,6 +67,7 @@ impl Kept {
                 given: 0,
                 alarms: 0,
                 alarm_after: [u32::MAX, 0],
+                second: [0; 3],
             },
         );
         Some(Self(words))
@@ -82,6 +84,11 @@ impl Kept {
     pub fn back(&mut self, pll: u32, given: u32) {
         write_volatile(&mut self.0.pll, pll);
         write_volatile(&mut self.0.given, given);
+    }
+
+    /// Hart 1's count ahead of a sleep, behind it, and two milliseconds later.
+    pub fn second(&mut self, counts: [u32; 3]) {
+        write_volatile(&mut self.0.second, counts);
     }
 
     /// The alarm came `times`, the last time `after` microseconds behind the sleep's end.
@@ -163,6 +170,7 @@ pub fn last() -> Record {
             given_us: words.given,
             alarms: count(words.alarms),
             alarm_after_us: (words.alarms > 0).then_some(words.alarm_after),
+            second: words.second,
         }),
     }
 }

@@ -27,6 +27,16 @@ const TURNS: usize = 3;
 
 const CASES: &[Case] = &[
     Case {
+        name: "h1-the-other-hart-goes-on",
+        within: Duration::from_secs(120),
+        run: |cx| wakes(cx, How::Deep, &[(1, 1_000), (20, 100)]),
+    },
+    Case {
+        name: "h1-shallow",
+        within: Duration::from_secs(120),
+        run: |cx| wakes(cx, How::Shallow, &[(1, 1_000)]),
+    },
+    Case {
         name: "the-way-home",
         within: Duration::from_secs(180),
         run: way_home,

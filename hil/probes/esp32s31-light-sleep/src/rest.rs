@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_hal::{
         boot::{BootClockTree, RunningClocks},
         cores::Cores,
         radio_parts::RadioParts,
-        root::{Hart1Parts, SlowClockParts},
+        root::SlowClockParts,
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
@@ -132,8 +132,6 @@ pub struct By {
     pub slow_clock: SlowClockParts,
     /// The slow clock's counter lies in its group.
     pub timer_group: ShutAlarm0,
-    /// Hart 1 was never started.
-    pub hart1: Hart1Parts,
     /// The system timer's load.
     pub enables: Enables,
     pub late: Late,
@@ -195,12 +193,12 @@ impl Owners {
                             radio: lent.parts,
                             psram: lent.psram,
                             cache: lent.cache,
-                            hart1: &by.hart1,
                             timer: &mut by.enables,
                             registers: &mut by.registers,
                             slow_clock: &mut by.slow_clock,
                             timer_group: &mut by.timer_group,
                         };
+                        let before = crate::second::turns();
                         let ended = light_sleep::sleep(
                             lent_to_it,
                             of(sleep),
@@ -209,6 +207,7 @@ impl Owners {
                             memory_without_clock,
                         );
                         let awake = by.late.clock.count();
+                        let behind = crate::second::turns();
                         let (outcome, reference, pll, rate, given) = match ended {
                             light_sleep::Ended::Up {
                                 outcome,
@@ -234,6 +233,7 @@ impl Owners {
                         waited(timer, BETWEEN).await;
                         let (times, after) = by.late.came(awake);
                         kept.alarmed(times, after);
+                        kept.second([before, behind, crate::second::turns()]);
                     }
                 }
             }

@@ -12,6 +12,8 @@ mod record;
 #[cfg(target_arch = "riscv32")]
 mod rest;
 #[cfg(target_arch = "riscv32")]
+mod second;
+#[cfg(target_arch = "riscv32")]
 mod voltage;
 #[cfg(not(target_arch = "riscv32"))]
 fn main() {}

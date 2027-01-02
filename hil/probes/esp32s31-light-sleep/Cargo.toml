@@ -18,6 +18,7 @@ oer-hil-agent = { path = "../../agent" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
 oer-portable-machine-riscv = { path = "../../../portable/machine/riscv" }
 oer-portable-memory-hand-over = { path = "../../../portable/memory/hand-over" }
+oer-portable-memory-uncached = { path = "../../../portable/memory/uncached" }
 oer-portable-memory-placement = { path = "../../../portable/memory/placement" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
@@ -48,4 +49,4 @@ workspace = true
 # The console speaks the HIL protocol: the verdict is `cargo hil run light-sleep`'s.
 console = "hil"
 # The PSRAM loses its clocks under the code of this hart, whose stack lies apart from it.
-harts = { boot = { stack = { region = "sram" } } }
+harts = { boot = { stack = { region = "sram" } }, 1 = { stack = { region = "sram" } } }

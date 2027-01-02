@@ -21,7 +21,7 @@ use oer_soc_espressif_esp32s31_hal::{
     system::{
         boot::{BootClockTree, CpuProfile},
         radio_parts::RadioParts,
-        root::{Hart1Parts, SlowClockParts},
+        root::SlowClockParts,
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reference160Open;
@@ -46,7 +46,6 @@ pub struct Owners<'a> {
     pub radio: &'a mut RadioParts,
     pub psram: &'a mut Psram,
     pub cache: &'a mut L1Cache,
-    pub hart1: &'a Hart1Parts,
     /// The system timer's load.
     pub timer: &'a mut Enables,
     /// The power unit's words of a sleep, and the LP timer's.
@@ -126,7 +125,6 @@ pub fn sleep<K: Clock>(
             radio,
             psram,
             cache,
-            hart1: _,
             timer,
             registers,
             slow_clock,

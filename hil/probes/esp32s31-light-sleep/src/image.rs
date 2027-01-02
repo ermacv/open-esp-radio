@@ -21,6 +21,7 @@ use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::{
     console::{self, Device},
     platform::Entropy,
+    secondary::Wake1,
     start::{Alarm0, Chip, First, Last, StartFault, Time, Timer, Wake0},
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
@@ -45,6 +46,7 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     /// An alarm beside the executor's, for a sleep that it falls due in.
     late: LateAlarm = late::Part => late::came, line 43, context app, hart 0, Hardware;
+    wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
 }
 
 /// The console's state: only the console's future touches it.
@@ -63,6 +65,12 @@ type Asks = WakingSpscQueue<Ask, 1, Notify, Notify>;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
 static PATTERN: Place<Next<Next<First>>, Pattern> = Place::new([0; service::PATTERN_WORDS]);
 
+oer_soc_espressif_esp32s31_composition::second!(Second: () => second, table InterruptTable);
+
+fn second(_: &mut oer_soc_espressif_esp32s31_composition::secondary::OnHart1<'_, Second>, (): ()) {
+    crate::second::count()
+}
+
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
 fn main(chip: Chip) -> ! {
@@ -73,7 +81,7 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, hart, hart1) = chip.adopt_with_hart1_held(InterruptTable)?;
+    let (chip, irq, hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
         wake,
         console_usb,
@@ -94,6 +102,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
     );
     late.open_for_good(&hart.on_hart());
+    // It counts for good.
+    drop(hart1.run(()));
     let mut watchdog = chip.watchdogs.rtc;
     // A sleep that nothing ends is ended by it.
     watchdog.count_in_sleep();
@@ -113,7 +123,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             registers: chip.sleep,
             slow_clock: chip.slow_clock,
             timer_group: chip.timg0_alarm,
-            hart1,
             enables: time.enables,
             late: Late {
                 target: time.alarm1.target,
