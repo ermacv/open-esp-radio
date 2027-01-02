@@ -23,9 +23,9 @@ oer-build-image-build = { path = "../../../../build/image/build" }
 oer-build-image-report = { path = "../../../../build/image/report" }
 oer-build-repository-checkout = { path = "../../../../build/repository/checkout" }
 oer-build-repository-toolchain = { path = "../../../../build/repository/toolchain" }
-oer-os-command-line = { path = "../../../../os/command-line" }
-oer-os-files = { path = "../../../../os/files" }
-oer-os-process = { path = "../../../../os/process" }
+oer-host-os-command-line = { path = "../../../../host-os/command-line" }
+oer-host-os-files = { path = "../../../../host-os/files" }
+oer-host-os-process = { path = "../../../../host-os/process" }
 oer-portable-values-address-space = { path = "../../../../portable/values/address-space" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-ip-espressif-wifi-mac-model = { path = "../../../../ip/espressif/wifi-mac/model", features = ["test-support"] }

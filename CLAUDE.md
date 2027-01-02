@@ -549,9 +549,9 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   <dir>`, and for a unit `cargo registers unit --path ip/<vendor>/<unit>
   --print <dir>`, write them into a directory for a review to diff; the printed
   PAC is 18 MB, so it is grepped, never read whole. The family's link rows
-  (`[link]` of `soc/espressif/family/facts/layers/family.toml`) are the one source of
+  (`[link]` of `soc/espressif/family/decisions/layers/link.toml`) are the one source of
   every input section name the code writes but two, each its own macro's:
-  `#[hot]`'s, which is `oer-portable-memory-hot`'s, and that of the text of a
+  `#[uncached]`'s, which is `oer-portable-memory-uncached`'s, and that of the text of a
   line, which is `oer-protocols-host-link-line`'s. What a tool extracts from a vendor's files lies
   under `target/`, made by the tool that reads it; what it is made from is
   named in the tree once, by its pin or by the tool's README. In the tree stay
@@ -613,7 +613,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   this rule: what each root, group and word means, units and recipes, and the
   known deviations with what ends each. This half:
   - The order of the roots is `portable`, `ip`, `protocols`, `soc`, `oer`,
-    `examples`, `os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
+    `examples`, `host-os`, `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A
     package uses its own root and those before it, in its tests too (but for
     the runner of compile-fail cases, `tools/test/ui-cases`), and no code of a
     chip, that of `hil/` among it, uses the computer's.

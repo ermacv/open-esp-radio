@@ -296,7 +296,7 @@ const LINE: usize = oer_ip_espressif_cache_block::LINE_BYTES as usize;
 
 /// Where the PSRAM begins, where the program ends in it and where it ends.
 fn places() -> Option<(u32, u32, u32)> {
-    let psram = oer_soc_espressif_esp32s31_platform_layout::LAYOUT.psram;
+    let psram = oer_soc_espressif_esp32s31_layout::LAYOUT.psram;
     let program = u32::try_from(sections().bss.end.checked_next_multiple_of(LINE)?).ok()?;
     let (begin, end) = (psram.origin(), psram.end());
     // The copy of the program fits behind it, and leaves the last look its memory.

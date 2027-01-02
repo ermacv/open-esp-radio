@@ -277,7 +277,7 @@ pub fn of_block(block: &BlockType) -> Result<String, Error> {
 pub fn render_into(units: &[PathBuf], out: &Path) -> Result<Vec<PathBuf>, Error> {
     let mut text = String::new();
     for directory in units {
-        let unit = Unit::load(&oer_os_files::Host, directory)?;
+        let unit = Unit::load(&oer_host_os_files::Host, directory)?;
         text.push_str(&of_block(unit.block())?);
     }
     let path = out.join("words.rs");

@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::Duration;
 
 use oer_hil_host_echo::link::{LASTS, OCTETS, counted, io, mbit, opens, paced, spread};
-use oer_hil_host_echo::traffic::{self, ECHO};
+use oer_hil_host_echo::traffic::{self, ECHO, Flowed};
 use oer_hil_host_harness::{Case, Cx, Failure, Group, Guest, Main, Scenario, check};
 use oer_lab_records::router::{HeBasicSet, RouterChannelWidth, RouterFormat, RouterSecurity};
 use serde_json::{Value, json};
@@ -202,17 +202,17 @@ impl<'c, 'a> Station<'c, 'a> {
         &mut self,
         row: &str,
         way: &str,
-        host: impl FnOnce((Ipv4Addr, u16)) -> Result<(u64, Duration), Failure>,
+        host: impl FnOnce((Ipv4Addr, u16)) -> Result<Flowed, Failure>,
     ) -> Result<(), Failure> {
         let ms = LASTS.as_millis();
         self.guest.ask(&format!("GO {way} {ms}"), ANSWERS)?;
         // Its task listens before who connects to it.
         std::thread::sleep(Duration::from_millis(500));
-        let (octets, whole) = host((self.joined.address, PORT))?;
+        let went = host((self.joined.address, PORT))?;
         let moved = self.ended()?;
         let told = json!({
-            "octets_of_the_host": octets,
-            "mbit_per_s_by_the_host": mbit(octets, whole.as_micros()),
+            "octets_of_the_host": went.octets,
+            "mbit_per_s_by_the_host": mbit(went.octets, went.whole.as_micros()),
         });
         self.tells(row, &moved, told)
     }

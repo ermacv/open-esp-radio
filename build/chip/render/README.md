@@ -22,18 +22,17 @@ it.
 - `script`: a chip's linker scripts, each stage's entry (`runtime.x`,
   `bootstrap.x`) and its module's part (`module.x`: the PSRAM of the part it carries, and
   no ROM symbol), from the facts' regions and the family's link rows (`[link]`
-  of `soc/espressif/family/facts/layers/family.toml`), rendered by the engine
+  of `soc/espressif/family/decisions/layers/link.toml`), rendered by the engine
   (`oer-build-link-script`). Every line names the fact and the file it
   comes from; what follows from the rows (a span's bounds, a copy's step,
   each stack's place and checks, the DMA storage off its region's origin) is
   derived here, and the engine checks the entries
-  with the parts an image may add;
-- `parts`: an image's two parts of the runtime's link, which the runtime's
-  entry includes before its own sections: `image.x` (the hot levels the
-  image takes, the same in every link of it) and `link.x` (each hart's
+  with the part that a link adds;
+- `parts`: a link's part of the runtime's script, which the runtime's
+  entry includes before its own sections: `link.x` (each hart's
   stack sizes and guards, the sections the first link's analysis found
-  strict, each selected from its file), both from the family's
-  `[[link.inserts]]` rows. The image linker writes them before each link;
+  strict, each selected from its file, from the family's
+  `[[link.inserts]]` rows). The image linker writes it before each link;
 - `link`: the links of a chip's staged images. `configure_runtime` and
   `configure_bootstrap` are the one line of a build script that links a
   binary: they hand the linker the stage's rendered entry and the
@@ -47,7 +46,7 @@ it.
 - `tracked_layout`: a chip's `LAYOUT` (`oer-soc-espressif-family-contracts-layout`), from
   its facts and its stack policy's analysis placeholders
   `analysis_stack_bytes` and `analysis_isr_stack_bytes`
-  (`soc/<vendor>/<id>/facts/stack.toml`), which its layout crate's build writes;
+  (`soc/<vendor>/<id>/decisions/stack.toml`), which its layout crate's build writes;
 - `vectors`, over the model's `Vectors`: the staged runtime's typed Rust vector-table rows and opaque
   entry-address declarations, every used hart's assembly line entries
   (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),

@@ -344,8 +344,6 @@ pub struct LinkSymbols {
     pub payload_crc32: String,
     /// The word of the name of an image's table of texts.
     pub texts_name: String,
-    /// The two marks round the marked hot functions of the levels that an image does not take.
-    pub hot_left: [String; 2],
     /// The end of what the bootstrap's image has in the flash's window.
     pub flash_end: String,
     /// The table of the ends of each span of the runtime's code.
@@ -404,9 +402,6 @@ pub enum Carries {
     StrictData,
     /// The zero-filled data it reaches.
     StrictZeroed,
-    /// The hot levels the image takes (`oer-portable-memory-hot`): one section a
-    /// level, `{level}` in its name.
-    HotLevels,
 }
 
 /// An output section of the runtime an image's link adds after `after`,
@@ -419,9 +414,6 @@ pub struct Insert {
     pub name: String,
     pub carries: Carries,
 }
-
-/// The placeholder of a hot section's level in its name.
-pub const LEVEL: &str = "{level}";
 
 impl Link {
     /// The output sections of `image`, in its script's order.
@@ -634,10 +626,6 @@ impl Layout {
             if !closed {
                 return Err(format!("{name}: `{}` ends its span", insert.after).into());
             }
-            let levels = insert.name.contains(LEVEL);
-            if levels != (insert.carries == Carries::HotLevels) {
-                return Err(format!("{name}: `{LEVEL}` names the hot levels alone").into());
-            }
         }
         Ok(())
     }
@@ -698,8 +686,8 @@ pub fn check(sections: &[Section]) -> Result<()> {
 /// The family layer's spans and link rows, which every chip shares: what a
 /// build that names no chip (the layout crate's) generates from.
 pub fn family() -> Result<Layout> {
-    const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
-    let text = crate::tracked::text(FAMILY).ok_or("the family layer is tracked")?;
+    const FAMILY: &str = crate::LINK_ROWS;
+    let text = crate::tracked::text(FAMILY).ok_or("the link's rows are tracked")?;
     let mut table: Table = toml::from_str(text).map_err(|error| format!("{FAMILY}: {error}"))?;
     let sections = table
         .remove("sections")

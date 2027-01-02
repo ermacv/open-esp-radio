@@ -466,7 +466,6 @@ fn site(at: u32, bytes: u32) -> CopySite {
         source: Vec::new(),
         roots: Vec::new(),
         repeated: Repeated::No,
-        hot: None,
     }
 }
 

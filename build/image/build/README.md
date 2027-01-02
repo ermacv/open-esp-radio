@@ -203,13 +203,6 @@ The chip profile's boot kind selects the pipeline:
 | `staged` (esp32s31) | `staged` | The ROM-readable DIO bootloader from the `espflash` library's resources, the partition table the image pipeline writes from the vendor SDK's rows, the `ota_0` selection |
 | `esp-idf-bootloader` (an ESP-IDF catalog image) | `esp_idf` | The catalog project's own bootloader and partition table, built against the pinned ESP-IDF (`esp_idf::catalog`, `esp_idf::idf`); its `flasher_args.json` must place them where the chip's boot chain reads them; the ROM is the chip profile's, or for an ESP-IDF peer chip without a profile (`esp32c5`) its `soc/<vendor>/<soc>/facts/peer.toml` |
 
-An application package names the highest hot level it takes,
-`[package.metadata.open-radio] hot = N` (1 to 3, the levels `#[hot(N)]`
-takes; absent, none). A probe declares it the same way. The pipeline
-passes it to the image linker, which places those levels in SRAM
-([placement and stacks](../linker/README.md#placement-and-stacks)); the image's
-record (`report.json`) gives each level's bytes as the section `.hot.<N>.text`.
-
 A probe says `[package.metadata.open-radio] flash-window = "open"` where its program reads the
 flash's window. Without the key, and in every example and every image of a scenario, whose build
 refuses it, the window is closed to the program on every hart: the program lies in the PSRAM and has nothing
@@ -280,7 +273,7 @@ selected the second link is the first. A cached runtime link is reused only when
 in `strict-placement.toml` matches the final ELF, image linker, specification
 and analysis inputs, and `link.x` selects exactly
 the placement record's sections. A link Cargo reports Fresh runs no linker: the record
-and parts (`image.x`, `link.x`) the last build left in the output, read before the build
+and the part (`link.x`) the last build left in the output, read before the build
 empties it, are validated and written into the output again. Only a
 mismatch invalidates the runtime package through Cargo and rebuilds it once;
 dependencies remain cached. A second mismatch fails the build. The bootstrap
@@ -289,7 +282,7 @@ always runs before encoding. The existing interrupt check remains final.
 
 `cargo fw probe <package>` supplies the same specification, with the harts
 the probe declares, and uses the same fingerprint check and single rebuild. It keeps `image-linker.toml`,
-the two parts (`image.x`, `link.x`) and `strict-placement.toml` in
+`link.x` and `strict-placement.toml` in
 `target/fw/probes/<package>/`; compilation stays in the separate
 `target/fw-probe/` cache with `cfg(oer_probe)`. Cargo's executable artifacts,
 including Fresh binaries, identify which linked ELFs carry the runtime
@@ -370,7 +363,7 @@ bootstrap jumps. An image whose `.text` runs where it is loaded has no such sect
 The sections lie behind the DMA memory in the SRAM, in the order of the link's rows. What does not fit
 fails the link by the region's overflow, and the image linker names the sections that the image put
 there. The checks hold each section to the place that the image gave it. Strict code and its tables need no copy of
-their own in a section that lies in the SRAM: `runtime-hot-reach.txt` says which of them lie there by
+their own in a section that lies in the SRAM: `runtime-sram-reach.txt` says which of them lie there by
 the image's word alone, with the octets of the code, since an image that takes the word back gets them
 into its strict sections.
 
@@ -438,7 +431,7 @@ The separate frame reports list counts, current frames, ceilings, spare bytes
 and reasons, including warnings or configuration errors. This report changes no compiler
 flags, frame coverage, IRQ guards, stack allocations or stack bounds.
 
-The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml`, one for
+The policy is a chip's `soc/<vendor>/<soc>/decisions/stack.toml`, one for
 every image. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that
@@ -622,8 +615,7 @@ Each image has its record as a page too, `report.html`: no script, nothing loade
 what calls for attention, computed from the record alone (`build/image/report/src/attention.rs`): what is
 to be mended (a gate that does not pass, a panic by its function, a warning), what stands at nine tenths
 of its limit or more, and the three largest copies in a loop of a level's task, frames, futures and
-functions. It has every copy of 128 octets and more with its line, and every function marked `#[hot]`
-with its place. `cargo fw` writes the page to begin with, `target/fw/index.html`, over the images that
+functions. It has every copy of 128 octets and more with its line. `cargo fw` writes the page to begin with, `target/fw/index.html`, over the images that
 lie there at both levels, with how much of each is to be mended and near its limit, the size, the memory,
 the gates and the commit, and the page of the passes. Each page fits a screen of 360 px: a row of a table
 is a block there, and a name that is shortened is whole under a touch.
@@ -685,7 +677,7 @@ name their stacks and pin their ROM inputs.
 ## Exclusion
 
 Build exclusion has one mechanism, the foundation's file lock
-(`oer_os_process::lock::FileLock`, shared or exclusive): one build at a
+(`oer_host_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
 build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build

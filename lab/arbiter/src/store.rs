@@ -7,8 +7,8 @@ use std::{
 };
 
 use crate::history;
+use oer_host_os_files::{FileSystem, jsonl::Durability};
 use oer_lab_records::history::LeaseRecord;
-use oer_os_files::{FileSystem, jsonl::Durability};
 
 /// One stand per host: the service keeps its records in this directory of
 /// its file system.
@@ -43,7 +43,7 @@ impl Arbiter {
     /// from the `stand.toml` beside it.
     pub fn at(fs: Arc<dyn FileSystem>, directory: impl Into<PathBuf>) -> crate::Result<Self> {
         let directory = directory.into();
-        oer_os_files::create_directories(&*fs, &directory, Durability::Cached)?;
+        oer_host_os_files::create_directories(&*fs, &directory, Durability::Cached)?;
         Ok(Self {
             fs,
             stand_file: directory.join("stand.toml"),

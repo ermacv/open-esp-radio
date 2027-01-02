@@ -13,12 +13,12 @@ pub fn binary(root: &Path, name: &str) -> PathBuf {
 
 /// Build `package`'s binary `name` with [`PROFILE`] and return its path.
 pub fn build(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     package: &str,
     name: &str,
 ) -> crate::Result<PathBuf> {
-    oer_os_process::run(
+    oer_host_os_process::run(
         parent,
         crate::cargo_in(parent, root).args([
             "build",

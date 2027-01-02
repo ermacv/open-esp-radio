@@ -36,7 +36,7 @@ impl Shown {
             name,
             began: Instant::now(),
             told: None,
-            live: oer_os_process::terminal::columns().map(|_| Live {
+            live: oer_host_os_process::terminal::columns().map(|_| Live {
                 turn: 0,
                 drawn: None,
             }),
@@ -71,7 +71,7 @@ impl Shown {
                 now.saturating_duration_since(self.began),
                 now.saturating_duration_since(*told),
             ),
-            oer_os_process::terminal::columns().unwrap_or(LEAST),
+            oer_host_os_process::terminal::columns().unwrap_or(LEAST),
         );
         live.turn = live.turn.wrapping_add(1);
         live.drawn = Some(now);

@@ -43,12 +43,12 @@ const POLL: Duration = Duration::from_millis(50);
 /// The stand's drivers; the programs they run (`uhubctl`, OpenOCD, `ssh`)
 /// start under `parent`.
 pub struct StandDrivers {
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     /// The file system the stand file, the receipts and the inventory's
     /// sysfs are read in and the device cache is written in. A board's
     /// recorded chip is read, and its ports enumerated, on the host
     /// (`oer_board_device::devices`).
-    fs: Arc<dyn oer_os_files::FileSystem>,
+    fs: Arc<dyn oer_host_os_files::FileSystem>,
     /// The repository the service was built from: the chip profiles.
     root: PathBuf,
     stand_file: PathBuf,
@@ -124,8 +124,8 @@ fn text(error: impl std::fmt::Display) -> String {
 
 impl StandDrivers {
     pub fn new(
-        parent: oer_os_process::Parent,
-        fs: Arc<dyn oer_os_files::FileSystem>,
+        parent: oer_host_os_process::Parent,
+        fs: Arc<dyn oer_host_os_files::FileSystem>,
         root: PathBuf,
         stand_file: PathBuf,
         journal: Journal,
@@ -228,8 +228,8 @@ impl StandDrivers {
     /// The chip of every attached board, its ROM asked when no earlier
     /// answer is known, on each board's turn.
     fn detect(&self, stop: &AtomicBool) -> Result<serde_json::Value> {
-        let chips =
-            oer_build_chip_profile::Profile::all(&oer_os_files::Host, &self.root).map_err(text)?;
+        let chips = oer_build_chip_profile::Profile::all(&oer_host_os_files::Host, &self.root)
+            .map_err(text)?;
         let mut found = Vec::new();
         for device in oer_board_device::devices().map_err(text)? {
             let mac = device.mac.to_string();
@@ -267,7 +267,7 @@ impl StandDrivers {
         skip_carried: bool,
     ) -> Result<serde_json::Value> {
         let bundle =
-            oer_build_image_bundle::ImageBundle::load(&oer_os_files::Host, Path::new(bundle))
+            oer_build_image_bundle::ImageBundle::load(&oer_host_os_files::Host, Path::new(bundle))
                 .map_err(text)?;
         let store = self.store()?;
         if skip_carried && let Some(receipt) = board.carries(&store, &bundle).map_err(text)? {
@@ -521,7 +521,7 @@ impl Drivers for StandDrivers {
                 let (board, _turn) = self.board(board, claims, &stop)?;
                 let board = self.profiled(board)?;
                 let bundle = oer_build_image_bundle::ImageBundle::load(
-                    &oer_os_files::Host,
+                    &oer_host_os_files::Host,
                     Path::new(bundle),
                 )
                 .map_err(text)?;
@@ -891,7 +891,7 @@ fn air_refusal(operation: &Operation, claims: &[Claim]) -> Option<String> {
 /// board's `power` then names) and the sysfs USB device directory
 /// `devices`.
 fn inventory(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     stand: Option<&Stand>,
     report: std::result::Result<&[oer_lab_model::hubs::HubStatus], &str>,
     devices: &Path,

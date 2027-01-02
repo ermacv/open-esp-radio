@@ -68,12 +68,12 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     TxQueue, TxQueuePlace, TxTypes, ValueCommand, data::Sealed,
 };
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
+use oer_protocols_ieee80211_transmit_book::{
+    Block, Book, BuffersHome, Chain, Port as BookPort, Room,
+};
 use oer_protocols_ieee80211_wire::{ccmp::GroupKeyId, channel::Channel};
 use oer_protocols_radio_regulatory::PowerLimits;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    Block, Book, BuffersHome, Chain, Port as BookPort, Room,
-};
 
 pub mod radio;
 
@@ -401,7 +401,7 @@ impl<
         served.came();
     }
 
-    #[oer_portable_memory_hot::uncached]
+    #[oer_portable_memory_uncached::uncached]
     fn has_work(&mut self, served: Option<&mut Self::Serving>, cx: &Context<'_>) -> Signal {
         // Who waits for a buffer that came home: a unit without a place, and of a radio that does not
         // run whoever waits for all of its memory. A ring that stands without a spare waits for a
@@ -440,12 +440,12 @@ impl<
         self.staging.waits(cx);
     }
 
-    #[oer_portable_memory_hot::uncached]
+    #[oer_portable_memory_uncached::uncached]
     fn stands(&mut self, served: &mut Self::Serving) -> Signal {
         served.wants_place()
     }
 
-    #[oer_portable_memory_hot::uncached]
+    #[oer_portable_memory_uncached::uncached]
     fn open(&mut self, served: Option<&mut Self::Serving>) -> usize {
         let (freed, up) = self.staging.open(&mut self.ends);
         if let (Some(served), Up::Something) = (served, up) {
@@ -459,7 +459,7 @@ impl<
         self.staging.joined_units()
     }
 
-    #[oer_portable_memory_hot::uncached]
+    #[oer_portable_memory_uncached::uncached]
     fn service(
         &mut self,
         served: &mut Self::Serving,
@@ -501,7 +501,7 @@ impl<
         self.staging.lend(&self.arena, place, held)
     }
 
-    #[oer_portable_memory_hot::uncached]
+    #[oer_portable_memory_uncached::uncached]
     fn close(&mut self, served: Option<&mut Self::Serving>, back: PlaceSet) -> Rest {
         let (rest, up) = self.staging.close(&mut self.ends, back);
         let left = match (served, up) {

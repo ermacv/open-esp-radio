@@ -49,7 +49,7 @@ use oer_build_image_stack::{
     Analysis, Bound, Dwarf, Function, Reason, Resolutions, analyze, image_resolutions, read_debug,
     stack_sizes,
 };
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 pub use coverage::{Coverage, CoverageCategory, CoveragePolicy, CoverageReview};
 use oer_build_chip_profile::policy::{StackBounds, StackPolicy};
@@ -73,14 +73,14 @@ pub fn bound_state(bytes: Option<Offset>, nesting: bool) -> String {
 /// holds the image, its inputs and its reports.
 #[derive(Clone, Copy)]
 pub struct Environment<'a> {
-    pub fs: &'a dyn oer_os_files::FileSystem,
+    pub fs: &'a dyn oer_host_os_files::FileSystem,
 }
 
 /// Bound the runtime `image`'s task stacks, write their reports into
 /// `output`, then check them and the frame coverage under `policy` and the
 /// chip's `reviews`; returns the warnings they passed with.
 pub fn audit_runtime_stacks(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     reviews: &CoveragePolicy,
     image: &Image,
     policy: &StackPolicy,
@@ -106,7 +106,7 @@ pub fn audit_runtime_stacks(
 /// `output`, then check it under `policy`. Returns the warnings it passed
 /// with; `None` when the policy names no bootstrap stack.
 pub fn audit_bootstrap_stack(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     reviews: &CoveragePolicy,
     image: &Image,
     policy: &StackPolicy,
@@ -140,7 +140,7 @@ pub fn audit_bootstrap_stack(
 /// stacks', their reachability and their profiles. A profile that cannot be
 /// read is a warning, returned.
 fn write_reports(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     image: &Image,
     policy: &StackPolicy,
     audit: &StackAudit,
@@ -274,7 +274,7 @@ impl Image {
     /// `stage` names the roots the image is checked to hold.
     pub fn read(
         parent: Parent,
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         root: &Path,
         profile: &oer_build_chip_profile::Profile,
         elf: &Path,
@@ -287,7 +287,7 @@ impl Image {
             profile,
             elf,
             link,
-            &mut oer_os_files::inputs::Inputs::default(),
+            &mut oer_host_os_files::inputs::Inputs::default(),
         )
     }
 
@@ -295,12 +295,12 @@ impl Image {
     /// after the final link, since placement can change its first-pass bytes.
     pub fn read_with_inputs(
         parent: Parent,
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         root: &Path,
         profile: &oer_build_chip_profile::Profile,
         elf: &Path,
         link: Link<'_>,
-        inputs: &mut oer_os_files::inputs::Inputs,
+        inputs: &mut oer_host_os_files::inputs::Inputs,
     ) -> Result<Self> {
         let elf = fs
             .read(elf)
@@ -325,7 +325,7 @@ impl Image {
     /// [`Self::read`] of the ELF bytes `elf`.
     pub fn of_bytes(
         parent: Parent,
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         root: &Path,
         profile: &oer_build_chip_profile::Profile,
         elf: Vec<u8>,
@@ -338,18 +338,18 @@ impl Image {
             profile,
             elf,
             link,
-            &mut oer_os_files::inputs::Inputs::default(),
+            &mut oer_host_os_files::inputs::Inputs::default(),
         )
     }
 
     fn of_bytes_with_inputs(
         parent: Parent,
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         root: &Path,
         profile: &oer_build_chip_profile::Profile,
         elf: Vec<u8>,
         link: Link<'_>,
-        inputs: &mut oer_os_files::inputs::Inputs,
+        inputs: &mut oer_host_os_files::inputs::Inputs,
     ) -> Result<Self> {
         let rom = profile.facts.rom.as_ref().ok_or_else(|| {
             format!(

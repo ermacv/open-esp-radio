@@ -14,9 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 oer-build-registers-generate = { path = "../generate" }
-oer-os-command-line = { path = "../../../os/command-line" }
-oer-os-process = { path = "../../../os/process" }
-oer-os-files = { path = "../../../os/files" }
+oer-host-os-command-line = { path = "../../../host-os/command-line" }
+oer-host-os-process = { path = "../../../host-os/process" }
+oer-host-os-files = { path = "../../../host-os/files" }
 oer-build-repository-checkout = { path = "../../repository/checkout" }
 clap = { workspace = true, features = ["derive"] }
 

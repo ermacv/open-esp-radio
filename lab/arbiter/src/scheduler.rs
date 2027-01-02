@@ -14,7 +14,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use oer_portable_time_values::Instant;
 
 use oer_lab_records::{
@@ -203,11 +203,11 @@ impl Scheduler {
     /// midway (a full disk), leaves a part, which [`Scheduler::open`]
     /// refuses at the next start.
     pub fn save(&self, fs: &dyn FileSystem, path: &Path) -> crate::Result<()> {
-        oer_os_files::write(
+        oer_host_os_files::write(
             fs,
             path,
             &serde_json::to_vec_pretty(&self.state)?,
-            oer_os_files::NEW_FILE_MODE,
+            oer_host_os_files::NEW_FILE_MODE,
         )
         .map_err(|error| format!("write {}: {error}", path.display()))?;
         Ok(())

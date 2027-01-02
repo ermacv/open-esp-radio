@@ -11,8 +11,8 @@ use std::{
 };
 
 use oer_board_host_link::REOPENED;
+use oer_host_os_process::deadline::{Deadline, Remaining};
 use oer_lab_access::console::Chunks;
-use oer_os_process::deadline::{Deadline, Remaining};
 
 /// How long is left until `deadline`; the longest there is for one that never
 /// passes.

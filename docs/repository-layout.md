@@ -56,7 +56,7 @@ package gives the other a key to make it with, and nothing is `unsafe`
 | `oer/` | what an application may ask for; the build selects its chip | applications need more |
 | `examples/` | one application | |
 | **On the developer's computer** | | |
-| `os/` | this computer's system: its files, programs, serial ports, waits, a command line; see [os](../os/README.md) | we support another system |
+| `host-os/` | this computer's system: its files, programs, serial ports, waits, a command line; see [host-os](../host-os/README.md) | we support another system |
 | `analysis/` | binaries: ELF, RV32 decoding, lifting, value analysis, Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/` | a format or an instruction set grows |
 | `build/` | how an image is made of facts and code; see [build](../build/README.md) | the making changes |
 | `board/` | one board plugged into this computer: its identity, port, console, resets and flash; see [board](../board/README.md). No stand file, lease or hub | boards are reached in another way |
@@ -66,12 +66,12 @@ package gives the other a key to make it with, and nothing is `unsafe`
 | `hil/` | what is checked on hardware, both sides of a check side by side: images on `oer` (`images/`), probes on the composition itself (`probes/`), test-only service vocabularies (`services/`), what the images with a network have in common (`echo/`) and the numbers of that network, which `cargo passes` reads too (`plan/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness, the judge of a capture of the air and `cargo hil`) | we check something else |
 | `docs/` | cross-cutting documents; see the [index](README.md) | |
 
-The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `os`,
+The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `host-os`,
 `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A package uses its own root
 and those before it; the chip's roots come first, so no code of a chip uses the
 computer's, nor does that of `hil/`, which stands late for its host side (its role
 refuses it). The computer's code may use a chip's: the host's side of the HIL its
-protocol, the comparison with the vendor our PHY. `os/` and `analysis/` stand on
+protocol, the comparison with the vendor our PHY. `host-os/` and `analysis/` stand on
 `portable/` alone, and `build/` uses no code of a chip but in tests that hold what
 it makes against that code. A package's tests keep the order
 too, so a test that joins two packages lies with the one that knows more; only
@@ -82,7 +82,7 @@ A build recipe (`build.rs`, `[build-dependencies]`) is another relation: it
 runs on the computer while a crate of the chip is built. It names packages of
 `build/` alone, compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or
 `examples/`, and reaches nothing that opens a network or a vendor's file or starts
-a program (`build/pins/`, `build/image/esp-idf`, `os/process`).
+a program (`build/pins/`, `build/image/esp-idf`, `host-os/process`).
 
 Data is not run, so it lies with the thing it tells of: a chip's facts in
 `soc/`, a unit's in `ip/`, a stand's record of a fact beside that fact.
@@ -99,7 +99,7 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 | the laboratory's router | `lab/router` | its equipment |
 | libphy against our PHY | `tools/vendor/run` | it joins the vendor's binary and our code |
 | an IP packet's priority as Wi-Fi's | `protocols/bridges/` | it joins two standards |
-| a board's memory and pins, as an image needs them | `soc/<vendor>/<soc>/platform/` over `facts/boards/` | it is a fact of what carries the chip; the root `board/` is a board on this computer |
+| a board's memory and pins, as an image needs them | `soc/<vendor>/<soc>/board` over `facts/boards/` | it is a fact of what carries the chip; the root `board/` is a board on this computer |
 
 `cargo metadata --no-deps` lists the packages.
 
@@ -137,7 +137,7 @@ differ, they are two versions of the type: a unit has no condition on a chip.
 | `values/` | What is data said in? | bounded values, wire formats, a checksum, addresses in memory, a counter's ticks | anybody may name it |
 | `time/` | What time is it, and who waits? | the values of a clock's domain; its contracts, a clock with its timers and a driver's bounded settle; virtual time (`model`) | a sans-IO core names its values alone |
 | `machine/` | How is the processor spoken to? | the names of an ISA, its instructions, volatile registers; the registers' journal (`model`) | hardware layers and the image's checks alone name the instructions and the registers, whose `unsafe` it holds |
-| `memory/` | Where does it lie, and who may touch it now? | placement, a function's place (`hot`), memory shared with DMA, the hand-over between contexts, the waker | a home of `unsafe` |
+| `memory/` | Where does it lie, and who may touch it now? | placement, a function that runs without the cache (`uncached`), memory shared with DMA, the hand-over between contexts, the waker | a home of `unsafe` |
 | `bus/` | How is a device beside the chip spoken to? | its contract, a command port; the fields of byte registers | a device's operations name no chip |
 | `crypto/` | What is computed, and by whom? | its contract, an engine; the modes over it; the software engines | `software/` alone takes a cipher from outside |
 | `records/` | What is told outside? | its contract, an event sink; traces, diagnostics | the product reads none back |
@@ -234,7 +234,8 @@ only for code proved neutral.
 | `contracts/` | What a chip's HAL and the family's platform agree on: the platform's side of a chip and the staged layout |
 | `starts`, `stage-two`, `memory-map` | In a family's root, what separate programs read of a staged boot: the words that a start leaves in retained memory, the header of the stage-two image, the type of a chip's address map |
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
-| `platform/` | Startup and execution; a chip's holds what an image needs of the board that carries it |
+| `platform/` | Startup and execution, in a family's root |
+| `layout`, `board` | In a chip's root, what its images are given as constants: the address map of the staged boot, and what the board that carries the chip asks of them |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
 | a protocol's name in a chip's root (`ieee80211`) | The same of that protocol on the chip: its memory, its driver under the protocol's runtime and its tasks, so that an image without it builds none of it |
 | `bootstrap` | A chip's first image |
@@ -267,7 +268,8 @@ A package's role names its level and what it may use
 ([the table](../tools/test/layers/README.md#roles)) and is written nowhere else,
 but for the two the layer tests list. A path without a role fails the layer
 tests.
-A package under a protocol's
+What the ports of a protocol keep alike, whatever the chip, stands below its port on the port and
+the codec alone (`ieee80211/transmit-book`), and a driver uses it. A package under a protocol's
 `contracts/` is a protocol contract, which a backend may use, except
 `contracts/lower-mac`, whose role is the port's; `testing/conformance` is a
 backend conformance suite, `testing/model` a reference model and
@@ -303,6 +305,11 @@ is `ip/<vendor>/testing/words`, taken as a model is.
   the folder says.
 - HAL production files that wait or poll are listed with exact counts: those of
   `system::boot`, until the boot's sequence leaves the HAL.
+
+- `soc/espressif/esp32s31/drivers/{brownout,cache}` are each one unit's sequence in
+  substance: what holds them in the chip's folder is the family's boot wait and, for the caches, one
+  clock of the keeper. They stay by choice until a second chip reads them, which shows what the
+  interface of the unit's driver is.
 
 The layer tests hold the roles and the HAL's files each in a list of its own,
 with what ends it, that only shrinks. No normal dependency is outside

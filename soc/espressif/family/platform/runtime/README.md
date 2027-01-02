@@ -78,7 +78,7 @@ binding and the right to a handler's line.
 
 Stage-two code and ordinary data use PSRAM, the task stacks the region the chip's
 `[memory] stacks` names (the S31's: PSRAM). Interrupt entries,
-hot code, critical state, DMA and interrupt stacks use internal SRAM; image
+code that runs without the cache, critical state, DMA and interrupt stacks use internal SRAM; image
 checks enforce placement.
 
 In an image that links the HIL's agent (`cfg(stack_paint)`, which the image pipeline

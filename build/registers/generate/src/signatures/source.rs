@@ -15,7 +15,7 @@ fn repository(path: &Path) -> Result<PathBuf> {
 }
 
 fn verify_repository(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     repo: &Path,
     revision: &str,
@@ -60,14 +60,14 @@ fn pinned_gitlink(relative: &str, entry: &str, actual: &str) -> Result<()> {
 /// The header's committed bytes and its file both hash to the pinned
 /// `expected` digest.
 fn pinned_bytes(header: &str, committed: &[u8], file_sha256: &str, expected: &str) -> Result<()> {
-    if oer_os_files::sha256_bytes(committed) != expected || file_sha256 != expected {
+    if oer_host_os_files::sha256_bytes(committed) != expected || file_sha256 != expected {
         return Err(format!("{header} differs from its pinned committed bytes").into());
     }
     Ok(())
 }
 
 pub(super) fn verify(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     idf: &Path,
     headers: &BTreeMap<String, String>,
     revision: &str,
@@ -86,7 +86,7 @@ pub(super) fn verify(
         pinned_bytes(
             header,
             &committed,
-            &oer_os_files::sha256_file(&oer_os_files::Host, &path)?,
+            &oer_host_os_files::sha256_file(&oer_host_os_files::Host, &path)?,
             expected,
         )?;
     }

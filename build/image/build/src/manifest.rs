@@ -7,16 +7,14 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use oer_build_chip_profile::image_sections::ImageSections;
-use oer_build_image_checks::{
-    linker::hot::Level, panics::Budget, roots::InstalledTrap, stack::CoverageReview,
-};
+use oer_build_image_checks::{panics::Budget, roots::InstalledTrap, stack::CoverageReview};
 use serde_json::Value;
 
 use crate::{
-    Result, cached_polls, console, flash_window, harts, hot, installed_trap, instrumentation,
+    Result, cached_polls, console, flash_window, harts, installed_trap, instrumentation,
     panic_budget, radio, sections, stack_reviews,
 };
 
@@ -89,7 +87,6 @@ pub(crate) struct Declared {
     pub(crate) instrumentation: instrumentation::Declared,
     pub(crate) harts: Option<harts::Declared>,
     pub(crate) sections: ImageSections,
-    pub(crate) hot: Option<Level>,
     pub(crate) installed: Vec<InstalledTrap>,
     pub(crate) cached_polls: Vec<String>,
     pub(crate) flash_window: oer_build_chip_facts::FlashWindow,
@@ -112,7 +109,6 @@ impl Declared {
         let features = table.take(instrumentation::FEATURES);
         let harts = table.take(harts::KEY);
         let sections = table.take(sections::KEY);
-        let hot = table.take(hot::KEY);
         let installed = table.take(installed_trap::KEY);
         let cached_polls = table.take(cached_polls::KEY);
         let flash_window = table.take(flash_window::KEY);
@@ -130,7 +126,6 @@ impl Declared {
                 .map(|harts| harts::Declared::read(package, harts))
                 .transpose()?,
             sections: sections::read(package, sections)?,
-            hot: hot::read(package, hot)?,
             installed: installed_trap::read(package, installed)?,
             cached_polls: cached_polls::read(package, cached_polls)?,
             flash_window: flash_window::read(package, flash_window)?,
@@ -241,7 +236,7 @@ impl Manifest {
 ///
 /// The workspace has no such package, or as its own build refuses what it declares.
 pub fn hand_radio(
-    command: &mut oer_os_process::Program,
+    command: &mut oer_host_os_process::Program,
     workspace: &Value,
     package: Option<&str>,
 ) -> Result<()> {

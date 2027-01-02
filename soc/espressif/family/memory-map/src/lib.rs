@@ -1,6 +1,6 @@
 //! The address map of a staged boot.
 //!
-//! Each chip's layout crate (`soc/<vendor>/<soc>/platform/layout`) generates its [`Layout`]
+//! Each chip's layout crate (`soc/<vendor>/<soc>/layout`) generates its [`Layout`]
 //! from the chip facts (`oer-build-chip-facts`); sizes describe the module's
 //! fitted memories and the staged-boot contract, not universal chip
 //! capabilities.

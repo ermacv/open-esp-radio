@@ -13,7 +13,7 @@ use oer_hil_services_link::{
 use serde_json::json;
 
 use crate::hart;
-use crate::traffic::ECHO;
+use crate::traffic::{ECHO, Flowed};
 
 /// The device that is measured, beside which a scenario may have others.
 pub const DUT: &str = "dut";
@@ -63,13 +63,17 @@ pub fn streams(
     cx: &mut Cx<'_>,
     address: Ipv4Addr,
     way: StreamWay,
-    host: impl FnOnce(Ipv4Addr) -> Result<(u64, Duration), Failure>,
+    host: impl FnOnce(Ipv4Addr) -> Result<Flowed, Failure>,
 ) -> Result<Streamed, Failure> {
     cx.device(DUT)?.profile_from_here();
     let posted = cx.device(DUT)?.post(MoveStream { way })?;
     // The question is there before who connects for it.
     std::thread::sleep(Duration::from_millis(500));
-    let (octets, whole) = host(address)?;
+    let Flowed {
+        octets,
+        whole,
+        first_megabyte,
+    } = host(address)?;
     let answer = cx.device(DUT)?.wait(posted, BEHIND)?;
     let StreamMoved::Moved(moved) = answer else {
         return Err(Failure::Fail(format!("the stream did not go: {answer:?}")));
@@ -83,6 +87,7 @@ pub fn streams(
             "us": moved.us,
             "mbit_per_s": mbit(moved.octets.into(), moved.us.into()),
             "mbit_per_s_by_the_host": mbit(octets, whole.as_micros()),
+            "first_megabyte_ms": first_megabyte.map(|took| took.as_millis()),
             "network_hart_busy_permille": moved.idle_us.map(|idle| busy(moved.us, idle)),
             "console_hart_busy_permille": moved.beside.map(|beside| busy(beside.us, beside.idle_us)),
             "refused": format!("{:?}", moved.refused),

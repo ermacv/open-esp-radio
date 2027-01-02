@@ -13,7 +13,7 @@ use oer_build_chip_boot_chain::{
 };
 use oer_build_chip_facts::{Facts, RomBoot};
 use oer_build_image_bundle::Content;
-use oer_os_files::{FileSystem, inputs::Inputs};
+use oer_host_os_files::{FileSystem, inputs::Inputs};
 
 use crate::Result;
 

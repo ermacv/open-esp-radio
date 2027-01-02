@@ -56,7 +56,6 @@ fn site(bytes: Option<u32>, root: Option<&str>, repeated: Repeated) -> CopySite 
         source: vec![format!("a.rs:{}", bytes.unwrap_or(0))],
         roots: root.map(Into::into).into_iter().collect(),
         repeated,
-        hot: None,
     }
 }
 

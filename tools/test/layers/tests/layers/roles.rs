@@ -21,6 +21,9 @@ pub(crate) enum ProtocolRole {
     /// owner of what a protocol installs and a backend programs.
     Contract,
     Port,
+    /// What the ports of a protocol keep alike whatever the chip, over the port and the
+    /// codec alone: a driver uses it, and no core knows it.
+    PortPart,
     Core,
     /// A backend conformance suite under `testing/`: cases and observation
     /// checks over the port, which backends and models run.
@@ -43,6 +46,7 @@ fn protocol_role(path: &str) -> Option<ProtocolRole> {
         // chip's driver or a host model fulfils.
         (Some("contracts"), "lower-mac") => return Some(ProtocolRole::Port),
         (Some("contracts"), _) => return Some(ProtocolRole::Contract),
+        (Some(_), "transmit-book") => return Some(ProtocolRole::PortPart),
         (Some("testing"), "conformance") => return Some(ProtocolRole::Conformance),
         (Some("testing"), "radios") => return Some(ProtocolRole::Radios),
         _ => {}
@@ -225,7 +229,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "bootstrap"] => Role::Image,
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
-        ["soc", _, _, "platform", _] => Role::Platform,
+        ["soc", _, "family", "platform", _] | ["soc", _, _, "board" | "layout"] => Role::Platform,
         // A protocol's name in a chip's root: the chip's side of it, joined over the composition.
         ["soc", _, _, "interrupt-table" | "ieee80211"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
@@ -246,7 +250,10 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["hil", "images", _] => Role::HilImage,
         ["hil", "probes", _] | ["examples", ..] => Role::Image,
         ["hil", "scenarios" | "host", _]
-        | ["tools" | "build" | "analysis" | "board" | "lab" | "os", ..] => Role::Tool,
+        | [
+            "tools" | "build" | "analysis" | "board" | "lab" | "host-os",
+            ..,
+        ] => Role::Tool,
         _ => return None,
     })
 }
@@ -255,7 +262,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
 /// the workspace package at `to_path` of role `to`. Roles outside `soc/`
 /// and HIL keep their own rules and are not limited here.
 pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
-    use ProtocolRole::{Cipher, Contract, Core, Port, Runtime, Wire};
+    use ProtocolRole::{Cipher, Contract, Core, Port, PortPart, Runtime, Wire};
     let family_driver = to == Role::HardwareDriver && to_path.starts_with("soc/espressif/family/");
     // What a driver or an adapter stands on.
     // What a line of the log is and the frame that carries it: formats, without the link.
@@ -274,7 +281,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
             | Role::ObservationContract
             | Role::SharedVocabulary
             | Role::Portable
-            | Role::Protocol(Wire | Port | Cipher | Contract)
+            | Role::Protocol(Wire | Port | PortPart | Cipher | Contract)
     );
     // A driver written over the places of its blocks names the chip's (`ChipPlaces`), its types' default.
     let names_its_places = to_path == "portable/machine/mmio";
@@ -490,6 +497,10 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
         // stands on their codecs, on the traits of the engine's border and the port's
         // contract, and on the hand-over between their contexts. No role's machine, no core of the
         // network's and no runtime is below it.
+        Role::Protocol(PortPart) => matches!(
+            to,
+            Role::Protocol(Wire | Port) | Role::SharedVocabulary | Role::Portable
+        ),
         Role::Bridge => match to {
             Role::Protocol(Wire | Port) | Role::Portable => true,
             Role::Protocol(Core) => to_path == "protocols/ieee80211/core/datapath",
@@ -687,9 +698,15 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::CoreSidePolicy),
         ),
         (
-            "soc/espressif/family/radio/ieee80211/transmit-book",
+            "protocols/ieee80211/transmit-book",
+            Some(Role::Protocol(ProtocolRole::PortPart)),
+        ),
+        (
+            "soc/espressif/family/radio/modem-clock",
             Some(Role::HardwareDriver),
         ),
+        ("soc/espressif/esp32s31/board", Some(Role::Platform)),
+        ("soc/espressif/esp32s31/layout", Some(Role::Platform)),
         (
             "soc/espressif/family/radio/policy",
             Some(Role::HardwareDriver),
@@ -704,7 +721,7 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::Platform),
         ),
         ("portable/time/model", Some(Role::TestSupport)),
-        ("os/process", Some(Role::Tool)),
+        ("host-os/process", Some(Role::Tool)),
         // A folder no rule knows gives no role, whatever its last word is.
         ("soc/espressif/esp32s31/new/driver", None),
         ("portable/new/wire", None),
@@ -862,7 +879,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/transmit-book",
+                "soc/espressif/family/radio/modem-clock",
                 false,
             ),
             (
@@ -879,7 +896,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/ieee80211/transmit-book",
+                "soc/espressif/family/radio/modem-clock",
                 false,
             ),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
@@ -962,12 +979,36 @@ fn the_early_writer_takes_a_line_and_no_link() {
 }
 
 #[test]
+fn a_port_s_part_knows_the_port_and_no_chip() {
+    assert_role_cases(
+        Role::Protocol(ProtocolRole::PortPart),
+        &[
+            (
+                PROTOCOL_PORT,
+                "protocols/ieee80211/contracts/lower-mac",
+                true,
+            ),
+            (PROTOCOL_WIRE, "protocols/ieee80211/wire", true),
+            (Role::Portable, "portable/memory/dma", true),
+            (PROTOCOL_CORE, "protocols/ieee80211/core/datapath", false),
+            (Role::Unit, "ip/espressif/wifi-mac/block", false),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+        ],
+    );
+}
+
+#[test]
 fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
     let below = [
         (Role::Hal, "soc/espressif/esp32s31/hal", true),
         (
             Role::HardwareDriver,
-            "soc/espressif/family/radio/ieee80211/transmit-book",
+            "soc/espressif/family/radio/modem-clock",
+            true,
+        ),
+        (
+            Role::Protocol(ProtocolRole::PortPart),
+            "protocols/ieee80211/transmit-book",
             true,
         ),
         (

@@ -17,13 +17,13 @@ oer-lab-station = { path = "../station" }
 oer-protocols-radio-regulatory = { path = "../../protocols/radio/regulatory" }
 oer-protocols-ieee80211-wire = { path = "../../protocols/ieee80211/wire" }
 oer-lab-model = { path = "../model" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-process = { path = "../../host-os/process" }
 serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-oer-os-process = { path = "../../os/process", features = ["test-support"] }
+oer-host-os-process = { path = "../../host-os/process", features = ["test-support"] }
 serde_json = { workspace = true }
 
 [lints]

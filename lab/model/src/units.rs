@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 pub const SERVICE: &str = "oer-lab.service";
 pub const SOCKET: &str = "oer-lab.socket";
@@ -26,7 +26,7 @@ pub fn installed(fs: &dyn FileSystem, home: &Path) -> std::io::Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn either_unit_is_an_installation_and_nothing_else_is() {

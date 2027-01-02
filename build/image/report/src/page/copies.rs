@@ -18,7 +18,7 @@ fn told(copies: &Copies) -> Vec<(u32, &CopySite)> {
     sites
 }
 
-/// Where the loop or the hot function of a site lies: the site's own, or so many calls up.
+/// Where the loop of a site lies: the site's own, or so many calls up.
 fn above(calls: u32) -> String {
     match calls {
         0 => "its own".to_owned(),
@@ -57,7 +57,6 @@ fn rows(out: &mut String, sites: &[(u32, &CopySite)], limit: u32) {
         ("from the roots", Column::Text),
         ("line", Column::Name),
         ("loop", Column::Short),
-        ("hot", Column::Short),
     ]);
     for (bytes, site) in sites {
         let state = match *bytes {
@@ -76,12 +75,6 @@ fn rows(out: &mut String, sites: &[(u32, &CopySite)], limit: u32) {
             .into(),
             format!("<code>{}</code>", line(site)).into(),
             repeats(&site.repeated).into(),
-            site.hot
-                .as_ref()
-                .map_or_else(String::new, |hot| {
-                    hint(&above(hot.calls), &hot.function.name)
-                })
-                .into(),
         ]);
     }
     out.push_str(&table.html());
@@ -101,7 +94,7 @@ pub(super) fn table(out: &mut String, copies: &Copies) {
     let unknown = copies.sites.iter().filter(|site| site.bytes.is_none());
     let (large, small) = told.split_at(told.partition_point(|(bytes, _)| *bytes > LARGE_BYTES));
     out.push_str(&format!(
-        "<h3>Copies of {REPORT_BYTES} octets and more</h3><div class=\"meta\">{} of {} calls of a copy. {} are above {LARGE_BYTES} octets, {} of these above the {} that a function a root reaches may copy (<code>max_copy_bytes</code>). The analysis does not know the size of {}. A value that the compiler moves in place, by loads and stores, is no call and not here. The line is where it was written, from the folder of its package, its whole path and the lines that were inlined round it under a hover or a touch. Loop and hot say how far up the nearest loop and the nearest hot function are.</div>",
+        "<h3>Copies of {REPORT_BYTES} octets and more</h3><div class=\"meta\">{} of {} calls of a copy. {} are above {LARGE_BYTES} octets, {} of these above the {} that a function a root reaches may copy (<code>max_copy_bytes</code>). The analysis does not know the size of {}. A value that the compiler moves in place, by loads and stores, is no call and not here. The line is where it was written, from the folder of its package, its whole path and the lines that were inlined round it under a hover or a touch. Loop says how far up the nearest loop is.</div>",
         told.len(),
         copies.sites.len(),
         large.len(),
@@ -125,7 +118,7 @@ pub(super) fn table(out: &mut String, copies: &Copies) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::copies::{Code, Function, Hot};
+    use crate::copies::{Code, Function};
 
     fn site(bytes: Option<u32>, caller: &str) -> CopySite {
         CopySite {
@@ -141,7 +134,6 @@ mod tests {
             source: vec!["a.rs:7".into(), "b.rs:9".into()],
             roots: vec!["T6".into()],
             repeated: Repeated::No,
-            hot: None,
         }
     }
 
@@ -206,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_says_whether_its_path_repeats_and_lies_in_hot_code() {
+    fn a_copy_says_whether_its_path_repeats() {
         let function = Function {
             name: "a::pump".into(),
             address: 0,
@@ -217,18 +209,12 @@ mod tests {
             head: 0,
             calls: 2,
         };
-        above.hot = Some(Hot {
-            function: function.clone(),
-            calls: 1,
-        });
         let mut own = site(Some(299), "b");
         own.repeated = Repeated::Unknown { function, calls: 0 };
         let page = page(vec![above, own]);
         for part in [
             "data-head=\"loop\"><span class=\"hint\" tabindex=\"0\">2 calls up<span>a::pump</span></span></td>",
-            "data-head=\"hot\"><span class=\"hint\" tabindex=\"0\">1 call up<span>a::pump</span></span></td>",
             "not known<span>a jump of a::pump is not followed</span></span></td>",
-            "data-head=\"hot\"></td>",
         ] {
             assert!(page.contains(part), "{part}\n{page}");
         }

@@ -79,7 +79,7 @@ fn built(fixture: &Fixture, directory: &Path) -> PathBuf {
             let output = directory.join("main.elf");
             toolchain::run(
                 Command::new(
-                    oer_build_repository_toolchain::lld(oer_os_process::Parent::test_owner())
+                    oer_build_repository_toolchain::lld(oer_host_os_process::Parent::test_owner())
                         .unwrap(),
                 )
                 .args(["--emit-relocs", "-e", entry, "-o"])

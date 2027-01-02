@@ -68,7 +68,7 @@ pub struct Arguments {
 }
 
 /// Trace the lineage `arguments` name; Git starts under `parent`.
-pub fn run(parent: oer_os_process::Parent, arguments: Arguments) -> Result<(), Error> {
+pub fn run(parent: oer_host_os_process::Parent, arguments: Arguments) -> Result<(), Error> {
     let revisions = match (&arguments.repo, &arguments.library) {
         (Some(repo), Some(library)) => from_git(parent, repo, library, &arguments.revisions)?,
         _ if !arguments.archive.is_empty() => arguments
@@ -105,7 +105,7 @@ pub fn run(parent: oer_os_process::Parent, arguments: Arguments) -> Result<(), E
 }
 
 fn from_git(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     repo: &Path,
     library: &str,
     selected: &[String],

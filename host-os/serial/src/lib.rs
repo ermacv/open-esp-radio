@@ -1,0 +1,19 @@
+//! An open serial port's descriptor, as an `OwnedFd`.
+//!
+//! `serialport` hands a port's descriptor over only as a raw number. This
+//! crate is the one place that takes ownership of it; it is a crate of its
+//! own so that the fixture helpers, which link `oer-host-os-process`, do not
+//! link `serialport`.
+
+use std::os::fd::{FromRawFd as _, IntoRawFd as _, OwnedFd};
+
+/// The descriptor of `port`, which closes when the result drops.
+#[expect(
+    unsafe_code,
+    reason = "adopts the port descriptor serialport hands over"
+)]
+pub fn owned_descriptor(port: serialport::TTYPort) -> OwnedFd {
+    // SAFETY: `TTYPort::into_raw_fd` forgets the port and returns its open
+    // descriptor, transferring sole ownership, which the `OwnedFd` takes once.
+    unsafe { OwnedFd::from_raw_fd(port.into_raw_fd()) }
+}

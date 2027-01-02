@@ -25,7 +25,7 @@ use oer_lab_records::{
 
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
 
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use crate::{Result, laptop::NetworkArg};
 
@@ -202,8 +202,10 @@ pub(crate) const SENT: usize = SERIES * 10;
 
 /// The first of the channels that the stand file allows the router.
 pub(crate) fn channel() -> Result<u8> {
-    let stand =
-        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
+    let stand = oer_lab_model::Stand::load(
+        &oer_host_os_files::Host,
+        &oer_lab_model::paths::stand_file()?,
+    )?;
     stand
         .router
         .as_ref()
@@ -301,13 +303,13 @@ pub(crate) fn phone(parent: Parent, root: &Path, owner: String, cli: PhoneCli) -
 
 fn asks<T: serde::de::DeserializeOwned>(client: &mut Client, request: PhoneOperation) -> Result<T> {
     // A person who ends the check ends it before its next step; the lease's end takes the rest back.
-    oer_os_process::check_cancelled()?;
+    oer_host_os_process::check_cancelled()?;
     let answer = crate::service::run(client, Operation::Phone { request })?;
     Ok(serde_json::from_value(answer)?)
 }
 
 fn router(client: &mut Client, request: RouterOperation) -> Result<serde_json::Value> {
-    oer_os_process::check_cancelled()?;
+    oer_host_os_process::check_cancelled()?;
     crate::service::run(client, Operation::Router { request })
 }
 
@@ -322,7 +324,7 @@ fn until(
         if began.elapsed() > longest {
             return Err(format!("the phone did not say so in {} s", longest.as_secs()).into());
         }
-        oer_os_process::sleep(std::time::Duration::from_secs(1))?;
+        oer_host_os_process::sleep(std::time::Duration::from_secs(1))?;
     }
     Ok(began.elapsed())
 }

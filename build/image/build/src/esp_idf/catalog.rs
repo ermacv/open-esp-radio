@@ -22,7 +22,7 @@ use serde::Deserialize;
 use crate::Result;
 use oer_build_image_bundle::Content;
 use oer_build_image_esp_idf as idf;
-use oer_os_files::{FileSystem, Kind};
+use oer_host_os_files::{FileSystem, Kind};
 
 /// Manifest file of a catalog entry.
 const MANIFEST: &str = "firmware.toml";
@@ -142,8 +142,8 @@ pub fn entry<'a>(entries: &'a [Entry], image: &str) -> Result<&'a Entry> {
 
 /// Build the catalog entry `image` of the tree at `root` against its pinned
 /// ESP-IDF.
-pub fn build(parent: oer_os_process::Parent, root: &Path, image: &str) -> Result<idf::Build> {
-    let entries = entries(&oer_os_files::Host, root)?;
+pub fn build(parent: oer_host_os_process::Parent, root: &Path, image: &str) -> Result<idf::Build> {
+    let entries = entries(&oer_host_os_files::Host, root)?;
     let entry = entry(&entries, image)?;
     idf::build(parent, root, &entry.pins, &[entry.project(root)])?
         .pop()
@@ -197,11 +197,11 @@ pub fn bundle<H: crate::exclusion::Hold>(
 /// # Errors
 /// An image that is held, with its reason; a build that fails.
 pub fn bundle_of(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     image: &str,
 ) -> Result<Option<oer_build_image_bundle::ImageBundle>> {
-    let entries = entries(&oer_os_files::Host, root)?;
+    let entries = entries(&oer_host_os_files::Host, root)?;
     let Some(entry) = entries.iter().find(|entry| entry.image == image) else {
         return Ok(None);
     };
@@ -211,7 +211,7 @@ pub fn bundle_of(
     let build = build(parent, root, image)?;
     let output = idf::output(root, &entry.project(root)).join("bundle");
     let lease = crate::exclusion::lease(&output)?;
-    bundle(&oer_os_files::Host, lease, root, entry, &build).map(Some)
+    bundle(&oer_host_os_files::Host, lease, root, entry, &build).map(Some)
 }
 
 /// The file of a peer chip's facts, below the repository root.
@@ -352,11 +352,11 @@ fn only_boot_files(fs: &dyn FileSystem, build: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn a_directory_removed_since_it_was_listed_is_none_and_any_other_failure_is_kept() {
-        use oer_os_files::{Errno, Fault, Operation};
+        use oer_host_os_files::{Errno, Fault, Operation};
         let fs = Memory::new();
         let peers = Path::new("/r/lab/peers");
         for name in ["a", "b"] {

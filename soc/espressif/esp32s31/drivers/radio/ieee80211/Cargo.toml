@@ -25,14 +25,14 @@ oer-portable-values-counter = { path = "../../../../../../portable/values/counte
 oer-soc-espressif-esp32s31-hal = { path = "../../../hal" }
 oer-ip-espressif-wifi-mac-receive-order = { workspace = true }
 oer-soc-espressif-family-interrupt-table = { path = "../../../../family/interrupt-table" }
-oer-portable-memory-hot = { path = "../../../../../../portable/memory/hot" }
+oer-portable-memory-uncached = { path = "../../../../../../portable/memory/uncached" }
 oer-portable-memory-dma = { path = "../../../../../../portable/memory/dma" }
 oer-portable-memory-placement = { path = "../../../../../../portable/memory/placement" }
 oer-portable-memory-hand-over = { path = "../../../../../../portable/memory/hand-over" }
 oer-portable-time-values = { path = "../../../../../../portable/time/values" }
 oer-portable-time-contracts-clock = { path = "../../../../../../portable/time/contracts/clock" }
 oer-portable-time-contracts-settle = { path = "../../../../../../portable/time/contracts/settle" }
-oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../family/radio/ieee80211/transmit-book" }
+oer-protocols-ieee80211-transmit-book = { path = "../../../../../../protocols/ieee80211/transmit-book" }
 oer-protocols-ieee80211-contracts-lower-mac = { path = "../../../../../../protocols/ieee80211/contracts/lower-mac" }
 oer-portable-values-power = { path = "../../../../../../portable/values/power" }
 oer-protocols-ieee80211-wire = { path = "../../../../../../protocols/ieee80211/wire" }

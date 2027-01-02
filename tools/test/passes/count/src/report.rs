@@ -492,7 +492,7 @@ fn of_case(case: &Case, before: Option<&[Case]>, most: usize, trees: bool) -> Bl
             was.map(|was| (&was.written, was.frames)),
         ),
         (
-            "Functions of the image, with what is inlined in each: what `#[hot]` can move.",
+            "Functions of the image, with what is inlined in each.",
             &case.placed,
             was.map(|was| (&was.placed, was.frames)),
         ),

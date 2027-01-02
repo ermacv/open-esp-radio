@@ -36,8 +36,7 @@ fn the_check_refuses_what_a_span_s_kind_cannot_be() {
 /// Whether the check refuses the family's layout with `from` replaced by
 /// `to` in its text.
 fn refused(from: &str, to: &str) -> bool {
-    const FAMILY: &str = "soc/espressif/family/facts/layers/family.toml";
-    let text = crate::tracked::text(FAMILY).unwrap();
+    let text = crate::tracked::text(crate::LINK_ROWS).unwrap();
     assert!(text.contains(from), "{from}");
     let mut table: Table = toml::from_str(&text.replacen(from, to, 1)).unwrap();
     let layout = Layout {
@@ -186,13 +185,4 @@ fn an_insert_lies_inside_a_span_its_boot_copies_or_zeroes() {
     assert!(refused("after = \".isr.text\"", "after = \".isr.end\""));
     assert!(refused("after = \".isr.text\"", "after = \".text\""));
     assert!(refused("after = \".isr.text\"", "after = \".missing\""));
-    // The level's placeholder belongs to the hot levels alone.
-    assert!(refused(
-        "name = \".strict.text\"",
-        "name = \".strict.{level}\""
-    ));
-    assert!(refused(
-        "name = \".hot.{level}.text\"",
-        "name = \".hot.text.levels\""
-    ));
 }

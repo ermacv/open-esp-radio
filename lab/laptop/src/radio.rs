@@ -150,7 +150,7 @@ mod tests {
             self.0.borrow_mut().push(script.to_owned());
             Ok(String::new())
         }
-        fn start(&self, _: &str) -> Result<oer_os_process::owned::Child> {
+        fn start(&self, _: &str) -> Result<oer_host_os_process::owned::Child> {
             Err("nothing is started here".to_owned())
         }
         fn another(&self) -> Self {

@@ -98,12 +98,12 @@ enum Check {
         output: Option<PathBuf>,
     },
 }
-fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<()> {
-    let _signals = oer_os_process::install_signal_handlers()?;
+fn run(parent: oer_host_os_process::Parent) -> oer_build_registers_generate::Result<()> {
+    let _signals = oer_host_os_process::install_signal_handlers()?;
     let ctx = oer_build_repository_checkout::Checkout::discover("registers")?;
     match Cli::parse().command {
         Command::Validate { chip } => {
-            oer_build_registers_generate::validate(&oer_os_files::Host, &ctx.root, &chip)?;
+            oer_build_registers_generate::validate(&oer_host_os_files::Host, &ctx.root, &chip)?;
             println!("register model of {chip} valid");
         }
         Command::Generate { chip, print } => {
@@ -111,12 +111,12 @@ fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<(
             // spawn.
             let outputs = oer_build_registers_generate::build_outputs(
                 parent,
-                &oer_os_files::Host,
+                &oer_host_os_files::Host,
                 &ctx.root,
                 &chip,
                 std::time::Duration::from_secs(60),
             )?;
-            oer_build_registers_generate::print(&oer_os_files::Host, outputs, &print)?;
+            oer_build_registers_generate::print(&oer_host_os_files::Host, outputs, &print)?;
             println!("build outputs of {chip} printed into {}", print.display());
         }
         Command::Tree { chip, by, of } => {
@@ -129,7 +129,7 @@ fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<(
                 By::Sleep => tree::By::Sleep,
             };
             let text = oer_build_registers_generate::tree(
-                &oer_os_files::Host,
+                &oer_host_os_files::Host,
                 &ctx.root,
                 &chip,
                 by,
@@ -139,7 +139,7 @@ fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<(
         }
         Command::Unit { path, print } => {
             let name = oer_build_registers_generate::unit(
-                &oer_os_files::Host,
+                &oer_host_os_files::Host,
                 &ctx.root.join(&path),
                 print.as_deref(),
             )?;
@@ -179,20 +179,22 @@ fn run(parent: oer_os_process::Parent) -> oer_build_registers_generate::Result<(
     }
     Ok(())
 }
-fn main() -> oer_os_process::stub::Role<std::process::ExitCode> {
+fn main() -> oer_host_os_process::stub::Role<std::process::ExitCode> {
     // The heap's limit, first: a program the stub starts runs without it.
-    if let Err(error) = oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES) {
+    if let Err(error) = oer_host_os_process::heap::limit(oer_host_os_process::heap::TOOL_DATA_BYTES)
+    {
         eprintln!("error: the heap's limit: {error}");
-        return oer_os_process::stub::Role::Tool(std::process::ExitCode::FAILURE);
+        return oer_host_os_process::stub::Role::Tool(std::process::ExitCode::FAILURE);
     }
-    oer_os_process::route(registers)
+    oer_host_os_process::route(registers)
 }
 
-fn registers(parent: oer_os_process::Parent) -> std::process::ExitCode {
-    if oer_os_command_line::requested() {
+fn registers(parent: oer_host_os_process::Parent) -> std::process::ExitCode {
+    if oer_host_os_command_line::requested() {
         use clap::CommandFactory as _;
-        let tree = oer_os_command_line::command_tree(&Cli::command(), &[String::from("registers")]);
-        return match oer_os_command_line::json(&tree) {
+        let tree =
+            oer_host_os_command_line::command_tree(&Cli::command(), &[String::from("registers")]);
+        return match oer_host_os_command_line::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 std::process::ExitCode::SUCCESS

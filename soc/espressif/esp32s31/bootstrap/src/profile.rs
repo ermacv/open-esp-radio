@@ -124,9 +124,9 @@ pub static TUNING_REFERENCE: Place<ProgramRight, TuningPages> = Place::new([[0; 
 /// linker script aligns the span to; the driver keeps its own constant, held
 /// equal here.
 pub const TUNING_PAGES: usize = const {
-    let bytes = oer_soc_espressif_esp32s31_platform_layout::LAYOUT.flash_tuning_reference_bytes;
+    let bytes = oer_soc_espressif_esp32s31_layout::LAYOUT.flash_tuning_reference_bytes;
     let page = flash::TUNING_PAGE_BYTES.get();
-    if oer_soc_espressif_esp32s31_platform_layout::LINK.flash_tuning_page_bytes != page {
+    if oer_soc_espressif_esp32s31_layout::LINK.flash_tuning_page_bytes != page {
         panic!("the flash tuning sweep's page differs from the layout's");
     }
     if !bytes.is_multiple_of(page) {
@@ -154,14 +154,11 @@ const _: () = {
 /// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
 /// memory PLL's analog values the HAL names.
 pub const PSRAM: psram::PsramProfile = const {
-    let size = match psram::Size::new(
-        oer_soc_espressif_esp32s31_platform_layout::LAYOUT
-            .psram
-            .length() as usize,
-    ) {
-        Ok(size) => size,
-        Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
-    };
+    let size =
+        match psram::Size::new(oer_soc_espressif_esp32s31_layout::LAYOUT.psram.length() as usize) {
+            Ok(size) => size,
+            Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
+        };
     match psram::PsramProfile::octal(
         size,
         psram::MemoryPllAnalog {

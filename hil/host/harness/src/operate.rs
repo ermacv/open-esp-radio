@@ -17,8 +17,8 @@ use std::{
     time::Duration,
 };
 
+use oer_host_os_clock::{Mailbox, Received, Sender, Unread, WaitClock, mailbox, span};
 use oer_lab_access::laboratory::{Event, Operation};
-use oer_os_clock::{Mailbox, Received, Sender, Unread, WaitClock, mailbox, span};
 use oer_portable_time_values::Instant;
 
 use crate::{CaseTime, Cause, Failure};
@@ -80,7 +80,7 @@ impl Watch {
         std::thread::spawn(move || {
             if still(within.saturating_add(PAST)) {
                 eprintln!("hil: `{case}` is {PAST:?} past its {within:?}: the run is cancelled");
-                oer_os_process::request_cancellation();
+                oer_host_os_process::request_cancellation();
                 if still(CANCELLED) {
                     eprintln!(
                         "hil: `{case}` does not hear of it: the program ends, without results"
@@ -229,7 +229,8 @@ fn next<T>(mailbox: &Mailbox<T>, clock: &dyn WaitClock, deadline: Instant) -> Re
     loop {
         let look = clock.now().saturating_add(span(LOOK)).min(deadline);
         match mailbox.receive(clock, look) {
-            Received::Deadline if look < deadline && !oer_os_process::cancellation_requested() => {}
+            Received::Deadline
+                if look < deadline && !oer_host_os_process::cancellation_requested() => {}
             received => return received,
         }
     }
@@ -245,7 +246,7 @@ impl Operating {
         let deadline = self.clock.now().saturating_add(span(limit));
         match next(&self.words, &*self.clock, deadline) {
             Received::Message(word) => Ok(word),
-            Received::Deadline if oer_os_process::cancellation_requested() => {
+            Received::Deadline if oer_host_os_process::cancellation_requested() => {
                 Err(self.unjudged("was left: the run is cancelled"))
             }
             Received::Deadline => Err(self.unjudged(&format!("{what} within {limit:?}"))),

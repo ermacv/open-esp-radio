@@ -23,7 +23,7 @@ use oer_build_chip_profile::{
     policy::{StackPaint, StackPolicy},
 };
 use oer_build_image_bundle::{Content, ImageBundle, Staged, files};
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 use crate::{
     ImageSpec, Result,
@@ -51,8 +51,6 @@ pub(crate) struct CompileInput<'a> {
     cached_polls: &'a [String],
     own_reviews: &'a [oer_build_image_checks::stack::CoverageReview],
     panics: &'a oer_build_image_checks::panics::Contract,
-    /// The highest hot level the image takes.
-    hot: Option<oer_build_image_checks::linker::hot::Level>,
     /// The numbers of its radio.
     radio: Option<oer_build_image_radio::Numbers>,
     output: &'a Path,
@@ -118,8 +116,6 @@ pub(crate) struct Declared<'a> {
     /// The image's reviews of its own assembly.
     pub(crate) reviews: &'a [oer_build_image_checks::stack::CoverageReview],
     pub(crate) panics: &'a oer_build_image_checks::panics::Contract,
-    /// The highest hot level the image takes.
-    pub(crate) hot: Option<oer_build_image_checks::linker::hot::Level>,
     /// The numbers of its radio.
     pub(crate) radio: Option<oer_build_image_radio::Numbers>,
     /// What its console speaks.
@@ -136,7 +132,7 @@ pub(crate) struct Environment<'a> {
 
 /// Build `spec` in `environment` into the output `lease` holds.
 pub(crate) fn build<H: Hold>(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     environment: Environment<'_>,
     lease: Lease<H>,
     spec: &ImageSpec,
@@ -154,7 +150,6 @@ pub(crate) fn build<H: Hold>(
         cached_polls,
         reviews: own_reviews,
         panics,
-        hot,
         radio,
         console,
     } = declared;
@@ -219,7 +214,6 @@ pub(crate) fn build<H: Hold>(
             cached_polls,
             own_reviews,
             panics,
-            hot,
             radio,
             output: &output,
             previous_link: previous_link.as_ref(),

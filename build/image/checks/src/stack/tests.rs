@@ -1,7 +1,7 @@
 use super::*;
 use oer_build_chip_facts::stacks::Stack;
 use oer_build_image_stack::Fact;
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 #[path = "handoff_tests.rs"]
 mod handoff;
@@ -1355,8 +1355,8 @@ fn the_repository_policies_load_with_their_chips_reviews() {
         .iter()
         .copied()
         .chain([(
-            "soc/espressif/esp32s31/facts/stack.toml",
-            include_str!("../../../../../soc/espressif/esp32s31/facts/stack.toml"),
+            "soc/espressif/esp32s31/decisions/stack.toml",
+            include_str!("../../../../../soc/espressif/esp32s31/decisions/stack.toml"),
         )])
     {
         fs.put(&root.join(path), text.as_bytes()).unwrap();

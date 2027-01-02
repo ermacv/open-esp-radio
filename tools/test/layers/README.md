@@ -7,7 +7,7 @@ manifests and sources: package names, the unsafe boundary, the sans-IO lint
 catalogue, layer roles and their dependencies, protocol isolation, and the
 HAL's atoms. Every rule has synthetic cases beside it. A rule whose cases
 are trees of files reads through the tree its caller passes, an
-`oer-os-files` `FileSystem`: the checkout through `Host`, a synthetic
+`oer-host-os-files` `FileSystem`: the checkout through `Host`, a synthetic
 tree through `Memory`, so no case writes a file. Dependency rules read
 normal dependencies, including optional, target-specific, aliased and
 inherited entries; development dependencies are outside them, and build
@@ -42,7 +42,7 @@ network's Ethernet contract its two codecs.
 | `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, their orders and their drivers, and chip adapters |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
-| `Platform` | `platform/*` of a family or a chip | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |
+| `Platform` | a family's `platform/*`, a chip's `layout` and `board` | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |
 | `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, units' drivers and orders, every protocol role, portable, Embassy adapters, hardware access; no HIL |
 | `Application` | `oer`, and a chip's `entry` | as a composition, compositions and entries |
 | `ObservationContract` | none today | observation contracts, facts, shared vocabulary, portable, wire, port |

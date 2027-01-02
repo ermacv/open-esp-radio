@@ -31,7 +31,7 @@ oer-ip-espressif-i2c-ana-mst-block = { path = "../../../ip/espressif/i2c-ana-mst
 oer-ip-espressif-spi-mem-c-block = { path = "../../../ip/espressif/spi-mem-c/block" }
 oer-ip-espressif-spi1-mem-c-block = { path = "../../../ip/espressif/spi1-mem-c/block" }
 oer-portable-machine-mmio = { path = "../../../portable/machine/mmio" }
-oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
+oer-portable-memory-uncached = { path = "../../../portable/memory/uncached" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["derive"] }
 oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../../../soc/espressif/esp32s31/drivers/cpu-clock" }
@@ -60,8 +60,6 @@ console = "hil"
 # A call that has no end has no bound, so the stack that it goes down has a size: its proven need was
 # 4 400 octets without it.
 harts = { boot = { stack = { bytes = 8192 } } }
-# The flash is taken to the crystal by code in SRAM (`#[hot(1)]`): the fetch over the cache is shut meanwhile.
-hot = 1
 
 [package.metadata.open-radio.panic-budget]
 # The panic that the probe is for: one more refuses its image.

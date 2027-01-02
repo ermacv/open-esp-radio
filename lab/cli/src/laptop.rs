@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use oer_host_os_process::Parent;
 use oer_lab_client::{
     client::{Client, Event},
     protocol::Operation,
@@ -24,7 +25,6 @@ use oer_lab_records::{
         RouterSecurity,
     },
 };
-use oer_os_process::Parent;
 
 use crate::membership::{Joins, LaptopArgs};
 use oer_protocols_ieee80211_wire::channel::{ChannelWidth, Ghz2_4Channel};
@@ -274,7 +274,9 @@ pub(crate) fn during(
                 let stop = std::sync::Arc::clone(&stop);
                 std::thread::spawn(move || {
                     // A signal ends the wait early, and the operation with it.
-                    drop(oer_os_process::sleep(Duration::from_secs(seconds.into())));
+                    drop(oer_host_os_process::sleep(Duration::from_secs(
+                        seconds.into(),
+                    )));
                     drop(stop.cancel());
                 });
             }

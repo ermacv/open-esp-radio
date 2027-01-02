@@ -186,7 +186,7 @@ mod tests {
 
     const CODE: [Option<Stretch>; 3] = [
         Stretch::new(Address::new(0x5001_0000), Address::new(0x5001_1000)),
-        // An image without hot code.
+        // A span that an image has nothing in.
         None,
         Stretch::new(Address::new(0x2f00_0000), Address::new(0x2f00_0100)),
     ];

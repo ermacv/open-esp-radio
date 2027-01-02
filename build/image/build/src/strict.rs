@@ -4,8 +4,8 @@ use crate::Result;
 use oer_build_image_checks::linker::strict::{
     PARTS, PLACEMENT, Placement, SPEC_ENV, SPEC_FILE, Spec,
 };
-use oer_os_files::{FileSystem, Kind};
-use oer_os_process::Program;
+use oer_host_os_files::{FileSystem, Kind};
+use oer_host_os_process::Program;
 use std::path::{Path, PathBuf};
 
 /// Write the image linker's analysis specification of `spec` into `output`
@@ -26,7 +26,6 @@ pub(crate) fn configure(
         sections: spec.sections,
         installed_traps: spec.installed_traps.clone(),
         stack_reviews: spec.stack_reviews.clone(),
-        hot: spec.hot,
     };
     let path = std::path::absolute(output.join(SPEC_FILE))?;
     crate::write_over(fs, &path, toml::to_string(&analysis)?.as_bytes())?;
@@ -175,23 +174,23 @@ pub(crate) fn restore_if_matching(
 }
 
 /// The parts the image linker writes for `placement`, as a test holds
-/// them: an image's part, and a link's part that selects its sections.
+/// them: a link's part that selects its sections.
 #[cfg(test)]
-pub(crate) fn parts_of(placement: &Placement) -> [String; 2] {
+pub(crate) fn parts_of(placement: &Placement) -> [String; 1] {
     let strict = placement.strict();
     let link = [strict.code, strict.constants, strict.data, strict.zeroed]
         .into_iter()
         .flatten()
         .map(|selected| format!("    \"{}\"(\"{}\");\n", selected.file, selected.section))
         .collect();
-    ["/* the image's part */\n".into(), link]
+    [link]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use oer_build_image_checks::linker::strict::Fingerprint;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn configuring_interrupt_analysis_does_not_erase_linker_results() {
@@ -204,7 +203,6 @@ mod tests {
             stack_policy: "stack.toml".into(),
             harts: Vec::new(),
             sections: oer_build_chip_profile::image_sections::ImageSections::default(),
-            hot: None,
             installed_traps: Vec::new(),
             stack_reviews: Vec::new(),
         };
@@ -257,7 +255,7 @@ mod tests {
         for path in [&elf, &linker, &specification] {
             fs.put(path, b"unchanged").unwrap();
         }
-        let digest = oer_os_files::sha256_bytes(b"unchanged");
+        let digest = oer_host_os_files::sha256_bytes(b"unchanged");
         let placed = Placement {
             isr_stacks: Vec::new(),
             stacks: Vec::new(),
@@ -331,7 +329,7 @@ mod tests {
         for (part, text) in PARTS.into_iter().zip(parts_of(&placed)) {
             assert_eq!(fs.read(&output.join(part)).unwrap(), text.as_bytes());
         }
-        assert!(parts_of(&placed)[1].contains(".bss.cell"));
+        assert!(parts_of(&placed)[0].contains(".bss.cell"));
         assert_eq!(
             Placement::read(&fs, &output).unwrap().functions[0].other_symbols,
             ["neighbour"]

@@ -160,8 +160,8 @@ fn named(path: &[Address<Space>], name: impl Fn(Address<Space>) -> String) -> St
 pub(crate) fn part(
     image: &Image,
     linked: &oer_build_image_report::interrupts::Linked,
-) -> Result<Vec<oer_build_image_report::hot::UncachedRoot>> {
-    use oer_build_image_report::hot::{UncachedRoot, UncachedTable};
+) -> Result<Vec<oer_build_image_report::sram_reach::UncachedRoot>> {
+    use oer_build_image_report::sram_reach::{UncachedRoot, UncachedTable};
     let uncached = Uncached::of(image)?;
     Ok(uncached
         .roots()

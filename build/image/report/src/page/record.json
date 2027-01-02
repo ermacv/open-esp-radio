@@ -17,9 +17,9 @@
   "purpose": "Flash",
   "layout_seed": null,
   "configuration_sha256": {},
-  "stack_policy": "soc/espressif/esp32s31/facts/stack.toml",
+  "stack_policy": "soc/espressif/esp32s31/decisions/stack.toml",
   "stack_policy_sources": {
-   "soc/espressif/esp32s31/facts/stack.toml": "3bad6f32f83ed8845cfe10ff7f29f3b2ea18d732b6b761d72badef04592567da"
+   "soc/espressif/esp32s31/decisions/stack.toml": "3bad6f32f83ed8845cfe10ff7f29f3b2ea18d732b6b761d72badef04592567da"
   },
   "flags": {}
  },
@@ -288,36 +288,6 @@
       "executable": false,
       "writable": false,
       "address": 771751936,
-      "bytes": 0
-     },
-     ".hot.1.text": {
-      "memory": "sram",
-      "class": "code",
-      "filler": [],
-      "nobits": false,
-      "executable": true,
-      "writable": false,
-      "address": 788579392,
-      "bytes": 2276
-     },
-     ".hot.text": {
-      "memory": "sram",
-      "class": "read_only",
-      "filler": [],
-      "nobits": false,
-      "executable": false,
-      "writable": false,
-      "address": 788579392,
-      "bytes": 0
-     },
-     ".hot.text.end": {
-      "memory": "sram",
-      "class": "read_only",
-      "filler": [],
-      "nobits": false,
-      "executable": false,
-      "writable": false,
-      "address": 788581668,
       "bytes": 0
      },
      ".irq_stacks": {
@@ -1622,7 +1592,7 @@
     }
    },
    {
-    "part": "hot-reach",
+    "part": "sram-reach",
     "reach": {
      "interrupt_code": [],
      "interrupt_data": {
@@ -1642,74 +1612,6 @@
        [
         "<oer_soc_espressif_family_platform_executor::level::place::LevelPlace<oer_hil_probes_esp32s31_rx_ring::image::RadioStart, oer_hil_probes_esp32s31_rx_ring::image::session_future::{closure#0}, oer_hil_probes_esp32s31_rx_ring::image::RadioStart, oer_soc_espressif_esp32s31_hal::system::platform::interrupt_controller::T",
         11
-       ]
-      ]
-     },
-     "hot_functions": [
-      {
-       "function": "oer_a::walk",
-       "size": 180,
-       "place": "sram",
-       "section": ".hot.1.text"
-      },
-      {
-       "function": "oer_a::seldom",
-       "size": 64,
-       "place": "psram",
-       "section": null
-      }
-     ],
-     "hot_code": [
-      {
-       "place": "psram",
-       "function": "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::c",
-       "chain": [
-        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
-        "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::c"
-       ]
-      },
-      {
-       "place": "psram",
-       "function": "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::l",
-       "chain": [
-        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
-        "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::l"
-       ]
-      },
-      {
-       "place": "psram",
-       "function": "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:",
-       "chain": [
-        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
-        "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:"
-       ]
-      },
-      {
-       "place": "psram",
-       "function": "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:",
-       "chain": [
-        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
-        "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:"
-       ]
-      }
-     ],
-     "hot_data": {
-      "functions": [
-       [
-        "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::c",
-        10
-       ],
-       [
-        "<oer_soc_espressif_family_drivers_receive_list::Walk<16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter>>>::l",
-        10
-       ],
-       [
-        "oer_soc_espressif_esp32s31_drivers_radio_ieee80211_port::entry::<oer_hil_probes_esp32s31_rx_ring::receive::Stamped, oer_soc_espressif_family_platform_executor::level::LevelRaise<oer_soc_espressif_esp32s31_platform_runtime::Esp32s31, oer_hil_probes_esp32s31_rx_ring::image::RadioTask, oer_hil_probes_esp32s31_rx_ring::image::KeeperTa",
-        5
-       ],
-       [
-        "<oer_soc_espressif_esp32s31_hal::radio::ieee80211::dma::receive::Atoms<oer_hil_probes_esp32s31_rx_ring::image::RingRx, 8192, 16, oer_soc_espressif_esp32s31_hal::radio::ieee80211::registers::WifiRxDmaRegisters, oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter> as oer_soc_espressif_family_drivers_receive_list::Port<16>>:",
-        4
        ]
       ]
      },
@@ -3437,8 +3339,7 @@
         },
         "head": 1342280902,
         "calls": 5
-       },
-       "hot": null
+       }
       },
       {
        "site": 788572316,
@@ -3470,8 +3371,7 @@
         },
         "head": 1342280902,
         "calls": 5
-       },
-       "hot": null
+       }
       },
       {
        "site": 788572332,
@@ -3503,8 +3403,7 @@
         },
         "head": 1342280902,
         "calls": 5
-       },
-       "hot": null
+       }
       },
       {
        "site": 788572516,
@@ -3536,8 +3435,7 @@
         },
         "head": 1342280902,
         "calls": 5
-       },
-       "hot": null
+       }
       }
      ],
      "paths": []

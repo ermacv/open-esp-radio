@@ -16,7 +16,7 @@ A package costs two passes: the first, and the one of its kind.
 
 ```console
 cargo lint                      # the whole workspace
-cargo lint -p oer-portable-hot  # one package, or several
+cargo lint -p oer-portable-memory-uncached  # one package, or several
 cargo lint --chip -p oer        # an image's package for the chip's target
 cargo lint packages             # which packages are an image's code
 ```
@@ -39,7 +39,7 @@ CI's chip step is made of this command. What its images differ in are options:
 prints them) with a `--target-dir` of its own, `--message-format`, and more for
 Clippy after `--`.
 
-An image's code is every package but the host's (`os`, `analysis`, `build`,
+An image's code is every package but the host's (`host-os`, `analysis`, `build`,
 `board`, `lab`, `tools`, `hil/host`, `hil/scenarios`), the host models
 (`model`, `models`) and the testing packages (`testing`): `image_code` of the
 library, which the layer tests read too.

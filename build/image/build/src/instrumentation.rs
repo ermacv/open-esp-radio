@@ -172,7 +172,7 @@ impl Instrumentation {
     /// manifest is refused: an unknown key or class, one named twice in a
     /// list, a feature table for a feature the package does not have.
     pub fn of_build(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         root: &Path,
         package: &str,
         features: &[String],

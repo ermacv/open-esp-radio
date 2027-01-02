@@ -1,6 +1,6 @@
 //! Where the pinned ESP-IDF trees and their tools lie on this computer.
 
-use oer_os_files::{
+use oer_host_os_files::{
     Result,
     xdg::{Base, overridable_in},
 };

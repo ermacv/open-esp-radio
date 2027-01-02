@@ -13,7 +13,7 @@ oer-lab-capture = { path = "../capture" }
 oer-lab-fixture = { path = "../fixture" }
 oer-lab-records = { path = "../records" }
 oer-lab-station = { path = "../station" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-process = { path = "../../host-os/process" }
 
 [lints]
 workspace = true

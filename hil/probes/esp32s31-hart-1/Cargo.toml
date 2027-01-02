@@ -25,13 +25,13 @@ oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/c
 oer-portable-time-values = { path = "../../../portable/time/values" }
 oer-portable-values-counter = { path = "../../../portable/values/counter" }
 oer-portable-values-wire = { path = "../../../portable/values/wire" }
-oer-portable-memory-hot = { path = "../../../portable/memory/hot" }
+oer-portable-memory-uncached = { path = "../../../portable/memory/uncached" }
 oer-protocols-network-wire = { path = "../../../protocols/network/wire" }
 bytemuck = { version = "1.25.2", default-features = false, features = ["min_const_generics"] }
 oer-ip-riscv-clic-block = { path = "../../../ip/riscv/clic/block" }
 oer-ip-espressif-cache-block = { path = "../../../ip/espressif/cache/block" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
-oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
+oer-soc-espressif-esp32s31-layout = { path = "../../../soc/espressif/esp32s31/layout" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/lp-aon-clkrst/block" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-family-contracts-platform = { path = "../../../soc/espressif/family/contracts/platform" }

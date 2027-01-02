@@ -22,7 +22,7 @@ impl Tables {
     pub(crate) fn of(root: &Path, image: Option<&str>, texts: Option<PathBuf>) -> Result<Self> {
         let bundle = image
             .map(|name| -> Result<_> {
-                let host = &oer_os_files::Host;
+                let host = &oer_host_os_files::Host;
                 let bundle = oer_build_image_build::images::bundle(host, root, name, None)?;
                 match bundle.texts() {
                     Some(_) => Ok(bundle),

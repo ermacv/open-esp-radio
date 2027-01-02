@@ -30,15 +30,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub mod hot;
 pub mod isr_stacks;
 pub mod stack;
 pub mod strict;
 use oer_analysis_elf::{File, Reason};
 use oer_analysis_riscv_program::attributes::{self, Architecture};
 use oer_analysis_riscv_program::mapping::is_mapping_symbol;
-use oer_os_files::{FileSystem, Kind};
-use oer_os_process::{Parent, Program, owned::Child};
+use oer_host_os_files::{FileSystem, Kind};
+use oer_host_os_process::{Parent, Program, owned::Child};
 use oer_portable_machine_isa::{BaseIsa, Isa, Name, Xlen};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::Set;
@@ -220,14 +219,14 @@ fn runtime_link(
     Ok(())
 }
 
-/// Lower the linker's heap limit (`oer_os_process::heap`), first in
+/// Lower the linker's heap limit (`oer_host_os_process::heap`), first in
 /// its `main`; a refusal is printed, with the exit code to end with.
 ///
 /// # Errors
 ///
 /// The operating system refused to read or set the limit.
 pub fn limit_heap() -> Result<(), std::process::ExitCode> {
-    oer_os_process::heap::limit(oer_os_process::heap::TOOL_DATA_BYTES).map_err(|error| {
+    oer_host_os_process::heap::limit(oer_host_os_process::heap::TOOL_DATA_BYTES).map_err(|error| {
         eprintln!("oer-image-linker: the heap's limit: {error}");
         std::process::ExitCode::FAILURE
     })
@@ -347,7 +346,7 @@ fn write_steps(
         text.push('\n');
     }
     // The pipeline makes the file, empty, before its build.
-    fs.open_append(file, oer_os_files::Creation::Existing)?
+    fs.open_append(file, oer_host_os_files::Creation::Existing)?
         .write_all(text.as_bytes())?;
     Ok(())
 }
@@ -389,7 +388,7 @@ fn link(
             name = strict::SPEC_ENV,
         )
     })?;
-    let mut inputs = oer_os_files::inputs::Inputs::tracked();
+    let mut inputs = oer_host_os_files::inputs::Inputs::tracked();
     let spec = strict::Spec::read(fs, spec_path, &mut inputs)?;
     let profile =
         oer_build_chip_profile::Profile::load_with_inputs(fs, &spec.root, &spec.chip, &mut inputs)?;
@@ -411,13 +410,7 @@ fn link(
         .parent()
         .ok_or("image linker specification has no directory")?;
     let output = output_file(arguments).ok_or("runtime link has no -o output ELF")?;
-    // The image's part is its choice, the same in both links; the link's
-    // part of a previous build never affects the first link.
-    crate::write_over(
-        fs,
-        directory.join(parts::IMAGE),
-        parts::image(&rows, spec.hot.map_or(0, u8::from))?.as_bytes(),
-    )?;
+    // The link's part of a previous build never affects the first link.
     let mut data = parts::LinkData {
         purpose: parts::Purpose::Analysis,
         stacks: stacks.clone(),

@@ -1,6 +1,6 @@
 # The address map's type
 
-`oer-soc-espressif-family-memory-map`: the types in which a chip's `platform/layout` has the address map that its facts
+`oer-soc-espressif-family-memory-map`: the types in which a chip's `layout` has the address map that its facts
 render (`oer-build-chip-render`). It has no hardware access and no `unsafe`.
 
 `Region` keeps its geometry private. Its const constructor refuses an exclusive end beyond `u32::MAX`; `first` and `after`
