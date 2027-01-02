@@ -83,7 +83,7 @@ program's own places are opened by the rights the chip comes with (`chip.rights`
 first of which is `start::First`).
 
 No code of the program runs between a fault and the reset. The runtime writes an exception's
-record before it stops the other hart; the HAL's port adds what it reads afterwards
+record before it stops the other hart; the platform's port adds what it reads afterwards
 (`exception::Observed`): the trapping hart's pending sources, `mtvec` and `mtvt`. It goes beside that record as its supplement, so it is never
 another trap's, and it is whole or absent. The printed notes start with their trap's start,
 `mepc` and the trap vector registers (`fatal_trap_vectors`). It allocates, waits and panics

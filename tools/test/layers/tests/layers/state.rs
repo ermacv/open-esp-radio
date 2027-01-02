@@ -753,7 +753,7 @@ pub(crate) const OPTION_ROWS: &[(&str, &str)] = &[
         POINT,
     ),
     (
-        "soc/espressif/esp32s31/hal/src/system/cores.rs::StopTheWorld.stopped",
+        "soc/espressif/esp32s31/platform/src/cores.rs::StopTheWorld.stopped",
         "correct: the proof that a hart stopped, absent for the one that stops the others",
     ),
     (

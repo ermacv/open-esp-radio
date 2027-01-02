@@ -14,7 +14,8 @@ use oer_portable_values_bounded::bits::U16;
 use oer_portable_values_wire::{Reader, Writer};
 
 use super::{
-    A, FIELDS, HEADER_LEN, Header, LABEL, POINTER_KIND, PlacedName, Pointer, QUESTION_LEN, alike,
+    A, FIELDS, HEADER_LEN, Header, LABEL, Labels, NAME, POINTER_KIND, PlacedName, Pointer,
+    QUESTION_LEN, Step, alike,
 };
 use crate::address::Ipv4Address;
 
@@ -243,7 +244,7 @@ pub enum LocalName<'a> {
 }
 
 impl<'a> LocalName<'a> {
-    fn labels(self) -> impl Iterator<Item = &'a [u8]> + Clone {
+    fn labels(self) -> AnyLabels<'a> {
         let none: &[u8] = &[];
         let labels = match self {
             Self::Host(host) => [host.0, LOCAL, none, none],
@@ -257,7 +258,74 @@ impl<'a> LocalName<'a> {
             }
             Self::EveryKind => [&b"_services"[..], b"_dns-sd", b"_udp", LOCAL],
         };
-        labels.into_iter().filter(|label| !label.is_empty())
+        AnyLabels::Ours(labels.into_iter())
+    }
+}
+
+/// The labels of a name of ours or of a message's. One type for both, so that what goes through them is there once.
+#[derive(Clone)]
+enum AnyLabels<'a> {
+    /// What is empty is no label, and the end.
+    Ours(core::array::IntoIter<&'a [u8], 4>),
+    Theirs(Labels<'a>),
+}
+
+impl<'a> Iterator for AnyLabels<'a> {
+    type Item = &'a [u8];
+
+    #[inline(never)]
+    fn next(&mut self) -> Option<&'a [u8]> {
+        match self {
+            Self::Ours(labels) => labels.next().filter(|label| !label.is_empty()),
+            Self::Theirs(labels) => labels.next(),
+        }
+    }
+}
+
+/// Whether two names have the same labels: case says nothing (RFC 4343, 3).
+#[inline(never)]
+fn same(one: AnyLabels<'_>, other: LocalName<'_>) -> bool {
+    alike(one, other.labels())
+}
+
+/// What a name comes to, the case of its letters apart: two that are alike have one. Two that are not may have one too, so it
+/// tells only which names are worth comparing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Digest(u32);
+
+impl Digest {
+    /// Of no label. FNV-1a's basis, and its prime below.
+    const EMPTY: Self = Self(0x811C_9DC5);
+
+    fn with(self, label: &[u8]) -> Self {
+        // The length keeps the ends of labels apart.
+        let length = Length::<LABEL>::clamped(label.len()).to_u8();
+        let octets = label.iter().map(u8::to_ascii_lowercase);
+        let all = core::iter::once(length).chain(octets);
+        Self(all.fold(self.0, |digest, octet| {
+            (digest ^ u32::from(octet)).wrapping_mul(0x0100_0193)
+        }))
+    }
+}
+
+/// A name of ours that the names of messages are compared with, many times over.
+#[derive(Clone, Copy, Debug)]
+pub struct Sought<'a> {
+    name: LocalName<'a>,
+    digest: Digest,
+}
+
+impl<'a> Sought<'a> {
+    #[must_use]
+    pub fn of(name: LocalName<'a>) -> Self {
+        Self {
+            name,
+            digest: name.labels().fold(Digest::EMPTY, Digest::with),
+        }
+    }
+
+    fn is(&self, walked: &Walked<'_>) -> bool {
+        self.digest == walked.knows && walked.is(self.name)
     }
 }
 
@@ -267,6 +335,11 @@ pub struct Texts<'a>(&'a [&'a str]);
 
 impl<'a> Texts<'a> {
     pub const NONE: Self = Self(&[]);
+
+    /// As they lie in a record: where there is none, one that is empty (RFC 6763, 6.1).
+    const fn lie(self) -> &'a [&'a str] {
+        if self.0.is_empty() { &[""] } else { self.0 }
+    }
 
     /// `None`: one is longer than 255 octets, or all are longer than the 400 that leave a message its room (RFC 6763, 6.2).
     #[must_use]
@@ -280,15 +353,6 @@ impl<'a> Texts<'a> {
             rest = behind;
         }
         Some(Self(texts))
-    }
-
-    /// As they lie in a record: a length before each, and with none a single length of zero (RFC 6763, 6.1).
-    fn octets(self) -> impl Iterator<Item = u8> + Clone {
-        let none: &[&str] = if self.0.is_empty() { &[""] } else { &[] };
-        none.iter().chain(self.0).flat_map(|text| {
-            let length = Length::<255>::clamped(text.len()).to_u8();
-            core::iter::once(length).chain(text.bytes())
-        })
     }
 }
 
@@ -366,14 +430,68 @@ impl Record<'_> {
     }
 }
 
-/// The octets of a name's labels, with the root's: as a name lies that leads nowhere else.
-fn octets_of<'a>(labels: impl Iterator<Item = &'a [u8]>) -> impl Iterator<Item = u8> {
-    labels
-        .flat_map(|label| {
-            let length = Length::<LABEL>::clamped(label.len()).to_u8();
-            core::iter::once(length).chain(label.iter().copied())
-        })
-        .chain(core::iter::once(0))
+/// The data of a record, octet by octet, with its names whole: what it is compared by, whoever has it.
+struct Octets<'a> {
+    now: &'a [u8],
+    then: Then<'a>,
+}
+
+/// What lies behind the octets that are read now.
+enum Then<'a> {
+    Nothing,
+    Name(AnyLabels<'a>),
+    /// Texts, a length before each.
+    Texts(&'a [&'a str]),
+    /// What follows the length that is read now.
+    Label(&'a [u8], AnyLabels<'a>),
+    Text(&'a str, &'a [&'a str]),
+}
+
+/// Each length as an octet that can be lent.
+const LENGTHS: [u8; 256] = {
+    let mut all = [0; 256];
+    let mut left: &mut [u8] = &mut all;
+    let mut nth = 0_u8;
+    while let [length, rest @ ..] = left {
+        *length = nth;
+        nth = nth.wrapping_add(1);
+        left = rest;
+    }
+    all
+};
+
+fn length_of(octets: &[u8]) -> &'static [u8] {
+    LENGTHS
+        .get(octets.len()..)
+        .and_then(|rest| rest.get(..1))
+        .unwrap_or(&[])
+}
+
+impl Iterator for Octets<'_> {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        // Each turn has an octet, or goes on to what is behind.
+        loop {
+            if let [octet, rest @ ..] = self.now {
+                self.now = rest;
+                return Some(*octet);
+            }
+            (self.now, self.then) = match core::mem::replace(&mut self.then, Then::Nothing) {
+                Then::Nothing => return None,
+                Then::Name(mut labels) => match labels.next() {
+                    Some(label) => (length_of(label), Then::Label(label, labels)),
+                    None => (&[0][..], Then::Nothing),
+                },
+                Then::Label(label, labels) => (label, Then::Name(labels)),
+                Then::Texts([text, rest @ ..]) => {
+                    (length_of(text.as_bytes()), Then::Text(text, rest))
+                }
+                Then::Texts([]) => return None,
+                Then::Text(text, rest) => (text.as_bytes(), Then::Texts(rest)),
+            };
+        }
+    }
 }
 
 /// Octets that are no message of multicast DNS, or one of a later time: nobody reads them (RFC 6762, 18.3 and 18.11).
@@ -405,6 +523,11 @@ pub enum Section {
     Additionals,
 }
 
+/// How many octets the names of a message have, each with those that it leads to, beside four for each octet of the message.
+/// Those of a full one that somebody means have two for an octet: a list of sixty services. Questions of six octets that
+/// all lead to one long name have forty, and were made to be walked for long.
+const WALKED: usize = 1024;
+
 /// A message that was read whole: each of its names has an end, and each record its octets.
 #[derive(Clone, Copy, Debug)]
 pub struct Message<'a> {
@@ -423,9 +546,10 @@ impl<'a> Message<'a> {
         if header.opcode() != 0 || header.code() != 0 {
             return Err(NoMessage);
         }
+        let within = &mut Within(WALKED.saturating_add(octets.len().saturating_mul(4)));
         let mut at = HEADER_LEN;
         for _ in 0..header.questions() {
-            at = question(octets, at)?.1;
+            at = question(octets, at, within)?.1;
         }
         let made = Self {
             octets,
@@ -434,7 +558,7 @@ impl<'a> Message<'a> {
         };
         let mut records = made.records();
         while records.left() {
-            records.step()?;
+            records.step(within)?;
         }
         Ok(made)
     }
@@ -468,7 +592,8 @@ impl<'a> Message<'a> {
         let (mut at, mut left) = (HEADER_LEN, self.header.questions());
         core::iter::from_fn(move || {
             left = left.checked_sub(1)?;
-            let (asked, behind) = question(octets, at).ok()?;
+            // It was walked before, within its bound.
+            let (asked, behind) = question(octets, at, &mut Compares).ok()?;
             at = behind;
             Some(asked)
         })
@@ -487,9 +612,12 @@ impl<'a> Message<'a> {
 }
 
 /// The question at `at` of `message`, and where the octets behind it begin.
-fn question(message: &[u8], at: usize) -> Result<(Asked<'_>, usize), NoMessage> {
-    let name = PlacedName { message, at };
-    let behind = name.ends().map_err(|_| NoMessage)?;
+fn question<'m, W: Walks>(
+    message: &'m [u8],
+    at: usize,
+    walks: &mut W,
+) -> Result<(Asked<'m, W::Knows>, usize), NoMessage> {
+    let (name, behind) = walk(PlacedName { message, at }, walks)?;
     let mut reader = Reader::new(message.get(behind..).unwrap_or(&[]));
     let asks = Asks::from_bytes(reader.read().map_err(|_| NoMessage)?);
     let asked = Asked {
@@ -505,6 +633,94 @@ fn question(message: &[u8], at: usize) -> Result<(Asked<'_>, usize), NoMessage> 
     Ok((asked, behind.saturating_add(QUESTION_LEN)))
 }
 
+/// Who goes along the names of a message. It is read twice, each time for something else.
+trait Walks {
+    /// What he knows of a name behind it.
+    type Knows: Copy;
+    const BEGINS: Self::Knows;
+    /// A label, or `None` for a word that leads on and for the end.
+    fn takes(&mut self, knows: &mut Self::Knows, label: Option<&[u8]>) -> Result<(), NoMessage>;
+}
+
+/// The first time: so many octets may yet be walked.
+struct Within(usize);
+
+impl Walks for Within {
+    type Knows = ();
+    const BEGINS: () = ();
+
+    fn takes(&mut self, (): &mut (), label: Option<&[u8]>) -> Result<(), NoMessage> {
+        let octets = label.map_or(0, <[u8]>::len).saturating_add(1);
+        self.0 = self.0.checked_sub(octets).ok_or(NoMessage)?;
+        Ok(())
+    }
+}
+
+/// The second time, of a message that kept its bound: what each name comes to.
+struct Compares;
+
+impl Walks for Compares {
+    type Knows = Digest;
+    const BEGINS: Digest = Digest::EMPTY;
+
+    fn takes(&mut self, knows: &mut Digest, label: Option<&[u8]>) -> Result<(), NoMessage> {
+        if let Some(label) = label {
+            *knows = knows.with(label);
+        }
+        Ok(())
+    }
+}
+
+/// A name that was walked.
+#[derive(Clone, Copy, Debug)]
+struct Walked<'a, K = Digest> {
+    name: PlacedName<'a>,
+    knows: K,
+}
+
+impl<'a, K> Walked<'a, K> {
+    fn labels(&self) -> AnyLabels<'a> {
+        AnyLabels::Theirs(self.name.labels())
+    }
+
+    fn is(&self, ours: LocalName<'_>) -> bool {
+        same(self.labels(), ours)
+    }
+}
+
+/// Go through `name`: it, and where the octets behind it begin.
+#[inline(never)]
+fn walk<'a, W: Walks>(
+    name: PlacedName<'a>,
+    walks: &mut W,
+) -> Result<(Walked<'a, W::Knows>, usize), NoMessage> {
+    let (mut at, mut run, mut behind) = (name.at, name.at, None);
+    // The root's.
+    let (mut length, mut knows) = (1_usize, W::BEGINS);
+    loop {
+        match name.step(at, run).map_err(|_| NoMessage)? {
+            Step::Label(label, next) => {
+                walks.takes(&mut knows, Some(label))?;
+                length = length.saturating_add(label.len()).saturating_add(1);
+                if length > NAME {
+                    return Err(NoMessage);
+                }
+                at = next;
+            }
+            Step::On(to) => {
+                walks.takes(&mut knows, None)?;
+                behind = behind.or(Some(at.saturating_add(2)));
+                (at, run) = (to, to);
+            }
+            Step::Root => {
+                walks.takes(&mut knows, None)?;
+                let walked = Walked { name, knows };
+                return Ok((walked, behind.unwrap_or(at.saturating_add(1))));
+            }
+        }
+    }
+}
+
 /// To whom an answer may go. SOURCE: RFC 6762, 5.4.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Answer {
@@ -515,8 +731,8 @@ pub enum Answer {
 
 /// A question of a message.
 #[derive(Clone, Copy, Debug)]
-pub struct Asked<'a> {
-    name: PlacedName<'a>,
+pub struct Asked<'a, K = Digest> {
+    name: Walked<'a, K>,
     kind: u16,
     class: Class,
     pub answer: Answer,
@@ -525,15 +741,14 @@ pub struct Asked<'a> {
 impl Asked<'_> {
     /// Whether it is for `name`, whatever kind it asks for.
     #[must_use]
-    pub fn names(&self, name: LocalName<'_>) -> bool {
-        (self.class == INTERNET || self.class == ANY_CLASS)
-            && alike(self.name.labels(), name.labels())
+    pub fn names(&self, name: &Sought<'_>) -> bool {
+        (self.class == INTERNET || self.class == ANY_CLASS) && name.is(&self.name)
     }
 
-    /// Whether `record` answers it. SOURCE: RFC 6762, 6.
+    /// Whether `record`, one of the name that it [names](Self::names), is of a kind that it asks for. SOURCE: RFC 6762, 6.
     #[must_use]
-    pub fn is_answered_by(&self, record: &Record<'_>) -> bool {
-        (self.kind == ANY || self.kind == record.data.kind()) && self.names(record.name)
+    pub const fn asks_for(&self, record: &Record<'_>) -> bool {
+        self.kind == ANY || self.kind == record.data.kind()
     }
 }
 
@@ -552,7 +767,7 @@ impl<'a> Records<'a> {
         self.answers != 0 || self.authorities != 0 || self.additionals != 0
     }
 
-    fn step(&mut self) -> Result<Told<'a>, NoMessage> {
+    fn step<W: Walks>(&mut self, walks: &mut W) -> Result<Told<'a, W::Knows>, NoMessage> {
         let section = [
             (&mut self.answers, Section::Answers),
             (&mut self.authorities, Section::Authorities),
@@ -567,7 +782,7 @@ impl<'a> Records<'a> {
             message,
             at: self.at,
         };
-        let fields_at = name.ends().map_err(|_| NoMessage)?;
+        let (name, fields_at) = walk(name, walks)?;
         let mut reader = Reader::new(message.get(fields_at..).unwrap_or(&[]));
         let fields = Fields::from_bytes(reader.read::<FIELDS>().map_err(|_| NoMessage)?);
         let data = reader
@@ -576,10 +791,10 @@ impl<'a> Records<'a> {
         let data_at = fields_at.saturating_add(FIELDS);
         self.at = data_at.saturating_add(data.len());
         let says = match fields.kind() {
-            PTR if fields.class() == INTERNET => Says::There(self.name_at(data_at)?),
+            PTR if fields.class() == INTERNET => Says::There(self.name_at(data_at, walks)?),
             SRV if fields.class() == INTERNET => {
                 let (before, _) = data.split_first_chunk().ok_or(NoMessage)?;
-                let host = self.name_at(data_at.saturating_add(before.len()))?;
+                let host = self.name_at(data_at.saturating_add(before.len()), walks)?;
                 Says::At(*before, host)
             }
             _ => Says::Octets(data),
@@ -604,13 +819,14 @@ impl<'a> Records<'a> {
     }
 
     /// The name at `at`, which fills its record up to the end.
-    fn name_at(&self, at: usize) -> Result<PlacedName<'a>, NoMessage> {
-        let name = PlacedName {
-            message: self.octets,
-            at,
-        };
-        match name.ends() {
-            Ok(behind) if behind == self.at => Ok(name),
+    fn name_at<W: Walks>(
+        &self,
+        at: usize,
+        walks: &mut W,
+    ) -> Result<Walked<'a, W::Knows>, NoMessage> {
+        let message = self.octets;
+        match walk(PlacedName { message, at }, walks)? {
+            (name, behind) if behind == self.at => Ok(name),
             _ => Err(NoMessage),
         }
     }
@@ -620,85 +836,103 @@ impl<'a> Iterator for Records<'a> {
     type Item = Told<'a>;
 
     fn next(&mut self) -> Option<Told<'a>> {
-        // The message was read whole, so none is broken.
-        self.step().ok()
+        // The message was read whole, so none is broken, and its names were walked within their bound.
+        self.step(&mut Compares).ok()
     }
 }
 
 /// What a record's data is, its names where they lie.
 #[derive(Clone, Copy, Debug)]
-enum Says<'a> {
-    There(PlacedName<'a>),
-    At([u8; 6], PlacedName<'a>),
+enum Says<'a, K> {
+    There(Walked<'a, K>),
+    At([u8; 6], Walked<'a, K>),
     Octets(&'a [u8]),
 }
 
 /// A record that somebody told.
 #[derive(Clone, Copy, Debug)]
-pub struct Told<'a> {
+pub struct Told<'a, K = Digest> {
     pub section: Section,
-    name: PlacedName<'a>,
+    name: Walked<'a, K>,
     kind: u16,
     class: Class,
     pub whose: Whose,
     pub life: Life,
-    says: Says<'a>,
+    says: Says<'a, K>,
 }
 
 impl Told<'_> {
     /// Whether it is of `name`.
     #[must_use]
-    pub fn is_of(&self, name: LocalName<'_>) -> bool {
-        self.class == INTERNET && alike(self.name.labels(), name.labels())
+    pub fn is_of(&self, name: &Sought<'_>) -> bool {
+        self.class == INTERNET && name.is(&self.name)
     }
 
-    /// Whether it is of the name and the kind that `record` is of.
+    /// Whether it is of the kind that `record` is of.
     #[must_use]
-    pub fn is_about(&self, record: &Record<'_>) -> bool {
-        self.kind == record.data.kind() && self.is_of(record.name)
+    pub const fn is_of_its_kind(&self, record: &Record<'_>) -> bool {
+        self.kind == record.data.kind()
     }
 
-    /// Whether it says what `record` says: of a name in it case says nothing.
+    /// Whether what it says that there is comes to what `name` does. Such a one is `name` itself, but for one in four
+    /// billions, and for those that somebody made so.
+    #[must_use]
+    pub fn comes_to(&self, name: &Sought<'_>) -> bool {
+        matches!(&self.says, Says::There(there) if there.knows == name.digest)
+    }
+
+    /// Whether it says that there is `name`, as a record of a kind of services does.
+    #[must_use]
+    pub fn leads_to(&self, name: &Sought<'_>) -> bool {
+        matches!(&self.says, Says::There(there) if name.is(there))
+    }
+
+    /// Whether it, a record of the [same name](Self::is_of), says what `record` says: of a name in it case says nothing.
     #[must_use]
     pub fn says(&self, record: &Record<'_>) -> bool {
-        self.is_about(record)
+        self.is_of_its_kind(record)
             && match (self.says, record.data) {
-                (Says::There(name), Data::There(ours)) => alike(name.labels(), ours.labels()),
+                (Says::There(name), Data::There(ours)) => name.is(ours),
                 (Says::At(at, name), Data::At { host, port }) => {
-                    at == at_port(port) && alike(name.labels(), LocalName::Host(host).labels())
+                    at == at_port(port) && name.is(LocalName::Host(host))
                 }
                 _ => self.stands_to(record) == Ordering::Equal,
             }
     }
 
-    /// Which of the two is the later one, of two hosts that want one name at once: the later keeps it.
+    /// Which of the two is the later one, of two hosts that want one name at once: the later keeps it. What ends first is the
+    /// earlier.
     ///
     /// SOURCE: RFC 6762, 8.2: by the class, the kind, and the octets of the data with its names whole.
     #[must_use]
+    #[inline(never)]
     pub fn stands_to(&self, record: &Record<'_>) -> Ordering {
         let kinds = (self.class.get(), self.kind).cmp(&(INTERNET.get(), record.data.kind()));
-        kinds.then_with(|| match self.says {
-            Says::There(name) => order(octets_of(name.labels()), record.data),
-            Says::At(at, name) => {
-                order(at.into_iter().chain(octets_of(name.labels())), record.data)
-            }
-            Says::Octets(octets) => order(octets.iter().copied(), record.data),
-        })
-    }
-}
-
-/// How `theirs` stand to the octets of `ours`: what ends first is the earlier.
-fn order(theirs: impl Iterator<Item = u8>, ours: Data<'_>) -> Ordering {
-    match ours {
-        Data::Address(address) => theirs.cmp(address.octets()),
-        Data::There(name) => theirs.cmp(octets_of(name.labels())),
-        Data::At { host, port } => {
-            let host = octets_of(LocalName::Host(host).labels());
-            theirs.cmp(at_port(port).into_iter().chain(host))
+        if kinds != Ordering::Equal {
+            return kinds;
         }
-        Data::Texts(texts) => theirs.cmp(texts.octets()),
-        // No host wants a name by what it has not.
-        Data::Only(_) => theirs.cmp(core::iter::empty()),
+        let (at, address);
+        let theirs = match self.says {
+            Says::There(name) => (&[][..], Then::Name(name.labels())),
+            Says::At(ref at, name) => (&at[..], Then::Name(name.labels())),
+            Says::Octets(octets) => (octets, Then::Nothing),
+        };
+        let ours = match record.data {
+            Data::Address(ours) => {
+                address = ours.octets();
+                (&address[..], Then::Nothing)
+            }
+            Data::There(name) => (&[][..], Then::Name(name.labels())),
+            Data::At { host, port } => {
+                at = at_port(port);
+                (&at[..], Then::Name(LocalName::Host(host).labels()))
+            }
+            Data::Texts(texts) => (&[][..], Then::Texts(texts.lie())),
+            // No host wants a name by what it has not.
+            Data::Only(_) => (&[][..], Then::Nothing),
+        };
+        let of = |(now, then)| Octets { now, then };
+        of(theirs).cmp(of(ours))
     }
 }
 
@@ -816,11 +1050,7 @@ impl<'w> Letter<'w> {
         self.at
     }
 
-    fn question<'n>(
-        &mut self,
-        name: impl Iterator<Item = &'n [u8]> + Clone,
-        asks: Asks,
-    ) -> Result<(), Full> {
+    fn question(&mut self, name: AnyLabels<'_>, asks: Asks) -> Result<(), Full> {
         let (begun, named) = (self.at, self.named);
         let asked = self
             .name(name, Shortened::Yes)
@@ -850,8 +1080,9 @@ impl<'w> Letter<'w> {
                 self.name(LocalName::Host(name).labels(), host)?;
             }
             Data::Texts(texts) => {
-                for octet in texts.octets() {
-                    self.write(&[octet])?;
+                for text in texts.lie() {
+                    self.write(length_of(text.as_bytes()))?;
+                    self.write(text.as_bytes())?;
                 }
             }
             Data::Only(only) => {
@@ -895,11 +1126,8 @@ impl<'w> Letter<'w> {
     }
 
     /// Write a name, and where the message has its end already, where that is.
-    fn name<'n>(
-        &mut self,
-        mut labels: impl Iterator<Item = &'n [u8]> + Clone,
-        shortened: Shortened,
-    ) -> Result<(), Full> {
+    #[inline(never)]
+    fn name(&mut self, mut labels: AnyLabels<'_>, shortened: Shortened) -> Result<(), Full> {
         // Each turn writes a label, or it is the last.
         loop {
             let rest = labels.clone();
@@ -907,7 +1135,7 @@ impl<'w> Letter<'w> {
                 return self.write(&[0]);
             };
             if shortened == Shortened::Yes
-                && let Some(at) = self.again(rest)
+                && let Some(at) = self.again(&rest)
             {
                 let pointer = Pointer::from_bytes([0; 2])
                     .with_kind(POINTER_KIND)
@@ -927,7 +1155,7 @@ impl<'w> Letter<'w> {
     }
 
     /// Where the message has the name of these labels, octet for octet.
-    fn again<'n>(&self, labels: impl Iterator<Item = &'n [u8]> + Clone) -> Option<u16> {
+    fn again(&self, labels: &AnyLabels<'_>) -> Option<u16> {
         let message = self.into.get(..self.at)?;
         let known = self.named.prefix(&self.names);
         let found = known.iter().find(|at| {

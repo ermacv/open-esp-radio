@@ -116,6 +116,8 @@ mod pac_authority {
     use std::path::Path;
 
     /// It reads hart 1's own words beside their owner.
+    /// What the chip's code runs on: the harts' words, given by the root.
+    const PLATFORM: &str = "soc/espressif/esp32s31/platform";
     const HART_1: &str = "hil/probes/esp32s31-hart-1";
     /// The CPU clock driver: its tests place its blocks' partitions over the
     /// register journal (a dev-dependency; its code names no PAC item).
@@ -182,29 +184,30 @@ mod pac_authority {
                         .get("package")
                         .and_then(toml::Value::as_str)
                         .unwrap_or(alias);
-                    let admitted = matches!(owner, "soc/espressif/esp32s31/hal" | HART_1)
-                        || matches!(
-                            super::role(owner),
-                            Some(
-                                super::Role::ChipBlock
-                                    | super::Role::ChipModels
-                                    | super::Role::BlockModel
+                    let admitted =
+                        matches!(owner, "soc/espressif/esp32s31/hal" | PLATFORM | HART_1)
+                            || matches!(
+                                super::role(owner),
+                                Some(
+                                    super::Role::ChipBlock
+                                        | super::Role::ChipModels
+                                        | super::Role::BlockModel
+                                )
                             )
-                        )
-                        || (matches!(
-                            owner,
-                            CPU_CLOCK
-                                | AUTOMATIC_VOLTAGE
-                                | ENTROPY
-                                | BASEBAND_PLL
-                                | BIAS_REFERENCE
-                                | BROWNOUT
-                                | LP_CLOCKS
-                                | CACHE
-                                | WATCHDOG
-                                | PSRAM
-                                | FLASH
-                        ) && key == "dev-dependencies");
+                            || (matches!(
+                                owner,
+                                CPU_CLOCK
+                                    | AUTOMATIC_VOLTAGE
+                                    | ENTROPY
+                                    | BASEBAND_PLL
+                                    | BIAS_REFERENCE
+                                    | BROWNOUT
+                                    | LP_CLOCKS
+                                    | CACHE
+                                    | WATCHDOG
+                                    | PSRAM
+                                    | FLASH
+                            ) && key == "dev-dependencies");
                     if name == PAC && !admitted {
                         found.push(format!("{owner}: direct PAC dependency"));
                     }
@@ -216,7 +219,8 @@ mod pac_authority {
     }
 
     #[test]
-    fn only_the_hal_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac() {
+    fn only_the_hal_the_platform_the_ip_blocks_the_chip_models_and_the_named_probes_may_depend_on_the_pac()
+     {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let workspace: toml::Value =
             toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();

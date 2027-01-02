@@ -10,7 +10,6 @@
 //! - [`efuse`]: the factory identity from eFuse;
 //! - [`reset_cause`]: why each HP core last left reset;
 //! - [`sha`]: the SHA accelerator;
-//! - [`software_interrupt`]: the FROM_CPU software interrupt lines;
 //! - [`system_timer`]: the SYSTIMER counter and comparators;
 //! - [`timer_group`]: the two timer groups' alarms, each its timer 0;
 //! - [`usb_serial_jtag`]: the USB Serial/JTAG console.
@@ -24,7 +23,6 @@ pub mod ecc;
 pub mod efuse;
 pub mod reset_cause;
 pub mod sha;
-pub mod software_interrupt;
 pub mod system_timer;
 pub mod temperature_sensor;
 pub mod timer_group;

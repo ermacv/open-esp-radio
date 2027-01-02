@@ -1,4 +1,4 @@
-//! The HAL holds atoms: no wait, no sequence, no decision.
+//! The HAL and the platform below it hold atoms: no wait, no sequence, no decision.
 
 use crate::source::{count_differences, marker_counts};
 use crate::tree::{TREE, crate_roots, packages, read_to_string, root, tree};
@@ -30,7 +30,7 @@ fn hal_sequence_marker(word: &str) -> bool {
 /// sequences, with the exact count and what each marker is. A changed count
 /// fails like a sequence; a new file never joins without that review.
 const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[(
-    "soc/espressif/esp32s31/hal/src/system/cores.rs",
+    "soc/espressif/esp32s31/platform/src/cores.rs",
     4,
     "a terminal halt after the fatal path requested reset",
 )];
@@ -38,18 +38,21 @@ const HAL_MARKERS_IN_ATOMS: &[(&str, usize, &str)] = &[(
 #[test]
 fn hal_production_code_gains_no_waits_or_sequences() {
     let root = root();
-    let package = "soc/espressif/esp32s31/hal";
-    let manifest = packages(&root)
-        .remove(package)
-        .expect("the HAL is a workspace member");
+    let mut packages = packages(&root);
     let mut found = BTreeMap::new();
-    for crate_root in crate_roots(&root.join(package), &manifest) {
-        found.extend(marker_counts(
-            &Host,
-            &root,
-            &crate_root,
-            &hal_sequence_marker,
-        ));
+    for package in [
+        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/platform",
+    ] {
+        let manifest = packages.remove(package).expect("a workspace member");
+        for crate_root in crate_roots(&root.join(package), &manifest) {
+            found.extend(marker_counts(
+                &Host,
+                &root,
+                &crate_root,
+                &hal_sequence_marker,
+            ));
+        }
     }
     let known = HAL_MARKERS_IN_ATOMS
         .iter()

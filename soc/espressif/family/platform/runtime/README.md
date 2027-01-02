@@ -63,7 +63,7 @@ boot and CPU-exception records, then
 installs the interrupt context (`Adopted`), whose fields are private.
 Adoption writes no CPU clock, PSRAM, cache or MMU register and repeats no cold boot.
 It reads none of them back either: the bootstrap of the same image brought the CPU to its
-profile, or ended the start. The HAL's `CycleCounter`, made of that profile's rate, counts
+profile, or ended the start. The chip's platform's `CycleCounter`, made of that profile's rate, counts
 every settle of the image: it samples `mcycle` and rounds a limit up to whole cycles, so a
 lower rate makes a settle longer and never shorter.
 
@@ -260,7 +260,7 @@ It is less than [the policy](../../../../../docs/architecture.md#fatal-decisions
 - Its code lies in SRAM and nobody waits for it: it is built for size (`#[optimize(size)]`)
   whatever the image's level is.
 - `fatal::reset_recording` masks the local hart, tries to stop the other
-  (`stop_the_world`), calls the recorder and requests the HAL's software reset. A
+  (`stop_the_world`), calls the recorder and requests the platform's software reset. A
   recorder writes nothing when its slot cannot be claimed. The stop comes first, so a
   failure in it can prevent the record; it shows neither that DMA is quiet nor that the
   stopped hart's bus transactions have drained. One compare-and-swap elects the fatal

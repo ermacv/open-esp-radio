@@ -25,7 +25,7 @@ completeness = "unknown"
 naming = "descriptive"
 
 [review.opaque]
-sources = ["HW_WIFIMAC_UNNAMED_WORDS_READ_20270102", "S31_MMIO_DECLARED_20104C40"]
+sources = ["HW_WIFIMAC_UNNAMED_BITS_THAT_HOLD_20270102", "HW_WIFIMAC_UNNAMED_WORDS_READ_20270102", "S31_MMIO_DECLARED_20104C40"]
 provenance = "observed"
 accuracy = "unknown"
 completeness = "unknown"

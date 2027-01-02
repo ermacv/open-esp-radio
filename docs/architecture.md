@@ -60,6 +60,7 @@ composition          how the chip's parts are joined
   drivers            sequences: PHY, Wi-Fi's MAC, flash, PSRAM, clocks, console
   platform           boot order, entry and traps, interrupt table, executor
   HAL                owners and hardware atoms over the PAC
+  a chip's platform  its harts, their interrupts, its clock and its reset
   blocks, units      one block's devices and atoms: the chip's own, or bound to
                      no chip
   PAC                the exact register model, generated, and the one claim
@@ -75,7 +76,8 @@ layer tests hold it ([roles](../tools/test/layers/README.md#roles)).
 | Facts | values, tables and pure functions with their `SOURCE:` | hardware access, waits, operation order |
 | Unit | a block's registers and divisions, rendered from its own facts, its devices, typestate and atoms, generic over the place of its instance | a chip, its PAC or its facts, another block, waits, policy |
 | PAC | generated accessors, the one claim, owned parts, the units' instances; its policy holds the catalogue of named transactions | hand-written sequences, polls, policy |
-| HAL | the root and its partitions, owners, typestate, routing, atoms, the drivers' register ports and the platform's contracts, typed DMA addresses | waits, polls, deadlines, `async`, retries, error policy, membership, algorithms, startup order |
+| HAL | the root and its partitions, owners, typestate, routing, atoms, the drivers' register ports, typed DMA addresses | waits, polls, deadlines, `async`, retries, error policy, membership, algorithms, startup order |
+| A chip's platform | the harts' words, each hart's interrupt grant and controller, the stop and the reset of a fatal path, the counters of time and of a settle, the family's platform contract | a driver, the root that gives it its parts, waits, policy |
 | Driver | sequences over register ports, blocks or atoms, waits that yield, typed errors, stop and recovery, calibration and scheduling algorithms | the PAC, raw pointers, protocol cores and runtimes |
 | Platform | startup order, the boot deadline, hand-off and adoption, entry and trap ABI, interrupt table, executor, fatal policy | register access past the HAL; a chip's knowledge past its contract |
 | Protocol core | frames, completions and time in as values; actions and the next deadline out | waiting, an executor, a clock, an engine it owns, unsafe code, a panic |
@@ -90,7 +92,7 @@ deadline, a retry, a reference count or a decision on a read value is a driver's
 ([HAL](../soc/espressif/esp32s31/hal/README.md)).
 
 **Dependencies turn at a contract.** The family stands above the platform's
-contract and the chip implements it, so no family crate depends on a chip's. A
+contract and the chip's platform implements it, so no family crate depends on a chip's. A
 family driver declares its register port and the chip's HAL implements it. A
 protocol's backend depends on the protocol's contract, formats and security
 values, never on a core. Only the composition sees both sides.

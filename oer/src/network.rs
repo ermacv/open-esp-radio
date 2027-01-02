@@ -18,6 +18,11 @@ pub mod runtime {
     pub use oer_protocols_network_runtime::*;
 }
 
+/// The program that has a host found by its name in the local network, and the application's handle of it.
+pub mod mdns {
+    pub use oer_protocols_network_mdns_runtime::*;
+}
+
 /// What a port implements, and how a frame is lent and written.
 pub mod ethernet {
     pub use oer_protocols_network_contracts_ethernet::*;

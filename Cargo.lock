@@ -1209,6 +1209,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
+ "oer-protocols-network-mdns-runtime",
  "oer-protocols-network-runtime",
  "oer-protocols-network-wire",
  "oer-protocols-radio-regulatory",
@@ -1216,6 +1217,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ieee80211",
  "oer-soc-espressif-esp32s31-interrupt-table",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
 ]
@@ -1966,6 +1968,7 @@ dependencies = [
  "oer-build-repository-owners",
  "oer-hil-host-harness",
  "oer-hil-services-link",
+ "oer-protocols-network-wire",
  "rustix",
  "serde_json",
 ]
@@ -2192,6 +2195,7 @@ dependencies = [
  "oer-protocols-host-link-device",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2227,6 +2231,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
@@ -2264,6 +2269,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2287,6 +2293,7 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -2328,6 +2335,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
@@ -2363,6 +2371,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-esp32s31-sleep",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
@@ -2417,6 +2426,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
@@ -2442,6 +2452,7 @@ dependencies = [
  "oer-protocols-host-link-device",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -2486,6 +2497,7 @@ dependencies = [
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-platform",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -4592,6 +4604,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-protocols-network-mdns-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-network-contracts-ethernet",
+ "oer-protocols-network-core",
+ "oer-protocols-network-mdns-core",
+ "oer-protocols-network-runtime",
+ "oer-protocols-network-wire",
+]
+
+[[package]]
 name = "oer-protocols-network-runtime"
 version = "0.1.0"
 dependencies = [
@@ -4704,6 +4736,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-layout",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
@@ -4738,6 +4771,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-psram",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
@@ -5007,6 +5041,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-radio-coex",
@@ -5107,8 +5142,6 @@ name = "oer-soc-espressif-esp32s31-hal"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
- "oer-build-chip-facts",
- "oer-build-chip-render",
  "oer-ip-espressif-aes-block",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-ecc-block",
@@ -5134,7 +5167,6 @@ dependencies = [
  "oer-portable-memory-dma",
  "oer-portable-memory-placement",
  "oer-portable-time-contracts-clock",
- "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
@@ -5145,7 +5177,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
- "oer-soc-espressif-esp32s31-ip-interrupt-core-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
@@ -5157,6 +5188,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-trng-block",
  "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
@@ -5165,7 +5197,6 @@ dependencies = [
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-memory-map",
  "oer-tools-test-ui-cases",
- "static_assertions",
 ]
 
 [[package]]
@@ -5211,6 +5242,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-phy",
  "oer-soc-espressif-esp32s31-drivers-radio-session",
  "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-radio-ieee80211-policy",
 ]
@@ -5232,6 +5264,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ieee80211",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
@@ -5468,6 +5501,34 @@ dependencies = [
  "oer-portable-memory-placement",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-platform"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "oer-build-chip-facts",
+ "oer-build-chip-render",
+ "oer-ip-espressif-systimer-block",
+ "oer-ip-riscv-clic-block",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-machine-riscv",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-ip-bus-monitor-block",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-block",
+ "oer-soc-espressif-esp32s31-ip-interrupt-core-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-tools-test-ui-cases",
 ]
 
 [[package]]
@@ -5854,6 +5915,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ieee80211",
+ "oer-soc-espressif-esp32s31-platform",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
@@ -5917,6 +5979,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
+ "oer-protocols-network-mdns-core",
  "oer-protocols-network-runtime",
  "oer-protocols-network-wire",
  "oer-protocols-radio-contracts-installation",

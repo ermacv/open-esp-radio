@@ -27,7 +27,7 @@ executor needs no pend: which one runs on the core, at which interrupt level it 
 the core, the system timer's counter, the pending sources) sit in
 `chip.rs`; architectural instructions come from `oer-portable-machine-riscv`. The executor
 names no chip: its code is generic over a chip binding `B: Binding`, whose
-`Port` is the chip HAL's implementation of the platform port's
+`Port` is the chip's platform's implementation of the platform port's
 `ExecutorPlatform` and `Platform` (`oer-soc-espressif-family-contracts-platform`) for each
 hart's own software line and its source, the counter, the debugger's read and the fatal path; the hart geometry is the port's. Rust has no
 generic statics, so the chip's composition crate declares the binding once

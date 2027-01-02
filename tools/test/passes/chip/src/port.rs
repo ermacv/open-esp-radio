@@ -35,11 +35,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Port, PortParts, PortTypes, ReceiveSide, RxSide, TxSide},
 };
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
 pub(crate) use oer_soc_espressif_esp32s31_ieee80211::Caps;
 use oer_soc_espressif_esp32s31_ieee80211::{
     DOWN, LONG, MPDU, RECEIVE_BUFFERS, RING, STAGING, TOLD,
 };
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 use crate::radio::OfPort;
 use crate::role::{BUFFERS, Layout, PEERS};

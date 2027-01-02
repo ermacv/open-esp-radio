@@ -14,9 +14,9 @@ description = "The HIL image of a Wi-Fi station: it joins the network that the h
 speed = []
 ## For a network whose access point is as near as the stand's second router: nothing is sent above 3 dBm.
 near = []
-## A program of the image's asks for names, and the host what it found. Without it the images of the measurements have none of
+## A program of the image's asks for names, and the host what it found; and the device is found by its own. Without it the images of the measurements have none of
 ## that code.
-names = ["dep:oer-hil-services-names"]
+names = ["dep:oer-hil-services-names", "oer-hil-echo/mdns"]
 ## The echo over UDP hears groups of hosts.
 groups = ["oer-hil-echo/groups"]
 ## The start of an image whose network shares hart 0 with the radio. One with a start of its own leaves it out.

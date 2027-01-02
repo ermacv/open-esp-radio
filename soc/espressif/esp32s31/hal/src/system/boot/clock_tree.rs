@@ -129,7 +129,7 @@ impl RunningClocks {
     /// the CPU clock's driver takes it down to the crystal and brings it back. It is lent for the radio's
     /// parts, so for as long as they are at rest: the PLLs' power lies in a word of theirs, and a
     /// radio that runs has them. A settle counted in cycles is longer meanwhile and never shorter
-    /// ([`CycleCounter`](crate::system::cycles::CycleCounter)).
+    /// ([`CycleCounter`](oer_soc_espressif_esp32s31_platform::cycles::CycleCounter)).
     ///
     /// ```compile_fail,E0061
     /// use oer_soc_espressif_esp32s31_hal::system::boot::RunningClocks;

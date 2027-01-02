@@ -32,7 +32,7 @@ pub(crate) type TaskTimer = oer_soc_espressif_family_platform_executor::LevelTim
 pub(crate) type DataTimer<'t> = oer_soc_espressif_esp32s31_drivers_radio_phy::wait::PhyTimer<
     't,
     TaskTimer,
-    oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
 >;
 
 /// The radio split for its two tasks: what the session owns, everything off.
@@ -47,7 +47,7 @@ pub struct SessionParts {
     /// Wi-Fi, off.
     pub(crate) wifi: WifiOff,
     /// The settle counter at the adopted CPU rate.
-    pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    pub(crate) cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
 }
 
 /// What the port owns of the radio while its MAC is the session's.
@@ -56,7 +56,7 @@ pub struct PortParts {
     pub(crate) walker: WifiRxDmaRegisters,
     pub(crate) identity: Identity,
     /// The settle counter at the adopted CPU rate.
-    pub(crate) cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    pub(crate) cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
 }
 
 /// The probes' policy of the radio: the vendor's tracking, and RF open for five
@@ -72,7 +72,7 @@ pub(crate) fn split(
     radio: oer_soc_espressif_esp32s31_hal::system::radio_parts::RadioParts,
     reference: oer_soc_espressif_esp32s31_drivers_radio_clocks::Reference,
     identity: Identity,
-    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
 ) -> (SessionParts, PortParts) {
     let oer_soc_espressif_esp32s31_drivers_radio_session::parts::RadioPartitions {
         clocks,
