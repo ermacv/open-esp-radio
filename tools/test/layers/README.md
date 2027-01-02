@@ -36,7 +36,8 @@ network's Ethernet contract its two codecs.
 | `Facts` | a family's `registers/*`, `starts`, `stage-two` and `memory-map`, a chip's `layout` and `knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
-| `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
+| `ChipPlatform` | a chip's `platform` | PAC, units, blocks, facts, platform contracts, portable, hardware access |
+| `Root` | a chip's `root` | PAC, a chip's platform, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
 | `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no root |
 | `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/clocks` and `drivers/radio/phy` | root, blocks, units, their orders and their drivers, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
 | `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, their orders and their drivers, and chip adapters |

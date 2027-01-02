@@ -359,8 +359,8 @@ fn every_layer_and_the_hardware_contexts_refuse_an_image_over_their_budget() {
         for layer in Layer::ALL {
             assert!(text.contains(&format!("{layer}\t1\t0")), "{text}");
         }
-        assert!(text.contains("hardware\t10\t0"), "{text}");
-        assert!(text.contains("_start at 0x00000009"), "{text}");
+        assert!(text.contains("hardware\t9\t0"), "{text}");
+        assert!(text.contains("_start at 0x00000008"), "{text}");
         assert!(!text.contains("FAIL:"), "{text}");
     }
 }
