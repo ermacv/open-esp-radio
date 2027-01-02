@@ -1,8 +1,7 @@
 //! The atoms over host memory from the block's base.
 
 use super::{LoopDistance, VoltageMonitor};
-use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
+use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     pvt::{
@@ -37,9 +36,9 @@ fn the_loop_s_distance_is_eight_codes_less_than_the_measured_one_and_held_at_min
     ] {
         let codes = U32::new(codes).unwrap();
         let distance = LoopDistance::of(if negative {
-            CodeDistance::Minus(codes)
+            SignMagnitude::Minus(codes)
         } else {
-            CodeDistance::Plus(codes)
+            SignMagnitude::Plus(codes)
         });
         assert_eq!(
             (distance.negative, distance.codes.get()),
@@ -60,7 +59,7 @@ fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
     );
     let mut monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
     monitor.open();
-    monitor.set_up_loop(LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())));
+    monitor.set_up_loop(LoopDistance::of(SignMagnitude::Minus(U32::constant::<6>())));
     monitor.start_loop();
     monitor.set_up_pump();
     monitor.start_pump();

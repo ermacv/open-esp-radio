@@ -1,9 +1,8 @@
-//! The S31 modem clock table through the family accounting: its modules
-//! and dependencies are the knowledge's enums, a set's members.
-#![forbid(unsafe_code)]
+//! The chip's table ([`modules`](crate::modules)) through the accounting ([`held`](crate::held)).
 use oer_portable_values_bounded::Set;
-pub(crate) use oer_soc_espressif_esp32s31_knowledge::modem_clock::{Dependency, ModemClockModule};
-use oer_soc_espressif_family_radio_modem_clock::ModemClockTable;
+
+use crate::held::ModemClockTable;
+pub(crate) use crate::modules::{Dependency, ModemClockModule};
 
 /// The S31 table: each module's vendor dependency set.
 pub(crate) struct Table;
@@ -18,7 +17,7 @@ impl ModemClockTable for Table {
 }
 
 /// The radio's modem clocks: the modules held, with the proof `B` that the modem's register bus is open.
-pub(crate) type ModemClocks<B> = oer_soc_espressif_family_radio_modem_clock::ModemClocks<Table, B>;
+pub(crate) type ModemClocks<B> = crate::held::ModemClocks<Table, B>;
 
 #[cfg(test)]
 mod tests;

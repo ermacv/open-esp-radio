@@ -15,11 +15,11 @@
 
 #![forbid(unsafe_code)]
 
+use crate::held::RegisterPort;
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::LowPowerGates;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{
     ClkI2cMstSel160m, ClockGate, Gates, ModemGates, ModemResets,
 };
-use oer_soc_espressif_family_radio_modem_clock::RegisterPort;
 
 use super::{ClockParts, ModemBusHeld};
 use crate::accounting::Dependency;

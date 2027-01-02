@@ -1,7 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! Staged-boot address map of ESP32-S31-Function-CoreBoard-1.
+//! Staged-boot address map of ESP32-S31-Function-CoreBoard-1, the windows of its memory
+//! ([`memory`]) and how the devices beside the SoC are wired ([`devices`]).
 //!
 //! The chip-neutral contract (the `Layout` type, the stage-two header, the
 //! zeroed sections and the shared linker scripts) is
@@ -22,6 +23,23 @@
 //! ```
 
 include!(concat!(env!("OUT_DIR"), "/layout.rs"));
+
+/// The flash and PSRAM MMU windows, each its virtual addresses, and the
+/// MMU's page, rendered from the chip facts by the build recipe.
+pub mod memory {
+    include!(concat!(env!("OUT_DIR"), "/memory.rs"));
+}
+
+/// Where the chip's part, module and board wire the devices beside the
+/// SoC: each device's chip select on its memory controller's command port,
+/// the voltages the PSRAM runs at, and the mode the boot reads the flash in,
+/// rendered from the chip facts by the build recipe.
+pub mod devices {
+    use oer_portable_bus_contracts_command_port::{ChipSelectLine, SpiMode};
+    use oer_portable_values_voltage::{Microvolts, SupplyRange};
+
+    include!(concat!(env!("OUT_DIR"), "/devices.rs"));
+}
 
 // The family's stage-two header is the one the facts state: its magic, ABI
 // version and size, and every word where the facts' order puts it, the CRC

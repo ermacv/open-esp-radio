@@ -40,7 +40,7 @@ pub use supply::{ACTIVE_OUTPUT, CoreSupply, Drive, LoopCodes};
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_values_bounded::bits::U32;
-use oer_soc_espressif_esp32s31_knowledge::supply::Microvolts;
+use oer_portable_values_voltage::Microvolts;
 use oer_soc_espressif_esp32s31_pac::{instances, pmu::PmuBootClock};
 
 /// The PMU's place in the chip: its instance's base.

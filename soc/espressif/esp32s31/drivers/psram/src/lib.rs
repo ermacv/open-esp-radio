@@ -69,6 +69,7 @@ use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
+use oer_portable_values_voltage::Microvolts;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     BootClocks, PsramControllerClock, PsramControllerPlaced,
@@ -76,7 +77,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};
-use oer_soc_espressif_esp32s31_knowledge::{memory, supply::Microvolts};
+use oer_soc_espressif_esp32s31_layout::memory;
 use oer_soc_espressif_family_boot::{
     BootFailure,
     wait::{BootWait, WaitFailure},

@@ -104,8 +104,8 @@ the PSRAM MMU, each of its IP block), and the PSRAM's driver
 bytes once. It keeps no flash owner either: the root hands the bootstrap
 the flash's two controllers (`boot::FlashParts`: the cache-side controller
 with the flash MMU, and the command port, each of its IP block), which the
-flash's driver (`soc/espressif/esp32s31/drivers/flash`) owns, takes and tunes. The flash and PSRAM windows and the MMU's page are the chip
-knowledge's render of the facts (`oer-soc-espressif-esp32s31-knowledge`'s
+flash's driver (`soc/espressif/esp32s31/drivers/flash`) owns, takes and tunes. The flash and PSRAM windows and the MMU's page are the
+layout's render of the facts (`oer-soc-espressif-esp32s31-layout`'s
 `memory`), which the HAL's `system::memory::map` gives as layout regions.
 
 A timer group is shut while nobody uses it (`TimerGroup0Clock`, `TimerGroup1Clock` of `ip/hp-sys-clkrst`),

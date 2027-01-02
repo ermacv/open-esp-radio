@@ -5,7 +5,7 @@
 use std::vec::Vec;
 
 use super::*;
-use oer_soc_espressif_family_radio_modem_clock::RegisterPort;
+use crate::held::RegisterPort;
 
 /// The IEEE 802.15.4 module set, low bit first.
 const IEEE802154_EDGES: [Dependency; 7] = [

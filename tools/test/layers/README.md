@@ -33,7 +33,7 @@ network's Ethernet contract its two codecs.
 | `UnitOrder` | `ip/<vendor>/<unit>/access-order` and `receive-order` | portable |
 | `Unit` | `ip/<vendor>/<unit>/block` | portable, hardware access, unit orders. A unit whose type says `space = "byte-registers"` lies beside the SoC: its packages take `portable/` above the unsafe boundary and themselves alone, and the PAC does not take them |
 | `UnitDriver` | `ip/<vendor>/<unit>/driver` | portable, hardware access, units; no chip |
-| `Facts` | a family's `registers/*`, `starts`, `stage-two` and `memory-map`, a chip's `knowledge` | facts, portable, shared vocabulary, wire |
+| `Facts` | a family's `registers/*`, `starts`, `stage-two` and `memory-map`, a chip's `layout` and `knowledge` | facts, portable, shared vocabulary, wire |
 | `Pac` | a chip's `pac` | units, facts, portable, hardware access |
 | `ChipBlock` | a chip's `ip/<block>/block` | PAC, facts, portable, hardware access |
 | `Hal` | a chip's `hal` | PAC, units, blocks, facts, platform contracts, family hardware drivers (their register ports), portable, hardware access, test support (under its `test-support` feature only) |
@@ -43,7 +43,7 @@ network's Ethernet contract its two codecs.
 | `ChipOperation` | a chip's `sleep` | HAL, a chip's drivers on blocks, blocks, units and their orders, family hardware drivers, facts, portable, hardware access; no PAC, no radio's driver, no protocol, no platform. A composition, an application's start and an image stand on it, and no radio |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
-| `Platform` | a family's `platform/*`, a chip's `layout` and `board` | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |
+| `Platform` | a family's `platform/*`, a chip's `board` | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |
 | `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, its operations among them, units' drivers and orders, every protocol role, portable, Embassy adapters, hardware access; no HIL |
 | `Application` | `oer`, and a chip's `entry` | as a composition, compositions and entries |
 | `ObservationContract` | none today | observation contracts, facts, shared vocabulary, portable, wire, port |

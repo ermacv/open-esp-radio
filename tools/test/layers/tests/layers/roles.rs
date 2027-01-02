@@ -219,7 +219,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
             Role::PlatformContract
         }
         // One chip.
-        ["soc", _, _, "knowledge"] => Role::Facts,
+        ["soc", _, _, "knowledge" | "layout"] => Role::Facts,
         ["soc", _, _, "pac"] => Role::Pac,
         ["soc", _, _, "hal"] => Role::Hal,
         // The radio's drivers stand on the HAL until its blocks have
@@ -232,7 +232,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "bootstrap"] => Role::Image,
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
-        ["soc", _, "family", "platform", _] | ["soc", _, _, "board" | "layout"] => Role::Platform,
+        ["soc", _, "family", "platform", _] | ["soc", _, _, "board"] => Role::Platform,
         // A protocol's name in a chip's root: the chip's side of it, joined over the composition.
         ["soc", _, _, "interrupt-table" | "ieee80211"] | ["oer"] => Role::Application,
         ["protocols", "hil", "protocol"] => Role::HilProtocol,
@@ -722,11 +722,11 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::Protocol(ProtocolRole::PortPart)),
         ),
         (
-            "soc/espressif/family/radio/modem-clock",
+            "soc/espressif/family/radio/coex",
             Some(Role::HardwareDriver),
         ),
         ("soc/espressif/esp32s31/board", Some(Role::Platform)),
-        ("soc/espressif/esp32s31/layout", Some(Role::Platform)),
+        ("soc/espressif/esp32s31/layout", Some(Role::Facts)),
         (
             "soc/espressif/family/radio/policy",
             Some(Role::HardwareDriver),
@@ -899,7 +899,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/modem-clock",
+                "soc/espressif/family/radio/coex",
                 false,
             ),
             (
@@ -916,7 +916,7 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
             (Role::Facts, "soc/espressif/esp32s31/knowledge", true),
             (
                 Role::HardwareDriver,
-                "soc/espressif/family/radio/modem-clock",
+                "soc/espressif/family/radio/coex",
                 false,
             ),
             (Role::Hal, "soc/espressif/esp32s31/hal", false),
@@ -1023,7 +1023,7 @@ fn drivers_and_adapters_stand_on_the_hal_and_the_port_never_above_it() {
         (Role::Hal, "soc/espressif/esp32s31/hal", true),
         (
             Role::HardwareDriver,
-            "soc/espressif/family/radio/modem-clock",
+            "soc/espressif/family/radio/coex",
             true,
         ),
         (
