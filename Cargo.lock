@@ -3967,6 +3967,7 @@ dependencies = [
  "loom",
  "oer-portable-memory-placement",
  "oer-portable-memory-waker",
+ "oer-portable-time-values",
  "oer-portable-values-bounded",
  "static_assertions",
  "zeroize",

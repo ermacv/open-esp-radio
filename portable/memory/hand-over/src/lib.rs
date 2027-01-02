@@ -17,6 +17,7 @@
 //! - [`WakingSpscQueue`]: the queue whose ends wait, each told by a notify.
 //! - [`LossyQueue`]: the queue whose sender never waits: what finds no room is counted, and
 //!   its receiver says what is worth sending.
+//! - [`Standstill`]: one side rests until a time, and the other may hold it still.
 //! - [`exchange`]: a question and its answer over two such places; a question that nobody answers
 //!   comes back.
 
@@ -28,6 +29,7 @@ mod latch;
 mod lossy;
 pub mod one_context;
 mod queue;
+mod standstill;
 mod waking;
 mod waking_latch;
 mod word;
@@ -46,6 +48,7 @@ pub use queue::{
     CirculationReceive, CirculationSend, CirculationTake, Ends, Grant, HandedIn, Lender, Lending,
     Lent, Scope, Ticket, Whole, generation,
 };
+pub use standstill::{Answer, Held, Holder, Question, Rester, Rests, Standstill, Wish as RestWish};
 pub use waking::{
     BurstPermit, BurstToAsker, NotifyCell, QueueNotify, WakingSpscQueue, WakingSpscReceiver,
     WakingSpscSendPermit, WakingSpscSender,
