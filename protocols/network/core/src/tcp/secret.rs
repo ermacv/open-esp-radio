@@ -1,5 +1,5 @@
 //! Numbers nobody outside can compute: a connection's first sequence number
-//! and its local port.
+//! and its local port, a question's port and identifier.
 //!
 //! SOURCE: RFC 9293, 3.4.1 and RFC 6528, 3 for the sequence number; RFC 6056,
 //! 3.3.3 (Algorithm 3) for the port; J.-P. Aumasson and D. J. Bernstein,
@@ -31,6 +31,18 @@ impl core::fmt::Debug for Secret {
 enum Purpose {
     Number,
     Port,
+    Question,
+}
+
+impl Purpose {
+    /// The low half of the message's second word.
+    const fn word(self) -> u64 {
+        match self {
+            Self::Number => 0,
+            Self::Port => 1,
+            Self::Question => 2,
+        }
+    }
 }
 
 impl Secret {
@@ -54,6 +66,14 @@ impl Secret {
         low(self.of(&pair, Purpose::Port))
     }
 
+    /// The `nth` two numbers drawn for a question of a name: its port's and its
+    /// identifier.
+    pub(crate) const fn question(&self, nth: u64) -> (u16, u16) {
+        let drawn = low(siphash_2_4(&self.key, [nth, Purpose::Question.word()]));
+        // The masks are the casts' proof.
+        ((drawn >> 16 & 0xFFFF) as u16, (drawn & 0xFFFF) as u16)
+    }
+
     /// SipHash-2-4 of `pair` and `purpose`, two words of eight octets.
     const fn of(&self, pair: &Pair, purpose: Purpose) -> u64 {
         let Pair {
@@ -65,10 +85,7 @@ impl Secret {
                     port: remote_port,
                 },
         } = pair;
-        let purpose = match purpose {
-            Purpose::Number => 0,
-            Purpose::Port => 1,
-        };
+        let purpose = purpose.word();
         siphash_2_4(
             &self.key,
             [

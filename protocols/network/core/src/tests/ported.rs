@@ -16,6 +16,7 @@ use oer_protocols_network_contracts_ethernet::{FramePort, FrameSource};
 use crate::block::PlaceOfBlocks;
 use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::Count;
+use crate::dns::{Looks, NoNames};
 use crate::tcp::table::{NoTcp, Streams};
 use crate::{
     Block, CoreBrand, CoreRoom, Declined, Demand, Ends, Flow, Grant, Intake, Interface, NetEvent,
@@ -78,8 +79,9 @@ pub(crate) struct NetworkOwner<
     T = (),
     S = NoServer,
     X = NoTcp,
+    N = NoNames,
 > {
-    net: crate::NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+    net: crate::NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
     port: P,
     book: Book<B, CREDITS>,
 }
@@ -95,10 +97,11 @@ impl<
     P,
     T: Copy,
     S: Serves,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, NoTcp, N>
 {
     pub(crate) fn new(
-        brand: CoreBrand<B>,
+        brand: CoreBrand<B, N>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         port: P,
@@ -119,10 +122,11 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X, N>
 {
     pub(crate) fn with_tcp(
-        brand: CoreBrand<B>,
+        brand: CoreBrand<B, N>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         port: P,
@@ -278,7 +282,8 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X, N>
 {
     pub(crate) fn raise<C: Count + ?Sized>(
         &mut self,
@@ -371,9 +376,11 @@ impl<
     T,
     S,
     X,
-> Deref for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X>
+    N,
+> Deref for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X, N>
 {
-    type Target = crate::NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>;
+    type Target =
+        crate::NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>;
 
     fn deref(&self) -> &Self::Target {
         &self.net
@@ -392,7 +399,8 @@ impl<
     T,
     S,
     X,
-> DerefMut for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X>
+    N,
+> DerefMut for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, S, X, N>
 {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.net

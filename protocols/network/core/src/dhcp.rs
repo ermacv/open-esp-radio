@@ -128,14 +128,17 @@ pub struct Servers {
 
 impl Default for Servers {
     fn default() -> Self {
-        Self {
-            addresses: [Ipv4Address::UNSPECIFIED; DNS_SERVERS],
-            count: Length::ZERO,
-        }
+        Self::NONE
     }
 }
 
 impl Servers {
+    /// Nobody.
+    pub const NONE: Self = Self {
+        addresses: [Ipv4Address::UNSPECIFIED; DNS_SERVERS],
+        count: Length::ZERO,
+    };
+
     /// `addresses`, in their order of preference: at most [`DNS_SERVERS`],
     /// checked at compile time.
     ///
