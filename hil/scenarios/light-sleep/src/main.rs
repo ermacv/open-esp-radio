@@ -236,14 +236,8 @@ fn wakes(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(), Failure> {
     }
 }
 
-/// The harts stall alone, with the words that cost no depth as the vendor writes them: once, then ten times. Where that
-/// does not wake the chip, once with those words as the reset leaves them, which tells whether it lies at them.
+/// The harts stall alone, with the words that cost no depth as the vendor writes them: ten times.
 fn first_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    let released = wakes(cx, How::ShallowReleased, 1);
-    if released.is_err() {
-        let _told = sleeps(cx, How::Shallow, 1)?;
-        return released;
-    }
     wakes(cx, How::ShallowReleased, 10)
 }
 

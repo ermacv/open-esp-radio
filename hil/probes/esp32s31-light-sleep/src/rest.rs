@@ -190,7 +190,9 @@ impl Owners {
                             last = lent.baseband_pll(timer);
                             slept.unwrap_or((Ended::NotAsked, 0))
                         } else {
-                            oer_portable_machine_riscv::interrupt_free(|| next.take())
+                            let slept = oer_portable_machine_riscv::interrupt_free(|| next.take());
+                            last = lent.baseband_pll(timer);
+                            slept
                         };
                         kept.ended(ended, steps, wrong(pattern, turn.into()));
                         // The system timer stands in a deep sleep, and the executor feeds the watchdog by it.
