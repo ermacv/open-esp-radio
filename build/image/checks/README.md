@@ -371,6 +371,11 @@ A way ends at a store, a call, a fence or `wfi`, as the search does. A count tha
 its bound, or that is made anew with nothing stored between comes to the load with one value again, or to more values than are
 followed, and has no such proof.
 
+**What is known before the loop is believed where no way into it is missing.** A jump through a register whose target the
+analysis does not find, as a wake's through its table, leaves the function where the image makes or holds no address inside
+it: every relocation that the link kept is asked, but those of a transfer itself. Where one makes such an address, or the
+link kept none, the jump may lead anywhere in the function, and no constant from before the loop ends it.
+
 A probe whose loop is the subject names the function,
 `[package.metadata.open-radio] cached-polls`; no other package may, and a name that no
 such loop answers to is refused.

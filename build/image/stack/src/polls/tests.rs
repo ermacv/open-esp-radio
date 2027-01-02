@@ -2,7 +2,7 @@
 //! instructions.
 
 use super::*;
-use crate::tests::{RET, Symbol, TEXT, analyze, at, call, executable};
+use crate::tests::{RET, Symbol, TEXT, analyze, at, call, executable, labelled};
 
 const A0: u32 = 10;
 const A1: u32 = 11;
@@ -491,6 +491,41 @@ fn states_that_lead_back_wait() {
     assert_eq!(polls_of(&by_a_state(add(A2, 0, 2))), [waits(3), waits(6)]);
     // The state is what was read: it may be any.
     assert_eq!(polls_of(&by_a_state(copy(A2, A4))), [waits(3), waits(6)]);
+}
+
+/// A jump through a register of which nothing is known, as a wake is through its table, leaves the function where the image
+/// makes no address inside it, and what its constants say of a loop stands. Where the image makes one, or does not say what
+/// it makes, the jump may lead into the loop with any state.
+#[test]
+fn a_jump_through_a_pointer_leaves_where_no_address_inside_is_made() {
+    const TAIL_A5: u32 = 0x0007_8067; // jalr zero, 0(a5)
+    let states = by_a_state(add(A2, 0, 0));
+    let mut words = vec![branch(EQUAL, A0, 0, 0, 13)];
+    words.extend(states);
+    words.push(TAIL_A5);
+    let end = TEXT + 4 * 14;
+    let symbols = || {
+        let symbol = |name, words| Symbol {
+            name,
+            words,
+            frame: None,
+        };
+        [symbol("wait", words.clone()), symbol("called", vec![RET])]
+    };
+    let polls = |elf: &[u8]| {
+        let analysis = analyze(elf, &[]).expect("the analysis");
+        let facts = analysis.functions.get(&at(TEXT)).expect("the function");
+        let polls = facts.polls.iter();
+        polls
+            .map(|poll| (poll.site, poll.turns))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(polls(&labelled(&symbols(), &[TEXT, end])), []);
+    let waits = [(at(TEXT + 4 * 4), Turns::Wait)];
+    for inside in [TEXT + 4 * 4, end - 4] {
+        assert_eq!(polls(&labelled(&symbols(), &[end, inside])), waits);
+    }
+    assert_eq!(polls(&executable(&symbols())), waits);
 }
 
 /// What stood before the loop is known where it is one constant: here the number of the state 1 is 1 or 2, and as

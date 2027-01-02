@@ -33,6 +33,7 @@ fn observation(records: &[FunctionRecord]) -> Observation {
         predecessors: observer.predecessors,
         edges: observer.edges,
         jumps_known: false,
+        jumps_known_or_blind: false,
         open_graph: observer.open_graph,
     }
 }
@@ -142,6 +143,7 @@ fn continuations_must_be_local_and_conflicts_and_stops_always_stay_open() {
 fn closed_except_requires_only_the_external_unresolved_indirect_exit() {
     let exit = edge(0x1000, None, EdgeKind::Indirect, true);
     let observed = observation(&[exit.clone(), exit.clone()]);
+    assert!(observed.open_graph.exits());
     assert!(!observed.open_graph.closed());
     assert!(observed.closed_except(at(0x1000)));
     assert!(!observed.closed_except(at(0x1004)));
@@ -161,10 +163,19 @@ fn closed_except_requires_only_the_external_unresolved_indirect_exit() {
             let observed = observation(&records);
             assert!(!observed.open_graph.closed());
             assert!(!observed.closed_except(at(0x1000)), "{records:?}");
+            // A second jump of which nothing is known is such a one too, and one into the function is an edge.
+            let blind = edge(0x1004, None, EdgeKind::Indirect, true);
+            let inside = edge(0x1000, Some(0x1010), EdgeKind::Indirect, false);
+            assert_eq!(
+                observed.open_graph.exits(),
+                records.contains(&blind) || records.contains(&inside),
+                "{records:?}"
+            );
         }
     }
     let mut observed = observed;
     observed.open_graph.whole = true;
+    assert!(!observed.open_graph.exits());
     assert!(!observed.open_graph.closed());
     assert!(!observed.closed_except(at(0x1000)));
 }

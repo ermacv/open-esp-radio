@@ -254,7 +254,7 @@ fn image(symbols: &[Symbol], rodata: &[u32], sized: bool) -> Vec<u8> {
 
 /// [`image`] whose `.rodata` is a compiler jump table: a `.LJTI0_0` label and
 /// an `R_RISCV_32` relocation for each word, as `--emit-relocs` keeps them.
-fn labelled(symbols: &[Symbol], rodata: &[u32]) -> Vec<u8> {
+pub(crate) fn labelled(symbols: &[Symbol], rodata: &[u32]) -> Vec<u8> {
     placed(TEXT, symbols, rodata, false, true)
 }
 
