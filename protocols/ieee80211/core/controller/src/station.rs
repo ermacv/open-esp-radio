@@ -716,6 +716,15 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Roles<'id> for StationAlone<'r, '
             ArbiterAction::Move(MoveOrder::Widens { to, from }) => {
                 Arbitrated::Moves(widens(to, from))
             }
+            ArbiterAction::Move(MoveOrder::Sleep { from, latest, back }) => {
+                Arbitrated::Moves(Move::Sleep {
+                    window: Window {
+                        not_before: from,
+                        not_after: latest,
+                    },
+                    back,
+                })
+            }
             ArbiterAction::Move(MoveOrder::Absence {
                 to,
                 from,

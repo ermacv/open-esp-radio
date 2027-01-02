@@ -857,9 +857,9 @@ impl<
             }
             // There is no station: it is told nothing, and nothing goes away for it.
             ArbiterAction::Station(_) => Arbitrated::Taken,
-            ArbiterAction::Move(MoveOrder::Absence { .. } | MoveOrder::Widens { .. }) => {
-                Arbitrated::StaysHere
-            }
+            ArbiterAction::Move(
+                MoveOrder::Absence { .. } | MoveOrder::Widens { .. } | MoveOrder::Sleep { .. },
+            ) => Arbitrated::StaysHere,
             ArbiterAction::Move(MoveOrder::Bss { to, at }) => self.moves(to, at),
             ArbiterAction::Move(MoveOrder::Home { to, from }) => Arbitrated::Moves(stays(to, from)),
         }

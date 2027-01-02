@@ -132,7 +132,8 @@ impl<'d, const CLIENTS: usize> AccessPoint<'d, CLIENTS> {
         }
     }
 
-    /// Have `network` run. It ends as it does, or as the policy has no attempt left.
+    /// Have `network` run. It ends as it does, or as the policy has no attempt left. Beside a station whose radio sleeps
+    /// between beacons it comes up once the radio is awake, one sleep later at the most.
     ///
     /// **Let go, the network comes up all the same**, and runs until a halt or the radio's stop.
     ///

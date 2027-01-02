@@ -71,8 +71,8 @@ use oer_protocols_ieee80211_testing_model::{
 use oer_protocols_ieee80211_testing_radios::engine::{MSDU, Nobody};
 use oer_protocols_ieee80211_testing_radios::network::{Air, BSSID, NETWORK_ON, Network, OWN};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    BEHIND_A_LINK, Draws, FOREVER, PortOn, STEADY, UNITS, WINDOW, channel, configuration, leaked,
-    ms, port_on, profile, retry,
+    BEHIND_A_LINK, Draws, FOREVER, PortOn, PowerSave, STEADY, UNITS, WINDOW, channel,
+    configuration, leaked, ms, port_on, profile, retry,
 };
 use oer_protocols_ieee80211_wire::phy::LegacyRate;
 use oer_protocols_radio_contracts_installation::branded;
@@ -787,7 +787,7 @@ fn with_secrets<T: Once>(
                             &oer_protocols_radio_regulatory::TEST_DOMAIN,
                             [1, NETWORK_ON].map(channel),
                         );
-                        configuration(channels.unwrap(), FOREVER, 0)
+                        configuration(channels.unwrap(), FOREVER, 0, PowerSave::Awake)
                     },
                     &policies,
                 ),

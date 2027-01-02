@@ -165,8 +165,9 @@ const APART: Duration = Duration::from_millis(10);
 /// A network that takes nothing, and that has a few bursts of best-effort data for the peer that was linked last.
 pub struct Talks<const PEERS: usize> {
     pub now: Instant,
-    /// The bursts that are left.
+    /// The bursts that are left, and how far apart two of them are, the first behind the link.
     left: u8,
+    apart: Duration,
     /// Whom it is for, at which address, and when the next one comes.
     linked: Option<(Peer<PEERS>, Eui48, Instant)>,
     /// The frames of the last burst that no buffer was lent for.
@@ -177,7 +178,13 @@ pub struct Talks<const PEERS: usize> {
 
 impl<const PEERS: usize> Talks<PEERS> {
     pub const fn of(bursts: u8) -> Self {
+        Self::each(bursts, APART)
+    }
+
+    /// The same, so far apart.
+    pub const fn each(bursts: u8, apart: Duration) -> Self {
         Self {
+            apart,
             now: Instant::EPOCH,
             left: bursts,
             linked: None,
@@ -237,7 +244,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
     fn linked(&mut self, peer: Peer<PEERS>, station: Eui48, _: Duration) {
         // Nothing of it is for an access point's group.
         if IndividualAddress::new(station).is_some() {
-            self.linked = Some((peer, station, self.now.saturating_add(APART)));
+            self.linked = Some((peer, station, self.now.saturating_add(self.apart)));
         }
     }
     fn left(&mut self, _: Peer<PEERS>) {
@@ -250,7 +257,7 @@ impl<const PEERS: usize> Sends<ModelRoom, PEERS, MSDU> for Talks<PEERS> {
         if self.left != 0 && *next <= self.now {
             self.left -= 1;
             self.waits += BURST;
-            *next = self.now.saturating_add(APART);
+            *next = self.now.saturating_add(self.apart);
             into.insert(QueueId::new(*peer, WmmUserPriority::UP0));
         }
     }

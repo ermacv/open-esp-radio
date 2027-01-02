@@ -6108,6 +6108,12 @@ code = "e71bfa5137c477a298d5cc3b809e1d18b260f762bb9ca4d084df49fe7b05fa20"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
+symbol = "g_pm_cfg"
+code = "d2a9aa461d84f300b8b15cfc8d409ebed21a1424fce3252862b8b03ed27340d0"
+
+[[function]]
+artifact = "libpp"
+member = "pm.o"
 symbol = "hal_pm_unblock_txq"
 code = "93f098c8babefb300a9df9275540812a2bc6b2248557886314c285f2426f164a"
 

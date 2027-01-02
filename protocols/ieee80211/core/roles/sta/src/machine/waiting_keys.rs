@@ -67,6 +67,11 @@ pub(super) struct WaitingKeys {
 }
 
 impl WaitingKeys {
+    /// Whether none waits.
+    pub(super) const fn is_empty(&self) -> bool {
+        matches!((&self.message3, &self.group), (Place::Empty, Place::Empty))
+    }
+
     /// Nothing waits. A function and no constant, so that the places are marked and no empty ones copied.
     pub(super) const fn nothing() -> Self {
         Self {

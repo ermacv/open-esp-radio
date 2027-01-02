@@ -392,12 +392,16 @@ enum PortMoves<C> {
     Rests,
     Ordered(MoveOrder<C>),
     Away(Instant),
+    Asleep(Instant),
 }
 
 /// What the world saw the station and the arbiter do.
 #[derive(Debug, Eq, PartialEq)]
 enum Seen {
     Retune(u8),
+    /// The radio sleeps, its way back to begin at this microsecond; and it hears again.
+    Sleeps(u64),
+    Wakes,
     /// The engine was told to rest, and that this is over.
     Rests,
     RestOver,
@@ -444,6 +448,8 @@ struct Losses {
     probes: Vec<FrameEnd>,
     /// Why each beacon of the link was refused.
     refused: Vec<BeaconRefusal>,
+    /// Each beacon that a sleeping station missed.
+    missed: Vec<MissedBeacon>,
 }
 
 impl EventSink<StaEvent> for Losses {
@@ -460,6 +466,7 @@ impl EventSink<StaEvent> for Losses {
             StaEvent::ScanProbeBuilt { .. } => self.built += 1,
             StaEvent::ScanProbeEnded { end, .. } => self.probes.push(end),
             StaEvent::BeaconRefused(why) => self.refused.push(why),
+            StaEvent::BeaconMissed(what) => self.missed.push(what),
         }
     }
 }
@@ -559,6 +566,8 @@ struct World<'id, const G: usize = 2, C: InstanceChannel<Caps = Caps> = Ours> {
     /// The agreements the station asked for.
     asks: Vec<AgreementAsk>,
     /// The TIDs that the engine watches.
+    /// What the engine was asked to wait for, and when it is so at the latest.
+    idles: Option<(Instant, Idles)>,
     watch: Option<(TicketOf<kind::Watch, ()>, Priorities)>,
     /// The reason codes of the Deauthentications sent.
     deauthentications: Vec<ReasonCode>,
@@ -804,6 +813,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 SupportedRate::Cck11M,
             ]),
             association: &CAPABILITIES,
+            power_save: PowerSave::Awake,
             listen_interval: StationListenInterval::new(10).unwrap(),
             tx_block_ack: None,
             // None is lost but where a test says so.
@@ -848,6 +858,7 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             outcomes: std::collections::VecDeque::new(),
             asks: Vec::new(),
             watch: None,
+            idles: None,
             deauthentications: Vec::new(),
             eapol: Vec::new(),
             frames: Vec::new(),
@@ -1166,6 +1177,14 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             }
             StationCommand::Stop(_) => return self.stops(),
             StationCommand::Is(_, is, how) => return self.says(is, how),
+            StationCommand::Idles(_, of) => {
+                let until = match of {
+                    Idles::Link(long) => now.saturating_add(long),
+                    Idles::Group { until, .. } => until,
+                };
+                self.idles = Some((until, of));
+                return;
+            }
         };
         self.input(now, StaInput::Ended(end));
     }
@@ -1496,6 +1515,13 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                     ArbiterAction::Move(order) => self.port.moves = PortMoves::Ordered(order),
                 }
             }
+            if let Some((until, _)) = self.idles
+                && (until <= now || self.link.is_none())
+            {
+                self.idles = None;
+                self.input(now, StaInput::Ended(StationEnd::Idle(tickets().idles)));
+                acted = true;
+            }
             if self.radio_moves(now) {
                 if let Some(engine) = &mut engine {
                     engine.stands(self.port.on.channel(), now);
@@ -1511,7 +1537,12 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 self.input(now, stopped());
                 acted = true;
             }
-            if !self.switches.has(Switch::HoldTransmissions) && !self.submitted.is_empty() {
+            // A radio that sleeps sends nothing.
+            let asleep = matches!(self.port.moves, PortMoves::Asleep(_));
+            if !self.switches.has(Switch::HoldTransmissions)
+                && !asleep
+                && !self.submitted.is_empty()
+            {
                 self.end_transmissions(now);
                 acted = true;
             }
@@ -1530,6 +1561,21 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
             self.port.moves = PortMoves::Rests;
             self.arbiter.moved(MoveDone::NotBegun);
             return true;
+        }
+        // What is given for the air ends a sleep.
+        match &self.port.moves {
+            PortMoves::Asleep(back) if *back <= now || !self.submitted.is_empty() => {
+                self.port.moves = PortMoves::Rests;
+                self.seen.push(Seen::Wakes);
+                self.arbiter.woke(now);
+                return true;
+            }
+            PortMoves::Ordered(MoveOrder::Sleep { back, .. }) => {
+                self.seen.push(Seen::Sleeps(back.as_micros()));
+                self.port.moves = PortMoves::Asleep(*back);
+                return true;
+            }
+            _ => {}
         }
         let (to, next) = match core::mem::replace(&mut self.port.moves, PortMoves::Rests) {
             PortMoves::Ordered(
@@ -1566,11 +1612,15 @@ impl<'id, const G: usize, C: InstanceChannel<Caps = Caps>> World<'id, G, C> {
                 MoveOrder::Home { from: at, .. }
                 | MoveOrder::Widens { from: at, .. }
                 | MoveOrder::Bss { at, .. }
-                | MoveOrder::Absence { from: at, .. },
+                | MoveOrder::Absence { from: at, .. }
+                | MoveOrder::Sleep { from: at, .. },
             )
-            | PortMoves::Away(at) => Some(*at),
+            | PortMoves::Away(at)
+            | PortMoves::Asleep(at) => Some(*at),
         };
+        let idles = self.idles.map(|(until, _)| until);
         [
+            idles,
             self.station.poll_deadline(),
             self.arbiter.poll_deadline(),
             radio,
@@ -5347,6 +5397,7 @@ mod restart;
 mod rights;
 mod sae;
 mod scan_order;
+mod sleep;
 mod spectrum;
 mod switch;
 mod transition;

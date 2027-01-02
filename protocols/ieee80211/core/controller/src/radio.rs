@@ -1,6 +1,7 @@
 //! What the controller knows of the radio, by the ends that its lane brought, and where the lane's two
 //! tickets are.
 
+use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_core_arbiter::ArbiterEnd;
 use oer_protocols_ieee80211_core_installation::keeper::{
     NotMoved, RadioAnswer, RadioCommand, RadioEnded, RadioTickets,
@@ -56,6 +57,8 @@ pub(crate) enum Heard<C> {
     NotStarted(Unreached),
     /// The move came to its end, or did not begin.
     Moved,
+    /// The radio slept, and its gate was open again at this instant.
+    Woke(Instant),
     NotBegun,
 }
 
@@ -100,9 +103,8 @@ impl<T, C: Copy> Radio<T, C> {
                 Self::Off(RadioTickets { asks, runs }),
                 Heard::NotStarted(why),
             ),
-            (Self::Moves, RadioAnswer::Moved { .. } | RadioAnswer::Slept { .. }) => {
-                (Self::Runs { asks }, Heard::Moved)
-            }
+            (Self::Moves, RadioAnswer::Moved { .. }) => (Self::Runs { asks }, Heard::Moved),
+            (Self::Moves, RadioAnswer::Slept { open }) => (Self::Runs { asks }, Heard::Woke(open)),
             (Self::Moves, RadioAnswer::NotMoved(NotMoved::Stays(_))) => {
                 (Self::Runs { asks }, Heard::NotBegun)
             }

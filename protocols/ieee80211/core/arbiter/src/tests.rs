@@ -274,6 +274,82 @@ fn a_station_alone_has_the_port_where_it_scans() {
     });
 }
 
+/// The radio sleeps at once, by the one place of the station's absence, and the place comes home with the instant at which
+/// the gate was open again. Nothing else is asked of the radio meanwhile, and a stay that is given back in the middle ends
+/// behind it.
+#[test]
+fn a_sleep_has_the_absence_s_place_and_ends_as_the_radio_woke() {
+    installed(|mint| {
+        let (arbiter, home, place) = connected(mint);
+        let Err((InTheWay::TooShort, place)) = arbiter.sleep(at(1), at(2), &home, place) else {
+            panic!("there is no time for its way");
+        };
+        arbiter.sleep(at(1), at(100), &home, place).unwrap();
+        let MoveOrder::Sleep { from, latest, back } = moves(arbiter, at(1)) else {
+            panic!("it goes at once");
+        };
+        assert_eq!((from, back), (at(1), at(100)));
+        assert!(latest < back);
+        assert_eq!(arbiter.poll_deadline(), None, "its end is waited for");
+        arbiter.upstream(
+            at(40),
+            UpstreamFact::Widened(wide(1, ChannelWidth::Mhz40Above)),
+        );
+        assert!(actions(arbiter, at(40)).is_empty());
+        arbiter.woke(at(41));
+        let mut all = actions(arbiter, at(41));
+        let Some(ArbiterAction::Move(MoveOrder::Widens { .. })) = all.pop() else {
+            panic!("what waited for it goes: {all:?}");
+        };
+        let Some(ArbiterAction::Station(StationNotice::SleepEnded(end, place))) = all.pop() else {
+            panic!("its end is told first");
+        };
+        assert_eq!(end, SleepEnd::Slept { open: at(41) });
+        let Err((InTheWay::Move, place)) = arbiter.sleep(at(41), at(100), &home, place) else {
+            panic!("the radio is on its way");
+        };
+        arbiter.moved(MoveDone::Moved);
+        let _moved = actions(arbiter, at(42));
+
+        arbiter.sleep(at(42), at(200), &home, place).unwrap();
+        assert!(matches!(moves(arbiter, at(42)), MoveOrder::Sleep { .. }));
+        arbiter.leave(home);
+        assert!(actions(arbiter, at(50)).is_empty());
+        arbiter.moved(MoveDone::NotBegun);
+        let all = actions(arbiter, at(51));
+        assert!(
+            matches!(
+                &all[..],
+                [
+                    ArbiterAction::Station(StationNotice::SleepEnded(SleepEnd::NotBegun, _)),
+                    ArbiterAction::Station(StationNotice::LeaseEnded(_))
+                ]
+            ),
+            "{all:?}"
+        );
+    });
+}
+
+/// No sleep beside an access point of ours, nor beside one that is on its way.
+#[test]
+fn no_sleep_beside_an_access_point() {
+    installed(|mint| {
+        let (arbiter, home, mut place) = connected(mint);
+        arbiter.want_access_point(at(1), channel(1));
+        for runs_yet in [false, true] {
+            if runs_yet {
+                let _start = actions(arbiter, at(2));
+                runs(arbiter, 1);
+            }
+            let asked = arbiter.sleep(at(3), at(100), &home, place);
+            let Err((InTheWay::AccessPoint, back)) = asked else {
+                panic!("its clients send as they like: {asked:?}");
+            };
+            place = back;
+        }
+    });
+}
+
 /// A 20 MHz channel is on the 40 MHz one of the same primary, and not the other way.
 #[test]
 fn a_wider_channel_of_the_same_primary_needs_no_move() {
