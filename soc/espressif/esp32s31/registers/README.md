@@ -48,7 +48,7 @@ The policy's snapshots name only their status; the console's samples its
 three console events (`SERIAL_OUT_RECV_PKT`, `SERIAL_IN_EMPTY`, `USB_BUS_RESET`).
 
 The policy holds no domain: a field's complete values are its type's, and
-narrow domains, array indices and split or transformed inputs are the HAL's.
+narrow domains, array indices and split or transformed inputs are the block's.
 Its pointer OR references a hardware pointer field without redeclaring its
 target, encoding or placement.
 

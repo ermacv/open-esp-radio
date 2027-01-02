@@ -27,8 +27,8 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
 - **Chip ownership.** The S31 workspace contains no esp-* platform crates
   or bridges. Host `espflash` and its two transitive dependencies,
   `esp-idf-part` (the image format) and `esp-metadata-generated` (its chip
-  metadata), are host tools. The PAC's single `take()` claims the chip; the HAL's
-  `Root::take` splits it through `into_bootstrap` or `into_runtime`.
+  metadata), are host tools. The PAC's single `take()` claims the chip; the
+  chip's root (`Root::take`) splits it through `into_bootstrap` or `into_runtime`.
   Only these owned partitions grant register access.
 - **Compile time first.** Every check that can run at compile time runs there;
   a runtime check stands only where that proof is impossible, and their number
@@ -162,7 +162,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   good (a descriptor, a receive header) are read through the layout's
   volatile accessors and never lie under a slice. Above the block there is no
   address: pools, spares and what to do under pressure are policy there. A
-  block's atoms lie in its unit, and in the HAL until it has one. An
+  block's atoms lie in its unit. An
   existing pool or state machine of a buffer's custody in
   `portable/memory/dma` or in a block's DMA modules is debt to remove, never
   a precedent to repeat.
@@ -254,9 +254,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   must be on for another is borrowed by that other's guard. Where the
   order of its users cannot be known at compile time, one owner holds
   the set of its named holders, each with a proof it gives back; when
-  to switch off what idles is the application's policy value. The HAL
+  to switch off what idles is the application's policy value. A block
   gives a device and its atoms; a procedure with a table or a
-  decision is a driver's, never the HAL's. A field of a shared word
+  decision is a driver's, never the block's. A block whose clock,
+  reset or power another owner can take away does not say that it is
+  on: the operation that needs it on takes the proof from that owner,
+  so that a write without it does not build. A field of a shared word
   has one writer. A block has every word of its own interrupts. Their enable
   is its owner's alone: one constant at its start for every channel it lends,
   zero at its end. Raw, status and clear are its owner's and its handler's,
@@ -347,7 +350,7 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   anomaly is an indication**). What no stop can take down (a CPU exception,
   an invalid hart, a peripheral whose own reset a stand run refuted)
   returns a named fault retaining its source observations, and the image or
-  HAL owner calls safe `fatal::reset_recording`, without `panic!`. A
+  the platform calls safe `fatal::reset_recording`, without `panic!`. A
   watchdog is not this mechanism. That sequence is no license to
   quarantine. A quarantine (a
   peripheral, an installation, an owner or a buffer left unusable until reset:
@@ -498,12 +501,12 @@ subsystem live in its page or README, listed under **Subsystem contracts**.
   `SOURCE:` does so.
 - **Hardware dictionaries and geometry.** Field codes and opcodes are named
   values in the register model, including analog-I2C and hardware-consumed
-  memory layouts; HAL selects the generated names. Field widths, maxima,
+  memory layouts; the block or its driver selects the generated names. Field widths, maxima,
   register-array counts and block geometry come from generated constants.
-  Sequence settings remain HAL constants with `SOURCE:`. An observed image
+  Sequence settings remain its constants with `SOURCE:`. An observed image
   without an established code meaning stays cited configuration, not a model
-  dictionary entry. The HAL publishes a generated name its API takes and
-  never writes it again: a HAL enum beside a generated one is narrower or
+  dictionary entry. Who takes a generated name in its API publishes it and
+  never writes it again: an enum of its own beside a generated one is narrower or
   means something else, and has one translation.
 - **Air formats** use the `oer-portable-values-wire` field macro and its bounded
   cursor; each field names its clause of the standard. No hand-written masks

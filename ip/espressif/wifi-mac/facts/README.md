@@ -152,7 +152,7 @@ Selector-two bits 16 and 17 are independently published. Enable always sets
 bit 16; bit 17 follows a separate argument. The vendor NAN CCMP installer
 selects this bank with bit 17 clear, while a generic key path derives that
 argument from PMF state. Their individual hardware functions remain unknown;
-the STA/AP management getter does not read this bank. The chip's HAL keeps
+the STA/AP management getter does not read this bank. Our block keeps
 its existing bit-17-set association profile and does not implement NAN key
 policy. Low bits 0/1/8 only have correlated enable/disable publications, and
 bit 30 has no independently asserted profile. The pinned paths and 82

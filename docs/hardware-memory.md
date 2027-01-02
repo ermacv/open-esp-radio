@@ -20,7 +20,7 @@ describes how the register model, the PAC and the blocks describe them.
 The Wi-Fi DMA descriptor, RX control prefix, TX metadata head and the known
 flags, priority and security fields of the ordinary TX descriptor prefix are
 generated from the register model. Both internally buffered and externally
-backed A-MPDUs use the same generated TX DMA descriptor; their HAL entry
+backed A-MPDUs use the same generated TX DMA descriptor; their entry
 types describe software inputs, not separate hardware layouts. Per-queue
 PLCP1, length-control, power and PTI words use generated register fields.
 BLE buffer headers, RX/TX packet prefixes, scheduler items and contexts,
