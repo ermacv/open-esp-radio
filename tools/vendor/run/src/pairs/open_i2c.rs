@@ -1,5 +1,5 @@
 //! The pair of `phy_open_i2c_xpd_new`: the library's opening of the analog
-//! bus's power against ours (`open_i2c_xpd_with_hal`), from the same models.
+//! bus's power against ours (`open_i2c_xpd`), from the same models.
 
 use oer_analysis_journal_run::planes::{Mark, Time, Word};
 use oer_analysis_riscv_execute::Reg;

@@ -1,0 +1,31 @@
+# What the facts and the block cite: the vendor's headers and library, and the stand's observations of the block on the ESP32-S31.
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE"
+description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/bus_monitor_reg.h sha256 7129bbf40d204e19a8bf605b1e7ac67f48d5b3e03c4c171acd3be05d9dd0cc2f. BUS_MONITOR_CORE_0_DEBUG_MODE_REG at DR_REG_BUS_MONITOR_BASE + 0x64 (lines 562-580) and BUS_MONITOR_CORE_1_DEBUG_MODE_REG at + 0xec (lines 1230-1248): DEBUG_MODE RO bit 0 and DEBUG_MODULE_ACTIVE RO bit 1, default 0; the last word of the block is DATE at + 0x3fc. components/soc/esp32s31/include/soc/assist_debug_reg.h:11-14 names the block ASSIST_DEBUG (DR_REG_ASSIST_DEBUG_BASE is DR_REG_BUS_MONITOR_BASE; ASSIST_DEBUG_CORE_0_DEBUG_MODULE_ACTIVE is BUS_MONITOR_CORE_0_DEBUG_MODULE_ACTIVE), the bit esp-hal 1f646c5 esp-hal/src/debugger.rs (debugger_connected) and ESP-IDF's rv_utils_dbgr_is_attached read."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:502-551,1170-1219. Per-HP-hart record enable at +0x44/+0xcc (R/W bits 0 record enable, 1 debug-record enable); sampled PC at +0x48/+0xd0 and SP at +0x4c/+0xd4 (32-bit RO), reset zero. The per-hart stride is 0x88. These are register semantics, not evidence of running-peer sampling or bus drain."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_GATE"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:1364-1373 sha256 7129bbf40d204e19a8bf605b1e7ac67f48d5b3e03c4c171acd3be05d9dd0cc2f: CLOCK_GATE at 0x114, CLK_EN at bit 0, R/W, default 1. rom[]::ets_clk_assist_debug_clock_enable at 0x2f806c32 sets it."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LL"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_debug_assist/esp32s31/include/hal/assist_debug_ll.h:160-180: HP_SYS_CLKRST.BUSMON_CTRL0 has a clock's gate and a reset for each hart."
+
+[[sources]]
+id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"
+description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/bus_monitor_reg.h:13-16,109-112,585-676 and hart 1's from 681 on. Per hart, at a stride of 0x88: CORE_n_MONTR_ENA at +0x00, whose bit 12 (TRACE_LOCKUP_ENA, R/W, reset 0) has the hart's lock-up recorded; TRACE_LOCKUP_CAUSE_0, TVAL_0, IADDR_0 and PRIV_0 at +0x68 to +0x74, the latest exception, and _1 at +0x78 to +0x84, the one before it, all RO: the cause 12 bits, the privilege 2. components/esp_hal_debug_assist/esp32s31/include/hal/assist_debug_ll.h: assist_debug_ll_lockup_monitor_enable writes the bit, assist_debug_ll_enable_bus_clock the gate HP_SYS_CLKRST.BUSMON_CTRL0, a bit a hart; components/bootloader_support/src/esp32s31/bootloader_esp32s31.c:75-87 (bootloader_enable_cpu_reset_info) does both and starts the recorders for each hart at every start."
+
+[[sources]]
+id = "HW_S31_LOCKUP_RECORD_20261224"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the probe esp32s31-last-boot of branch net/746-lockup-probe (8fbb9ce1d, a9d906e9d and f969061a7), 2026-12-24, one run each, hart 0, the lock-up's own reset switched off (LP_AON_CLKRST HPCOREn_RESET_CTRL bit 31): an exception, and another in its handler. The hart stood until the RTC watchdog. After that watchdog's reset of the harts' system (0x09) the bus monitor held both exceptions, the later in the words _0 at +0x68 (cause 5, value 0x53fff5a8, address 0x2f002880) and the first in the words _1 at +0x78 (cause 2, value 0, address 0x2f0031b2), and the ROM's g_saved_pc was the later one's address. After the reset of the RTC's domain (0x10) all of it read zero. After a later software reset (0x03) both exceptions stood as before, and the counter was another. The block's own reset (HP_SYS_CLKRST.BUSMON_CTRL0) cleared MONTR_ENA alone: neither the record nor the recorder's enable and counter. As a program finds them: MONTR_ENA 0x1000 of both harts, RCD_EN 3 of hart 0 and 0 of hart 1, the gate 0x11. Not run: hart 1's lock-up. The runs' files are in the notes' evidence of tasks/746."
+
+[[sources]]
+id = "HW_S31_RUNNING_COUNTER_20261227"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c, the scenario profile-shares over its probe, 2026-12-27, one run of three cases, no radio. Hart 1 turned for good with its interrupts masked, 35 ms of each 50 in one function and 15 in another, and hart 0 read CORE_1_RCD_PDEBUGPC once in 251 us, in the handler of a timer. In the case hart-1 3994 reads of 3994 lay in the two functions, 69.8 and 30.2 per cent of them, and across the loops' instructions; in the two cases beside it the same within a point. So the word follows a hart that runs, and a read by the other hart is no hindrance that the turns show. Not run: hart 1 at rest or in the code of a trap, a read of the reader's own word. The run's files are in the evidence of tasks/746 (hart-1-by-its-counter)."

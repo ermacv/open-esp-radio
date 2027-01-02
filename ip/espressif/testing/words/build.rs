@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 /// The units whose tests read their tables.
 const UNITS: &[&str] = &[
     "aes",
+    "bus-monitor",
     "cache",
     "coex",
     "ecc",
@@ -11,6 +12,7 @@ const UNITS: &[&str] = &[
     "i2c-ana-mst",
     "lp-ana",
     "modem-pwr",
+    "pvt",
     "rtc-wdt",
     "sha",
     "spi-mem-c",

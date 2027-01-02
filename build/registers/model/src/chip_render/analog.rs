@@ -1,6 +1,6 @@
 //! The analog-I2C dictionary of the chip root: each block's code and its
 //! routes, every register's byte address and facts, every field's bits.
-//! The values perform no hardware access; the HAL's analog host does.
+//! The values perform no hardware access; the analog bus's host does.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

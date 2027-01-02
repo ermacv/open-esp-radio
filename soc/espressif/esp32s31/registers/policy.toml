@@ -140,8 +140,7 @@ sources = ["ESP_IDF_4D80C1B2_S31_ACTIVE_REGULATOR"]
 [[partitions.parts]]
 name = "PvtLoop"
 instance = "PVT"
-registers = ["PMUP_BITMAP_LOW0", "PMUP_DRV_CFG", "PMUP_CHANNEL_CFG", "CLK_CFG", "DBIAS_CHANNEL_SEL0", "DBIAS_CHANNEL0_SEL", "DBIAS_CHANNEL1_SEL", "DBIAS_CHANNEL2_SEL", "DBIAS_CMD0", "DBIAS_CMD1", "DBIAS_CMD2", "DBIAS_TIMER", "COMB_PD_SITE2_UNIT0_VT1_CONF1", "COMB_PD_SITE2_UNIT1_VT1_CONF1", "COMB_PD_SITE2_UNIT2_VT1_CONF1", "COMB_PD_SITE2_UNIT0_VT1_CONF2"]
-sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"]
+division = "Loop"
 
 [[partitions.parts]]
 name = "HpSysClkrstPvt"
@@ -1149,11 +1148,7 @@ description = "HP core 0's debug status, which the executor reads before it wait
 [[partitions.parts]]
 name = "DebugModeStatus"
 instance = "BUS_MONITOR"
-registers = ["CORE_%s_DEBUG_MODE"]
-read-only = true
-copy = true
-description = "Every context reads whether a debugger is attached to HP core 0; the word has no writable field."
-sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE"]
+division = "DebugStatus"
 
 [[partitions]]
 name = "BusMonitorPeripherals"
@@ -1163,27 +1158,18 @@ description = "What the bus monitor keeps of each hart over a reset: its recorde
 [[partitions.parts]]
 name = "BusMonitorHarts"
 instance = "BUS_MONITOR"
-registers = ["CORE_%s_MONTR_ENA", "CORE_%s_RCD_EN", "CORE_%s_TRACE_LOCKUP_CAUSE_0", "CORE_%s_TRACE_LOCKUP_TVAL_0", "CORE_%s_TRACE_LOCKUP_IADDR_0", "CORE_%s_TRACE_LOCKUP_PRIV_0", "CORE_%s_TRACE_LOCKUP_CAUSE_1", "CORE_%s_TRACE_LOCKUP_TVAL_1", "CORE_%s_TRACE_LOCKUP_IADDR_1", "CORE_%s_TRACE_LOCKUP_PRIV_1"]
-sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
+division = "Cores"
 
 [[partitions.parts]]
 name = "BusMonitorCounters"
 instance = "BUS_MONITOR"
-registers = ["CORE_%s_RCD_PDEBUGPC"]
-read-only = true
-description = "Each hart's program counter as its recorder shows it, for a reader on another hart."
-sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "HW_S31_RUNNING_COUNTER_20261227"]
+division = "Counters"
 
 [[partitions.parts]]
 name = "HpSysClkrstBusMonitor"
 instance = "HP_SYS_CLKRST"
 registers = ["BUSMON_CTRL0"]
 sources = ["ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
-
-[[unclaimed]]
-instance = "BUS_MONITOR"
-registers = ["CLOCK_GATE"]
-reason = "No owner yet: no driver reaches these words."
 
 [[unclaimed]]
 instance = "AXI_DMA"
@@ -1447,11 +1433,6 @@ reason = "No owner yet: the bootstrap reaches only its boot part's words."
 instance = "IOMUX_MSPI_PIN"
 registers = ["CLK_EN0"]
 reason = "No owner yet: the bootstrap reaches only its boot part's words."
-
-[[unclaimed]]
-instance = "BUS_MONITOR"
-registers = ["CORE_%s_RCD_PDEBUGSP"]
-reason = "A running hart's stack pointer: a sample of the hart has no use for it, and of the start before the ROM keeps the program counter alone."
 
 [[fixed-register-images]]
 name = "publish_bluetooth_lp_sleep_etm_0110"

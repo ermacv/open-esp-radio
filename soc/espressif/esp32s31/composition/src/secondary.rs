@@ -257,7 +257,7 @@ pub struct Hart1Counter(Counters);
 impl Hart1Counter {
     /// Where the hart is now, in a run or at rest.
     pub fn now(&self) -> u32 {
-        self.0.of(Hart::H1)
+        self.0.of(Hart::H1.index())
     }
 }
 

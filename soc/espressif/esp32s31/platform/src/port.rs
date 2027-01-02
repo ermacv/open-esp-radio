@@ -6,16 +6,16 @@
 //! checked hart identity.
 
 use crate::rights::{ClockCounter, Cpu0Line, Cpu1Line, DebugStatus};
-use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
+use oer_portable_machine_mmio::{At, InterruptSource, SourceNumber};
 use oer_portable_memory_placement::{OnceValue, Right};
-use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
+use oer_soc_espressif_esp32s31_pac::{instances, ownership::DebugPeripherals};
 use oer_soc_espressif_family_contracts_platform as port;
 
 use crate::cores;
 use crate::counter::SystimerCounter;
 use crate::software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq, WakeLine};
 use crate::{Hart, observed};
-use oer_soc_espressif_esp32s31_ip_bus_monitor_block::Debugger;
+use oer_ip_espressif_bus_monitor_block::Debugger;
 
 /// The chip's implementation of the family platform contracts.
 pub struct Port;
@@ -37,7 +37,7 @@ fn hart(hart: port::Hart) -> Hart {
 oer_soc_espressif_family_contracts_layout::uncached_static! {
     /// Per-hart debug status, published once by adoption of the reset root's
     /// parts ([`publish_debug_status`]), before any executor exists. The chip's reset asks it.
-    static DEBUG: OnceValue<Debugger, Right<DebugStatus>> = OnceValue::new(), shared, in "debug_status";
+    static DEBUG: OnceValue<Debugger<At<instances::BusMonitor>>, Right<DebugStatus>> = OnceValue::new(), shared, in "debug_status";
 }
 
 /// Publish the per-hart debug status for [`Port::debugger_connected`], from
@@ -154,7 +154,7 @@ impl port::ExecutorPlatform for Port {
         DEBUG
             .shared()
             .get()
-            .is_some_and(|debugger| debugger.attached(self::hart(hart)))
+            .is_some_and(|debugger| debugger.attached(self::hart(hart).index()))
     }
 }
 

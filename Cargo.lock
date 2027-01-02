@@ -3182,6 +3182,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-ip-espressif-bus-monitor-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
 name = "oer-ip-espressif-cache-block"
 version = "0.1.0"
 dependencies = [
@@ -3341,6 +3352,17 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+]
+
+[[package]]
+name = "oer-ip-espressif-pvt-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-values-bounded",
 ]
 
 [[package]]
@@ -4797,6 +4819,7 @@ dependencies = [
 name = "oer-soc-espressif-esp32s31-drivers-automatic-voltage"
 version = "0.1.0"
 dependencies = [
+ "oer-ip-espressif-pvt-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-model",
  "oer-portable-time-contracts-clock",
@@ -4804,7 +4827,6 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
- "oer-soc-espressif-esp32s31-ip-pvt-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
@@ -5222,16 +5244,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-ip-bus-monitor-block"
-version = "0.1.0"
-dependencies = [
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-ip-efuse-block"
 version = "0.1.0"
 dependencies = [
@@ -5369,16 +5381,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "oer-soc-espressif-esp32s31-ip-pvt-block"
-version = "0.1.0"
-dependencies = [
- "oer-portable-machine-mmio",
- "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
 name = "oer-soc-espressif-esp32s31-ip-rtc-timer-block"
 version = "0.1.0"
 dependencies = [
@@ -5424,6 +5426,7 @@ dependencies = [
  "bytemuck",
  "oer-build-registers-model",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-bus-monitor-block",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-coex-block",
  "oer-ip-espressif-ecc-block",
@@ -5431,6 +5434,7 @@ dependencies = [
  "oer-ip-espressif-i2c-ana-mst-block",
  "oer-ip-espressif-lp-ana-block",
  "oer-ip-espressif-modem-pwr-block",
+ "oer-ip-espressif-pvt-block",
  "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-spi-mem-c-block",
@@ -5460,6 +5464,7 @@ dependencies = [
  "bytemuck",
  "oer-build-chip-facts",
  "oer-build-chip-render",
+ "oer-ip-espressif-bus-monitor-block",
  "oer-ip-espressif-systimer-block",
  "oer-ip-riscv-clic-block",
  "oer-portable-machine-mmio",
@@ -5470,7 +5475,6 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
- "oer-soc-espressif-esp32s31-ip-bus-monitor-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-interrupt-core-block",
  "oer-soc-espressif-esp32s31-pac",
@@ -5487,11 +5491,13 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "oer-ip-espressif-aes-block",
+ "oer-ip-espressif-bus-monitor-block",
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-i2c-ana-mst-block",
  "oer-ip-espressif-lp-ana-block",
  "oer-ip-espressif-modem-pwr-block",
+ "oer-ip-espressif-pvt-block",
  "oer-ip-espressif-rtc-wdt-block",
  "oer-ip-espressif-sha-block",
  "oer-ip-espressif-spi-mem-c-block",
@@ -5515,7 +5521,6 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
- "oer-soc-espressif-esp32s31-ip-bus-monitor-block",
  "oer-soc-espressif-esp32s31-ip-efuse-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
@@ -5527,7 +5532,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
- "oer-soc-espressif-esp32s31-ip-pvt-block",
  "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
  "oer-soc-espressif-esp32s31-ip-trng-block",
  "oer-soc-espressif-esp32s31-layout",

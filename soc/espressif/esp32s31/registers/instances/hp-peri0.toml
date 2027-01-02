@@ -122,7 +122,7 @@ sources = ["ESP_IDF_B30AD8BA_S31_PVT_REG"]
 clocks = [
   { role = "bus", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
   { role = "function", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
-  { role = "monitors", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP3_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+  { role = "monitors3", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP3_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
   { role = "monitors1", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP1_CLK_EN", feed = { unknown = "the header says of whose domain the monitors are and not what clocks them" }, sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },
   { role = "monitors2", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP2_CLK_EN", feed = { unknown = "the header says of whose domain the monitors are and not what clocks them" }, sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },
   { role = "monitors4", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP4_CLK_EN", feed = { unknown = "the header says of whose domain the monitors are and not what clocks them" }, sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },

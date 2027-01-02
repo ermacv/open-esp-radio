@@ -22,7 +22,7 @@
 //!   per clock gate or reset link on the part holding the field's word;
 //! - the irreducible policy items ([`irreducible`]): whole-word images,
 //!   proven write-one-to-clear acknowledgements, interrupt snapshots and
-//!   writes with sourced whole-word bits; every other transaction is HAL
+//!   writes with sourced whole-word bits; every other transaction is a block's
 //!   code over the accessors;
 //! - the analog-I2C dictionary ([`analog`]): block codes, routes, byte
 //!   addresses, fields and register facts;
@@ -33,7 +33,7 @@
 //! own byte accesses; a 16-bit register has its register module but no
 //! owner accessor: a part that reaches one is refused. Analog-I2C types
 //! have no owners: their bytes are reached through
-//! the HAL's analog host.
+//! the analog bus's host.
 
 use std::{collections::BTreeMap, fmt::Write as _};
 

@@ -20,7 +20,6 @@ types = [
     "types/block-68.toml",
     "types/block-6c.toml",
     "types/bt-bb.toml",
-    "types/bus-monitor.toml",
     "types/bt-mac.toml",
     "types/btdm.toml",
     "types/clint.toml",
@@ -45,7 +44,6 @@ types = [
     "types/modem-timer.toml",
     "types/mpll.toml",
     "types/pmu.toml",
-    "types/pvt.toml",
     "types/rfpll.toml",
     "types/rtc-timer.toml",
     "types/sar-master.toml",
@@ -60,6 +58,7 @@ types = [
 ]
 units = [
     "ip/espressif/aes",
+    "ip/espressif/bus-monitor",
     "ip/espressif/cache",
     "ip/espressif/coex",
     "ip/espressif/ecc",
@@ -67,6 +66,7 @@ units = [
     "ip/espressif/i2c-ana-mst",
     "ip/espressif/lp-ana",
     "ip/espressif/modem-pwr",
+    "ip/espressif/pvt",
     "ip/espressif/rtc-wdt",
     "ip/espressif/sha",
     "ip/espressif/spi-mem-c",

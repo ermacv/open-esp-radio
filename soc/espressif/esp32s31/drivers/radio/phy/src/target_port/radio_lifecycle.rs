@@ -12,7 +12,7 @@ use crate::wake::{CalibrationMode, ForcedTxRx, SoftwareFrequency};
 /// The temperature procedure's fault: a DAC outside the sensor's table
 /// (nothing sampled or written) or a bus wait that ran out. The record
 /// keeps [`crate::record::WaitSite::CloseTemperature`].
-pub fn observe_temperature_with_hal<
+pub fn observe_temperature<
     K: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &K,
@@ -86,7 +86,7 @@ pub fn power_off_rf<
 /// A bus write whose wait ran out: [`PhyFault`],
 /// `record` keeping its byte at [`crate::record::WaitSite::CloseI2c`]. The
 /// close's other writes run all the same: a stop writes known values.
-pub fn execute_rf_close_with_hal<
+pub fn execute_rf_close<
     C: oer_portable_time_contracts_settle::SettleCounter + crate::wait::WaitTally + ?Sized,
 >(
     counter: &C,
@@ -182,7 +182,7 @@ pub(crate) fn reset_wake_i2c_master<
 /// A wait that ran out: [`PhyFault`], the
 /// record keeping its site, after the three take-downs. The SDM not seen
 /// stable goes on (the record keeps it).
-pub fn execute_rf_wake_with_hal(
+pub fn execute_rf_wake(
     timer: &(
          impl oer_portable_time_contracts_clock::Clock
          + oer_portable_time_contracts_settle::SettleCounter

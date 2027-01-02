@@ -88,7 +88,7 @@ fails it, and so does a stale entry.
 | | The order of a program's start: the chip whole until its adoption, the run by the time, the armed watchdog and its own rows of the table alone, no entry bound after it (`composition/tests/chip-ui`) | build |
 | | The right to a handler: one value a row of the table, given by the bind, and the one way to open its line (the interrupt table's `line.rs` and its compile-fail cases) | build |
 | | That a block's enable is one constant at its start and zero at its end, that its line is closed first at an end, and that no guard outlives its block | review |
-| | `layers/`: the root's list of production code that decides only shrinks | build |
+| | That the root and the platform neither wait nor run a sequence by its words (`layers/`: `the_root_and_the_platform_gain_no_waits_or_sequences`); that they decide nothing | build, review |
 | | That the composition owns a device, that a field has one writer, and whose a policy's number is | review |
 | An application has handles | The ends that a role's desk gives are private to its handles and watches (`protocols/ieee80211/runtime/src/handles.rs`), so an application of a radio cannot hold one | build |
 | | The rest: an application's own exchanges, its logic in its start, a default of what it decides | review |
@@ -161,7 +161,6 @@ fails it, and so does a stale entry.
 | | Reserved bits kept, and a written register not read again to decide | review |
 | Hardware dictionaries and geometry | The register model loads and validates in its tests (`build/registers/model/tests/`, `tools/test/layers/tests/esp32s31_register_model.rs`) | build |
 | | Lints: `cast_possible_truncation`, `cast_sign_loss`, `cast_possible_wrap`, `cast_lossless`, `cast_precision_loss`, `as_underscore`, `trivial_numeric_casts`, `float_cmp`, `lossy_float_literal`, `float_arithmetic` | build |
-| | `layers/` `root_code_that_decides_is_listed_and_only_shrinks` (`ROOT_DECISIONS`) | build |
 | Air formats | `layers/`: `raw_byte_access_in_protocols_is_listed_and_only_shrinks`, `the_strict_codecs_depend_on_oer_wire_and_on_the_ieee802_wire_alone`; the lint `host_endian_bytes` | build |
 | | That each field names its clause | review |
 | Tests | That a test holds no register's place or value as a number: the journal's access gives neither, `layers/`: `an_access_of_the_journal_has_its_numbers_for_the_vendors_comparison_alone`, `a_place_in_a_block_is_its_registers_generated_name` | build |

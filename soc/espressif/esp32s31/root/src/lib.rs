@@ -69,9 +69,11 @@ pub use oer_soc_espressif_family_contracts_layout::section;
 pub use oer_ip_espressif_modem_pwr_block::SlowClockPeriod;
 
 /// What the bus monitor keeps of each hart over a reset, and its device.
-pub use oer_soc_espressif_esp32s31_ip_bus_monitor_block::{
-    BusMonitor, Counters, Exception, Lockup,
-};
+pub use oer_ip_espressif_bus_monitor_block::{Exception, Lockup};
+/// The bus monitor at the chip's place.
+pub type BusMonitor = oer_ip_espressif_bus_monitor_block::BusMonitor<At<instances::BusMonitor>>;
+/// Where each hart is while it runs, by the bus monitor.
+pub type Counters = oer_ip_espressif_bus_monitor_block::Counters<At<instances::BusMonitor>>;
 
 /// The crypto blocks' clocks as their supplies take them.
 pub use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{AesClock, ShaClock};
@@ -104,6 +106,7 @@ use oer_ip_espressif_timg_block::{
 use oer_portable_machine_mmio::{At, Shut};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::TimerGroup0Clock;
 
+use oer_ip_espressif_pvt_block::VoltageMonitor;
 use oer_ip_riscv_clic_block::{
     Parts,
     registers::{Enables, Pending},
@@ -118,7 +121,6 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{
     CpllDivider, LpFastClock, MemoryPllDivider,
 };
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, LpCore};
-use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::{
     hp_alive_sys, hp_apm, hp_mem_apm, hp_sys_clkrst, iomux_mspi_pin, lp_aonclkrst, lp_apm,
     ownership::{
@@ -300,7 +302,7 @@ impl Root {
     /// writes nothing: the block's gate is open as the ROM hands the chip over
     /// (HW_S31_WORDS_BEHIND_THE_ROM_20261230).
     pub fn lockup(&self, hart: oer_soc_espressif_esp32s31_platform::Hart) -> crate::Lockup {
-        crate::Lockup::held(&self.partitions.bus_monitor.bus_monitor_harts, hart)
+        crate::Lockup::held(&self.partitions.bus_monitor.bus_monitor_harts, hart.index())
     }
 
     /// Split the reset claim into bootstrap owners without installing the
@@ -952,7 +954,7 @@ pub struct CoreVoltageParts {
     /// The two regulators in the active state.
     pub supply: CoreSupply,
     /// The voltage monitor, whose loop moves the regulators' codes.
-    pub monitor: VoltageMonitor,
+    pub monitor: VoltageMonitor<At<instances::Pvt>>,
     /// The monitor's clocks.
     pub clock: VoltageMonitorClock,
     /// What the chip's maker measured of the two codes.
