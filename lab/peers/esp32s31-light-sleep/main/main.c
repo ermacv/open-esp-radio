@@ -141,6 +141,10 @@ void app_main(void)
     usb_serial_jtag_driver_config_t console = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&console));
     usb_serial_jtag_vfs_use_driver();
+#if CONFIG_PM_ESP_SLEEP_POWER_DOWN_CPU
+    // Without it his sleep keeps the harts powered, whatever the option says (`cpu_domain_pd_allowed`).
+    ESP_ERROR_CHECK(esp_sleep_cpu_retention_init());
+#endif
     setvbuf(stdin, NULL, _IONBF, 0);
     char line[32];
     size_t length = 0;
