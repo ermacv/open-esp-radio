@@ -45,7 +45,12 @@ pub fn group(path: &str) -> Option<Group> {
     let of = |beginnings: &[&str]| beginnings.iter().any(|of| path.starts_with(of));
     if of(&["oer_soc_espressif_family_platform_"]) {
         Some(Group::Platform)
-    } else if of(&["oer_soc_", "oer_ip_"]) {
+    } else if of(&[
+        "oer_soc_",
+        "oer_ip_",
+        // What every port keeps, on the port's side.
+        "oer_protocols_ieee80211_transmit_book",
+    ]) {
         Some(Group::Driver)
     } else if of(&["oer_protocols_bridges_"]) {
         Some(Group::Bridge)
