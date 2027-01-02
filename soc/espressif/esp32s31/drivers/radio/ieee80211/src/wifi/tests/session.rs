@@ -32,7 +32,7 @@ use oer_soc_espressif_esp32s31_hal::layouts::WifiRxDmaDescriptorControl;
 use oer_soc_espressif_esp32s31_testing_models::air::Air;
 
 use super::asks::{Asks, Events};
-use crate::link::{Home, Link, NoRadio, PortLink, SessionLink, TuneFailed};
+use crate::link::{Home, Link, NoRadio, PortLink, RfFailed, SessionLink, TuneFailed};
 
 /// The memory that its receive walker reaches is of another arena in each test.
 pub(super) type Model = oer_ip_espressif_wifi_mac_model::Mac<Rc<dyn Reached>, Air>;
@@ -58,6 +58,7 @@ impl SettleCounter for OfNow {
 pub(super) enum Question {
     Mac,
     Channel,
+    Rf,
     Reset,
     Home,
 }
@@ -99,6 +100,8 @@ pub(super) struct Session {
     pub(super) cap: Cell<Option<QuarterDbm>>,
     /// The next channel is not tuned.
     pub(super) detuned: Cell<bool>,
+    /// The next turn of RF fails.
+    pub(super) stuck: Cell<bool>,
     /// How each MAC came home.
     pub(super) went: RefCell<Vec<Went>>,
 }
@@ -140,6 +143,7 @@ impl Session {
             refuses: Cell::new(false),
             cap: Cell::new(None),
             detuned: Cell::new(false),
+            stuck: Cell::new(false),
             went: RefCell::new(Vec::new()),
         });
         OF_TEST.set(Some(Rc::clone(&session)));
@@ -257,6 +261,19 @@ impl Session {
                 reply.give(match self.detuned.take() {
                     true => Err(TuneFailed),
                     false => Ok(self.cap.get()),
+                });
+            }
+            if !self.holds(Question::Rf)
+                && let core::task::Poll::Ready(reply) = pin!(run.rf.next()).poll(&mut cx)
+            {
+                if self.let_go(Question::Rf) {
+                    drop(reply);
+                    continue;
+                }
+                answered = true;
+                reply.give(match self.stuck.take() {
+                    true => Err(RfFailed),
+                    false => Ok(()),
                 });
             }
             if !self.holds(Question::Reset)

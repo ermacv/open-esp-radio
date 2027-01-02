@@ -169,7 +169,7 @@ mod with_naps {
                                     Some(Turned::Tracked(_)) => {
                                         PASSES.fetch_add(1, Ordering::SeqCst);
                                     }
-                                    Some(Turned::Channel(_) | Turned::Halted) => {}
+                                    Some(Turned::Channel(_) | Turned::Rf(_) | Turned::Halted) => {}
                                     Some(Turned::Home(mac, after)) => return (mac, after),
                                 }
                             }

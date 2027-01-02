@@ -291,6 +291,67 @@ fn a_frame_taken_back_by_a_closing_gate_goes_again_in_its_time() {
     }
 }
 
+/// Somebody waits for the air, so that the radio is not to sleep: a frame of the controller's from its command to its end, a
+/// reply of the engine's own, and what the network has for the access point, over a shut gate as over an open one. Behind
+/// the last of them nobody does.
+#[test]
+fn the_air_is_waited_for_until_the_last_frame_ends() {
+    on_open(|engine, mut around| {
+        linked(&mut *engine, |_| {});
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+        let four = RetryStage {
+            rate: SINGLE,
+            transmissions: NonZeroU8::new(4).unwrap(),
+        };
+        plans(engine, RetryPlan::new(four));
+        let block = around.port.lend_block().unwrap();
+        let order = order(FrameClass::Management, OPEN);
+        let _ = give(engine, &mut around, block, order, 1);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        answers(engine, &mut around, VOICE, Air::Ack);
+        let (came, block) = ends(engine, &mut around);
+        assert_eq!(came, [End::Frame(FrameEnd::Delivered)]);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+
+        shut(engine, &mut around);
+        let _ = engine.transmitted(&mut around.turn());
+        assert_eq!(engine.gate.is(), GateIs::Shut);
+        let _ = give(engine, &mut around, block.unwrap(), order, 2);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.round(&mut around.turn());
+        answers(engine, &mut around, VOICE, Air::Ack);
+        assert_eq!(ends(engine, &mut around).0, came);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+
+        shut(engine, &mut around);
+        let _ = engine.transmitted(&mut around.turn());
+        around
+            .port
+            .set_air(WmmAccessCategory::BestEffort, Air::Hold);
+        around.net.offer(1, UP0, ACCESS_POINT_ADDRESS);
+        let _ = engine.offered(&mut around.turn());
+        assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(around.port.published().len(), 3, "it is on the air");
+        // The gate waits for it, and it goes again as it missed.
+        shut(engine, &mut around);
+        answers(
+            engine,
+            &mut around,
+            WmmAccessCategory::BestEffort,
+            Air::NoAck,
+        );
+        assert_eq!(engine.gate.is(), GateIs::Shut);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        let _ = open_gate!(station_flowing(&mut *engine), around);
+        let _ = engine.round(&mut around.turn());
+        answers(engine, &mut around, WmmAccessCategory::BestEffort, Air::Ack);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+    });
+}
+
 /// A frame ends by its time behind a reply of the engine's that waits in the same list: the reply
 /// gives way, and is owed still.
 #[test]

@@ -1,7 +1,7 @@
 //! `walk`: the carrier of the machine that walks a move of the radio, over the engine's gate.
 //!
 //! It asks the gate, closes it and opens it at once, by the proof that the installation's machine lends.
-//! What rests goes back to its caller: the retune,
+//! What rests goes back to its caller: the retune, the close or the waking,
 //! which [`crate::installation::drive`] carries, whose end comes back as an input, and the move's
 //! end.
 //!
@@ -46,14 +46,18 @@ where
     let mut step = mover.step(input, now);
     loop {
         step = match step {
-            Step::Shut(ask) => match engine.gate_now() {
-                EngineGate::Shut(shut) => ask.shut(shut.gate()),
-                EngineGate::Open(open) => {
-                    let left = open.leaves(ask.leaves(), port, now);
-                    ask.open(left.map(|rest| owed = owed.and(rest)))
+            Step::Shut(ask) => {
+                let waits = engine.waits(port);
+                match engine.gate_now() {
+                    EngineGate::Shut(shut) => ask.shut(shut.gate(), waits),
+                    EngineGate::Open(open) => {
+                        let left = open.leaves(ask.leaves(), port, now);
+                        ask.open(left.map(|rest| owed = owed.and(rest)))
+                    }
+                    EngineGate::Closing => ask.closing(),
                 }
-                EngineGate::Closing => ask.closing(),
-            },
+            }
+            Step::Sleeps(ask) => ask.answer(engine.waits(port)),
             Step::Open(ask) => match engine.gate_now() {
                 EngineGate::Shut(shut) => ask.shut(|arrival, permit| {
                     let running = machine.live(permit)?;

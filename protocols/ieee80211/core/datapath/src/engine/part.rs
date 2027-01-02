@@ -26,8 +26,8 @@ use super::{
     Instant, InterfacePolicy, InterfaceRights, Kept, KeyIs, KeyWritten, LastHeard, Letter,
     LinkProtection, NotRenumbered, OwnFrames, OwnTurn, Peer, PolicyOf, Query, Question, QueueId,
     RX_BLOCK_ACK_WINDOW, Receives, Retrieval, RulePlace, RxBlockAckRoom, RxBlockAckStorage,
-    Silence, Sleep, Told, VifRole, Watch, WmmUserPriority, either, here, more_than, withdraw_own,
-    withdraw_queue,
+    Silence, Sleep, Told, VifRole, Watch, WhoWaits, WmmUserPriority, either, here, more_than,
+    withdraw_own, withdraw_queue,
 };
 use super::{NamedBss, Readers};
 use crate::names::{self, Client, Member, PeerOf, QueueOf, Whose};
@@ -502,6 +502,10 @@ pub trait Parts<
     fn may_leave(&self, _leaves: &Leaves) -> Result<(), Stays> {
         Ok(())
     }
+
+    /// Whether somebody waits for the air: the station's data, in the network's storage or in the port, something of its
+    /// controller's, or a BSS of ours that runs.
+    fn waits(&self, port: &P, queues: &TxQueues<PEERS>) -> WhoWaits;
 
     /// The radio is for whom `leaves` says, in `stay`, at `now`; `None`: for everybody, on the
     /// channel that it left. The next target time of a BSS that has it.
@@ -1398,7 +1402,7 @@ fn group_now<const GROUPS: usize, const PEERS: usize>(
 const fn air_of_the_station(leaves: Option<&Leaves>) -> Air {
     match leaves {
         Some(Leaves::Station) => Air::Away,
-        Some(Leaves::Home | Leaves::Widens | Leaves::Bss(_)) | None => Air::Here,
+        Some(Leaves::Home | Leaves::Widens | Leaves::Bss(_) | Leaves::Sleep) | None => Air::Here,
     }
 }
 
@@ -1427,7 +1431,7 @@ fn radio_is_of<
     let clock = access_point.clock.is();
     let (air, next) = match leaves {
         Some(Leaves::Station) => (Air::Away, None),
-        Some(Leaves::Home | Leaves::Widens | Leaves::Bss(_)) | None => {
+        Some(Leaves::Home | Leaves::Widens | Leaves::Bss(_) | Leaves::Sleep) | None => {
             lane.stands(leaves, clock, now)
         }
     };
@@ -1565,6 +1569,16 @@ where
 
     fn whose(peer: Peer<1>) -> PeerOf<Station, 1> {
         PeerOf::alone(peer)
+    }
+
+    fn waits(&self, port: &P, queues: &TxQueues<1>) -> WhoWaits {
+        let peer = PeerOf::<Station, 1>::ACCESS_POINT.peer();
+        let data = more_than(queues, port, peer, 0) == BufferedTraffic::Buffered;
+        if data || self.0.says_something() || self.1.waits() {
+            WhoWaits::Somebody
+        } else {
+            WhoWaits::Nobody
+        }
     }
 
     of_one_part!(alone, 1);
@@ -1761,6 +1775,14 @@ where
         match Member::<CLIENTS>::of(peer) {
             Member::Client(client) => self.2.keep(client, room),
             Member::Group => Some(room),
+        }
+    }
+
+    fn waits(&self, _: &P, _: &TxQueues<PEERS>) -> WhoWaits {
+        if self.2.waits() {
+            WhoWaits::Somebody
+        } else {
+            WhoWaits::Nobody
         }
     }
 
@@ -2022,6 +2044,16 @@ where
 
     fn whose(peer: Peer<PEERS>) -> Whose<CLIENTS> {
         Whose::of(peer)
+    }
+
+    fn waits(&self, port: &P, queues: &TxQueues<PEERS>) -> WhoWaits {
+        let peer = PeerOf::<Station, 1>::ACCESS_POINT.peer();
+        let data = more_than(queues, port, peer, 0) == BufferedTraffic::Buffered;
+        if data || self.0.says_something() || self.3.waits() || self.4.waits() {
+            WhoWaits::Somebody
+        } else {
+            WhoWaits::Nobody
+        }
     }
 
     of_one_part!(whose, PEERS);
@@ -3080,6 +3112,14 @@ impl<
                     .of_serial(lying.link)
                     .is_some_and(|(whose, _)| whose == peer)
         })
+    }
+
+    /// Whether the interface has something to say itself: a reply, a question or a frame of its controller's to one of its
+    /// peers, or the word where its station is.
+    fn says_something(&self) -> bool {
+        matches!(self.says, Says::Yet(..) | Says::Written)
+            || PeerOf::<I, COUNT>::every()
+                .any(|peer| self.replies(peer) || matches!(self.query(peer), Query::Waits(..)))
     }
 
     /// Whether a reply of a receive agreement or our SA Query Request waits for `peer`, owed or

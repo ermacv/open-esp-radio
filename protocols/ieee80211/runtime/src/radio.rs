@@ -480,7 +480,7 @@ fn follow<
                 *data = data.and(owed);
                 *until = None;
                 next = match rests {
-                    Rests::Retune(request) => Next::Machine(Input::Request(request)),
+                    Rests::Asks(request) => Next::Machine(Input::Request(request)),
                     Rests::Ended(end) => Next::Keeper(keeper::Input::Moved(end)),
                     Rests::Others(end, permit) => {
                         Next::Keeper(keeper::Input::Ended(Ended::Request(end, permit)))

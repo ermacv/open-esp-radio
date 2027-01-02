@@ -19,15 +19,18 @@ that block has written back in one operation with its pulse.
   asks the radio back (`Release`), which is looked at between runs.
 - **One run** (`Run`, whole in `serve`) is the body of Wi-Fi's level (`WifiOff::on`): RF woken
   when it was closed, a due tracking pass, the MAC's block reset and the MAC lent;
-  then the port's channels, the policy's passes and the halted MAC's reset, until
+  then the port's channels, RF's closing and waking, the policy's passes and the halted MAC's reset, until
   the MAC is home.
+- **A radio that sleeps in its run** has RF closed by the port's word, under the MAC that it made quiet. No pass runs
+  then, and the sensor keeps its power: the run goes on. Woken, RF is tuned anew by the port's next question, and a pass that
+  fell due meanwhile runs behind that one, for it takes longer than the whole way back.
 - **The PHY's part of a power** crosses here: `PhyTargets` gives the port the calibration's targets, and
   the answer to a channel the cap that the PHY puts on it.
 - **The link** is the port's (`link` of
-  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211`): the port asks four
+  `oer-soc-espressif-esp32s31-drivers-radio-ieee80211`): the port asks five
   questions, each in a place of its own, and the session tells it one thing
   unasked, that a stop is needed.
-- **A failure is named** (`NoRadio`, `TuneFailed`) and not tried again: whoever
+- **A failure is named** (`NoRadio`, `TuneFailed`, `RfFailed`) and not tried again: whoever
   asked decides on the next. What was observed is in the PHY's record. After a
   failure nothing more is asked of the PHY.
 - **Its numbers are the application's** (`Policy`): the tracking's period, the
