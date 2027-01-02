@@ -164,6 +164,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             run: what_stays,
         },
         Case {
+            name: "one-lies",
+            within: Duration::from_secs(300),
+            run: one_lies,
+        },
+        Case {
             name: "by-hand",
             within: Duration::from_secs(400),
             run: by_hand,
@@ -3000,6 +3005,33 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
             &serde_json::json!(pages),
         );
     }
+    Ok(())
+}
+
+/// MEASURE (tasks/766, 89): three full frames go, and the board is left to the debugger with the last one's words in its queue.
+fn one_lies(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, _] = STATIONS;
+    let _pair = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let pace = crate::Pace::Every { micros: 4_000 };
+    let sent = sends(
+        cx,
+        0,
+        3,
+        pace,
+        crate::Long::Full,
+        crate::Category::BestEffort,
+    )?;
+    crate::he::weaker_by(cx, asks, 10)?;
+    let again = sends(
+        cx,
+        3,
+        3,
+        pace,
+        crate::Long::Full,
+        crate::Category::BestEffort,
+    )?;
+    keep(cx, asks, "lies", &format!("{sent} {again}"));
+    std::thread::sleep(Duration::from_secs(150));
     Ok(())
 }
 
