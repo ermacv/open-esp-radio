@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::air::{Air, Does, Heard, Trouble, mhz_of};
 use crate::hwsim::Medium;
 use crate::names::{Kind, Name, Side};
-use crate::numbers::{Kernels, Ours, Way};
+use crate::numbers::{Kernels, Ours, To, Told};
 use crate::space::{Program, Radio, counts_from};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ValueEnum)]
@@ -67,8 +67,8 @@ impl core::fmt::Display for Case {
 pub struct Outcome {
     /// What our application was told, and after how many milliseconds.
     pub told: Vec<(u64, String)>,
-    /// What came to our side.
-    pub came: Way,
+    /// What our side sent, and what came to it.
+    pub ours: Told,
     pub heard: Heard,
 }
 
@@ -176,7 +176,7 @@ pub fn runs(case: Case, number: u32, directory: &Path) -> Result<Outcome, String
         ),
     };
     let stands = case.exchange.stands();
-    let came = Rc::new(RefCell::new(Way::default()));
+    let ours = Rc::new(RefCell::new(Told::default()));
     let (shown, heard) = match case.role {
         Role::Station => {
             // Their network has a second to come up in.
@@ -190,7 +190,7 @@ pub fn runs(case: Case, number: u32, directory: &Path) -> Result<Outcome, String
             let air = Air::new((medium, radio, kernels), &mut starts, OWN, case.trouble);
             let until = UP.saturating_add(stands).saturating_add(2 * STEP);
             meets(air, &[(0, Does::Starts)], until, async |end| {
-                let behind = Ours::<{ both::PEERS }>::new(OWN, Rc::clone(&came));
+                let behind = Ours::<{ both::PEERS }>::new(OWN, Rc::clone(&ours));
                 both::lives_with(&plan(&script, end), behind, Owner::Lives).await
             })?
         }
@@ -214,7 +214,7 @@ pub fn runs(case: Case, number: u32, directory: &Path) -> Result<Outcome, String
             let theirs = [(500, Does::Starts), (leaves, Does::Commands("DISCONNECT"))];
             let until = leaves.saturating_add(STEP);
             meets(air, &theirs, until, async |end| {
-                let behind = Ours::<{ own::PEERS }>::new(both::ACCESS_POINT, Rc::clone(&came));
+                let behind = Ours::<{ own::PEERS }>::new(both::ACCESS_POINT, Rc::clone(&ours));
                 own::lives_with(&plan(&script, end), behind, (Owner::Lives, renewal)).await
             })?
         }
@@ -224,7 +224,7 @@ pub fn runs(case: Case, number: u32, directory: &Path) -> Result<Outcome, String
         told: told
             .map(|(told, at)| (at.as_micros() / 1_000, format!("{told:?}")))
             .collect(),
-        came: came.borrow().clone(),
+        ours: ours.borrow().clone(),
         heard,
     })
 }
@@ -244,6 +244,65 @@ fn meets(
     Ok((shown, air.heard))
 }
 
+/// In which millisecond the link stood by the word of both: our application was told, and the other side's program had one.
+/// `None` where one of them did not. What was sent until then is no fault of anybody's that is lost: the kernel gives all that
+/// it kept as its own port opens, which is before the other side's.
+fn stood(case: Case, outcome: &Outcome) -> Option<u64> {
+    let ours = match case.role {
+        Role::Station => "Linked",
+        Role::AccessPoint => "Joined",
+    };
+    let told = outcome.told.iter().find(|(_, told)| told.contains(ours))?;
+    Some(told.0.max(outcome.heard.linked?))
+}
+
+/// How the datagram `number` of the series `to` left the kernel's radio.
+fn left(heard: &Heard, to: To, number: u32) -> String {
+    let mut all = heard.left.iter();
+    match all.find(|left| (left.to, left.number) == (to, number)) {
+        None => format!("{number} never left the kernel"),
+        Some(left) => {
+            let tid = left
+                .tid
+                .map_or_else(|| "no TID".to_owned(), |tid| format!("TID {tid}"));
+            let order = if left.overtaken {
+                ", which the kernel had overtaken"
+            } else {
+                ""
+            };
+            format!(
+                "{number} left at {} as {} of {tid}{order}",
+                left.at, left.sequence
+            )
+        }
+    }
+}
+
+/// What a right run has to tell all the same: what left the kernel before the link stood and did not come, and how often the
+/// kernel overtook itself. Our side sends nothing before it has a link.
+pub fn beside(case: Case, outcome: &Outcome) -> Option<String> {
+    let heard = &outcome.heard;
+    let from = heard.sent.first_behind(stood(case, outcome)?);
+    let came = &outcome.ours.came;
+    let early = heard.left.iter().filter(|left| {
+        let series = match left.to {
+            To::One => &came.to_one,
+            To::Everybody => &came.to_everybody,
+        };
+        left.number < from && !series.has(left.number)
+    });
+    let early: Vec<String> = early.map(|one| left(heard, one.to, one.number)).collect();
+    let overtaken = heard.left.iter().filter(|left| left.overtaken).count();
+    let mut told = Vec::new();
+    if !early.is_empty() {
+        told.push(format!("lost before the link stood: {}", early.join(", ")));
+    }
+    if overtaken > 0 {
+        told.push(format!("the kernel overtook itself {overtaken} times"));
+    }
+    (!told.is_empty()).then(|| told.join("; "))
+}
+
 /// What a run of `case` should have shown and did not.
 pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
     let mut wrong = Vec::new();
@@ -252,7 +311,7 @@ pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
             wrong.push(what);
         }
     };
-    let Outcome { told, came, heard } = outcome;
+    let Outcome { told, ours, heard } = outcome;
     let words: Vec<&str> = told.iter().map(|(_, told)| told.as_str()).collect();
     let said = |word: &str| {
         heard
@@ -313,7 +372,18 @@ pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
         heard.refused.is_empty(),
         format!("refused: {:?}", heard.refused),
     );
-    for (way, side) in [(came, "ours"), (&heard.came, "theirs")] {
+    let stood = stood(case, outcome);
+    check(
+        stood.is_some(),
+        "the two sides never agreed on a link".to_owned(),
+    );
+    for (way, sent, side) in [
+        (&ours.came, &heard.sent, Side::Ours),
+        (&heard.came, &ours.sent, Side::Theirs),
+    ] {
+        let Some(from) = stood.map(|at| sent.first_behind(at)) else {
+            continue;
+        };
         // One of the two that stops before the other lost its key.
         let ends = (way.to_one.last(), way.to_everybody.last());
         let together = match ends {
@@ -322,17 +392,29 @@ pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
         };
         check(
             together,
-            format!("to {side}: the last to one and to everybody are {ends:?}"),
+            format!("to {side:?}: the last to one and to everybody are {ends:?}"),
         );
-        for (series, to) in [(&way.to_one, "one"), (&way.to_everybody, "everybody")] {
-            let missing = series.missing();
+        for (series, to) in [(&way.to_one, To::One), (&way.to_everybody, To::Everybody)] {
+            let missing = series.missing(from);
+            let told: Vec<String> = missing
+                .iter()
+                .map(|number| match side {
+                    Side::Ours => left(heard, to, *number),
+                    Side::Theirs => number.to_string(),
+                })
+                .collect();
             // A second and a half of them at the least.
             check(
-                series.count() >= 30 && missing.is_empty(),
+                series.count(from) >= 30 && missing.is_empty(),
                 format!(
-                    "to {side}, to {to}: {} datagrams came, and {missing:?} did not",
-                    series.count()
+                    "to {side:?}, to {to:?}: {} datagrams came since the link stood, and these did not: {told:?}",
+                    series.count(from)
                 ),
+            );
+            // The numbers of the cipher and the filter of duplicates are there against it.
+            check(
+                series.again.is_empty(),
+                format!("to {side:?}, to {to:?}: came again: {:?}", series.again),
             );
         }
     }
@@ -379,7 +461,7 @@ pub fn disturbed(case: Case, outcome: &Outcome) -> Vec<Case> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::air::Went;
+    use crate::air::{Left, Went};
 
     fn case(trouble: Option<(Name, Trouble)>) -> Case {
         Case {
@@ -403,7 +485,7 @@ mod tests {
     fn what_the_air_lost_is_nobodys_fault() {
         let mut outcome = Outcome {
             told: vec![(1, "Linked".to_owned()), (9, "Disconnected".to_owned())],
-            came: Way::default(),
+            ours: Told::default(),
             heard: Heard {
                 said: vec![(2, "wlan0: AP-STA-CONNECTED".to_owned())],
                 troubled: true,
@@ -422,12 +504,59 @@ mod tests {
         );
     }
 
+    /// What goes before both sides say that the link stands is told and not judged; what goes behind is judged, and told with how
+    /// it left the kernel.
+    #[test]
+    fn a_link_stands_by_the_word_of_both() {
+        let mut outcome = Outcome {
+            told: vec![(400, "Linked".to_owned())],
+            ours: Told::default(),
+            heard: Heard {
+                linked: Some(300),
+                left: vec![Left {
+                    at: 451,
+                    tid: Some(0),
+                    sequence: 7,
+                    overtaken: true,
+                    to: To::One,
+                    number: 9,
+                }],
+                ..Heard::default()
+            },
+        };
+        assert_eq!(stood(case(None), &outcome), Some(400));
+        assert_eq!(
+            left(&outcome.heard, To::One, 9),
+            "9 left at 451 as 7 of TID 0, which the kernel had overtaken"
+        );
+        assert_eq!(
+            left(&outcome.heard, To::Everybody, 9),
+            "9 never left the kernel"
+        );
+        let told = beside(case(None), &outcome);
+        assert_eq!(told.as_deref(), Some("the kernel overtook itself 1 times"));
+        // The same, sent before both had the link.
+        outcome.heard.sent = (0..10).map(|number| number * 40).collect();
+        let told = beside(case(None), &outcome).unwrap();
+        assert!(
+            told.starts_with("lost before the link stood: 9 left"),
+            "{told}"
+        );
+        outcome.heard.linked = None;
+        assert_eq!(stood(case(None), &outcome), None);
+        let wrong = judges(case(None), &outcome);
+        assert!(
+            wrong.iter().any(|one| one.contains("never agreed")),
+            "{wrong:?}"
+        );
+    }
+
     /// Every message of a run is disturbed in each way.
     #[test]
     fn each_message_is_disturbed_in_each_way() {
         let outcome = Outcome {
             told: Vec::new(),
-            came: Way::default(),
+            ours: Told::default(),
             heard: Heard {
                 went: [Kind::Authentication, Kind::GroupMessage1]
                     .map(|kind| Went {

@@ -13,8 +13,8 @@ use oer_protocols_ieee80211_wire::frame::AddressFields;
 use serde::{Deserialize, Serialize};
 
 use crate::hwsim::Medium;
-use crate::names::{Kind, Name, Names, Side, kind_of};
-use crate::numbers::{Kernels, Way};
+use crate::names::{Kind, Name, Names, Side, body_at, kind_of};
+use crate::numbers::{Kernels, Sent, To, Way, text_of};
 use crate::seal::{Unsealed, opened, sealed, timed, without_a_country};
 use crate::space::{Program, Radio};
 
@@ -54,6 +54,19 @@ pub struct Went {
     pub at: u64,
 }
 
+/// A datagram of the kernel's as it left that one.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Left {
+    pub at: u64,
+    /// The TID that numbers the frame, of one with QoS.
+    pub tid: Option<u8>,
+    pub sequence: u16,
+    /// A frame of this TID with a later number had left before it: the kernel overtook itself.
+    pub overtaken: bool,
+    pub to: To,
+    pub number: u32,
+}
+
 /// What a run showed of the air and of the other side.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Heard {
@@ -64,8 +77,13 @@ pub struct Heard {
     pub unsealed: Vec<String>,
     /// The lines of the other side's program, each with its time.
     pub said: Vec<(u64, String)>,
-    /// What came to the kernel's side.
+    /// In which millisecond the program first had a link, its port open.
+    pub linked: Option<u64>,
+    /// What the kernel's side sent, and what came to it.
+    pub sent: Sent,
     pub came: Way,
+    /// What of it left the kernel's radio.
+    pub left: Vec<Left>,
     /// What the tool asked and was refused.
     pub refused: Vec<String>,
 }
@@ -98,6 +116,12 @@ pub struct Air<'a> {
 /// The frequency of the channel of this `number` in MHz, and back.
 pub fn mhz_of(number: u8) -> u32 {
     u32::from(number).saturating_mul(5).saturating_add(2_407)
+}
+
+/// Whether the sequence number `one` is before `other` (IEEE Std 802.11-2024, 10.3.2.14): less than half a turn.
+const fn is_behind(one: u16, other: u16) -> bool {
+    let since = other.wrapping_sub(one) & 0xfff;
+    since != 0 && since < 0x800
 }
 
 fn channel_of(mhz: u32) -> Option<Channel> {
@@ -153,7 +177,7 @@ impl<'a> Air<'a> {
             }
             self.late_ones(end, now)?;
             if turn.is_multiple_of(TURNS_OF_A_DATAGRAM) {
-                self.kernels.says();
+                self.kernels.says(at);
             }
             self.kernels.hears();
             self.reads(at);
@@ -172,6 +196,7 @@ impl<'a> Air<'a> {
             now = end.rests(next).await;
         }
         self.heard.came = self.kernels.came.clone();
+        self.heard.sent = self.kernels.sent.clone();
         Ok(())
     }
 
@@ -193,10 +218,20 @@ impl<'a> Air<'a> {
     fn reads(&mut self, at: u64) {
         /// By these a program says that its interface is up, and with that the kernel knows our address again.
         const UP: [&str; 2] = ["AP-ENABLED", "CTRL-EVENT-CONNECTED"];
+        /// By these a program says that it has a link.
+        const LINKED: [&str; 2] = ["AP-STA-CONNECTED", "CTRL-EVENT-CONNECTED"];
         let Some(program) = &mut self.program else {
             return;
         };
         for line in program.says() {
+            // It says so before it opens its port, in one go with it. It does one thing at a time, so what it answers now it
+            // answers behind that.
+            if self.heard.linked.is_none() && LINKED.iter().any(|linked| line.contains(linked)) {
+                match program.commands("PING") {
+                    Ok(_) => self.heard.linked = Some(at),
+                    Err(why) => self.heard.refused.push(format!("{at}: {why}")),
+                }
+            }
             if UP.iter().any(|up| line.contains(up))
                 && let Err(why) = self.radio.knows(self.ours)
             {
@@ -291,6 +326,7 @@ impl<'a> Air<'a> {
                 return Ok(());
             }
         };
+        self.leaves(&frame, at);
         let name = self.named(Side::Theirs, &frame, at);
         match self.trouble(name) {
             None => self.goes_to_ours(now, on, frame),
@@ -305,6 +341,38 @@ impl<'a> Air<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Note the datagram of `frame`, which leaves the kernel's radio at `at`, if it has one of ours.
+    fn leaves(&mut self, frame: &[u8], at: u64) {
+        /// LLC and SNAP before IPv4.
+        const IPV4: [u8; 8] = [0xaa, 0xaa, 3, 0, 0, 0, 8, 0];
+        let body = body_at(frame).and_then(|at| frame.get(at..));
+        let packet = body.and_then(|body| body.strip_prefix(&IPV4));
+        let Some((to, number)) = packet.and_then(text_of) else {
+            return;
+        };
+        let word = |at: usize| Some(u16::from_le_bytes(*frame.get(at..)?.first_chunk()?));
+        let Some(sequence) = word(22).map(|control| control >> 4) else {
+            return;
+        };
+        let qos = frame.first().is_some_and(|first| first & 0x80 != 0);
+        let tid = word(24)
+            .filter(|_| qos)
+            .and_then(|control| u8::try_from(control & 0xf).ok());
+        let overtaken = self
+            .heard
+            .left
+            .iter()
+            .any(|left| left.tid == tid && is_behind(sequence, left.sequence));
+        self.heard.left.push(Left {
+            at,
+            tid,
+            sequence,
+            overtaken,
+            to,
+            number,
+        });
     }
 
     /// `frame` goes to our side as the air is free for it.
@@ -330,6 +398,12 @@ impl<'a> Air<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_is_behind_another_over_the_turn_too() {
+        assert!(is_behind(4_095, 1) && is_behind(3, 4));
+        assert!(!is_behind(1, 4_095) && !is_behind(4, 4));
+    }
 
     #[test]
     fn a_channel_has_its_frequency() {

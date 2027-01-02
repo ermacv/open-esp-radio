@@ -166,7 +166,11 @@ impl Runs {
         };
         let (outcome, wrong, place) = once();
         if wrong.is_empty() {
-            println!("right  {case}");
+            let beside = outcome
+                .as_ref()
+                .and_then(|outcome| cases::beside(case, outcome));
+            let beside = beside.map_or_else(String::new, |beside| format!("  ({beside})"));
+            println!("right  {case}{beside}");
             return (outcome, true);
         }
         let (_, again, second) = once();

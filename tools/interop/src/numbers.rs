@@ -63,19 +63,20 @@ fn read(text: &[u8]) -> Option<(To, u32)> {
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Series {
     came: BTreeSet<u32>,
-    /// How many came again.
-    pub again: u32,
+    /// Those that came again.
+    pub again: Vec<u32>,
 }
 
 impl Series {
     fn takes(&mut self, number: u32) {
         if !self.came.insert(number) {
-            self.again = self.again.saturating_add(1);
+            self.again.push(number);
         }
     }
 
-    pub fn count(&self) -> usize {
-        self.came.len()
+    /// How many came from the number `from` on.
+    pub fn count(&self, from: u32) -> usize {
+        self.came.range(from..).count()
     }
 
     /// The last number that came.
@@ -83,14 +84,42 @@ impl Series {
         self.came.last().copied()
     }
 
-    /// Those between the first and the last that did not come.
-    pub fn missing(&self) -> Vec<u32> {
-        let (Some(first), Some(last)) = (self.came.first(), self.came.last()) else {
-            return Vec::new();
-        };
-        (*first..*last)
+    /// Those from `from` on, up to the last that came, that did not.
+    pub fn missing(&self, from: u32) -> Vec<u32> {
+        let last = self.last().unwrap_or(0);
+        (from..last)
             .filter(|number| !self.came.contains(number))
             .collect()
+    }
+
+    pub fn has(&self, number: u32) -> bool {
+        self.came.contains(&number)
+    }
+}
+
+/// When each number was sent, in milliseconds, by its place.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Sent(Vec<u64>);
+
+#[cfg(test)]
+impl FromIterator<u64> for Sent {
+    fn from_iter<I: IntoIterator<Item = u64>>(times: I) -> Self {
+        Self(times.into_iter().collect())
+    }
+}
+
+impl Sent {
+    /// The next number, which is sent at `at`.
+    fn next(&mut self, at: u64) -> u32 {
+        let number = u32::try_from(self.0.len()).unwrap_or(u32::MAX);
+        self.0.push(at);
+        number
+    }
+
+    /// The first number that was sent behind the millisecond `at`: within it nobody knows which was first.
+    pub fn first_behind(&self, at: u64) -> u32 {
+        let before = self.0.partition_point(|sent| *sent <= at);
+        u32::try_from(before).unwrap_or(u32::MAX)
     }
 }
 
@@ -113,7 +142,7 @@ impl Way {
 /// The kernel's side: a socket.
 pub struct Kernels {
     socket: UdpSocket,
-    next: u32,
+    pub sent: Sent,
     pub came: Way,
 }
 
@@ -124,17 +153,18 @@ impl Kernels {
         socket.set_nonblocking(true)?;
         Ok(Self {
             socket,
-            next: 0,
+            sent: Sent::default(),
             came: Way::default(),
         })
     }
 
-    /// Send the next to one and to everybody. Without a link the kernel refuses them, and that is no fault.
-    pub fn says(&mut self) {
+    /// Send the next to one and to everybody at the millisecond `at`. Without a link the kernel refuses them, or keeps them
+    /// until it has one.
+    pub fn says(&mut self, at: u64) {
+        let number = self.sent.next(at);
         for (to, address) in [(To::One, OURS), (To::Everybody, EVERYBODY)] {
-            let _refused = self.socket.send_to(&text(to, self.next), (address, PORT));
+            let _refused = self.socket.send_to(&text(to, number), (address, PORT));
         }
-        self.next = self.next.wrapping_add(1);
     }
 
     /// Take what came.
@@ -194,7 +224,7 @@ fn datagram((from, to): (Eui48, Eui48), series: To, number: u32) -> Vec<u8> {
 }
 
 /// The text of the IPv4 packet `packet`, where it is a datagram to our port.
-fn text_of(packet: &[u8]) -> Option<(To, u32)> {
+pub fn text_of(packet: &[u8]) -> Option<(To, u32)> {
     let port = PORT.to_be_bytes();
     let udp = packet.get(IPV4..).filter(|_| packet.get(9) == Some(&17))?;
     if udp.get(2..4) != Some(&port) {
@@ -215,28 +245,33 @@ pub struct Ours<const PEERS: usize> {
     own: Eui48,
     now: Instant,
     next: Instant,
-    number: u32,
     links: Vec<Linked<PEERS>>,
     lent: VecDeque<Grant<ModelRoom, PEERS, MSDU>>,
     stopped: Signal,
     /// The engine is to ask what there is for these.
     raises: Vec<Peer<PEERS>>,
-    came: Rc<RefCell<Way>>,
+    told: Rc<RefCell<Told>>,
+}
+
+/// What our side's network sent, and what came to it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Told {
+    pub sent: Sent,
+    pub came: Way,
 }
 
 impl<const PEERS: usize> Ours<PEERS> {
-    /// That of the radio at `own`, which writes what comes into `came`.
-    pub fn new(own: [u8; 6], came: Rc<RefCell<Way>>) -> Self {
+    /// That of the radio at `own`, which writes what goes and comes into `told`.
+    pub fn new(own: [u8; 6], told: Rc<RefCell<Told>>) -> Self {
         Self {
             own: Eui48::new(own),
             now: Instant::EPOCH,
             next: Instant::EPOCH,
-            number: 0,
             links: Vec::new(),
             lent: VecDeque::new(),
             stopped: Signal::Quiet,
             raises: Vec::new(),
-            came,
+            told,
         }
     }
 
@@ -255,6 +290,8 @@ impl<const PEERS: usize> Ours<PEERS> {
         if only_the_group {
             return;
         }
+        let at = self.now.saturating_duration_since(Instant::EPOCH);
+        let number = self.told.borrow_mut().sent.next(at.as_micros() / 1_000);
         for link in &mut self.links {
             let everybody = link.station == Eui48::BROADCAST;
             let series: &[To] = match (everybody, group) {
@@ -268,11 +305,10 @@ impl<const PEERS: usize> Ours<PEERS> {
                     To::Everybody => Eui48::BROADCAST,
                 };
                 link.waits
-                    .push_back(datagram((self.own, to), *series, self.number));
+                    .push_back(datagram((self.own, to), *series, number));
             }
             self.raises.push(link.peer);
         }
-        self.number = self.number.wrapping_add(1);
     }
 }
 
@@ -320,7 +356,7 @@ impl<const PEERS: usize> LendsUnit<ModelLent, PEERS> for &mut Ours<PEERS> {
     fn lend(self, data: LentData<ModelLent, PEERS>) {
         for msdu in data.msdus() {
             if let Some(read) = text_of(msdu.payload) {
-                self.came.borrow_mut().takes(read);
+                self.told.borrow_mut().came.takes(read);
             }
         }
     }
@@ -407,14 +443,24 @@ mod tests {
         }
     }
 
-    /// Only what lies between the first and the last is missing.
+    /// What is missing is counted from the number on that the link stood at.
     #[test]
-    fn a_gap_is_what_is_missing() {
+    fn a_gap_is_what_is_missing_since_the_link_stood() {
+        let mut sent = Sent::default();
+        for at in [0, 50, 100, 150, 200, 250] {
+            sent.next(at);
+        }
+        assert_eq!((sent.first_behind(0), sent.first_behind(100)), (1, 3));
+        assert_eq!(sent.first_behind(900), 6);
         let mut series = Series::default();
-        for number in [5, 6, 9, 9] {
+        for number in [1, 4, 5, 5] {
             series.takes(number);
         }
-        assert_eq!((series.missing(), series.again), (vec![7, 8], 1));
-        assert!(Series::default().missing().is_empty());
+        assert_eq!(series.missing(3), [3]);
+        assert!(series.has(4) && !series.has(2));
+        assert_eq!((series.count(3), &series.again[..]), (2, &[5][..]));
+        // One that came first behind the link's moment lost what was sent between.
+        assert_eq!(series.missing(0), [0, 2, 3]);
+        assert!(Series::default().missing(0).is_empty());
     }
 }

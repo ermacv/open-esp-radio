@@ -36,7 +36,10 @@ every message that went (`outcome.json`, `log`).
 - **The time is the computer's**, for the kernel knows no other. So a run takes as long as it takes, and a frame is named by what it
   is, "the access point's second Message 3", and not by its number.
 - **Numbered datagrams** go each way, to one and to everybody, twenty a second each. One that is missing says that a key was not
-  where it should be.
+  where it should be, and one that comes twice says that a repeat was taken for a new frame. They are judged from the moment on
+  at which both sides said that the link stands. What went before is told beside the run and is nobody's fault: the kernel gives
+  all that it kept as its own port opens, before the other side's does. A missing one is told with the sequence number by which
+  it left the kernel, which overtakes itself at times.
 
 ## What it keeps its hands off
 
