@@ -1,14 +1,14 @@
 # oer-protocols-network-core
 
 A sans-IO network core with one owner: IPv4, ARP, UDP, TCP,
-a DHCPv4 client or server and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
+a DHCPv4 client or server, the lookup of names and ICMP echo replies over one Ethernet interface. It takes frames, commands and the current time as values and gives
 work back as values. It awaits nothing, holds no waker and places no memory.
 
 The core takes values and gives values. Work is chosen before it exists:
 `demands` lists what is ready, with its peer, flow and priority, without building
 a frame. `idle` says, with no walk of the running chains, that the list is
 certainly empty: no ARP reply, echo reply or DHCP message of the client's or the
-server's owed, no connection that has something to send, no running chain
+server's owed, no question of a name, no connection that has something to send, no running chain
 with a head, and no neighbor entry owing a request (a look at each of the
 table's entries); `false` says only that work may be ready. A `Grant` chooses one piece, named by a serial that never returns and
 by the station address it was chosen for, so an old grant sends neither later
@@ -638,6 +638,51 @@ peer of.
 - **The announced edge never moves left** (RFC 9293, 3.8.6, SHLD-14), and never
   past what the cells hold. The pool reserves nothing for it: a text that finds no
   block is dropped, and the peer sends it again.
+
+## The addresses of a name
+
+A core may look names up (DNS, RFC 1034 and 1035): `CoreBrand::with_names` lends it the
+table of its questions, `Names`, and gives an `Asker` for each of the table's places. It is a
+parameter of the core, `N`: `NoNames`, the default, is empty. The table's type does not
+say how many places it has, so the networks of an image share one.
+
+**An asker has one question at a time**, and its place is its own: no question is refused, and
+none waits for another's. `look_up` takes it, and gives up the one before; `looked` gives its end once:
+four `Addresses` at most, in the server's order, and for how long they hold, or `NoAddresses`.
+
+| `NoAddresses` | When |
+| --- | --- |
+| `NoSuchName`, `NoAddress` | the server says that there is no such name, or that it has no address of this kind |
+| `Failed` | servers answered, each with a failure of its own |
+| `Silent` | no server answered |
+| `TooLong` | the answer was cut short |
+| `NoServers` | the interface has its address, and no server |
+| `Local` | the name ends in `.local` or `.localhost`, which no server is asked for |
+| `Retired` | the network ended |
+
+**It is a stub resolver** (RFC 1123, 6.1.3.1): it asks the servers of the lease to look further, or, where
+nobody leases the address, those that the composition gave. Without an address yet the question waits; another
+address begins it anew, with the servers of its lease.
+
+**Each server in its turn** has two seconds, then each four, then eight (RFC 1035, 4.2.1). One that answers with a
+failure, or cuts its answer short, is asked no more, and the next has its turn at once. So one server that is silent is
+given up after 14 seconds, and two after 28. How long a program waits is its own to say: it gives up with `look_no_more`.
+
+**An answer is believed if it has all of its question** (RFC 5452, 9.1): its server's address and port, our address and the
+port that it went from, its identifier, its name, type and class. Each time a question goes its port is drawn anew
+from 1 024 on, and its identifier, by the `Secret`: who does not see our frames guesses both within the seconds of one try. What
+is no answer is told as `NetEvent::Name`, and the question goes on. **Who sees the frames can answer what he likes:** whom
+a program talks to is for TLS above to prove.
+
+**An answer may give any host's address**, one of the own network or of the device itself among them, for a home's servers have
+such. A program that serves a page on the local net and trusts who comes from there checks the name that the request is
+for (`Host`, RFC 9110, 7.2), or a page elsewhere whose name turns to a local address speaks for its reader.
+
+Of the answer's records those alone count that lie on the way from the name, over eight aliases at most, whatever order they
+have. A core asks that an answer has 1 232 octets at most (RFC 6891), for it puts no fragments together.
+
+Two departures, each marked at the top of `dns.rs`: nothing is kept of an answer or a failure (RFC 1123, 6.1.3.3), and no
+question goes over TCP (RFC 7766, 5). A third is at the first of the times.
 
 ## Answering echoes
 

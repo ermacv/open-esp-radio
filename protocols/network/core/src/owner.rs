@@ -8,11 +8,13 @@ use oer_protocols_ieee802_wire::Eui48;
 use oer_protocols_network_contracts_ethernet::{
     Answer, Asked, CopiedFrame, FramePort, FrameSource, Keep, Lent, More, Reaches, Taken, Way,
 };
+use oer_protocols_network_wire::dns::Name;
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::block::{Block, CoreBrand, Group, Pool};
 use crate::dhcp::server::{NoServer, Serves};
 use crate::diagnostics::{Count, counted};
+use crate::dns::{Asker, Looked, Looks, Names, NoNames};
 use crate::interface::Interface;
 use crate::loans::{Loan, NotLent};
 use crate::machine::{
@@ -153,8 +155,9 @@ pub struct NetworkOwner<
     T = (),
     S = NoServer,
     X = NoTcp,
+    N = NoNames,
 > {
-    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+    core: Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
     pool: Pool<'m, B, SIZE>,
 }
 
@@ -168,12 +171,13 @@ impl<
     const NEIGHBORS: usize,
     T: Copy,
     S: Serves,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, NoTcp, N>
 {
     /// The owner of `brand`'s core, which carries no connections.
     pub fn new(
         room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B>,
+        brand: CoreBrand<B, N>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
     ) -> Self {
@@ -192,13 +196,14 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
 {
     /// The owner of `brand`'s core, whose connections are `tcp`'s.
     #[inline(always)]
     pub fn with_tcp(
         room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B>,
+        brand: CoreBrand<B, N>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
@@ -216,7 +221,7 @@ impl<
     #[inline(always)]
     pub fn with_first(
         room: &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B>,
+        brand: CoreBrand<B, N>,
         interface: Interface<S>,
         pool: Pool<'m, B, SIZE>,
         tcp: X,
@@ -339,12 +344,14 @@ impl<
         (goes, behind): (impl Fn(&Demand<B>) -> bool, impl Fn(Flow) -> usize),
         count: &C,
     ) -> Result<Transmitted<T, CREDITS>, Unsent> {
-        let another = |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
-                       asked: Asked,
-                       next: &mut Option<Grant<B>>| {
-            let takes = |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
-            core.first(now, (asked.reaches, None), takes, count, next);
-        };
+        let another =
+            |core: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+             asked: Asked,
+             next: &mut Option<Grant<B>>| {
+                let takes =
+                    |demand: &Demand<B>| is_for::<P>(asked, demand.goes_to()) && goes(demand);
+                core.first(now, (asked.reaches, None), takes, count, next);
+            };
         self.fill(port, now, (next, another), produce, (&goes, &behind), count)
     }
 
@@ -370,7 +377,7 @@ impl<
             *next = None;
             return Err(Unsent::Nowhere);
         }
-        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+        let none = |_: &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
                     _,
                     next: &mut Option<Grant<B>>| *next = None;
         self.fill(port, now, (next, none), produce, (&goes, &|_| 0), count)
@@ -385,7 +392,7 @@ impl<
         (next, another): (
             &mut Option<Grant<B>>,
             impl FnOnce(
-                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+                &Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
                 Asked,
                 &mut Option<Grant<B>>,
             ),
@@ -827,8 +834,38 @@ impl<
     const NEIGHBORS: usize,
     T: Copy,
     S: Serves,
+    X: Streams<'m, B, SIZE>,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, &'m mut Names<'m, B>>
+{
+    /// See [`Core::look_up`].
+    pub fn look_up(&mut self, now: Instant, asker: &Asker<B>, name: Name<'_>) {
+        self.core.look_up(now, asker, name);
+    }
+
+    /// See [`Core::looked`].
+    pub fn looked(&mut self, asker: &Asker<B>) -> Option<Looked> {
+        self.core.looked(asker)
+    }
+
+    /// See [`Core::look_no_more`].
+    pub fn look_no_more(&mut self, asker: &Asker<B>) {
+        self.core.look_no_more(asker);
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    T: Copy,
+    S: Serves,
     X: Connects<'m, B, SIZE>,
-> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+    N: Looks,
+> NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
 {
     /// The end of a connection behind [`Self::ends`], which gave it one if nothing else had:
     /// [`Ending::Retired`](crate::Ending::Retired). A peer's close is said only if all before it was

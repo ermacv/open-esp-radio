@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 
 //! VLAN, ARP, IP addresses and headers, ICMP echo, UDP headers, TCP
-//! headers and options, DHCP messages, and the Internet checksum.
+//! headers and options, DHCP messages, DNS questions and answers, and the
+//! Internet checksum.
 //!
 //! The codec owns byte order, bit fields, lengths and the structural
 //! dependencies between these fields. It returns checked values and borrowed
@@ -14,6 +15,7 @@ pub mod address;
 pub mod arp;
 pub mod checksum;
 pub mod dhcp;
+pub mod dns;
 pub mod icmp;
 pub mod ip;
 pub mod tcp;

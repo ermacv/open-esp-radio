@@ -107,6 +107,7 @@ mod block;
 mod brand;
 mod dhcp;
 mod diagnostics;
+mod dns;
 mod echo;
 mod interface;
 mod loans;
@@ -130,6 +131,9 @@ pub use dhcp::server::{
 };
 pub use dhcp::{DNS_SERVERS, DhcpDrop, DhcpState, Lease, LeaseFault, Servers};
 pub use diagnostics::Count;
+pub use dns::{
+    ADDRESSES, Addresses, Asker, Looked, Looks, NameStorage, Names, NoAddresses, NoNames,
+};
 pub use echo::{ECHO_RATE, ECHOES, IcmpDrop};
 pub use interface::{Age, Interface, Ipv4, Ipv4Refused, Mtu, PrefixLength, ServingMtu};
 pub use loans::{LENDERS, Lender, Loan, Loans, LoansRefused, NotLent};
