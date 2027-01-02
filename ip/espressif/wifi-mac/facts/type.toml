@@ -3023,7 +3023,7 @@ accuracy = "exact"
 completeness = "complete"
 
 [review.entity."UORA_CONTROL"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX", "HW_WIFIMAC_UNNAMED_BITS_THAT_HOLD_20270102", "HW_WIFIMAC_NO_BIT_BESIDE_UORA_CONTENDS_20270102"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "complete"
@@ -10918,7 +10918,7 @@ description = "HE Operating Mode Control UL MU Disable copied from HT-Control bi
 [[registers]]
 name = "UORA_CONTROL"
 offset = 0xc84
-description = "Complete hal_he_set_uora_parameter with byte 0x2b writes 0x07 into bits 31:25 then 0x1f into bits 24:18."
+description = "Complete hal_he_set_uora_parameter with byte 0x2b writes 0x07 into bits 31:25 then 0x1f into bits 24:18. Bits 17:0 read zero and hold a write (HW_WIFIMAC_UNNAMED_BITS_THAT_HOLD_20270102); none of them by itself has the MAC contend for a unit for whoever comes (HW_WIFIMAC_NO_BIT_BESIDE_UORA_CONTENDS_20270102)."
 
 [[registers.fields]]
 name = "HIGH_WINDOW"
