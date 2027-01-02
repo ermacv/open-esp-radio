@@ -103,7 +103,7 @@ or the policy's analysis placeholders) with no strict section; and
 **The path of the image's role**, where the image asks for one
 ([image build](../build/README.md#the-path-of-a-roles-frames)), is found in the first link: the functions by their
 names without types, and those that are inlined everywhere by the DWARF. The second link takes the two lists, a line
-`*(.text.<symbol>)` a function; strict code is in neither, for it has its place. Less than 75 % of what runs found fails
+`*(.text.<symbol>)` a function; strict code is in neither, for it has its place. A role of which no case has 90 % of what runs found fails
 the link, with the largest functions that are missing.
 
 One second link rewrites `link.x` with each used hart's

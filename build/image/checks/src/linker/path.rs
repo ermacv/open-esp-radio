@@ -15,7 +15,7 @@ use oer_analysis_profile::names::path as named;
 use oer_build_image_path::choice::{self, Harts};
 use oer_build_image_path::form;
 use oer_build_image_path::names::{self, Candidate, Found};
-use oer_build_image_path::record::{self, Placed, Record};
+use oer_build_image_path::record::{self, OfCase, Placed, Record};
 use oer_host_os_files::inputs::Inputs;
 use serde::{Deserialize, Serialize};
 
@@ -34,11 +34,12 @@ pub struct Asked {
     pub sram: u32,
 }
 
-/// The least of what runs, in tenths of a percent, that has a place in an image: below it the program that was run and
+/// The least of what runs in a case, in tenths of a percent, that has a place in an image where it has the case's part of the
+/// role. An image may leave out a part, TCP for one, and shows the others whole. Where no case reaches it the program that was run and
 /// the image have grown apart, and the image would silently be as if it had asked for nothing.
 ///
-/// An image of a whole role has 99.6 % and more; one without TCP, which the role's program has, 86.3 %.
-pub const LEAST: u64 = 750;
+/// The images of today show 99 % and more of a case that they have.
+pub const LEAST: u64 = 900;
 
 /// What the link takes of the path.
 pub(super) struct Lists {
@@ -157,7 +158,7 @@ fn holders(
 ///
 /// # Errors
 ///
-/// The path is not read, is of another program, or less than [`LEAST`] of what it runs has a place in the image.
+/// The path is not read, is of another program, or of no case of it [`LEAST`] has a place in the image.
 pub(super) fn lists(
     fs: &dyn oer_host_os_files::FileSystem,
     asked: &Asked,
@@ -211,7 +212,23 @@ fn chosen(
         Found::One(at) if !is_strict(*at) => candidates.get(*at).map(|one| one.octets),
         _ => None,
     });
-    let ran = record::ran(path);
+    let ran = record::ran(path, &path.cases);
+    let of_case = |case: &form::Case| {
+        let ran = record::ran(path, std::slice::from_ref(case));
+        let mut of_case = OfCase {
+            case: case.name.clone(),
+            ran: 0,
+            placed: 0,
+        };
+        for function in run {
+            let octets = ran.get(*function).copied().unwrap_or(0);
+            of_case.ran = of_case.ran.saturating_add(octets);
+            if *of(*function) != Found::Nothing {
+                of_case.placed = of_case.placed.saturating_add(octets);
+            }
+        }
+        of_case
+    };
     let mut record = Record {
         functions: run.len(),
         by_name: 0,
@@ -220,6 +237,7 @@ fn chosen(
         strict: 0,
         ran: 0,
         placed: 0,
+        cases: path.cases.iter().map(of_case).collect(),
         sram: Vec::new(),
         in_order: 0,
         in_order_octets: 0,
@@ -273,18 +291,28 @@ fn chosen(
         .iter()
         .filter_map(placed)
         .fold(0, |sum, of| sum.saturating_add(of.octets));
-    if record.share() < LEAST {
+    if record.cases.iter().all(|case| case.share() < LEAST) {
         let most: Vec<String> = record
             .missing
             .iter()
             .take(5)
             .map(|of| format!("{} ({} octets)", of.function, of.octets))
             .collect();
+        let best = record.cases.iter().max_by_key(|case| case.share());
+        let best = best.map_or_else(
+            || "it has room for no case".to_owned(),
+            |case| {
+                format!(
+                    "the most is {}.{} % of \"{}\"",
+                    case.share() / 10,
+                    case.share() % 10,
+                    case.case
+                )
+            },
+        );
         return Err(format!(
-            "of what runs for a frame of the image's role {}.{} % has a place in the image, and {}.{} % is the least: the \
-             program that was run and the image have grown apart. The largest that the image does not show: {}",
-            record.share() / 10,
-            record.share() % 10,
+            "of no case of the image's role {}.{} % of what runs has a place in the image; {best}: the program that was \
+             run and the image have grown apart. The largest that the image does not show: {}",
             LEAST / 10,
             LEAST % 10,
             most.join(", ")
@@ -355,14 +383,18 @@ mod tests {
     }
 
     fn lists_of(octets: &[u32], sram: u32, strict: &[u32], found: &[Found]) -> Result<Lists> {
+        lists_by(&path(octets), sram, strict, found)
+    }
+
+    fn lists_by(path: &form::Path, sram: u32, strict: &[u32], found: &[Found]) -> Result<Lists> {
         let asked = Asked {
             file: PathBuf::new(),
             elf: String::new(),
             sram,
         };
-        let (path, (there, candidates)) = (path(octets), image(8, strict));
-        let run = choice::first_run(&path);
-        chosen(&asked, &path, 1, &there, &candidates, found, &run)
+        let (there, candidates) = image(8, strict);
+        let run = choice::first_run(path);
+        chosen(&asked, path, 1, &there, &candidates, found, &run)
     }
 
     /// Only what the image has once may go into the SRAM; all that share a name or hold a function are of the order, each
@@ -403,20 +435,36 @@ mod tests {
         );
     }
 
-    /// An image that does not show a fourth of what runs is refused with the largest that is missing.
+    /// A case that runs only the functions `of` of `path`.
+    fn of_these(path: &mut form::Path, of: &[usize]) {
+        let mut case = path.cases[0].clone();
+        for go in &mut case.goes {
+            go.retain(|run| of.contains(&run.function));
+        }
+        path.cases.push(case);
+    }
+
+    /// Refused is an image that shows no case by nine tenths, with the largest that is missing. One that leaves out a part
+    /// of its role shows the other whole.
     #[test]
-    fn an_image_that_has_grown_apart_from_its_role_is_refused() {
+    fn an_image_that_has_grown_apart_from_its_role_is_refused_and_a_part_of_it_is_not() {
         let found = [Found::One(0), Found::Nothing];
-        let lists = lists_of(&[750, 250], 0, &[], &found).unwrap();
-        assert_eq!(lists.record.share(), 750);
-        assert_eq!(lists.record.missing.len(), 1);
-        let error = lists_of(&[740, 260], 0, &[], &found)
-            .err()
-            .unwrap()
-            .to_string();
+        let lists = lists_of(&[900, 100], 0, &[], &found).unwrap();
+        assert_eq!((lists.record.share(), lists.record.missing.len()), (900, 1));
+        let refusal = |lists: Result<Lists>| lists.err().unwrap().to_string();
+        let error = refusal(lists_of(&[890, 110], 0, &[], &found));
         assert!(
-            error.contains("74.0 %") && error.contains("f1 (260 octets)"),
+            error.contains("89.0 % of \"a case\"") && error.contains("f1 (110 octets)"),
             "{error}"
         );
+        // Half of the role is not there at all: of the whole 50 %, and of the case that the image has all.
+        let mut parts = path(&[500, 500]);
+        of_these(&mut parts, &[0]);
+        let lists = lists_by(&parts, 0, &[], &found).unwrap();
+        let shares: Vec<_> = lists.record.cases.iter().map(|case| case.share()).collect();
+        assert_eq!((lists.record.share(), shares), (500, vec![500, 1_000]));
+        // No case had room.
+        parts.cases.clear();
+        assert!(refusal(lists_by(&parts, 0, &[], &found)).contains("room for no case"));
     }
 }
