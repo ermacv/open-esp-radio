@@ -2877,6 +2877,9 @@ impl<
                 stay.next()
             }
         };
+        if let Arrival::Stayed = arrival {
+            parts.stayed();
+        }
         let next_beacon = parts.radio_is(leaves, *stay, now);
         let _: OpenGate<'_, 'id> = gate.open(port, running);
         (Arrived { next_beacon }, Rest::Round)

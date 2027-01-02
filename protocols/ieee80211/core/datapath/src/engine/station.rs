@@ -587,10 +587,12 @@ pub struct StationLane<T, B, K: 'static> {
 }
 
 impl<T, B, K> StationLane<T, B, K> {
-    /// Whether a command waits that ends on the air: a frame, or the interface's stop, which goes behind one.
+    /// Whether a command waits that ends on the air: a frame, or the interface's stop, which goes behind one; or the access
+    /// point did not read that the station sleeps, which is to say then that it is home.
     pub(super) const fn waits(&self) -> bool {
         matches!(self.frame, FramePlace::Behind(..) | FramePlace::Lies(..))
             || matches!(self.stop, StopPlace::Waits(_) | StopPlace::Goes(_))
+            || self.air.is_unread()
     }
 }
 
@@ -1000,6 +1002,7 @@ where
         }
         StationCommand::Is(ticket, is, how) => {
             engine.parts.lane().is = Place::Taken(ticket);
+            engine.parts.lane().air.says(is);
             let data = engine.data;
             let station = part(&mut engine.parts);
             let flows = data == Data::Flowing;

@@ -78,6 +78,14 @@ impl<'id, C: InstanceChannel, Path: PoolPath> LeaseRight<'id, C, Path> {
         asked
     }
 
+    /// What of the arbiter's is in the way of a sleep by this lease.
+    pub(super) fn in_the_way(&self, arbiter: &Arbiter<'id, C, Path>) -> Option<InTheWay> {
+        match self {
+            Self::Stays(home) => arbiter.in_the_way(home),
+            Self::Home(_) | Self::Visits(_) | Self::Returning => Some(InTheWay::NotThere),
+        }
+    }
+
     pub(super) fn give_back(&mut self, arbiter: &mut Arbiter<'id, C, Path>) -> Gives {
         match mem::replace(self, Self::Returning) {
             Self::Home(place) => {

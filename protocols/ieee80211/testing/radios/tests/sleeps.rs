@@ -210,3 +210,39 @@ fn what_either_side_has_to_say_ends_the_sleep() {
         assert!(station.seen.slept >= 15, "{why}");
     }
 }
+
+/// While a network of ours runs beside the station its radio does not sleep, and it says nothing of it: no Null goes for
+/// nothing. Once that network is stopped the station sleeps again.
+#[test]
+fn beside_a_network_of_ours_the_station_says_nothing_of_a_sleep() {
+    const BESIDE: &[Do] = &[
+        Do::Connect,
+        Do::Waits(1_500),
+        Do::Start,
+        Do::Waits(2_000),
+        Do::Stop,
+        Do::Waits(1_500),
+        Do::Disconnect,
+    ];
+    let (station, own, went) = meeting(Network::Open, (BESIDE, NO_DATA), None);
+    let why = format!("{station:?} {own:?}");
+    let at = |told: fn(&Told) -> bool| {
+        let which = station.told.iter().position(told).expect(&why);
+        station.at[which].as_micros()
+    };
+    let serves = at(|told| matches!(told, Told::Own(Own::Serves(_))));
+    let stopped = at(|told| matches!(told, Told::Own(Own::Stopped)));
+    assert!(stopped - serves > 1_900_000, "{why}");
+    let nulls = |from: u64, until: u64| {
+        let went = went.iter().filter(|went| went.from == 0);
+        went.filter(|went| matches!(went.frame[0], 0x48 | 0xc8))
+            .filter(|went| (from..until).contains(&went.at.as_micros()))
+            .count()
+    };
+    // It came in the middle of a sleep, whose end is the word that the station is home.
+    assert!(nulls(serves, serves + 10_000) <= 1, "{why}");
+    assert_eq!(nulls(serves + 10_000, stopped), 0, "{why}");
+    assert!(nulls(0, serves) >= 1, "it slept before: {why}");
+    assert!(nulls(stopped, u64::MAX) >= 1, "it sleeps again: {why}");
+    assert!(station.seen.slept >= 20, "{why}");
+}

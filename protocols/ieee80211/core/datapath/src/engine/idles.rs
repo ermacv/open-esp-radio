@@ -5,7 +5,7 @@ use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::RxHead;
 use oer_protocols_ieee80211_wire::frame::ManagementSubtype;
 
-use super::station::{IdlesPlace, StationLane, TicketOf, kind};
+use super::station::{IdlesPlace, StationIs, StationLane, TicketOf, kind};
 use super::{IndividualAddress, NamedBss};
 use oer_protocols_ieee80211_wire::station_beacon::BufferedTraffic;
 
@@ -26,13 +26,47 @@ pub(super) struct LastAir {
     work: Option<Instant>,
     /// The last frame to the group that said that no more follows.
     group_over: Option<Instant>,
+    said: Said,
+}
+
+/// What the access point has the station for, by our last word to it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Said {
+    Home,
+    Away,
+    /// The radio slept since.
+    SleptSince,
+    /// Data to our own address came behind that: an access point that had read the word would keep it (IEEE Std 802.11-2024,
+    /// 11.2.3.6), so it has us for awake, and what it sends while we sleep is lost.
+    Unread,
 }
 
 impl LastAir {
     pub(super) const NONE: Self = Self {
         work: None,
         group_over: None,
+        said: Said::Home,
     };
+
+    /// The word goes that the station sleeps or is home.
+    pub(super) const fn says(&mut self, is: StationIs) {
+        self.said = match is {
+            StationIs::Home => Said::Home,
+            StationIs::Away => Said::Away,
+        };
+    }
+
+    /// The gate opens again where the radio slept, or was to.
+    pub(super) const fn slept(&mut self) {
+        if let Said::Away = self.said {
+            self.said = Said::SleptSince;
+        }
+    }
+
+    /// Whether the access point takes a station for awake that told it that it sleeps.
+    pub(super) const fn is_unread(&self) -> bool {
+        matches!(self.said, Said::Unread)
+    }
 
     /// Data of the link went, came, or waits.
     pub(super) const fn works(&mut self, now: Instant) {
@@ -56,6 +90,9 @@ impl LastAir {
         if IndividualAddress::new(header.receiver).is_some() {
             if control.carries_msdu() {
                 self.works(now);
+                if let Said::SleptSince = self.said {
+                    self.said = Said::Unread;
+                }
             }
             return;
         }

@@ -258,3 +258,48 @@ fn a_listen_interval_ends_at_a_dtim() {
         assert_eq!(*back, beacon - AHEAD - parts);
     });
 }
+
+/// An access point that keeps a silent station for 1.024 s, and a DTIM each tenth beacon or a listen interval of ten: the
+/// station says its word again within each half of that time, and sleeps between two of them.
+#[test]
+fn a_short_idle_period_is_met_by_a_word_and_a_sleep_in_turn() {
+    use oer_protocols_ieee80211_wire::management::{KeepAlive, MaxIdlePeriod};
+    for wakes in [Wakes::EachDtim, Wakes::EachListenInterval] {
+        installed(|mint| {
+            let mut world = connected_world(mint);
+            world.station.config.power_save = sleepy(wakes);
+            let State::Associated(associated) = &mut world.station.state else {
+                panic!("it is connected");
+            };
+            associated.member.peer.associated.max_idle = Some(MaxIdlePeriod::new(
+                core::num::NonZeroU16::MIN,
+                KeepAlive::Any,
+            ));
+            let says = |number: u64| Says {
+                count: ((20 - number % 10) % 10) as u8,
+                period: 10,
+                ..NOTHING
+            };
+            comes(&mut world, 1, says(1));
+            let mut seen = Vec::new();
+            // Each beacon is heard by a radio that is awake.
+            for number in 2..60 {
+                while world.next() < due(number, 0) {
+                    world.advance();
+                }
+                if !matches!(world.port.moves, PortMoves::Asleep(_)) {
+                    comes(&mut world, number, says(number));
+                }
+                seen.extend(world.take());
+            }
+            let words = seen.iter().enumerate();
+            let words: Vec<_> = words.filter(|(_, seen)| **seen == NULL_AWAY).collect();
+            assert!((11..=14).contains(&words.len()), "{wakes:?} {seen:?}");
+            for two in words.windows(2) {
+                let between = &seen[two[0].0..two[1].0];
+                assert!(between.iter().any(|seen| matches!(seen, Seen::Sleeps(_))));
+            }
+            assert!(!seen.contains(&NULL_HOME) && world.losses.missed.is_empty());
+        });
+    }
+}

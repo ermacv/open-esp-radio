@@ -214,7 +214,7 @@ pub use commands::{
 use courier::{Brings, Command, Courier, Ended, NotMade, With};
 pub use courier::{PermitsAt, StationPermits};
 pub use doze::{Awake, KeepsAwake, MissedBeacon};
-use doze::{Doze, Sleeper, Until};
+use doze::{Doze, Next, Sleeper, Until};
 use group_keys::GroupKeys;
 use management::{ManagementEvent, ManagementProtection, SaQueryUnanswered};
 pub use quiet::AirStands;
@@ -3745,18 +3745,6 @@ impl<'r, 'id, T: StaTypes, C: InstanceChannel> Station<'r, 'id, T, C> {
                     connected.overlaps.deadline()
                 };
                 let sleeps = connected.sleeper.deadline(&self.config.power_save);
-                let asks = match connected.sleeper.doze {
-                    Doze::Awake { from } if self.courier.may_wait() => keeps_awake(
-                        &self.config.power_save,
-                        (member, connected, from),
-                        self.tx_agreements.as_deref(),
-                        self.reports,
-                    )
-                    .ok()
-                    .map(|_| from),
-                    _ => None,
-                };
-                let overlaps = crate::time::earliest(overlaps, asks);
                 let absences = crate::time::earliest(background, overlaps);
                 let absences = crate::time::earliest(absences, sleeps);
                 crate::time::earliest(
@@ -6306,7 +6294,7 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                 connected.sleeper.doze = Doze::AwaitsHome;
                 return Dozes::Owes(home);
             }
-            let sleeps = match self.may_sleep(member, connected.seen(), now) {
+            let sleeps = match self.may_sleep(member, connected.seen(), now, arbiter) {
                 Ok(sleeps) => sleeps,
                 // Its own word that it sleeps went, and no visit's.
                 Err(_) if !connected.sleeper.is_awake() && connected.power.asleep() => {
@@ -6314,24 +6302,24 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     continue;
                 }
                 Err(_) => {
-                    if !connected.sleeper.is_awake() || doze == Doze::Settles {
-                        connected.sleeper.doze = Doze::Awake { from: now };
-                    }
+                    connected.sleeper.doze = Doze::Awake;
                     return Dozes::Awake;
                 }
             };
             let times = sleeps.times;
             connected.sleeper.doze = match doze {
-                Doze::Awake { from } => {
-                    if from <= now
-                        && let Some(command) = self
-                            .courier
-                            .idles(self.epochs.current(), Idles::Link(times.active))
-                    {
-                        connected.sleeper.doze = Doze::Settles;
-                        return Dozes::Owes(command);
-                    }
-                    return Dozes::Awake;
+                Doze::AwakeUntil(from) if now < from => return Dozes::Awake,
+                Doze::Awake | Doze::AwakeUntil(_) => {
+                    let Some(command) = self
+                        .courier
+                        .idles(self.epochs.current(), Idles::Link(times.active))
+                    else {
+                        // The engine waits for something else yet, whose end is a turn.
+                        connected.sleeper.doze = Doze::Awake;
+                        return Dozes::Awake;
+                    };
+                    connected.sleeper.doze = Doze::Settles;
+                    return Dozes::Owes(command);
                 }
                 Doze::Settles => return Dozes::Awake,
                 Doze::NeedsAway => {
@@ -6367,17 +6355,16 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
                     let clock = member.spectrum.clock.as_ref();
                     let listens = self.config.listen_interval;
                     let sleeper = &connected.connected.sleeper;
-                    match sleeper.until(now, clock, &sleeps, listens) {
-                        None => Doze::NeedsHome,
-                        Some(until)
-                            if sleeper
-                                .is_idle_by(until.beacon, member.peer.associated.max_idle) =>
-                        {
-                            Doze::NeedsAway
-                        }
-                        Some(until) => {
+                    let most = member.peer.associated.max_idle;
+                    match sleeper.next(now, clock, (&sleeps, listens), most) {
+                        Next::Unknown => Doze::NeedsHome,
+                        Next::Says => Doze::NeedsAway,
+                        Next::Sleeps(until) => {
                             match self.absence.sleep(arbiter, now, until.back, self.lease) {
-                                Asked::Granted(()) => Doze::Sleeps { until, since: now },
+                                Asked::Granted(()) => {
+                                    connected.sleeper.sleeps(until, now);
+                                    return Dozes::Wait;
+                                }
                                 // The beacon is as good as here.
                                 Asked::Refused(InTheWay::TooShort) => Doze::Listens {
                                     beacon: until.beacon,
@@ -6413,12 +6400,14 @@ impl<'s, 'r, 'id, T: StaTypes, C: InstanceChannel> TransitionContext<'s, 'r, 'id
         member: &Membership<C>,
         connected: Seen<'_, C>,
         now: Instant,
+        arbiter: &Arbiter<'id, C, T::ArbiterPath>,
     ) -> Result<Sleeps, Awake> {
         keeps_awake(
             &self.config.power_save,
             (member, connected, now),
             self.tx_agreements.as_deref(),
             self.reports,
+            self.lease.in_the_way(arbiter),
         )
     }
 
@@ -7959,6 +7948,7 @@ fn keeps_awake<C: InstanceChannel>(
     (member, connected, now): (&Membership<C>, Seen<'_, C>, Instant),
     tx: Option<&Negotiator>,
     reports: &MeasurementReports,
+    in_the_way: Option<InTheWay>,
 ) -> Result<Sleeps, Awake> {
     let sleeps = match mode {
         PowerSave::Awake => None,
@@ -7994,6 +7984,13 @@ fn keeps_awake<C: InstanceChannel>(
         (!matches!(connected.moves, Moves::Stays) || !matches!(connected.rests, Rests::No))
             .then_some(KeepsAwake::Moves),
         (member.quiets.deadline().is_some()).then_some(KeepsAwake::Quiet),
+        match in_the_way {
+            Some(InTheWay::NotThere) => Some(KeepsAwake::NotThere),
+            Some(InTheWay::AccessPoint) => Some(KeepsAwake::AccessPoint),
+            Some(InTheWay::Move) => Some(KeepsAwake::PortMoves),
+            // Of one sleep, and nobody asked for one here.
+            Some(InTheWay::TooShort) | None => None,
+        },
     ]);
     match (sleeps, held) {
         (Some(sleeps), None) => Ok(sleeps),

@@ -48,6 +48,12 @@ pub enum KeepsAwake {
     Moves,
     /// A quiet interval of the network's is ahead or runs.
     Quiet,
+    /// The lease of its channel does not run, or was given back.
+    NotThere,
+    /// An access point of ours runs beside it, or is on its way up or down: its clients send as they like.
+    AccessPoint,
+    /// The port moves, or is to.
+    PortMoves,
 }
 
 /// All that keeps a station awake, at the least one thing.
@@ -55,7 +61,7 @@ pub enum KeepsAwake {
 pub struct Awake(u16);
 
 impl Awake {
-    const EACH: [KeepsAwake; 11] = [
+    const EACH: [KeepsAwake; 14] = [
         KeepsAwake::Mode,
         KeepsAwake::Link,
         KeepsAwake::NoTim,
@@ -67,6 +73,9 @@ impl Awake {
         KeepsAwake::Visit,
         KeepsAwake::Moves,
         KeepsAwake::Quiet,
+        KeepsAwake::NotThere,
+        KeepsAwake::AccessPoint,
+        KeepsAwake::PortMoves,
     ];
 
     pub(super) const MODE: Self = Self(Self::bit(KeepsAwake::Mode));
@@ -168,10 +177,10 @@ pub(super) struct Until {
 /// Where the sleep is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Doze {
-    /// The access point has the station awake. It asks for the sleep from `from` on.
-    Awake {
-        from: Instant,
-    },
+    /// The access point has the station awake, and nothing of the sleep waits for a time: each turn asks what keeps it.
+    Awake,
+    /// The same, and it stays awake until then.
+    AwakeUntil(Instant),
     /// The engine is to say when the link came to rest.
     Settles,
     /// The word that it sleeps is to go: the first one, or again within the access point's idle period.
@@ -213,54 +222,89 @@ pub(super) struct Sleeper {
     tim: Option<Tim>,
     /// When the access point heard the station's word last.
     told: Instant,
+    word: Word,
+}
+
+/// Whether the radio slept behind the last word that the station sleeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Word {
+    JustSaid,
+    SleptOn,
+}
+
+/// What follows for a station that may sleep.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Next {
+    Sleeps(Until),
+    /// The access point is to hear of it first, or lets it go as idle.
+    Says,
+    /// The next beacon is not known.
+    Unknown,
 }
 
 impl Sleeper {
     pub(super) const NEW: Self = Self {
-        doze: Doze::Awake {
-            from: Instant::from_micros(0),
-        },
+        doze: Doze::Awake,
         tim: None,
         told: Instant::from_micros(0),
+        word: Word::SleptOn,
     };
 
     /// Whether the access point has the station awake, as far as its words went: what it has to send goes as ever.
     pub(super) const fn is_awake(&self) -> bool {
-        matches!(self.doze, Doze::Awake { .. } | Doze::Settles)
+        matches!(self.doze, Doze::Awake | Doze::AwakeUntil(_) | Doze::Settles)
     }
 
     pub(super) const fn knows_the_dtim(&self) -> bool {
         self.tim.is_some()
     }
 
-    /// Until when it may sleep at `now`, by the last TIM and the network's `clock`; `None` where neither was read.
-    pub(super) fn until(
+    /// What follows at `now` for a station that may sleep, by the last TIM, the network's `clock` and how long its access
+    /// point keeps a silent station, `most`.
+    ///
+    /// **Within half of that time the access point hears of it** (the other half is for a word that is lost): the station
+    /// wakes for the last beacon before, though that is none of those that it wakes for, and says its word again behind it.
+    /// No word goes twice without a sleep between: where not one beacon lies within that half it sleeps to the next one. Where
+    /// a protected frame alone counts a Null says nothing, and the time changes nothing.
+    pub(super) fn next(
         &self,
         now: Instant,
         clock: Option<&NetworkClock>,
-        sleeps: &Sleeps,
-        listens: StationListenInterval,
-    ) -> Option<Until> {
-        let (tim, clock) = (self.tim?, clock?);
-        let behind = Tbtt::last(tim.beacons, clock.time(now)).behind(tim.at);
-        let next = tim.at.and(tim.wake(behind, sleeps.wakes, listens));
-        let beacon = clock.ours(next.at(tim.beacons)?);
+        (sleeps, listens): (&Sleeps, StationListenInterval),
+        most: Option<MaxIdlePeriod>,
+    ) -> Next {
+        let (Some(tim), Some(clock)) = (self.tim, clock) else {
+            return Next::Unknown;
+        };
+        let number = |at| Tbtt::last(tim.beacons, clock.time(at)).behind(tim.at);
+        let time = |behind| Some(clock.ours(tim.at.and(behind).at(tim.beacons)?));
+        let behind = number(now);
+        let whole = tim.wake(behind, sleeps.wakes, listens);
+        let most = most.filter(|most| most.counts == KeepAlive::Any);
+        let hears_by = most.map(|most| self.told.saturating_add(most.span().divided::<2>()));
+        let last = hears_by.map_or(whole, number).min(whole);
+        let wakes = if last > behind {
+            last
+        } else if self.word == Word::JustSaid {
+            behind.saturating_add(1)
+        } else {
+            return Next::Says;
+        };
+        let Some(beacon) = time(wakes) else {
+            return Next::Unknown;
+        };
         // The clocks part meanwhile, by 200 parts in a million at the worst: each is within 100 (IEEE Std 802.11-2024,
         // 11.1.3.9).
         let parts = beacon.saturating_duration_since(now).as_micros() / 5_000;
         let lead = sleeps.ahead.saturating_add(Duration::from_micros(parts));
         let back = beacon.checked_sub(lead).unwrap_or(now);
-        Some(Until { beacon, back })
+        Next::Sleeps(Until { beacon, back })
     }
 
-    /// Whether the access point is to hear of the station before it sleeps until `until`, or lets it go as idle. Where a
-    /// protected frame alone counts, a Null says nothing, and none goes for it.
-    pub(super) fn is_idle_by(&self, until: Instant, most: Option<MaxIdlePeriod>) -> bool {
-        // Half of it, for the word may be lost, and the next one waits for the next wake.
-        most.is_some_and(|most| {
-            most.counts == KeepAlive::Any
-                && self.told.saturating_add(most.span().divided::<2>()) <= until
-        })
+    /// The radio sleeps from `since` on.
+    pub(super) const fn sleeps(&mut self, until: Until, since: Instant) {
+        self.word = Word::SleptOn;
+        self.doze = Doze::Sleeps { until, since };
     }
 
     /// A beacon of the network was read at `now`, and its target time was `time` on our clock.
@@ -312,7 +356,7 @@ impl Sleeper {
     pub(super) fn said_away(&mut self, outcome: NullOutcome, now: Instant, sleeps: &PowerSave) {
         self.doze = match sleeps {
             PowerSave::Sleeps(sleeps) if outcome == NullOutcome::Delivered => {
-                self.told = now;
+                (self.told, self.word) = (now, Word::JustSaid);
                 Doze::Lingers {
                     until: now.saturating_add(sleeps.times.lingers),
                 }
@@ -334,7 +378,7 @@ impl Sleeper {
             PowerSave::Awake => now,
         };
         self.told = now;
-        self.doze = Doze::Awake { from };
+        self.doze = Doze::AwakeUntil(from);
     }
 
     /// When something changes by itself.
@@ -343,9 +387,11 @@ impl Sleeper {
             return None;
         };
         match self.doze {
-            Doze::Lingers { until } | Doze::AwaitsGroup { until } => Some(until),
+            Doze::AwakeUntil(until) | Doze::Lingers { until } | Doze::AwaitsGroup { until } => {
+                Some(until)
+            }
             Doze::Listens { beacon, .. } => Some(beacon.saturating_add(sleeps.times.window)),
-            Doze::Awake { .. }
+            Doze::Awake
             | Doze::Settles
             | Doze::NeedsAway
             | Doze::AwaitsAway

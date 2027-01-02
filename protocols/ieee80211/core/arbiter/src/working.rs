@@ -722,18 +722,15 @@ impl<C: InstanceChannel> Working<C> {
             .1
     }
 
-    /// The times of a sleep from `now` on, whose way back begins at `back`, or what is in its way.
-    pub(super) fn sleeps<Path: PoolPath>(
+    /// What is in the way of a sleep, whenever it would end; `None`: nothing is. A sleep that is out is in nobody's way.
+    pub(super) fn in_the_way<Path: PoolPath>(
         &self,
-        now: Instant,
-        back: Instant,
-        policy: &ArbiterPolicy,
         leases: &Leases<'_, C, Path>,
-    ) -> Result<SleepAt, InTheWay> {
+    ) -> Option<InTheWay> {
         if !matches!(self.is_beside(), Beside::Nobody) {
-            return Err(InTheWay::AccessPoint);
+            return Some(InTheWay::AccessPoint);
         }
-        // What the station had last is over, for it has its place; a stay that is given back ends first.
+        // A stay that is given back ends first.
         if !matches!(
             &leases.primary,
             Primary::Leased(
@@ -746,15 +743,25 @@ impl<C: InstanceChannel> Working<C> {
                 }
             )
         ) {
-            return Err(InTheWay::NotThere);
+            return Some(InTheWay::NotThere);
         }
-        let moves = match &self.pair {
-            Pair::Stays => false,
-            Pair::Moves { at, .. } => before(*at, policy.lead) < back.saturating_add(policy.way()),
-            Pair::Widens(_) => true,
-        };
-        if moves || self.is_out() {
-            return Err(InTheWay::Move);
+        let moves = !matches!(
+            (&self.pair, &self.out),
+            (Pair::Stays, Out::Nothing | Out::Sleep)
+        );
+        moves.then_some(InTheWay::Move)
+    }
+
+    /// The times of a sleep from `now` on, whose way back begins at `back`, or what is in its way.
+    pub(super) fn sleeps<Path: PoolPath>(
+        &self,
+        now: Instant,
+        back: Instant,
+        policy: &ArbiterPolicy,
+        leases: &Leases<'_, C, Path>,
+    ) -> Result<SleepAt, InTheWay> {
+        if let Some(what) = self.in_the_way(leases) {
+            return Err(what);
         }
         let latest = before(back, policy.way());
         if latest <= now {

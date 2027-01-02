@@ -510,6 +510,9 @@ pub trait Parts<
     /// A chain of `peer`'s data had its end at `now`.
     fn data_ended(&mut self, peer: Peer<PEERS>, now: Instant);
 
+    /// The gate opens where it was shut: behind a sleep, or where nothing came of a move.
+    fn stayed(&mut self) {}
+
     /// The radio is for whom `leaves` says, in `stay`, at `now`; `None`: for everybody, on the
     /// channel that it left. The next target time of a BSS that has it.
     fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant>;
@@ -1584,6 +1587,10 @@ where
         }
     }
 
+    fn stayed(&mut self) {
+        self.1.air.slept();
+    }
+
     fn data_ended(&mut self, _: Peer<1>, now: Instant) {
         self.1.air.works(now);
     }
@@ -2067,6 +2074,10 @@ where
         } else {
             WhoWaits::Nobody
         }
+    }
+
+    fn stayed(&mut self) {
+        self.3.air.slept();
     }
 
     fn data_ended(&mut self, peer: Peer<PEERS>, now: Instant) {

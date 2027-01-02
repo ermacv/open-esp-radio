@@ -399,11 +399,19 @@ impl<'id> World<'id> {
             unreachable!("the place is here");
         };
         let now = self.now();
+        let blocked = self.arbiter.in_the_way(home);
         let asked = self
             .arbiter
             .sleep(now, now.saturating_add(ms(for_ms)), home, place);
         if matches!(asked, Err((InTheWay::NotThere, _))) != (*told == Told::Nothing) {
             self.fails("A7 a sleep of a stay that runs, and of no other");
+        }
+        let refused = match &asked {
+            Ok(()) | Err((InTheWay::TooShort, _)) => None,
+            Err((why, _)) => Some(*why),
+        };
+        if refused != blocked {
+            self.fails("A7 what is in the way is said ahead of it");
         }
         if let Err((why, place)) = asked {
             self.reached.push(match why {

@@ -330,11 +330,6 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::Is(ticket, is, how))
     }
 
-    /// Whether the engine may be asked to wait for something.
-    pub(super) fn may_wait(&self) -> bool {
-        self.permits().is_some_and(|has| has.idles.is_home())
-    }
-
     /// Have the engine say when `of` is so, of the connection `epoch`; `None` while it is asked for another.
     pub(super) fn idles(&mut self, epoch: LinkEpoch, of: Idles) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.idles.take(epoch)?;

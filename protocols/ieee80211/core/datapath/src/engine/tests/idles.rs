@@ -163,3 +163,43 @@ fn the_question_ends_with_the_link() {
         assert_eq!(ends(engine, &mut around).0, [End::Idle]);
     });
 }
+
+/// The word where the station is goes, and is acknowledged.
+fn says<'id>(engine: &mut Station<'_, 'id>, around: &mut Beside<'id>, is: StationIs) {
+    let how = SaysHow {
+        plan: ManagementTxPlan::new(LegacyRate::Ofdm6M, core::num::NonZeroU8::MIN),
+        until: Instant::from_micros(1_000_000),
+    };
+    around.port.set_air(WmmAccessCategory::Voice, Air::Ack);
+    let _ = engine.command(
+        StationCommand::Is(tickets().is, is, how),
+        &mut around.turn(),
+    );
+    let _ = engine.transmitted(&mut around.turn());
+    assert_eq!(ends(engine, around).0, [End::Is(FrameEnd::Delivered)]);
+}
+
+/// Data to our own address behind a sleep, while the access point was told that we sleep: it did not read the word, so the
+/// next sleep is not to begin, until the station said that it is home. What came before the first sleep was on its way, and a
+/// frame to the group says nothing.
+#[test]
+fn data_for_a_sleeper_says_that_its_word_was_not_read() {
+    on_open(|engine, mut around| {
+        joined(engine, &mut around, InterfaceProtection::Open);
+        says(engine, &mut around, StationIs::Away);
+        comes(engine, &mut around, (1, &data(1, IPV4, 1), meta()));
+        assert_eq!(
+            engine.waits(&around.port),
+            WhoWaits::Nobody,
+            "it was on its way"
+        );
+        engine.parts.stayed();
+        let to_group = group(data(2, IPV4, 2), false);
+        comes(engine, &mut around, (2, &to_group, meta()));
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+        comes(engine, &mut around, (3, &data(3, IPV4, 3), meta()));
+        assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        says(engine, &mut around, StationIs::Home);
+        assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+    });
+}

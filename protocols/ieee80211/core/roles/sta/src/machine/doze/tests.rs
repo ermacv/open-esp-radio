@@ -66,7 +66,9 @@ fn the_way_back_begins_the_lead_and_the_clocks_error_ahead() {
         let said = TsfInstant::from_micros(first * interval);
         let clock = NetworkClock::heard(None, said, Duration::ZERO, now);
         let each = sleeps(Wakes::EachDtim);
-        let until = sleeper.until(now, Some(&clock), &each, listens(1)).unwrap();
+        let Next::Sleeps(until) = sleeper.next(now, Some(&clock), (&each, listens(1)), None) else {
+            panic!("it may sleep");
+        };
         let beacon = now.saturating_add(Duration::from_micros(3 * interval));
         assert_eq!(until.beacon, beacon);
         let lead = Duration::from_micros(4_500 + 3 * interval / 5_000);
@@ -74,24 +76,85 @@ fn the_way_back_begins_the_lead_and_the_clocks_error_ahead() {
     }
     let unread = Sleeper::NEW;
     let now = Instant::from_micros(0);
-    assert_eq!(
-        unread.until(now, None, &sleeps(Wakes::EachDtim), listens(1)),
-        None
-    );
+    let each = (&sleeps(Wakes::EachDtim), listens(1));
+    assert_eq!(unread.next(now, None, each, None), Next::Unknown);
 }
 
-/// The access point hears of the station within half of what it waits, and never where a Null would say nothing to it.
+/// The access point hears of the station within half of the time for which it keeps a silent one, whatever that is beside the
+/// interval of the DTIMs: no word goes behind another without a sleep between, and never one where a Null says nothing.
 #[test]
-fn a_word_goes_within_the_idle_period_where_it_counts() {
+fn a_word_goes_within_the_idle_period_and_never_twice_without_a_sleep() {
+    const INTERVAL: u64 = 102_400;
+    let begin = Instant::from_micros(1_000 * INTERVAL);
+    let clock = NetworkClock::heard(
+        None,
+        TsfInstant::from_micros(1_000 * INTERVAL),
+        Duration::ZERO,
+        begin,
+    );
+    for (wakes, period, thousands) in [
+        (Wakes::EachDtim, 10, 1),
+        (Wakes::EachListenInterval, 10, 1),
+        (Wakes::EachListenInterval, 1, 1),
+        (Wakes::EachDtim, 30, 1),
+        (Wakes::EachDtim, 3, 2),
+    ] {
+        for counts in [KeepAlive::Any, KeepAlive::Protected] {
+            let most = MaxIdlePeriod::new(NonZeroU16::new(thousands).unwrap(), counts);
+            let mut sleeper = Sleeper::NEW;
+            sleeper.tim = Some(tim(0, period));
+            let mut now = begin;
+            let mode = PowerSave::Sleeps(sleeps(wakes));
+            sleeper.said_away(NullOutcome::Delivered, now, &mode);
+            let (mut words, mut slept) = (1, 0);
+            let mut longest = Duration::ZERO;
+            while slept < 100 {
+                let how = (&sleeps(wakes), listens(10));
+                match sleeper.next(now, Some(&clock), how, Some(most)) {
+                    Next::Sleeps(until) => {
+                        assert!(now < until.beacon);
+                        longest = longest.max(until.beacon.saturating_duration_since(sleeper.told));
+                        sleeper.sleeps(until, now);
+                        (now, slept) = (until.beacon, slept + 1);
+                    }
+                    Next::Says => {
+                        assert_eq!(sleeper.word, Word::SleptOn, "a sleep lies between");
+                        sleeper.said_away(NullOutcome::Delivered, now, &mode);
+                        words += 1;
+                    }
+                    Next::Unknown => panic!("the TIM was read"),
+                }
+            }
+            match counts {
+                KeepAlive::Any => assert!(longest <= most.span().divided::<2>()),
+                KeepAlive::Protected => assert_eq!(words, 1),
+            }
+        }
+    }
+}
+
+/// A period that is over before the next beacon: the station sleeps to that beacon behind each word, and no further.
+#[test]
+fn where_no_beacon_lies_within_the_idle_period_the_next_one_is_woken_for() {
+    let begin = Instant::from_micros(0);
+    let clock = NetworkClock::heard(None, TsfInstant::from_micros(0), Duration::ZERO, begin);
+    let beacons = BeaconInterval::new(TimeUnits::new(1_000)).unwrap();
     let mut sleeper = Sleeper::NEW;
-    sleeper.told = Instant::from_micros(1_000);
-    let most = |counts| Some(MaxIdlePeriod::new(NonZeroU16::MIN, counts));
-    let half = Instant::from_micros(1_000 + 512_000);
-    let before = Instant::from_micros(1_000 + 511_999);
-    assert!(sleeper.is_idle_by(half, most(KeepAlive::Any)));
-    assert!(!sleeper.is_idle_by(before, most(KeepAlive::Any)));
-    assert!(!sleeper.is_idle_by(half, most(KeepAlive::Protected)));
-    assert!(!sleeper.is_idle_by(half, None));
+    sleeper.tim = Some(Tim {
+        at: Tbtt::FIRST,
+        beacons,
+        ..tim(0, 10)
+    });
+    let most = Some(MaxIdlePeriod::new(NonZeroU16::MIN, KeepAlive::Any));
+    let each = sleeps(Wakes::EachDtim);
+    sleeper.said_away(NullOutcome::Delivered, begin, &PowerSave::Sleeps(each));
+    let next = |sleeper: &Sleeper, now| sleeper.next(now, Some(&clock), (&each, listens(1)), most);
+    let Next::Sleeps(until) = next(&sleeper, begin) else {
+        panic!("the word was just said");
+    };
+    assert_eq!(until.beacon, Instant::from_micros(1_024_000));
+    sleeper.sleeps(until, begin);
+    assert_eq!(next(&sleeper, until.beacon), Next::Says);
 }
 
 /// Every cause that holds is named, and none that does not.

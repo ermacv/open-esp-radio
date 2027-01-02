@@ -531,7 +531,7 @@ protocol (`SleepTimes::DEFAULT`, the vendor's).
 
 | Step | What it waits for |
 |---|---|
-| awake | nothing keeps it so (`KeepsAwake` names each cause, `Awake` all that hold), and it is home for 50 ms |
+| awake | nothing keeps it so (`KeepsAwake` names each cause, `Awake` all that hold), and it is home for 50 ms. What is in the arbiter's way is among the causes (`Arbiter::in_the_way`), so beside an access point of ours the station says nothing of a sleep |
 | settles | the engine: no data of the link went or came for 50 ms (`StationCommand::Idles`) |
 | says that it sleeps | the acknowledgement: without one it says that it is home, and does not try again before another beacon |
 | lingers | 5 ms, for what the access point had on its way |
@@ -547,9 +547,13 @@ protocol (`SleepTimes::DEFAULT`, the vendor's).
   station is awake until the next TIM. A missed one is told as `Late` where the radio was not awake by its time, and as `Lost`
   else (`StaEvent::BeaconMissed`).
 - **Where the access point names a BSS max idle period** the word that the station sleeps goes again within half of it, its PM
-  bit as it was. Where a protected frame alone counts none goes, for a Null says nothing there.
+  bit as it was, and the station wakes for an earlier beacon where that half ends before its own. No word goes behind another
+  without a sleep between: where no beacon lies within the half it sleeps to the next one. Where a protected frame alone counts
+  none goes, for a Null says nothing there.
 - **A word that was acknowledged and not read** leaves the access point believing that the station is awake: what it sends
-  then is lost until the station's next word. The station cannot know it.
+  then is lost until the station's next word. One sign of it is data to the station's own address in the window of a beacon:
+  an access point that has it asleep keeps that (IEEE Std 802.11-2024, 11.2.3.6). The engine says then that somebody waits for the
+  air, so the next sleep does not begin and the station says that it is home. Without that sign it cannot know.
 - While the radio slept nobody could be heard, and the watch over the link does not count it.
 
 **An SA Query begins as its first Request can go**, and its time with it: the standard counts from the beginning, and

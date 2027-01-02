@@ -284,7 +284,7 @@ pub enum InTheWay {
     NotThere,
     /// An access point of ours runs, or is on its way up or down. Its clients send as they like.
     AccessPoint,
-    /// The port is to move before the sleep would be over.
+    /// The port moves, or is to.
     Move,
     /// It would be over before RF is closed.
     TooShort,
@@ -853,6 +853,16 @@ impl<'id, C: InstanceChannel, Path: PoolPath> Arbiter<'id, C, Path> {
         self.leases.absence =
             working::Absence::Leased(id, channel, place, span, working::AwayAt::NotReady);
         Ok(span.absence(id))
+    }
+
+    /// What keeps the radio of a station connected by `home` from a sleep, whatever its length; `None`: nothing does. It is
+    /// asked ahead of the word to the station's access point, which would be said for nothing. A sleep that is out is in
+    /// nobody's way.
+    pub fn in_the_way(&self, home: &Stay<'id, Path>) -> Option<InTheWay> {
+        match &self.run {
+            Run::On(run) if self.leases.runs(home.id) => run.in_the_way(&self.leases),
+            Run::On(_) | Run::Off => Some(InTheWay::NotThere),
+        }
     }
 
     /// Have the radio of a station connected by `home` sleep from `now` on, until its way back begins at `back`. Its access
