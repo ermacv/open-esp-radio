@@ -23,7 +23,7 @@ use crate::beside::{Beside, Ear};
 use crate::network::{Listens, Network};
 use crate::station::{DUT, joins, leases, names, stands};
 use crate::{LINK, leaves, none_lost};
-use oer_hil_host_echo::traffic::{self, ECHOES};
+use oer_hil_host_echo::traffic::{self, ECHOES, Flowed};
 
 /// How long the channel is looked at before anything goes.
 const QUIET: Duration = Duration::from_secs(3);
@@ -284,7 +284,7 @@ pub fn ht40_stream_receives(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn one_way(
     cx: &mut Cx<'_>,
     way: StreamWay,
-    host: impl FnOnce(Ipv4Addr) -> Result<(u64, Duration), Failure>,
+    host: impl FnOnce(Ipv4Addr) -> Result<Flowed, Failure>,
 ) -> Result<(), Failure> {
     let joined = Joined::to(cx, Wide::Mhz40)?;
     let chains = own_chains(cx)?;
