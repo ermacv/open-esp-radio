@@ -85,6 +85,7 @@ macro_rules! within {
 }
 
 mod rest;
+mod unclocked;
 
 const MIB: u32 = 1024 * 1024;
 
@@ -207,6 +208,8 @@ struct Timed {
     changed: core::cell::Cell<bool>,
     /// The PSRAM MMU's content reads as an entry never written.
     forgets_pages: core::cell::Cell<bool>,
+    /// The memory PLL tells no calibration before this time, in microseconds.
+    pll_from: core::cell::Cell<u64>,
     /// The command port says that a transaction runs, whatever ran.
     port_runs: core::cell::Cell<bool>,
     writes: RefCell<Vec<(Region, Offset, u64)>>,
@@ -341,6 +344,12 @@ impl Answers for Timed {
             return block.set(read.offset, if empty { u32::MAX } else { 0 });
         }
         self.pll.read(block, read);
+        if read.now.as_micros() < self.pll_from.get()
+            && read.region == regions::hp_sys_clkrst::REGION
+            && read.offset == offset!(ana_pll_ctrl0::OFFSET)
+        {
+            block.put(read.offset, ana_pll_ctrl0::REG_MSPI_CAL_END_MASK, 0);
+        }
         self.analog.read(block, read);
         self.caches.read(block, read);
         self.model.read(block, read);
@@ -401,6 +410,7 @@ fn journal_heard(registers: [u8; 10], ends: HostIdle, stuck: Stuck, heard: Vec<u
         changed: core::cell::Cell::new(false),
         forgets_pages: core::cell::Cell::new(false),
         port_runs: core::cell::Cell::new(false),
+        pll_from: core::cell::Cell::new(0),
         writes: RefCell::new(Vec::new()),
         moved: RefCell::new(Vec::new()),
     });

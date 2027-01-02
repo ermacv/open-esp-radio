@@ -65,7 +65,7 @@ use oer_ip_espressif_spi_mem_s_block::{PsramController, PsramMmu};
 use oer_ip_espressif_spi1_mem_s_block::PsramCommandPort;
 use oer_portable_bus_byte_registers::FieldValue;
 use oer_portable_machine_mmio::Placement;
-use oer_portable_time_values::CounterRate;
+use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_address_space::{Address, Image, Offset};
 use oer_portable_values_bounded::{Index, Length, bits::U32};
 use oer_portable_values_counter::Hertz;
@@ -87,10 +87,13 @@ pub mod read_point;
 mod rest;
 #[cfg(any(test, target_arch = "riscv32"))]
 mod sequence;
+#[cfg(any(test, target_arch = "riscv32"))]
+mod unclocked;
 #[cfg(target_arch = "riscv32")]
 pub use {
     rest::{AtRest, HalfAsleep, Mapped, NotAsleep, StillAsleep, half_sleep, take_down, wake},
     sequence::bring_up,
+    unclocked::{Unclocked, WayBack},
 };
 
 #[cfg(test)]
@@ -294,7 +297,66 @@ pub struct PsramWaits {
     pub half_sleep_exit: BootWait,
 }
 
-/// The devices the bring-up writes, lent by the bootstrap.
+/// The waits of each of this driver's operations, with `cache_sync`, the caches' own.
+pub const fn waits(cache_sync: BootWait) -> PsramWaits {
+    PsramWaits {
+        // SOURCE: ESP-IDF v6.1 `components/esp_hal_mspi/esp32s31/include/hal/psram_ctrlr_ll.h:961`.
+        half_sleep_pulse: const {
+            match BootWait::new("psram-wake", Duration::from_micros(3)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // SOURCE: ESP-IDF v6.1 `components/esp_pm/Kconfig:305-312`, the default.
+        half_sleep_exit: const {
+            match BootWait::new("psram-awake", Duration::from_micros(150)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // SOURCE: ESP-IDF 4d80c1b2
+        // `components/esp_hw_support/port/esp32s31/Kconfig.ldo:35-38`
+        // (1000 µs) and `components/esp_hw_support/ldo/esp_ldo_regulator.c:92-119`
+        // (current limit off before the voltage-stable delay).
+        supply_settle: const {
+            match BootWait::new("psram-supply", Duration::from_millis(1)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // The vendor's `clk_ll_mpll_set_config` (ESP-IDF b30ad8ba `clk_tree_ll.h:551`)
+        // polls without a limit; the CPU PLL's bound is kept for this one. From its power
+        // to its calibration's end the PLL took 2591 cycles of the CPU, 8.1 us at 320 MHz
+        // (HW_S31_MPLL_START_20261224).
+        memory_pll_calibration: const {
+            match BootWait::new("psram-mpll-calibration", Duration::from_millis(1)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // The longest a settle may be. SOURCE: ESP-IDF b30ad8ba `clk_tree_ll.h:549-553` and
+        // what follows it: his code takes at least 8.7 us from the divider's last write to the
+        // function clock, by a count of its instructions, and names no time.
+        memory_pll_rate: const {
+            match BootWait::new("psram-mpll-rate", Duration::from_micros(20)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        // Ours, as the threshold's of the brownout: the vendor's `regi2c_write_mask` waits
+        // without a bound.
+        memory_pll_transaction: const {
+            match BootWait::new("psram-mpll-analog", Duration::from_millis(1)) {
+                Ok(wait) => wait,
+                Err(_) => panic!("a boot wait has a nonzero bound"),
+            }
+        },
+        transaction: TRANSACTION_WAIT,
+        cache_sync,
+    }
+}
+
+/// The devices the bring-up writes, lent by the bootstrap, or by a program that takes the PSRAM out of its clocks.
 pub struct PsramDevices<
     'a,
     A = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Placed,

@@ -188,6 +188,8 @@ asked = "an end that the host of a probe or of a HIL image asks for: it is the c
 "hil/probes/esp32s31-light-sleep/src/image.rs:crate::image::main:terminal-entry:main:1" = { owner = "hil/probes/esp32s31-light-sleep", classes = ["unexpected-hardware"], stays = "start" }
 # hil/probes/esp32s31-light-sleep/src/record.rs
 "hil/probes/esp32s31-light-sleep/src/record.rs:crate::record:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-light-sleep", classes = ["requested-reset"], stays = "asked" }
+# hil/probes/esp32s31-light-sleep/src/rest.rs
+"hil/probes/esp32s31-light-sleep/src/rest.rs:crate::rest:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-light-sleep", classes = ["requested-reset"], stays = "asked" }
 
 # hil/probes/esp32s31-flash-reset/src/image.rs
 "hil/probes/esp32s31-flash-reset/src/image.rs:crate::image:terminal-binding:entry:1" = { owner = "hil/probes/esp32s31-flash-reset", classes = ["rust-panic"], stays = "language" }
