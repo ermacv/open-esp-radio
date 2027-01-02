@@ -6,18 +6,10 @@
 //! did, it is not. A step has every instruction that it or anything under
 //! it runs.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use oer_analysis_riscv_decode::Width;
-use oer_analysis_riscv_execute::{
-    A, Attempt, Bus, C, Called, End, Loaded, M, Machine, Memory, Reg, Registers, Repeat, Runs,
-    Stop, Stored, Watch, Zba, Zbb, Zbs, Zcb, Zcmp, Zicsr, Zifencei,
-};
-
-use oer_build_chip_facts::MisalignedAccess;
-use oer_portable_values_address_space::Offset;
+use oer_analysis_riscv_execute::{Attempt, Watch};
 
 use crate::Result;
 use crate::calls::{Node, Nodes, Site, Tree};
@@ -26,28 +18,14 @@ use crate::copies::{self, Copied, Copies, Copy};
 use crate::growth::Point;
 use crate::image::{self, At, Image};
 use oer_analysis_profile::names::path;
+use oer_build_chip_facts::MisalignedAccess;
 
 use crate::names::{Writer, writer};
 use crate::places::{In, Places};
 use crate::programs;
+use crate::run::{self, Listens, Seen};
 use crate::words::{Whose, Words};
 
-const RUNS: Runs = Runs::base()
-    .with(M)
-    .with(A)
-    .with(C)
-    .with(Zba)
-    .with(Zbb)
-    .with(Zbs)
-    .with(Zcb)
-    .with(Zcmp)
-    .with(Zicsr)
-    .with(Zifencei);
-
-/// Where a case returns to: no segment holds it.
-const SENTINEL: u32 = 0xffff_fff0;
-/// Far above what any case runs, 250 million of an access point that sends to fifteen clients: the program stays in a loop.
-const MOST: u64 = 400_000_000;
 /// The octets of a line of the code's cache.
 use oer_ip_espressif_cache_block::LINE_BYTES as LINE;
 
@@ -106,107 +84,6 @@ struct Caller {
     site: Site,
 }
 
-/// What the evaluator's bus saw at the last instruction.
-#[derive(Default)]
-pub(crate) struct Seen {
-    /// A transfer: its target, and the return address then.
-    called: Cell<Option<(u32, u32)>>,
-    marked: Cell<Option<u32>>,
-    /// The third argument then: the octets of a copy.
-    octets: Cell<u32>,
-}
-
-impl Seen {
-    /// A transfer to `target`.
-    pub(crate) fn calls(&self, target: At, registers: &Registers, mark: u32) {
-        let back = registers.get(Reg::RA).unwrap_or(0);
-        self.called.set(Some((target.get(), back)));
-        self.octets.set(registers.get(Reg::A2).unwrap_or(0));
-        if target.get() == mark {
-            self.marked.set(registers.get(Reg::A0));
-        }
-    }
-}
-
-/// A case asks for more than its image has room for, and is not counted: this is what.
-#[derive(Debug)]
-pub(crate) struct LeftOut(pub(crate) String);
-
-impl core::fmt::Display for LeftOut {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl core::error::Error for LeftOut {}
-
-struct Port<'a> {
-    mark: u32,
-    pauses: Vec<u32>,
-    seen: &'a Seen,
-}
-
-impl Bus for Port<'_> {
-    fn load(&mut self, _: At, _: Width, _: At, _: Repeat) -> Loaded {
-        Loaded::NotMine
-    }
-
-    fn store(&mut self, _: At, _: Width, _: u32, _: At) -> Stored {
-        Stored::NotMine
-    }
-
-    fn call(&mut self, target: At, registers: &mut Registers) -> Called {
-        self.seen.calls(target, registers, self.mark);
-        if self.pauses.contains(&target.get()) {
-            return Called::Paused;
-        }
-        Called::NotTaken
-    }
-}
-
-/// What a program finds behind its bus.
-enum Behind<'a> {
-    Model(Port<'a>),
-    Chip(Box<Chip<'a>>),
-}
-
-impl Bus for Behind<'_> {
-    fn load(&mut self, at: At, width: Width, pc: At, repeat: Repeat) -> Loaded {
-        match self {
-            Self::Model(port) => port.load(at, width, pc, repeat),
-            Self::Chip(chip) => chip.load(at, width, pc, repeat),
-        }
-    }
-
-    fn store(&mut self, at: At, width: Width, value: u32, pc: At) -> Stored {
-        match self {
-            Self::Model(port) => port.store(at, width, value, pc),
-            Self::Chip(chip) => chip.store(at, width, value, pc),
-        }
-    }
-
-    fn is_memory(&self, at: At) -> bool {
-        match self {
-            Self::Model(port) => port.is_memory(at),
-            Self::Chip(chip) => chip.is_memory(at),
-        }
-    }
-
-    fn call(&mut self, target: At, registers: &mut Registers) -> Called {
-        match self {
-            Self::Model(port) => port.call(target, registers),
-            Self::Chip(chip) => chip.call(target, registers),
-        }
-    }
-
-    fn read_csr(&mut self, csr: u16, pc: At) -> Option<u32> {
-        match self {
-            Self::Model(_) => None,
-            Self::Chip(chip) => chip.read_csr(csr, pc),
-        }
-    }
-}
-
 /// What the functions of one list had, by their numbers.
 #[derive(Default)]
 struct Had {
@@ -263,6 +140,8 @@ struct Counting<'a> {
     counts: bool,
     turn: Whose,
     case: Case,
+    /// The frames of a go.
+    together: u64,
     /// The number of the go, from one on.
     go: u32,
     /// The first line of the code, and by each from there the go that ran through it last.
@@ -297,7 +176,7 @@ impl Counting<'_> {
     }
 
     /// Where the program stands: the calls that wait, the last first, so many of them.
-    fn stands(&self, most: usize) -> String {
+    fn stands_at(&self, most: usize) -> String {
         let places = self
             .callers
             .iter()
@@ -470,6 +349,54 @@ impl Watch for Counting<'_> {
     fn touches(&mut self, _: Attempt, _: At, _: u32) {}
 }
 
+impl Listens for Counting<'_> {
+    fn marked(&mut self, mark: u32, chip: Option<&Chip<'_>>) -> Result<()> {
+        match mark {
+            run::BEGINS => {
+                self.counts = true;
+                if let Some(chip) = chip {
+                    for count in &chip.accesses {
+                        count.set(0);
+                    }
+                }
+            }
+            run::OTHERS => self.turn = Whose::Others,
+            run::FIRSTS => self.turn = Whose::Firsts,
+            of @ (3..=5 | 8..) => {
+                let at = of.saturating_sub(if of < 6 { 3 } else { 5 });
+                let events = &mut self.case.events;
+                // Without words nothing of it is told.
+                if !events.is_empty() {
+                    let event = events.get_mut(usize::try_from(at)?).ok_or_else(|| {
+                        format!(
+                            "{}: the words have no event for the mark {of}",
+                            self.case.name
+                        )
+                    })?;
+                    *event = event.saturating_add(self.counts.into());
+                }
+            }
+            _ => {
+                self.counts = false;
+                let of = &mut self.case;
+                if let Some(chip) = chip {
+                    for (sum, count) in of.accesses.iter_mut().zip(&chip.accesses) {
+                        *sum = sum.saturating_add(count.get());
+                    }
+                }
+                of.goes = of.goes.saturating_add(1);
+                of.frames = of.frames.saturating_add(self.together);
+                self.go_is_over();
+            }
+        }
+        Ok(())
+    }
+
+    fn stands(&self) -> String {
+        self.stands_at(12)
+    }
+}
+
 /// The file and the line of the call that returns to `back`, unless a library made it.
 fn written_at(image: &Image, around: &[String], back: u32) -> Option<String> {
     let frames = image.frames(At::new(back.wrapping_sub(2)));
@@ -487,38 +414,7 @@ pub(crate) fn count(
     misaligned: MisalignedAccess,
     (bus, words, places): (programs::Bus, &Arc<Words>, &Places<'_>),
 ) -> Result<Case> {
-    let runs = match misaligned {
-        MisalignedAccess::Fast => RUNS.with_misaligned(),
-        MisalignedAccess::Avoided => RUNS,
-    };
-    let entry = image.enters.map_or(case.entry, |enters| enters.at);
-    let memory = Memory::new(image.memory()).map_err(|error| format!("{error:?}"))?;
-    let mut machine = Machine::new(memory, entry, At::new(SENTINEL), runs)
-        .map_err(|error| format!("{error:?}"))?;
-    for register in Reg::every() {
-        if register != Reg::RA {
-            machine.registers_mut().set(register, 0);
-        }
-    }
-    machine.registers_mut().set(Reg::SP, image.stack());
-    for (register, number) in [Reg::A0, Reg::A1].into_iter().zip(case.numbers) {
-        machine.registers_mut().set(register, number);
-    }
     let seen = Seen::default();
-    let mut port = match image.enters {
-        None => Behind::Model(Port {
-            mark: image.mark,
-            pauses: image.pauses(),
-            seen: &seen,
-        }),
-        Some(enters) => Behind::Chip(Box::new(Chip::new(
-            image,
-            (enters.chosen, case.at),
-            enters.aired,
-            case.play.clone(),
-            &seen,
-        ))),
-    };
     let (first, octets) = image.code();
     let first = first / LINE;
     let mut counting = Counting {
@@ -544,6 +440,7 @@ pub(crate) fn count(
             steps: vec![0; words.steps.len()],
             ..Case::default()
         },
+        together: case.together.into(),
         go: 1,
         first,
         lines: vec![0; usize::try_from(octets / LINE)?.saturating_add(2)],
@@ -554,100 +451,8 @@ pub(crate) fn count(
         known: BTreeMap::new(),
         copying: None,
     };
-    let mut left = MOST;
-    while left != 0 {
-        match machine.run_watched(&mut port, &mut counting, left) {
-            End::Stopped {
-                stop: Stop::Before | Stop::Budget,
-                steps,
-                ..
-            } => left = left.saturating_sub(steps),
-            End::Returned { .. } => return Ok(counting.over()),
-            End::Stopped { pc, stop, .. } => {
-                return Err(format!("{}: {stop:?} at {pc:?}", case.name).into());
-            }
-        }
-        if image
-            .enters
-            .is_some_and(|enters| enters.over == machine.pc().get())
-        {
-            if let Behind::Chip(chip) = &port {
-                if let Some(why) = chip.left_out() {
-                    return Err(LeftOut(why.to_owned()).into());
-                }
-                if let Some(why) = chip.failure() {
-                    return Err(why.into());
-                }
-            }
-            return Ok(counting.over());
-        }
-        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
-            && Some(machine.pc().get()) == enters.lands
-        {
-            let registers = machine.registers_mut();
-            let argument = |register| registers.get(register).unwrap_or(0);
-            let (at, octets) = (argument(Reg::A0), argument(Reg::A1));
-            let frame = machine
-                .memory()
-                .read(At::new(at), Offset::new(octets))
-                .ok_or("a frame that lands lies in the program's memory")?;
-            chip.lands(&frame)?;
-        }
-        // The handler returns to who said that the device interrupts.
-        if let (Some(enters), Behind::Chip(chip)) = (image.enters, &port)
-            && let Some((says, entry)) = enters.interrupts
-            && machine.pc().get() == says
-            && chip.interrupts()
-        {
-            machine.go_on_at(entry);
-        }
-        if Some(machine.pc().get()) == image.fails {
-            return Err(format!("{} fails: {}", case.name, counting.stands(12)).into());
-        }
-        match seen.marked.take() {
-            Some(1) => {
-                counting.counts = true;
-                if let Behind::Chip(chip) = &port {
-                    for count in &chip.accesses {
-                        count.set(0);
-                    }
-                }
-            }
-            Some(6) => counting.turn = Whose::Others,
-            Some(7) => counting.turn = Whose::Firsts,
-            Some(of @ (3..=5 | 8..)) => {
-                let at = of.saturating_sub(if of < 6 { 3 } else { 5 });
-                let events = &mut counting.case.events;
-                // Without words nothing of it is told.
-                if !events.is_empty() {
-                    let event = events.get_mut(usize::try_from(at)?).ok_or_else(|| {
-                        format!("{}: the words have no event for the mark {of}", case.name)
-                    })?;
-                    *event = event.saturating_add(counting.counts.into());
-                }
-            }
-            Some(_) => {
-                counting.counts = false;
-                let of = &mut counting.case;
-                if let Behind::Chip(chip) = &port {
-                    for (sum, count) in of.accesses.iter_mut().zip(&chip.accesses) {
-                        *sum = sum.saturating_add(count.get());
-                    }
-                }
-                of.goes = of.goes.saturating_add(1);
-                of.frames = of.frames.saturating_add(case.together.into());
-                counting.go_is_over();
-            }
-            None => {}
-        }
-    }
-    Err(format!(
-        "{} does not end: {:?}, {}",
-        case.name,
-        machine.pc(),
-        counting.stands(12)
-    )
-    .into())
+    run::run(image, case, misaligned, &seen, &mut counting)?;
+    Ok(counting.over())
 }
 
 #[cfg(test)]
