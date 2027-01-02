@@ -8,7 +8,7 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
 pub use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{LpFastClock, LpFastSource};
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, Tries, WaitFailure};
 
 #[cfg(test)]
 mod tests;
@@ -45,8 +45,25 @@ pub fn select<P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
 #[must_use = "the clock is on the oscillator for as long as its guard lives"]
 pub struct RcFast<'k, P: Placement, K: Clock + ?Sized> {
     fast: LpFastClock<P>,
-    budget: BootBudget,
+    tries: Tries,
     clock: &'k K,
+    stands: Stands,
+}
+
+/// The clock did not get to the oscillator.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NotOn {
+    pub why: WaitFailure,
+    /// The way back, as [`RcFast::end`] answers it.
+    pub back: Result<(), WaitFailure>,
+}
+
+/// Whether a level's end is still to be made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Stands {
+    Up,
+    /// Its end was made, and answered.
+    Ended,
 }
 
 /// Longer than the 3 us that the vendor gives the switch.
@@ -60,33 +77,49 @@ const SWITCH: BootWait = const {
 };
 
 impl<'k, P: Placement, K: Clock + ?Sized> RcFast<'k, P, K> {
-    /// `budget` is far above the switch's settle.
-    pub fn of(fast: LpFastClock<P>, budget: BootBudget, clock: &'k K) -> Self {
+    /// # Errors
+    /// The switch's settle was not held in any of `tries`: the crystal is selected again.
+    pub fn of(fast: LpFastClock<P>, tries: Tries, clock: &'k K) -> Result<Self, NotOn> {
         let mut level = Self {
             fast,
-            budget,
+            tries,
             clock,
+            stands: Stands::Up,
         };
-        level.to(LpFastSource::RcFast);
-        level
+        match level.to(LpFastSource::RcFast) {
+            Ok(()) => Ok(level),
+            Err(why) => Err(NotOn {
+                why,
+                back: level.end(),
+            }),
+        }
     }
 
-    fn to(&mut self, source: LpFastSource) {
+    /// The clock on the crystal again.
+    ///
+    /// # Errors
+    /// The switch's settle was not held in any of the tries: the crystal is selected.
+    pub fn end(mut self) -> Result<(), WaitFailure> {
+        self.stands = Stands::Ended;
+        self.to(LpFastSource::Xtal)
+    }
+
+    fn to(&mut self, source: LpFastSource) -> Result<(), WaitFailure> {
         let profile = Profile {
             source,
             settle: SWITCH,
         };
-        loop {
-            let deadline = BootDeadline::start(self.clock, self.budget);
-            if select(&mut self.fast, &profile, &deadline).is_ok() {
-                return;
-            }
-        }
+        let fast = &mut self.fast;
+        self.tries
+            .until(self.clock, |deadline| select(fast, &profile, deadline))
     }
 }
 
 impl<P: Placement, K: Clock + ?Sized> Drop for RcFast<'_, P, K> {
+    /// The last resort, for a scope left without [`RcFast::end`]: the same, and nobody hears of it.
     fn drop(&mut self) {
-        self.to(LpFastSource::Xtal);
+        if self.stands == Stands::Up && self.to(LpFastSource::Xtal).is_ok() {
+            self.stands = Stands::Ended;
+        }
     }
 }

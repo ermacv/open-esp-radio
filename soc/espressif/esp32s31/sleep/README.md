@@ -1,6 +1,6 @@
-# Light sleep
+# The chip's sleep
 
-`oer-soc-espressif-esp32s31-drivers-light-sleep`: the chip asleep and back, under a program that runs from the PSRAM.
+`oer-soc-espressif-esp32s31-sleep`: the chip asleep and back, under a program that runs from the PSRAM.
 One operation, `sleep`, goes down the levels that its depth needs, asks the power unit, and comes back up in the reverse.
 
 | Level | Needed for | Its end |
@@ -22,7 +22,14 @@ What the caller holds, it shows by what it lends:
 - hart 1's parts: it was never started;
 - its own task stack in the SRAM: the image's build refuses another.
 
-A PLL that does not come back keeps the hart, and the watchdog ends it. The watchdog has to be told to count in a sleep.
+Each way back is tried three times at the most, each within 50 ms (`TRIES`), far below the watchdog. What does not come is told:
+
+- the harts' PLL, the LP clock or the 480 MHz PLL: `sleep` answers `Ended::Down` with what was observed. The program goes on from the PSRAM, on the
+  crystal if need be, and there is no 160 MHz reference for what needs one. What follows is the program's word;
+- the PSRAM's: there is nobody to return to, for the caller's code lies in it. The caller lends the way out, which does not return and lies in the
+  SRAM (`oer_soc_espressif_esp32s31_composition::start::memory_without_clock`): it records the failed wait and resets the chip.
+
+A sleep that nothing ends is ended by the RTC watchdog, which has to be told to count in a sleep.
 
 **The time given back is as good as the slow clock's rate.** The bootstrap measures it once. On one board it was told from 142 911 to
 143 684 Hz at the starts of one day, half a percent, and over 111 s of sleep the time came back 0.5 s too long. So a second slept may be some five

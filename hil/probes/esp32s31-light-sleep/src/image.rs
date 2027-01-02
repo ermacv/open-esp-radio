@@ -23,9 +23,9 @@ use oer_soc_espressif_esp32s31_composition::{
     platform::Entropy,
     start::{Alarm0, Chip, First, Last, StartFault, Time, Timer, Wake0},
 };
-use oer_soc_espressif_esp32s31_drivers_light_sleep::{Psram, Sleeper};
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, holder, node};
+use oer_soc_espressif_esp32s31_sleep::{Psram, Sleeper};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{name, starts};
 
@@ -135,6 +135,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
         psram: Psram::of(chip.psram),
         cache: chip.cache,
+        cores: chip.cores,
     };
     pinned!(
         host = async {

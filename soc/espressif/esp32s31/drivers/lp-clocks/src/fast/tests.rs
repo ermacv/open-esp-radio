@@ -81,38 +81,88 @@ fn a_spent_deadline_refuses_the_settle_after_the_source_is_written() {
     assert_eq!(run.held, []);
 }
 
-/// A clock that goes on by a microsecond a look.
-#[derive(Default)]
-struct Ticking(core::cell::Cell<u64>);
+/// A clock that goes on by a microsecond a look, and by a second at each look for the first `leaps`.
+struct Ticking {
+    now: core::cell::Cell<u64>,
+    leaps: core::cell::Cell<u32>,
+}
+impl Ticking {
+    fn new() -> Self {
+        Self {
+            now: core::cell::Cell::new(0),
+            leaps: core::cell::Cell::new(0),
+        }
+    }
+}
 impl Clock for Ticking {
     fn now(&self) -> oer_portable_time_values::Instant {
-        self.0.set(self.0.get() + 1);
-        oer_portable_time_values::Instant::from_micros(self.0.get())
+        let leaps = self.leaps.get();
+        self.leaps.set(leaps.saturating_sub(1));
+        let step = if leaps > 0 { 1_000_000 } else { 1 };
+        self.now.set(self.now.get() + step);
+        oer_portable_time_values::Instant::from_micros(self.now.get())
     }
 }
 
-/// On the oscillator for as long as the guard lives, and on the crystal behind it, whatever stood there.
+type Log = JournalLog<FromFacts, Unmarked>;
+
+const TRIES: Tries = Tries {
+    times: core::num::NonZeroU8::MIN.saturating_add(2),
+    each: match BootBudget::below(Duration::from_millis(1), Duration::from_secs(1)) {
+        Some(budget) => budget,
+        None => panic!("below its watchdog"),
+    },
+};
+
+fn source(log: &Log) -> Option<FastClkSel> {
+    LpAonRadioClock::<Hooked<'_, Log, instances::LpAonClkrst>>::new(Block::hooked(log))
+        .read_root_clk_conf()
+        .fast_clk_sel_variant()
+}
+
+fn fast(log: &Log) -> LpFastClock<Hooked<'_, Log, instances::LpAonClkrst>> {
+    LpFastClock::new(LpAonRadioClock::new(Block::hooked_at(
+        log,
+        instances::LpAonClkrst,
+    )))
+}
+
+/// On the oscillator for as long as the guard lives, and on the crystal behind it, whatever stood there, by its end and
+/// by its destructor.
 #[test]
 fn the_lp_clock_leaves_the_crystal_for_the_guard_s_life() {
-    type Log = JournalLog<FromFacts, Unmarked>;
-    let source = |log: &Log| {
-        LpAonRadioClock::<Hooked<'_, Log, instances::LpAonClkrst>>::new(Block::hooked(log))
-            .read_root_clk_conf()
-            .fast_clk_sel_variant()
-    };
-    let budget = BootBudget::below(Duration::from_millis(1), Duration::from_secs(1))
-        .expect("below its watchdog");
     for found in [0, u32::MAX] {
         let log = Log::new(FromFacts);
         log.fill(found);
-        let clock = Ticking::default();
-        let fast = LpFastClock::new(LpAonRadioClock::new(Block::hooked_at(
-            &log,
-            instances::LpAonClkrst,
-        )));
-        let level = RcFast::of(fast, budget, &clock);
+        let clock = Ticking::new();
+        let level = RcFast::of(fast(&log), TRIES, &clock).ok().unwrap();
         assert_eq!(source(&log), Some(FastClkSel::RcFast));
-        drop(level);
+        assert_eq!(level.end(), Ok(()));
+        assert_eq!(source(&log), Some(FastClkSel::Xtal));
+        drop(RcFast::of(fast(&log), TRIES, &clock).ok().unwrap());
         assert_eq!(source(&log), Some(FastClkSel::Xtal));
     }
+}
+
+/// A settle that the second try holds is a way back; one that none holds is told, and the tries end.
+#[test]
+fn a_settle_of_the_lp_clock_comes_at_a_later_try_or_is_told() {
+    let log = Log::new(FromFacts);
+    let clock = Ticking::new();
+    let level = RcFast::of(fast(&log), TRIES, &clock).ok().unwrap();
+    // The try's start and its one look.
+    clock.leaps.set(2);
+    assert_eq!(level.end(), Ok(()));
+    let level = RcFast::of(fast(&log), TRIES, &clock).ok().unwrap();
+    clock.leaps.set(u32::MAX);
+    assert_eq!(
+        level.end(),
+        Err(WaitFailure::DeadlineExceeded("lp-fast-switch"))
+    );
+    assert_eq!(source(&log), Some(FastClkSel::Xtal));
+    let refused = RcFast::of(fast(&log), TRIES, &clock).err().unwrap();
+    assert_eq!(
+        refused.back,
+        Err(WaitFailure::DeadlineExceeded("lp-fast-switch"))
+    );
 }

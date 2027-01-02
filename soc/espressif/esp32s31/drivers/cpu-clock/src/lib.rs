@@ -58,7 +58,7 @@ mod on_crystal;
 #[cfg(test)]
 mod tests;
 
-pub use on_crystal::{Back, OnCrystal};
+pub use on_crystal::{Back, NotOn, OnCrystal};
 
 /// The devices the CPU clock's set-up writes, lent by the bootstrap, or by a program whose radio is at rest.
 pub struct CpuClockDevices<

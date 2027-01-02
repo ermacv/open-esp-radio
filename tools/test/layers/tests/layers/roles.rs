@@ -98,6 +98,8 @@ pub(crate) enum Role {
     /// A chip's implementation of a protocol port or a family engine contract
     /// over its HAL: the protocol's backend on this chip.
     ChipAdapter,
+    /// What joins a chip's drivers into one operation of the whole chip, which is no device's: its sleep.
+    ChipOperation,
     /// Family policy that sits above the backend with the protocol cores.
     CoreSidePolicy,
     /// Family platform contracts that the HAL implements or names: the
@@ -226,6 +228,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["soc", _, _, "drivers", "radio", ..] => Role::ChipAdapter,
         ["soc", _, _, "drivers", _] => Role::IpDriver,
         ["soc", _, _, "composition"] => Role::Composition,
+        ["soc", _, _, "sleep"] => Role::ChipOperation,
         ["soc", _, _, "bootstrap"] => Role::Image,
         ["soc", _, _, "testing", "models"] => Role::ChipModels,
         // Either.
@@ -350,6 +353,21 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                         | Role::HardwareAccess
                 )
         }
+        // It knows the chip's drivers, and they do not know it. No radio's driver, no protocol and no platform.
+        Role::ChipOperation => {
+            family_driver
+                || matches!(
+                    to,
+                    Role::Hal
+                        | Role::IpDriver
+                        | Role::ChipBlock
+                        | Role::Unit
+                        | Role::UnitOrder
+                        | Role::Facts
+                        | Role::Portable
+                        | Role::HardwareAccess
+                )
+        }
         // The early writer's contract takes a line of the host link.
         Role::PlatformContract => {
             says_a_line
@@ -452,7 +470,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 )
         }
         // A unit's block is reached through the HAL; the order over it names no register.
-        Role::Composition => assembled || to == Role::UnitOrder,
+        Role::Composition => assembled || matches!(to, Role::UnitOrder | Role::ChipOperation),
         // The entry (`oer`) selects a chip's application crate, which builds
         // on the family's.
         // The table's rows hold what their handlers read, a unit's events among it. A protocol on the
@@ -462,6 +480,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 || matches!(
                     to,
                     Role::Composition
+                        | Role::ChipOperation
                         | Role::Application
                         | Role::Unit
                         | Role::ChipBlock
@@ -570,6 +589,7 @@ fn keeps_the_backend_rule(role: Role) -> bool {
             | Role::IpDriver
             | Role::HardwareDriver
             | Role::ChipAdapter
+            | Role::ChipOperation
             | Role::PlatformContract
             | Role::Platform
             | Role::ObservationContract
@@ -1099,6 +1119,59 @@ fn core_side_policy_stays_with_the_cores_and_the_platform_reaches_no_chip_hal() 
             ),
         ],
     );
+}
+
+#[test]
+fn an_operation_of_the_chip_joins_its_drivers_and_no_radio_stands_on_it() {
+    assert_eq!(
+        role("soc/espressif/esp32s31/sleep"),
+        Some(Role::ChipOperation)
+    );
+    assert_role_cases(
+        Role::ChipOperation,
+        &[
+            (Role::Hal, "soc/espressif/esp32s31/hal", true),
+            (Role::IpDriver, "soc/espressif/esp32s31/drivers/psram", true),
+            (Role::ChipBlock, "soc/espressif/esp32s31/ip/pmu/block", true),
+            (Role::UnitOrder, "ip/espressif/systimer/access-order", true),
+            (Role::HardwareDriver, "soc/espressif/family/boot", true),
+            (Role::Pac, "soc/espressif/esp32s31/pac", false),
+            (
+                Role::HardwareDriver,
+                "soc/espressif/esp32s31/drivers/radio/phy",
+                false,
+            ),
+            (
+                Role::ChipAdapter,
+                "soc/espressif/esp32s31/drivers/radio/session",
+                false,
+            ),
+            (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/executor",
+                false,
+            ),
+            (
+                Role::Composition,
+                "soc/espressif/esp32s31/composition",
+                false,
+            ),
+        ],
+    );
+    const SLEEP: &str = "soc/espressif/esp32s31/sleep";
+    for from in [Role::Composition, Role::Application] {
+        assert!(role_allows(from, Role::ChipOperation, SLEEP), "{from:?}");
+    }
+    for from in [
+        Role::ChipAdapter,
+        Role::HardwareDriver,
+        Role::IpDriver,
+        Role::Hal,
+        Role::Platform,
+    ] {
+        assert!(!role_allows(from, Role::ChipOperation, SLEEP), "{from:?}");
+    }
 }
 
 #[test]

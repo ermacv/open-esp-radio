@@ -5,7 +5,7 @@ use oer_ip_espressif_i2c_ana_mst_block::{Master, registers::clocks as master};
 use oer_portable_machine_mmio::{Placement, StandsOn};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_contracts_clock::Clock;
-use oer_portable_time_values::{CounterRate, DomainInstant, Duration};
+use oer_portable_time_values::{CounterRate, DomainInstant};
 use oer_portable_values_counter::{Reading, Ticks};
 use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_psram::{
@@ -26,7 +26,9 @@ use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{
     self as syscon, ClkI2cMstSel160m, ModemGates, ShutModemGates,
 };
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
-use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline};
+use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline};
+
+use crate::TRIES;
 
 /// The time of what runs without the PSRAM: the hart's cycles since `begun`, at the CPU PLL's rate, the
 /// fastest that the harts have here. On the crystal a wait by it is longer and never shorter. The system timer's code
@@ -54,11 +56,7 @@ const BACK: WayBack = WayBack {
         disable: boot::MEMORY_PLL_IR_CAL_ENX_CAP_CLEAR,
     },
     waits: psram::waits(cache::SYNC),
-    // Above every wait of one try, and far below the watchdog, which nothing feeds meanwhile.
-    budget: match BootBudget::below(Duration::from_millis(50), Duration::from_secs(1)) {
-        Some(budget) => budget,
-        None => panic!("the budget is below its watchdog"),
-    },
+    tries: TRIES,
 };
 
 /// The modem's register bus is open as the loader left it: the radio that closes it is at rest in its
@@ -132,6 +130,9 @@ impl Psram {
     /// image that calls this on a stack in the PSRAM. What `inside` is lent has to lie in the SRAM too: no
     /// check sees a read through a pointer.
     ///
+    /// Where the memory PLL does not come back in any of its tries, `lost` is called: the caller's code lies in a memory
+    /// without a clock, so there is nobody to return to. It lies in the SRAM with the rest.
+    ///
     /// # Errors
     /// The cache or the PSRAM's controller was not quiet in time: `inside` did not run, and the PSRAM has
     /// its clocks.
@@ -140,6 +141,7 @@ impl Psram {
         &mut self,
         lent: Lent<'_, P>,
         inside: impl FnOnce(&Cycles) -> R,
+        lost: impl FnOnce(PsramStartFailure) -> !,
     ) -> Result<R, PsramStartFailure> {
         oer_portable_machine_riscv::interrupt_free(|| {
             let clock = Cycles {
@@ -147,7 +149,7 @@ impl Psram {
             };
             let on = AnalogMasterOn::of(lent.low_power, lent.modem);
             let quiet = {
-                let deadline = BootDeadline::start(&clock, BACK.budget);
+                let deadline = BootDeadline::start(&clock, TRIES.each);
                 cache::suspend(
                     lent.cache.instruction_cache::<CORE_0>(),
                     &cache::SUSPEND,
@@ -170,7 +172,9 @@ impl Psram {
             let unclocked = Unclocked::of(devices, &quiet, BACK, &clock)?;
             let value = inside(&clock);
             // The PSRAM's clocks, then the fetch over the cache, then the analog bus's clock.
-            drop(unclocked);
+            if let Err(failure) = unclocked.end() {
+                lost(failure);
+            }
             drop(quiet);
             drop(on);
             Ok(value)

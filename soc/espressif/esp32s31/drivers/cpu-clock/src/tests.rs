@@ -23,7 +23,9 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu::PmuBootClock, pmu::PmuCoreSupply,
 };
 use oer_soc_espressif_esp32s31_testing_models::pll::CPU_PLL_CALIBRATED;
-use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{
+    BootBudget, BootDeadline, BootWait, TICK, Tries, WaitFailure,
+};
 
 use super::{
     Back, ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, OnCrystal, bring_up, take_down,
@@ -122,8 +124,10 @@ enum Then {
     Nothing,
     /// The clock down, and brought up again.
     DownAndUp,
-    /// On the crystal for the life of the guard.
-    OnCrystal,
+    /// On the crystal for the life of the guard, whose end loses so many calibrations.
+    OnCrystal {
+        lost: u32,
+    },
 }
 
 impl Run {
@@ -309,7 +313,10 @@ fn run_then(tree: ClockTree, found: Found, then: Then) -> Run {
             root: ROOT,
             dividers: DIVIDERS,
             pll: Some(PAIR),
-            budget,
+            tries: Tries {
+                times: core::num::NonZeroU8::MIN.saturating_add(2),
+                each: budget,
+            },
         };
         let again = match then {
             Then::Nothing => None,
@@ -317,10 +324,11 @@ fn run_then(tree: ClockTree, found: Found, then: Then) -> Run {
                 let down = take_down(devices!(), WAITS, &deadline);
                 Some((down, up!()))
             }
-            // Its end answers nothing: what it wrote is told by the accesses.
-            Then::OnCrystal => {
-                let down = OnCrystal::of(devices!(), back, &ticking).map(drop);
-                Some((down, Ok(ClockStart::SetUp)))
+            Then::OnCrystal { lost } => {
+                let level = OnCrystal::of(devices!(), back, &ticking)
+                    .unwrap_or_else(|not| panic!("on the crystal: {not:?}"));
+                log.answers().calibration.loses(lost);
+                Some((Ok(()), level.end().map(|()| ClockStart::SetUp)))
             }
         };
         (answered, again)
@@ -369,7 +377,7 @@ fn assert_set_up(seen: &[Seen]) {
 fn a_clock_taken_down_comes_back_as_the_first_time() {
     for (found, then) in [Found::Rom, Found::Loader]
         .into_iter()
-        .flat_map(|found| [Then::DownAndUp, Then::OnCrystal].map(|then| (found, then)))
+        .flat_map(|found| [Then::DownAndUp, Then::OnCrystal { lost: 0 }].map(|then| (found, then)))
     {
         let run = run_then(tree(UPDATE, CALIBRATION), found, then);
         assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
@@ -527,4 +535,28 @@ fn an_update_that_never_lets_the_next_start_is_a_named_timeout_unstarted() {
             .iter()
             .any(|seen| matches!(seen, Seen::Update(..)))
     );
+}
+
+/// A PLL whose first calibration is lost is back at the second try; one that never calibrates is told after the last, the
+/// harts on the crystal.
+#[test]
+fn a_cpu_pll_comes_back_at_a_later_try_or_is_told() {
+    let run = run_then(
+        tree(UPDATE, CALIBRATION),
+        Found::Loader,
+        Then::OnCrystal { lost: 1 },
+    );
+    assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
+    let run = run_then(
+        tree(UPDATE, CALIBRATION),
+        Found::Loader,
+        Then::OnCrystal { lost: 3 },
+    );
+    let Some((Ok(()), Err(CpuClockFailure::Wait(WaitFailure::TimedOut(_))))) = run.again else {
+        panic!("told: {:?}", run.again);
+    };
+    assert!(!run.seen().iter().rev().take(2).any(|seen| matches!(
+        seen,
+        Seen::Update(staged) if staged.root != RegSocClkSel::Xtal
+    )));
 }

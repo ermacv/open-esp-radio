@@ -17,6 +17,10 @@ pub enum FaultReason {
     /// kind (1 exception, 2 PMP, 3 PMA, 4 interrupt stack, 5 hand-over),
     /// cause, PC and value.
     SecondaryEarlyFault = 36,
+    /// The external memory that the program lies in did not get its clock back. Observations: which step
+    /// failed (1 a wait's bound, 2 its deadline, 3 a transaction of the analog bus, 4 another), and the
+    /// address and the length of the wait's name in the image.
+    MemoryWithoutClock = 37,
     // A number that named a reason once names no other: an older image's record may
     // hold it (the retired ones are in the record's test).
 }
@@ -26,7 +30,9 @@ impl FaultReason {
         match self {
             Self::CounterLatchStuck => crate::fault_record::Class::UnexpectedHardware,
             Self::SecondaryLaunch => crate::fault_record::Class::ConfigurationBoot,
-            Self::SecondaryEarlyFault => crate::fault_record::Class::UnexpectedHardware,
+            Self::SecondaryEarlyFault | Self::MemoryWithoutClock => {
+                crate::fault_record::Class::UnexpectedHardware
+            }
         }
     }
 
@@ -35,6 +41,7 @@ impl FaultReason {
             8 => Some(Self::CounterLatchStuck),
             35 => Some(Self::SecondaryLaunch),
             36 => Some(Self::SecondaryEarlyFault),
+            37 => Some(Self::MemoryWithoutClock),
             _ => None,
         }
     }
@@ -45,6 +52,7 @@ impl FaultReason {
             Self::CounterLatchStuck => "CounterLatchStuck",
             Self::SecondaryLaunch => "SecondaryLaunch",
             Self::SecondaryEarlyFault => "SecondaryEarlyFault",
+            Self::MemoryWithoutClock => "MemoryWithoutClock",
         }
     }
 
@@ -55,6 +63,7 @@ impl FaultReason {
             Self::CounterLatchStuck => text!("CounterLatchStuck"),
             Self::SecondaryLaunch => text!("SecondaryLaunch"),
             Self::SecondaryEarlyFault => text!("SecondaryEarlyFault"),
+            Self::MemoryWithoutClock => text!("MemoryWithoutClock"),
         }
     }
 }
@@ -73,6 +82,11 @@ mod tests {
             (
                 FaultReason::CounterLatchStuck,
                 "CounterLatchStuck",
+                crate::fault_record::Class::UnexpectedHardware,
+            ),
+            (
+                FaultReason::MemoryWithoutClock,
+                "MemoryWithoutClock",
                 crate::fault_record::Class::UnexpectedHardware,
             ),
         ] {

@@ -5,6 +5,7 @@ version = 1
 
 [proofs]
 invalid-hart = "HW_PANIC_SOURCE: soc/espressif/esp32s31/facts/chip.toml [interrupts], SOC_CPU_CORES_NUM and pinned rev0 ROM boot role; only InvalidHart is hardware-impossible, conditional on a conforming ESP32-S31 rev0, correct mhartid read and intact code/data. Its model admits IDs 0 and 1; this proves no DMA/event-order invariant."
+psram-without-its-clock = "HW_PANIC_SOURCE: an observed failure of the hardware. The memory PLL's calibration, its hold or its analog transaction, each waited for within its bound, did not end in any of the named tries (`TRIES`, soc/espressif/esp32s31/sleep), where HW_S31_MPLL_START_20261224 and every one of some 3 000 sleeps of HW_S31_DEEP_SLEEP_WAKES_20270102 and HW_S31_SLEPT_TIME_GIVEN_BACK_20270102 had it at the first. The caller's code, its data and every owner that could handle an error lie in the PSRAM, whose controllers have no clock: an access does not end. So no handled error has anybody to be returned to; what runs lies in the SRAM and touches nothing else."
 
 # What our own software causes leaves by a request, which its site names: the task's number,
 # a slash and the request's name.
@@ -26,6 +27,8 @@ asked = "an end that the host of a probe or of a HIL image asks for: it is the c
 "soc/espressif/esp32s31/composition/src/secondary.rs:crate::secondary::rest:terminal-entry:rest:1" = { owner = "soc/espressif/esp32s31/composition", stays = "mechanism" }
 
 # soc/espressif/esp32s31/composition/src/start.rs
+"soc/espressif/esp32s31/composition/src/start.rs:crate::start::memory_without_clock:terminal-entry:memory_without_clock:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["unexpected-hardware"], proof = "psram-without-its-clock", stays = "hardware" }
+"soc/espressif/esp32s31/composition/src/start.rs:crate::start::memory_without_clock:terminal-reference:reset_fault:1" = { owner = "soc/espressif/esp32s31/composition", classes = ["unexpected-hardware"], proof = "psram-without-its-clock", stays = "hardware" }
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::impl StartFault::record_and_reset:terminal-entry:record_and_reset:1" = { owner = "soc/espressif/esp32s31/composition", stays = "mechanism" }
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::impl StartFault::record_and_reset:terminal-reference:boot_failure:1" = { owner = "soc/espressif/esp32s31/composition", stays = "mechanism" }
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::impl StartFault::record_and_reset:reset-method:reset:1" = { owner = "soc/espressif/esp32s31/composition", stays = "mechanism" }
@@ -120,6 +123,7 @@ asked = "an end that the host of a probe or of a HIL image asks for: it is the c
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::CounterLatchStuck:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryLaunch:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot"], leaves = "764/4" }
 "soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::SecondaryEarlyFault:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
+"soc/espressif/family/platform/runtime/src/panic/fault.rs:crate::panic::fault::FaultReason:retained-reason:FaultReason::MemoryWithoutClock:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["unexpected-hardware"], stays = "hardware" }
 
 # soc/espressif/family/platform/runtime/src/secondary.rs
 "soc/espressif/family/platform/runtime/src/secondary.rs:crate::secondary::impl LaunchFailure < E >::reset:terminal-entry:reset:1" = { owner = "soc/espressif/family/platform/runtime", classes = ["configuration-boot", "unexpected-hardware"], leaves = "764/4", stays = "hardware" }
@@ -189,6 +193,7 @@ asked = "an end that the host of a probe or of a HIL image asks for: it is the c
 # hil/probes/esp32s31-light-sleep/src/record.rs
 "hil/probes/esp32s31-light-sleep/src/record.rs:crate::record:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-light-sleep", classes = ["requested-reset"], stays = "asked" }
 # hil/probes/esp32s31-light-sleep/src/rest.rs
+"hil/probes/esp32s31-light-sleep/src/rest.rs:crate::rest::impl Owners::turns:terminal-reference:program_fault:1" = { owner = "hil/probes/esp32s31-light-sleep", classes = ["unexpected-hardware"], stays = "hardware" }
 "hil/probes/esp32s31-light-sleep/src/rest.rs:crate::rest:retained-slot:retained_static:1" = { owner = "hil/probes/esp32s31-light-sleep", classes = ["requested-reset"], stays = "asked" }
 
 # hil/probes/esp32s31-flash-reset/src/image.rs

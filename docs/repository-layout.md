@@ -236,6 +236,7 @@ only for code proved neutral.
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
 | `platform/` | Startup and execution, in a family's root |
 | `layout`, `board` | In a chip's root, what its images are given as constants: the address map of the staged boot, and what the board that carries the chip asks of them |
+| `sleep` | What the whole chip does at once and no device of it does alone: asleep and back, over the chip's drivers, which do not know it. Each depth of a sleep is a name of one enum |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
 | a protocol's name in a chip's root (`ieee80211`) | The same of that protocol on the chip: its memory, its driver under the protocol's runtime and its tasks, so that an image without it builds none of it |
 | `bootstrap` | A chip's first image |

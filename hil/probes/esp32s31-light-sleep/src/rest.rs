@@ -6,23 +6,28 @@ use oer_portable_machine_mmio::{RegisterOwner as _, write_volatile};
 use oer_portable_memory_placement::retained::RetainedGuard;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{DomainDuration, Duration};
-use oer_soc_espressif_esp32s31_composition::{console::ConsoleClock, start::Timer};
+use oer_soc_espressif_esp32s31_composition::{
+    console::ConsoleClock,
+    start::{Timer, memory_without_clock, program_fault},
+};
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_drivers_light_sleep::{self as light_sleep, Cycles, Psram, Sleeper};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::system_timer::Enables,
     power::sleep::Depth,
     system::{
         boot::{BootClockTree, RunningClocks},
+        cores::Cores,
         radio_parts::RadioParts,
         root::Hart1Parts,
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower;
+use oer_soc_espressif_esp32s31_sleep::{self as light_sleep, Cycles, Psram, Sleeper};
 use oer_soc_espressif_family_drivers_pmu::sleep::{
     Outcome, RejectCauses, SleepError, Slept, WakeCauses,
 };
+use oer_soc_espressif_family_platform_runtime::{Name, name};
 
 use crate::{late::Late, record, voltage::Voltage};
 
@@ -117,6 +122,8 @@ pub struct Owners {
     pub voltage: Voltage,
     pub psram: Psram,
     pub cache: L1Cache,
+    /// For a program that ends itself.
+    pub cores: Cores,
 }
 
 /// What a sleep is asked by, beside what it stops.
@@ -179,7 +186,7 @@ impl Owners {
                         kept.begins();
                         let pattern = written(pattern, turn.into());
                         by.late.arm(sleep.alarm_ms);
-                        let owners = light_sleep::Owners {
+                        let lent_to_it = light_sleep::Owners {
                             tree: lent.tree,
                             supply: &mut owners.voltage.parts.supply,
                             radio: lent.parts,
@@ -189,17 +196,31 @@ impl Owners {
                             timer: &mut by.enables,
                         };
                         let ended = light_sleep::sleep(
-                            owners,
+                            lent_to_it,
                             &mut by.sleeper,
                             of(sleep),
                             timer,
                             by.late.clock.latch(),
+                            memory_without_clock,
                         );
                         let awake = by.late.clock.count();
-                        last = ended.reference;
-                        let (how, steps) = told(ended.outcome);
+                        let (outcome, reference, pll, given) = match ended {
+                            light_sleep::Ended::Up {
+                                outcome,
+                                reference,
+                                calibrated,
+                                given,
+                            } => (outcome, reference, calibrated, given),
+                            light_sleep::Ended::Down { outcome, lost } => {
+                                let (how, steps) = told(outcome);
+                                kept.ended(how, steps, wrong(pattern, turn.into()));
+                                program_fault(owners.cores, named(lost))
+                            }
+                        };
+                        last = reference;
+                        let (how, steps) = told(outcome);
                         kept.ended(how, steps, wrong(pattern, turn.into()));
-                        kept.back(micros(ended.calibrated), micros(ended.given));
+                        kept.back(micros(pll), micros(given));
                         // The executor feeds the watchdog by the system timer, which has the slept time again.
                         waited(timer, BETWEEN).await;
                         let (times, after) = by.late.came(awake);
@@ -234,6 +255,15 @@ struct Lent<'a> {
     parts: &'a mut RadioParts,
     cache: &'a mut L1Cache,
     tree: &'a mut BootClockTree,
+}
+
+/// What did not come back, for the next start to tell.
+const fn named(lost: light_sleep::Lost) -> Name<32> {
+    match lost {
+        light_sleep::Lost::HartsPll(_) => name!("harts-pll-lost"; 32),
+        light_sleep::Lost::LpClock(_) => name!("lp-clock-lost"; 32),
+        light_sleep::Lost::BasebandPll(_) => name!("baseband-pll-lost"; 32),
+    }
 }
 
 /// `sleep` as the driver is asked for it.
@@ -321,7 +351,8 @@ fn one(
             bus: &mut lent.parts.analog_bus,
             cache: lent.cache,
         };
-        lent.psram.unclocked(under, |clock| held(clock, time))
+        lent.psram
+            .unclocked(under, |clock| held(clock, time), memory_without_clock)
     };
     let took = timer.now().saturating_duration_since(began).as_micros();
     let took = u32::try_from(took).unwrap_or(u32::MAX);

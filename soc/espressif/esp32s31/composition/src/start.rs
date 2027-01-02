@@ -36,6 +36,7 @@ use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_placement::{Right, pinned};
 use oer_protocols_host_link_line::early_line;
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
+use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{
     ArmedRtcWatchdog, RTC_WATCHDOG_FEED_PERIOD, feed_every,
 };
@@ -60,12 +61,14 @@ use oer_soc_espressif_esp32s31_hal::{
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
+use oer_soc_espressif_family_boot::wait::WaitFailure;
 use oer_soc_espressif_family_contracts_platform::{EarlyLog as _, HartLine};
 use oer_soc_espressif_family_interrupt_table::{Entry, Router, Table};
 use oer_soc_espressif_family_platform_executor::{
     self as executor, Executor, Fault, HartAlarm, Root, Roots, RowAlarm, Waits, Wake,
     publish_counter,
 };
+use oer_soc_espressif_family_platform_runtime::panic::FaultReason;
 use oer_soc_espressif_family_platform_runtime::{
     Adopted, Entered, Handoff, diagnostics, fatal, last, panic, stacks::isr_stack_bytes, starts,
 };
@@ -527,6 +530,27 @@ pub fn restart_chip(_: Cores) -> ! {
 /// alone.
 pub fn program_fault(_: Cores, reason: Name<32>) -> ! {
     fatal::program_fault::<Port>(reason)
+}
+
+/// The way out of a program whose PSRAM has no clock: record what did not come, and reset the chip. The next start
+/// tells it. All of it lies in the SRAM, and no name is read: the record has the address of the failed wait's, which the
+/// image tells.
+///
+/// HW_PANIC_SOURCE: psram-without-its-clock
+pub fn memory_without_clock(failure: PsramStartFailure) -> ! {
+    let named = |step: u32, wait: &'static str| {
+        let at = u32::try_from(wait.as_ptr().addr()).unwrap_or(0);
+        [step, at, u32::try_from(wait.len()).unwrap_or(0), 0]
+    };
+    let observed = match failure {
+        PsramStartFailure::Wait(WaitFailure::TimedOut(wait) | WaitFailure::ZeroBound(wait)) => {
+            named(1, wait)
+        }
+        PsramStartFailure::Wait(WaitFailure::DeadlineExceeded(wait)) => named(2, wait),
+        PsramStartFailure::Analog(_) => [3, 0, 0, 0],
+        _ => [4, 0, 0, 0],
+    };
+    panic::reset_fault::<Port>(FaultReason::MemoryWithoutClock, observed)
 }
 
 /// Why a start did not come to its end.
