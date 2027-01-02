@@ -129,5 +129,5 @@ fn while_it_is_there(cx: &mut Cx<'_>, address: Ipv4Addr) -> Result<(), Failure> 
         after.is_none(),
         "it left, and answers for its name".to_owned(),
     )?;
-    found::is_gone(cx)
+    found::is_gone(cx, SERVED_ADDRESS)
 }

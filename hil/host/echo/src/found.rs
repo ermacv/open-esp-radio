@@ -1,23 +1,25 @@
 //! A device that is found by its name (RFC 6762 and 6763): asked by this host as one who knows nothing of multicast DNS asks,
-//! and by this computer's own resolver, which is another's work.
+//! and by this computer's own resolver, which is another's work. Both ask by the laboratory's radio alone.
 
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
-use oer_hil_host_harness::{Cause, Cx, Failure, check};
+use oer_hil_host_harness::{Cx, Failure, check};
 use oer_protocols_network_wire::address::Ipv4Address;
 use oer_protocols_network_wire::dns::multicast::{
     Answer, Data, Label, Letter, LocalName, Message, PORT, Purpose, Readers, Record, Sought,
 };
 use serde_json::json;
 
+use crate::avahi::{Avahi, Interface, Service};
 use crate::link::io;
 
 /// The names that the images have (`hil/echo`, `place.rs`).
 pub const HOST: &str = "oer-echo";
 const KIND: &str = "_oer-echo._udp";
 const SERVICE: &str = "An echo";
+/// The port of an echo (RFC 862).
+const ECHO: u16 = 7;
 /// How often the name is asked for.
 const TIMES: u32 = 20;
 const ANSWERS_WITHIN: Duration = Duration::from_secs(1);
@@ -76,17 +78,6 @@ pub fn asked(own: Ipv4Addr, host: &str, device: Ipv4Addr) -> Result<Option<Durat
     }
 }
 
-/// What a tool of Avahi's prints, which ends by itself.
-fn avahi(tool: &str, arguments: &[&str]) -> Result<String, Failure> {
-    let done = Command::new(tool)
-        .args(arguments)
-        .output()
-        .map_err(|error| {
-            Failure::NotJudged(Cause::Stand, format!("{tool} of this computer: {error}"))
-        })?;
-    Ok(String::from_utf8_lossy(&done.stdout).into_owned())
-}
-
 /// Ask for the name many times, and have this computer's resolver find the host and its service.
 ///
 /// # Errors
@@ -111,19 +102,18 @@ pub fn by_its_name(cx: &mut Cx<'_>, own: Ipv4Addr, device: Ipv4Addr) -> Result<(
         took.len() >= 18,
         format!("{} of {TIMES} questions were answered", took.len()),
     )?;
-    let found = avahi("avahi-resolve", &["-4", "-n", &format!("{HOST}.local")])?;
-    let found_it = found.split_whitespace().last() == Some(&device.to_string());
-    let listed = avahi("avahi-browse", &["-r", "-t", "-p", KIND])?;
-    // A line of what was resolved: its name with the octets of a space written out, then the host, its address and its port.
-    let service = SERVICE.replace(' ', "\\032");
-    let listed_it = listed.lines().any(|line| {
-        let parts: Vec<_> = line.split(';').collect();
-        line.starts_with('=')
-            && parts.get(3) == Some(&service.as_str())
-            && parts.get(6) == Some(&format!("{HOST}.local").as_str())
-            && parts.get(7) == Some(&device.to_string().as_str())
-            && parts.get(8) == Some(&"7")
-    });
+    let mut avahi = Avahi::on(Interface::of(own)?)?;
+    let host = format!("{HOST}.local");
+    let device = device.to_string();
+    let found_it = avahi.address_of(&host)?.as_ref() == Some(&device);
+    let there = avahi.services_of(KIND)?;
+    let listed_it = there.iter().any(|name| name == SERVICE)
+        && avahi.service(SERVICE, KIND)?
+            == Some(Service {
+                host,
+                address: device,
+                port: ECHO,
+            });
     cx.measure(
         "this-computer-s-resolver",
         json!({ "name": found_it, "service": listed_it }),
@@ -142,11 +132,11 @@ pub fn by_its_name(cx: &mut Cx<'_>, own: Ipv4Addr, device: Ipv4Addr) -> Result<(
 ///
 /// # Errors
 /// It does.
-pub fn is_gone(cx: &mut Cx<'_>) -> Result<(), Failure> {
+pub fn is_gone(cx: &mut Cx<'_>, own: Ipv4Addr) -> Result<(), Failure> {
     // RFC 6762, 10.1: what is taken back is forgotten a second later.
     std::thread::sleep(Duration::from_secs(2));
-    let found = avahi("avahi-resolve", &["-4", "-n", &format!("{HOST}.local")])?;
-    let gone = found.split_whitespace().next().is_none();
+    let found = Avahi::on(Interface::of(own)?)?.address_of(&format!("{HOST}.local"))?;
+    let gone = found.is_none();
     cx.measure("this-computer-s-resolver-after-it", json!({ "gone": gone }));
     check(gone, "this computer's resolver has the name yet".to_owned())
 }
