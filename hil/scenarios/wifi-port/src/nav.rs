@@ -2685,11 +2685,23 @@ fn identifier_zero(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (ap, _) = a_station_is_asked(cx)?;
     count(cx, Some(Cycle::AID))?;
     for (name, own, asked_of, kind) in [
-        ("0-own-is-123", Cycle::AID, Cycle::AID, 4_u8),
-        ("1-own-is-0", 0, 0, 4),
-        ("2-own-is-0-basic", 0, 0, 0),
-        ("3-own-is-123-asked-0", Cycle::AID, 0, 4),
-        ("4-own-is-123", Cycle::AID, Cycle::AID, 4),
+        ("00-123-asked-123", Cycle::AID, Cycle::AID, 4_u8),
+        ("01-123-asked-0", Cycle::AID, 0, 4),
+        ("02-0-asked-0", 0, 0, 4),
+        ("03-123-asked-7d0", Cycle::AID, NOBODYS_AID, 4),
+        ("04-123-asked-0", Cycle::AID, 0, 4),
+        ("05-0-asked-0", 0, 0, 4),
+        ("06-123-asked-7d0", Cycle::AID, NOBODYS_AID, 4),
+        ("07-123-asked-0", Cycle::AID, 0, 4),
+        ("08-0-asked-0", 0, 0, 4),
+        ("09-123-asked-7d0", Cycle::AID, NOBODYS_AID, 4),
+        ("10-123-asked-0", Cycle::AID, 0, 4),
+        ("11-0-asked-0", 0, 0, 4),
+        ("12-123-asked-7d0", Cycle::AID, NOBODYS_AID, 4),
+        ("13-123-asked-0", Cycle::AID, 0, 4),
+        ("14-0-asked-0", 0, 0, 4),
+        ("15-123-asked-7d0", Cycle::AID, NOBODYS_AID, 4),
+        ("16-123-asked-123", Cycle::AID, Cycle::AID, 4),
     ] {
         sets(cx, PLAIN)?;
         sets(cx, [0xf690_1000 | u32::from(own)])?;
