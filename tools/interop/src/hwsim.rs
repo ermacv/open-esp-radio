@@ -149,7 +149,7 @@ fn attribute(mut octets: &[u8], kind: u16) -> Option<&[u8]> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Sent {
     /// By which the simulator knows the radio. It is no address of a frame's.
-    radio: Vec<u8>,
+    pub radio: Vec<u8>,
     flags: u32,
     tx_info: Vec<u8>,
     cookie: Vec<u8>,

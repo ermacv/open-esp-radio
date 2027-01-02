@@ -31,7 +31,7 @@ fn key_of(frame: &[u8], side: Side, keys: &Keys) -> Option<Ccmp128Key> {
     if let Some(receiver) = IndividualAddress::new(addresses.receiver()) {
         let peer = match side {
             Side::Ours => receiver,
-            Side::Theirs => IndividualAddress::new(addresses.transmitter()?)?,
+            Side::Theirs | Side::Second => IndividualAddress::new(addresses.transmitter()?)?,
         };
         let held = keys.pairwise.iter().find(|held| held.peer == peer)?;
         return Some(Ccmp128Key::new(&held.key));
