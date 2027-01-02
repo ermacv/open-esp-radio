@@ -164,6 +164,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             run: what_stays,
         },
         Case {
+            name: "durations",
+            within: Duration::from_secs(300),
+            run: durations,
+        },
+        Case {
             name: "one-lies",
             within: Duration::from_secs(300),
             run: one_lies,
@@ -3006,6 +3011,58 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
         );
     }
     Ok(())
+}
+
+/// MEASURE (tasks/772, 3): what Duration an answer in HE TB has by that of its Trigger.
+fn durations(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    let (ap, _) = a_station_is_asked(cx)?;
+    count(cx, Some(Cycle::AID))?;
+    crate::he::weaker_by(cx, asks, 10)?;
+    for (at, (micros, length, kind)) in [
+        (0_u16, 244_u16, 4_u8),
+        (300, 244, 4),
+        (368, 244, 4),
+        (400, 244, 4),
+        (879, 244, 4),
+        (880, 244, 4),
+        (1_500, 244, 4),
+        (5_000, 244, 4),
+        (9_000, 244, 4),
+        (1_500, 484, 4),
+        (1_500, 244, 0),
+        (0, 244, 4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let name = format!("{at:02}-{micros}-{length}-{kind}");
+        let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
+        let laptop = the_laptop_reads_the_answers_of(Cycle::AID, ap);
+        let was = answered(cx)?;
+        let _since = ear_of_the_third(cx)?;
+        let trigger = Raw::Reserving {
+            ap,
+            aid: Cycle::AID,
+            kind,
+            micros,
+            length,
+        };
+        let probe = Probe {
+            frames: 0,
+            measure: Some(Measure::Frames(trigger, 50)),
+        };
+        let went = format!("{:?}", cx.device(speaks)?.call(probe, STEP)?);
+        let (_, busy, ear) = ear_of_the_third(cx)?;
+        let now = answered(cx)?;
+        ear::heard(listening).map(|_| ())?;
+        let told = serde_json::json!({
+            "laptop": laptop, "went": went, "busy": busy, "ear": ear,
+            "taken": now[0].wrapping_sub(was[0]) & 0xffff, "answered": now[1].wrapping_sub(was[1]),
+        });
+        keep(cx, asks, &format!("durations/{name}"), &told);
+    }
+    crate::he::weaker_by(cx, asks, 0)
 }
 
 /// MEASURE (tasks/766, 89): three full frames go, and the board is left to the debugger with the last one's words in its queue.

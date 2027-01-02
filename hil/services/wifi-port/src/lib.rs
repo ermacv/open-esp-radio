@@ -293,6 +293,14 @@ pub enum Goes {
 /// MEASURE: a frame of a [`Cycle`], which the board builds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Raw {
+    /// MEASURE: a [`Raw::Trigger`] to everybody for 242 tones, whose own Duration and whose UL Length are the host's.
+    Reserving {
+        ap: [u8; 6],
+        aid: u16,
+        kind: u8,
+        micros: u16,
+        length: u16,
+    },
     /// MEASURE: an HE NDP Announcement of `ap` to `to` for the identifier (IEEE Std 802.11-2024, 9.3.1.19): SU feedback of 20 MHz.
     Announcement {
         ap: [u8; 6],
@@ -382,6 +390,35 @@ impl Raw {
             let _fits = octets.extend_from_slice(more);
         };
         match self {
+            Self::Reserving {
+                ap,
+                aid,
+                kind,
+                micros,
+                length,
+            } => {
+                let plain = Self::Trigger {
+                    ap: *ap,
+                    to: [0xff; 6],
+                    aid: *aid,
+                    sense: false,
+                    kind: *kind,
+                    units: None,
+                    target: 60,
+                    after_millis: 0,
+                }
+                .octets();
+                // Behind the sixteen octets of the header: the type in 3:0, UL Length in 15:4.
+                let said = (*length << 4 | u16::from(*kind)).to_le_bytes();
+                for (at, octet) in plain.iter().enumerate() {
+                    put(&[match at {
+                        2 | 3 => micros.to_le_bytes().get(at.wrapping_sub(2)).copied(),
+                        16 | 17 => said.get(at.wrapping_sub(16)).copied(),
+                        _ => None,
+                    }
+                    .unwrap_or(*octet)]);
+                }
+            }
             Self::Announcement { ap, to, aid } => {
                 put(&[0x54, 0, 0, 0]);
                 put(to);
@@ -533,6 +570,7 @@ impl Raw {
     pub const fn goes(&self) -> (u16, Goes, u32) {
         match self {
             Self::Announcement { .. } => (0, Goes::Alone, 4_000),
+            Self::Reserving { .. } => (0, Goes::Alone, 2_000),
             Self::Reserves {
                 wide: true,
                 after_millis,
