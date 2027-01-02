@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_process::{Parent, Program};
+use oer_host_os_process::{Parent, Program};
 
 pub mod workspace;
 
@@ -150,7 +150,7 @@ fn sysroot_bin(parent: Parent, rustc: &OsStr) -> Result<PathBuf> {
 /// `rust-toolchain.toml` pins, wherever the tool runs.
 fn printed(parent: Parent, program: &OsStr) -> impl Fn(&Path, &[&str]) -> Result<String> {
     move |directory, arguments| {
-        let output = oer_os_process::capture(
+        let output = oer_host_os_process::capture(
             parent,
             Program::new(program).current_dir(directory).args(arguments),
         )?;
@@ -187,7 +187,7 @@ pub fn require(parent: Parent, tool: Tool) -> Result<()> {
 pub fn require_program(parent: Parent, program: &OsStr) -> Result<()> {
     let mut command = Program::new(program);
     command.arg("--version");
-    match oer_os_process::output(parent, &mut command, std::time::Duration::from_secs(60)) {
+    match oer_host_os_process::output(parent, &mut command, std::time::Duration::from_secs(60)) {
         Ok(output) if output.status.success() => Ok(()),
         _ => Err(format!(
             "required program `{}` is unavailable",

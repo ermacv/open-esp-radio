@@ -9,7 +9,7 @@ use crate::tree::{
     Built, Member, TREE, kind, member, packages, read_to_string, root, rust_files,
     workspace_members,
 };
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

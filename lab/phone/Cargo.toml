@@ -11,13 +11,13 @@ description = "The lab's phone: its Wi-Fi settings over ADB, and what of ours li
 [dependencies]
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
-oer-os-files = { path = "../../os/files" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-files = { path = "../../host-os/files" }
+oer-host-os-process = { path = "../../host-os/process" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../host-os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

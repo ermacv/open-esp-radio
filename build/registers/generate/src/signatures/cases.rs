@@ -4,7 +4,7 @@
 //! signature-fixtures` records them again with a real compiler.
 use super::Options;
 use crate::Result;
-use oer_os_files::{FileSystem, jsonl::Durability};
+use oer_host_os_files::{FileSystem, jsonl::Durability};
 use std::path::Path;
 
 /// One case: the files beside the common ones and the names inspected.
@@ -119,12 +119,12 @@ pub(super) fn materialize(
     let put = |path: &str, content: &str| -> Result<()> {
         let path = root.join(path);
         if let Some(parent) = path.parent() {
-            oer_os_files::create_directories(fs, parent, Durability::Cached)?;
+            oer_host_os_files::create_directories(fs, parent, Durability::Cached)?;
         }
         crate::host::write(fs, &path, content)?;
         Ok(())
     };
-    oer_os_files::create_directories(
+    oer_host_os_files::create_directories(
         fs,
         &root.join("components/soc/esp32s31"),
         Durability::Cached,

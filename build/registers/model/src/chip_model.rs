@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 use oer_build_registers_shape::{
     mmio::{

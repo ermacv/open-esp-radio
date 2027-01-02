@@ -10,8 +10,8 @@ description = "The stand's scheduling for the LAB service: the queue, balances, 
 
 [dependencies]
 oer-board-identity = { path = "../../board/identity" }
-oer-os-files = { path = "../../os/files" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-files = { path = "../../host-os/files" }
+oer-host-os-process = { path = "../../host-os/process" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
 oer-portable-time-values = { path = "../../portable/time/values" }
@@ -19,7 +19,7 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 
 [dev-dependencies]
-oer-os-files = { path = "../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../host-os/files", features = ["test-support"] }
 serde_json = { workspace = true }
 
 [lints]

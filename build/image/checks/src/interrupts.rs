@@ -681,8 +681,8 @@ fn reject_unstacked_cores(
 /// empty is one the image's stack policy declares unused, which the image
 /// gate proved at build time; it has no stack to bound.
 pub fn interrupt_stacks(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     root: &Path,
     profile: &oer_build_chip_profile::Profile,
     elf: Vec<u8>,

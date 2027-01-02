@@ -8,6 +8,8 @@ use std::process::ChildStdout;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use oer_host_os_process::deadline::Deadline;
+use oer_host_os_process::owned::Child;
 use oer_lab_capture::Machine;
 use oer_lab_capture::channel::{ChannelWidth, Ghz2_4Channel, Tuned};
 use oer_lab_records::router::RouterChannelWidth;
@@ -15,8 +17,6 @@ use oer_lab_records::station::{
     StationAddress, StationJoined, StationLeft, StationPower, StationProfile, StationSecurity,
     StationTells, StationTried,
 };
-use oer_os_process::deadline::Deadline;
-use oer_os_process::owned::Child;
 
 use crate::Result;
 

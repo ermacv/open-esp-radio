@@ -39,7 +39,7 @@ use std::{
     time::Duration,
 };
 
-use oer_os_clock::{WaitClock, span};
+use oer_host_os_clock::{WaitClock, span};
 use oer_portable_time_values::Instant;
 use oer_protocols_host_link_wire::{
     Asked, Broken, Credit, Endpoint, Full, Head, Hello, Message, Opens, PLACE, RequestNumber,
@@ -709,7 +709,7 @@ impl Link {
         state: std::sync::MutexGuard<'a, State>,
         deadline: Instant,
     ) -> Result<std::sync::MutexGuard<'a, State>, LinkError> {
-        if oer_os_process::cancellation_requested() {
+        if oer_host_os_process::cancellation_requested() {
             return Err(LinkError::Cancelled);
         }
         let timeout = waiting

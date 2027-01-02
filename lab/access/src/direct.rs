@@ -51,7 +51,7 @@ pub(crate) fn boards() -> Result<Vec<Listed>> {
             .and_then(|stand| stand.board_by_mac(mac.as_str()));
         let chip = match entry {
             Some(entry) => Some(entry.chip.clone()),
-            None => device::known_chip(&oer_os_files::Host, &mac)?,
+            None => device::known_chip(&oer_host_os_files::Host, &mac)?,
         };
         boards.push(Listed {
             id: entry.map(|entry| entry.id.clone()),
@@ -67,10 +67,10 @@ pub(crate) fn boards() -> Result<Vec<Listed>> {
 
 /// The stand file, if this user has one.
 fn stand() -> Result<Option<Stand>> {
-    use oer_os_files::FileSystem as _;
+    use oer_host_os_files::FileSystem as _;
     let path = oer_lab_model::path()?;
-    match oer_os_files::Host.kind(&path)? {
-        Some(_) => Ok(Some(Stand::load(&oer_os_files::Host, &path)?)),
+    match oer_host_os_files::Host.kind(&path)? {
+        Some(_) => Ok(Some(Stand::load(&oer_host_os_files::Host, &path)?)),
         None => Ok(None),
     }
 }
@@ -109,7 +109,7 @@ pub(crate) struct Direct {
     /// Its chip, once anything asked for it.
     chip: Option<String>,
     /// Under whom OpenOCD starts.
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     /// What the command was, for the receipt.
     command: String,
     root: PathBuf,
@@ -175,11 +175,11 @@ impl Direct {
     /// Its chip, as its ROM says it; it is remembered.
     fn asked(&self, root: &Path) -> Result<String> {
         let espflash = flash::detect(&self.port()?)?;
-        let chip = Profile::all(&oer_os_files::Host, root)?
+        let chip = Profile::all(&oer_host_os_files::Host, root)?
             .into_iter()
             .find(|profile| profile.facts.espflash_chip == espflash)
             .map_or(espflash, |profile| profile.facts.id);
-        device::remember_chip(&oer_os_files::Host, &self.mac, &chip)?;
+        device::remember_chip(&oer_host_os_files::Host, &self.mac, &chip)?;
         Ok(chip)
     }
 
@@ -205,8 +205,8 @@ impl Direct {
     }
 
     pub(crate) fn write(&self, image: &str, bundle: &ImageBundle) -> Result<Receipt> {
-        let store = Store::open(Arc::new(oer_os_files::Host))?;
-        let profile = Profile::load(&oer_os_files::Host, &self.root, &bundle.chip)?;
+        let store = Store::open(Arc::new(oer_host_os_files::Host))?;
+        let profile = Profile::load(&oer_host_os_files::Host, &self.root, &bundle.chip)?;
         // Who has the port is said before anything of the board changes.
         drop(self.opened(reset::open_without_reset)?);
         let port = self.port()?;
@@ -253,7 +253,7 @@ impl Direct {
 
     /// Write `bundle` unless the board's receipt says that it runs it: whether it was written.
     pub(crate) fn carry(&self, image: &str, bundle: &ImageBundle) -> Result<bool> {
-        let store = Store::open(Arc::new(oer_os_files::Host))?;
+        let store = Store::open(Arc::new(oer_host_os_files::Host))?;
         if image::carries(&store, &self.mac, bundle)?.is_some() {
             return Ok(false);
         }

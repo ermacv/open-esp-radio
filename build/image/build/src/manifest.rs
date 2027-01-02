@@ -7,7 +7,7 @@
 
 use std::{collections::BTreeMap, path::Path};
 
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use oer_build_chip_profile::image_sections::ImageSections;
 use oer_build_image_checks::{
@@ -241,7 +241,7 @@ impl Manifest {
 ///
 /// The workspace has no such package, or as its own build refuses what it declares.
 pub fn hand_radio(
-    command: &mut oer_os_process::Program,
+    command: &mut oer_host_os_process::Program,
     workspace: &Value,
     package: Option<&str>,
 ) -> Result<()> {

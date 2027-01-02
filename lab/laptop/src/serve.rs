@@ -79,7 +79,7 @@ impl<M: Machine> Radio<M> {
                 }
             }
         });
-        let ends = |child: &mut oer_os_process::owned::Child, why: String| match child.stop() {
+        let ends = |child: &mut oer_host_os_process::owned::Child, why: String| match child.stop() {
             Ok(_) => why,
             Err(error) => format!("{why}; hostapd did not end: {error}"),
         };
@@ -107,7 +107,7 @@ impl<M: Machine> Radio<M> {
     fn serves(
         &mut self,
         served: &Served,
-        program: &mut oer_os_process::owned::Child,
+        program: &mut oer_host_os_process::owned::Child,
         ready: impl FnOnce(),
         cancelled: impl Fn() -> bool,
     ) -> Result<(RouterChannelWidth, RouterChannelWidth)> {

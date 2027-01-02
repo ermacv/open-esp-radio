@@ -183,9 +183,9 @@ fails it, and so does a stale entry.
 | | The analyzer names no vendor, no chip and nothing of this repository but `portable/`: `layers/` `the_analyzer_takes_only_the_analyzer_and_portable` (a package under `analysis/` depends, by every edge, only on `analysis/` and `portable/`) | build |
 | | Its words, in names, comments and printed text | review |
 | | A recipe names packages of `build/` alone and reaches nothing that fetches, reads a vendor's file or starts a program: `layers/` `a_recipe_names_what_an_image_is_made_with_and_opens_nothing_outside`; it compiles no product crate: `no_build_recipe_compiles_a_product_crate` | build |
-| | `os/` stands on `portable/` alone: `layers/` `the_computers_system_takes_portable_alone` | build |
+| | `host-os/` stands on `portable/` alone: `layers/` `the_computers_system_takes_portable_alone` | build |
 | | That a package lies with the most specific thing it knows | review |
-| | `build/` stands on `portable/`, `analysis/` and `os/`: `layers/` `what_an_image_is_made_with_stands_below_every_program`, whose list names the two edges of one test into a chip's code | build |
+| | `build/` stands on `portable/`, `analysis/` and `host-os/`: `layers/` `what_an_image_is_made_with_stands_below_every_program`, whose list names the two edges of one test into a chip's code | build |
 | | A library of `portable/` lies in a group, and a group stands on `values/` and itself: `layers/` `a_library_of_portable_lies_in_a_group`, `a_group_of_portable_stands_on_values_and_itself`; that it answers the group's question | build; review |
 | | `board/` knows of no laboratory: `layers/` `a_board_needs_no_laboratory` (no package of it takes one of `lab/`, by any edge); the clients of the LAB service do not reach it: `lab_service_boundary.rs` `clients_reach_the_hardware_only_through_the_lab_service`; `cargo fw` and `hil/host` know of a laboratory by `lab/access` alone, and beside the service nothing else opens a board: `layers/` `who_works_on_a_board_knows_of_the_laboratory_by_the_way_to_it_alone`, `lab_service_boundary.rs` `a_board_is_opened_by_the_service_and_by_the_way_to_a_board_alone` | build |
 | | Lints: `wildcard_imports`, `enum_glob_use`, `macro_use_extern_crate`, `unused_macro_rules`, `unexpected_cfgs` | build |

@@ -54,7 +54,7 @@ pub enum Start {
 /// The program that asks.
 #[derive(Clone)]
 pub struct Program {
-    pub parent: oer_os_process::Parent,
+    pub parent: oer_host_os_process::Parent,
     /// The checkout, with the chips' profiles.
     pub root: PathBuf,
     /// What its lines begin with.

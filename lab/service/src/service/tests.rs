@@ -4,9 +4,9 @@
 use std::sync::atomic::AtomicU64;
 
 use super::*;
+use oer_host_os_clock::VirtualTime;
+use oer_host_os_files::{Errno, Fault, FileSystem as _, Memory};
 use oer_lab_client::client::{Client, Ended, Event, ROUTE_BUDGET, Waited};
-use oer_os_clock::VirtualTime;
-use oer_os_files::{Errno, Fault, FileSystem as _, Memory};
 
 const A: &str = "02:00:00:00:00:0a";
 
@@ -1016,7 +1016,7 @@ fn a_recovery_past_its_deadline_leaves_the_board_unavailable_and_untouched() {
     });
     assert_eq!(
         (&*time as &dyn WaitClock).now(),
-        start.saturating_add(oer_os_clock::span(RECOVERY_DEADLINE))
+        start.saturating_add(oer_host_os_clock::span(RECOVERY_DEADLINE))
     );
     let mut person = client(&service);
     let refused = person.return_resource(&board(A)).unwrap_err();
@@ -1036,7 +1036,7 @@ fn a_grant_the_service_cannot_record_is_refused() {
     // The state's file refuses its write, as the kernel refuses a file the
     // service may not write.
     fs.fail(
-        oer_os_files::Operation::Create,
+        oer_host_os_files::Operation::Create,
         Fault::Refuse(Errno::ACCESS),
     );
     let refused = client(&service).acquire(request("ann"), &mut |_| {});

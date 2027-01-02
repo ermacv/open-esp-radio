@@ -74,7 +74,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + S
 /// What a check of one of an image's ELF files reads.
 pub struct CheckInput<'a> {
     /// The file system the image, its inputs and its reports are in.
-    pub fs: &'a dyn oer_os_files::FileSystem,
+    pub fs: &'a dyn oer_host_os_files::FileSystem,
     /// The tree the image is built from.
     pub root: &'a Path,
     pub profile: &'a Profile,
@@ -157,7 +157,11 @@ impl CheckOutcome {
 
     /// Write each part's text report into `output` in `fs`, in the parts'
     /// order.
-    pub(crate) fn write(&self, fs: &dyn oer_os_files::FileSystem, output: &Path) -> Result<()> {
+    pub(crate) fn write(
+        &self,
+        fs: &dyn oer_host_os_files::FileSystem,
+        output: &Path,
+    ) -> Result<()> {
         for part in &self.parts {
             crate::write_over(fs, output.join(part.file()), part.render())?;
         }
@@ -332,8 +336,8 @@ const AUDIT: &str = "audit";
 /// `root`, fetched under `parent` when the store lacks it; none for a chip
 /// without one.
 fn rom_code(
-    parent: oer_os_process::Parent,
-    fs: &dyn oer_os_files::FileSystem,
+    parent: oer_host_os_process::Parent,
+    fs: &dyn oer_host_os_files::FileSystem,
     root: &Path,
     profile: &Profile,
 ) -> Result<Vec<oer_build_chip_facts::Region>> {
@@ -727,7 +731,7 @@ impl Gates {
     /// contract, never "not applicable".
     pub fn runtime(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let outcome = self.runtime_parts(parent, input)?;
@@ -738,7 +742,7 @@ impl Gates {
     /// The runtime's checks, their parts kept and no report written.
     fn runtime_parts(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let mut laps = oer_build_image_report::steps::Laps::start(input.clock);
@@ -1086,7 +1090,7 @@ impl Gates {
     /// Check a staged boot's bootstrap ELF.
     pub fn bootstrap(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let outcome = self.bootstrap_parts(parent, input)?;
@@ -1097,7 +1101,7 @@ impl Gates {
     /// The bootstrap's checks, their parts kept and no report written.
     fn bootstrap_parts(
         &self,
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         input: &CheckInput<'_>,
     ) -> Result<CheckOutcome> {
         let mut laps = oer_build_image_report::steps::Laps::start(input.clock);
@@ -1290,7 +1294,7 @@ impl Gates {
 /// `std::fs::write` makes: a new file, or the one already there emptied and
 /// written. A directory under the name is refused.
 pub(crate) fn write_over(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     path: impl AsRef<Path>,
     bytes: impl AsRef<[u8]>,
 ) -> Result<()> {
@@ -1298,12 +1302,13 @@ pub(crate) fn write_over(
     let named = |error: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> {
         format!("{}: {error}", path.display()).into()
     };
-    oer_os_files::write(fs, path, bytes.as_ref(), oer_os_files::NEW_FILE_MODE).map_err(named)
+    oer_host_os_files::write(fs, path, bytes.as_ref(), oer_host_os_files::NEW_FILE_MODE)
+        .map_err(named)
 }
 
 #[cfg(test)]
 mod write_over_tests {
-    use oer_os_files::{FileSystem as _, Memory};
+    use oer_host_os_files::{FileSystem as _, Memory};
 
     #[test]
     fn a_report_written_again_replaces_the_last_build_s_and_a_new_one_is_created() {

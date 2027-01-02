@@ -275,7 +275,7 @@ fn every_layer_and_the_hardware_contexts_refuse_an_image_over_their_budget() {
         "",
     );
     let directory = Path::new(crate::stack::tests::POLICY_DIRECTORY);
-    let fs = oer_os_files::Memory::new();
+    let fs = oer_host_os_files::Memory::new();
     for (path, text) in oer_build_chip_facts::tracked::FILES {
         fs.put(&directory.join(path), text.as_bytes()).unwrap();
     }
@@ -352,9 +352,10 @@ fn every_layer_and_the_hardware_contexts_refuse_an_image_over_their_budget() {
         } else {
             "bootstrap-panics.txt"
         };
-        let text =
-            String::from_utf8(oer_os_files::FileSystem::read(&fs, &directory.join(name)).unwrap())
-                .unwrap();
+        let text = String::from_utf8(
+            oer_host_os_files::FileSystem::read(&fs, &directory.join(name)).unwrap(),
+        )
+        .unwrap();
         for layer in Layer::ALL {
             assert!(text.contains(&format!("{layer}\t1\t0")), "{text}");
         }

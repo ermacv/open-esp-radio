@@ -56,7 +56,7 @@ package gives the other a key to make it with, and nothing is `unsafe`
 | `oer/` | what an application may ask for; the build selects its chip | applications need more |
 | `examples/` | one application | |
 | **On the developer's computer** | | |
-| `os/` | this computer's system: its files, programs, serial ports, waits, a command line; see [os](../os/README.md) | we support another system |
+| `host-os/` | this computer's system: its files, programs, serial ports, waits, a command line; see [host-os](../host-os/README.md) | we support another system |
 | `analysis/` | binaries: ELF, RV32 decoding, lifting, value analysis, Blobray's command line over them. It names no vendor, no chip and nothing of this repository but `portable/` | a format or an instruction set grows |
 | `build/` | how an image is made of facts and code; see [build](../build/README.md) | the making changes |
 | `board/` | one board plugged into this computer: its identity, port, console, resets and flash; see [board](../board/README.md). No stand file, lease or hub | boards are reached in another way |
@@ -66,12 +66,12 @@ package gives the other a key to make it with, and nothing is `unsafe`
 | `hil/` | what is checked on hardware, both sides of a check side by side: images on `oer` (`images/`), probes on the composition itself (`probes/`), test-only service vocabularies (`services/`), what the images with a network have in common (`echo/`) and the numbers of that network, which `cargo passes` reads too (`plan/`), the HIL agent that probes and images mount (`agent/`), one host program per scenario (`scenarios/`) and what they run by on the host (`host/`: the link, the harness, the judge of a capture of the air and `cargo hil`) | we check something else |
 | `docs/` | cross-cutting documents; see the [index](README.md) | |
 
-The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `os`,
+The order: `portable`, `ip`, `protocols`, `soc`, `oer`, `examples`, `host-os`,
 `analysis`, `build`, `board`, `lab`, `hil`, `tools`. A package uses its own root
 and those before it; the chip's roots come first, so no code of a chip uses the
 computer's, nor does that of `hil/`, which stands late for its host side (its role
 refuses it). The computer's code may use a chip's: the host's side of the HIL its
-protocol, the comparison with the vendor our PHY. `os/` and `analysis/` stand on
+protocol, the comparison with the vendor our PHY. `host-os/` and `analysis/` stand on
 `portable/` alone, and `build/` uses no code of a chip but in tests that hold what
 it makes against that code. A package's tests keep the order
 too, so a test that joins two packages lies with the one that knows more; only
@@ -82,7 +82,7 @@ A build recipe (`build.rs`, `[build-dependencies]`) is another relation: it
 runs on the computer while a crate of the chip is built. It names packages of
 `build/` alone, compiles no crate of `soc/`, `protocols/`, `oer/`, `hil/` or
 `examples/`, and reaches nothing that opens a network or a vendor's file or starts
-a program (`build/pins/`, `build/image/esp-idf`, `os/process`).
+a program (`build/pins/`, `build/image/esp-idf`, `host-os/process`).
 
 Data is not run, so it lies with the thing it tells of: a chip's facts in
 `soc/`, a unit's in `ip/`, a stand's record of a fact beside that fact.

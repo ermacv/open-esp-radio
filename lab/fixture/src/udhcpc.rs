@@ -1,7 +1,7 @@
 //! The pinned BusyBox with its `udhcpc` applet alone, built without root or
 //! radio access. It is built in the checkout's `target/hil/udhcpc` and stands
 //! beside the runs of the LAB service, which starts it without a checkout.
-use oer_os_process::{self as process, Parent, Program, Stream};
+use oer_host_os_process::{self as process, Parent, Program, Stream};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -19,7 +19,7 @@ const URL: &str = "https://sources.buildroot.net/busybox/busybox-1.38.0.tar.bz2"
 /// # Errors
 /// The environment names no home.
 pub fn installed() -> Result<PathBuf> {
-    oer_os_files::xdg::path(oer_os_files::xdg::Base::Data, "udhcpc/busybox")
+    oer_host_os_files::xdg::path(oer_host_os_files::xdg::Base::Data, "udhcpc/busybox")
 }
 
 fn command(root: &Path, program: &str) -> Program {
@@ -29,7 +29,7 @@ fn command(root: &Path, program: &str) -> Program {
 }
 
 pub fn verify(bytes: &[u8]) -> Result<()> {
-    if oer_os_files::sha256_bytes(bytes) != SHA256 {
+    if oer_host_os_files::sha256_bytes(bytes) != SHA256 {
         return Err("BusyBox archive SHA-256 mismatch".into());
     }
     Ok(())
@@ -60,13 +60,13 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
     if !compiler.status.success() {
         return Err("cannot inspect udhcpc compiler".into());
     }
-    let inputs = serde_json::json!({"source":URL,"source_sha256":SHA256,"version":"1.38.0","config":std::str::from_utf8(&seed)?,"compiler":String::from_utf8(compiler.stdout)?,"builder_sha256":oer_os_files::sha256_bytes(include_bytes!("udhcpc.rs"))});
+    let inputs = serde_json::json!({"source":URL,"source_sha256":SHA256,"version":"1.38.0","config":std::str::from_utf8(&seed)?,"compiler":String::from_utf8(compiler.stdout)?,"builder_sha256":oer_host_os_files::sha256_bytes(include_bytes!("udhcpc.rs"))});
     let record = place.join("provenance.json");
     if let (Ok(bytes), Ok(old)) = (fs::read(&binary), fs::read(&record))
         && let Ok(old) = serde_json::from_slice::<serde_json::Value>(&old)
         && old.get("inputs") == Some(&inputs)
         && old.get("binary_sha256").and_then(serde_json::Value::as_str)
-            == Some(oer_os_files::sha256_bytes(&bytes).as_str())
+            == Some(oer_host_os_files::sha256_bytes(&bytes).as_str())
     {
         return Ok(());
     }
@@ -133,7 +133,7 @@ pub fn build(parent: Parent, root: &Path) -> Result<()> {
         return Err("DHCP build must contain only udhcpc".into());
     }
     let bytes = fs::read(source.join("busybox"))?;
-    let provenance = serde_json::json!({"inputs":inputs,"binary_sha256":oer_os_files::sha256_bytes(&bytes),"applets":["udhcpc"]});
+    let provenance = serde_json::json!({"inputs":inputs,"binary_sha256":oer_host_os_files::sha256_bytes(&bytes),"applets":["udhcpc"]});
     // Each whole before it takes its place, the provenance last: a build cut
     // between them is done again.
     use std::os::unix::fs::PermissionsExt as _;

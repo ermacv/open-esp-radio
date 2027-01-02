@@ -685,7 +685,7 @@ name their stacks and pin their ROM inputs.
 ## Exclusion
 
 Build exclusion has one mechanism, the foundation's file lock
-(`oer_os_process::lock::FileLock`, shared or exclusive): one build at a
+(`oer_host_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
 build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build

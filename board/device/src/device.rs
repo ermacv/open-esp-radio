@@ -9,7 +9,7 @@
 
 use std::path::{Path, PathBuf};
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::Serialize;
 
 use crate::discovery as ports;
@@ -36,7 +36,7 @@ pub fn devices() -> crate::Result<Vec<Device>> {
         };
         devices.push(Device {
             port: ports::named(&port.port, &mac)?,
-            chip: known_chip(&oer_os_files::Host, &mac)?,
+            chip: known_chip(&oer_host_os_files::Host, &mac)?,
             mac,
         });
     }
@@ -92,7 +92,7 @@ fn chip_in(fs: &dyn FileSystem, record: &Path) -> Result<Option<String>, crate::
 
 fn chip_record(mac: &DeviceId) -> crate::Result<PathBuf> {
     Ok(
-        oer_os_files::xdg::path(oer_os_files::xdg::Base::Cache, "devices")?
+        oer_host_os_files::xdg::path(oer_host_os_files::xdg::Base::Cache, "devices")?
             .join(format!("{}.chip", mac.compact())),
     )
 }
@@ -108,16 +108,25 @@ pub fn remember_chip(fs: &dyn FileSystem, mac: &DeviceId, chip: &str) -> crate::
 /// the next write or probe of the board replaces.
 fn remember_in(fs: &dyn FileSystem, record: &Path, chip: &str) -> crate::Result<()> {
     if let Some(directory) = record.parent() {
-        oer_os_files::create_directories(fs, directory, oer_os_files::jsonl::Durability::Cached)?;
+        oer_host_os_files::create_directories(
+            fs,
+            directory,
+            oer_host_os_files::jsonl::Durability::Cached,
+        )?;
     }
-    oer_os_files::write(fs, record, chip.as_bytes(), oer_os_files::NEW_FILE_MODE)
-        .map_err(|error| format!("write {}: {error}", record.display()))?;
+    oer_host_os_files::write(
+        fs,
+        record,
+        chip.as_bytes(),
+        oer_host_os_files::NEW_FILE_MODE,
+    )
+    .map_err(|error| format!("write {}: {error}", record.display()))?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use oer_os_files::{Errno, Fault, Memory, Operation};
+    use oer_host_os_files::{Errno, Fault, Memory, Operation};
 
     use super::*;
 

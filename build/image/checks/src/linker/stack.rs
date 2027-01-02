@@ -45,7 +45,7 @@ fn hart_name(audit: &StackAudit, hart: u32) -> String {
 /// Write the runtime's stack report into `directory`, then [`select`]:
 /// a refusal leaves the report beside it.
 pub(super) fn report_and_select(
-    fs: &dyn oer_os_files::FileSystem,
+    fs: &dyn oer_host_os_files::FileSystem,
     directory: &std::path::Path,
     audit: &StackAudit,
     policy: &StackPolicy,
@@ -353,8 +353,8 @@ mod hart_tests {
 
         // The refusal leaves the report in the output directory.
         {
-            use oer_os_files::FileSystem as _;
-            let out = oer_os_files::Memory::new();
+            use oer_host_os_files::FileSystem as _;
+            let out = oer_host_os_files::Memory::new();
             let directory = std::path::Path::new("/out");
             out.create_dir(directory).unwrap();
             let error = report_and_select(&out, directory, &audit, &policy)

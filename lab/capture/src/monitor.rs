@@ -779,7 +779,7 @@ pub mod shell {
     /// `tcpdump` on the machine, its stream read by a [`Stream`].
     pub struct ShellProcess<M> {
         machine: M,
-        child: oer_os_process::owned::Child,
+        child: oer_host_os_process::owned::Child,
         stream: Stream,
         ready: mpsc::Receiver<()>,
         pid: Arc<Mutex<Option<u32>>>,
@@ -851,7 +851,7 @@ pub mod shell {
             let within = clock.remaining(until);
             let waited = self
                 .child
-                .wait_until(oer_os_process::deadline::Deadline::after(
+                .wait_until(oer_host_os_process::deadline::Deadline::after(
                     std::time::Instant::now(),
                     within,
                 ));

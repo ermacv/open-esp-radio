@@ -1,6 +1,6 @@
 # Host process ownership
 
-`oer-os-process` supplies the process lifecycle shared by repository commands and
+`oer-host-os-process` supplies the process lifecycle shared by repository commands and
 other host tools. It owns direct commands and their ordinary Unix process-group
 descendants. Callers own workload policy, arguments, evidence and resource limits.
 
@@ -135,8 +135,8 @@ A spawn takes a `Parent`, the proof that the process routes the stub. The
 call that routes it is the first of a `main` that spawns:
 
 ```rust
-fn main() -> oer_os_process::stub::Role<std::process::ExitCode> {
-    oer_os_process::route(|parent| tool(parent))
+fn main() -> oer_host_os_process::stub::Role<std::process::ExitCode> {
+    oer_host_os_process::route(|parent| tool(parent))
 }
 ```
 
@@ -253,5 +253,5 @@ within the 1 s settle after the kill, and `Killed` on a host too loaded
 for that.
 
 ```console
-cargo test -p oer-os-process
+cargo test -p oer-host-os-process
 ```

@@ -246,7 +246,10 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         ["hil", "images", _] => Role::HilImage,
         ["hil", "probes", _] | ["examples", ..] => Role::Image,
         ["hil", "scenarios" | "host", _]
-        | ["tools" | "build" | "analysis" | "board" | "lab" | "os", ..] => Role::Tool,
+        | [
+            "tools" | "build" | "analysis" | "board" | "lab" | "host-os",
+            ..,
+        ] => Role::Tool,
         _ => return None,
     })
 }
@@ -704,7 +707,7 @@ fn a_role_follows_from_the_path_alone() {
             Some(Role::Platform),
         ),
         ("portable/time/model", Some(Role::TestSupport)),
-        ("os/process", Some(Role::Tool)),
+        ("host-os/process", Some(Role::Tool)),
         // A folder no rule knows gives no role, whatever its last word is.
         ("soc/espressif/esp32s31/new/driver", None),
         ("portable/new/wire", None),

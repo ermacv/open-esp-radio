@@ -1,6 +1,6 @@
 # Host files
 
-`oer-os-files` owns the file primitives every repository tool shares.
+`oer-host-os-files` owns the file primitives every repository tool shares.
 Each one that touches a file takes the file system as a value its caller
 passes (`FileSystem`, object-safe, stateless, answering the kernel's
 `io::Error`; `kind` answers what a path names, through a symbolic link,
@@ -57,5 +57,5 @@ It depends only on `serde`, `serde_json`, `sha2` and `rustix`, whose error
 numbers `Memory` answers with.
 
 ```console
-cargo test -p oer-os-files
+cargo test -p oer-host-os-files
 ```

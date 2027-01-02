@@ -14,7 +14,7 @@ use std::{
 };
 
 use oer_build_repository_toolchain::Tool;
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 /// The checkout's root.
 pub fn root() -> PathBuf {

@@ -9,7 +9,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 
 /// What `path` names, through a symbolic link; `None` where nothing answers.
 fn kind(fs: &dyn FileSystem, path: &Path) -> Option<Kind> {

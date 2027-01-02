@@ -68,7 +68,7 @@ pub(super) struct Corpus {
 }
 
 pub(super) fn capture(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     chip: &str,
     output: &Path,
@@ -87,7 +87,7 @@ pub(super) fn capture(
         }
         inputs.push(Input {
             role: pin.id.clone(),
-            sha256: oer_os_files::sha256_bytes(&bytes),
+            sha256: oer_host_os_files::sha256_bytes(&bytes),
         });
         // An archive's members, or the one file of either kind (a pinned
         // ROM is an executable): each read at its symbols' places.
@@ -177,7 +177,7 @@ pub(super) fn capture(
     );
     command
         .stdout(fs::File::create(&path).map_err(|error| format!("{}: {error}", path.display()))?);
-    if !oer_os_process::owned::Child::spawn(parent, &mut command)?
+    if !oer_host_os_process::owned::Child::spawn(parent, &mut command)?
         .wait()?
         .success()
     {
