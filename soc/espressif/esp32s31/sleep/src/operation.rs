@@ -17,7 +17,6 @@ use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
 use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer::Enables, timer_group::ShutAlarm0},
-    power::sleep::{Depth, Sleep, SleepRegisters, SlowWaits},
     system::{
         boot::{BootClockTree, CpuProfile},
         radio_parts::RadioParts,
@@ -25,18 +24,18 @@ use oer_soc_espressif_esp32s31_hal::{
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reference160Open;
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply, Depth, SleepClocks};
+use oer_soc_espressif_esp32s31_ip_rtc_timer_block::SlowClock;
 use oer_soc_espressif_family_boot::{
     slow_clock::SlowClockFailure,
     wait::{BootDeadline, WaitFailure},
-};
-use oer_soc_espressif_family_drivers_pmu::sleep::{
-    self as asleep, SleepClocks, SleepError, SleepRequest, Slept, SlowClock,
 };
 
 use crate::{
     Other, Piece, SLOW_CLOCK, TRIES, missed,
     psram::{Lent, Psram},
+    request::{self as asleep, SleepError, SleepRequest, Slept},
+    words::{Sleep, SleepRegisters, SlowWaits},
 };
 
 /// What a sleep stops and gives back. See the README for what each shows.
