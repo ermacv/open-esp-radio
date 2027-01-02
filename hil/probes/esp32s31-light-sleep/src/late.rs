@@ -57,7 +57,7 @@ impl Late {
             let span = RATE.at(Duration::from_millis(ms)).count();
             let at = self.clock.count().count().saturating_add(span);
             self.target.load(Count::new(at));
-            // The first load of a start may raise at once, 2 us behind it: that is the load's, and not the alarm's.
+            // The first load of a start may raise at once, 2 us behind it (HW_S31_SYSTIMER_FIRST_LOAD_20270102): that is the load's, and not the alarm's.
             let settled = self.clock.count().count().saturating_add(SETTLES.count());
             while self.clock.count().count() < settled {}
             CAME.store(0, SeqCst);
