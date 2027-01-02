@@ -215,7 +215,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let radio::Parts {
         session,
         controller,
-        mut controller_ends,
+        controller_ends,
         curve,
         handles,
         secrets,
@@ -280,7 +280,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     pinned!(curves = curve.run(clocks.ecc, curve_timer));
     let on_hart = hart.on_hart();
     match runs(
-        (session, (controller, &mut controller_ends), curves),
+        (session, (controller, controller_ends), curves),
         (
             &mut engines,
             &mut Watched {
