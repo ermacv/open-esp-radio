@@ -5,6 +5,7 @@ use oer_portable_time_values::Instant;
 use crate::block::Pool;
 use crate::dhcp::server::Serves;
 use crate::dns::Looks;
+use crate::groups::Hears;
 use crate::places::Protection;
 use crate::serial::Serial;
 use crate::tcp::table::{Streams, Which};
@@ -26,7 +27,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// `grant`'s frame cannot go, since it fits no buffer or no link reaches its station:
     /// its work ends, a datagram as `outcome`, and nothing offers it again. As a commit, this end moves

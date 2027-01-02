@@ -6,6 +6,7 @@
 //! SOURCE: RFC 791, 3.2 (Addressing); RFC 4291, 2 (IPv6 Addressing).
 
 use oer_portable_values_wire::{Error, Reader};
+use oer_protocols_ieee802_wire::GroupAddress;
 
 /// An IPv4 address.
 ///
@@ -78,6 +79,45 @@ impl Ipv4Address {
     }
 }
 
+/// The IPv4 address of a group of hosts.
+///
+/// SOURCE: RFC 1112, 4: 224.0.0.0 to 239.255.255.255, whose first four bits are 1110.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Ipv4Group(Ipv4Address);
+
+oer_portable_values_wire::bitfield! {
+    /// What tells a group, and what of it its station address has.
+    /// SOURCE: RFC 1112, 4 and 6.4.
+    struct GroupNumber[4] (big) {
+        /// The high seven of the 23 bits that the station address has; two whole octets follow them.
+        second, with_second: (u8) = 16..23;
+        class, with_class: (u8) = 28..32;
+    }
+}
+
+impl Ipv4Group {
+    /// `None`: `address` is no group's.
+    pub const fn new(address: Ipv4Address) -> Option<Self> {
+        match GroupNumber::from_bytes(address.0).class().get() {
+            0b1110 => Some(Self(address)),
+            _ => None,
+        }
+    }
+
+    pub const fn address(self) -> Ipv4Address {
+        self.0
+    }
+
+    /// The station address that a frame to this group has: 01-00-5E and the low 23 bits. 32 groups have the same.
+    ///
+    /// SOURCE: RFC 1112, 6.4.
+    pub const fn station(self) -> GroupAddress {
+        let second = GroupNumber::from_bytes(self.0.0).second();
+        let [_, _, third, last] = self.0.0;
+        GroupAddress::of_iana([second.get(), third, last])
+    }
+}
+
 /// An IPv6 address.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[repr(transparent)]
@@ -109,6 +149,7 @@ impl Ipv6Address {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use oer_protocols_ieee802_wire::Eui48;
 
     #[test]
     fn an_address_is_its_octets_and_their_number() {
@@ -139,5 +180,19 @@ mod tests {
         assert_eq!(address.octets(), expected);
         assert!(Ipv4Address::read(&mut Reader::new(&octets[..3])).is_err());
         assert!(Ipv6Address::read(&mut Reader::new(&octets[..15])).is_err());
+    }
+
+    /// RFC 1112, 4 and 6.4: the class has four bits, and nine bits of a group are not in its station address.
+    #[test]
+    fn a_group_has_its_station_address_and_shares_it_with_others() {
+        let station = |address| Some(Ipv4Group::new(Ipv4Address::new(address))?.station().get());
+        let of = |last: [u8; 3]| Some(Eui48::new([0x01, 0, 0x5E, last[0], last[1], last[2]]));
+        assert_eq!(station([224, 0, 0, 0]), of([0, 0, 0]));
+        assert_eq!(station([224, 0, 0, 251]), of([0, 0, 251]));
+        assert_eq!(station([239, 128, 0, 251]), of([0, 0, 251]));
+        assert_eq!(station([239, 255, 255, 255]), of([0x7F, 255, 255]));
+        assert_eq!(station([223, 255, 255, 255]), None);
+        assert_eq!(station([240, 0, 0, 0]), None);
+        assert_eq!(station([255, 255, 255, 255]), None);
     }
 }

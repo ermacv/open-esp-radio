@@ -24,6 +24,7 @@ use oer_protocols_network_wire::transport::Ports;
 
 use crate::block::{CoreBrand, Tag};
 use crate::dhcp::{DNS_SERVERS, Servers};
+use crate::groups::NoGroups;
 use crate::interface::{Ipv4, is_unicast};
 use crate::serial::{Serial, Serials};
 use crate::tcp::Secret;
@@ -295,6 +296,7 @@ impl<B> CoreBrand<B> {
                 brand,
                 serial,
                 names,
+                groups: NoGroups,
             },
             askers,
         )

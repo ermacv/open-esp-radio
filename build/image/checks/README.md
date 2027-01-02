@@ -359,8 +359,15 @@ address that stays, and what ends the loop. `pause`, which is
 | The loop | An address behind the cache | Its own stack, or one that is not read | An address in SRAM or of a device |
 | --- | --- | --- | --- |
 | waits: only what it reads, or the clock, ends it | refused | refused | lawful |
-| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table | lawful, in the report | lawful |
+| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table, or a load that is proven to read eight times at the most | lawful, in the report | lawful |
 | settles: it ends once two reads agree, as an atomic update | lawful | lawful, in the report | lawful |
+
+**How often a loop that counts reads** is proven where one register counts it: one instruction of the loop
+adds a constant to it, it begins with a constant, and one branch on every way round compares it with a constant. A walk over
+three groups is such a loop: where they are stored already it stores nothing, and reads the same words at each turn.
+The report says `counts to 3 at the most`. Eight are let pass (`FEW` of `polls.rs`, with its reason in cycles of the
+other hart's miss). A loop whose count begins with an argument, that may step past its bound, or that is made anew
+with nothing stored between has no such proof and is refused as before.
 
 A probe whose loop is the subject names the function,
 `[package.metadata.open-radio] cached-polls`; no other package may, and a name that no
