@@ -17,6 +17,8 @@ const SEGMENT: usize = 100;
 const TRIP: u32 = 100;
 /// How long a lone segment's acknowledgement may be delayed besides.
 const LONE: u32 = 200;
+/// Segments under way once a stream grew for two round trips: ten, and four more by each.
+const WARM: usize = 18;
 
 /// A connection of ours in ESTABLISHED, and where its stream stands.
 struct Stream<'b, 't, 'n> {
@@ -97,16 +99,16 @@ impl Stream<'_, '_, '_> {
         self.b.keeps(place(una), &kept);
     }
 
-    /// A round trip after round trip until `count` segments go at once, all
+    /// A round trip after round trip until [`WARM`] segments go at once, all
     /// before them acknowledged.
-    fn warms(&mut self, count: usize) {
+    fn warms(&mut self) {
         let mut passes = super::super::Passes::default();
         loop {
             passes.one();
             self.fills();
             let sent = self.goes();
-            if sent.len() >= count {
-                assert_eq!(sent, (0..sent.len()).collect::<Vec<_>>());
+            if sent.len() >= WARM {
+                assert_eq!(sent, (0..WARM).collect::<Vec<_>>());
                 return;
             }
             self.b.now += TRIP;
@@ -141,18 +143,18 @@ impl Stream<'_, '_, '_> {
 #[test]
 fn a_gap_goes_again_and_nothing_else() {
     stream(Permits::Sacks, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         // Each that arrives lets one more go: limited transmit.
         s.keeps(0, &[(1, 2)]);
-        assert_eq!(s.goes(), [16]);
+        assert_eq!(s.goes(), [WARM]);
         s.keeps(0, &[(1, 3)]);
-        assert_eq!(s.goes(), [17]);
+        assert_eq!(s.goes(), [WARM + 1]);
         s.keeps(0, &[(1, 4)]);
         assert_eq!(s.goes(), [0], "the gap, once");
-        let mut sent = 18;
+        let mut sent = WARM + 2;
         let mut new = 0;
-        for kept in 5..=16 {
+        for kept in 5..=WARM {
             s.b.now += 1;
             s.keeps(0, &[(1, kept)]);
             let went = s.goes();
@@ -160,13 +162,13 @@ fn a_gap_goes_again_and_nothing_else() {
             sent += went.len();
             new += went.len();
         }
-        assert!((5..=6).contains(&new), "half of what arrived: {new}");
+        assert!((6..=7).contains(&new), "half of what arrived: {new}");
         s.b.now += TRIP;
         s.keeps(sent, &[]);
         assert_eq!(s.acknowledged(), sent * SEGMENT);
         s.una += sent * SEGMENT;
         s.fills();
-        assert_eq!(s.goes().len(), 8, "half the window of before");
+        assert_eq!(s.goes().len(), WARM / 2, "half the window of before");
     });
 }
 
@@ -217,9 +219,9 @@ fn a_first_flight_that_is_lost_is_found_by_its_probe() {
 fn a_probe_carries_what_is_new_and_goes_once() {
     stream(Permits::Sacks, |s| {
         s.gives(12 * SEGMENT);
-        assert_eq!(s.goes(), [0, 1, 2, 3]);
+        assert_eq!(s.goes(), (0..10).collect::<Vec<_>>());
         let first = s.within(2 * TRIP);
-        assert_eq!(first, [(2 * TRIP, 4)]);
+        assert_eq!(first, [(2 * TRIP, 10)]);
         // No answer: from here on the timer, a second after the probe.
         assert_eq!(s.within(999), []);
         assert_eq!(s.within(1), [(1, 0)]);
@@ -244,10 +246,11 @@ fn a_probe_keeps_within_the_peers_window() {
 fn a_lone_segment_is_probed_later_and_its_loss_counts() {
     for lost in [true, false] {
         stream(Permits::Sacks, |s| {
-            s.warms(16);
+            s.warms();
             s.b.now += TRIP;
-            s.keeps(16, &[]);
-            s.una += 16 * SEGMENT;
+            s.keeps(WARM, &[]);
+            s.una += WARM * SEGMENT;
+            s.gives(SEGMENT - s.given % SEGMENT);
             // What is given already goes, and is acknowledged.
             let sent = s.goes().len();
             s.b.now += TRIP;
@@ -259,8 +262,7 @@ fn a_lone_segment_is_probed_later_and_its_loss_counts() {
                 s.keeps(sent, &[]);
                 s.una += sent * SEGMENT;
             }
-            let rest = s.given - s.una;
-            s.gives(SEGMENT - rest);
+            s.gives(SEGMENT);
             assert_eq!(s.goes(), [0]);
             let probe = s.within(2 * TRIP + LONE);
             assert_eq!(probe, [(2 * TRIP + LONE, 0)]);
@@ -281,7 +283,7 @@ fn a_lone_segment_is_probed_later_and_its_loss_counts() {
             if lost {
                 assert_eq!(window, 2, "the least there is");
             } else {
-                assert!(window > 16, "{window}");
+                assert!(window > WARM, "{window}");
             }
         });
     }
@@ -323,10 +325,10 @@ fn the_timer_takes_the_young_for_lost_only_later() {
 #[test]
 fn a_late_segment_is_waited_for() {
     stream(Permits::Sacks, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         s.keeps(0, &[(1, 2)]);
-        assert_eq!(s.goes(), [16]);
+        assert_eq!(s.goes(), [WARM]);
         // It came within the quarter.
         assert_eq!(s.within(TRIP / 4 - 1), []);
         s.keeps(2, &[]);
@@ -372,10 +374,10 @@ fn a_peer_that_takes_back_is_survived() {
 #[test]
 fn a_block_of_nothing_says_nothing() {
     stream(Permits::Sacks, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         let base = s.una;
-        for (from, to) in [(1600, 1900), (1500, 1601), (0, 0), (500, 400), (150, 190)] {
+        for (from, to) in [(1800, 2100), (1700, 1801), (0, 0), (500, 400), (150, 190)] {
             for _ in 0..4 {
                 s.b.keeps(base, &[(base + from, base + to)]);
                 assert_eq!(s.goes(), [], "{from}..{to}");
@@ -390,15 +392,15 @@ fn a_block_of_nothing_says_nothing() {
 #[test]
 fn copies_tell_a_peer_without_blocks_of_a_loss() {
     stream(Permits::None, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         s.keeps(0, &[]);
-        assert_eq!(s.goes(), [16]);
+        assert_eq!(s.goes(), [WARM]);
         s.keeps(0, &[]);
-        assert_eq!(s.goes(), [17]);
+        assert_eq!(s.goes(), [WARM + 1]);
         s.keeps(0, &[]);
         assert_eq!(s.goes(), [0]);
-        let mut sent = 18;
+        let mut sent = WARM + 2;
         for _ in 0..12 {
             s.keeps(0, &[]);
             let went = s.goes();
@@ -411,8 +413,8 @@ fn copies_tell_a_peer_without_blocks_of_a_loss() {
         assert_eq!(s.goes()[0], 9);
         // And everything up to where the loss was told of.
         s.b.now += TRIP;
-        s.keeps(18, &[]);
-        assert!(!s.goes().contains(&18));
+        s.keeps(WARM + 2, &[]);
+        assert!(!s.goes().contains(&(WARM + 2)));
         s.b.now += TRIP;
         s.keeps(sent, &[]);
         assert_eq!(s.acknowledged(), sent * SEGMENT);
@@ -424,7 +426,7 @@ fn copies_tell_a_peer_without_blocks_of_a_loss() {
 #[test]
 fn only_a_bare_copy_counts() {
     stream(Permits::None, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         for _ in 0..4 {
             s.b.says(b"text");
@@ -437,7 +439,7 @@ fn only_a_bare_copy_counts() {
         s.keeps(0, &[]);
         s.b.says(b"text");
         s.keeps(0, &[]);
-        assert_eq!(s.goes(), [16, 17]);
+        assert_eq!(s.goes(), [WARM, WARM + 1]);
         s.keeps(0, &[]);
         assert_eq!(s.goes(), [0]);
     });
@@ -484,7 +486,7 @@ fn copies_after_the_timer_tell_nothing() {
 #[test]
 fn copies_without_end_open_no_window() {
     stream(Permits::None, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         let mut went = 0;
         for _ in 0..500 {
@@ -500,7 +502,7 @@ fn copies_without_end_open_no_window() {
 #[test]
 fn a_loss_that_is_mended_is_no_delay() {
     stream(Permits::Sacks, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         s.keeps(0, &[(1, 4)]);
         s.goes();
@@ -519,7 +521,7 @@ fn a_loss_that_is_mended_is_no_delay() {
 #[test]
 fn a_repeat_that_is_lost_is_found_by_the_next() {
     stream(Permits::Sacks, |s| {
-        s.warms(16);
+        s.warms();
         s.b.now += TRIP;
         let mut sent = Vec::new();
         for kept in 4..=10 {
@@ -574,7 +576,7 @@ fn the_ends_of_a_short_flight_go_again_without_the_timer() {
 fn a_copy_that_was_told_of_makes_it_wait_longer() {
     for told in [true, false] {
         stream(Permits::Sacks, |s| {
-            s.warms(16);
+            s.warms();
             s.b.now += TRIP;
             s.keeps(0, &[(1, 4)]);
             assert_eq!(s.goes()[0], 0);
@@ -635,11 +637,11 @@ fn as_many_segments_are_under_way_as_there_are_records() {
 fn a_window_that_closes_is_no_loss() {
     for permits in [Permits::Sacks, Permits::None] {
         stream(permits, |s| {
-            s.warms(16);
+            s.warms();
             s.b.now += TRIP;
             s.b.window = 0;
-            s.keeps(16, &[]);
-            s.una += 16 * SEGMENT;
+            s.keeps(WARM, &[]);
+            s.una += WARM * SEGMENT;
             assert_eq!(s.goes(), []);
             for _ in 0..4 {
                 let (_, probe) = s.b.next_sent();
@@ -651,7 +653,7 @@ fn a_window_that_closes_is_no_loss() {
             s.keeps(0, &[]);
             let sent = s.goes();
             // Nothing went for longer than the timer: RFC 5681, 4.1.
-            assert_eq!(sent, [0, 1, 2, 3]);
+            assert_eq!(sent, (0..10).collect::<Vec<_>>());
         });
     }
 }
@@ -661,7 +663,7 @@ fn a_window_that_closes_is_no_loss() {
 fn a_repeat_the_port_refuses_goes_later() {
     for permits in [Permits::Sacks, Permits::None] {
         stream(permits, |s| {
-            s.warms(16);
+            s.warms();
             s.b.now += TRIP;
             s.b.net
                 .port_mut()

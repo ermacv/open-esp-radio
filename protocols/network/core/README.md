@@ -553,7 +553,7 @@ says of it.
 | `BLOCKS`, `CELLS` | blocks given and not acknowledged, and blocks of the window: "How fast a long way is", below |
 
 What an RFC gives with a clause is a constant at its site: 1 s and 60 s for the
-retransmission timeout, three segments for the first window, 500 ms between two
+retransmission timeout, ten segments for the first window, 500 ms between two
 challenges.
 
 A connection's place takes about 580 octets, a handle for each of its blocks and 16 for
@@ -609,6 +609,9 @@ Each is signed at its site with its reason.
 - The time to live is 64 and no setting (MUST-49).
 - There are no source routes (MUST-51 to MUST-53).
 - One acknowledgement a turn, where SHLD-19 has one for each second segment.
+- A stream begins with ten segments (RFC 6928) and grows by up to four for an
+  acknowledgement, where RFC 5681 has three and one. A beginning that lost some is
+  followed by careful ones.
 
 ### The stores
 
