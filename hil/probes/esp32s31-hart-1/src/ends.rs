@@ -1,7 +1,7 @@
 //! What the probe's fatal paths go over: the chip's platform, which may fail inside.
 
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use oer_soc_espressif_esp32s31_hal::system::{cores::StopError, platform::Port};
+use oer_soc_espressif_esp32s31_platform::{Port, cores::StopError};
 use oer_soc_espressif_family_contracts_platform::{AwaitWatchdog, Hart, InvalidHart, Platform};
 use oer_soc_espressif_family_interrupt_table::Unserved;
 

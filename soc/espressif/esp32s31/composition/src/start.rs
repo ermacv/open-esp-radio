@@ -44,20 +44,19 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
         bus_monitor::BusMonitor,
         reset_cause::ResetCauses,
-        software_interrupt::{FromCpu0, FromCpu0Irq, WakeLine},
-        system_timer::{
-            Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2,
-            SystimerCounter,
-        },
+        system_timer::{Alarm, Enables, Started, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2},
     },
-    system::{
-        cores::Cores,
-        platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
-        root::{
-            Cpu0Line, Gate, HandedOver, Hardware, Hart1Parts, Kept, PlatformParts,
-            Root as ChipRoot, SystemTimerParts,
-        },
+    system::root::{
+        Gate, HandedOver, Hardware, Hart1Parts, Kept, PlatformParts, Root as ChipRoot,
+        SystemTimerParts,
     },
+};
+use oer_soc_espressif_esp32s31_platform::{
+    BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port,
+    cores::Cores,
+    counter::SystimerCounter,
+    rights::Cpu0Line,
+    software_interrupt::{FromCpu0, FromCpu0Irq, WakeLine},
 };
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
@@ -609,7 +608,7 @@ impl From<Hart1Failure> for StartFault {
 /// What [`entry!`](crate::entry) calls below the program.
 #[doc(hidden)]
 pub mod __entry {
-    pub use oer_soc_espressif_esp32s31_hal::system::platform::Port;
+    pub use oer_soc_espressif_esp32s31_platform::Port;
     pub use oer_soc_espressif_family_platform_runtime::{Handoff, entry};
 }
 

@@ -6,8 +6,8 @@ use oer_soc_espressif_esp32s31_pac::ownership::{
 };
 use oer_soc_espressif_family_contracts_platform::HartLine;
 
-use super::rights::Cpu0Line;
-use crate::peripherals::software_interrupt::{
+use oer_soc_espressif_esp32s31_platform::rights::Cpu0Line;
+use oer_soc_espressif_esp32s31_platform::software_interrupt::{
     FromCpu0, FromCpu0Irq, FromCpu2, FromCpu2Irq, FromCpu3, FromCpu3Irq, WakeLine,
 };
 
@@ -36,7 +36,7 @@ impl SoftwareInterrupts {
         let (line3, irq3) = FromCpu3::new(three.from_cpu3);
         Self {
             line0: HartLine {
-                line: WakeLine(line0),
+                line: WakeLine::new(line0),
                 right,
             },
             irq0,

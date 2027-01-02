@@ -13,12 +13,15 @@ use oer_soc_espressif_esp32s31_drivers_flash as flash;
 use oer_soc_espressif_esp32s31_drivers_psram as psram;
 use oer_soc_espressif_esp32s31_drivers_watchdog as watchdog;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{system_timer::SystimerCounter, usb_serial_jtag},
-    system::boot,
-    system::root::{CoreVoltageParts, MainWatchdog0},
+    peripherals::usb_serial_jtag,
+    system::{
+        boot,
+        root::{CoreVoltageParts, MainWatchdog0},
+    },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
+use oer_soc_espressif_esp32s31_platform::counter::SystimerCounter;
 use oer_soc_espressif_family_boot::boot_clock::BootClock;
 use oer_soc_espressif_family_boot::psram::SensorCode;
 use oer_soc_espressif_family_boot::{BootFailure, wait::BootDeadline};

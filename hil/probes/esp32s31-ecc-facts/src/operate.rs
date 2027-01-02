@@ -13,7 +13,7 @@ use oer_portable_time_values::Duration;
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_composition::crypto::{EccEngine, EccStop, RawStatus};
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 use crate::image::{EccDone, Told};
 

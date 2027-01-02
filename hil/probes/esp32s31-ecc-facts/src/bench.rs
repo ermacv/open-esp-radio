@@ -24,7 +24,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{
     ModBase, SecurityMode, Supplied as _, Supply as _, VerificationResult, WorkMode,
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::sha::ShaPolled;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 use crate::clocks::{self, source};
 use crate::image::{EccDone, Told};

@@ -35,13 +35,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        system_timer::SystimerAlarm1,
-        timer_group::{AlarmInterrupt, Group0},
-    },
-    system::{cores::Cores, platform::LinePend},
+use oer_soc_espressif_esp32s31_hal::peripherals::{
+    system_timer::SystimerAlarm1,
+    timer_group::{AlarmInterrupt, Group0},
 };
+use oer_soc_espressif_esp32s31_platform::{LinePend, cores::Cores};
 use oer_soc_espressif_family_interrupt_table::{Here, Leaves, Pend, TaskPart, WithPend};
 use oer_soc_espressif_family_platform_executor::{
     LevelNotify, LevelTimer, OwnLevel, Root, Waits, level,
@@ -57,7 +55,7 @@ use crate::radio::{self, Identity, PortParts};
 use crate::run::{self, Around};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; data_plane: 2; radio: 4; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     data: DataTask = TaskPart => DataLevel, line 17, context data_plane, hart 0, Task;

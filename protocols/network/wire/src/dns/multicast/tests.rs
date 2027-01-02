@@ -70,6 +70,11 @@ fn message_of(records: &[Record<'_>]) -> Vec<u8> {
     })
 }
 
+/// Whether `told` is this record, by its name too.
+fn says(told: &Told<'_>, record: &Record<'_>) -> bool {
+    told.is_of(&Sought::of(record.name)) && told.says(record)
+}
+
 /// RFC 6762, 8.1, 8.2, 18: a question for all there is of the name, by which the asker takes an answer alone, and what it
 /// would like to say behind it, whose name is a word of two octets.
 #[test]
@@ -135,7 +140,7 @@ fn what_is_told_is_read_again() {
     assert_eq!(read.records().count(), ALL.len());
     for (at, told) in read.records().enumerate() {
         for (of, record) in ALL.iter().enumerate() {
-            assert_eq!(told.says(record), at == of, "{at} {of}");
+            assert_eq!(says(&told, record), at == of, "{at} {of}");
         }
         assert_eq!(
             (told.section, told.life),
@@ -161,8 +166,8 @@ fn a_question_is_for_the_records_that_it_names() {
             panic!("one question");
         };
         (
-            ALL.map(|record| asked.is_answered_by(&record)),
-            asked.names(SERVICE),
+            ALL.map(|record| asked.names(&Sought::of(record.name)) && asked.asks_for(&record)),
+            asked.names(&Sought::of(SERVICE)),
             asked.answer,
         )
     };
@@ -193,8 +198,8 @@ fn a_dot_in_a_label_parts_nothing() {
     }]);
     let read = Message::parse(&message).unwrap();
     let told = read.records().next().unwrap();
-    assert!(told.is_of(LocalName::Service(label("A.B"), PAGES)));
-    assert!(!told.is_of(LocalName::Service(label("a"), PAGES)));
+    assert!(told.is_of(&Sought::of(LocalName::Service(label("A.B"), PAGES))));
+    assert!(!told.is_of(&Sought::of(LocalName::Service(label("a"), PAGES))));
     // No text at all is one empty text.
     assert_eq!(message[message.len() - 3..], [0, 1, 0]);
 }
@@ -337,7 +342,7 @@ fn a_record_of_another_kind_is_passed_over() {
         .extend(b"\x04lamp\x05local\x00\x00\x01\x80\x01\xFF\xFF\xFF\xFF\x00\x04\xC0\x00\x02\x01");
     let read = Message::parse(&message).unwrap();
     let told = read.records().nth(1).unwrap();
-    assert!(told.says(&ADDRESS));
+    assert!(says(&told, &ADDRESS));
     // RFC 2181, 8.
     assert_eq!(told.life, Life::GONE);
 }
@@ -353,4 +358,49 @@ fn what_a_program_names_is_checked() {
     let long = core::str::from_utf8(&long).unwrap();
     assert!(Texts::new(&[long]).is_none());
     assert!(Texts::new(&[&long[..200], &long[..200]]).is_none());
+}
+
+/// A list of sixty services that its asker knows is read whole; questions that all lead to one long name, and names that lead
+/// through each other, are let go: no message is walked for longer than it is worth.
+#[test]
+fn a_message_that_was_made_to_be_walked_is_not_read() {
+    let names: Vec<_> = (0..60).map(|nth| std::format!("Light {nth}")).collect();
+    let known = letter(Readers::Hosts, Purpose::Asks, |letter| {
+        letter.ask(LocalName::Kind(PAGES), Answer::ToAll).unwrap();
+        for name in &names {
+            let data = Data::There(LocalName::Service(label(name), PAGES));
+            letter
+                .tell(
+                    Section::Answers,
+                    &Record { data, ..THERE },
+                    Life::OF_ANOTHER,
+                )
+                .unwrap();
+        }
+    });
+    assert!(known.len() > 1_400);
+    assert_eq!(Message::parse(&known).unwrap().records().count(), 60);
+
+    let walked = |name: &[u8], count: u16, next: fn(u16) -> u16| {
+        let mut message = vec![0; 12];
+        message.extend(name);
+        message.extend([0, 1, 0, 1]);
+        for nth in 0..count {
+            message.extend((0xC000 | next(nth)).to_be_bytes());
+            message.extend([0, 1, 0, 1]);
+        }
+        message[4..6].copy_from_slice(&(count + 1).to_be_bytes());
+        Message::parse(&message).is_ok()
+    };
+    let long: Vec<u8> = [[63; 64], [63; 64], [63; 64]]
+        .concat()
+        .into_iter()
+        .chain([0])
+        .collect();
+    assert!(walked(&long, 4, |_| 12));
+    assert!(!walked(&long, 100, |_| 12));
+    // Each leads to the one before it.
+    let next = |nth| if nth == 0 { 12 } else { 21 + 6 * (nth - 1) };
+    assert!(walked(b"\x03ab.\x00", 20, next));
+    assert!(!walked(b"\x03ab.\x00", 200, next));
 }

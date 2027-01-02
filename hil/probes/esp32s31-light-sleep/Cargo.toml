@@ -28,6 +28,7 @@ oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../../../soc/es
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-sleep = { path = "../../../soc/espressif/esp32s31/sleep" }
+oer-soc-espressif-esp32s31-platform = { path = "../../../soc/espressif/esp32s31/platform" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../soc/espressif/esp32s31/ip/pmu/block" }

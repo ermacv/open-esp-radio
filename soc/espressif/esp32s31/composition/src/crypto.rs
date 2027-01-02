@@ -16,7 +16,7 @@ use oer_soc_espressif_esp32s31_hal::peripherals::aes::{AesPolled, AesSupply};
 use oer_soc_espressif_esp32s31_hal::peripherals::crypto_clocks::{AesClock, ShaClock};
 use oer_soc_espressif_esp32s31_hal::peripherals::ecc::{Done, EccPlacement, EccSupply, Right};
 use oer_soc_espressif_esp32s31_hal::peripherals::sha::{ShaPolled, ShaSupply};
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::{
     Entry, Holds, Leaves, Line, LineByte, Open, WithPend,
 };

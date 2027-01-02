@@ -1,33 +1,28 @@
 //! The family platform contracts on this chip (`oer-soc-espressif-family-contracts-platform`),
 //! implemented by [`Port`]: the early console writer, the fatal path
-//! ([`crate::system::cores`]: the mask and its proof, the stop of the other hart and
+//! ([`crate::cores`]: the mask and its proof, the stop of the other hart and
 //! the software reset, and what is read of the interrupt blocks between them, [`observed`]), each hart's own software interrupt line with its source and
 //! its one right, the system timer's counter, and the debug read selected by a
 //! checked hart identity.
 
-use crate::system::root::rights::{ClockCounter, Cpu0Line, Cpu1Line, DebugStatus};
+use crate::rights::{ClockCounter, Cpu0Line, Cpu1Line, DebugStatus};
 use oer_portable_machine_mmio::{InterruptSource, SourceNumber};
 use oer_portable_memory_placement::{OnceValue, Right};
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
 use oer_soc_espressif_family_contracts_platform as port;
 
-use crate::peripherals::{
-    bus_monitor::Debugger,
-    software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq, WakeLine},
-    system_timer::SystimerCounter,
-};
-use crate::system::cores;
-use crate::system::platform::{Hart, observed};
+use crate::cores;
+use crate::counter::SystimerCounter;
+use crate::software_interrupt::{FromCpu0, FromCpu0Irq, FromCpu1, FromCpu1Irq, WakeLine};
+use crate::{Hart, observed};
+use oer_soc_espressif_esp32s31_ip_bus_monitor_block::Debugger;
 
 /// The chip's implementation of the family platform contracts.
 pub struct Port;
 
 /// The port's hart geometry is the PAC's: both come from the same facts.
 const _: () = {
-    if !port::BOOT_HART
-        .id()
-        .is(crate::system::platform::BOOT_HART.id())
-    {
+    if !port::BOOT_HART.id().is(crate::BOOT_HART.id()) {
         panic!("the port's boot hart is the PAC's");
     }
 };
@@ -47,7 +42,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 
 /// Publish the per-hart debug status for [`Port::debugger_connected`], from
 /// the root's partition.
-pub(crate) fn publish_debug_status(peripherals: DebugPeripherals, right: Right<DebugStatus>) {
+pub fn publish_debug_status(peripherals: DebugPeripherals, right: Right<DebugStatus>) {
     DEBUG
         .shared()
         .fill(right, Debugger::new(peripherals.debug_mode_status));
@@ -112,9 +107,9 @@ impl port::SecondaryStart for Port {
     const HART: oer_portable_machine_riscv::HartId = Self::OnHart::HART;
     type Permit = cores::LaunchPermit;
     type StartError = cores::CoresError;
-    type Interrupts = crate::system::platform::Hart1Grant;
+    type Interrupts = crate::Hart1Grant;
     type OnHart = oer_portable_machine_riscv::OnHart<1>;
-    type Controller = crate::system::platform::Hart1Controller;
+    type Controller = crate::Hart1Controller;
 
     #[inline(always)]
     fn release(
@@ -184,7 +179,7 @@ mod tests {
     fn every_port_hart_is_the_pac_hart_of_its_index() {
         for (port, pac) in oer_soc_espressif_family_contracts_platform::Hart::ALL
             .into_iter()
-            .zip(crate::system::platform::Hart::ALL)
+            .zip(crate::Hart::ALL)
         {
             assert_eq!(super::hart(port), pac);
             assert_eq!(super::port_hart(pac), port);
@@ -196,7 +191,7 @@ mod tests {
     fn nothing_is_observed_before_the_banks_are_published() {
         // The host test binary never splits the root's interrupt matrix.
         for hart in oer_soc_espressif_family_contracts_platform::Hart::ALL {
-            let pending = crate::system::platform::interrupt_controller::pending(super::hart(hart));
+            let pending = crate::interrupt_controller::pending(super::hart(hart));
             assert!(pending.iter().all(|word| *word == 0));
             assert!(!Port::debugger_connected(hart));
         }

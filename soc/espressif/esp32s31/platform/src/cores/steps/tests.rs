@@ -15,7 +15,7 @@ use super::{
     BOOT_HART, CoreControlRegisters, CoreState, Hart, Polls, STALL_POLLS, SecondaryHart, Stopped,
     Unconfirmed,
 };
-use crate::system::cores::tests::launch::entry;
+use crate::cores::tests::launch::entry;
 
 const SECOND: SecondaryHart = {
     let [hart] = Hart::SECONDARIES;

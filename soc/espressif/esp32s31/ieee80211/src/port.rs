@@ -81,7 +81,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::{PassFailed, PhyTargets, Release};
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 /// Where a received unit of a role's buffers comes home: the buffers lie in the chip's window.
 pub trait Lends: Home<Brand: Brand<Window = DmaWindow>> {}

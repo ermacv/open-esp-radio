@@ -9,11 +9,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Who may make the one busy-wait of a driver: hardware code. A unit of `ip/` and its driver,
-/// the chip's HAL, IP blocks, drivers and radio crates, the family's boot (its bounded
+/// the chip's platform, whose cycle counter a settle counts, IP blocks, drivers and radio crates, the family's boot (its bounded
 /// wait is a device's wait), drivers and radio crates, the probes, and
 /// the tests' time for its counter.
 fn may_settle(path: &str) -> bool {
-    path == "soc/espressif/esp32s31/hal"
+    path == "soc/espressif/esp32s31/platform"
         || path == "soc/espressif/family/boot"
         || matches!(role(path), Some(Role::ChipBlock | Role::Unit | Role::UnitDriver))
         || path.starts_with("soc/espressif/esp32s31/drivers/")
@@ -78,7 +78,7 @@ pause = { package = "oer-portable-time-contracts-settle", version = "1", optiona
     for hardware in [
         "ip/espressif/wifi-mac/block",
         "ip/espressif/ecc/driver",
-        "soc/espressif/esp32s31/hal",
+        "soc/espressif/esp32s31/platform",
         "ip/espressif/aes/driver",
         "ip/espressif/sha/driver",
         "soc/espressif/esp32s31/drivers/radio/phy",

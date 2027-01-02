@@ -1,9 +1,7 @@
 use oer_portable_machine_mmio::InterruptSource;
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::timer_group::{AlarmInterrupt, Group0, Group1},
-    system::platform::{LineEnable, interrupt_controller::facts::LINES},
-};
+use oer_soc_espressif_esp32s31_hal::peripherals::timer_group::{AlarmInterrupt, Group0, Group1};
 use oer_soc_espressif_esp32s31_pac::Interrupt;
+use oer_soc_espressif_esp32s31_platform::{LineEnable, interrupt_controller::facts::LINES};
 use oer_soc_espressif_family_interrupt_table::{Class, Entry, Leaves};
 
 pub fn on_timer(_: &mut AlarmInterrupt<Group0>) -> Leaves {

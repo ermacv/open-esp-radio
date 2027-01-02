@@ -9,6 +9,7 @@ publish = false
 description = "The host's end of the HIL images' echoes: datagrams and streams there and back, the measurements of a radio's link, and what a hart did for a frame"
 
 [dependencies]
+oer-protocols-network-wire = { path = "../../../protocols/network/wire" }
 oer-build-repository-owners = { path = "../../../build/repository/owners" }
 oer-hil-host-harness = { path = "../harness" }
 oer-hil-services-link = { path = "../../services/link" }

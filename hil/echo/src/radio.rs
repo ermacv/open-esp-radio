@@ -40,6 +40,8 @@ pub type Made<B, P, S = NoServer, const N: usize = NEIGHBORS, R = NoNames> =
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = place::Tcp<B, SIZE>;
+/// The host that is to be found by its name.
+pub type ToBeFound<B> = place::ToBeFound<B, SIZE, DATAGRAMS, CREDITS>;
 
 /// Make the network of `right` in `places` ([`place::network`]), which is `interface` behind the radio and whose port copies into blocks
 /// of its.
