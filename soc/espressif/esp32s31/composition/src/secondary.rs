@@ -42,6 +42,7 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{bus_monitor::Counters, system_timer},
     system::root::{Hart1Mail, Hart1Parts, Hart1Work},
 };
+#[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_esp32s31_platform::{
     Hart, Hart1Controller, Hart1Grant, LineEnable, Port,
     cores::{Cores, CoresError},
