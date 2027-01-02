@@ -200,6 +200,37 @@ fn a_name_that_points_on_or_to_itself_or_is_too_long_is_broken() {
     assert_eq!(*answers[1].as_ref().unwrap_err(), NoAnswer::Broken);
 }
 
+/// A name that is pointers alone, each to the one before it: 127 of them may stand before as many labels, and no name has more.
+#[test]
+fn a_name_through_more_pointers_than_it_may_have_labels_is_broken() {
+    for (pointers, reads) in [(127_usize, true), (128, false)] {
+        // The first stands for the question's name, in the data of a record that nobody asked.
+        let first = 33 + 1 + 10;
+        let mut chain = std::vec![0xC0, 12];
+        for nth in 1..pointers {
+            let to = u16::try_from(first + 2 * (nth - 1)).unwrap() | 0xC000;
+            chain.extend(to.to_be_bytes());
+        }
+        let owner = chain.split_off(chain.len() - 2);
+        let message = response(
+            0x8180,
+            &[
+                record(&[0], 16, 60, &chain),
+                record(&owner, 1, 60, &[192, 0, 2, 7]),
+            ],
+        );
+        let answers: Vec<_> = Response::parse(&message, &ASKED)
+            .unwrap()
+            .answers()
+            .collect();
+        assert!(answers[0].is_ok());
+        match &answers[1] {
+            Ok(answer) => assert!(reads && answer.owner.is(WWW), "{pointers}"),
+            Err(why) => assert!(!reads && *why == NoAnswer::Broken, "{pointers}"),
+        }
+    }
+}
+
 /// No octet of a response makes the reader fail otherwise than by saying so, and its
 /// work has an end.
 #[test]
