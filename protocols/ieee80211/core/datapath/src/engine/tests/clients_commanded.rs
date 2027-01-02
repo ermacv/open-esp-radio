@@ -456,6 +456,104 @@ fn a_question_waits_for_a_client_that_sleeps() {
     });
 }
 
+/// A message of EAPOL that the controller gives for client A, tagged `tag`.
+fn message<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, tag: u8, until: u64) {
+    let class = FrameClass::Eapol(WmmUserPriority::UP7, PeerQos::Qos);
+    let order = FrameOrder {
+        until: Instant::from_micros(until),
+        ..order(class, OPEN)
+    };
+    let frame = frame(around, order, tag);
+    give(engine, around, (0, FrameTo::Client(A)), frame);
+}
+
+/// A message of EAPOL is an MSDU, so it is kept for a client that sleeps as its data is (IEEE Std 802.11-2024, 11.2.3.6):
+/// the beacon says so, and a poll brings it, or the waking. Its time ends it.
+#[test]
+fn a_controllers_message_waits_for_a_client_that_sleeps() {
+    for wakes in [false, true] {
+        on_clients(|engine, mut around| {
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            message(engine, &mut around, 5, 1_000_000);
+            let _ = engine.round(&mut around.turn());
+            assert!(sent(&around).is_empty(), "it sleeps");
+            assert!(waits(engine, &around));
+            assert!(ends(engine, &mut around).is_empty());
+            if wakes {
+                let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+                let _ = engine.round(&mut around.turn());
+            } else {
+                polls(engine, &mut around);
+            }
+            assert_eq!(sent(&around), [5]);
+            answers(engine, &mut around, Air::Ack);
+            let delivered = [End::Frame(0, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), delivered);
+            assert!(!waits(engine, &around));
+
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            message(engine, &mut around, 6, 1_500);
+            around.micros = 1_600;
+            let _ = engine.due(&mut around.turn());
+            let over = [End::Frame(0, FrameEnd::NotSent(Unsent::Over))];
+            assert_eq!(ends(engine, &mut around), over);
+            assert_eq!(sent(&around), [5]);
+            assert!(!waits(engine, &around));
+        });
+    }
+}
+
+/// The network takes a sleeper's data as buffers are short, all of it if need be, and not the controller's message, whose
+/// buffer is not its own.
+#[test]
+fn a_message_that_waits_is_not_given_up_for_a_buffer() {
+    on_clients(|engine, mut around| {
+        for client in [0, 1] {
+            super::clients::agree(engine, &mut around, client, 64);
+        }
+        // Its data fills the port, and it falls asleep over it.
+        for id in 1..40 {
+            around.net.offer(id, UP0, CLIENT_A);
+        }
+        let _ = engine.offered(&mut around.turn());
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        around.port.set_air(BEST_EFFORT, Air::NoAck);
+        let _ = engine.transmitted(&mut around.turn());
+        around.port.set_air(BEST_EFFORT, Air::Hold);
+        message(engine, &mut around, 5, 1_000_000);
+        for id in 101..200 {
+            around.net.offer(id, UP0, CLIENT_B);
+            let _ = engine.offered(&mut around.turn());
+        }
+        let lost = Event::Lost(DataLoss::HeldTooLong);
+        assert!(around.seen.0.contains(&lost), "the buffers are short");
+        assert!(ends(engine, &mut around).is_empty());
+        polls(engine, &mut around);
+        assert!(sent(&around).contains(&5));
+    });
+}
+
+/// The client falls asleep while the message is on the air and does not hear it: it waits from then on, and the poll brings
+/// it again.
+#[test]
+fn a_message_that_its_client_slept_through_waits_for_it() {
+    on_clients(|engine, mut around| {
+        message(engine, &mut around, 5, 1_000_000);
+        assert_eq!(sent(&around), [5]);
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        answers(engine, &mut around, Air::NoAck);
+        let _ = engine.round(&mut around.turn());
+        assert_eq!(sent(&around), [5], "it sleeps");
+        assert!(waits(engine, &around));
+        assert!(ends(engine, &mut around).is_empty());
+        polls(engine, &mut around);
+        assert_eq!(sent(&around), [5, 5]);
+        answers(engine, &mut around, Air::Ack);
+        let delivered = [End::Frame(0, FrameEnd::Delivered)];
+        assert_eq!(ends(engine, &mut around), delivered);
+    });
+}
+
 /// The question that a poll was to bring is over in the poll's own section: the data answers it there.
 #[test]
 fn a_question_that_is_over_leaves_the_poll_to_the_data() {

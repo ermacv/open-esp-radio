@@ -293,9 +293,12 @@ fn an_access_points_eapol_is_from_the_ds_and_of_its_clients_qos() {
     use crate::data::PeerQos;
     let access_point = [2, 0, 0, 0, 0, 1];
     let peer = [2, 0, 0, 0, 0, 2];
-    for (qos, control, tid) in [
-        (PeerQos::NonQos, 0x08, &[][..]),
-        (PeerQos::Qos, 0x88, &[7, 0]),
+    use FrameProtection::{Protected, Unprotected};
+    for (qos, control, tid, protection, second, ccmp) in [
+        (PeerQos::NonQos, 0x08, &[][..], Unprotected, 0x02, &[][..]),
+        (PeerQos::Qos, 0x88, &[7, 0], Unprotected, 0x02, &[]),
+        // Under the client's key: room for a packet number, which its publication gives.
+        (PeerQos::Qos, 0x88, &[7, 0], Protected, 0x42, &[0; 8]),
     ] {
         let mut output = [0; 64];
         let length = ApDataFrame {
@@ -304,17 +307,19 @@ fn an_access_points_eapol_is_from_the_ds_and_of_its_clients_qos() {
             sequence_number: seq(9),
             priority: crate::qos::WmmUserPriority::UP7,
             qos,
+            protection,
             ether_type: EtherType::new(0x888e),
             payload: (&[1, 2, 3, 0xee], Length::constant::<3>()),
         }
         .encode(&mut output);
         let expected = [
-            &[control, 0x02, 0, 0][..],
+            &[control, second, 0, 0][..],
             &peer,
             &access_point,
             &access_point,
             &[0x90, 0],
             tid,
+            ccmp,
             &[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e, 1, 2, 3],
         ]
         .concat();

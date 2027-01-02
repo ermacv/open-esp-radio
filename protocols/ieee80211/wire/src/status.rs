@@ -100,6 +100,8 @@ impl ReasonCode {
     pub const NOT_AUTHENTICATED: Self = Self(9);
     /// 4-way handshake timeout.
     pub const FOUR_WAY_HANDSHAKE_TIMEOUT: Self = Self(15);
+    /// Group key handshake timeout.
+    pub const GROUP_KEY_HANDSHAKE_TIMEOUT: Self = Self(16);
     /// An element in the 4-way handshake differs from the one in the (Re)Association Request, the Probe
     /// Response or the Beacon frame.
     pub const HANDSHAKE_ELEMENT_MISMATCH: Self = Self(17);

@@ -2,10 +2,11 @@
 #![forbid(unsafe_code)]
 
 mod crowd;
+pub mod group_key;
 mod he;
 mod loads;
 pub mod network;
-mod others;
+pub mod others;
 mod own;
 mod phone;
 mod probed;
@@ -89,6 +90,8 @@ pub fn main(name: &'static str, image: &'static str) -> Main {
         &[
             Group::built(&[("dut", &[])], &CASES).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &others::CASES).leasing(&network::NEEDS_OF_BOTH),
+            Group::built(&[("dut", &["short-group-keys"])], &group_key::CASES)
+                .leasing(&network::NEEDS_OF_BOTH),
         ],
     )
 }
