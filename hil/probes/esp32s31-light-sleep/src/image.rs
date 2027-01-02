@@ -1,7 +1,10 @@
 //! The image: a staged boot and hart 0's executor with one future, the HIL agent's, which has the
 //! sleeper too: between two lives of the console it takes the chip to sleep.
 
-use core::convert::Infallible;
+use core::{
+    convert::Infallible,
+    sync::atomic::{AtomicBool, Ordering::SeqCst},
+};
 
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
@@ -22,14 +25,13 @@ use oer_soc_espressif_esp32s31_composition::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, holder, node};
+use oer_soc_espressif_esp32s31_sleep::{Psram, Sleeper};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::{name, starts};
 
 use crate::{
-    asleep::Sleeper,
-    psram::Psram,
-    record::Kept,
-    rest::{Owners, Pattern},
+    late::{self, Late},
+    rest::{Asked, By, Owners, Pattern, starve},
     voltage::Voltage,
 };
 
@@ -42,6 +44,8 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
+    /// An alarm beside the executor's, for a sleep that it falls due in.
+    late: LateAlarm = late::Part => late::came, line 43, context app, hart 0, Hardware;
 }
 
 /// The console's state: only the console's future touches it.
@@ -70,11 +74,12 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
+    let (chip, irq, hart, hart1) = chip.adopt_with_hart1_held(InterruptTable)?;
     let Interrupts {
         wake,
         console_usb,
         alarm,
+        late,
     } = irq;
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -82,7 +87,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let boot = oer_hil_agent::boot_identity(&mut Entropy::new(chip.entropy, chip.cycles))?;
     let (clocks, shares) = chip.clocks.running();
     let device = console::device(hart.router(), chip.console, console_usb, shares.console);
-    let Some(sleeper) = Sleeper::new(chip.sleep, starts::slow_clock()) else {
+    let late = hart.router().bind(
+        late,
+        late::Part {
+            alarm: time.alarm1.interrupt,
+            clock: time.clock,
+        },
+    );
+    late.open_for_good(&hart.on_hart());
+    let Some(sleeper) = starts::slow_clock().and_then(|rate| Sleeper::new(chip.sleep, rate)) else {
         return Err(name!("no-slow-clock"; 32).into());
     };
     let mut watchdog = chip.watchdogs.rtc;
@@ -100,7 +113,15 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         last,
         writer: WRITER.take(writer),
         asking: Asking { ask },
-        sleeper,
+        by: By {
+            sleeper,
+            hart1,
+            enables: time.enables,
+            late: Late {
+                target: time.alarm1.target,
+                clock: time.clock,
+            },
+        },
     };
     let owners = Owners {
         clocks,
@@ -114,6 +135,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
         psram: Psram::of(chip.psram),
         cache: chip.cache,
+        cores: chip.cores,
     };
     pinned!(
         host = async {
@@ -140,7 +162,7 @@ struct Host {
     last: Last,
     writer: &'static mut Writer,
     asking: Asking,
-    sleeper: Sleeper,
+    by: By,
 }
 
 /// Serve the host over the console; as it asks for a sleep, take the console off USB, sleep, and
@@ -154,6 +176,7 @@ async fn served(
     asked: &mut WakingSpscReceiver<'static, Ask, 1, Notify, Notify>,
     timer: &Timer<'_>,
 ) -> ! {
+    let mut behind_a_turn = false;
     loop {
         // The guard ends with this block.
         let ask = {
@@ -176,7 +199,18 @@ async fn served(
             );
             pinned!(
                 leave = async {
-                    let ask = received(asked).await;
+                    // A console that does not come back behind a sleep tells nobody of it: the watchdog ends the
+                    // program then, and the next start has the record.
+                    let first = select(waited(timer, UNHEARD), received(asked)).await;
+                    let ask = match first {
+                        Either::Second(ask) => ask,
+                        Either::First(()) => {
+                            if behind_a_turn && !HEARD.load(SeqCst) {
+                                starve(timer);
+                            }
+                            received(asked).await
+                        }
+                    };
                     waited(timer, LEAVES).await;
                     ask
                 }
@@ -188,26 +222,24 @@ async fn served(
         };
         // The host sees the device go before anything else stops.
         waited(timer, GONE).await;
-        match ask {
-            Ask::Sleep(sleep) => {
-                let Some(mut kept) = Kept::new(sleep, host.sleeper.rate().get()) else {
-                    continue;
-                };
-                if sleep.times > 0 {
-                    owners.voltage.stop();
-                    host.sleeper.sleep(sleep, &mut kept);
-                    owners.voltage.start(timer);
-                }
-            }
-            Ask::Rest(rest) => {
-                let (at_rest, clock) = device.rest();
-                let (back, clock) = owners.turns(clock, pattern, rest, timer).await;
-                owners = back;
-                device = at_rest.sharing(clock);
-            }
-        }
+        let asked = match ask {
+            Ask::Sleep(sleep) => Asked::Sleep(sleep, &mut host.by),
+            Ask::Rest(rest) => Asked::Rest(rest),
+        };
+        let (at_rest, clock) = device.rest();
+        let (back, clock) = owners.turns(clock, pattern, asked, timer).await;
+        owners = back;
+        device = at_rest.sharing(clock);
+        HEARD.store(false, SeqCst);
+        behind_a_turn = true;
     }
 }
+
+/// Whether the host asked for a record since the last turn: the commander and the console's future are one
+/// task's.
+static HEARD: AtomicBool = AtomicBool::new(false);
+/// How long the host has to ask for the record of a turn, from the console's return on.
+const UNHEARD: Duration = Duration::from_millis(30_000);
 
 /// The time an answer has to leave.
 const LEAVES: Duration = Duration::from_millis(LEAVES_MS);
@@ -256,6 +288,7 @@ impl service::Commander for Asking {
     }
 
     async fn ask_record(&mut self, _: AskRecord) -> service::Record {
+        HEARD.store(true, SeqCst);
         crate::record::last()
     }
 
@@ -265,6 +298,7 @@ impl service::Commander for Asking {
     }
 
     async fn ask_rest(&mut self, _: AskRest) -> service::Rested {
+        HEARD.store(true, SeqCst);
         crate::rest::last()
     }
 }

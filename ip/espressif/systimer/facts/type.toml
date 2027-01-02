@@ -271,6 +271,7 @@ name = "TIMER_UNIT0_LOAD_HI"
 bits = "19:0"
 class = "plain"
 description = "Configures the value to be loaded to UNIT0, high 20 bits."
+window = { quantity = "u64", from = 32, sources = ["ESP_IDF_B30AD8BA_S31_SYSTIMER_LL_COUNTER"] }
 
 [[registers]]
 name = "UNIT0_LOAD_LO"
@@ -283,6 +284,7 @@ name = "TIMER_UNIT0_LOAD_LO"
 bits = "31:0"
 class = "plain"
 description = "Configures the value to be loaded to UNIT0, low 32 bits."
+window = { quantity = "u64", sources = ["ESP_IDF_B30AD8BA_S31_SYSTIMER_LL_COUNTER"] }
 
 [[registers]]
 name = "UNIT1_LOAD_HI"

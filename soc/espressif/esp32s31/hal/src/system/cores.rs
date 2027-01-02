@@ -94,11 +94,13 @@ pub(crate) const fn key(hart: Hart) -> HoldKey {
     *hart.at(&HART_KEYS)
 }
 
-/// The chip's core-control words, installed once by the reset root.
-static CORE_CONTROL: ClaimCell<CoreControlRegisters, Right<CoreControl>> = ClaimCell::new();
-
-/// UART0's function clock word, installed once by the reset root.
-static UART0_CLOCK: ClaimCell<Uart0ClockRegisters, Right<Uart0Clock>> = ClaimCell::new();
+// The chip's reset takes both, also where the PSRAM and its cache answer nothing.
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// The chip's core-control words, installed once by the reset root.
+    static CORE_CONTROL: ClaimCell<CoreControlRegisters, Right<CoreControl>> = ClaimCell::new(), shared, in "core_control";
+    /// UART0's function clock word, installed once by the reset root.
+    static UART0_CLOCK: ClaimCell<Uart0ClockRegisters, Right<Uart0Clock>> = ClaimCell::new(), shared, in "uart0_clock";
+}
 
 /// Install the core-control words and UART0's clock word for the cores'
 /// owner and the fatal paths, from the reset root, and make that owner. The
@@ -107,8 +109,8 @@ pub(crate) fn install(
     (core_control, core_right): (CoreControlRegisters, Right<CoreControl>),
     (uart0_clock, uart0_right): (Uart0ClockRegisters, Right<Uart0Clock>),
 ) -> Cores {
-    CORE_CONTROL.fill(core_right, core_control);
-    UART0_CLOCK.fill(uart0_right, uart0_clock);
+    CORE_CONTROL.shared().fill(core_right, core_control);
+    UART0_CLOCK.shared().fill(uart0_right, uart0_clock);
     Cores(PhantomData)
 }
 
@@ -156,7 +158,7 @@ impl Cores {
         &mut self,
         operation: impl FnOnce(&mut CoreControlRegisters) -> T,
     ) -> Result<T, CoresError> {
-        operate(&CORE_CONTROL, operation)
+        operate(&CORE_CONTROL.shared(), operation)
     }
 
     /// How a secondary hart stands: held in reset with its clock gated, stalled by the
@@ -201,7 +203,7 @@ impl Cores {
         permit: LaunchPermit,
         entry: SecondaryEntry,
     ) -> Result<Hart1Grant, CoresError> {
-        launch::start_with(&CORE_CONTROL, permit, entry)
+        launch::start_with(&CORE_CONTROL.shared(), permit, entry)
     }
 
     /// Clear the started hart's boot word, so the ROM cannot enter its entry a second time.
@@ -209,7 +211,7 @@ impl Cores {
     /// # Errors
     /// A fatal path holds the words.
     pub fn retire_boot_word(&mut self) -> Result<(), CoresError> {
-        launch::retire_with(&CORE_CONTROL)
+        launch::retire_with(&CORE_CONTROL.shared())
     }
 
     /// Have a hart that locks stand where it did, whichever it is, instead of its own reset,
@@ -399,7 +401,7 @@ pub fn stop_the_world<'a>(fatal: &Fatal<'a>) -> Result<StopTheWorld<'a>, StopErr
     let hart = fatal
         .hart
         .map_err(|Fault::InvalidHart { raw }| StopError::InvalidHart { raw })?;
-    let stopped = stop_with(&CORE_CONTROL, hart, STALL_POLLS)?;
+    let stopped = stop_with(&CORE_CONTROL.shared(), hart, STALL_POLLS)?;
     Ok(StopTheWorld {
         hart,
         stopped,
@@ -451,16 +453,16 @@ pub struct AwaitWatchdog {
 pub fn software_reset(fatal: Fatal<'_>) -> AwaitWatchdog {
     let (rom_clock, reset) = match fatal.hart {
         Ok(hart) => (
-            restore_uart0_with(&UART0_CLOCK, hart),
-            reset_with(&CORE_CONTROL, hart),
+            restore_uart0_with(&UART0_CLOCK.shared(), hart),
+            reset_with(&CORE_CONTROL.shared(), hart),
         ),
         Err(Fault::InvalidHart { raw }) => {
             // HW_PANIC_SOURCE: invalid-hart
             // An invalid identity grants no keyed hart authority. Seal free owners
             // permanently; a lent/held owner is never taken over.
             (
-                restore_uart0_sealed_with(&UART0_CLOCK),
-                reset_sealed_with(&CORE_CONTROL, raw),
+                restore_uart0_sealed_with(&UART0_CLOCK.shared()),
+                reset_sealed_with(&CORE_CONTROL.shared(), raw),
             )
         }
     };

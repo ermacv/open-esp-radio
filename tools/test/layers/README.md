@@ -40,10 +40,11 @@ network's Ethernet contract its two codecs.
 | `IpDriver` | a chip's `drivers/*` | blocks, units, facts, family hardware drivers, portable, hardware access; no HAL |
 | `HardwareDriver` | a family's `boot`, `drivers/*`, the rest of `radio/**`; a chip's `drivers/radio/clocks` and `drivers/radio/phy` | HAL, blocks, units, their orders and their drivers, hardware drivers, platform contracts, facts, observation contracts, portable, shared vocabulary, wire, port, cipher, contracts |
 | `ChipAdapter` | the rest of a chip's `drivers/radio/**` | as a hardware driver, units, their orders and their drivers, and chip adapters |
+| `ChipOperation` | a chip's `sleep` | HAL, a chip's drivers on blocks, blocks, units and their orders, family hardware drivers, facts, portable, hardware access; no PAC, no radio's driver, no protocol, no platform. A composition, an application's start and an image stand on it, and no radio |
 | `CoreSidePolicy` | a family's `radio/<protocol>/policy` | wire, port, cipher, contracts, cores, facts, observation contracts, portable, shared vocabulary |
 | `PlatformContract` | a family's `contracts/*` and `interrupt-table` | platform contracts, facts, portable, hardware access |
 | `Platform` | a family's `platform/*`, a chip's `layout` and `board` | platform, platform contracts, family hardware drivers, unit orders, facts, shared vocabulary, portable, hardware access |
-| `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, units' drivers and orders, every protocol role, portable, Embassy adapters, hardware access; no HIL |
+| `Composition` | a chip's `composition` | every chip role but PAC, blocks and composition, its operations among them, units' drivers and orders, every protocol role, portable, Embassy adapters, hardware access; no HIL |
 | `Application` | `oer`, and a chip's `entry` | as a composition, compositions and entries |
 | `ObservationContract` | none today | observation contracts, facts, shared vocabulary, portable, wire, port |
 | `HostLink` | `protocols/host-link/*` | portable |

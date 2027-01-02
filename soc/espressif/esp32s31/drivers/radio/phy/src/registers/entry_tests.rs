@@ -23,7 +23,6 @@ fn the_take_down_entry_switches_the_parts_off() {
             baseband.set_mac_side(
                 oer_soc_espressif_esp32s31_ip_modem_syscon_block::Bit28Opaque::Disabled,
             );
-            super::active_power(hardware).disable_frontend_baseband_i2c_power();
         },
     );
 }

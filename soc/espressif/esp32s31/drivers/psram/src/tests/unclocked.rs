@@ -4,14 +4,18 @@ use super::rest::{Moved, moved, up};
 use super::*;
 use crate::unclocked::{Unclocked, WayBack};
 use oer_ip_espressif_cache_block::{CORE_0, InstructionCache, Suspended};
+use oer_soc_espressif_family_boot::wait::Tries;
 
-/// A budget shorter than a calibration that does not come, so that a try ends by it or by its wait.
+/// Three tries, each longer than both waits for a calibration that does not come.
 const BACK: WayBack = WayBack {
     values: ANALOG,
     waits: WAITS,
-    budget: match BootBudget::below(Duration::from_millis(50), Duration::from_secs(9)) {
-        Some(budget) => budget,
-        None => panic!("the budget is below its watchdog"),
+    tries: Tries {
+        times: core::num::NonZeroU8::MIN.saturating_add(2),
+        each: match BootBudget::below(Duration::from_millis(50), Duration::from_secs(9)) {
+            Some(budget) => budget,
+            None => panic!("the budget is below its watchdog"),
+        },
     },
 };
 
@@ -98,9 +102,9 @@ fn a_controller_that_still_runs_keeps_its_clocks() {
     assert_eq!(moved(&log, seen), []);
 }
 
-/// The way back is made again until the PLL comes, and nothing of the PSRAM's has a clock before.
+/// The way back is made again for a PLL that did not come, and nothing of the PSRAM's has a clock before.
 #[test]
-fn a_memory_pll_that_comes_late_is_set_up_until_it_does() {
+fn a_memory_pll_that_comes_at_a_later_try_is_back() {
     let log = journal(REGISTERS, HostIdle::AtFirstRead);
     let mut bench = Bench::new(&log);
     let _up = up(&log, &mut bench);
@@ -111,11 +115,11 @@ fn a_memory_pll_that_comes_late_is_set_up_until_it_does() {
     let unclocked = Unclocked::of(devices, &quiet, BACK, &clock).ok().unwrap();
     let (last, off_at) = *log.answers().moved.borrow().last().unwrap();
     assert_eq!(last, Moved::PllGate(false));
-    // Longer than both of a try's waits for the calibration.
-    let comes_at = off_at + 5_000;
+    // Longer than a try's first wait for the calibration.
+    let comes_at = off_at + 150;
     log.answers().pll_from.set(comes_at);
     let seen = log.answers().moved.borrow().len();
-    drop(unclocked);
+    assert_eq!(unclocked.end().err(), None);
     let moved = log.answers().moved.borrow();
     let source = moved[seen..]
         .iter()
@@ -123,4 +127,34 @@ fn a_memory_pll_that_comes_late_is_set_up_until_it_does() {
         .unwrap();
     assert!(source.1 >= comes_at);
     assert_eq!(moved.last().unwrap().0, Moved::Held(false));
+}
+
+/// A PLL that never comes ends the tries: what did not come is told, the controllers stay on the crystal without a clock,
+/// and the pads are held.
+#[test]
+fn a_memory_pll_that_never_comes_is_told_and_the_psram_keeps_no_clock() {
+    let log = journal(REGISTERS, HostIdle::AtFirstRead);
+    let mut bench = Bench::new(&log);
+    let _up = up(&log, &mut bench);
+    let mut cache = L1Cache::new(Control::new(Block::hooked_at(&log, instances::Cache)));
+    let quiet = shut(cache.instruction_cache::<CORE_0>());
+    let clock = log.read_time();
+    let (devices, _) = bench.lend();
+    let unclocked = Unclocked::of(devices, &quiet, BACK, &clock).ok().unwrap();
+    log.answers().pll_from.set(u64::MAX);
+    let seen = log.answers().moved.borrow().len();
+    assert!(matches!(
+        unclocked.end(),
+        Err(PsramStartFailure::Wait(WaitFailure::TimedOut(_)))
+    ));
+    let moved = moved(&log, seen);
+    for with_it in [
+        Moved::OnPll(true),
+        Moved::Function(true),
+        Moved::Held(false),
+    ] {
+        assert!(!moved.contains(&with_it), "{moved:?}");
+    }
+    let tries = moved.iter().filter(|one| **one == Moved::Bus(true)).count();
+    assert!(tries <= 3, "{moved:?}");
 }

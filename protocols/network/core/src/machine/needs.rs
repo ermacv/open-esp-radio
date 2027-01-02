@@ -10,6 +10,7 @@ use crate::block::Pool;
 use crate::dhcp::server::Serves;
 use crate::dns::Looks;
 use crate::echo::Echoes;
+use crate::groups::Hears;
 use crate::neighbor::{Look, NeighborWrites, Neighbors};
 use crate::places::Places;
 use crate::serial::Serials;
@@ -168,7 +169,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Whether data may protect `hop`'s neighbor entry: with a DHCP client,
     /// data and echo replies protect at most all entries but one, so a

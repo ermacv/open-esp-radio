@@ -39,14 +39,18 @@ fn hart(hart: port::Hart) -> Hart {
     *hart.at(&Hart::ALL)
 }
 
-/// Per-hart debug status, published once by adoption of the reset root's
-/// parts ([`publish_debug_status`]), before any executor exists.
-static DEBUG: OnceValue<Debugger, Right<DebugStatus>> = OnceValue::new();
+oer_soc_espressif_family_contracts_layout::uncached_static! {
+    /// Per-hart debug status, published once by adoption of the reset root's
+    /// parts ([`publish_debug_status`]), before any executor exists. The chip's reset asks it.
+    static DEBUG: OnceValue<Debugger, Right<DebugStatus>> = OnceValue::new(), shared, in "debug_status";
+}
 
 /// Publish the per-hart debug status for [`Port::debugger_connected`], from
 /// the root's partition.
 pub(crate) fn publish_debug_status(peripherals: DebugPeripherals, right: Right<DebugStatus>) {
-    DEBUG.fill(right, Debugger::new(peripherals.debug_mode_status));
+    DEBUG
+        .shared()
+        .fill(right, Debugger::new(peripherals.debug_mode_status));
 }
 
 /// The port's identity of a checked PAC hart; like [`hart`], it type-checks
@@ -153,6 +157,7 @@ impl port::ExecutorPlatform for Port {
     #[inline(always)]
     fn debugger_connected(hart: port::Hart) -> bool {
         DEBUG
+            .shared()
             .get()
             .is_some_and(|debugger| debugger.attached(self::hart(hart)))
     }

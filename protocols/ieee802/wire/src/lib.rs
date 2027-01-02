@@ -196,6 +196,13 @@ impl GroupAddress {
         }
     }
 
+    /// An address of the block that is IANA's: 01-00-5E and `last`.
+    ///
+    /// SOURCE: RFC 9542, 2.1.1.
+    pub const fn of_iana([a, b, c]: [u8; 3]) -> Self {
+        Self(Eui48::new([0x01, 0x00, 0x5e, a, b, c]))
+    }
+
     /// The address, of either kind.
     pub const fn get(self) -> Eui48 {
         self.0
