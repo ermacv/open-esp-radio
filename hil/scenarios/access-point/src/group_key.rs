@@ -31,7 +31,8 @@ pub const CASES: [Case; 1] = [Case {
 pub const LASTS: Duration = Duration::from_secs(10);
 const CHANGES: u32 = 15;
 
-/// The device sends to everybody for `whole`, ten times a second, while `meanwhile` goes: what that gives.
+/// The device sends to everybody for `whole`, ten times a second, while `meanwhile` goes: what that gives. It answers no other
+/// question until then.
 pub fn to_everybody<T>(
     cx: &mut Cx<'_>,
     port: u16,
@@ -104,9 +105,7 @@ pub fn behind_a_leave(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (came, sent) = to_everybody(cx, port, WHOLE, |cx| {
         std::thread::sleep(STAYS);
         first.leaves()?;
-        awaits(cx, |now| now.iter().count() == 0)?;
         let again = network.joined_by_the_laptop(cx, "again", by)?;
-        awaits(cx, |now| now.iter().count() == 1)?;
         the_laptop_s()?;
         // What came to the first one waits in the socket.
         let before = drained(&hears)?;
