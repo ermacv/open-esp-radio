@@ -217,15 +217,15 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 
 /// MEASURE: the nine.
 pub const NINE: [usize; 9] = [
-    0x2010_785c,
+    0x2010_8038,
     0x2010_7888,
-    0x2010_78a8,
-    0x2010_78ac,
-    0x2010_78b8,
-    0x2010_78bc,
+    0x2010_803c,
+    0x2010_8044,
+    0x2010_8048,
+    0x2010_7078,
     0x2010_78c0,
-    0x2010_78c4,
-    0x2010_78d0,
+    0x2010_7138,
+    0x2010_740c,
 ];
 
 fn told(header: &[u8; WifiRxControlPrefix::SIZE]) {
