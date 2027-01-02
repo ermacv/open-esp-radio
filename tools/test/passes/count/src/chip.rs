@@ -27,10 +27,10 @@ use oer_soc_espressif_esp32s31_testing_models::regions;
 
 use oer_tools_test_passes_told as told;
 
-use crate::count::Seen;
 use crate::image::{At, Image};
 use crate::played::Played;
 use crate::radio::Play;
+use crate::run::Seen;
 
 /// The memory that the MAC reaches.
 pub(crate) struct Dma {
