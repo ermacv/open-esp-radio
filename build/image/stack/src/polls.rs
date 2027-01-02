@@ -785,8 +785,8 @@ struct Counted {
 impl Counted {
     /// How often a load at `site` reads at the most before the hart is out of its loop, where the branch at `branch` proves it:
     ///
-    /// - a register has one write that adds a constant to it. Every other write of it that reaches the branch gives a
-    ///   constant, and none of those lies on a way round from the load to itself past `plain` nodes alone;
+    /// - on the ways round from the load to itself past `plain` nodes alone a register has one write, which adds a constant to
+    ///   it; and every other write of it that reaches the branch gives a constant;
     /// - between two of those writes the addition and the branch come by turns, and no way round through the load goes past
     ///   the branch;
     /// - with the values that it then sees by turns, the branch leads where the load is not reached again before such a write.
@@ -824,9 +824,6 @@ impl Counted {
             .filter_map(|(register, against)| {
                 let counted = Self::of(code, plain, register, branch)?;
                 let given = whole.given(code, register, branch, Some(counted.step))?;
-                if given.keys().any(|at| plain.contains(at)) {
-                    return None;
-                }
                 let within = |at: Address<Image>| !given.contains_key(&at);
                 counted.alternates(whole, site, &within).then_some(())?;
                 let bound = one_of(against)?;
