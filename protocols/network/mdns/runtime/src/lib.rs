@@ -4,11 +4,13 @@
 //! A host that is found by its name: the program that runs [`Responder`] over a socket, and what the application has of it
 //! (see the README).
 
+mod finder;
+
 use core::future::{pending, poll_fn};
 use core::mem::MaybeUninit;
 use core::task::Poll;
 
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::select::{Either, Either4, select, select4};
 use oer_portable_memory_hand_over::one_context::{Bell, Latest};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_contracts_clock::Timer;
@@ -20,8 +22,9 @@ use oer_protocols_network_runtime::{Socket, SocketClosed, Watch};
 use oer_protocols_network_wire::address::{Ipv4Address, Ipv4Group};
 use oer_protocols_network_wire::dns::multicast::{KeptLabel, LONGEST};
 
-pub use oer_protocols_network_mdns_core::{Found, HostName, Service, Stands};
-pub use oer_protocols_network_wire::dns::multicast::{Over, PORT, ServiceKind, Texts};
+pub use finder::{At, Finder, FinderStorage, Finds, Looks, NoFinder, NotFound, Services};
+pub use oer_protocols_network_mdns_core::{Found, Host, HostName, Rest, Service, Stands};
+pub use oer_protocols_network_wire::dns::multicast::{Label, Over, PORT, ServiceKind, Texts};
 
 /// The group of multicast DNS, which the program's socket is in. SOURCE: RFC 6762, 3.
 pub const GROUP: Ipv4Group = Ipv4Group::MULTICAST_DNS;
@@ -92,6 +95,16 @@ impl<'m, const SERVICES: usize> Storage<'m, SERVICES> {
         found: Found<'m, SERVICES>,
         seed: u64,
     ) -> (Program<'m, SERVICES>, Handle<'m, SERVICES>) {
+        self.open_with(found, seed, NoFinder::new())
+    }
+
+    /// The same, of a host that `looks` for others too, by the half of a [`FinderStorage`] that is the program's.
+    pub fn open_with<L: Looks>(
+        &'m mut self,
+        found: Found<'m, SERVICES>,
+        seed: u64,
+        looks: L,
+    ) -> (Program<'m, SERVICES, L>, Handle<'m, SERVICES>) {
         let responder = Responder::place(&mut self.responder, found, seed);
         let between = self.between.write(Between {
             names: Latest::new(names_of(&responder, None)),
@@ -104,6 +117,7 @@ impl<'m, const SERVICES: usize> Storage<'m, SERVICES> {
             responder,
             between,
             here: None,
+            looks,
         };
         (program, Handle { between })
     }
@@ -196,12 +210,13 @@ impl Where {
 }
 
 /// The program that has the host found. The start gives its [run](Self::run) to the executor.
-pub struct Program<'m, const SERVICES: usize> {
+pub struct Program<'m, const SERVICES: usize, L = NoFinder> {
     responder: Occupied<'m, Responder<'m, SERVICES>>,
     between: &'m Between<SERVICES>,
     here: Option<Where>,
     /// The responder's changes that the application was told of.
     told: u32,
+    looks: L,
 }
 
 /// Says that the program runs no more, however its run ends.
@@ -213,7 +228,7 @@ impl<const SERVICES: usize> Drop for Running<'_, SERVICES> {
     }
 }
 
-impl<const SERVICES: usize> Program<'_, SERVICES> {
+impl<const SERVICES: usize, L: Looks> Program<'_, SERVICES, L> {
     /// Run over `socket`, which is bound to [`PORT`], is in [`GROUP`], and sends to groups and to hosts with the longest time
     /// to live (RFC 6762, 11); the README has the calls. `watch` is the network's of the same service. It holds one block of
     /// the socket's while it runs, for the next message.
@@ -264,9 +279,15 @@ impl<const SERVICES: usize> Program<'_, SERVICES> {
                 continue;
             }
             if self.responder.is_over() {
+                self.looks.ends();
                 return Ok(Ended);
             }
-            let deadline = self.responder.deadline();
+            if let Some(out) = self.looks.step(now, &self.responder, block.space()) {
+                sends(socket, block, out)?;
+                continue;
+            }
+            let deadlines = [self.responder.deadline(), self.looks.deadline()];
+            let deadline = deadlines.into_iter().flatten().min();
             let time = async {
                 match deadline {
                     Some(deadline) => timer.wait_until(deadline).await,
@@ -278,7 +299,15 @@ impl<const SERVICES: usize> Program<'_, SERVICES> {
                 Poll::Ready(()) if self.responder.is_ending() => Poll::Pending,
                 ready => ready,
             });
-            match select4(socket.receive(), time, watch.changed(), ends).await {
+            let asked = poll_fn(|cx| self.looks.poll_asked(cx));
+            let woken = select(
+                select4(socket.receive(), time, watch.changed(), ends),
+                asked,
+            );
+            let Either::First(woken) = woken.await else {
+                continue;
+            };
+            match woken {
                 Either4::First(arrival) => {
                     if let Some(out) = self.hears(arrival?, timer, block.space()) {
                         sends(socket, block, out)?;
@@ -297,6 +326,7 @@ impl<const SERVICES: usize> Program<'_, SERVICES> {
             self.here = place;
             let here = place.map(|place| place.here);
             self.responder.here(timer.now(), here);
+            self.looks.here(timer.now(), here);
             self.tells();
         }
     }
@@ -330,9 +360,10 @@ impl<const SERVICES: usize> Program<'_, SERVICES> {
         let Remote { address, port } = datagram.remote;
         let from = To { address, port };
         let now = timer.now();
-        let answer = self
-            .responder
-            .input(now, (from, came), datagram.block.octets(), into);
+        let listens = self.looks.ear();
+        let answer =
+            self.responder
+                .input(now, (from, came), datagram.block.octets(), (into, listens));
         answer.ok().flatten()
     }
 }

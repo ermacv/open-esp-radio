@@ -53,10 +53,11 @@ By hand, once:
 
 ## Operations
 
-`PhoneOperation` (`oer-lab-records`): `State`, `Country`, `Hears`, `RestartWifi`, `Join`, `Ping`, `Forget`. `Hears` is a scan
+`PhoneOperation` (`oer-lab-records`): `State`, `Country`, `Hears`, `RestartWifi`, `Join`, `Ping`, `Find`, `Forget`. `Hears` is a scan
 of the radio's own, from which the phone lets our network's channel and level out and nothing else. `Join` has the way named by
 which the network is joined, WPA2 or WPA3: the phone does not choose. The offer stands until `Forget`, and the phone comes back
-to the network by itself.
+to the network by itself. `Find` is one ping to a name of the local network: the address comes back that the phone's own system
+found.
 
 ```console
 cargo stand phone state

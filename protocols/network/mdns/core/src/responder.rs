@@ -18,6 +18,7 @@ use oer_protocols_network_wire::dns::multicast::{
     Purpose, Readers, Record, Section, Sought, Told, Whose,
 };
 
+use crate::finder::Listens;
 use crate::found::{Found, Number};
 
 /// Between two questions whether a name is anybody's, and the most that the first one waits. SOURCE: RFC 6762, 8.1.
@@ -852,7 +853,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
     }
 
     /// Take the message `octets`, which came at `now` from `from`. Its answer may go to the asker alone: it is written to the
-    /// front of `into`.
+    /// front of `into`. `listens` hears what the message says of others.
     ///
     /// # Errors
     /// [`NoRoom`]: nothing changed.
@@ -861,7 +862,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         now: Instant,
         (from, came): (To, Came),
         octets: &[u8],
-        into: &mut [u8],
+        (into, listens): (&mut [u8], &mut impl Listens),
     ) -> Result<Option<Out>, NoRoom> {
         if into.len() < LONGEST {
             return Err(NoRoom);
@@ -886,13 +887,14 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
                     .asked
                     .is_some_and(|asked| now <= asked.saturating_add(ANSWERED_WITHIN));
                 if from.port == PORT && (came == Came::ToTheGroup || asked) {
-                    self.hears(now, here, &message);
+                    self.hears(now, here, &message, listens);
                 }
                 Ok(None)
             }
             Purpose::Asks => {
                 let names = self.names();
-                let gathered = self.gather(&names, here, &message);
+                let gathered = self.gather(&names, here, &message, listens);
+                listens.over(now, message.more());
                 self.gives_way(now, &gathered);
                 if message.questions().next().is_none() {
                     self.knows(from.address, &gathered);
@@ -915,12 +917,26 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
     }
 
     /// Another says what it has.
-    fn hears(&mut self, now: Instant, here: Here, message: &Message<'_>) {
+    fn hears(
+        &mut self,
+        now: Instant,
+        here: Here,
+        message: &Message<'_>,
+        listens: &mut impl Listens,
+    ) {
         let names = self.names();
         let sought = self.sought(&names);
         let (mut lost, mut told_for_us) = (None, Each::of(Seen::No));
         let mut left = Self::MEANT;
-        for told in message.records().filter(|told| told.life != Life::GONE) {
+        listens.begins();
+        for told in message.records() {
+            if listens.told(&told).is_break() {
+                break;
+            }
+            // Behind a name that is another's now, its records are of the one before.
+            if told.life == Life::GONE || lost.is_some() {
+                continue;
+            }
             let Some(which) = sought.which(|name| told.is_of(name)) else {
                 continue;
             };
@@ -937,9 +953,8 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
             left = rest;
             let service = which.service();
             if let Some(how) = self.loses(here, &names, service, &told) {
-                // Its name is another now, or its records are no answer: the rest of the message is of the one before.
                 lost = Some((service, how));
-                break;
+                continue;
             }
             // SOURCE: RFC 6762, 7.4: another said it for us.
             for id in Id::every().filter(|id| self.is_of(*id, which)) {
@@ -949,6 +964,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
                 }
             }
         }
+        listens.over(now, More::Nothing);
         for id in Id::every().filter(|id| told_for_us.get(*id) == Seen::Yes) {
             self.said.get_mut(id).went(now);
         }
@@ -1032,8 +1048,10 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         names: &Names<SERVICES>,
         here: Here,
         message: &Message<'_>,
+        listens: &mut impl Listens,
     ) -> Gathered<SERVICES> {
         let sought = self.sought(names);
+        listens.begins();
         let mut all = Gathered {
             asked: Each::of(None),
             known: Each::of(Seen::No),
@@ -1042,6 +1060,7 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         };
         let mut left = Self::MEANT;
         for asked in message.questions() {
+            listens.asked(&asked);
             let Some(which) = sought.which(|name| asked.names(name)) else {
                 continue;
             };
@@ -1070,6 +1089,9 @@ impl<'a, const SERVICES: usize> Responder<'a, SERVICES> {
         }
         let mut left = Self::MEANT;
         for told in message.records() {
+            if told.section == Section::Answers {
+                listens.known(&told);
+            }
             let Some(which) = sought.which(|name| told.is_of(name)) else {
                 continue;
             };

@@ -19,6 +19,10 @@ use super::{
 };
 use crate::address::Ipv4Address;
 
+mod others;
+
+pub use others::{KeptKind, LooksFor, There};
+
 /// Where every host of multicast DNS listens and speaks. SOURCE: RFC 6762, 3.
 pub const PORT: u16 = 5353;
 /// What a message may have in a packet of 1 500 octets, behind the headers of IPv4 and UDP. SOURCE: RFC 6762, 17.
@@ -295,7 +299,7 @@ pub struct Digest(u32);
 
 impl Digest {
     /// Of no label. FNV-1a's basis, and its prime below.
-    const EMPTY: Self = Self(0x811C_9DC5);
+    pub const EMPTY: Self = Self(0x811C_9DC5);
 
     fn with(self, label: &[u8]) -> Self {
         // The length keeps the ends of labels apart.

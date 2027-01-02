@@ -44,6 +44,7 @@ pub use crate::fails::main as fails;
 pub use crate::gate::{main as gate, of_he as gate_of_he};
 pub use crate::he::main as he;
 pub use crate::held::main as he_held;
+pub use crate::names::two as names_two;
 use crate::network::Network;
 use crate::station::{ANSWER, DUT, joins, leases, leases_in, names, stands};
 pub use crate::turns::main as he_by_turns;

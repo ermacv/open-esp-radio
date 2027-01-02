@@ -3,7 +3,9 @@
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
-use oer_lab_records::phone::{PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneWifi};
+use oer_lab_records::phone::{
+    PhoneCountry, PhoneEchoes, PhoneFound, PhoneHears, PhoneJoined, PhoneWifi,
+};
 use oer_lab_records::router::EchoCount;
 
 use crate::Result;
@@ -14,6 +16,8 @@ use crate::script::{self, Key, Name};
 
 /// How long a script may take that does one thing.
 const SHORT: Duration = Duration::from_secs(10);
+/// How long it may look for a name that nobody has.
+const LOOKS_UP: Duration = Duration::from_secs(40);
 /// How long a scan of its radio may take, and the list behind it.
 const SCAN: Duration = Duration::from_secs(20);
 /// Between two looks.
@@ -153,6 +157,14 @@ impl<S: Shell> Phone<S> {
             &self.does("a ping", &script::ping(address, count), wait)?,
             count,
         )
+    }
+
+    /// What the phone's system finds of the host `name` in the local network that it is on.
+    ///
+    /// # Errors
+    /// It was not asked.
+    pub fn find(&mut self, name: &Name) -> Result<PhoneFound> {
+        answer::found(&self.does("a look for a name", &script::find(name), LOOKS_UP)?)
     }
 
     /// Forget the network `name`, which the phone was given.

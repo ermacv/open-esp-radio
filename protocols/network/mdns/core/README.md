@@ -57,7 +57,7 @@ chance, a recommendation.
 ## What a message costs
 
 Each message is read once, whatever it asks, and its names are compared by what they come to (`Sought`), so that most are told
-apart by one number. Three bounds hold the dearest below a millisecond of a hart at 320 MHz, some 273 000 instructions:
+apart by one number. Three bounds hold the dearest below a millisecond of a hart at 320 MHz, some 281 000 instructions:
 
 - The names of one message are walked for 1 024 octets and four times its length, which a list of sixty services does not reach,
   or it is no message.
@@ -66,6 +66,22 @@ apart by one number. Three bounds hold the dearest below a millisecond of a hart
 - A record that comes to the number of ours and is another was made so, and the message is read no further.
 
 `cargo passes --case mdns` counts such messages.
+
+## Who looks for others
+
+`Finder` asks where a host is, which services of a kind there are, and where one of them is: one question at a time, whose `Notes`
+have what is asked and what was found. Nothing is kept behind it.
+
+| | |
+| --- | --- |
+| A question goes | after 20 to 120 ms, a second later and two seconds later, and its last has a second for the answers (5.2). Another's of the same counts for ours, where he knows no more than we do (7.3) |
+| A host | is found by the first message that says an address of it, and is not by one that says that it has none |
+| A service | has a place, texts and its host's address, from one message or several. An address that did not come with the place is asked for by a series of its own. A host that is not of `.local` has its name and no address: a server of DNS is asked for that |
+| A list | has 7 to 18 names, as its owner has room: the first stay, and it says whether there were more. Those in it stand beside the question as what we know; who is past it answers each time, three times at the most |
+| Names that come to one number | are compared in whole, each of the list with one of a message: two that differ are two |
+
+It hears the messages in the responder's one pass over each (`Listens`), and a full list adds some 15 000 instructions to the
+dearest of those. One departure, a SHOULD NOT: what is taken back leaves the list at once and not a second later (10.1).
 
 **It proves nothing.** Who is in the network can say that he is `lamp.local`, and whom a browser believes is not decided here. Who
 must know whom he talks to has TLS.

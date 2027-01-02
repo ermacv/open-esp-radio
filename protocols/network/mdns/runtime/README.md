@@ -10,6 +10,22 @@ of it. `Storage::open` gives both: a `Program`, whose `run` the start gives to t
 | `changed` | waiting until one of those is another |
 | `end` | the farewell: it comes back as the host has gone, within some seconds |
 
+Who looks for others too has a `Finder` of a `FinderStorage`, whose other half the program takes (`Storage::open_with`). It asks
+one question at a time, as the network's `Resolver`, and who drops the wait gives the question up:
+
+| The application calls | For | Ends |
+| --- | --- | --- |
+| `addresses` | the addresses of `lamp.local`, four at the most | with the first answer, or after four seconds with `Silent` |
+| `services` | the names of the services of a kind, as many as the storage has room for, and whether there were more | after four seconds. None is no error |
+| `service` | its host, address, port and texts, by the name from the list | as all of it is there, or with `Silent` |
+
+What was found lies in the finder until its next question. **It is a stranger's word.** Whoever is in the network may say that he is
+`lamp.local`, and nothing of it is proven. A service's name and its texts are octets with a length, and may hold whatever somebody
+wrote: control characters, or what is no UTF-8. Who shows them cleans them, and who must know whom he talks to has TLS.
+
+A service may be on a host that is not of `.local`. Then the answer has the host's name and the port, and no address: the
+`Resolver` is asked for that.
+
 **A name may be another's**, and then the host takes the next one, `lamp-2`. Who keeps the last name over a restart gives it to
 `Found` the next time.
 

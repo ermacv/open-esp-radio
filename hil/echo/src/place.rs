@@ -64,7 +64,7 @@ mod found {
     };
     use oer::network::runtime::{Diagnostics, Socket, SocketLanes};
 
-    use super::{Asks, Net};
+    use super::{Asks, Net, others};
 
     /// The echo's, and that of multicast DNS.
     pub const SOCKETS: usize = 2;
@@ -74,15 +74,16 @@ mod found {
         Some(name) => name,
         None => panic!("a host's name"),
     };
-    /// The echo over UDP.
+    /// An echo over UDP.
+    pub const KIND: ServiceKind<'_> = match ServiceKind::new("_oer-echo", Over::Udp) {
+        Some(kind) => kind,
+        None => panic!("a kind of service"),
+    };
     const ECHO: Shown<'_> = {
-        let Some(kind) = ServiceKind::new("_oer-echo", Over::Udp) else {
-            panic!("a kind of service");
-        };
         let Some(texts) = Texts::new(&["rfc=862"]) else {
             panic!("a short text");
         };
-        match Shown::new("An echo", kind, oer_hil_plan::ECHO, texts) {
+        match Shown::new("An echo", KIND, oer_hil_plan::ECHO, texts) {
             Some(service) => service,
             None => panic!("a service"),
         }
@@ -93,6 +94,7 @@ mod found {
     pub struct Storage<B: 'static, const SIZE: usize, const DATAGRAMS: usize, const CREDITS: usize> {
         lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
         host: Host<'static, 1>,
+        others: others::Storage,
     }
 
     /// A host to be found: its socket, its program and its handle. `None` in the place of the socket: the network refused
@@ -104,8 +106,10 @@ mod found {
         const CREDITS: usize,
     > {
         pub socket: Option<Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
-        pub program: Program<'static, 1>,
+        pub program: Program<'static, 1, others::Finds>,
         pub handle: Handle<'static, 1>,
+        /// Who looks for others, if anybody does.
+        pub finder: others::Finder,
     }
 
     pub fn opens<
@@ -134,11 +138,13 @@ mod found {
             });
         // One service, so no two are alike.
         let found = Found::one(HOST, ECHO);
-        let (program, handle) = storage.host.open(found, seed);
+        let (program, handle, finder) =
+            others::opens(&mut storage.host, &mut storage.others, found, seed);
         ToBeFound {
             socket,
             program,
             handle,
+            finder,
         }
     }
 }
@@ -169,7 +175,52 @@ mod found {
         ToBeFound(*nobody)
     }
 }
+#[cfg(feature = "mdns")]
+pub use found::KIND;
 pub use found::ToBeFound;
+
+/// Whether a program of the image's looks for others.
+#[cfg(feature = "finder")]
+mod others {
+    use oer::network::mdns::{self, FinderStorage, Found, Handle, Program};
+
+    /// As many services as a list of the case's has, and a few that may be there.
+    const FOUND: usize = 8;
+
+    pub type Storage = FinderStorage<'static, FOUND>;
+    pub type Finds = mdns::Finds<'static, FOUND>;
+    pub type Finder = mdns::Finder<'static, FOUND>;
+
+    pub fn opens(
+        host: &'static mut mdns::Storage<'static, 1>,
+        storage: &'static mut Storage,
+        found: Found<'static, 1>,
+        seed: u64,
+    ) -> (Program<'static, 1, Finds>, Handle<'static, 1>, Finder) {
+        let (finds, finder) = storage.open(seed);
+        let (program, handle) = host.open_with(found, seed, finds);
+        (program, handle, finder)
+    }
+}
+/// None does.
+#[cfg(all(feature = "mdns", not(feature = "finder")))]
+mod others {
+    use oer::network::mdns::{self, Found, Handle, NoFinder, Program};
+
+    pub type Storage = ();
+    pub type Finds = NoFinder;
+    pub type Finder = ();
+
+    pub fn opens(
+        host: &'static mut mdns::Storage<'static, 1>,
+        (): &'static mut Storage,
+        found: Found<'static, 1>,
+        seed: u64,
+    ) -> (Program<'static, 1>, Handle<'static, 1>, Finder) {
+        let (program, handle) = host.open(found, seed);
+        (program, handle, ())
+    }
+}
 
 /// What waits longer than this is for nobody.
 pub const AGE: Age = match Age::new(Duration::from_secs(5)) {

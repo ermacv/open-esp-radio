@@ -81,6 +81,14 @@ fn echoes_have_the_time_of_each_answer() {
 }
 
 #[test]
+fn a_name_is_an_address_or_nothing() {
+    let address = Some(std::net::Ipv4Addr::new(10, 0, 0, 1));
+    assert_eq!(found("10.0.0.1\n"), Ok(PhoneFound { address }));
+    assert_eq!(found(""), Ok(PhoneFound { address: None }));
+    assert!(found("lamp\n").is_err());
+}
+
+#[test]
 fn a_country_is_two_letters_or_digits() {
     for code in ["DE", "00"] {
         assert_eq!(country(&format!("{code}\n")).unwrap().code, code);

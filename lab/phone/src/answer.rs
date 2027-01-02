@@ -4,7 +4,7 @@
 use std::net::Ipv4Addr;
 
 use oer_lab_records::phone::{
-    PhoneCountry, PhoneEchoes, PhoneHears, PhoneLink, PhoneSecurity, PhoneWifi,
+    PhoneCountry, PhoneEchoes, PhoneFound, PhoneHears, PhoneLink, PhoneSecurity, PhoneWifi,
 };
 use oer_lab_records::router::EchoCount;
 
@@ -150,6 +150,18 @@ pub fn echoes(text: &str, count: EchoCount) -> Result<PhoneEchoes> {
         return Err(refused());
     }
     Ok(PhoneEchoes { sent, answered_us })
+}
+
+/// What [`crate::script::find`] answered.
+///
+/// # Errors
+/// It is no address.
+pub fn found(text: &str) -> Result<PhoneFound> {
+    let address = match text.trim_end() {
+        "" => None,
+        text => Some(text.parse().map_err(|_| unread("ping", text))?),
+    };
+    Ok(PhoneFound { address })
 }
 
 /// `3.25` milliseconds: up to three places behind the point.

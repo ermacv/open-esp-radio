@@ -5,13 +5,14 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Cause, Failure};
 
 const BUS: &str = "/run/dbus/system_bus_socket";
 const AVAHI: &str = "org.freedesktop.Avahi";
 const SERVER: &str = "org.freedesktop.Avahi.Server";
+const GROUP: &str = "org.freedesktop.Avahi.EntryGroup";
 /// Longer than Avahi looks for a name, which is five seconds.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(15);
 /// `AVAHI_PROTO_INET`.
@@ -67,6 +68,16 @@ pub struct Service {
     pub host: String,
     pub address: String,
     pub port: u16,
+}
+
+/// A service that Avahi tells.
+pub struct Told<'a> {
+    pub name: &'a str,
+    pub kind: &'a str,
+    /// Without `.local`.
+    pub host: &'a str,
+    pub port: u16,
+    pub texts: &'a [&'a str],
 }
 
 /// A talk with Avahi about one interface.
@@ -186,6 +197,49 @@ impl<S: Read + Write> Avahi<S> {
             })
         })();
         service.map(Some).ok_or_else(unread)
+    }
+
+    /// Tell a service on our interface, with a host of its own at `own`, for as long as this talk lasts.
+    ///
+    /// # Errors
+    /// The same, or the name is another's.
+    pub fn tells(&mut self, told: &Told<'_>, own: Ipv4Addr) -> Result<(), Failure> {
+        let Some(mut made) = self.avahi("EntryGroupNew", &Arguments::default())? else {
+            return Err(stand("avahi makes no group of entries"));
+        };
+        let group = made.string().ok_or_else(unread)?;
+        let host = format!("{}.local", told.host);
+        // `AVAHI_PUBLISH_NO_REVERSE`: the address has this computer's own name already.
+        let address = self.asks().word(16).string(&host).string(&own.to_string());
+        let service = (self.asks().word(0).string(told.name).string(told.kind))
+            .string("local")
+            .string(&host)
+            .half(told.port)
+            .octets(told.texts);
+        for (member, asks) in [
+            ("AddAddress", address),
+            ("AddService", service),
+            ("Commit", Arguments::default()),
+        ] {
+            self.of_group(&group, member, &asks)?;
+        }
+        // It asks whose the names are first, which takes it a second.
+        let begun = Instant::now();
+        while begun.elapsed() < ANSWERS_WITHIN {
+            let mut state = self.of_group(&group, "GetState", &Arguments::default())?;
+            match state.word() {
+                // `AVAHI_ENTRY_GROUP_ESTABLISHED`, and what is before it.
+                Some(2) => return Ok(()),
+                Some(0 | 1) => std::thread::sleep(Duration::from_millis(50)),
+                _ => return Err(stand("avahi's entries are another's or failed")),
+            }
+        }
+        Err(stand("avahi does not tell its entries"))
+    }
+
+    fn of_group(&mut self, group: &str, member: &str, asks: &Arguments) -> Result<Body, Failure> {
+        self.call([AVAHI, group], GROUP, member, asks)?
+            .map_err(|error| stand(&format!("avahi's {member}: {error}")))
     }
 
     /// What each call begins with: our interface, and IPv4.
@@ -308,6 +362,31 @@ impl Arguments {
         self.signature.push('u');
         aligned(&mut self.octets, 4);
         self.octets.extend(value.to_le_bytes());
+        self
+    }
+
+    fn half(mut self, value: u16) -> Self {
+        self.signature.push('q');
+        aligned(&mut self.octets, 2);
+        self.octets.extend(value.to_le_bytes());
+        self
+    }
+
+    /// An array of arrays of octets.
+    fn octets(mut self, values: &[&str]) -> Self {
+        self.signature.push_str("aay");
+        aligned(&mut self.octets, 4);
+        let at = self.octets.len();
+        self.octets.extend([0; 4]);
+        for value in values {
+            aligned(&mut self.octets, 4);
+            self.octets.extend(length(value.len()));
+            self.octets.extend(value.as_bytes());
+        }
+        let all = length(self.octets.len().saturating_sub(at).saturating_sub(4));
+        if let Some(place) = self.octets.get_mut(at..).and_then(<[u8]>::first_chunk_mut) {
+            *place = all;
+        }
         self
     }
 

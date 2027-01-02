@@ -23,8 +23,8 @@ use oer_protocols_network_core::{
     NetworkClaim, NoNames, NoServer, NoTcp, PrefixLength, TimeToLive, claim, with_local_network,
 };
 use oer_protocols_network_mdns_runtime::{
-    Found, GROUP, Handle, HostName, Over, PORT, Program, RunEnd, Service as Shown, ServiceKind,
-    Stands, Storage, Texts,
+    Finder, FinderStorage, Finds, Found, GROUP, Handle, Host as At, HostName, Label, NotFound,
+    Over, PORT, Program, Rest, RunEnd, Service as Shown, ServiceKind, Stands, Storage, Texts,
 };
 use oer_protocols_network_runtime::{
     ConfigurationWatch, LongestTurn, MemoryPolicy, Opening, Service, SocketLanes, StopLane,
@@ -35,6 +35,10 @@ use oer_protocols_network_wire::ip::{Dscp, IpProtocol, Ipv4Header};
 use oer_protocols_network_wire::transport::UdpHeader;
 
 const SIZE: usize = 1500;
+const PAGES: ServiceKind<'_> = match ServiceKind::new("_http", Over::Tcp) {
+    Some(kind) => kind,
+    None => panic!("a kind of service"),
+};
 
 /// Each frame comes to all others at once.
 #[derive(Default)]
@@ -216,8 +220,9 @@ type Udp<'n, B> = oer_protocols_network_runtime::Socket<'n, 'n, B, SIZE, 4, 4>;
 struct Host<'n, B> {
     service: oer_portable_memory_placement::Occupied<'n, Net<'n, B>>,
     port: Port,
-    program: Program<'n, 1>,
+    program: Program<'n, 1, Finds<'n, 16>>,
     handle: Handle<'n, 1>,
+    finder: Finder<'n, 16>,
     stop: oer_portable_memory_hand_over::one_context::Sender<'n, (), 1>,
 }
 
@@ -255,15 +260,18 @@ fn host<'n, B: Brand + 'n>(right: NetworkClaim<B>, port: Port) -> Host<'n, B> {
             names: (),
         },
     );
-    let pages = ServiceKind::new("_http", Over::Tcp).unwrap();
-    let shown = Shown::new("Lamp", pages, 80, Texts::NONE).unwrap();
+    let says = Texts::new(&["path=/"]).unwrap();
+    let shown = Shown::new("Lamp", PAGES, 80, says).unwrap();
     let found = Found::new(HostName::new("lamp").unwrap(), [shown]).unwrap();
-    let (program, handle) = Box::leak(Box::new(Storage::uninit())).open(found, last.into());
+    let (finds, finder) = Box::leak(Box::new(FinderStorage::uninit())).open(last.into());
+    let storage = Box::leak(Box::new(Storage::uninit()));
+    let (program, handle) = storage.open_with(found, last.into(), finds);
     Host {
         service,
         port,
         program,
         handle,
+        finder,
         stop,
     }
 }
@@ -420,6 +428,7 @@ fn a_network_that_ends_leaves_the_program_its_names() {
                 program,
                 handle,
                 stop,
+                ..
             } = &mut host;
             let ended = Cell::new(None);
             {
@@ -491,5 +500,102 @@ fn a_host_without_a_link_is_nowhere() {
             handle.end().await;
         });
         assert!(wire.borrow().sent.is_empty());
+    });
+}
+
+/// One finds the other by his name, in the list of his kind, and by what the list says; his own name is his own, and nobody
+/// has another. A question that was let go is no question of the next one's, and behind the host's end there is none.
+#[test]
+fn one_host_finds_the_other() {
+    with_local_network(|right| {
+        with_local_network(|other| {
+            let (clock, wire, mut ports) = wire(2);
+            let mut second = host(other, ports.pop().unwrap());
+            let mut first = host(right, ports.pop().unwrap());
+            let (mut one, mut two) = (first.binds(), second.binds());
+            let mut one_s = first
+                .service
+                .watch(Box::leak(Box::new(ConfigurationWatch::new())));
+            let mut two_s = second
+                .service
+                .watch(Box::leak(Box::new(ConfigurationWatch::new())));
+            let Host {
+                service,
+                port,
+                program,
+                handle,
+                finder,
+                ..
+            } = &mut first;
+            let Host {
+                service: service_2,
+                port: port_2,
+                program: program_2,
+                handle: handle_2,
+                ..
+            } = &mut second;
+            let mut all: Vec<Pin<Box<dyn Future<Output = ()> + '_>>> = vec![
+                Box::pin(async { service.run(port, &*clock, &mut ()).await }),
+                Box::pin(async { service_2.run(port_2, &*clock, &mut ()).await }),
+                Box::pin(async {
+                    program.run(&mut one, &mut one_s, &*clock).await;
+                }),
+                Box::pin(async {
+                    program_2.run(&mut two, &mut two_s, &*clock).await;
+                }),
+            ];
+            runs(&clock, &mut all, async {
+                let (own, his) = (stands(handle).await, stands(handle_2).await);
+                clock.wait_for(Duration::from_secs(5)).await.unwrap();
+                let [own_host, his_host, his_service] = [&own.0, &his.0, &his.1]
+                    .map(|name| KeptLabel::of(Label::new(name.as_bytes()).unwrap()));
+                let [here, there] = [1, 2].map(|last| Ipv4Address::new([192, 0, 2, last]));
+
+                let found = finder.addresses(his_host.label()).await;
+                assert_eq!(found, Ok(&[there][..]));
+                assert_eq!(finder.addresses(own_host.label()).await, Ok(&[here][..]));
+                let begun = clock.now();
+                let nobody = Label::new(b"nobody").unwrap();
+                assert_eq!(finder.addresses(nobody).await, Err(NotFound::Silent));
+                let took = clock.now().saturating_duration_since(begun);
+                assert!(took >= Duration::from_secs(4) && took < Duration::from_millis(4_200));
+
+                let listed = finder.services(PAGES).await.ok().unwrap();
+                let names: Vec<_> = listed.names().map(|name| name.octets().to_vec()).collect();
+                assert_eq!(names, [his.1.as_bytes()]);
+                assert_eq!(listed.rest(), Rest::None);
+
+                // Let go as it was asked, and another as it goes on.
+                for wait in [0, 50] {
+                    let gives_up = clock.wait_for(Duration::from_millis(wait));
+                    let asked = pin!(finder.addresses(nobody));
+                    let ended = embassy_futures::select::select(asked, gives_up).await;
+                    assert!(matches!(ended, embassy_futures::select::Either::Second(_)));
+                }
+                let begun = clock.now();
+                let at = finder
+                    .service(his_service.label(), PAGES)
+                    .await
+                    .ok()
+                    .unwrap();
+                // It did not wait for the end of the one before, which has four seconds.
+                let took = clock.now().saturating_duration_since(begun);
+                assert!(took < Duration::from_secs(1), "{took:?}");
+                let At::Local(host, address) = at.host else {
+                    panic!("a host of this network");
+                };
+                assert_eq!((host, address, at.port), (his_host.label(), there, 80));
+                assert_eq!(at.texts().collect::<Vec<_>>(), [b"path=/"]);
+
+                handle.end().await;
+                assert_eq!(
+                    finder.addresses(his_host.label()).await,
+                    Err(NotFound::Retired)
+                );
+            });
+            // What is asked has the longest time to live too (RFC 6762, 11).
+            let sent = &wire.borrow().sent;
+            assert!(sent.iter().all(|(_, _, _, lives, _)| *lives == 255));
+        });
     });
 }

@@ -151,6 +151,16 @@ pub fn ping(address: Ipv4Addr, count: EchoCount) -> String {
     )
 }
 
+/// The address by which the phone's system pings `name` of the local network, and nothing else of what the command prints:
+/// nothing, where it knows no such host.
+pub fn find(Name(name): &Name) -> String {
+    format!(
+        "s=$(ping -c 1 -W 2 {name}.local </dev/null 2>/dev/null)\n\
+         printf '%s\\n' \"$s\" | sed -n -E 's/^PING [^ ]+ \\(([0-9.]+)\\).*$/\\1/p' | head -n 1\n\
+         exit 0\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
