@@ -58,7 +58,7 @@ fn a_counter_reading_joins_the_high_and_low_words() {
 }
 
 #[test]
-fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
+fn a_sleep_keeps_every_domain_on_its_oscillators_off_and_stalls_the_cpu() {
     // Every control word reads ones: the raw status reports a reject at
     // once, so the sequence runs to its end.
     with_owner(u32::MAX, 0, |owner| {
@@ -104,21 +104,31 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
             assert_eq!(sleep.hp_sleep_dig_pause_wdt(), WatchdogPause::Running);
             assert_eq!(
                 state.read_hp_sleep_hp_ck_power().hp_sleep_i2c_iso_en(),
-                oer_soc_espressif_esp32s31_pac::pmu::hp_sleep_hp_ck_power::HpSleepI2cIsoEn::NotIsolated
+                oer_soc_espressif_esp32s31_pac::pmu::hp_sleep_hp_ck_power::HpSleepI2cIsoEn::Isolated
             );
         }
-        assert!(state.read_hp_sleep_xtal().hp_sleep_xpd_xtal());
-        assert!(state.read_lp_sleep_xtal().lp_sleep_xpd_xtal());
+        assert!(!state.read_hp_sleep_xtal().hp_sleep_xpd_xtal());
+        assert!(!state.read_lp_sleep_xtal().lp_sleep_xpd_xtal());
         let pll = state.read_hp_sleep_hp_ck_power();
-        assert!(pll.hp_sleep_xpd_cpll() && pll.hp_sleep_xpd_mpll() && pll.hp_sleep_xpd_bbpll());
-        assert!(state.read_lp_sleep_lp_ck_power().lp_sleep_xpd_fosc_clk());
-        assert_eq!(
-            state
-                .read_hp_sleep_hp_regulator0()
-                .hp_sleep_hp_regulator_dbias()
-                .get(),
-            26
-        );
+        assert!(pll.hp_sleep_i2c_retention());
+        for on in [
+            pll.hp_sleep_xpd_cpll(),
+            pll.hp_sleep_xpd_mpll(),
+            pll.hp_sleep_xpd_bbpll(),
+            pll.hp_sleep_xpd_cpll_i2c(),
+            pll.hp_sleep_xpd_mpll_i2c(),
+            pll.hp_sleep_xpd_bbpll_i2c(),
+            pll.hp_sleep_xpd_bb_i2c(),
+            state.read_lp_sleep_lp_ck_power().lp_sleep_xpd_fosc_clk(),
+        ] {
+            assert!(!on);
+        }
+        assert!(state.read_hp_sleep_lp_ck_power().hp_sleep_xpd_fosc_clk());
+        assert!(state.read_hp_sleep_sysclk().hp_sleep_sys_clk_slp_sel());
+        let harts = state.read_hp_sleep_hp_regulator0();
+        let lp = state.read_lp_sleep_lp_regulator0();
+        assert_eq!(harts.hp_sleep_hp_regulator_dbias().get(), 1);
+        assert_eq!(lp.lp_sleep_lp_regulator_dbias().get(), 12);
         assert_eq!(
             state.read_hp_sleep_icg_hp_func().hp_sleep_dig_icg_func_en(),
             u32::MAX
@@ -215,13 +225,8 @@ fn a_target_within_twice_the_minimum_sleep_is_too_soon() {
             },
         );
         assert!(matches!(refused, Err(SleepError::TooSoon { .. })));
-        assert!(
-            !owner
-                .registers
-                .state
-                .read_hp_sleep_xtal()
-                .hp_sleep_xpd_xtal()
-        );
+        let clocks = owner.registers.state.read_hp_sleep_lp_ck_power();
+        assert!(!clocks.hp_sleep_xpd_fosc_clk());
     });
 }
 

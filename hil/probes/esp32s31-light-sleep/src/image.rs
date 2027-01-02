@@ -28,8 +28,7 @@ use oer_soc_espressif_family_platform_runtime::{name, starts};
 use crate::{
     asleep::Sleeper,
     psram::Psram,
-    record::Kept,
-    rest::{Owners, Pattern},
+    rest::{Asked, Owners, Pattern},
     voltage::Voltage,
 };
 
@@ -188,24 +187,14 @@ async fn served(
         };
         // The host sees the device go before anything else stops.
         waited(timer, GONE).await;
-        match ask {
-            Ask::Sleep(sleep) => {
-                let Some(mut kept) = Kept::new(sleep, host.sleeper.rate().get()) else {
-                    continue;
-                };
-                if sleep.times > 0 {
-                    owners.voltage.stop();
-                    host.sleeper.sleep(sleep, &mut kept);
-                    owners.voltage.start(timer);
-                }
-            }
-            Ask::Rest(rest) => {
-                let (at_rest, clock) = device.rest();
-                let (back, clock) = owners.turns(clock, pattern, rest, timer).await;
-                owners = back;
-                device = at_rest.sharing(clock);
-            }
-        }
+        let asked = match ask {
+            Ask::Sleep(sleep) => Asked::Sleep(sleep, &mut host.sleeper),
+            Ask::Rest(rest) => Asked::Rest(rest),
+        };
+        let (at_rest, clock) = device.rest();
+        let (back, clock) = owners.turns(clock, pattern, asked, timer).await;
+        owners = back;
+        device = at_rest.sharing(clock);
     }
 }
 

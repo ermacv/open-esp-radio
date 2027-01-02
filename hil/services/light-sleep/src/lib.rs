@@ -17,7 +17,8 @@ oer_protocols_host_link_wire::messages! {
     topic Rested = "light-sleep/rested-is";
 }
 
-/// Take the console off USB, sleep, and put the console back.
+/// Take the console off USB, the harts to the crystal and the PSRAM out of its clocks, sleep, and put all of it
+/// back. A pattern is written to the PSRAM before each sleep and read behind it, as for [`Rest`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct Sleep {
     /// How often; with none the console goes and comes back, and no sleep is between.
@@ -60,6 +61,8 @@ pub struct Last {
     pub longest: u32,
     /// The slow clock's rate as the bootstrap measured it, in hertz.
     pub slow_hz: u32,
+    /// The words of the pattern ([`PATTERN_WORDS`]) that were not as they were written, in all sleeps.
+    pub wrong: u32,
 }
 
 /// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the

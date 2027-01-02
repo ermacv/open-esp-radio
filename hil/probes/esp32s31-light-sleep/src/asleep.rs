@@ -1,6 +1,6 @@
-//! The sleep itself, with the hart's interrupts masked.
+//! The sleep itself, asked for from the SRAM while the PSRAM has no clock.
 
-use oer_hil_services_light_sleep::{Ended, Sleep as Asked};
+use oer_hil_services_light_sleep::Ended;
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_hal::power::sleep::{Sleep, SleepRegisters, SlowWaits};
@@ -8,8 +8,6 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
     self, Counts, Outcome, RejectCauses, SleepClocks, SleepError, SleepRequest, SlowClock,
     WakeCauses,
 };
-
-use crate::record::Kept;
 
 /// The sleeper: the power unit's words and the slow clock's rate.
 pub struct Sleeper {
@@ -34,27 +32,41 @@ impl Sleeper {
         self.rate
     }
 
-    /// Sleep as `asked`, each told to `kept` before it begins and as it ends.
-    pub fn sleep(&mut self, asked: Asked, kept: &mut Kept) {
+    /// One sleep of `for_ms`, as it is asked of the power unit; what it is asked by is reckoned here, over the
+    /// PSRAM.
+    pub fn next(&mut self, for_ms: u32) -> Next<'_> {
         let rate = CounterRate::<SlowClock>::new(self.rate);
-        let length = rate.ticks_up(Duration::from_millis(asked.for_ms));
-        let late = rate.ticks_up(LATE);
-        for _ in 0..asked.times {
-            kept.begins();
-            let (ended, steps) =
-                oer_portable_machine_riscv::interrupt_free(|| once(&mut self.sleep, length, late));
-            kept.ended(ended, steps);
+        Next {
+            length: rate.ticks_up(Duration::from_millis(for_ms)),
+            late: rate.ticks_up(LATE),
+            sleep: &mut self.sleep,
         }
     }
 }
 
+/// A sleep about to be asked for.
+pub struct Next<'a> {
+    sleep: &'a mut Sleep,
+    length: Counts,
+    late: Counts,
+}
+
+impl Next<'_> {
+    /// Ask for it, and its end. It is called from the SRAM, on the harts' crystal.
+    #[inline(always)]
+    pub fn take(self) -> (Ended, u32) {
+        once(self.sleep, self.length, self.late)
+    }
+}
+
 /// One sleep until `length` from now.
+#[inline(always)]
 fn once(sleep: &mut Sleep, length: Counts, late: Counts) -> (Ended, u32) {
     let wake_at = sleep::now(sleep).after(length);
     let request = SleepRequest {
         wake_at,
         give_up_after: wake_at.after(late),
-        clocks: SleepClocks::Running,
+        clocks: SleepClocks::Gated,
     };
     match sleep::sleep_until(sleep, request) {
         Ok(slept) => {
