@@ -149,8 +149,6 @@ pub struct PlatformParts {
     pub hart1: Hart1Parts,
     /// What the program has no hand in, for the platform to keep.
     pub kept: super::Kept,
-    /// The PSRAM that the program runs from, as its bootstrap brought it up.
-    pub psram: crate::system::boot::PsramParts,
 }
 
 /// The system timer, and the one right to the cell in which every clock finds its counter.
@@ -241,6 +239,9 @@ pub struct Hardware {
     pub cycles: crate::system::cycles::CycleCounter,
     /// The flash's controllers' partitions, at rest, with the word of their clock.
     pub flash: FlashParts,
+    /// The PSRAM that the program runs from, as its bootstrap brought it up: who takes it out of its clocks
+    /// lends these to its driver, and runs from the SRAM meanwhile.
+    pub psram: crate::system::boot::PsramParts,
     /// The L1 caches' suspension and sync engine, at rest. The
     /// runtime calls neither; a probe reads the flash under it.
     pub cache: L1Cache,
@@ -323,7 +324,6 @@ impl Unadopted {
         Ok(PlatformParts {
             table,
             kept,
-            psram,
             hart1,
             interrupts: InterruptBlocks::new(interrupt_matrix),
             hardware: Hardware {
@@ -362,6 +362,7 @@ impl Unadopted {
                     oer_portable_time_values::CounterRate::new(Clocks::HARTS),
                 ),
                 flash,
+                psram,
                 cache,
             },
         })

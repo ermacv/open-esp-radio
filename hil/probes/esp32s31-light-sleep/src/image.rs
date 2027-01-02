@@ -70,7 +70,7 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, hart, psram) = chip.adopt_with_psram(InterruptTable)?;
+    let (chip, irq, hart) = chip.adopt(InterruptTable)?;
     let Interrupts {
         wake,
         console_usb,
@@ -112,7 +112,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             parts: chip.core_voltage,
             share: shares.voltage,
         },
-        psram: Psram::of(psram),
+        psram: Psram::of(chip.psram),
         cache: chip.cache,
     };
     pinned!(

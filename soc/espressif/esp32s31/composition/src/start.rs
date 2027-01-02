@@ -50,7 +50,6 @@ use oer_soc_espressif_esp32s31_hal::{
         },
     },
     system::{
-        boot::PsramParts,
         cores::Cores,
         platform::{BOOT_HART, HARTS, Hart, InterruptController, LineEnable, Port},
         root::{
@@ -268,21 +267,8 @@ impl Chip {
     /// # Errors
     /// The bootstrap left no rate of the slow clock, or the image has no interrupt stack.
     pub fn adopt<T: Table>(self, table: T) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
-        let (hardware, tokens, hart, _psram) = self.adopt_with_psram(table)?;
+        let (hardware, (tokens, _own), hart, _hart1) = self.ground(table)?;
         Ok((hardware, tokens, hart))
-    }
-
-    /// [`Self::adopt`] for a program that takes the PSRAM it runs from out of its clocks: with the
-    /// devices of the PSRAM.
-    ///
-    /// # Errors
-    /// As [`Self::adopt`].
-    pub fn adopt_with_psram<T: Table>(
-        self,
-        table: T,
-    ) -> Result<(Hardware, T::Tokens, Hart0<T>, PsramParts), StartFault> {
-        let (hardware, (tokens, _own), hart, _hart1, psram) = self.ground(table)?;
-        Ok((hardware, tokens, hart, psram))
     }
 
     /// [`Self::adopt`] for an image that runs hart 1 too: the hart is up as this returns,
@@ -292,7 +278,7 @@ impl Chip {
     /// As [`Self::adopt`]; or the system timer's latch does not settle; or hart 1 did not
     /// come up.
     pub fn adopt_both<S: Second>(self, table: S::Table) -> Result<Both<S>, StartFault> {
-        let (mut hardware, (tokens, own), hart, hart1, _psram) = self.ground(table)?;
+        let (mut hardware, (tokens, own), hart, hart1) = self.ground(table)?;
         // The counter runs since the bootstrap; it is the program's again after the
         // bring-up, which counts its waits by it.
         let clock = BringUpClock::start_initial_latch_check(hardware.system_timer.timer.counter)?;
@@ -311,7 +297,6 @@ impl Chip {
             table: right,
             mut hart1,
             kept,
-            psram,
         } = self
             .root
             .into_runtime(
@@ -368,7 +353,6 @@ impl Chip {
                 _kept: kept,
             },
             hart1,
-            psram,
         ))
     }
 }
@@ -381,14 +365,13 @@ type Both<S> = (
     Hart1<S>,
 );
 
-/// The ground taken over: the devices, every token, hart 0, what hart 1 is brought up
-/// with, and the PSRAM.
+/// The ground taken over: the devices, every token, hart 0 and what hart 1 is brought up
+/// with.
 type Ground<T> = (
     Hardware,
     (<T as Table>::Tokens, <T as Table>::Own),
     Hart0<T>,
     Hart1Parts,
-    PsramParts,
 );
 
 /// The clock of the bring-up: the system timer's counter, before the program has its time.
