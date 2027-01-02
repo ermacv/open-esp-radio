@@ -425,7 +425,7 @@ pub const fn is_in_time_unread(staged: Offset) -> bool {
 /// (`CONFIG_RTC_CLK_CAL_CYCLES`, 1024 for the internal RC by default);
 /// `rtc_time.c:103-111,133-144`, which polls both ends without a limit:
 /// the bounds are ours. The periodic calculation's end follows a threshold
-/// of one crystal cycle: 1 ms. The count ends ready or at the counter's
+/// of one crystal cycle: 1 ms. The count's 1024 cycles take 7.53 ms at the vendor's 136 kHz, and it ends ready or at the counter's
 /// own timeout, `cycles << 10` crystal cycles (26.2144 ms): its bound is
 /// that rounded up to the millisecond.
 ///
@@ -440,6 +440,12 @@ pub const SLOW_CLOCK: slow::Profile = slow::Profile::new(
     Hertz::constant::<600_000>(),
     const {
         match BootWait::new("rc-slow-end-periodic", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("nonzero bound"),
+        }
+    },
+    const {
+        match BootWait::new("rc-slow-runs", Duration::from_micros(7_530)) {
             Ok(wait) => wait,
             Err(_) => panic!("nonzero bound"),
         }

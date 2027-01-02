@@ -14,7 +14,9 @@ use core::ops::Range;
 use crate::boundary::{Queue, Receiver, Sender};
 use embassy_futures::select::select3;
 use oer_protocols_network_contracts_ethernet::{EthernetFrame, FrameLengthError};
-use oer_protocols_network_core::{Arrival, Datagram, LentDatagram, Loan, Remote, Undelivered};
+use oer_protocols_network_core::{
+    Arrival, Datagram, LentDatagram, Loan, Remote, SentTo, Undelivered,
+};
 
 use super::{Ending, RestingLanes, ServiceSide, SideOf, Socket, SocketClosed, SocketLanes};
 
@@ -24,6 +26,7 @@ pub struct Lent<'m, B, H> {
     frame: H,
     data: Range<usize>,
     remote: Remote,
+    to: SentTo,
     /// After `frame`: fields drop in order, so the buffer is back first.
     _loan: Loan<'m, B>,
 }
@@ -32,6 +35,7 @@ impl<'m, B, H> From<LentDatagram<'m, B, H>> for Lent<'m, B, H> {
     fn from(datagram: LentDatagram<'m, B, H>) -> Self {
         let LentDatagram {
             remote,
+            to,
             data,
             frame,
             loan,
@@ -41,6 +45,7 @@ impl<'m, B, H> From<LentDatagram<'m, B, H>> for Lent<'m, B, H> {
             frame,
             data,
             remote,
+            to,
             _loan: loan,
         }
     }
@@ -50,6 +55,11 @@ impl<B, H: EthernetFrame> Lent<'_, B, H> {
     /// Who sent it.
     pub const fn remote(&self) -> Remote {
         self.remote
+    }
+
+    /// To whom.
+    pub const fn to(&self) -> SentTo {
+        self.to
     }
 
     /// The datagram's data, in the port's buffer.
@@ -341,7 +351,7 @@ mod tests {
         EthernetFrame, EthernetFrameView, FrameLengthError,
     };
     use oer_protocols_network_core::{
-        Arrival, BlockStorage, Brand, Datagram, Lender, NetworkClaim, Pool, Remote, claim,
+        Arrival, BlockStorage, Brand, Datagram, Lender, NetworkClaim, Pool, Remote, SentTo, claim,
         with_local_network,
     };
     use oer_protocols_network_wire::address::Ipv4Address;
@@ -413,6 +423,7 @@ mod tests {
             let loan = ends.pool.loans().lend(ends.lender).unwrap();
             let datagram = Lent {
                 remote: PEER,
+                to: SentTo::Us,
                 data: 0..1,
                 frame: Frame(std::vec![n as u8]),
                 _loan: loan,

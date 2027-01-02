@@ -798,6 +798,20 @@ impl<
         Occupied::fill(service, made)
     }
 
+    /// What `socket` sends to one host or to everybody from here on lives for `time`: [`TimeToLive::OF_A_HOST`] until this
+    /// is called.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal, also of another service's socket.
+    pub fn to_hosts_within(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        let id = Self::id_of(&self.bound, socket).ok_or(StaleSocket)?;
+        self.owner.to_hosts_within(id, time)
+    }
+
     /// What `socket` sends to groups from here on lives for `time`: [`TimeToLive::THIS_NETWORK`] until this is called.
     ///
     /// # Errors

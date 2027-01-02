@@ -33,7 +33,7 @@ use crate::dhcp::{Client, DhcpDrop};
 use crate::dns::{Looks, NoNames};
 use crate::echo::{Echoes, IcmpDrop};
 use crate::groups::Hears;
-use crate::groups::NoGroups;
+use crate::groups::{NoGroups, QueryDrop};
 use crate::interface::{Addressing, Interface, Station};
 use crate::loans::NotLent;
 use crate::neighbor::Neighbors;
@@ -60,7 +60,7 @@ pub(crate) use demands::Alike;
 use frames::ARP_FRAME;
 pub use frames::FillFailed;
 pub use groups::{JoinRefused, TimeToLive};
-pub use received::{LendTo, Undelivered, WhyUndelivered};
+pub use received::{LendTo, SentTo, Undelivered, WhyUndelivered};
 pub use sockets::{
     Arrival, Datagram, DatagramSize, Ends, Evicted, Eviction, FirstSocket, Flow, OpenRefused,
     Outcome, Queued, SendRefusal, SendRefused, SocketEnd, SocketId, StaleSocket, TagState, Went,
@@ -70,6 +70,10 @@ pub use work::{Class, Declined, Demand, Grant, Ready, WorkId};
 
 /// What control work and a default socket carry.
 const BEST_EFFORT: Dscp = Dscp::from_field(oer_portable_values_bounded::bits::U8::constant::<0>());
+
+/// What a word about groups carries: a Type of Service of 0xC0. SOURCE: RFC 9776, 4; RFC 2474, 4.2.2, for the code point.
+const INTERNETWORK_CONTROL: Dscp =
+    Dscp::from_field(oer_portable_values_bounded::bits::U8::constant::<48>());
 
 /// A peer's address and port.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,6 +123,8 @@ pub enum NetEvent {
     Leasing(ServerEvent),
     /// A datagram from a server of names, to the port that a question went from, that is no answer to it.
     Name(NoAnswer),
+    /// A router's query of groups that was not read.
+    Query(QueryDrop),
     /// An ICMP message that got no reply.
     Icmp(IcmpDrop),
     /// A connection's text was not kept; its peer sends it again.
@@ -360,6 +366,9 @@ impl<
             }
         };
         let mut first = first.into_iter();
+        let seed = (station.hardware.octets().iter()).fold(0, |seed: u64, octet| {
+            seed.wrapping_shl(8).wrapping_add((*octet).into())
+        });
         // What `begins` leaves, part for part, which a test holds. It is no call of it: a core that
         // was called once is built on the stack and moved into its place.
         Self {
@@ -385,7 +394,11 @@ impl<
             echoes: Echoes::new(),
             tcp,
             names: brand.names,
-            groups: brand.groups,
+            groups: {
+                let mut groups = brand.groups;
+                groups.begins(seed);
+                groups
+            },
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
         }

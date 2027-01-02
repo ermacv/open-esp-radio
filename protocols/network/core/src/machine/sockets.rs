@@ -23,10 +23,10 @@ use crate::places::{
 use crate::serial::{Serial, Serials};
 use crate::tcp::table::Streams;
 
-use super::frames::{Remembered, Through};
+use super::frames::{Remembered, Through, lives};
 use super::groups::TimeToLive;
 use super::needs::{DataNeeds, may_resolve, resolve};
-use super::received::Undelivered;
+use super::received::{SentTo, Undelivered};
 use super::work::WorkId;
 use super::{BEST_EFFORT, Core, Remote};
 
@@ -226,8 +226,17 @@ pub enum Evicted {
 /// A datagram that was received.
 #[derive(Debug)]
 pub struct Datagram<'m, B, const SIZE: usize> {
+    /// Who sent it.
     pub remote: Remote,
     pub block: Block<'m, B, SIZE>,
+}
+
+impl<B, const SIZE: usize> Datagram<'_, B, SIZE> {
+    /// To whom it was sent. It lies beside the data, so that a datagram which goes from hand to hand is no longer by it.
+    #[must_use]
+    pub fn to(&self) -> SentTo {
+        self.block.came_to()
+    }
 }
 
 /// What a socket receives.
@@ -378,7 +387,8 @@ pub(super) struct Socket<
     serial: Opening,
     pub(super) opened: Opened<B>,
     pub(super) dscp: Dscp,
-    /// How long what it sends to a group lives.
+    /// How long what it sends lives, to a host or to everybody, and to a group.
+    pub(super) to_hosts: TimeToLive,
     pub(super) to_groups: TimeToLive,
     /// What its received data counts toward.
     pub(super) group: Group<B>,
@@ -404,6 +414,7 @@ impl<
             serial: Opening::Never,
             opened: Opened::Closed,
             dscp: BEST_EFFORT,
+            to_hosts: TimeToLive::OF_A_HOST,
             to_groups: TimeToLive::THIS_NETWORK,
             group: Group::shared(),
             places: Places::new(),
@@ -436,6 +447,7 @@ impl<
     pub(super) fn begins(&mut self) {
         self.serial = Opening::Never;
         self.opened = Opened::Closed;
+        self.to_hosts = TimeToLive::OF_A_HOST;
         self.to_groups = TimeToLive::THIS_NETWORK;
         self.places.begins();
         self.remembered.forget();
@@ -608,6 +620,7 @@ impl<
         socket.opened = Opened::Open { port, mode };
         socket.remembered.forget();
         socket.dscp = dscp;
+        socket.to_hosts = TimeToLive::OF_A_HOST;
         socket.to_groups = TimeToLive::THIS_NETWORK;
         socket.group = group;
         Ok(SocketId {
@@ -643,7 +656,7 @@ impl<
     ///
     /// DEPARTURE: RFC 1112, 6.2, has a copy of what goes to a group come back to who sent it, if its host is in the
     /// group, unless the sender inhibits it. A socket here always does: a port has one socket, so the copy would come to
-    /// the sender itself.
+    /// the sender itself. The owner's word, 2027-01-02.
     /// This is the acceptance
     /// point: a refusal returns the block and moved nothing, and after it
     /// the block is the core's until the datagram's end. That is told once, with `credit`: by the publication
@@ -724,6 +737,7 @@ impl<
             serial: opening,
             opened,
             dscp,
+            to_hosts,
             to_groups,
             places,
             remembered,
@@ -782,7 +796,7 @@ impl<
                     hop,
                     from: (self.station.hardware, ipv4.address(), *port),
                     services: dscp.field(),
-                    to_groups: *to_groups,
+                    lives: lives(remote.address, *to_hosts, *to_groups),
                 };
                 if let Some(made) = through.prepare(now, &self.neighbors) {
                     remembered.keep(made);
@@ -960,7 +974,7 @@ impl<
         let released = open.places.protects();
         open.places.end_all(Outcome::Closed, pool);
         open.places.close();
-        self.groups.leave_all(socket.index);
+        self.groups.leave_all(socket.index, &mut self.serial);
         if released {
             self.neighbors_moved();
         }

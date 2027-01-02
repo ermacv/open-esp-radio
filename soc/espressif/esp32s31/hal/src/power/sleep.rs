@@ -236,8 +236,8 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
         Count::new((u64::from(high) << 32) | u64::from(low))
     }
 
-    /// The owner of a sleep whose slow waits are `waits`.
-    pub const fn with_waits(self, waits: SlowWaits, depth: Depth) -> Sleep<P, Q, T> {
+    /// One sleep to `depth`, whose slow waits are `waits`: those of the slow clock as it was measured for it.
+    pub const fn with_waits(&mut self, waits: SlowWaits, depth: Depth) -> Sleep<'_, P, Q, T> {
         Sleep {
             registers: self,
             waits,
@@ -249,11 +249,12 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
 /// The sleep's words with the waits of this chip's slow clock: what the family's sequence
 /// runs on.
 pub struct Sleep<
+    'r,
     P: Placement = PmuPlacement,
     Q: Placement = PmuPlacement,
     T: Placement = RtcTimerPlacement,
 > {
-    registers: SleepRegisters<P, Q, T>,
+    registers: &'r mut SleepRegisters<P, Q, T>,
     waits: SlowWaits,
     depth: Depth,
 }
@@ -265,18 +266,6 @@ pub enum Depth {
     Shallow,
     /// The PLLs and the crystal go off, and the regulators to a sleep's codes.
     Deep,
-}
-
-impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
-    /// The next sleep goes to `depth`.
-    pub const fn to(&mut self, depth: Depth) {
-        self.depth = depth;
-    }
-
-    /// The words, at rest.
-    pub fn into_registers(self) -> SleepRegisters<P, Q, T> {
-        self.registers
-    }
 }
 
 impl SleepRegisters {
@@ -295,7 +284,7 @@ impl SleepRegisters {
     }
 }
 
-impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
+impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<'_, P, Q, T> {
     /// Twice the PMU's minimum sleep: the minimum and the entry.
     fn min_sleep(&self) -> Counts {
         Counts::new(u64::from(self.waits.min_sleep.get())).saturating_mul(2)

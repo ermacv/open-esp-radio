@@ -27,7 +27,7 @@ struct Words {
     causes: u32,
     shortest: u32,
     longest: u32,
-    slow_hz: u32,
+    slow_hz: [u32; 2],
     wrong: u32,
     pll: u32,
     given: u32,
@@ -45,7 +45,7 @@ pub struct Kept(RetainedGuard<'static, Words>);
 
 impl Kept {
     /// A new record; none while another has it, which none does.
-    pub fn new(asked: Sleep, slow_hz: u32) -> Option<Self> {
+    pub fn new(asked: Sleep) -> Option<Self> {
         let mut words = RECORD.try_lock()?;
         write_volatile(
             &mut *words,
@@ -60,7 +60,7 @@ impl Kept {
                 causes: 0,
                 shortest: u32::MAX,
                 longest: 0,
-                slow_hz,
+                slow_hz: [u32::MAX, 0],
                 wrong: 0,
                 pll: 0,
                 given: 0,
@@ -69,6 +69,13 @@ impl Kept {
             },
         );
         Some(Self(words))
+    }
+
+    /// The slow clock had this rate ahead of a sleep, in hertz.
+    pub fn measured(&mut self, rate: u32) {
+        let words = &mut *self.0;
+        let [least, most] = words.slow_hz;
+        write_volatile(&mut words.slow_hz, [least.min(rate), most.max(rate)]);
     }
 
     /// Behind a sleep: the 480 MHz PLL calibrated in `pll`, and the system timer was given `given`, in microseconds.
@@ -150,7 +157,7 @@ pub fn last() -> Record {
             },
             shortest: words.shortest,
             longest: words.longest,
-            slow_hz: words.slow_hz,
+            slow_hz: (words.slow_hz != [u32::MAX, 0]).then_some(words.slow_hz),
             wrong: words.wrong,
             pll_us: words.pll,
             given_us: words.given,

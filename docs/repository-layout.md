@@ -287,7 +287,8 @@ traits of their border and `portable/memory/hand-over`, and names neither side's
 runtime; neither side names it. Each `protocols/network/*` package has an explicit layer in
 `oer-tools-test-layers`: the network codec stands on the values and the time of
 `portable/` and the IEEE 802 wire (`protocols/ieee802/wire`), and the network
-contract on the two codecs. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
+contract on the two codecs. An application's protocol over it (`protocols/network/mdns/core`) stands on
+its messages in the codec, and on neither the network's core nor its runtime. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
 network codecs carry and stands on `oer-portable-values-wire` alone. A package
 `ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
 MMIO among it, and names no chip; the PAC depends on it, which makes its

@@ -12,6 +12,7 @@ use super::{Depth, MIN_SLEEP, RawStatus, Sleep, SleepRegisters, SlowWaits};
 use oer_portable_values_counter::Hertz;
 
 type HostSleep<'a> = Sleep<
+    'a,
     oer_portable_machine_mmio::Host<'a>,
     oer_portable_machine_mmio::Host<'a>,
     oer_portable_machine_mmio::Host<'a>,
@@ -35,11 +36,11 @@ fn with_owner(control_fill: u32, timer_fill: u32, check: impl FnOnce(&mut HostSl
     let mut control = memory(instances::pmu::SIZE, control_fill);
     let mut timer = memory(instances::rtc_timer::SIZE, timer_fill);
     let mut owner = SleepRegisters::host(&mut state, &mut control, &mut timer)
-        .expect("host memory holds the blocks")
-        .with_waits(
-            SlowWaits::at(FASTEST).expect("every wait fits"),
-            Depth::Deep,
-        );
+        .expect("host memory holds the blocks");
+    let mut owner = owner.with_waits(
+        SlowWaits::at(FASTEST).expect("every wait fits"),
+        Depth::Deep,
+    );
     check(&mut owner);
 }
 

@@ -75,6 +75,7 @@ impl<
                 }
             }
             Work::Echo { serial, .. } => self.end_echo(serial, pool),
+            Work::Membership { serial } => self.groups.went(now, serial, &mut self.serial),
             Work::Question { serial, .. } => {
                 self.names.refused(now, serial);
                 self.names_go_on(now);
@@ -174,6 +175,10 @@ impl<
                 if let Some(server) = self.address.server_mut() {
                     server.went(now, serial);
                 }
+            }
+            Work::Membership { serial } => {
+                self.identification = self.identification.wrapping_add(1);
+                self.groups.went(now, serial, &mut self.serial);
             }
             Work::Echo { serial, .. } => {
                 self.identification = self.identification.wrapping_add(1);

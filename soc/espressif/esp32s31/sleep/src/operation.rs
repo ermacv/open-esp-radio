@@ -10,48 +10,34 @@ use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
 use oer_soc_espressif_esp32s31_drivers_cpu_clock::{
     Back, CpuClockDevices, CpuClockFailure, OnCrystal,
 };
-use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast::{LpFastClock, RcFast};
+use oer_soc_espressif_esp32s31_drivers_lp_clocks::{
+    fast::{LpFastClock, RcFast},
+    slow::{self, FrequencyCounter, MeasureFailure},
+};
 use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::system_timer::Enables,
+    peripherals::{system_timer::Enables, timer_group::ShutAlarm0},
     power::sleep::{Depth, Sleep, SleepRegisters, SlowWaits},
     system::{
         boot::{BootClockTree, CpuProfile},
         radio_parts::RadioParts,
-        root::Hart1Parts,
+        root::{Hart1Parts, SlowClockParts},
     },
 };
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reference160Open;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply};
-use oer_soc_espressif_family_boot::wait::WaitFailure;
+use oer_soc_espressif_family_boot::{
+    slow_clock::SlowClockFailure,
+    wait::{BootDeadline, WaitFailure},
+};
 use oer_soc_espressif_family_drivers_pmu::sleep::{
     self as asleep, SleepClocks, SleepError, SleepRequest, Slept, SlowClock,
 };
 
 use crate::{
-    TRIES, missed,
+    SLOW_CLOCK, TRIES, missed,
     psram::{Lent, Psram},
 };
-
-/// The power unit's words of a sleep with the slow clock that its times are counted by.
-pub struct Sleeper {
-    sleep: Sleep,
-    rate: Hertz,
-}
-
-impl Sleeper {
-    /// The sleeper by a slow clock of `rate`, as the bootstrap measured it; none where that runs too fast for a wait's field.
-    pub fn new(registers: SleepRegisters, rate: Hertz) -> Option<Self> {
-        Some(Self {
-            sleep: registers.with_waits(SlowWaits::at(rate)?, Depth::Shallow),
-            rate,
-        })
-    }
-
-    pub const fn rate(&self) -> Hertz {
-        self.rate
-    }
-}
 
 /// What a sleep stops and gives back. See the README for what each shows.
 pub struct Owners<'a> {
@@ -63,6 +49,11 @@ pub struct Owners<'a> {
     pub hart1: &'a Hart1Parts,
     /// The system timer's load.
     pub timer: &'a mut Enables,
+    /// The power unit's words of a sleep, and the LP timer's.
+    pub registers: &'a mut SleepRegisters,
+    /// What the slow clock is measured by, and the group that it lies in, whose alarm is off.
+    pub slow_clock: &'a mut SlowClockParts,
+    pub timer_group: &'a mut ShutAlarm0,
 }
 
 /// A sleep as it is asked for.
@@ -78,6 +69,8 @@ pub struct Asked {
 /// Why a sleep was not asked of the power unit, or had no outcome.
 #[derive(Clone, Copy, Debug)]
 pub enum Failure {
+    /// The slow clock has no rate that a sleep can be counted by: no level was gone down.
+    SlowClock(MeasureFailure),
     /// The LP system's fast clock did not get to its oscillator.
     LpClock(WaitFailure),
     /// The harts did not get to the crystal.
@@ -96,6 +89,8 @@ pub enum Ended {
         reference: Reference160Open,
         /// How long the 480 MHz PLL took to calibrate behind it.
         calibrated: Duration,
+        /// The slow clock's rate, measured ahead of it; none where that failed.
+        rate: Option<Hertz>,
         /// The time that the system timer was given back.
         given: Duration,
     },
@@ -119,7 +114,6 @@ pub enum Lost {
 /// whose PSRAM has no clock ([`Psram::unclocked`]).
 pub fn sleep<K: Clock>(
     owners: Owners<'_>,
-    sleeper: &mut Sleeper,
     asked: Asked,
     clock: &K,
     latch: &impl CounterLatch,
@@ -134,13 +128,29 @@ pub fn sleep<K: Clock>(
             cache,
             hart1: _,
             timer,
+            registers,
+            slow_clock,
+            timer_group,
         } = owners;
-        let rate = CounterRate::<SlowClock>::new(sleeper.rate);
-        let sleep = &mut sleeper.sleep;
-        sleep.to(asked.depth);
+        let (hertz, waits) = match measured(slow_clock, timer_group, clock) {
+            Ok(measured) => measured,
+            Err(failure) => {
+                // The PLL runs on: no level was gone down.
+                return Ended::Up {
+                    outcome: Err(Failure::SlowClock(failure)),
+                    reference: tree.clocks.open_reference_160m(),
+                    calibrated: Duration::ZERO,
+                    rate: None,
+                    given: Duration::ZERO,
+                };
+            }
+        };
+        let rate = CounterRate::<SlowClock>::new(hertz);
+        let mut words = registers.with_waits(waits, asked.depth);
+        let sleep = &mut words;
         let slow = asleep::now(sleep);
         let began = clock.now();
-        let request = |sleep: &mut Sleep| {
+        let request = |sleep: &mut Sleep<'_>| {
             let wake_at = asleep::now(sleep).after(rate.ticks_up(asked.length));
             SleepRequest {
                 wake_at,
@@ -222,9 +232,15 @@ pub fn sleep<K: Clock>(
         });
         let calibrated = clock.now().saturating_duration_since(calibrating);
         let passed = asleep::now(sleep).since(slow);
-        let counted =
-            Duration::from_micros(clock.now().saturating_duration_since(began).as_micros());
-        let stood = missed(rate, passed, counted);
+        let stood = match asked.depth {
+            // The system timer's gate is open: it has counted the sleep itself, and what the slow clock says beside it is the
+            // error of its measure. SOURCE: HW_S31_ONE_GATE_KEEPS_THE_TIME_IN_A_SLEEP_20270102.
+            Depth::Shallow => Duration::ZERO,
+            Depth::Deep => {
+                let counted = clock.now().saturating_duration_since(began).as_micros();
+                missed(rate, passed, Duration::from_micros(counted))
+            }
+        };
         let given = match timer.forward(latch, stood) {
             Forwarded::Moved => stood,
             Forwarded::TooShort => Duration::ZERO,
@@ -234,11 +250,31 @@ pub fn sleep<K: Clock>(
                 outcome,
                 reference,
                 calibrated: Duration::from_micros(calibrated.as_micros()),
+                rate: Some(hertz),
                 given,
             },
             Err(lost) => Ended::Down { outcome, lost },
         }
     })
+}
+
+/// The slow clock's rate now, and the waits that it counts. On the crystal and the harts' PLL, ahead of every level.
+fn measured<K: Clock>(
+    slow_clock: &mut SlowClockParts,
+    timer_group: &mut ShutAlarm0,
+    clock: &K,
+) -> Result<(Hertz, SlowWaits), MeasureFailure> {
+    let group = timer_group.open();
+    let SlowClockParts {
+        counter,
+        clock: target,
+    } = slow_clock;
+    let mut counter = FrequencyCounter::new(counter.opened(&group));
+    let deadline = BootDeadline::start(clock, TRIES.each);
+    let rate = slow::measure(&mut counter, target, &SLOW_CLOCK, &deadline)?.rate();
+    let waits =
+        SlowWaits::at(rate).ok_or(MeasureFailure::Count(SlowClockFailure::RateOutOfRange))?;
+    Ok((rate, waits))
 }
 
 /// The harts' way back: the clock that the bootstrap gave them.
