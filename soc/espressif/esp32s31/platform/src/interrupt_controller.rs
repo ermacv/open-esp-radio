@@ -485,7 +485,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H> + Clone> Interrup
 /// clear is the controller's, when it writes a task's line, and its control's.
 ///
 /// ```
-/// use crate::{LinePend, PendLines};
+/// use oer_soc_espressif_esp32s31_platform::{LinePend, PendLines};
 /// fn keeper(lines: &PendLines<'static>) -> LinePend<'static, 34> {
 ///     lines.line()
 /// }
@@ -495,7 +495,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H> + Clone> Interrup
 /// A line the CLIC has not does not build:
 ///
 /// ```compile_fail,E0080
-/// use crate::{LinePend, PendLines};
+/// use oer_soc_espressif_esp32s31_platform::{LinePend, PendLines};
 /// fn past(lines: &PendLines<'static>) -> LinePend<'static, 48> {
 ///     lines.line()
 /// }
