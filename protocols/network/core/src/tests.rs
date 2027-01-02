@@ -2211,6 +2211,7 @@ mod echo;
 mod ends;
 mod groups;
 mod idle;
+mod igmp;
 mod lending;
 mod links;
 mod materialised;

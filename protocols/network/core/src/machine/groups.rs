@@ -82,7 +82,7 @@ impl<
         self.open_of(socket)
             .map_err(|StaleSocket| JoinRefused::Stale)?;
         self.groups
-            .join(socket.index, group)
+            .join(socket.index, group, &mut self.serial)
             .map_err(|Full| JoinRefused::Full)
     }
 
@@ -96,7 +96,7 @@ impl<
         group: Ipv4Group,
     ) -> Result<(), StaleSocket> {
         self.open_of(socket)?;
-        self.groups.leave(socket.index, group);
+        self.groups.leave(socket.index, group, &mut self.serial);
         Ok(())
     }
 }

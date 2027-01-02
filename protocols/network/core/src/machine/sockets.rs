@@ -656,7 +656,7 @@ impl<
     ///
     /// DEPARTURE: RFC 1112, 6.2, has a copy of what goes to a group come back to who sent it, if its host is in the
     /// group, unless the sender inhibits it. A socket here always does: a port has one socket, so the copy would come to
-    /// the sender itself.
+    /// the sender itself. The owner's word, 2027-01-02.
     /// This is the acceptance
     /// point: a refusal returns the block and moved nothing, and after it
     /// the block is the core's until the datagram's end. That is told once, with `credit`: by the publication
@@ -974,7 +974,7 @@ impl<
         let released = open.places.protects();
         open.places.end_all(Outcome::Closed, pool);
         open.places.close();
-        self.groups.leave_all(socket.index);
+        self.groups.leave_all(socket.index, &mut self.serial);
         if released {
             self.neighbors_moved();
         }

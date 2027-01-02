@@ -12,6 +12,14 @@ use crate::address::{Ipv4Address, Ipv6Address};
 const IPV4_MIN_LEN: usize = 20;
 /// Length of an IPv4 header with no options.
 pub const IPV4_HEADER_LEN: usize = IPV4_MIN_LEN;
+/// Length of an IPv4 header whose one option has routers look at the packet.
+pub const ALERTING_HEADER_LEN: usize = IPV4_HEADER_LEN + ROUTER_ALERT.len();
+/// The option: its type, its length, and zero, by which every router looks. SOURCE: RFC 2113, 2.1.
+const ROUTER_ALERT: [u8; 4] = [OPTION_ROUTER_ALERT, 4, 0, 0];
+const OPTION_ROUTER_ALERT: u8 = 148;
+/// Options of one octet. SOURCE: RFC 791, 3.1.
+const OPTION_END: u8 = 0;
+const OPTION_NONE: u8 = 1;
 const IPV6_LEN: usize = 40;
 
 /// A header that cannot be the version it claims.
@@ -38,6 +46,8 @@ octet_code! { "oer_protocols_network_wire::ip";
     IpProtocol {
         /// Internet Control Message Protocol.
         ICMP = 1,
+        /// Internet Group Management Protocol.
+        IGMP = 2,
         /// Transmission Control Protocol.
         TCP = 6,
         /// User Datagram Protocol.
@@ -66,10 +76,34 @@ impl Ipv4Fields {
         self.with_checksum(checksum)
     }
 
+    /// The header's octets, and behind them the option that has routers look at the packet: six words, which the total
+    /// length has.
+    ///
+    /// SOURCE: RFC 2113, 2.1.
+    pub fn to_bytes_alerting(&self) -> [u8; ALERTING_HEADER_LEN] {
+        let whole = |checksum| {
+            let mut header = [0; ALERTING_HEADER_LEN];
+            if let Some(fixed) = header.first_chunk_mut() {
+                *fixed = self.fixed([0x46], checksum);
+            }
+            if let Some(option) = header.last_chunk_mut() {
+                *option = ROUTER_ALERT;
+            }
+            header
+        };
+        let sum = crate::checksum::Checksum::new().with(&whole(0)).finish();
+        whole(sum)
+    }
+
     /// The header's octets, with `checksum` in its field.
     pub(crate) fn with_checksum(&self, checksum: u16) -> [u8; IPV4_HEADER_LEN] {
         // Version 4, five words.
-        let [version_ihl] = Ipv4VersionIhl::from_bytes([0x45]).to_bytes();
+        self.fixed([0x45], checksum)
+    }
+
+    /// The fixed part of a header, whose version and length are `first`.
+    fn fixed(&self, first: [u8; 1], checksum: u16) -> [u8; IPV4_HEADER_LEN] {
+        let [version_ihl] = Ipv4VersionIhl::from_bytes(first).to_bytes();
         let [services] = self.services.to_bytes();
         let [
             length_high,
@@ -340,6 +374,33 @@ impl<'a> Ipv4Header<'a> {
             destination,
             payload,
         })
+    }
+
+    /// Whether the header of `packet` has the option by which routers look at it. Apart from [`Self::parse`]: one protocol
+    /// asks for it.
+    ///
+    /// SOURCE: RFC 791, 3.1 (Options); RFC 2113, 2.1.
+    pub fn alerts_routers(packet: &[u8]) -> bool {
+        let Some([first, ..]) = packet.first_chunk::<1>() else {
+            return false;
+        };
+        let words = usize::from(Ipv4VersionIhl::from_bytes([*first]).ihl());
+        let mut options = packet
+            .get(IPV4_MIN_LEN..words.saturating_mul(4))
+            .unwrap_or(&[]);
+        // Each turn takes an octet at the least, or it is the last.
+        while let [kind, rest @ ..] = options {
+            options = match (*kind, rest) {
+                (OPTION_ROUTER_ALERT, _) => return true,
+                (OPTION_END, _) => return false,
+                (OPTION_NONE, rest) => rest,
+                (_, [length, ..]) if *length >= 2 => {
+                    options.get(usize::from(*length)..).unwrap_or(&[])
+                }
+                _ => return false,
+            };
+        }
+        false
     }
 
     pub const fn services(&self) -> DsField {

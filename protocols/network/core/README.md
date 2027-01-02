@@ -707,8 +707,27 @@ never an answer to DHCP or to a question of names, and an echo request to one is
 
 One departure, at `Core::send`: what goes to a group never comes back to its own host (RFC 1112, 6.2).
 
-**No router is told of a group** (IGMP is not here). One network carries a group without that; an access point or a
-switch that looks who is in a group may leave us out of all but 224.0.0.0/24, which goes everywhere (RFC 4541, 2.1.2).
+### What the routers are told
+
+An access point or a switch that looks who is in a group sends its datagrams nowhere else, but for those to 224.0.0.0/24 (RFC
+4541, 2.1.2), and a router sends none at all. So where a core hears groups it tells of them by IGMPv3 (RFC 9776), and to a router of version 2 in
+the words of that (RFC 2236). Each message lives for one network, has the option by which routers look at it, and goes as
+control work, before the datagrams.
+
+| What happens | What goes |
+| --- | --- |
+| the first socket joins a group, or the last leaves it | that it did, at once, and once more within a second by chance |
+| a router asks | one answer with each group that it asked for, by chance within the time that it gives, and never at once |
+| it asks again before that | the answer waits no longer for it, and may go sooner |
+| the link comes up at another epoch | every group that is heard, as if it was joined: the routers may be others |
+| a router of version 2 asked | a message for each group, until none was heard for 250 seconds and ten times what the last one gave. A leave is told once |
+
+Of 224.0.0.1 nothing is told. Without an address nothing goes, and what is owed waits for one. A query without the routers'
+option, one for every group that is to another than 224.0.0.1, and one of version 1 are not read: `NetEvent::Query` tells of them. Whatever a stranger asks, one answer waits, so
+it has a message of ours for a query at the most, and ten or so a second.
+
+Two departures, each marked at the top of `groups.rs`: a router of version 1 is not answered, and another host's word of a
+group does not keep ours back.
 
 ## Answering echoes
 
