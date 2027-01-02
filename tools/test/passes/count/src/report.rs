@@ -846,6 +846,42 @@ mod tests {
         }
     }
 
+    /// Beside another revision what moved stands first, the most at its head, and a hair's breadth not at all; the dearest
+    /// stand in any case, and no case's functions do.
+    #[test]
+    fn a_screen_has_what_moved_and_what_is_dear_and_no_more() {
+        let named = |name: &str, instructions| Case {
+            name: name.to_owned(),
+            ..case(&[("oer_a::gone", instructions)])
+        };
+        let before = [
+            named("dear", 40_000),
+            named("grew", 400),
+            named("fell", 4_000),
+        ];
+        let now = [
+            named("dear", 40_100),
+            named("grew", 800),
+            named("fell", 3_600),
+        ];
+        let text = screen(&now, Some(&before));
+        let moved = text
+            .split("The dearest frames.")
+            .next()
+            .expect("the first part");
+        assert!(moved.contains("more: 2, the most first"), "{moved}");
+        let (grew, fell) = (moved.find("| grew |"), moved.find("| fell |"));
+        assert!(grew.is_some() && grew < fell, "{moved}");
+        assert!(!moved.contains("| dear |"), "{moved}");
+        assert!(
+            text.contains("| dear |") && !text.contains("oer_a::gone"),
+            "{text}"
+        );
+        let text = screen(&now, None);
+        assert!(!text.contains("Moved"), "{text}");
+        assert!(text.lines().count() < 50, "{text}");
+    }
+
     /// State and the frames' octets stand apart, by the frame, and the largest of each stand first.
     #[test]
     fn a_case_tells_what_it_copies_and_who_asked() {

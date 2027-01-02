@@ -507,6 +507,29 @@ mod tests {
         assert!(found[0].fits(&prices).starts_with("within 0."));
     }
 
+    /// A price stands beside what it was; a way that was not there has nothing beside it.
+    #[test]
+    fn a_price_is_told_beside_what_it_was() {
+        let of = |frame| {
+            grid(&CLIENTS, &FRAMES, move |clients, frames| {
+                250 * clients + frame * frames
+            })
+        };
+        let (client, frame) = ("sent, one client more", "sent, one frame more");
+        let told = |was: [Option<u64>; 2]| {
+            [
+                (client.to_owned(), was[0], 250),
+                (frame.to_owned(), was[1], 3_000),
+            ]
+        };
+        let now = of(3_000);
+        assert_eq!(
+            prices(&now, Some(&of(2_000))),
+            told([Some(250), Some(2_000)])
+        );
+        assert_eq!(prices(&now, Some(&[])), told([None, None]));
+    }
+
     /// Where each client costs each frame something, no base and two prices say it, and the report says so with a point.
     #[test]
     fn a_way_that_is_no_sum_is_said_to_be_none() {

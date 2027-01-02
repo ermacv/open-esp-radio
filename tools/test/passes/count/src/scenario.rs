@@ -256,6 +256,20 @@ go
     }
 
     #[test]
+    fn a_choice_is_made_at_numbers_that_no_list_has() {
+        let scenario = read(TEXT).unwrap();
+        let (choice, one) = scenario.choice_at(&[3, 5]).expect("a number for each list");
+        assert_eq!(
+            choice,
+            [("clients".to_owned(), 3), ("datagrams".to_owned(), 5)]
+        );
+        assert_eq!((&*one.there[0].words[1], &*one.go[0].words[2]), ("3", "5"));
+        for numbers in [&[3][..], &[3, 5, 7]] {
+            assert!(scenario.choice_at(numbers).is_none(), "{numbers:?}");
+        }
+    }
+
+    #[test]
     fn what_is_not_of_the_form_is_refused_by_its_line() {
         for (text, says) in [
             (
