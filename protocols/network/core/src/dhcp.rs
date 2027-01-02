@@ -22,6 +22,7 @@
 //! probe (RFC 2131, 2.2 and 4.4.1; RFC 5227), and no DECLINE is ever sent.
 
 use crate::Mtu;
+use oer_portable_time_chance::Chance;
 use oer_portable_time_values::{Duration, Instant};
 use oer_portable_values_bounded::Length;
 use oer_portable_values_wire::{Error, Writer};
@@ -38,7 +39,6 @@ use oer_protocols_network_wire::ip::IPV4_HEADER_LEN;
 use oer_protocols_network_wire::transport::UDP_HEADER_LEN;
 
 use crate::interface::{Ipv4, PrefixLength, is_unicast};
-use crate::random::Random;
 use crate::serial::{Serial, Serials};
 
 /// The first wait for an OFFER: a first DISCOVER can reach an access point
@@ -432,7 +432,7 @@ pub(crate) struct Client {
     hardware: Eui48,
     /// The longest message it takes, told to the server.
     largest: MessageSize,
-    random: Random,
+    random: Chance,
     phase: Phase,
     xid: u32,
     /// When this acquisition or renewal began, for 'secs'.
@@ -459,7 +459,7 @@ const fn owe(serial: &mut Serials) -> Turn {
 
 impl Client {
     pub(crate) fn new(hardware: Eui48, mtu: Mtu, seed: u64) -> Self {
-        let mut random = Random::of(seed);
+        let mut random = Chance::of(seed);
         let xid = xid(&mut random);
         Self {
             hardware,
@@ -984,7 +984,7 @@ fn times(length: Duration, t1: Option<Duration>, t2: Option<Duration>) -> (Durat
 }
 
 /// A transaction identifier: the high half of the next draw.
-fn xid(random: &mut Random) -> u32 {
+fn xid(random: &mut Chance) -> u32 {
     u32::try_from(random.next() >> 32).unwrap_or(0)
 }
 
