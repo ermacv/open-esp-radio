@@ -133,7 +133,7 @@ first word of it, for the watchdog's stop, and shuts it behind the count. The sp
 both for the bootstrap, whose binding lends them to the chip's low-power
 clocks' driver.
 
-The bus monitor is the IP block `oer-soc-espressif-esp32s31-ip-bus-monitor-block`: it
+The bus monitor is the unit `oer-ip-espressif-bus-monitor-block`: it
 switches on the recorder of a hart's program counter and the record of its lock-up, and
 reads that record. The root reads it at the start (`Root::lockup`) and gives the owner with
 what hart 1 is brought up with, beside the block's gate. `Hardware::counters` reads where a

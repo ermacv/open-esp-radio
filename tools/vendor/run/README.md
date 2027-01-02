@@ -237,7 +237,7 @@ another.
 
 | Pair | Vendor | Ours | Stated differences |
 | --- | --- | --- | --- |
-| `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature_with_hal` | a DAC outside the table ends the read with a fault, where the vendor reads past its table; that of a tracking pass stands before the pass and not at its end |
+| `tsens-temp-read` | the ROM's `phy_tsens_temp_read` | `observe_temperature` | a DAC outside the table ends the read with a fault, where the vendor reads past its table; that of a tracking pass stands before the pass and not at its end |
 | `open-i2c-xpd` | the library's `phy_open_i2c_xpd_new` | `open_i2c_xpd` and `known_values` behind it, `open_i2c_power` | the I2C tie's release writes nothing and its set reads nothing; the SAR I2C's power is the sensor's; the SDM poll counts its samples and holds 20 µs behind each; a registration writes the eight fields that a failed one can leave on or out |
 | `open-i2c-xpd-reset-released` | the same, the power alone | the same | the same, from a SAR whose reset is released: that the vendor holds it shows here |
 | `dis-hw-set-freq` | the library's `phy_dis_hw_set_freq_new` | `disable_hardware_frequency` | the MAC's microsecond counter is not read |
@@ -450,8 +450,8 @@ vendor keeps, as they are on a board. What ours does with ones there its pairs h
 | `pbus-clear` | `phy_pbus_clear_reg`, complete rev0 ROM | `oer_soc_espressif_esp32s31_drivers_radio_phy::pbus_clear` | `PhyDevices`, both basebands, PBUS idle at its first read and 5 µs after each command |
 | `registration` | `register_chipv7_phy`, the pinned `libphy.a` over the ROM | `register_state` | `PhyDevices`, the Wi-Fi baseband enabled, the eFuse block reading zero; the measurements, and how long each device takes, as `--world` says |
 | `dcode` | the ROM's `phy_dcode_cal_init`, no argument, after the registration: on the ROM alone it reads the ROM's PHY state pointer, zero before a registration | `dcode`, after `register_state` | as `registration` |
-| `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature_with_hal` then `execute_rf_close_with_hal`, as our owner's `close` runs them, after `register_state` | as `registration` |
-| `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake_with_hal`, after `register_state` and our close | as `registration` |
+| `close` | `phy_close_rf`, after the registration: its temperature read first | `observe_temperature` then `execute_rf_close`, as our owner's `close` runs them, after `register_state` | as `registration` |
+| `wake` | `phy_wakeup_init`, after the registration and `phy_close_rf` | `execute_rf_wake`, after `register_state` and our close | as `registration` |
 | `channel` | `phy_chip_set_chan(11, 0)`, after the registration | `channel`, channel 11, bandwidth image 0, the outermost force depth; `--tuning` for 40 MHz, the second channel above or below, for channel 14, and for channels 11 and 14 with channel 14's option on, by which both sides have a branch of their own | as `registration` |
 | `pass` | `phy_param_track_tot(1, 0)`, after the registration | `pass`, decided by the vendor's thresholds (RFPLL 15, TX power 10, calibration 30) on our measurement made before the compared part, which the pair `tsens-temp-read` holds there | as `registration` |
 | `pass-forced` | `phy_track_temp_debug(2, 0)`, then `phy_param_track_tot(1, 0)`, after the registration: the calibration's threshold zero, both its branches due | `pass`, decided as `pass` with the calibration's two branches told to run | as `registration` |

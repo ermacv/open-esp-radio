@@ -10,7 +10,7 @@ description = "ESP32-S31 automatic voltage: the regulators of the harts and of t
 [dependencies]
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../ip/pmu/block" }
-oer-soc-espressif-esp32s31-ip-pvt-block = { path = "../../ip/pvt/block" }
+oer-ip-espressif-pvt-block = { path = "../../../../../ip/espressif/pvt/block" }
 oer-soc-espressif-family-boot = { path = "../../../family/boot" }
 oer-portable-time-contracts-clock = { path = "../../../../../portable/time/contracts/clock" }
 oer-portable-time-values = { path = "../../../../../portable/time/values" }

@@ -30,12 +30,22 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
-use oer_soc_espressif_esp32s31_pac::{
-    Hart,
-    bus_monitor::{BusMonitorCounters, BusMonitorHarts, DebugModeStatus},
-    instances,
-};
+use oer_portable_machine_mmio::Placement;
+use oer_portable_values_bounded::Index;
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
+
+use registers::{Cores, DebugStatus};
+
+/// One of the two cores that the block watches: a chip's hart by its index.
+pub type Core = Index<{ registers::core_rcd_en::COUNT }>;
 
 #[cfg(test)]
 mod tests;
@@ -62,8 +72,7 @@ pub struct Lockup {
 
 impl Lockup {
     /// What `words` keep of `hart`'s.
-    pub fn held<P: Placement>(words: &BusMonitorHarts<P>, hart: Hart) -> Self {
-        let hart = hart.index();
+    pub fn held<P: Placement>(words: &Cores<P>, hart: Core) -> Self {
         Self {
             first: Exception {
                 cause: words
@@ -95,29 +104,29 @@ impl Lockup {
 
 /// The block's switches of both harts.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct BusMonitor<P: Placement = At<instances::BusMonitor>> {
-    words: BusMonitorHarts<P>,
+pub struct BusMonitor<P: Placement> {
+    words: Cores<P>,
 }
 
 impl<P: Placement> BusMonitor<P> {
     /// The device over its part, untouched.
-    pub const fn new(words: BusMonitorHarts<P>) -> Self {
+    pub const fn new(words: Cores<P>) -> Self {
         Self { words }
     }
 
     /// What the block keeps of `hart`'s last lock-up.
-    pub fn lockup(&self, hart: Hart) -> Lockup {
+    pub fn lockup(&self, hart: Core) -> Lockup {
         Lockup::held(&self.words, hart)
     }
 
     /// Have `hart`'s program counter recorded, and the exceptions of its lock-up. A hart's own
     /// reset takes its recorder down, so a hart that is started is asked for after its last
     /// reset. It is on for as long as the hart runs: what it keeps is for the next start.
-    pub fn record(&mut self, hart: Hart) {
-        self.words.modify_core_montr_ena(hart.index(), |word| {
+    pub fn record(&mut self, hart: Core) {
+        self.words.modify_core_montr_ena(hart, |word| {
             word.set_core_trace_lockup_ena();
         });
-        self.words.modify_core_rcd_en(hart.index(), |word| {
+        self.words.modify_core_rcd_en(hart, |word| {
             word.set_core_rcd_pdebugen().set_core_rcd_recorden();
         });
     }
@@ -125,33 +134,31 @@ impl<P: Placement> BusMonitor<P> {
 
 /// Where each hart is while it runs, as its recorder shows it.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Counters<P: Placement = At<instances::BusMonitor>> {
-    words: BusMonitorCounters<P>,
+pub struct Counters<P: Placement> {
+    words: registers::Counters<P>,
 }
 
 impl<P: Placement> Counters<P> {
     /// The device over its part.
-    pub const fn new(words: BusMonitorCounters<P>) -> Self {
+    pub const fn new(words: registers::Counters<P>) -> Self {
         Self { words }
     }
 
     /// The program counter of `hart`, once it is recorded ([`BusMonitor::record`]). A read
     /// disturbs nothing of it.
-    pub fn of(&self, hart: Hart) -> u32 {
-        self.words
-            .read_core_rcd_pdebugpc(hart.index())
-            .core_rcd_pdebugpc()
+    pub fn of(&self, hart: Core) -> u32 {
+        self.words.read_core_rcd_pdebugpc(hart).core_rcd_pdebugpc()
     }
 }
 
 /// Whether a debugger is at each hart. Its words have no writable field, and every context reads
 /// them.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct Debugger<P: Placement = At<instances::BusMonitor>>(DebugModeStatus<P>);
+pub struct Debugger<P: Placement>(DebugStatus<P>);
 
 impl<P: Placement> Debugger<P> {
     /// The device over its part.
-    pub const fn new(words: DebugModeStatus<P>) -> Self {
+    pub const fn new(words: DebugStatus<P>) -> Self {
         Self(words)
     }
 
@@ -162,9 +169,7 @@ impl<P: Placement> Debugger<P> {
     /// `DEBUG_MODULE_ACTIVE`) and ESP-IDF 4d59230d
     /// `components/soc/esp32s31/include/soc/assist_debug_reg.h:11-14`.
     #[inline(always)]
-    pub fn attached(&self, hart: Hart) -> bool {
-        self.0
-            .read_core_debug_mode(hart.index())
-            .core_debug_module_active()
+    pub fn attached(&self, hart: Core) -> bool {
+        self.0.read_core_debug_mode(hart).core_debug_module_active()
     }
 }

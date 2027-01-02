@@ -1,8 +1,8 @@
 //! The root and the platform below it hold atoms: no wait, no sequence, no decision.
 
 use crate::source::{count_differences, marker_counts};
-use crate::tree::{TREE, crate_roots, packages, read_to_string, root, tree};
-use oer_host_os_files::{FileSystem, Host, Memory};
+use crate::tree::{TREE, crate_roots, packages, root, tree};
+use oer_host_os_files::Host;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -59,133 +59,12 @@ fn the_root_and_the_platform_gain_no_waits_or_sequences() {
     assert!(differences.is_empty(), "{}", differences.join("\n"));
 }
 
-/// The root's production code that decides (state machines, error policy,
-/// quarantine) beside its owners and atoms, by path below
-/// `soc/espressif/esp32s31/root/src/`: a file, or a directory (`…/`) whose production
-/// files count together, each with its lines and the change that removes
-/// it. The list only shrinks; under [`ROOT_DECISION_FILE_ROOTS`] every
-/// production file has an entry of its own, so no new file joins there.
-const ROOT_DECISIONS: &[(&str, usize, &str)] = &[];
-
-/// Directories below the root's sources whose every production file is an
-/// entry of [`ROOT_DECISIONS`] by itself. The MAC's DMA is its unit's: none is
-/// left there.
-const ROOT_DECISION_FILE_ROOTS: &[&str] = &["radio/ieee80211/dma/"];
-
 /// The production files reachable from `crate_root`, by path below `root`:
 /// every module the production tree follows, its test modules skipped.
 pub(crate) fn production_files(root: &Path, crate_root: &Path) -> BTreeSet<String> {
     marker_counts(&Host, root, crate_root, &|_: &str| true)
         .into_keys()
         .collect()
-}
-
-/// Lines of each entry of `known`, from the production `files` (paths below
-/// `prefix`) and the file system below `root`: a file's own lines, a
-/// directory's production files summed; and each production file below a
-/// file root that has no entry of its own, by itself.
-fn decision_lines(
-    fs: &dyn FileSystem,
-    root: &Path,
-    prefix: &str,
-    files: &BTreeSet<String>,
-    known: &[(&str, usize, &str)],
-    file_roots: &[&str],
-) -> BTreeMap<String, usize> {
-    let lines = |file: &str| {
-        read_to_string(fs, &root.join(file)).map_or(0, |source| source.lines().count())
-    };
-    let mut found = BTreeMap::new();
-    for (entry, _, _) in known {
-        let total = if entry.ends_with('/') {
-            files
-                .iter()
-                .filter(|file| {
-                    file.strip_prefix(prefix)
-                        .is_some_and(|below| below.starts_with(entry))
-                })
-                .map(|file| lines(file))
-                .sum()
-        } else if files.contains(&format!("{prefix}{entry}")) {
-            lines(&format!("{prefix}{entry}"))
-        } else {
-            0
-        };
-        if total != 0 {
-            found.insert((*entry).to_owned(), total);
-        }
-    }
-    for file in files {
-        let Some(below) = file.strip_prefix(prefix) else {
-            continue;
-        };
-        if file_roots.iter().any(|root| below.starts_with(root)) && !found.contains_key(below) {
-            found.insert(below.to_owned(), lines(file));
-        }
-    }
-    found
-}
-
-#[test]
-fn root_code_that_decides_is_listed_and_only_shrinks() {
-    let root = root();
-    let package = "soc/espressif/esp32s31/root";
-    let manifest = packages(&root)
-        .remove(package)
-        .expect("the root is a workspace member");
-    let mut files = BTreeSet::new();
-    for crate_root in crate_roots(&root.join(package), &manifest) {
-        files.extend(production_files(&root, &crate_root));
-    }
-    let found = decision_lines(
-        &Host,
-        &root,
-        "soc/espressif/esp32s31/root/src/",
-        &files,
-        ROOT_DECISIONS,
-        ROOT_DECISION_FILE_ROOTS,
-    );
-    let known = ROOT_DECISIONS
-        .iter()
-        .map(|(entry, lines, _)| (*entry, *lines))
-        .collect::<Vec<_>>();
-    let differences = count_differences(&found, &known);
-    assert!(differences.is_empty(), "{}", differences.join("\n"));
-}
-
-#[test]
-fn the_decision_list_takes_directories_whole_and_refuses_a_new_file_under_a_file_root() {
-    let fs = Memory::new();
-    let root = Path::new(TREE);
-    for (file, lines) in [
-        ("src/dma/ring.rs", 3),
-        ("src/dma/new.rs", 2),
-        ("src/engine/a.rs", 4),
-        ("src/engine/b/c.rs", 5),
-        ("src/other.rs", 7),
-    ] {
-        fs.put(&root.join(file), "x\n".repeat(lines).as_bytes())
-            .expect("file");
-    }
-    let files = [
-        "src/dma/ring.rs",
-        "src/dma/new.rs",
-        "src/engine/a.rs",
-        "src/engine/b/c.rs",
-        "src/other.rs",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect::<BTreeSet<_>>();
-    let known: &[(&str, usize, &str)] = &[("dma/ring.rs", 3, "x"), ("engine/", 9, "y")];
-    let found = decision_lines(&fs, root, "src/", &files, known, &["dma/"]);
-    let known = known
-        .iter()
-        .map(|(entry, lines, _)| (*entry, *lines))
-        .collect::<Vec<_>>();
-    // A directory counts its files together; a new file under a file root
-    // is its own new entry; a file outside both is not taken.
-    assert_eq!(count_differences(&found, &known), ["new: dma/new.rs (2)"]);
 }
 
 #[test]

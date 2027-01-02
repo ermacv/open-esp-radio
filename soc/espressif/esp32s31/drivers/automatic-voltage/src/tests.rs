@@ -2,19 +2,18 @@
 //! settles, and a start that the boot's deadline ends half way.
 
 use super::{AutomaticVoltage, Devices, LoopDistance, Waits, start};
+use oer_ip_espressif_pvt_block::{VoltageMonitor, registers::Loop};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Direction, Entry, EntryIndex, JournalLog, Probe, Unmarked};
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Trunk, VoltageMonitorClock};
 use oer_soc_espressif_esp32s31_ip_pmu_block::CoreSupply;
-use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
     hp_sys_clkrst::{HpSysClkrstBootClock, HpSysClkrstPvt},
     pmu::PmuCoreSupply,
-    pvt::PvtLoop,
 };
 use oer_soc_espressif_esp32s31_testing_models::facts::FromFacts;
 use oer_soc_espressif_family_boot::wait::{
@@ -59,8 +58,8 @@ fn clock(at: &Probe) -> HpSysClkrstPvt<Hooked<'_, Probe, instances::HpSysClkrst>
 }
 
 /// The monitor's words, for a question.
-fn monitor(at: &Probe) -> PvtLoop<Hooked<'_, Probe, instances::Pvt>> {
-    PvtLoop::new(Block::hooked_at(at, instances::Pvt))
+fn monitor(at: &Probe) -> Loop<Hooked<'_, Probe, instances::Pvt>> {
+    Loop::new(Block::hooked_at(at, instances::Pvt))
 }
 
 /// The changes of the switches that the writes make, in order, each with its place in the record.
@@ -139,7 +138,7 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
     let answered = {
         let log = &log;
         let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
-        let mut monitor = VoltageMonitor::new(PvtLoop::new(Block::hooked_at(log, instances::Pvt)));
+        let mut monitor = VoltageMonitor::new(Loop::new(Block::hooked_at(log, instances::Pvt)));
         let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(Block::hooked_at(
             log,
             instances::HpSysClkrst,
@@ -251,7 +250,7 @@ fn a_loop_handed_over_is_stopped_by_the_next_program_s_guard() {
         let clocks = || HpSysClkrstBootClock::new(Block::hooked_at(log, instances::HpSysClkrst));
         let (_trunk, mut shares) = Trunk::handed_over(clocks());
         let mut supply = CoreSupply::new(PmuCoreSupply::new(Block::hooked_at(log, instances::Pmu)));
-        let mut monitor = VoltageMonitor::new(PvtLoop::new(Block::hooked_at(log, instances::Pvt)));
+        let mut monitor = VoltageMonitor::new(Loop::new(Block::hooked_at(log, instances::Pvt)));
         let mut clock = VoltageMonitorClock::new(HpSysClkrstPvt::new(Block::hooked_at(
             log,
             instances::HpSysClkrst,

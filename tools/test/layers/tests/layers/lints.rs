@@ -553,7 +553,7 @@ fn only_a_crate_root_may_expect_a_bool_lint_and_only_for_its_reason() {
         "soc/espressif/esp32s31/pac/src/model.rs",
         &expect(&parameters)
     ));
-    // A HAL or a driver is no exception: its parameters are not bits.
+    // A chip's package or a driver is no exception: its parameters are not bits.
     assert!(!may_expect_a_bool_lint(
         "protocols/ieee80211/transmit-book/src/lib.rs",
         &expect(&parameters)

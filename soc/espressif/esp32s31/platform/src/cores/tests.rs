@@ -555,10 +555,9 @@ pub(crate) mod launch {
             assert_eq!(boot_word(&cell), 0, "the boot word is retired");
             drop(grant);
             assert_eq!(permit.routed(), 0, "every route was closed");
-            let monitor = oer_soc_espressif_esp32s31_pac::bus_monitor::BusMonitorHarts::host(
-                &mut permit.monitor,
-            )
-            .expect("host words");
+            let monitor =
+                oer_ip_espressif_bus_monitor_block::registers::Cores::host(&mut permit.monitor)
+                    .expect("host words");
             let records = |hart: Hart| monitor.read_core_rcd_en(hart.index()).core_rcd_recorden();
             assert_eq!(
                 Hart::ALL.map(records),

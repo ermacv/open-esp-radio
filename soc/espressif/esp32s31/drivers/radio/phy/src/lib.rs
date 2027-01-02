@@ -161,8 +161,7 @@ pub use target_port::tracking::{calibration, disable_hardware_frequency, rfpll, 
 pub use target_port::{NoopPhyObserver, PhyGrantProtectPort, PhyObserver};
 pub use target_port::{Phy, PhyPlace, PhyTakeDown, Rf, RfClosed, RfOpen, Written, register};
 pub use target_port::{
-    execute_rf_close_with_hal, execute_rf_wake_with_hal, observe_temperature_with_hal,
-    power_off_rf, register_state,
+    execute_rf_close, execute_rf_wake, observe_temperature, power_off_rf, register_state,
 };
 pub use tx::calibration::{
     PhyTxCalibrationParameters, ToneAttenuation, TxCapacitance, TxCapacitances,

@@ -30,7 +30,7 @@ use crate::{
     Hart1Controller, Hart1Grant, HartLines, InterruptGrant, LineStores,
     core_control::CoreControlRegisters,
 };
-use oer_soc_espressif_esp32s31_ip_bus_monitor_block::BusMonitor;
+use oer_ip_espressif_bus_monitor_block::BusMonitor;
 
 /// The runtime root's one-shot authority to start a secondary hart. Not
 /// `Clone`: it is made of the one secondary-launch partition, which the root has.
@@ -55,7 +55,7 @@ impl LaunchPermit {
         clic: Parts<1, At<instances::Clic>>,
         clic_pending: &'static Pending<1, At<instances::Clic>>,
         clic_enables: &'static Enables<1, At<instances::Clic>>,
-        monitor: BusMonitor,
+        monitor: BusMonitor<At<instances::BusMonitor>>,
     ) -> Self {
         let SecondaryLaunchPeripherals {
             interrupt_core1,
@@ -73,7 +73,7 @@ impl LaunchPermit {
     }
 
     /// The bus monitor, for the boot hart's part of it and for what it keeps.
-    pub const fn monitor(&mut self) -> &mut BusMonitor {
+    pub const fn monitor(&mut self) -> &mut BusMonitor<At<instances::BusMonitor>> {
         &mut self.monitor
     }
 
@@ -131,7 +131,7 @@ pub(super) fn start_with<
     // ours its recorder goes on, which that reset took down and nothing takes down again.
     operate(cell, |words| {
         words.release_into(HART, entry, STALL_POLLS, || {
-            monitor.record(HART.hart());
+            monitor.record(HART.hart().index());
         })
     })?
     .map_err(|Unconfirmed| CoresError::Unconfirmed)?;
@@ -187,9 +187,9 @@ impl<'a>
                 crate::interrupt_controller::HostLines::host(pending, enables)?,
             ),
             wake_stub: LpWakeStub::host(lp_sys)?,
-            monitor: BusMonitor::new(
-                oer_soc_espressif_esp32s31_pac::bus_monitor::BusMonitorHarts::host(monitor)?,
-            ),
+            monitor: BusMonitor::new(oer_ip_espressif_bus_monitor_block::registers::Cores::host(
+                monitor,
+            )?),
         })
     }
 }

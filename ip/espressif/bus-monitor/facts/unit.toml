@@ -1,0 +1,30 @@
+# How the bus monitor divides among its owners, and what it asks of the SoC around it. It watches
+# two cores, and has a gate and a reset for each.
+
+[inputs]
+clocks = ["core0", "core1"]
+resets = ["core0", "core1"]
+sources = ["ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LL"]
+
+[[divisions]]
+name = "DebugStatus"
+registers = ["CORE_%s_DEBUG_MODE"]
+shared = true
+description = "Every context reads whether a debugger is attached to a core; the word has no writable field."
+sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_DEBUG_MODE"]
+
+[[divisions]]
+name = "Cores"
+registers = ["CORE_%s_MONTR_ENA", "CORE_%s_RCD_EN", "CORE_%s_TRACE_LOCKUP_CAUSE_0", "CORE_%s_TRACE_LOCKUP_TVAL_0", "CORE_%s_TRACE_LOCKUP_IADDR_0", "CORE_%s_TRACE_LOCKUP_PRIV_0", "CORE_%s_TRACE_LOCKUP_CAUSE_1", "CORE_%s_TRACE_LOCKUP_TVAL_1", "CORE_%s_TRACE_LOCKUP_IADDR_1", "CORE_%s_TRACE_LOCKUP_PRIV_1"]
+description = "The switches of each core's recorder and of its lock-up's record, and that record."
+sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LOCKUP"]
+
+[[divisions]]
+name = "Counters"
+registers = ["CORE_%s_RCD_PDEBUGPC"]
+description = "Each core's program counter as its recorder shows it, for a reader on another core. The word has no writable field."
+sources = ["ESP_IDF_4D59230D_S31_BUS_MONITOR_RECORD", "HW_S31_RUNNING_COUNTER_20261227"]
+
+[undivided]
+registers = ["CORE_%s_RCD_PDEBUGSP", "CLOCK_GATE"]
+reason = "No owner: a sample of a running core has no use for its stack pointer, and no code reaches the gate of the block's own registers."

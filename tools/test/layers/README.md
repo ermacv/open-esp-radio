@@ -185,8 +185,6 @@ is gone both fail, so every list only shrinks:
   (`hil/images`, `hil/probes`, `examples`) from any other root;
 - `WAITING_DEVIATIONS`: files of a protocol package that must not wait and
   still does;
-- `ROOT_DECISIONS`: files and directories of the root that decide, by production
-  lines;
 - `OUTSIDE_MIRI`: the packages below the unsafe boundary whose tests CI does
   not run under Miri, each with why (`print_the_packages_miri_runs`, ignored,
   prints the others for the job);
@@ -432,10 +430,6 @@ roots, as the root scan below does, and compares what it finds with its list:
   (`CONTRACTS_THAT_WAKE`; `must_not_wait`): the set
   is computed, so a new core is covered when it appears;
   `WAITING_DEVIATIONS` lists the files that still wait.
-- `root_code_that_decides_is_listed_and_only_shrinks`: the production lines
-  of each `ROOT_DECISIONS` entry, a file or a directory whose production files
-  count together; under `radio/ieee80211/dma/`, whose files the MAC's unit has,
-  every production file would be an entry of its own, so none comes back.
 - `library_code_holds_no_trait_object`: the keyword `dyn` in every package
   under `portable/`, `protocols/`, `soc/`, `hil/images`, `hil/services`
   and in `oer` and `hil/agent`, build scripts aside (`TRAIT_OBJECTS`).

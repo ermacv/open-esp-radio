@@ -15,8 +15,8 @@ use oer_portable_values_address_space::{Address, Image as Space};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::SensedHardware;
 use oer_soc_espressif_esp32s31_drivers_radio_phy::{
     Channel14Mic, ChannelRequest, ForceTxRxDepth, NoopPhyObserver, PhyConfig, PhyGrantProtectPort,
-    PhyState, PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close_with_hal,
-    execute_rf_wake_with_hal, measure, observe_temperature_with_hal, pass,
+    PhyState, PhyTxDcMode, TxDc, calibration, channel, dcode, execute_rf_close, execute_rf_wake,
+    measure, observe_temperature, pass,
     record::{PhyRecord, WaitSite},
     rfpll,
     tracking::{
@@ -254,11 +254,11 @@ const FORCED_RFPLL_DEBUG: [u8; 2] = [1, 0];
 /// A family whose entry runs after the registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Family {
-    /// `phy_close_rf` against `observe_temperature_with_hal` then
-    /// `execute_rf_close_with_hal`, as our owner's `close` runs them.
+    /// `phy_close_rf` against `observe_temperature` then
+    /// `execute_rf_close`, as our owner's `close` runs them.
     Close,
     /// `phy_wakeup_init` after `phy_close_rf`, against
-    /// `execute_rf_wake_with_hal` after our close: the wake from the state a
+    /// `execute_rf_wake` after our close: the wake from the state a
     /// registration and a close leave.
     Wake,
     /// `phy_chip_set_chan` against `channel`, at a tuning.
@@ -333,10 +333,10 @@ impl Family {
     pub const fn procedure(self) -> &'static str {
         match self {
             Self::Close => {
-                "oer_soc_espressif_esp32s31_drivers_radio_phy::observe_temperature_with_hal, execute_rf_close_with_hal"
+                "oer_soc_espressif_esp32s31_drivers_radio_phy::observe_temperature, execute_rf_close"
             }
             Self::Wake => {
-                "oer_soc_espressif_esp32s31_drivers_radio_phy::execute_rf_wake_with_hal, after our close"
+                "oer_soc_espressif_esp32s31_drivers_radio_phy::execute_rf_wake, after our close"
             }
             Self::Channel(_) => "oer_soc_espressif_esp32s31_drivers_radio_phy::channel",
             Self::Pass => "oer_soc_espressif_esp32s31_drivers_radio_phy::{measure, pass}",
@@ -524,7 +524,7 @@ impl Family {
             // temperature's read, then the close.
             Self::Close => Some(close(counter, hardware, state)),
             Self::Wake => Some(
-                execute_rf_wake_with_hal(counter, hardware, state, tuned)
+                execute_rf_wake(counter, hardware, state, tuned)
                     .map(|()| "()".to_owned())
                     .map_err(|error| format!("{error:?}")),
             ),
@@ -657,11 +657,11 @@ fn close(
     >,
     state: &mut PhyState,
 ) -> Result<String, String> {
-    observe_temperature_with_hal(counter, hardware, state)
+    observe_temperature(counter, hardware, state)
         .map_err(|fault| format!("the temperature: {fault:?}"))
         .and_then(|()| {
             let mut record = PhyRecord::CLEAN;
-            execute_rf_close_with_hal::<_>(counter, hardware, &mut record)
+            execute_rf_close::<_>(counter, hardware, &mut record)
                 .map(|()| "()".to_owned())
                 .map_err(|error| format!("{error:?}, record {record:?}"))
         })
