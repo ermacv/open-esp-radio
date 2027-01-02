@@ -45,7 +45,7 @@ fn the_codes_distance_is_none_on_a_chip_of_calibration_version_zero() {
         words[rd_mac_sys5::OFFSET / 4] = burnt << rd_mac_sys5::LP_HP_DBIAS_VOL_GAP_START;
         CoreFuseRegisters::new(CoreFuses::host(&mut words).expect("host memory holds the block"))
             .code_distance()
-            .map(|distance| distance.codes())
+            .map(|distance| distance.value())
     };
     // s31-a, s31-b and s31-c.
     assert_eq!(read(0, 0, 0), None);

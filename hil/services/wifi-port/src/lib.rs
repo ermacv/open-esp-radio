@@ -85,6 +85,8 @@ oer_protocols_host_link_wire::messages! {
     topic InterfaceEnded = "port/interface-ended";
     endpoint MoveUnder = "port/move-under" => MovedUnder;
     topic MovedUnder = "port/moved-under";
+    endpoint Nap = "port/nap" => Napped;
+    topic Napped = "port/napped";
     endpoint Send = "port/send" => Sent;
     topic Sent = "port/sent";
     endpoint SetRate = "port/set-rate" => RateSet;
@@ -1074,18 +1076,17 @@ pub struct MoveUnder {
     pub computes_micros: u32,
 }
 
-/// How long the tunings of a [`MoveUnder`] took, each from the shut gate to the open one, where the radio
-/// hears nobody: in microseconds.
+/// How long something took each time, in microseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-pub struct Deaf {
+pub struct Span {
     pub times: u32,
     pub least: u32,
     pub most: u32,
     pub all: u32,
 }
 
-impl Deaf {
-    /// Of no tuning yet.
+impl Span {
+    /// Of none yet.
     pub const NONE: Self = Self {
         times: 0,
         least: u32::MAX,
@@ -1113,6 +1114,112 @@ impl Deaf {
     }
 }
 
+/// Be away for a while again and again, each time from behind a beacon of the access point's until ahead of a later one,
+/// and send a few frames behind each return. The station is linked and hears its network.
+///
+/// The image has to be built with `naps`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Nap {
+    /// The peer's number.
+    pub to: u8,
+    /// The number of the first frame.
+    pub first: u16,
+    /// The frames behind each return.
+    pub frames: u16,
+    pub turns: u16,
+    /// From one beacon that is heard to the next, in beacon intervals.
+    pub beats: u8,
+    /// So long before that one is due the way back begins, in microseconds.
+    pub lead_micros: u32,
+    pub away: Away,
+    /// As in [`MoveUnder`].
+    pub computes_micros: u32,
+}
+
+/// What a nap does to the radio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Away {
+    /// Nothing: it runs on. What the others are compared with.
+    Runs,
+    /// The gate is shut and the MAC quiet, as for a retune, and RF stays open.
+    Quiet,
+    /// The same, and RF is closed and woken.
+    Closed,
+}
+
+/// What the naps of a [`Nap`] showed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Naps {
+    pub turns: u16,
+    /// The frames behind every return.
+    pub settled: Settled,
+    /// The returns behind which no frame was answered.
+    pub unheard: u16,
+    /// The beacons that were waited for and came within [`NAP_WAITS_MICROS`] of their time.
+    pub heard: u16,
+    /// Those that did not.
+    pub missed: u16,
+    /// Of those, the ones beside a tracking pass of the PHY's.
+    pub missed_at_a_pass: u16,
+    /// The passes of the PHY's tracking.
+    pub passes: u32,
+    /// From a beacon's time to its being read.
+    pub behind: Span,
+    /// From the word to leave to the shut gate.
+    pub shuts: Span,
+    /// From the quiet MAC to closed RF, the way to the session's task in it.
+    pub closes: Span,
+    /// How long RF was closed.
+    pub rested: Span,
+    /// From the instant at which the way back was to begin to its beginning in the session's task.
+    pub late: Span,
+    /// The waking of RF alone.
+    pub wakes: Span,
+    /// From the instant at which the way back was to begin to the open gate.
+    pub back: Span,
+    /// The entries of the MAC's handler while RF was closed, and the events that it found then.
+    pub raised: u32,
+    pub raised_bits: u32,
+}
+
+impl Naps {
+    /// Of none yet.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            turns: 0,
+            settled: Settled::default(),
+            unheard: 0,
+            heard: 0,
+            missed: 0,
+            missed_at_a_pass: 0,
+            passes: 0,
+            behind: Span::NONE,
+            shuts: Span::NONE,
+            closes: Span::NONE,
+            rested: Span::NONE,
+            late: Span::NONE,
+            wakes: Span::NONE,
+            back: Span::NONE,
+            raised: 0,
+            raised_bits: 0,
+        }
+    }
+}
+
+/// How long behind its time a beacon is waited for.
+pub const NAP_WAITS_MICROS: u32 = 25_000;
+
+/// What became of a [`Nap`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Napped {
+    /// Every turn ended.
+    Napped(Naps),
+    /// This turn did not: what came before it.
+    Hung(Naps),
+    Refused(Refusal),
+}
+
 /// What became of a [`MoveUnder`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum MovedUnder {
@@ -1122,7 +1229,8 @@ pub enum MovedUnder {
         settled: Settled,
         /// The longest that a gate took to shut over them, in microseconds.
         shut_micros: u32,
-        deaf: Deaf,
+        /// The tunings, each from the shut gate to the open one, where the radio hears nobody.
+        deaf: Span,
         /// The rounds in which no frame was answered: each behind a tuning that nobody heard.
         unheard: u16,
         /// What the port took back in the run before the air.
@@ -1335,6 +1443,7 @@ oer_protocols_host_link_device::service! {
         Leave(Leave) => command leave,
         EndInterface(EndInterface) => command end_interface,
         MoveUnder(MoveUnder) => command move_under,
+        Nap(Nap) => command nap,
         Send(Send) => command send,
         SetRate(SetRate) => command set_rate,
         WatchChannel(WatchChannel) => command watch_channel,

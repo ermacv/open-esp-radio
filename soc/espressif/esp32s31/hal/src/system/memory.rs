@@ -1,10 +1,10 @@
 //! The memory map's windows the HAL maps ([`map`]), and the statics of the DMA
 //! window ([`dma_static!`](crate::dma_static!)).
 
-/// The flash and PSRAM windows: the chip knowledge's rendered facts, each
+/// The flash and PSRAM windows: the facts as the layout renders them, each
 /// as the layout's region.
 pub mod map {
-    use oer_soc_espressif_esp32s31_knowledge::memory;
+    use oer_soc_espressif_esp32s31_layout::memory;
     use oer_soc_espressif_family_memory_map::Region;
 
     /// `[memory] flash-xip`: the flash MMU's window.

@@ -17,6 +17,8 @@ near = []
 ## A program of the image's asks for names, and the host what it found. Without it the images of the measurements have none of
 ## that code.
 names = ["dep:oer-hil-services-names"]
+## The echo over UDP hears groups of hosts.
+groups = ["oer-hil-echo/groups"]
 ## The start of an image whose network shares hart 0 with the radio. One with a start of its own leaves it out.
 one-hart = []
 default = ["one-hart"]
@@ -58,6 +60,8 @@ oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "station", sram = 10240 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 

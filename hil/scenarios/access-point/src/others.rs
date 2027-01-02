@@ -94,6 +94,27 @@ pub const CASES: [Case; 12] = [
     },
 ];
 
+/// Of an image whose echo hears groups of hosts.
+pub const GROUPS: [Case; 1] = [Case {
+    name: "groups",
+    within: Duration::from_secs(240),
+    run: groups,
+}];
+
+/// The laptop is a client, and this host sends to groups by its radio; what the device sends to one comes there.
+fn groups(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = Network::named(cx, Security::Wpa2AndWpa3)?;
+    network.serves(cx)?;
+    let laptop =
+        network.joined_by_the_laptop(cx, "laptop", (StationSecurity::Wpa3, StationPower::Awake))?;
+    awaits(cx, |now| now.iter().count() == 1)?;
+    let heard = oer_hil_host_echo::groups::both_ways(cx, the_laptop_s()?, ACCESS_POINT);
+    laptop.leaves()?;
+    halts(cx)?;
+    ends(cx)?;
+    heard
+}
+
 /// What the network echoes to the laptop, by the measures that the image of both roles has too. Told.
 fn echoed(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (network, _) = Network::named(cx, Security::Wpa2AndWpa3)?;

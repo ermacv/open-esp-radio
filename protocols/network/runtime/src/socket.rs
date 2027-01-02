@@ -742,6 +742,13 @@ impl<B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize> Drop
 impl<'a, 'm, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize>
     Socket<'a, 'm, B, SIZE, RECEIVED, CREDITS>
 {
+    /// Whether `ears` are the service's ends of this socket's lanes.
+    pub(crate) fn is_of(&self, ears: &Ears<'_, 'm, B, SIZE, RECEIVED, CREDITS>) -> bool {
+        self.side
+            .as_ref()
+            .is_some_and(|side| core::ptr::eq(side.credits, ears.credits))
+    }
+
     /// Hold up to `blocks` ready, its credits' number at the most and at least one,
     /// so a sender runs a batch without a turn of the service for each block.
     /// Taking a block asks again once half of them are gone, ready or asked

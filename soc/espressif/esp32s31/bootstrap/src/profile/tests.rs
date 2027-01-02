@@ -31,7 +31,7 @@ fn a_range_the_caches_refuse_is_the_boot_s_failure_by_its_reason() {
 #[test]
 fn the_psram_is_supplied_as_the_chip_was_measured_unless_its_codes_are_nonsense() {
     use oer_portable_values_bounded::bits::U32;
-    use oer_soc_espressif_esp32s31_knowledge::supply::Microvolts;
+    use oer_portable_values_voltage::Microvolts;
     use oer_soc_espressif_family_boot::psram::{SupplyCodes, SupplyTaken};
     let computed = PSRAM.supply();
     assert_eq!(computed.voltage(), Microvolts::from_millivolts(1800));

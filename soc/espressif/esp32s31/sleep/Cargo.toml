@@ -1,0 +1,41 @@
+[package]
+name = "oer-soc-espressif-esp32s31-sleep"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The ESP32-S31 asleep with its PLLs and its crystal off, and back: the levels that a program goes down for it"
+readme = "README.md"
+
+[dependencies]
+oer-portable-time-values = { path = "../../../../portable/time/values" }
+oer-portable-values-counter = { path = "../../../../portable/values/counter" }
+oer-soc-espressif-family-boot = { path = "../../family/boot" }
+oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }
+
+[target.'cfg(target_arch = "riscv32")'.dependencies]
+oer-portable-values-bounded = { path = "../../../../portable/values/bounded" }
+oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../ip/espressif/i2c-ana-mst/block" }
+oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }
+oer-portable-machine-mmio = { path = "../../../../portable/machine/mmio" }
+oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
+oer-portable-memory-hand-over = { path = "../../../../portable/memory/hand-over" }
+oer-portable-memory-uncached = { path = "../../../../portable/memory/uncached" }
+oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
+oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../drivers/baseband-pll" }
+oer-soc-espressif-esp32s31-drivers-cache = { path = "../drivers/cache" }
+oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../drivers/cpu-clock" }
+oer-soc-espressif-esp32s31-drivers-lp-clocks = { path = "../drivers/lp-clocks" }
+oer-soc-espressif-esp32s31-drivers-psram = { path = "../drivers/psram" }
+oer-soc-espressif-esp32s31-hal = { path = "../hal" }
+oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../ip/hp-alive-sys/block" }
+oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../ip/hp-sys-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../ip/i2c-ana-mst-mem/block" }
+oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../ip/lp-aon-clkrst/block" }
+oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../ip/modem-lpcon/block" }
+oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../ip/modem-syscon/block" }
+oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
+
+[lints]
+workspace = true

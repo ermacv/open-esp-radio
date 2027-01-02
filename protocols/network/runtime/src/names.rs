@@ -242,7 +242,7 @@ pub(crate) mod sealed {
 
     use oer_portable_time_values::Instant;
     use oer_protocols_network_core::{
-        Looks, Names, NetworkOwner, NoAddresses, NoNames, Serves, Streams,
+        Hears, Looks, Names, NetworkOwner, NoAddresses, NoNames, Serves, Streams,
     };
 
     use super::{Resolvers, Wants};
@@ -264,6 +264,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             now: Instant,
@@ -279,6 +280,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 N,
+                G,
             >,
         );
         /// Tell them how their questions ended.
@@ -291,6 +293,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             owner: &mut NetworkOwner<
@@ -305,6 +308,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 N,
+                G,
             >,
         );
         /// The network ended, and every question with it, those among them that no turn took.
@@ -317,6 +321,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             owner: &mut NetworkOwner<
@@ -331,6 +336,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 N,
+                G,
             >,
         );
     }
@@ -353,6 +359,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             _: Instant,
@@ -368,6 +375,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 NoNames,
+                G,
             >,
         ) {
         }
@@ -381,6 +389,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             _: &mut NetworkOwner<
@@ -395,6 +404,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 NoNames,
+                G,
             >,
         ) {
         }
@@ -408,6 +418,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             _: &mut NetworkOwner<
@@ -422,6 +433,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 NoNames,
+                G,
             >,
         ) {
         }
@@ -456,6 +468,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             now: Instant,
@@ -471,6 +484,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 &'m mut Names<'m, B>,
+                G,
             >,
         ) {
             for (asker, lane) in self.each() {
@@ -497,6 +511,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             owner: &mut NetworkOwner<
@@ -511,6 +526,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 &'m mut Names<'m, B>,
+                G,
             >,
         ) {
             for (asker, lane) in self.each() {
@@ -532,6 +548,7 @@ pub(crate) mod sealed {
             T: Copy,
             S: Serves,
             X: Streams<'m, B, SIZE>,
+            G: Hears,
         >(
             &mut self,
             owner: &mut NetworkOwner<
@@ -546,6 +563,7 @@ pub(crate) mod sealed {
                 S,
                 X,
                 &'m mut Names<'m, B>,
+                G,
             >,
         ) {
             self.tells(owner);

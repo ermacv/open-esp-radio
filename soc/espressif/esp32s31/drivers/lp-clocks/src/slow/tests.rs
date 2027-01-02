@@ -36,6 +36,10 @@ const PROFILE: Profile = Profile::new(
         Ok(wait) => wait,
         Err(_) => panic!("nonzero bound"),
     },
+    match BootWait::new("rc-slow-runs", Duration::from_micros(7_530)) {
+        Ok(wait) => wait,
+        Err(_) => panic!("nonzero bound"),
+    },
     match BootWait::new("rc-slow-count", Duration::from_millis(27)) {
         Ok(wait) => wait,
         Err(_) => panic!("nonzero bound"),
@@ -86,6 +90,8 @@ struct Counter {
     /// When the count started; none while its start stands clear.
     started: Cell<Option<RunInstant>>,
     ends: Ends,
+    /// What the count before gave. It stands until the slow clock has run some cycles of the next.
+    before: Option<CrystalCycles>,
 }
 
 impl Counter {
@@ -96,6 +102,7 @@ impl Counter {
             periodic,
             started: Cell::new(None),
             ends,
+            before: None,
         }
     }
 
@@ -108,6 +115,9 @@ impl Counter {
     }
 
     fn ready(&self, now: RunInstant) -> Option<u32> {
+        if let Some(CrystalCycles(before)) = self.before.filter(|_| !self.has_run(4_000, now)) {
+            return Some(before.get());
+        }
         match self.ends {
             Ends::Ready(CrystalCycles(cycles)) => {
                 self.has_run(cycles.get(), now).then_some(cycles.get())
@@ -308,6 +318,17 @@ fn a_ready_count_is_the_rate_of_the_crystal_cycles_it_counted() {
     assert_eq!(steps(&log), COUNT);
 }
 
+/// The end and the value of the count before stand behind the start of the next: they are not taken for its own.
+#[test]
+fn a_count_is_not_answered_by_the_one_before_it() {
+    let counter = Counter {
+        before: Some(cycles(9_412)),
+        ..Counter::new(Periodic::Off, Ends::Ready(cycles(301_176)))
+    };
+    let (_, outcome) = run(counter, 0);
+    assert_eq!(outcome.expect("a rate").rate().get(), 136_000);
+}
+
 #[test]
 fn a_running_periodic_calculation_ends_before_the_clock_is_selected() {
     let (log, outcome) = run(
@@ -375,6 +396,7 @@ fn the_profile_s_timeout_is_its_cycles_shifted_by_ten() {
         CountedCycles(U32::constant::<{ (1 << 15) - 1 }>()),
         PROFILE.highest,
         PROFILE.end_periodic,
+        PROFILE.runs,
         PROFILE.count,
     );
     assert_eq!(most.timeout().0.get(), ((1 << 15) - 1) << 10);

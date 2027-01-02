@@ -25,6 +25,10 @@ oer_protocols_host_link_wire::messages! {
     topic OwnStopsTold = "link/own-stops";
 }
 
+/// The groups of hosts that the echo over UDP hears in an image with the feature `groups`: that of mDNS, and two whose
+/// station addresses have little in common with it.
+pub const HEARD_GROUPS: [[u8; 4]; 3] = [[224, 0, 0, 251], [239, 1, 2, 3], [238, 77, 171, 205]];
+
 /// Ask the radio what it refused of what it received, since the installation began.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub struct ReadRefused;

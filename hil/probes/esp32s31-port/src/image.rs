@@ -31,7 +31,9 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     self as driver, MacRaise, link::Link, mac_hand_over,
 };
-use oer_soc_espressif_esp32s31_drivers_radio_phy::{NoopPhyObserver, PhyPlace, wait::PhyTimer};
+#[cfg(not(feature = "naps"))]
+use oer_soc_espressif_esp32s31_drivers_radio_phy::NoopPhyObserver;
+use oer_soc_espressif_esp32s31_drivers_radio_phy::{PhyPlace, wait::PhyTimer};
 use oer_soc_espressif_esp32s31_drivers_radio_session::{self as session, PassFailed, Release};
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::{
@@ -48,6 +50,7 @@ use oer_soc_espressif_family_platform_executor::{
 use crate::ask::{Ask, Reply};
 use crate::lines::{LINES, Lines};
 use crate::memory::Memory;
+use crate::nap::{Naps, Word};
 use crate::network::{self, Network, Order, Said};
 use crate::owner::Owner;
 use crate::radio::{self, Identity, PortParts};
@@ -92,6 +95,25 @@ oer_soc_espressif_family_platform_runtime::placed_static! {
     /// The samples of the MAC's handler that held a chain's end.
     static ENDS: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_ends";
 }
+#[cfg(feature = "naps")]
+oer_soc_espressif_family_platform_runtime::placed_static! {
+    /// The looks of the MAC's handler that found an event, and the events of them since [`seen_bits`].
+    static ENTRIES: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_entries";
+    static SEEN_BITS: AtomicU32 = AtomicU32::new(0), in critical_data "port_probe_seen";
+}
+
+/// How often the handler found an event.
+#[cfg(feature = "naps")]
+pub(crate) fn entries() -> u32 {
+    // ORDERING: as at `ends`.
+    ENTRIES.load(Ordering::Relaxed)
+}
+
+/// The events that it found since this was asked last.
+#[cfg(feature = "naps")]
+pub(crate) fn seen_bits() -> u32 {
+    SEEN_BITS.swap(0, Ordering::SeqCst)
+}
 
 /// The chains' ends that the handler has seen.
 pub(crate) fn ends() -> u32 {
@@ -112,6 +134,12 @@ impl MacEvents for Counted<'_> {
         // The look behind a clear, which finds nothing but for an event that came meanwhile.
         if status.is_empty() {
             return status;
+        }
+        #[cfg(feature = "naps")]
+        {
+            // ORDERING: as at `ends`.
+            ENTRIES.fetch_add(1, Ordering::Relaxed);
+            SEEN_BITS.fetch_or(self.0.raw_word(), Ordering::SeqCst);
         }
         let seen = <MacInterruptEventRegisters as MacEvents>::seen(&status);
         let ends = [
@@ -201,6 +229,7 @@ pub(crate) enum Answer {
     Left(service::Left),
     InterfaceEnded(service::InterfaceEnded),
     MovedUnder(service::MovedUnder),
+    Napped(service::Napped),
     Sent(service::Sent),
     Taken(service::Taken),
     Lines(service::LinesTaken),
@@ -236,6 +265,7 @@ impl oer_hil_agent::serve::Answer for Answer {
             Self::Left(answer) => frame.write(answer),
             Self::InterfaceEnded(answer) => frame.write(answer),
             Self::MovedUnder(answer) => frame.write(answer),
+            Self::Napped(answer) => frame.write(answer),
             Self::Sent(answer) => frame.write(answer),
             Self::Taken(answer) => frame.write(answer),
             Self::Lines(answer) => frame.write(answer),
@@ -337,8 +367,11 @@ static ENDINGS: Place<OfEnds, WakingSpscQueue<service::Way, 1, Told, Told>> =
 type OfLane = Next<OfEnds>;
 /// The lane of the data's task. The host asks for its lines, or it is off.
 static LANE: Place<OfLane, LanePlace<LINES>> = Place::new(LanePlace::new(Logs::WhenAsked));
+type OfNaps = Next<OfLane>;
+/// The port's word to the session to be away.
+static NAPS: Place<OfNaps, MaybeUninit<Naps>> = Place::new(MaybeUninit::uninit());
 /// The port's own places, from here on ([`run::Memory::take`]).
-pub(crate) type OfPort = Next<OfLane>;
+pub(crate) type OfPort = Next<OfNaps>;
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
@@ -389,6 +422,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (release, rights) = rights.next();
     let (endings, rights) = rights.next();
     let (lane, rights) = rights.next();
+    let (naps, rights) = rights.next();
 
     // The data's level: its line, its timer's and the MAC's, bound and closed.
     let on_hart = hart.on_hart();
@@ -439,6 +473,21 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         .take(commands)
         .write(lent::exchange(DataNotify::new(pend())))
         .split();
+    #[cfg_attr(
+        not(feature = "naps"),
+        expect(
+            unused_mut,
+            unused_variables,
+            reason = "the product's session knows no nap"
+        )
+    )]
+    let (naps, mut dozes) = NAPS
+        .take(naps)
+        .write(Naps::with_notifies(
+            AtomicWaker::new(),
+            DataNotify::new(pend()),
+        ))
+        .split();
     let (memory, network) = Memory::take(
         rights,
         walker,
@@ -461,6 +510,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                     cycles,
                     clock: time.clock,
                     work,
+                    naps: Word::Home(naps),
                 },
                 lines: Lines::new(lane, time.clock, chip.cycles),
                 alarm,
@@ -476,19 +526,33 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let phy_timer = PhyTimer::new(&app, session.cycles);
     let mut phy = MaybeUninit::uninit();
     let phy = PhyPlace::place(&mut phy, &mut session.clocks, &mut session.phy, &phy_timer);
+    let radio_parts = session::Radio {
+        place: phy,
+        sensor: oer_ip_espressif_tsens_driver::TemperatureSensor::take(
+            &mut session.sensor,
+            &mut session.sensor_supply,
+        ),
+        timer: &phy_timer,
+    };
     // Nobody asks for the radio back: it is this program's for its life.
     let (_asking, mut released) = RELEASE.take(release).split();
     pinned!(
         radio = async {
+            #[cfg(feature = "naps")]
+            {
+                let _nobody = &mut released;
+                match crate::nap::session(
+                    radio_parts,
+                    session.wifi,
+                    &mut session_link,
+                    &radio::POLICY,
+                    &mut dozes,
+                )
+                .await {}
+            }
+            #[cfg(not(feature = "naps"))]
             match session::session(
-                session::Radio {
-                    place: phy,
-                    sensor: oer_ip_espressif_tsens_driver::TemperatureSensor::take(
-                        &mut session.sensor,
-                        &mut session.sensor_supply,
-                    ),
-                    timer: &phy_timer,
-                },
+                radio_parts,
                 session.wifi,
                 &mut session_link,
                 &mut released,

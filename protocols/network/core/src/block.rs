@@ -2,8 +2,10 @@
 
 use crate::brand::{Brand, NetworkClaim};
 use crate::dns::NoNames;
+use crate::groups::NoGroups;
 use crate::interface::Mtu;
 use crate::loans::{Loans, LoansBack};
+use crate::machine::SentTo;
 use crate::serial::Serials;
 use core::cell::Cell;
 use core::marker::PhantomData;
@@ -25,11 +27,13 @@ pub(crate) type Tag<B> = PhantomData<fn(B) -> B>;
 /// [`claim`] gives. It carries the last serial given, so a later run of the core gives none
 /// of the old ones again and an old handle stays stale.
 #[derive(Debug)]
-pub struct CoreBrand<B, N = NoNames> {
+pub struct CoreBrand<B, N = NoNames, G = NoGroups> {
     pub(crate) brand: Tag<B>,
     pub(crate) serial: Serials,
     /// What the core asks names with ([`CoreBrand::with_names`]).
     pub(crate) names: N,
+    /// The places of its sockets' memberships ([`CoreBrand::with_groups`]).
+    pub(crate) groups: G,
 }
 
 /// What a brand's claim gives: its one pool and the right to its core.
@@ -73,6 +77,7 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
             brand,
             serial: Serials::new(),
             names: NoNames,
+            groups: NoGroups,
         },
     )
 }
@@ -226,6 +231,7 @@ struct Placed<'m, const SIZE: usize> {
     /// that nothing is between it and the octets.
     length: Length<SIZE>,
     group: Index<GROUPS>,
+    to: SentTo,
     begins: u16,
     bytes: [u8; SIZE],
 }
@@ -479,6 +485,19 @@ impl<B, const SIZE: usize> Block<'_, B, SIZE> {
             ..span
         });
         sum.copied(octets, bytes).map_err(|_| BlockTooShort)
+    }
+
+    /// It has a datagram that was sent `to` them.
+    pub(crate) const fn came(&mut self, to: SentTo) {
+        if let Some(place) = &mut self.place {
+            place.to = to;
+        }
+    }
+
+    /// To whom the datagram was sent that it had last.
+    pub(crate) fn came_to(&self) -> SentTo {
+        let place = self.place.as_ref();
+        place.map_or(SentTo::Us, |place| place.to)
     }
 
     /// The block holds `length` octets from its `begins`th on.
@@ -787,6 +806,7 @@ impl<'m, B, const SIZE: usize> Pool<'m, B, SIZE> {
                 link: Link::Off,
                 length: Length::ZERO,
                 group: SHARED,
+                to: SentTo::Us,
                 begins: 0,
                 bytes: [0; SIZE],
             }));

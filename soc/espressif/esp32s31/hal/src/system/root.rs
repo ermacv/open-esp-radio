@@ -91,6 +91,25 @@ pub type BrownoutOn = oer_ip_espressif_lp_ana_block::BrownoutOn<At<instances::Lp
 /// The words of timer group zero's frequency counter, which measures the slow clocks.
 pub type FrequencyCounter0 = Shut<Calibration<At<instances::Timg0>>, clocks::Bus>;
 
+/// What RC_SLOW is measured by: the counter, whose group is shut without its guard, and its target word. The bootstrap
+/// measures it once, and a sleep before each.
+#[must_use = "dropping a register owner permanently loses its register authority"]
+pub struct SlowClockParts {
+    pub counter: FrequencyCounter0,
+    pub clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock,
+}
+
+impl SlowClockParts {
+    fn new(parts: SlowClockCalibrationPeripherals) -> Self {
+        Self {
+            counter: parts.timg0_calibration,
+            clock: oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::CalibrationClock::new(
+                parts.hp_sys_clkrst_timg0_calibration,
+            ),
+        }
+    }
+}
+
 /// Each hart's CLIC pending and enable bytes, in the static place every
 /// context of that hart stores them from: claimed with the root, once. Hart 0's pending bytes lie
 /// there with hart 1's way to them.
@@ -551,8 +570,6 @@ impl Root {
             secondary_launch,
             cache_counters,
             sleep,
-            // The bootstrap measured RC_SLOW by timer group zero's frequency counter
-            // (`drivers/lp-clocks`); the runtime measures nothing.
             slow_clock_calibration,
             // Nothing transfers by this controller.
             axi_dma,
@@ -644,7 +661,6 @@ impl Root {
             hp_apm_filter,
             hp_mem_apm_filter,
             supply_fuses,
-            slow_clock_calibration,
             pmu_wake,
             pending1_from_hart_0,
             unread_coexistence,
@@ -710,6 +726,7 @@ impl Root {
                     counter: self.clock_counter,
                 },
                 timg0_alarm: timer_group::alarm0(timer_group0),
+                slow_clock: SlowClockParts::new(slow_clock_calibration),
                 timg1_alarm: timer_group::alarm1(timer_group1),
                 monitor_clock: crate::peripherals::bus_monitor::BusMonitorClock::new(
                     bus_monitor.hp_sys_clkrst_bus_monitor,
@@ -836,7 +853,6 @@ pub struct Kept {
     hp_apm_filter: hp_apm::HpApmFilter,
     hp_mem_apm_filter: hp_mem_apm::HpMemApmFilter,
     supply_fuses: SupplyFusesPeripherals,
-    slow_clock_calibration: SlowClockCalibrationPeripherals,
     pmu_wake: PmuWakePeripherals,
     pending1_from_hart_0: Pending<0, At<instances::ClicOther>>,
     unread_coexistence: UnreadCoexistencePeripherals,
@@ -886,11 +902,8 @@ pub struct RadioPower {
 
 impl RadioPower {
     /// [`RadioSupply::rest`](oer_soc_espressif_esp32s31_ip_pmu_block::RadioSupply::rest).
-    pub fn rest(
-        &mut self,
-        active: &mut ActivePower<oer_soc_espressif_esp32s31_ip_pmu_block::Plls>,
-    ) {
-        self.supply.rest(active, &mut self.gating);
+    pub fn rest(&mut self) {
+        self.supply.rest(&mut self.gating);
     }
 }
 

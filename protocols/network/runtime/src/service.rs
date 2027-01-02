@@ -18,10 +18,12 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     Block, CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted, Eviction, Flow, Grant,
-    Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused, Looks, NeighborWrites,
-    NetEvent, NetworkOwner, NoNames, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks,
-    Pool, Serves, SocketEnd, SocketId, StaleSocket, Streams, Tells, Told, Unsent, Went, Whose,
+    Group, Hears, Intake, Interface, JoinRefused, LentDatagram, LinkNews, LoansRefused, Looks,
+    Memberships, NeighborWrites, NetEvent, NetworkOwner, NoGroups, NoNames, NoServer, NoTcp,
+    OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Serves, SocketEnd, SocketId, StaleSocket,
+    Streams, Tells, TimeToLive, Told, Unsent, Went, Whose,
 };
+use oer_protocols_network_wire::address::Ipv4Group;
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::diagnostics::{Diagnostics, Stage, Tally};
@@ -403,7 +405,8 @@ impl<
     L: Producers<B, CREDITS>,
     S,
     R: Naming<'m, B>,
-> Roomed for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R>
+    G: Hears,
+> Roomed for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R, G>
 {
     type Room =
         ServiceRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, P::Held, Self>;
@@ -419,9 +422,11 @@ pub struct Opening<
     L,
     S,
     R: Naming<'m, B> = NoNames,
+    G: Hears = NoGroups,
 > {
-    /// The right to the brand's core, and its one pool.
-    pub brand: CoreBrand<B, R::Table>,
+    /// The right to the brand's core, and its one pool. Its sockets hear groups of hosts if the right has places for that
+    /// ([`CoreBrand::with_groups`]).
+    pub brand: CoreBrand<B, R::Table, G>,
     pub pool: Pool<'m, B, SIZE>,
     pub interface: Interface<S>,
     /// The table of connections: [`NoTcp`] for none.
@@ -445,7 +450,8 @@ pub struct Opening<
 /// switchable diagnostics: `()` for none, at no cost, or an image's.
 /// `L` is its local producer: `()` for none, at no
 /// cost, or a [`Producer`]. `S` is the DHCP server of its interface. `R` is who asks for names: [`NoNames`], at no cost, or
-/// [`WithNames`](crate::WithNames).
+/// [`WithNames`](crate::WithNames). `G` is whether its sockets hear groups of hosts: [`NoGroups`], at no cost, or
+/// [`Memberships`].
 pub struct Service<
     'm,
     B,
@@ -460,6 +466,7 @@ pub struct Service<
     L: Producers<B, CREDITS> = (),
     S = NoServer,
     R: Naming<'m, B> = NoNames,
+    G: Hears = NoGroups,
 > {
     owner: NetworkOwner<
         'm,
@@ -473,6 +480,7 @@ pub struct Service<
         S,
         T::Table,
         R::Table,
+        G,
     >,
     /// Its TCP seats: `()` for none, at no cost, or [`Seats`]
     /// ([`WithTcp`]).
@@ -510,7 +518,8 @@ impl<
     D: Diagnostics,
     S: Serves,
     R: Naming<'m, B>,
-> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, D, L, S, R>
+    G: Hears,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, D, L, S, R, G>
 {
     /// Listen on a port for `seats`: they are servers from here on, and the
     /// port is listened on until the last of them is dropped. A connection
@@ -547,6 +556,7 @@ impl<
     Q: Produce,
     S: Serves,
     R: Naming<'m, B>,
+    G: Hears,
 >
     Service<
         'm,
@@ -562,6 +572,7 @@ impl<
         Producer<'m, B, Q, CREDITS>,
         S,
         R,
+        G,
     >
 {
     /// Open the producer's socket on `port`, whose datagrams carry `dscp`. It
@@ -597,7 +608,52 @@ impl<
     L: Producers<B, CREDITS>,
     S: Serves,
     R: Naming<'m, B>,
-> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R>
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R, Memberships<'m>>
+{
+    /// `socket` hears what is sent to `group` and its port, from here on until it leaves or closes, or until the network
+    /// ends: between two runs, as a bind. Once more is the same as once. Nobody joins a group to send to it.
+    ///
+    /// # Errors
+    /// [`JoinRefused`]: nothing changed. [`JoinRefused::Stale`] is of another service's socket too.
+    pub fn join_group(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        group: Ipv4Group,
+    ) -> Result<(), JoinRefused> {
+        let id = Self::id_of(&self.bound, socket).ok_or(JoinRefused::Stale)?;
+        self.owner.join_group(id, group)
+    }
+
+    /// `socket` hears `group` no more. What its lane has of it already stays there.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal, also of another service's socket.
+    pub fn leave_group(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        group: Ipv4Group,
+    ) -> Result<(), StaleSocket> {
+        let id = Self::id_of(&self.bound, socket).ok_or(StaleSocket)?;
+        self.owner.leave_group(id, group)
+    }
+}
+
+impl<
+    'm,
+    B,
+    const SIZE: usize,
+    const SOCKETS: usize,
+    const CREDITS: usize,
+    const RECEIVED: usize,
+    const NEIGHBORS: usize,
+    P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'m, B, SIZE>>,
+    T: Tcp<'m, B, SIZE>,
+    D: Diagnostics,
+    L: Producers<B, CREDITS>,
+    S: Serves,
+    R: Naming<'m, B>,
+    G: Hears,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R, G>
 {
     /// The service of `opening`, made in `place`, where it stays: an image's, in
     /// a static, whose task runs it.
@@ -631,7 +687,7 @@ impl<
     #[inline]
     pub fn place(
         room: &'m mut RoomOf<Self>,
-        opening: Opening<'m, B, SIZE, T, D, L, S, R>,
+        opening: Opening<'m, B, SIZE, T, D, L, S, R, G>,
     ) -> Occupied<'m, Self> {
         Self::made(room, opening, NetworkOwner::with_tcp, None)
     }
@@ -642,7 +698,7 @@ impl<
     #[inline]
     pub fn place_with<W: Birth<SEATS>, const SEATS: usize>(
         room: &'m mut RoomOf<Self>,
-        mut opening: Opening<'m, B, SIZE, T, D, L, S, R>,
+        mut opening: Opening<'m, B, SIZE, T, D, L, S, R, G>,
         group: Group<B>,
         lanes: RestingLanes<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
     ) -> (
@@ -667,10 +723,10 @@ impl<
     #[inline(always)]
     fn made(
         room: &'m mut RoomOf<Self>,
-        opening: Opening<'m, B, SIZE, T, D, L, S, R>,
+        opening: Opening<'m, B, SIZE, T, D, L, S, R, G>,
         owner: impl FnOnce(
             &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag>,
-            CoreBrand<B, R::Table>,
+            CoreBrand<B, R::Table, G>,
             Interface<S>,
             Pool<'m, B, SIZE>,
             T::Table,
@@ -686,6 +742,7 @@ impl<
             S,
             T::Table,
             R::Table,
+            G,
         >,
         first: Option<Woken<'m, B, SIZE, RECEIVED, CREDITS>>,
     ) -> Occupied<'m, Self> {
@@ -739,6 +796,45 @@ impl<
             diagnostics,
         };
         Occupied::fill(service, made)
+    }
+
+    /// What `socket` sends to one host or to everybody from here on lives for `time`: [`TimeToLive::OF_A_HOST`] until this
+    /// is called.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal, also of another service's socket.
+    pub fn to_hosts_within(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        let id = Self::id_of(&self.bound, socket).ok_or(StaleSocket)?;
+        self.owner.to_hosts_within(id, time)
+    }
+
+    /// What `socket` sends to groups from here on lives for `time`: [`TimeToLive::THIS_NETWORK`] until this is called.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: a final refusal, also of another service's socket.
+    pub fn to_groups_within(
+        &mut self,
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+        time: TimeToLive,
+    ) -> Result<(), StaleSocket> {
+        let id = Self::id_of(&self.bound, socket).ok_or(StaleSocket)?;
+        self.owner.to_groups_within(id, time)
+    }
+
+    /// The number of `socket` while it is open here.
+    fn id_of<'b>(
+        bound: &'b [Occupied<'m, Seated<'m, B, SIZE, RECEIVED, CREDITS, P::Held>>],
+        socket: &Socket<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
+    ) -> Option<&'b SocketId<B>> {
+        let of_it = bound
+            .iter()
+            .filter_map(|place| place.as_ref())
+            .find(|bound| matches!(&bound.side, Served::Copies(side) if socket.is_of(side.ears)))?;
+        of_it.stands.open().map(|open| &open.id)
     }
 
     /// Say the interface's address in `watch` from now on: at once, then at the
@@ -1809,10 +1905,11 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         S: Serves,
         X: Streams<'m, B, SIZE>,
         N: Looks,
+        G: Hears,
     >(
         &mut self,
         side: SideOf<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
     ) {
         while let Some(Command { tag, .. }) = self.ending.0.sends.try_receive() {
             self.ended(tag, Sent::Ended(Outcome::Closed));
@@ -1830,9 +1927,10 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         S: Serves,
         X: Streams<'m, B, SIZE>,
         N: Looks,
+        G: Hears,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
         count: &impl Count,
     ) {
         // Only what the core tells: running commands are not looked at, and what the port took ended as it went.
@@ -1898,9 +1996,10 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         S: Serves,
         X: Streams<'m, B, SIZE>,
         N: Looks,
+        G: Hears,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
     ) {
         if self.stands.open().is_some() {
             self.stands = Standing::Closed;
@@ -1917,9 +2016,10 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         S: Serves,
         X: Streams<'m, B, SIZE>,
         N: Looks,
+        G: Hears,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
     ) {
         if let Some(side) = self.ending.0.last.take() {
             self.abort(side, owner);

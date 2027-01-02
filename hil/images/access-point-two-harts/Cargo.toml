@@ -22,6 +22,8 @@ embassy-futures = "0.1.2"
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "access point", sram = 10240 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 harts = { boot = {}, 1 = {} }

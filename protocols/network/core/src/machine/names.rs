@@ -6,6 +6,7 @@ use oer_protocols_network_wire::dns::Name;
 use crate::dhcp::Servers;
 use crate::dhcp::server::Serves;
 use crate::dns::{Around, Asker, Looked, Looks, Names};
+use crate::groups::Hears;
 use crate::neighbor::Look;
 use crate::tcp::noted::Has;
 use crate::tcp::table::Streams;
@@ -24,7 +25,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Go on with the questions of names at `now`: one that waited for an address begins, and one whose server had its time
     /// is the next server's. Each asks for its neighbor as a datagram does.
@@ -73,7 +75,8 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, &'m mut Names<'m, B>>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, &'m mut Names<'m, B>, G>
 {
     /// Ask for the addresses of `name`, for `asker`: what it asked before is given up. The
     /// question is accepted here, and waits where the interface has no address yet. Its end comes

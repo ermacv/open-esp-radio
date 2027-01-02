@@ -359,8 +359,17 @@ address that stays, and what ends the loop. `pause`, which is
 | The loop | An address behind the cache | Its own stack, or one that is not read | An address in SRAM or of a device |
 | --- | --- | --- | --- |
 | waits: only what it reads, or the clock, ends it | refused | refused | lawful |
-| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table | lawful, in the report | lawful |
+| counts: a register moves by itself, or constants end it, the loop's own and those written before it | refused, but a word of a compiler's jump table, or a load that is proven to read eight times at the most | lawful, in the report | lawful |
 | settles: it ends once two reads agree, as an atomic update | lawful | lawful, in the report | lawful |
+
+**How often a load is read at the most** is asked of what the hart does, and not of the form of the loop. The analysis
+follows the ways of the function with the value that one register has on them: a write of a constant gives it, an addition of a
+constant moves it, and a branch that compares it with constants leads only where that comparison does. Every other branch leads
+both ways. Where no way comes to the load twice with one value, the longest of them says how often it is read
+(`counts to 3 at the most`); eight are let pass (`FEW` of `polls.rs`, with its reason in cycles of the other hart's miss).
+A way ends at a store, a call, a fence or `wfi`, as the search does. A count that begins with an argument, that may step past
+its bound, or that is made anew with nothing stored between comes to the load with one value again, or to more values than are
+followed, and has no such proof.
 
 A probe whose loop is the subject names the function,
 `[package.metadata.open-radio] cached-polls`; no other package may, and a name that no

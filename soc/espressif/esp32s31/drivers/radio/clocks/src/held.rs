@@ -38,12 +38,6 @@
 //! The accounting cannot refuse: the set has a place for every module. This
 //! crate performs no MMIO.
 
-#![no_std]
-#![forbid(unsafe_code)]
-
-#[cfg(test)]
-extern crate std;
-
 use core::fmt;
 use oer_portable_values_bounded::{Member, Set};
 
@@ -116,6 +110,7 @@ impl<T: ModemClockTable, B> ModemClocks<T, B> {
     }
 
     /// Whether a held module lists `dependency`: whether its edge is on.
+    #[cfg(test)]
     pub fn on(&self, dependency: T::Dependency) -> bool {
         Self::listed_by(self.modules()).contains(dependency)
     }

@@ -12,7 +12,7 @@ use oer_ip_espressif_timg_block::registers::{InterruptEnable, InterruptEvents, T
 pub use oer_ip_espressif_timg_block::{Alarm, AlarmInterrupt, AlarmOn, AlarmParts, Target};
 use oer_portable_machine_mmio::{At, Placement, Shut};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    TimerGroup0Clock, TimerGroup0Running, TimerGroup1Clock, TimerGroup1Running,
+    TimerGroup0Clock, TimerGroup0Lent, TimerGroup0Running, TimerGroup1Clock, TimerGroup1Running,
 };
 use oer_soc_espressif_esp32s31_pac::{
     instances,
@@ -60,6 +60,13 @@ impl<P: Placement> ShutAlarm<P, ()> {
             events,
             clock,
         }
+    }
+}
+
+impl ShutAlarm0 {
+    /// Group zero open for as long as the guard lives, for another of its devices: its alarm stays off.
+    pub fn open(&mut self) -> TimerGroup0Lent<'_> {
+        self.clock.open()
     }
 }
 

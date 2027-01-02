@@ -18,7 +18,7 @@ use oer_portable_time_values::{Deadlines, Duration};
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, Reference160Open};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
-use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, Tries, WaitFailure};
 
 #[cfg(test)]
 mod tests;
@@ -119,4 +119,37 @@ where
     })?;
     clocks.stop_baseband_pll_calibration();
     Ok(clocks.open_reference_160m())
+}
+
+/// [`bring_up`] as often as `tries` says, for a PLL that has to come back behind a sleep.
+///
+/// # Errors
+/// As [`bring_up`], in none of them.
+pub fn bring_back<P, Q, R, S, C>(
+    devices: Devices<'_, P, Q, R, S>,
+    tries: Tries,
+    clock: &C,
+) -> Result<Reference160Open, WaitFailure>
+where
+    P: Placement,
+    Q: Placement,
+    R: Placement,
+    S: Placement,
+    C: Clock + ?Sized,
+{
+    let Devices {
+        clocks,
+        gates,
+        power,
+        active,
+    } = devices;
+    tries.until(clock, |deadline| {
+        let devices = Devices {
+            clocks: &mut *clocks,
+            gates: &mut *gates,
+            power: &mut *power,
+            active: &mut *active,
+        };
+        bring_up(devices, deadline)
+    })
 }

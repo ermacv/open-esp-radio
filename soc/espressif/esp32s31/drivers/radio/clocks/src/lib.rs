@@ -47,6 +47,8 @@ pub use oer_soc_espressif_esp32s31_ip_modem_syscon_block::WifiMacLine;
 
 mod accounting;
 mod device;
+mod held;
+mod modules;
 mod observed;
 mod phy;
 mod power_state;

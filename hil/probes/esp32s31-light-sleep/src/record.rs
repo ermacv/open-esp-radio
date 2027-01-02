@@ -10,7 +10,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 }
 
 /// What tells a record from what another image, or none, left here.
-const MARK: u32 = 0x6c73_6c70;
+const MARK: u32 = 0x6c73_6c73;
 
 /// The record as the memory has it: every bit pattern is a value.
 #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
@@ -27,7 +27,12 @@ struct Words {
     causes: u32,
     shortest: u32,
     longest: u32,
-    slow_hz: u32,
+    slow_hz: [u32; 2],
+    wrong: u32,
+    pll: u32,
+    given: u32,
+    alarms: u32,
+    alarm_after: [u32; 2],
 }
 
 const WOKE: u32 = 1;
@@ -40,7 +45,7 @@ pub struct Kept(RetainedGuard<'static, Words>);
 
 impl Kept {
     /// A new record; none while another has it, which none does.
-    pub fn new(asked: Sleep, slow_hz: u32) -> Option<Self> {
+    pub fn new(asked: Sleep) -> Option<Self> {
         let mut words = RECORD.try_lock()?;
         write_volatile(
             &mut *words,
@@ -55,10 +60,44 @@ impl Kept {
                 causes: 0,
                 shortest: u32::MAX,
                 longest: 0,
-                slow_hz,
+                slow_hz: [u32::MAX, 0],
+                wrong: 0,
+                pll: 0,
+                given: 0,
+                alarms: 0,
+                alarm_after: [u32::MAX, 0],
             },
         );
         Some(Self(words))
+    }
+
+    /// A sleep of both harts' run, as it is asked for: its length in microseconds.
+    pub fn of_both(&mut self, length: u32) {
+        write_volatile(&mut self.0.shortest, length);
+    }
+
+    /// The slow clock had this rate ahead of a sleep, in hertz.
+    pub fn measured(&mut self, rate: u32) {
+        let words = &mut *self.0;
+        let [least, most] = words.slow_hz;
+        write_volatile(&mut words.slow_hz, [least.min(rate), most.max(rate)]);
+    }
+
+    /// Behind a sleep: the 480 MHz PLL calibrated in `pll`, and the system timer was given `given`, in microseconds.
+    pub fn back(&mut self, pll: u32, given: u32) {
+        write_volatile(&mut self.0.pll, pll);
+        write_volatile(&mut self.0.given, given);
+    }
+
+    /// The alarm came `times`, the last time `after` microseconds behind the sleep's end.
+    pub fn alarmed(&mut self, times: u32, after: u32) {
+        let words = &mut *self.0;
+        let alarms = words.alarms.saturating_add(times);
+        write_volatile(&mut words.alarms, alarms);
+        if times > 0 {
+            let [least, most] = words.alarm_after;
+            write_volatile(&mut words.alarm_after, [least.min(after), most.max(after)]);
+        }
     }
 
     /// A sleep is asked for next.
@@ -67,9 +106,11 @@ impl Kept {
         write_volatile(&mut self.0.begun, begun);
     }
 
-    /// It ended so, after `steps` of the slow clock.
-    pub fn ended(&mut self, ended: Ended, steps: u32) {
+    /// It ended so, after `steps` of the slow clock, and `wrong` words of the pattern were changed behind it.
+    pub fn ended(&mut self, ended: Ended, steps: u32, wrong: u32) {
         let words = &mut *self.0;
+        let wrong = words.wrong.saturating_add(wrong);
+        write_volatile(&mut words.wrong, wrong);
         let (how, causes) = match ended {
             Ended::Woke(causes) => (WOKE, causes),
             Ended::Refused(causes) => (REFUSED, causes),
@@ -121,7 +162,12 @@ pub fn last() -> Record {
             },
             shortest: words.shortest,
             longest: words.longest,
-            slow_hz: words.slow_hz,
+            slow_hz: (words.slow_hz != [u32::MAX, 0]).then_some(words.slow_hz),
+            wrong: words.wrong,
+            pll_us: words.pll,
+            given_us: words.given,
+            alarms: count(words.alarms),
+            alarm_after_us: (words.alarms > 0).then_some(words.alarm_after),
         }),
     }
 }

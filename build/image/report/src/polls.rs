@@ -51,6 +51,8 @@ pub enum Ends {
     Waits,
     /// A register that moves by itself.
     Counts,
+    /// As [`Self::Counts`], and it is proven that the load reads so often at the most.
+    CountsTo(u32),
     /// The first turn that reads what the one before read: an atomic update.
     Settles,
 }
@@ -75,9 +77,10 @@ impl Poll {
             Reads::Unread => "an address that is not read".to_owned(),
         };
         let ends = match self.ends {
-            Ends::Waits => "waits",
-            Ends::Counts => "counts",
-            Ends::Settles => "settles",
+            Ends::Waits => "waits".to_owned(),
+            Ends::Counts => "counts".to_owned(),
+            Ends::CountsTo(most) => format!("counts to {most} at the most"),
+            Ends::Settles => "settles".to_owned(),
         };
         format!("{ends}, reads {reads}")
     }

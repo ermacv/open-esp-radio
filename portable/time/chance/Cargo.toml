@@ -1,0 +1,17 @@
+[package]
+name = "oer-portable-time-chance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Times drawn by chance, that not all speak at once"
+
+[dependencies]
+oer-portable-time-values = { path = "../values" }
+
+[lints]
+workspace = true
+
+[package.metadata.open-radio]
+layer = "sans-io"

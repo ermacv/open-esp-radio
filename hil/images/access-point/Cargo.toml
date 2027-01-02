@@ -13,6 +13,8 @@ description = "The HIL image of a Wi-Fi access point: it serves the network that
 speed = []
 ## The group's keys go for ten seconds and not for a day.
 short-group-keys = []
+## The echo over UDP hears groups of hosts.
+groups = ["oer-hil-echo/groups"]
 
 [dependencies]
 oer = { path = "../../../oer", features = ["access-point"] }
@@ -38,6 +40,8 @@ oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
 workspace = true
 
 [package.metadata.open-radio]
+# What runs for each frame of its role lies together, and the part that spares the cache most in the SRAM.
+path = { of = "access point", sram = 10240 }
 # Every task stack of this image is sized from its proven bound
 # (`stack.toml`'s rule): it declares no size.
 

@@ -24,7 +24,7 @@ mod resets;
 mod tests;
 
 pub use baseband::{AgcUpdate, BasebandConfig};
-pub use gates::{Gates, ModemGates};
+pub use gates::{Gates, ModemGates, ShutModemGates};
 /// The 40 MHz state that [`BasebandConfig::set_40mhz`] takes.
 pub use oer_soc_espressif_esp32s31_pac::modem_syscon::wifi_bb_cfg::BssCbw40Digital;
 /// The states of the baseband and of the MAC's side of it that [`BasebandConfig::set_wifi`] and
