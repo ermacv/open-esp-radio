@@ -9,7 +9,7 @@ pub use oer_build_image_build::images::CHIP;
 pub use oer_build_image_build::images::WhenBroken;
 use oer_build_image_build::{Result, images};
 use oer_build_image_bundle::ImageBundle;
-use oer_os_files::{FileSystem, Host};
+use oer_host_os_files::{FileSystem, Host};
 
 /// The features a build asks of the image package, in Cargo's words.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -28,7 +28,7 @@ pub struct Choice {
 
 /// Build `image` into its bundle: a check that it breaks is answered as `broken` says.
 pub fn build(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     image: &str,
     broken: WhenBroken,
@@ -36,7 +36,7 @@ pub fn build(
     choice: &Choice,
 ) -> Result<Built> {
     // The tree and the bundle are the host's.
-    let profile = oer_build_image_build::profile(&oer_os_files::Host, root, CHIP)?;
+    let profile = oer_build_image_build::profile(&oer_host_os_files::Host, root, CHIP)?;
     let built = oer_build_image_build::build(
         parent,
         &specification(&Host, root, &profile, image, broken, binary, choice)?,
@@ -172,7 +172,7 @@ mod tests {
     use super::*;
     use oer_build_image_build::images::{bundle, output};
     use oer_build_image_bundle::Purpose;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     /// The repository's root in a test's file system.
     const ROOT: &str = "/repository";

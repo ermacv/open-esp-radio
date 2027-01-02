@@ -17,9 +17,9 @@
   "purpose": "Flash",
   "layout_seed": null,
   "configuration_sha256": {},
-  "stack_policy": "soc/espressif/esp32s31/facts/stack.toml",
+  "stack_policy": "soc/espressif/esp32s31/decisions/stack.toml",
   "stack_policy_sources": {
-   "soc/espressif/esp32s31/facts/stack.toml": "3bad6f32f83ed8845cfe10ff7f29f3b2ea18d732b6b761d72badef04592567da"
+   "soc/espressif/esp32s31/decisions/stack.toml": "3bad6f32f83ed8845cfe10ff7f29f3b2ea18d732b6b761d72badef04592567da"
   },
   "flags": {}
  },

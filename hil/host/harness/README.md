@@ -196,14 +196,14 @@ that the interrupt found running (`GetCrashStack`, `DeviceCx::crash_chain`), or 
 chain is cut.
 
 `main` first lowers the program's heap to `TOOL_DATA_BYTES`
-(`oer_os_process::heap`): the images are built and checked in its
+(`oer_host_os_process::heap`): the images are built and checked in its
 own process. At the limit an allocation fails with "memory allocation of
 N bytes failed" and the program aborts. A program it starts through the
 stub runs without the limit; one a case starts with `std`'s `Command`
 inherits it.
 
 A program killed outright leaves no child running (each child's parent is a
-stub of `oer-os-process`, which ends its group when the program is
+stub of `oer-host-os-process`, which ends its group when the program is
 gone), the arbiter powers the board's hub port back for the next holder,
 and the next session resets the board and checks its image before any case.
 

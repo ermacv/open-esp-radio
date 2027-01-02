@@ -23,7 +23,7 @@ use oer_build_image_checks::test_support::{
     Requested, UncachedFixture, final_sizes, inspect_data, inspect_inputs,
     same_level_handler_placement, select, select_data,
 };
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 const FIXTURE: &str = "#![no_std]
 #[unsafe(no_mangle)]
@@ -223,8 +223,12 @@ fn two_handlers_at_one_level_are_both_linked_into_sram() {
             }
         });
         let code = same_level_handler_placement(handlers.clone());
-        let sections =
-            inspect_inputs(&oer_os_files::Host, &[OsString::from(input)], "rv32imac").unwrap();
+        let sections = inspect_inputs(
+            &oer_host_os_files::Host,
+            &[OsString::from(input)],
+            "rv32imac",
+        )
+        .unwrap();
         let requests: Vec<_> = code
             .strict_cached()
             .map(|(address, size)| {
@@ -299,8 +303,12 @@ fn the_data_a_handler_reaches_is_linked_into_sram() {
             (named(&first, "LAST"), "worst_handler"),
             (named(&first, "COUNTS"), "worst_handler"),
         ];
-        let sections =
-            inspect_data(&oer_os_files::Host, &[OsString::from(input)], "rv32imac").unwrap();
+        let sections = inspect_data(
+            &oer_host_os_files::Host,
+            &[OsString::from(input)],
+            "rv32imac",
+        )
+        .unwrap();
         let plan = select_data(&reached, &first_bytes, &sections).unwrap();
         assert!(plan.unplaced.is_empty(), "{:?}", plan.unplaced);
         assert_eq!(plan.objects.len(), 3, "{:?}", plan.objects);
@@ -353,8 +361,8 @@ fn what_a_marked_function_reaches_is_linked_into_sram() {
         &output,
     );
     let arguments = [OsString::from(input)];
-    let code = inspect_inputs(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
-    let data = inspect_data(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
+    let code = inspect_inputs(&oer_host_os_files::Host, &arguments, "rv32imac").unwrap();
+    let data = inspect_data(&oer_host_os_files::Host, &arguments, "rv32imac").unwrap();
     let fixture = UncachedFixture::of(first, "esp32s31").unwrap();
     assert!(
         fixture
@@ -427,8 +435,8 @@ pub extern \"C\" fn worst_handler() { walk() }
         &directory.join("image.elf"),
     );
     let arguments = [OsString::from(input)];
-    let code = inspect_inputs(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
-    let data = inspect_data(&oer_os_files::Host, &arguments, "rv32imac").unwrap();
+    let code = inspect_inputs(&oer_host_os_files::Host, &arguments, "rv32imac").unwrap();
+    let data = inspect_data(&oer_host_os_files::Host, &arguments, "rv32imac").unwrap();
     let refused = UncachedFixture::of(first, "esp32s31")
         .unwrap()
         .place(&code, &data, 4096)

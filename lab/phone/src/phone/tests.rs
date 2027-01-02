@@ -3,7 +3,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use oer_os_files::{FileSystem as _, Memory};
+use oer_host_os_files::{FileSystem as _, Memory};
 
 use super::*;
 use crate::script::Passphrase;
@@ -277,8 +277,8 @@ fn an_offer_that_stands_is_taken_back_again_and_told_where_it_stays() {
 fn a_ledger_that_cannot_be_written_leaves_the_phone_untouched() {
     let bench = Bench::new(takes_our_key());
     bench.fs.fail(
-        oer_os_files::Operation::Rename,
-        oer_os_files::Fault::Refuse(oer_os_files::Errno::ACCESS),
+        oer_host_os_files::Operation::Rename,
+        oer_host_os_files::Fault::Refuse(oer_host_os_files::Errno::ACCESS),
     );
     assert!(bench.joins().unwrap_err().contains(LEDGER));
     assert!(bench.fake.0.borrow().ran.is_empty());

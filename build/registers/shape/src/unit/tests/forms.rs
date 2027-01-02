@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use crate::{Error, unit::Unit};
 

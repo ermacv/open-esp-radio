@@ -1,7 +1,7 @@
 //! The port's transmit device: the book's [`Device`] over the MAC's
 //! transmit queues and the installation's buffers.
 //!
-//! The book (`oer-soc-espressif-family-radio-ieee80211-transmit-book`) keeps the
+//! The book (`oer-protocols-ieee80211-transmit-book`) keeps the
 //! order of the buffers and lends the device for each call; the device
 //! writes the buffers and the queues and keeps what only its hardware
 //! holds, in its place ([`TxAir`]): the chain each queue carries. What each
@@ -73,15 +73,15 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     InterfaceRole, Ppdu, RemainingLifetime, Seal, Sent, Signal, Single, SingleEnd, SingleOutcome,
     SinglePpdu, SingleResponse, SingleWent, TxOutcome, VifRole,
 };
+use oer_protocols_ieee80211_transmit_book::{
+    AirIs, Device, DeviceTypes, Ended, Laid, Linked, Linking, Links, Next, Rests, Settled,
+};
 use oer_protocols_ieee80211_wire::ampdu::{
     AmpduLength, EmptyDelimiters, PsduOctets, SubframeDistance,
 };
 use oer_protocols_ieee80211_wire::phy::{LegacyRate, PhyRate};
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 use oer_soc_espressif_esp32s31_hal::layouts::DmaWindow;
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::{
-    AirIs, Device, DeviceTypes, Ended, Laid, Linked, Linking, Links, Next, Rests, Settled,
-};
 
 use bound::Bound;
 pub use bound::TxTime;

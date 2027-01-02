@@ -30,7 +30,7 @@ use oer_build_link_script::{
 
 pub use oer_build_link_script::Source;
 
-use crate::script::{family, refused, region_name, requirement};
+use crate::script::{link_row, refused, region_name, requirement};
 
 /// The image's part, which the runtime's entry includes by this name.
 pub const IMAGE: &str = "image.x";
@@ -127,7 +127,7 @@ fn block(rows: &Layout, row: &Row, sections: Vec<(String, Vec<Statement>)>) -> R
     let (anchor, range) = anchor(rows, row)?;
     let region = region_name(rows, SectionImage::Runtime, anchor.region)?;
     let requirement = requirement(rows, anchor)?;
-    let source = family(format!(
+    let source = link_row(format!(
         "[[link.inserts]] `{}` after `{}`",
         row.name, row.after
     ));

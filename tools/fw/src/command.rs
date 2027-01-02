@@ -9,11 +9,11 @@ use std::{
 };
 
 use oer_board_host_link::{Heard, Held, Naming, REOPENED, Voice};
+use oer_host_os_process::deadline::Deadline;
 use oer_lab_access::{
     self as access, Asked, Program, Start, Uses, Way,
     console::{Stops, line},
 };
-use oer_os_process::deadline::Deadline;
 
 use crate::{
     console::{Followed, Opened, REOPENS, left},
@@ -48,7 +48,7 @@ fn typed() -> String {
 }
 
 /// Which way this command goes to a board, chosen as it begins.
-pub fn way(parent: oer_os_process::Parent, root: &Path, asked: Asked) -> Result<Way> {
+pub fn way(parent: oer_host_os_process::Parent, root: &Path, asked: Asked) -> Result<Way> {
     Way::choose(
         Program {
             parent,
@@ -138,7 +138,7 @@ fn timestamp(time: SystemTime) -> String {
 }
 
 pub fn run(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     (way, named): (&Way, Option<&str>),
     root: &Path,
     image: &str,
@@ -318,7 +318,7 @@ fn hil_run(
         let line = line(held_board.console(start)?)?;
         Ok(oer_board_host_link::Link::start(
             Box::new(line),
-            std::sync::Arc::new(oer_os_clock::HostClock::new()),
+            std::sync::Arc::new(oer_host_os_clock::HostClock::new()),
         )?)
     };
     let deadline = Deadline::after(Instant::now(), timeout);
@@ -495,7 +495,7 @@ pub fn reset(way: &Way, named: Option<&str>) -> Result<ExitCode> {
 }
 
 pub fn build(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     image_name: &str,
     binary: Option<&str>,
@@ -523,7 +523,7 @@ pub fn build(
 
 /// `cargo fw flash IMAGE`: the image is written and started, and runs on behind the command.
 pub fn flash_image(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     (way, named): (&Way, Option<&str>),
     root: &Path,
     image_name: &str,
@@ -532,7 +532,7 @@ pub fn flash_image(
 ) -> Result<ExitCode> {
     let board = way.board(named, CHANGES)?;
     if let Some(seed) = layout_seed {
-        crate::idf::refuse_seed(&oer_os_files::Host, root, image_name, seed)?;
+        crate::idf::refuse_seed(&oer_host_os_files::Host, root, image_name, seed)?;
     }
     // An ESP-IDF build may take minutes: before the board is held.
     // It has no record of checks: ours are not made of it.
@@ -548,8 +548,13 @@ pub fn flash_image(
             .into());
         }
         (None, _) => {
-            let (bundle, report) =
-                image::held(&oer_os_files::Host, root, image_name, broken, layout_seed)?;
+            let (bundle, report) = image::held(
+                &oer_host_os_files::Host,
+                root,
+                image_name,
+                broken,
+                layout_seed,
+            )?;
             image::print_summary(image_name, &bundle, &report)?;
             (bundle, Some(report))
         }

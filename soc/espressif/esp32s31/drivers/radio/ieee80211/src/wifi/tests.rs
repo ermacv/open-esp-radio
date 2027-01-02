@@ -53,10 +53,10 @@ use oer_protocols_ieee80211_testing_conformance as suite;
 use oer_protocols_ieee80211_testing_model::{
     AccessPointModel, StationAccessPointModel, StationModel,
 };
+use oer_protocols_ieee80211_transmit_book::BookPlace;
 use oer_protocols_ieee80211_wire::qos::WmmAccessCategory;
 use oer_protocols_radio_contracts_installation::{Mint, branded};
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, QuarterDbm};
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::BookPlace;
 
 use super::*;
 use crate::{OwnRing, PortEnds, RingRest, mac_hand_over};

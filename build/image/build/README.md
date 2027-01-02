@@ -438,7 +438,7 @@ The separate frame reports list counts, current frames, ceilings, spare bytes
 and reasons, including warnings or configuration errors. This report changes no compiler
 flags, frame coverage, IRQ guards, stack allocations or stack bounds.
 
-The policy is a chip's `soc/<vendor>/<soc>/facts/stack.toml`, one for
+The policy is a chip's `soc/<vendor>/<soc>/decisions/stack.toml`, one for
 every image. A secondary hart runs only in an image that
 declares it, from its launch template's root (the image's
 `secondary_entry!`), where it may run its own executor's tasks. Each stack names the function that
@@ -685,7 +685,7 @@ name their stacks and pin their ROM inputs.
 ## Exclusion
 
 Build exclusion has one mechanism, the foundation's file lock
-(`oer_os_process::lock::FileLock`, shared or exclusive): one build at a
+(`oer_host_os_process::lock::FileLock`, shared or exclusive): one build at a
 time in the shared compile cache (`exclusion::compile_cache`, `<cache>/build.lock`,
 waiting, held from the Cargo run until the ELF is copied out), one
 build per output (`exclusion::Lease`, refusing; `exclusion::Building` holds it), the host's image build

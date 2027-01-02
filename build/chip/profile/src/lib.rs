@@ -21,7 +21,7 @@ use std::{
 };
 
 use oer_build_chip_facts::{Facts, Source};
-use oer_os_files::{FileSystem, Kind};
+use oer_host_os_files::{FileSystem, Kind};
 use serde::{Deserialize, Serialize};
 
 /// The root of the chip packages, whose `<id>/facts` directories hold
@@ -91,7 +91,7 @@ pub struct Packages {
 pub struct Tree<'a> {
     pub fs: &'a dyn FileSystem,
     pub root: &'a Path,
-    pub inputs: &'a mut oer_os_files::inputs::Inputs,
+    pub inputs: &'a mut oer_host_os_files::inputs::Inputs,
 }
 
 impl Source for Tree<'_> {
@@ -131,7 +131,12 @@ impl Profile {
     /// The profile of `id` below `root` in `fs`, or an error naming the
     /// supported chips.
     pub fn load(fs: &dyn FileSystem, root: &Path, id: &str) -> Result<Self> {
-        Self::load_with_inputs(fs, root, id, &mut oer_os_files::inputs::Inputs::default())
+        Self::load_with_inputs(
+            fs,
+            root,
+            id,
+            &mut oer_host_os_files::inputs::Inputs::default(),
+        )
     }
 
     /// Load the profile and record every layer it reads in the caller's
@@ -140,7 +145,7 @@ impl Profile {
         fs: &dyn FileSystem,
         root: &Path,
         id: &str,
-        inputs: &mut oer_os_files::inputs::Inputs,
+        inputs: &mut oer_host_os_files::inputs::Inputs,
     ) -> Result<Self> {
         if !supported(fs, root)?.iter().any(|chip| chip == id) {
             return Err(format!(
@@ -197,10 +202,10 @@ impl Profile {
         format!("oer-soc-espressif-{}-bootstrap", self.facts.id)
     }
 
-    /// The chip's own stack policy (`soc/<vendor>/<id>/facts/stack.toml`), relative
+    /// The chip's own stack policy (`soc/<vendor>/<id>/decisions/stack.toml`), relative
     /// to the root: the move limit and reserves of every image of the chip.
     pub fn stack_policy(&self) -> PathBuf {
-        platform_dir(&self.facts.id).join("stack.toml")
+        PathBuf::from(oer_build_chip_facts::stack_policy(&self.facts.id))
     }
 
     /// The input sections the chip's staged boot zeroes, comma separated,
@@ -241,16 +246,16 @@ pub fn supported(fs: &dyn FileSystem, root: &Path) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-/// The parts of every chip directory the LAB service reads: its facts (the
-/// family's layers among them), its register model and the vendor SDK's
+/// The parts of every chip directory the LAB service reads: its facts and our
+/// decisions beside them (the family's layers among them), its register model and the vendor SDK's
 /// second stage (where the boot stage word lies).
-const SERVICE_PARTS: [&str; 3] = ["facts", "registers", "vendor/esp-idf"];
+const SERVICE_PARTS: [&str; 4] = ["facts", "decisions", "registers", "vendor/esp-idf"];
 
 /// Where the units lie, each in its vendor's directory: `<vendor>/<unit>`.
 const UNITS: &str = "ip";
 
 /// The files below `root` the LAB service reads, relative to `root` and
-/// sorted: every file of each `soc/<vendor>/<dir>/facts`, `soc/<vendor>/<dir>/registers`
+/// sorted: every file of each `soc/<vendor>/<dir>/facts`, `decisions`, `registers`
 /// and `soc/<vendor>/<dir>/vendor/esp-idf`, and of the `facts/` of each unit,
 /// one a chip's layers name ([`Facts::devices`]) and one its registers do
 /// (`ip/<vendor>/<unit>/facts`), whose types the register model reads.
@@ -322,7 +327,7 @@ fn walk(fs: &dyn FileSystem, root: &Path, relative: &Path, files: &mut Vec<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     /// The root of the repositories the tests hold in memory.
     const ROOT: &str = "/repository";
@@ -382,7 +387,7 @@ mod tests {
         sorted.sort();
         assert_eq!(inputs, sorted);
         for id in supported(&fs, root).unwrap() {
-            let mut read = oer_os_files::inputs::Inputs::tracked();
+            let mut read = oer_host_os_files::inputs::Inputs::tracked();
             Profile::load_with_inputs(&fs, root, &id, &mut read).unwrap();
             for path in read.into_digests().into_keys() {
                 let relative = path.strip_prefix(root).unwrap().to_owned();
@@ -444,11 +449,16 @@ mod tests {
     fn a_load_records_every_layer_it_reads() {
         let fs = repository();
         let root = Path::new(ROOT);
-        let mut inputs = oer_os_files::inputs::Inputs::tracked();
+        let mut inputs = oer_host_os_files::inputs::Inputs::tracked();
         Profile::load_with_inputs(&fs, root, "esp32s31", &mut inputs).unwrap();
         let read: Vec<PathBuf> = inputs.into_digests().into_keys().collect();
         let mut expected: Vec<PathBuf> = [
             "soc/espressif/family/facts/layers/family.toml",
+            "soc/espressif/family/decisions/layers/boot.toml",
+            "soc/espressif/family/decisions/layers/interrupts.toml",
+            "soc/espressif/family/decisions/layers/link.toml",
+            "soc/espressif/esp32s31/decisions/layers/boot.toml",
+            "soc/espressif/esp32s31/decisions/layers/memory.toml",
             "soc/espressif/esp32s31/facts/chip.toml",
             "soc/espressif/esp32s31/facts/rom-rev0.toml",
             "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
@@ -471,7 +481,7 @@ mod tests {
             .unwrap();
         assert!(contract.isr_stack_guard_bytes.is_empty());
         let policy: crate::policy::StackPolicy = toml::from_str(include_str!(
-            "../../../../soc/espressif/esp32s31/facts/stack.toml"
+            "../../../../soc/espressif/esp32s31/decisions/stack.toml"
         ))
         .unwrap();
         policy.validate().unwrap();
@@ -533,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_boards_directory_that_cannot_be_listed_is_an_error_and_an_absent_one_is_none() {
-        use oer_os_files::{Errno, Fault, Operation};
+        use oer_host_os_files::{Errno, Fault, Operation};
         let fs = Memory::new();
         let root = Path::new(ROOT);
         fs.put(

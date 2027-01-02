@@ -8,7 +8,7 @@ that a call reads as its request's response type. It stores nothing.
 
 | Item | Owns |
 | --- | --- |
-| `Link::start` | The worker thread that owns the serial line the stand opened, and the clock every wait of a caller is bounded by (`oer-os-clock`'s `HostClock` in production) |
+| `Link::start` | The worker thread that owns the serial line the stand opened, and the clock every wait of a caller is bounded by (`oer-host-os-clock`'s `HostClock` in production) |
 | `Link::boot`, `Link::running_boot_id` | The running boot: its own Hello, or the one it says when asked `HELLO_ASKS` times at `hello_ask_spacing` (the timeout in `HELLO_ASKS` + 1 steps), the asks a boot needed counted in its `BootStats::hello_asks`; the boot whose Hello came, without asking |
 | `Link::call`, `Link::call_told` | One request and its typed response or `Rejected`, in a slot reserved before the request leaves; `NotSent` when it did not leave the host, `Unconfirmed` without a response, `Rebooted` when a frame of another start arrives. `call_told` gives the octets of a response that borrows them |
 | `Link::open`, `Link::next` | A stream: the answer that opened it, then its events in their order. The host gives credit for a window and gives it again, by halves of the window, as events are taken, so no more are kept than the window has |
@@ -67,7 +67,7 @@ fails the link. A late response to an unconfirmed request answers no
 later request. Every wait ends on cancellation.
 
 `test-support` provides a simulated device on a socket pair for other
-packages' tests. Its link runs on virtual time (`oer-os-clock`'s
+packages' tests. Its link runs on virtual time (`oer-host-os-clock`'s
 `VirtualTime`): time stands still until the device says it
 answers nothing to what the link waits for (`Device::unanswered`), which
 moves it to that wait's deadline; an answered wait never sees its deadline.

@@ -22,7 +22,7 @@ it.
 - `script`: a chip's linker scripts, each stage's entry (`runtime.x`,
   `bootstrap.x`) and its module's part (`module.x`: the PSRAM of the part it carries, and
   no ROM symbol), from the facts' regions and the family's link rows (`[link]`
-  of `soc/espressif/family/facts/layers/family.toml`), rendered by the engine
+  of `soc/espressif/family/decisions/layers/link.toml`), rendered by the engine
   (`oer-build-link-script`). Every line names the fact and the file it
   comes from; what follows from the rows (a span's bounds, a copy's step,
   each stack's place and checks, the DMA storage off its region's origin) is
@@ -47,7 +47,7 @@ it.
 - `tracked_layout`: a chip's `LAYOUT` (`oer-soc-espressif-family-contracts-layout`), from
   its facts and its stack policy's analysis placeholders
   `analysis_stack_bytes` and `analysis_isr_stack_bytes`
-  (`soc/<vendor>/<id>/facts/stack.toml`), which its layout crate's build writes;
+  (`soc/<vendor>/<id>/decisions/stack.toml`), which its layout crate's build writes;
 - `vectors`, over the model's `Vectors`: the staged runtime's typed Rust vector-table rows and opaque
   entry-address declarations, every used hart's assembly line entries
   (`RUNTIME_ISR_ENTRIES` around the hand-written entry and exit of `vectors.s`),

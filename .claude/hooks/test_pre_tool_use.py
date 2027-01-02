@@ -42,7 +42,7 @@ class Edits(unittest.TestCase):
             "/w/soc/espressif/esp32s31/registers/policy.toml",
             "/w/soc/espressif/esp32s31/vendor/artifacts.toml",
             "/w/.claude/hooks/pre_tool_use.py",
-            "/w/soc/espressif/esp32s31/platform/layout/build.rs",
+            "/w/soc/espressif/esp32s31/layout/build.rs",
             "/w/soc/espressif/family/facts/layers/family.toml",
         ]:
             self.assertEqual(run("Edit", file_path=path), (0, ""), path)
@@ -70,7 +70,7 @@ class Reads(unittest.TestCase):
             "pkill -f cargo",
             "sleep 30",
             "grep -n x soc/espressif/esp32s31/vendor/facts/provenance.toml",
-            "cat soc/espressif/esp32s31/platform/layout/build.rs",
+            "cat soc/espressif/esp32s31/layout/build.rs",
         ]:
             self.assertEqual(run("Bash", command=command), (0, ""), command)
 

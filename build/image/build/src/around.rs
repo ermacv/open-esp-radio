@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use oer_build_image_bundle::{Content, ImageBundle, Start};
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 use crate::{
     Boot, Result,

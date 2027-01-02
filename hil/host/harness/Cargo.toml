@@ -23,10 +23,10 @@ oer-build-image-bundle = { path = "../../../build/image/bundle" }
 oer-build-image-report = { path = "../../../build/image/report" }
 oer-lab-access = { path = "../../../lab/access" }
 oer-protocols-ieee80211-wire = { path = "../../../protocols/ieee80211/wire" }
-oer-os-clock = { path = "../../../os/clock" }
+oer-host-os-clock = { path = "../../../host-os/clock" }
 oer-portable-time-values = { path = "../../../portable/time/values" }
-oer-os-files = { path = "../../../os/files" }
-oer-os-process = { path = "../../../os/process" }
+oer-host-os-files = { path = "../../../host-os/files" }
+oer-host-os-process = { path = "../../../host-os/process" }
 oer-build-repository-checkout = { path = "../../../build/repository/checkout" }
 clap = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["derive"] }
@@ -36,7 +36,7 @@ serde_json = { workspace = true }
 oer-analysis-elf = { path = "../../../analysis/elf" }
 oer-portable-time-contracts-clock = { path = "../../../portable/time/contracts/clock" }
 oer-board-host-link = { path = "../../../board/host-link", features = ["test-support"] }
-oer-os-clock = { path = "../../../os/clock", features = ["test-support"] }
+oer-host-os-clock = { path = "../../../host-os/clock", features = ["test-support"] }
 postcard-schema = { workspace = true, features = ["derive"] }
 
 [lints]

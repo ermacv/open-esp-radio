@@ -5,12 +5,12 @@ use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use oer_host_os_process::deadline::Deadline;
+use oer_host_os_process::ending::Outcome;
+use oer_host_os_process::owned::Child;
+use oer_host_os_process::{Captured, Parent, Program, Stream};
 use oer_lab_capture::Machine;
 use oer_lab_fixture::linux_net::launcher_in;
-use oer_os_process::deadline::Deadline;
-use oer_os_process::ending::Outcome;
-use oer_os_process::owned::Child;
-use oer_os_process::{Captured, Parent, Program, Stream};
 
 use crate::Result;
 
@@ -55,7 +55,7 @@ impl Machine for Shell {
                     SHORT.as_secs()
                 ));
             }
-            Ok(Outcome::Cancelled(_)) => return Err(oer_os_process::Cancelled.to_string()),
+            Ok(Outcome::Cancelled(_)) => return Err(oer_host_os_process::Cancelled.to_string()),
             Err(error) => return Err(format!("a program did not end: {error}")),
         };
         if !status.success() {

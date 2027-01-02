@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, path::Path};
 
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 
 use super::{LayoutKind, MemoryLayout, Reach};
 

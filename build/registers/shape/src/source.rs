@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path};
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;

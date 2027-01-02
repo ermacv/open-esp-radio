@@ -6,7 +6,8 @@
 //! (`soc/<vendor>/<id>/facts/rom-<revision>.toml`), the part, with what its
 //! package holds (`soc/<vendor>/<id>/facts/parts/`), the module that carries the
 //! part (`soc/<vendor>/<id>/facts/modules/`) and the board that carries the module
-//! (`soc/<vendor>/<id>/facts/boards/`). A layer `extends` the layers below it
+//! (`soc/<vendor>/<id>/facts/boards/`). What we decided stands beside them, in layers
+//! of its own ([`decisions`]). A layer `extends` the layers below it
 //! ([`resolve`]); [`load`] resolves a chip from its board and
 //! [`Facts::from_table`] reads the result, derives what follows from it
 //! (the PSRAM's size from the part, the flash's from the module,
@@ -77,7 +78,7 @@ impl From<&str> for Error {
 pub type Result<T> = core::result::Result<T, Error>;
 
 /// The platform data directory of chip `id`, relative to the root: its
-/// chip layer, modules, boards and stack policy.
+/// chip layer, modules and boards.
 pub fn platform_dir(id: &str) -> String {
     format!("soc/espressif/{id}/facts")
 }
@@ -85,6 +86,43 @@ pub fn platform_dir(id: &str) -> String {
 /// The chip layer of `id`, relative to the root.
 pub fn chip_file(id: &str) -> String {
     format!("{}/chip.toml", platform_dir(id))
+}
+
+/// The stack policy of chip `id`, relative to the root.
+pub fn stack_policy(id: &str) -> String {
+    format!("soc/espressif/{id}/decisions/stack.toml")
+}
+
+/// What we decided of the boot of chip `id`, relative to the root.
+pub fn boot_decisions(id: &str) -> String {
+    format!("soc/espressif/{id}/decisions/layers/boot.toml")
+}
+
+/// The family's rows of sections and of the images' links.
+pub const LINK_ROWS: &str = "soc/espressif/family/decisions/layers/link.toml";
+
+/// The layers that hold what we decided, for every chip of the family and then
+/// for chip `id`: each file of `decisions/layers`. They stand beside the facts,
+/// so a key is a fact or a decision and never both.
+pub fn decisions(source: &mut dyn Source, id: &str) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    for of in ["family", id] {
+        let directory = format!("soc/espressif/{of}/decisions/layers");
+        let mut files = source.files(&directory)?;
+        files.retain(|name| name.ends_with(".toml"));
+        files.sort();
+        found.extend(files.iter().map(|name| format!("{directory}/{name}")));
+    }
+    Ok(found)
+}
+
+/// The files that the facts of chip `id` are read from, its decisions first,
+/// from their `extends` alone: no key or override is checked.
+pub fn files(source: &mut dyn Source, id: &str) -> Result<Vec<String>> {
+    let mut files = decisions(source, id)?;
+    let top = top_layer(source, id)?;
+    files.extend(chain(source, &top)?);
+    Ok(files)
 }
 
 /// A chip or family identifier: a lowercase ASCII letter, then lowercase
@@ -117,11 +155,12 @@ pub fn top_layer(source: &mut dyn Source, id: &str) -> Result<String> {
     }
 }
 
-/// The resolved layers of chip `id`, from its top layer down; the chain
-/// includes the chip's own layer.
+/// The resolved layers of chip `id`, from its top layer down, with its
+/// [`decisions`]; the chain includes the chip's own layer.
 pub fn load(source: &mut dyn Source, id: &str) -> Result<Layers> {
     let top = top_layer(source, id)?;
-    let layers = resolve(source, &top)?;
+    let decisions = decisions(source, id)?;
+    let layers = resolve(source, &decisions, &top)?;
     let chip = chip_file(id);
     if !layers.files.contains(&chip) {
         return Err(format!("{top} does not extend {chip}").into());
@@ -166,6 +205,8 @@ pub struct Facts {
     /// The address map images are checked against; `None` for a chip whose
     /// images are not checked by address.
     pub memory: Option<Memory>,
+    /// The parts of the address space beside that map, by name.
+    pub windows: alloc::collections::BTreeMap<String, Window>,
     /// The interrupt contract the interrupt-stack check reads.
     pub interrupts: Option<InterruptContract>,
     /// The ROM the stack analyses read; `None` for a chip without a pinned
@@ -264,6 +305,8 @@ struct Stated {
     properties: Properties,
     lp_fast_source: Option<LpFastSource>,
     memory: Option<StatedMemory>,
+    #[serde(default)]
+    windows: alloc::collections::BTreeMap<String, Window>,
     interrupts: Option<InterruptContract>,
     rom: Option<Rom>,
     placement: Option<Placement>,
@@ -295,23 +338,15 @@ struct StatedMemory {
     attributes: alloc::collections::BTreeMap<RegionName, Attributes>,
 }
 
-/// The name of the address map's row that holds the mask ROM's code.
+/// The name of the `[windows]` row that holds the mask ROM's code.
 pub const ROM_ROW: &str = "rom";
 
 impl Facts {
-    /// The mask ROM's code, which no image calls into: the `rom` row of the
-    /// address map (`[pma-chain]`); none for a chip without that row.
+    /// The mask ROM's code, which no image calls into: the `rom` row of
+    /// `[windows]`; none for a chip without that row.
     pub fn rom_code(&self) -> Option<Region> {
-        self.pma_chain
-            .as_ref()?
-            .ranges
-            .iter()
-            .find_map(|range| match range {
-                PmaRange::Bounds(bounds) if bounds.name == ROM_ROW => {
-                    Region::new(bounds.start, bounds.end.checked_sub(bounds.start)?).ok()
-                }
-                _ => None,
-            })
+        let window = self.windows.get(ROM_ROW)?;
+        Region::new(window.start, window.end.checked_sub(window.start)?).ok()
     }
 
     /// The devices the chip's layers fit beside the SoC, the part's, the
@@ -513,6 +548,7 @@ impl Facts {
             properties: stated.properties,
             lp_fast_source: stated.lp_fast_source,
             memory,
+            windows: stated.windows,
             interrupts: stated.interrupts,
             rom: stated.rom,
             placement: stated.placement,
@@ -626,7 +662,7 @@ impl Facts {
         }
         if self.rom.is_some() && self.rom_code().is_none() {
             return Err(format!(
-                "`[rom]` names a mask ROM, and `[pma-chain]` has no `{ROM_ROW}` row with its code"
+                "`[rom]` names a mask ROM, and `[windows]` has no `{ROM_ROW}` row with its code"
             )
             .into());
         }
@@ -1028,15 +1064,23 @@ pub(crate) mod tests {
                 "rev0",
             );
             let layers = load(&mut tracked::Tracked, id).expect("the layers resolve");
+            let decisions = decisions(&mut tracked::Tracked, id).expect("the decisions");
             assert_eq!(
-                layers.files.len(),
+                decisions.len(),
+                5,
+                "{id}: the family's three and the chip's two"
+            );
+            let (ours, facts) = layers.files.split_at(decisions.len());
+            assert_eq!(ours, decisions);
+            assert_eq!(
+                facts.len(),
                 6,
                 "{id}: family, chip, ROM, part, module, board"
             );
-            assert!(layers.files[3].contains("/parts/"), "{id}");
-            assert!(layers.files[4].contains("/modules/"), "{id}");
+            assert!(facts[3].contains("/parts/"), "{id}");
+            assert!(facts[4].contains("/modules/"), "{id}");
             assert_eq!(
-                layers.files[2],
+                facts[2],
                 format!("soc/espressif/{id}/facts/rom-{revision}.toml")
             );
             assert!(layers.top().contains("/boards/"), "{id}");
@@ -1185,16 +1229,8 @@ pub(crate) mod tests {
     #[test]
     fn a_mask_rom_without_its_address_map_row_is_refused() {
         let mut table = tracked_table("esp32s31");
-        let ranges = table["pma-chain"]["ranges"]
-            .as_array_mut()
-            .expect("the chain's ranges");
-        let before = ranges.len();
-        ranges.retain(|range| range.get("name").and_then(Value::as_str) != Some(ROM_ROW));
-        assert_eq!(
-            ranges.len(),
-            before - 1,
-            "the tracked chain has its `rom` row"
-        );
+        let windows = table["windows"].as_table_mut().expect("the windows");
+        windows.remove(ROM_ROW).expect("the `rom` row");
         let error = Facts::from_table("esp32s31", "chip.toml", table).expect_err("no ROM row");
         assert!(error.to_string().contains("`rom` row"), "{error}");
     }
@@ -1202,21 +1238,9 @@ pub(crate) mod tests {
     #[test]
     fn the_rom_s_code_is_its_address_map_row() {
         let s31 = tracked("esp32s31");
-        let row = s31
-            .pma_chain
-            .as_ref()
-            .expect("the chain")
-            .ranges
-            .iter()
-            .find_map(|range| match range {
-                PmaRange::Bounds(bounds) if bounds.name == ROM_ROW => {
-                    Some((bounds.start, bounds.end))
-                }
-                _ => None,
-            })
-            .expect("the `rom` row");
+        let row = s31.windows[ROM_ROW];
         let code = s31.rom_code().expect("the ROM's code");
-        assert_eq!((code.origin(), code.end()), row);
+        assert_eq!((code.origin(), code.end()), (row.start, row.end));
     }
 
     #[test]
@@ -1736,8 +1760,11 @@ pub(crate) mod tests {
                     _ => Err(format!("no {path}").into()),
                 }
             }
-            fn files(&mut self, _: &str) -> Result<Vec<String>> {
-                Ok(alloc::vec!["b.toml".into()])
+            fn files(&mut self, directory: &str) -> Result<Vec<String>> {
+                Ok(match directory {
+                    "soc/espressif/x/facts/boards" => alloc::vec!["b.toml".into()],
+                    _ => Vec::new(),
+                })
             }
         }
         let error = load(&mut Stray, "x").expect_err("the board extends nothing");
@@ -1748,6 +1775,54 @@ pub(crate) mod tests {
             "{error}"
         );
     }
+
+    /// What we decided resolves beside the facts, the family's first, into one table; a key that
+    /// a fact sets and a decision too is refused.
+    #[test]
+    fn a_key_is_a_fact_or_a_decision() {
+        struct Tree(&'static str);
+        impl Source for Tree {
+            fn read(&mut self, path: &str) -> Result<String> {
+                Ok(match path {
+                    "soc/espressif/x/facts/chip.toml" => "[boot]\nmodes = 4\n".into(),
+                    "soc/espressif/x/decisions/layers/a.toml" => self.0.into(),
+                    "soc/espressif/family/decisions/layers/z.toml" => "ours = 1\n".into(),
+                    other => return Err(format!("no {other}").into()),
+                })
+            }
+            fn files(&mut self, directory: &str) -> Result<Vec<String>> {
+                let names: &[&str] = match directory {
+                    "soc/espressif/x/decisions/layers" => &["a.toml", "README.md"],
+                    "soc/espressif/family/decisions/layers" => &["z.toml"],
+                    _ => &[],
+                };
+                Ok(names.iter().map(ToString::to_string).collect())
+            }
+        }
+        let mut tree = Tree("[boot]\nmode = 2\n");
+        let layers = load(&mut tree, "x").expect("a table of both");
+        assert_eq!(
+            layers.files,
+            [
+                "soc/espressif/family/decisions/layers/z.toml",
+                "soc/espressif/x/decisions/layers/a.toml",
+                "soc/espressif/x/facts/chip.toml",
+            ]
+        );
+        assert_eq!(files(&mut tree, "x").as_ref(), Ok(&layers.files));
+        assert_eq!(layers.top(), "soc/espressif/x/facts/chip.toml");
+        assert_eq!(layers.table["boot"]["modes"].as_integer(), Some(4));
+        assert_eq!(layers.table["boot"]["mode"].as_integer(), Some(2));
+        let error = load(&mut Tree("[boot]\nmodes = 2\n"), "x").expect_err("set by both");
+        assert!(
+            error.to_string().contains(
+                "`boot.modes` is set by both soc/espressif/x/decisions/layers/a.toml and \
+                 soc/espressif/x/facts/chip.toml"
+            ),
+            "{error}"
+        );
+    }
+
     #[test]
     fn redundant_core_count_must_agree_and_a_chip_states_no_guard() {
         let layers = crate::load(&mut crate::tracked::Tracked, "esp32s31").unwrap();

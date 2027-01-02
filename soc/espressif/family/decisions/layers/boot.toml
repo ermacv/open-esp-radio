@@ -1,0 +1,53 @@
+# Ours, and no fact of a chip: how an image starts, and what the two stages hand over.
+# Read as a layer beside the facts (build/chip/facts/README.md).
+
+# The ROM loads the ESP-IDF bootloader, which loads the chip's bootstrap
+# (soc/<vendor>/<id>/bootstrap); the bootstrap stages the runtime into PSRAM.
+boot = "staged"
+
+# The staged boot's host contract: the stage-two header the image pipeline
+# packs (soc/espressif/family/stage-two). The input sections the
+# runtime linker script zeroes, which the image linker refuses initialized
+# bytes in, are `[[sections]]`' (`zeroed-inputs`, derived).
+[staged]
+# The PSRAM page the bootstrap probes before it copies stage two: stage two
+# lies after it.
+bootstrap-psram-bytes = 0x1_0000
+# The page of the bootstrap's flash timing sweep (`Flash::tune`,
+# `soc/espressif/esp32s31/drivers/flash/src/tuning.rs`): it compares whole pages of the cold
+# reference span, each starting on a page both at its flash address and at
+# its mapped address.
+#
+# SOURCE: esp-hal 1f646c5 `esp-hal/src/flash/tuning.rs:6-23`.
+flash-tuning-page-bytes = 0x1000
+
+# The bootstrap's entries (soc/espressif/family/platform/bootstrap `entry.rs`): the
+# ELF entry point the second-stage bootloader enters, and the exception entry
+# its reset entry installs in `mtvec`.
+[staged.bootstrap]
+entry-symbol = "_start"
+exception-entry-symbol = "_bootstrap_trap"
+
+# The stage-two header: little-endian words of the ISA (32 bits), in this
+# order, each once; a word's offset is its place times the word, and the
+# header's size the words' count times the word. The "STG2" magic, the
+# handoff ABI version, the header's own size and the payload CRC-32
+# (computed with its field read as zero) are the values the bootstrap
+# checks; the rest are the runtime's link's bounds.
+[staged.stage-two]
+magic = 0x32475453
+abi-version = 2
+words = [
+    "magic",
+    "abi-version",
+    "image-start",
+    "entry",
+    "payload-end",
+    "bss-start",
+    "bss-end",
+    "header-size",
+    "text-start",
+    "text-end",
+    "used-harts",
+    "payload-crc32",
+]

@@ -6,7 +6,7 @@ input sections among it. It is a `no_std` library without hardware
 access. The links read the same facts through each chip's rendered
 scripts ([`oer-build-chip-render`](../../../../../build/chip/render/README.md)'s
 `script`), whose sections are the family's link rows
-(`[link]` of [`family.toml`](../../facts/layers/family.toml)).
+(`[link]` of [`link.toml`](../../decisions/layers/link.toml)).
 
 What separate programs read lies beside it: [the words a start leaves](../../starts/README.md),
 [the stage-two image's header](../../stage-two/README.md) and [the address map's type](../../memory-map/README.md).

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use crate::growth::{self, Point};
 use crate::places::Places;

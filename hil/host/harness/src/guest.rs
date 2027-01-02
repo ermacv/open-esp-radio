@@ -45,7 +45,7 @@ impl Wire for oer_lab_access::console::Console {
     }
 
     fn cancelled(&self) -> bool {
-        oer_os_process::cancellation_requested()
+        oer_host_os_process::cancellation_requested()
     }
 }
 

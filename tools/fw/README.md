@@ -50,7 +50,7 @@ runtime's machine code refused by `build`, and through the image linker
 (`oer-build-image-linker` of `build/image/linker`), which refuses bytes in an input section
 the boot zeroes. The stack checks then bound the runtime's task and
 interrupt stacks and the bootstrap's stack under
-`soc/espressif/esp32s31/facts/stack.toml` (`runtime-stack.txt`,
+`soc/espressif/esp32s31/decisions/stack.toml` (`runtime-stack.txt`,
 `interrupt-stack.txt`, `bootstrap-stack.txt`), and the placement check holds
 the runtime to the chip's `[placement]` contract (`placement.txt`).
 

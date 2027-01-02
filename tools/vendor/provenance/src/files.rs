@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Kind};
+use oer_host_os_files::{FileSystem, Kind};
 
 use crate::Result;
 
@@ -30,7 +30,7 @@ impl<'a> Files<'a> {
     /// The Git checkout at `root` when it holds `.git`, otherwise every file
     /// below `root`; Git starts under `parent`.
     pub fn load(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         fs: &'a dyn FileSystem,
         root: &Path,
     ) -> Result<Self> {
@@ -43,7 +43,7 @@ impl<'a> Files<'a> {
 
     /// The files Git lists: what it prints is read by no test.
     fn from_git(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         fs: &'a dyn FileSystem,
         root: &Path,
     ) -> Result<Self> {
@@ -120,7 +120,7 @@ impl<'a> Files<'a> {
 
     /// The text of `file`.
     pub fn read(&self, file: &str) -> Result<String> {
-        oer_os_files::inputs::Inputs::default()
+        oer_host_os_files::inputs::Inputs::default()
             .read_to_string(self.fs, &self.root.join(file))
             .map_err(|error| format!("cannot read {file}: {error}").into())
     }
