@@ -514,7 +514,10 @@ impl<C: InstanceChannel> ChannelCoordinator<C> {
     /// join lease and starts joining when that lease becomes ready.
     pub fn port_moved(&mut self, channel: C) -> Option<CoordinatorAction<C>> {
         match &mut self.access_point {
-            AccessPoint::Stopped(Home::Awaits(home, _)) if *home == channel => {
+            // One that is to go with the upstream from here waits for that: nobody here would hear that it does.
+            AccessPoint::Stopped(Home::Awaits(home, _))
+                if *home == channel && !matches!(self.upstream, Upstream::Goes { .. }) =>
+            {
                 self.access_point = AccessPoint::Starting(channel);
                 return Some(CoordinatorAction::StartAccessPoint { channel });
             }
