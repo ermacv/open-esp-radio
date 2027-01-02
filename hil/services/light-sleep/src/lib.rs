@@ -25,6 +25,24 @@ pub struct Sleep {
     pub times: u16,
     /// The time to the target of each, in milliseconds.
     pub for_ms: u32,
+    pub how: How,
+}
+
+/// How a sleep is asked for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum How {
+    /// The harts stall and all else stands as awake, on their PLL and with the PSRAM's clocks; the force bits
+    /// of the domains as the reset leaves them.
+    Shallow,
+    /// The same with the words that cost no depth as the vendor writes them.
+    ShallowReleased,
+    /// The PLLs and the crystal off, from the harts' crystal and with the PSRAM out of its clocks; every word the
+    /// vendor's but that the modem's top domain and the LP peripherals stay powered.
+    Deep,
+    /// The same with those two down.
+    DeepDomainsDown,
+    /// All that [`Self::Deep`] writes, and no sleep asked for: its words stand to be read by a debugger.
+    DeepWordsAlone,
 }
 
 /// The console goes [`LEAVES_MS`] from here.

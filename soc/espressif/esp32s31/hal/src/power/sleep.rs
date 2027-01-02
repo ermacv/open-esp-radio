@@ -25,6 +25,7 @@ use oer_portable_machine_mmio::{At, Placement};
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Hertz, Ticks};
+use oer_soc_espressif_esp32s31_ip_pmu_block::ACTIVE_OUTPUT;
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{PmuWakeSource, PmuWakeSources, WatchdogPause},
     ownership::SleepPeripherals,
@@ -106,11 +107,16 @@ const HP_ANALOG_WAIT: U32<16> = fast!(Duration::from_micros(154));
 ///
 /// SOURCE: `pmu_param.h:527` (`hp.xtal_wait_stable_time_us` 250) and `pmu_sleep.c:195-199` (cycles of the
 /// fast clock where the crystal was off).
-const XTAL_STABLE: U32<16> = fast!(Duration::from_micros(250));
+const XTAL_STABLE: U32<16> = fast!(XTAL_WAIT);
+const XTAL_WAIT: Duration = Duration::from_micros(250);
 /// The PLLs' stabilization.
 ///
 /// SOURCE: `pmu_param.h:528` (`hp.pll_wait_stable_time_us` 50).
 const PLL_STABLE: U32<16> = fast!(Duration::from_micros(50));
+/// The modem's wait at a wake, which the vendor reckons of what his wake costs: his figure on a board.
+///
+/// SOURCE: HW_S31_VENDOR_SLEEP_WAKES_20270102 (`MODEM_WAIT_TARGET` 0x8f25, by some counts another at each start).
+const MODEM_WAIT: U32<20> = U32::constant::<0x8f25>();
 /// The digital power supply and power-up waits, HP and LP.
 ///
 /// SOURCE: `pmu_param.h:508-509,520-521` (`power_supply_wait_time_us`,
@@ -131,6 +137,8 @@ const CONTROL_WAIT: U32<8> = fast!(Duration::from_micros(1));
 pub struct SlowWaits {
     min_sleep: U32<8>,
     lp_analog: U32<8>,
+    /// The crystal's, where it stays on: the slow clock counts it then.
+    crystal: U32<16>,
 }
 
 impl SlowWaits {
@@ -141,10 +149,12 @@ impl SlowWaits {
         match (
             field(rate.ticks_up(MIN_SLEEP)),
             field(rate.ticks_up(LP_ANALOG_WAIT)),
+            field(rate.ticks_up(XTAL_WAIT)),
         ) {
-            (Some(min_sleep), Some(lp_analog)) => Some(Self {
+            (Some(min_sleep), Some(lp_analog), Some(crystal)) => Some(Self {
                 min_sleep,
                 lp_analog,
+                crystal,
             }),
             _ => None,
         }
@@ -225,10 +235,11 @@ impl<P: Placement, Q: Placement, T: Placement> SleepRegisters<P, Q, T> {
     }
 
     /// The owner of a sleep whose slow waits are `waits`.
-    pub const fn with_waits(self, waits: SlowWaits) -> Sleep<P, Q, T> {
+    pub const fn with_waits(self, waits: SlowWaits, state: State) -> Sleep<P, Q, T> {
         Sleep {
             registers: self,
             waits,
+            state,
         }
     }
 }
@@ -242,12 +253,151 @@ pub struct Sleep<
 > {
     registers: SleepRegisters<P, Q, T>,
     waits: SlowWaits,
+    state: State,
+}
+
+/// How deep a sleep goes, and what it writes of the words that cost no depth.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct State {
+    pub depth: Depth,
+    pub forces: Forces,
+    pub domains: Domains,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Depth {
+    /// The harts stall, and all else stands as it is awake.
+    Shallow,
+    /// The PLLs and the crystal go off, and the regulators to a sleep's codes.
+    Deep,
+}
+
+/// The force bits of the power domains and of the memory, with the words that the vendor writes beside them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Forces {
+    /// As the reset leaves them: each domain is forced to stay powered, out of its reset and not isolated.
+    AsReset,
+    /// As the vendor's start and his sleep write them: none forced.
+    Released,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Domains {
+    /// All of them stay powered.
+    Powered,
+    /// The modem's top domain and the LP peripherals go down, as the vendor has them.
+    ModemAndLpPeripheralsDown,
 }
 
 impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
+    /// The next sleep goes to `state`.
+    pub const fn to(&mut self, state: State) {
+        self.state = state;
+    }
+
     /// The words, at rest.
     pub fn into_registers(self) -> SleepRegisters<P, Q, T> {
         self.registers
+    }
+}
+
+impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
+    /// The force bits and the words beside them, as the vendor's start and his sleep write them.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/pmu_init.c:178-210`
+    /// (`pmu_power_domain_force_default`) and `components/esp_sleep/port/esp32s31/pmu_sleep.c:252-275`
+    /// (`pmu_sleep_power_init`: the memory's mask, the LP system's active state);
+    /// HW_S31_VENDOR_SLEEP_WAKES_20270102 (the words as written).
+    fn release(&mut self) {
+        let control = &mut self.registers.control;
+        control.modify_power_pd_top_cntl(|w| {
+            w.clear_force_top_reset()
+                .clear_force_top_iso()
+                .clear_force_top_pu()
+                .clear_force_top_no_reset()
+                .clear_force_top_no_iso()
+                .clear_force_top_pd();
+        });
+        control.modify_power_pd_hp_alive_cntl(|w| {
+            w.clear_force_hp_alive_reset()
+                .clear_force_hp_alive_iso()
+                .clear_force_hp_alive_pu()
+                .clear_force_hp_alive_no_reset()
+                .clear_force_hp_alive_no_iso()
+                .clear_force_hp_alive_pd();
+        });
+        control.modify_power_pd_modem_pwr_cntl(|w| {
+            w.clear_force_modem_pwr_reset()
+                .clear_force_modem_pwr_iso()
+                .clear_force_modem_pwr_pu()
+                .clear_force_modem_pwr_no_reset()
+                .clear_force_modem_pwr_no_iso()
+                .clear_force_modem_pwr_pd();
+        });
+        control.modify_power_pd_hpcpu_cntl(|w| {
+            w.clear_force_hp_cpu_reset()
+                .clear_force_hp_cpu_iso()
+                .clear_force_hp_cpu_pu()
+                .clear_force_hp_cpu_no_reset()
+                .clear_force_hp_cpu_no_iso()
+                .clear_force_hp_cpu_pd();
+        });
+        control.modify_power_pd_hpcnnt_cntl(|w| {
+            w.clear_force_hp_cnnt_reset()
+                .clear_force_hp_cnnt_iso()
+                .clear_force_hp_cnnt_pu()
+                .clear_force_hp_cnnt_no_reset()
+                .clear_force_hp_cnnt_no_iso()
+                .clear_force_hp_cnnt_pd();
+        });
+        control.modify_power_pd_modem_top_cntl(|w| {
+            w.clear_force_modem_top_reset()
+                .clear_force_modem_top_iso()
+                .clear_force_modem_top_pu()
+                .clear_force_modem_top_no_reset()
+                .clear_force_modem_top_no_iso()
+                .clear_force_modem_top_pd();
+        });
+        control.modify_power_pd_lpperi_cntl(|w| {
+            w.clear_force_lp_peri_reset()
+                .clear_force_lp_peri_iso()
+                .clear_force_lp_peri_pu()
+                .clear_force_lp_peri_no_reset()
+                .clear_force_lp_peri_no_iso()
+                .clear_force_lp_peri_pd();
+        });
+        control.modify_power_pd_mem_cntl(|w| {
+            w.set_force_hp_mem_iso(U32::constant::<0>())
+                .set_force_hp_mem_pd(U32::constant::<0>())
+                .set_force_hp_mem_no_iso(U32::constant::<0>())
+                .set_force_hp_mem_pu(U32::constant::<8>());
+        });
+        control.modify_power_pd_mem_mask(|w| {
+            let whole = U32::constant::<0x1f>();
+            w.set_pd_hp_mem0_mask(whole)
+                .set_pd_hp_mem1_mask(whole)
+                .set_pd_hp_mem2_mask(whole);
+        });
+        // No copy is made at the way in, by either: the words say by which clocks one would be.
+        control.modify_hp_sleep_backup(|w| {
+            w.set_hp_active2sleep_backup_modem_clk_code(U32::constant::<2>())
+                .set_hp_modem2sleep_backup_mode(U32::constant::<0x11>())
+                .set_hp_active2sleep_backup_mode(U32::constant::<0x10>());
+        });
+        control.modify_hp_sleep_backup_clk(|w| {
+            w.set_hp_sleep_backup_icg_func_en(u32::MAX);
+        });
+        control.modify_hp_sleep_backup1_clk(|w| {
+            w.set_hp_sleep_backup_icg_func1_en(u32::MAX);
+        });
+        control.modify_slp_wakeup_cntl5(|w| {
+            w.set_modem_wait_target(MODEM_WAIT);
+        });
+        let state = &mut self.registers.state;
+        state.modify_hp_sleep_lp_dig_power(|w| {
+            w.clear_hp_sleep_lp_mem_dslp()
+                .clear_hp_sleep_pd_lp_peri_pd_en();
+        });
     }
 }
 
@@ -278,13 +428,26 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             SleepClocks::Running => u32::MAX,
             SleepClocks::Gated => 0,
         };
+        let State {
+            depth,
+            forces,
+            domains,
+        } = self.state;
+        if forces == Forces::Released {
+            self.release();
+        }
+        let deep = depth == Depth::Deep;
+        let goes_down = match domains {
+            Domains::Powered => PowerDown::Powered,
+            Domains::ModemAndLpPeripheralsDown => PowerDown::PoweredDown,
+        };
         let state = &mut self.registers.state;
         state.modify_hp_sleep_dig_power(|w| {
             w.set_hp_sleep_vdd_spi_pd_en(PowerDown::Powered)
                 .set_hp_sleep_pd_hp_alive_pd_en(PowerDown::Powered)
                 .clear_hp_sleep_hp_mem_dslp()
                 .set_hp_sleep_pd_hp_mem_pd_en(U32::constant::<0>())
-                .set_hp_sleep_pd_modem_top_pd_en(PowerDown::Powered)
+                .set_hp_sleep_pd_modem_top_pd_en(goes_down)
                 .set_hp_sleep_pd_hp_cnnt_pd_en(PowerDown::Powered)
                 .set_hp_sleep_pd_hp_cpu_pd_en(PowerDown::Powered)
                 .set_hp_sleep_pd_modem_pwr_pd_en(PowerDown::Powered)
@@ -311,7 +474,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         state.modify_hp_sleep_sysclk(|w| {
             w.clear_hp_sleep_dig_sys_clk_no_div()
                 .assign_hp_sleep_icg_sys_clock_en(matches!(clocks, SleepClocks::Running))
-                .set_hp_sleep_sys_clk_slp_sel()
+                .assign_hp_sleep_sys_clk_slp_sel(deep)
                 .set_hp_sleep_icg_slp_sel()
                 .set_hp_sleep_dig_sys_clk_sel(HpSleepDigSysClkSel::Xtal);
         });
@@ -325,7 +488,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_hp_sleep_uart_wakeup_en()
                 .set_hp_sleep_lp_pad_hold_all(PadHold::Released)
                 .set_hp_sleep_hp_pad_hold_all(PadHold::Released)
-                .set_hp_sleep_dig_pad_slp_sel()
+                .assign_hp_sleep_dig_pad_slp_sel(deep)
                 .set_hp_sleep_dig_pause_wdt(WatchdogPause::Running)
                 .set_hp_sleep_dig_cpu_stall(CpuStall::Stalled);
         });
@@ -333,20 +496,24 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         // crystal is off.
         state.modify_hp_sleep_hp_ck_power(|w| {
             w.clear_hp_sleep_xpd_xtalx2()
-                .set_hp_sleep_i2c_iso_en(HpSleepI2cIsoEn::Isolated)
-                .set_hp_sleep_i2c_retention()
-                .clear_hp_sleep_xpd_bb_i2c()
-                .clear_hp_sleep_xpd_cpll_i2c()
-                .clear_hp_sleep_xpd_bbpll_i2c()
+                .set_hp_sleep_i2c_iso_en(if deep {
+                    HpSleepI2cIsoEn::Isolated
+                } else {
+                    HpSleepI2cIsoEn::NotIsolated
+                })
+                .assign_hp_sleep_i2c_retention(deep)
+                .assign_hp_sleep_xpd_bb_i2c(!deep)
+                .assign_hp_sleep_xpd_cpll_i2c(!deep)
+                .assign_hp_sleep_xpd_bbpll_i2c(!deep)
                 .clear_hp_sleep_xpd_apll_i2c()
-                .clear_hp_sleep_xpd_mpll_i2c()
-                .clear_hp_sleep_xpd_cpll()
-                .clear_hp_sleep_xpd_bbpll()
+                .assign_hp_sleep_xpd_mpll_i2c(!deep)
+                .assign_hp_sleep_xpd_cpll(!deep)
+                .assign_hp_sleep_xpd_bbpll(!deep)
                 .clear_hp_sleep_xpd_apll()
-                .clear_hp_sleep_xpd_mpll();
+                .assign_hp_sleep_xpd_mpll(!deep);
         });
         state.modify_hp_sleep_xtal(|w| {
-            w.clear_hp_sleep_xpd_xtal();
+            w.assign_hp_sleep_xpd_xtal(!deep);
         });
         state.modify_hp_sleep_bias(|w| {
             w.clear_hp_sleep_xpd_bias()
@@ -364,7 +531,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_hp_sleep_hp_regulator_xpd()
                 .set_hp_sleep_hp_regulator_slp_mem_dbias(U32::constant::<0>())
                 .set_hp_sleep_hp_regulator_slp_logic_dbias(U32::constant::<0>())
-                .set_hp_sleep_hp_regulator_dbias(U32::constant::<1>());
+                .set_hp_sleep_hp_regulator_dbias(if deep {
+                    U32::constant::<1>()
+                } else {
+                    ACTIVE_OUTPUT
+                });
         });
         state.modify_hp_sleep_hp_regulator1(|w| {
             w.set_hp_sleep_hp_regulator_drv_b(U32::constant::<0>());
@@ -380,16 +551,16 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         // oscillators are off but the slow clock.
         state.modify_lp_sleep_lp_dig_power(|w| {
             w.clear_lp_sleep_lp_mem_dslp()
-                .clear_lp_sleep_pd_lp_peri_pd_en();
+                .assign_lp_sleep_pd_lp_peri_pd_en(domains == Domains::ModemAndLpPeripheralsDown);
         });
         state.modify_lp_sleep_lp_ck_power(|w| {
             w.clear_lp_sleep_xpd_xtal32k()
                 .clear_lp_sleep_xpd_rc32k()
-                .clear_lp_sleep_xpd_fosc_clk()
+                .assign_lp_sleep_xpd_fosc_clk(!deep)
                 .clear_lp_sleep_pd_osc_clk();
         });
         state.modify_lp_sleep_xtal(|w| {
-            w.clear_lp_sleep_xpd_xtal();
+            w.assign_lp_sleep_xpd_xtal(!deep);
         });
         state.modify_lp_sleep_bias(|w| {
             w.clear_lp_sleep_xpd_bias()
@@ -401,7 +572,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             w.clear_lp_sleep_lp_regulator_slp_xpd()
                 .set_lp_sleep_lp_regulator_xpd()
                 .set_lp_sleep_lp_regulator_slp_dbias(U32::constant::<0>())
-                .set_lp_sleep_lp_regulator_dbias(U32::constant::<12>());
+                .set_lp_sleep_lp_regulator_dbias(if deep {
+                    U32::constant::<12>()
+                } else {
+                    ACTIVE_OUTPUT
+                });
         });
         state.modify_lp_sleep_lp_regulator1(|w| {
             w.set_lp_sleep_lp_regulator_drv_b(U32::constant::<0>());
@@ -413,6 +588,10 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         const LP_POWER_UP: U32<7> = fast!(POWER_WAIT);
         const LP_SUPPLY: U32<9> = fast!(POWER_WAIT);
         let waits = self.waits;
+        let crystal = match self.state.depth {
+            Depth::Shallow => waits.crystal,
+            Depth::Deep => XTAL_STABLE,
+        };
         let control = &mut self.registers.control;
         control.modify_slp_wakeup_cntl3(|w| {
             w.set_lp_min_slp_val(waits.min_sleep.to_u8())
@@ -441,7 +620,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
                 .set_dg_hp_rst_wait_timer(wait);
         });
         control.modify_power_ck_wait_cntl(|w| {
-            w.set_pmu_wait_xtl_stable(XTAL_STABLE.to_u16())
+            w.set_pmu_wait_xtl_stable(crystal.to_u16())
                 .set_pmu_wait_pll_stable(PLL_STABLE.to_u16());
         });
     }

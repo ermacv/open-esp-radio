@@ -239,6 +239,17 @@ fn wait_timer<R: Registers>(registers: &mut R, give_up_after: Count) -> Result<C
     }
 }
 
+/// Write all that `request` takes, and ask for nothing: what stands then is what a sleep would begin from.
+pub fn prepare<R: Registers>(registers: &mut R, request: SleepRequest) {
+    registers.configure_state(Access::new(), request.clocks);
+    registers.configure_waits(Access::new());
+    registers.disable_reject(Access::new());
+    registers.acknowledge_outcome(Access::new());
+    registers.acknowledge_rtc_wake(Access::new());
+    registers.arm_rtc_target(Access::new(), request.wake_at);
+    registers.select_wake(Access::new(), WakeBy::Timer);
+}
+
 /// Sleep until the LP timer reaches `request.wake_at`, or until a reject.
 ///
 /// A reject is an [`Outcome`], not an error: the HP system did not sleep
@@ -263,13 +274,7 @@ pub fn sleep_until<R: Registers>(
             wake_at: request.wake_at,
         });
     }
-    registers.configure_state(Access::new(), request.clocks);
-    registers.configure_waits(Access::new());
-    registers.disable_reject(Access::new());
-    registers.acknowledge_outcome(Access::new());
-    registers.acknowledge_rtc_wake(Access::new());
-    registers.arm_rtc_target(Access::new(), request.wake_at);
-    registers.select_wake(Access::new(), WakeBy::Timer);
+    prepare(registers, request);
     registers.request_sleep(Access::new());
     let outcome = poll(registers, request.give_up_after);
     let resumed = now(registers);

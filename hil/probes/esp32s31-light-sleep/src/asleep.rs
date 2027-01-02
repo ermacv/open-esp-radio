@@ -1,9 +1,11 @@
 //! The sleep itself, asked for from the SRAM while the PSRAM has no clock.
 
-use oer_hil_services_light_sleep::Ended;
+use oer_hil_services_light_sleep::{Ended, How};
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
-use oer_soc_espressif_esp32s31_hal::power::sleep::{Sleep, SleepRegisters, SlowWaits};
+use oer_soc_espressif_esp32s31_hal::power::sleep::{
+    Depth, Domains, Forces, Sleep, SleepRegisters, SlowWaits, State,
+};
 use oer_soc_espressif_family_drivers_pmu::sleep::{
     self, Counts, Outcome, RejectCauses, SleepClocks, SleepError, SleepRequest, SlowClock,
     WakeCauses,
@@ -23,7 +25,7 @@ impl Sleeper {
     pub fn new(registers: SleepRegisters, rate: Option<Hertz>) -> Option<Self> {
         let rate = rate?;
         Some(Self {
-            sleep: registers.with_waits(SlowWaits::at(rate)?),
+            sleep: registers.with_waits(SlowWaits::at(rate)?, state(How::Deep)),
             rate,
         })
     }
@@ -34,12 +36,14 @@ impl Sleeper {
 
     /// One sleep of `for_ms`, as it is asked of the power unit; what it is asked by is reckoned here, over the
     /// PSRAM.
-    pub fn next(&mut self, for_ms: u32) -> Next<'_> {
+    pub fn next(&mut self, for_ms: u32, how: How) -> Next<'_> {
+        self.sleep.to(state(how));
         let rate = CounterRate::<SlowClock>::new(self.rate);
         Next {
             length: rate.ticks_up(Duration::from_millis(for_ms)),
             late: rate.ticks_up(LATE),
             sleep: &mut self.sleep,
+            how,
         }
     }
 }
@@ -49,25 +53,52 @@ pub struct Next<'a> {
     sleep: &'a mut Sleep,
     length: Counts,
     late: Counts,
+    how: How,
+}
+
+/// The words of a sleep asked for so.
+const fn state(how: How) -> State {
+    let (depth, forces, domains) = match how {
+        How::Shallow => (Depth::Shallow, Forces::AsReset, Domains::Powered),
+        How::ShallowReleased => (Depth::Shallow, Forces::Released, Domains::Powered),
+        How::Deep | How::DeepWordsAlone => (Depth::Deep, Forces::Released, Domains::Powered),
+        How::DeepDomainsDown => (
+            Depth::Deep,
+            Forces::Released,
+            Domains::ModemAndLpPeripheralsDown,
+        ),
+    };
+    State {
+        depth,
+        forces,
+        domains,
+    }
 }
 
 impl Next<'_> {
-    /// Ask for it, and its end. It is called from the SRAM, on the harts' crystal.
+    /// Ask for it, and its end. A deep one is called from the SRAM, on the harts' crystal.
     #[inline(always)]
     pub fn take(self) -> (Ended, u32) {
-        once(self.sleep, self.length, self.late)
+        once(self.sleep, self.length, self.late, self.how)
     }
 }
 
 /// One sleep until `length` from now.
 #[inline(always)]
-fn once(sleep: &mut Sleep, length: Counts, late: Counts) -> (Ended, u32) {
+fn once(sleep: &mut Sleep, length: Counts, late: Counts, how: How) -> (Ended, u32) {
     let wake_at = sleep::now(sleep).after(length);
     let request = SleepRequest {
         wake_at,
         give_up_after: wake_at.after(late),
-        clocks: SleepClocks::Gated,
+        clocks: match how {
+            How::Shallow | How::ShallowReleased => SleepClocks::Running,
+            How::Deep | How::DeepDomainsDown | How::DeepWordsAlone => SleepClocks::Gated,
+        },
     };
+    if how == How::DeepWordsAlone {
+        sleep::prepare(sleep, request);
+        return (Ended::NotAsked, 0);
+    }
     match sleep::sleep_until(sleep, request) {
         Ok(slept) => {
             let steps = slept.resumed.since(slept.requested).count();

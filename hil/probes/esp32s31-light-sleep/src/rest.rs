@@ -1,7 +1,7 @@
 //! The PSRAM out of its clocks and back, with a sleep between or none: the program's code and data lie in it, and a
 //! pattern beside them, written anew before each turn and read behind it.
 
-use oer_hil_services_light_sleep::{Ended, PATTERN_WORDS, Rest, Rested, Sleep, Turns};
+use oer_hil_services_light_sleep::{Ended, How, PATTERN_WORDS, Rest, Rested, Sleep, Turns};
 use oer_portable_machine_mmio::RegisterOwner as _;
 use oer_portable_machine_mmio::write_volatile;
 use oer_portable_memory_placement::retained::RetainedGuard;
@@ -168,26 +168,38 @@ impl Owners {
             Asked::Sleep(sleep, sleeper) => {
                 if let Some(mut kept) = record::Kept::new(sleep, sleeper.rate().get()) {
                     let supply = &mut owners.voltage.parts.supply;
-                    lent.harts(supply, Harts::Crystal, timer);
+                    let deep = match sleep.how {
+                        How::Shallow | How::ShallowReleased => false,
+                        How::Deep | How::DeepDomainsDown | How::DeepWordsAlone => true,
+                    };
+                    if deep {
+                        lent.harts(supply, Harts::Crystal, timer);
+                    }
                     for turn in 0..sleep.times {
                         kept.begins();
                         let pattern = written(pattern, turn.into());
-                        let next = sleeper.next(sleep.for_ms);
-                        let slept = lent.psram.unclocked(
-                            lent.tree,
-                            lent.parts,
-                            lent.cache,
-                            #[inline(always)]
-                            |_| next.take(),
-                        );
-                        last = lent.baseband_pll(timer);
-                        let (ended, steps) = slept.unwrap_or((Ended::NotAsked, 0));
+                        let next = sleeper.next(sleep.for_ms, sleep.how);
+                        let (ended, steps) = if deep {
+                            let slept = lent.psram.unclocked(
+                                lent.tree,
+                                lent.parts,
+                                lent.cache,
+                                #[inline(always)]
+                                |_| next.take(),
+                            );
+                            last = lent.baseband_pll(timer);
+                            slept.unwrap_or((Ended::NotAsked, 0))
+                        } else {
+                            oer_portable_machine_riscv::interrupt_free(|| next.take())
+                        };
                         kept.ended(ended, steps, wrong(pattern, turn.into()));
-                        // The system timer stands in a sleep, and the executor feeds the watchdog by it.
+                        // The system timer stands in a deep sleep, and the executor feeds the watchdog by it.
                         let fed = turn % SLEEPS_PER_FEED == 0;
                         waited(timer, if fed { A_FEED } else { BETWEEN }).await;
                     }
-                    lent.harts(supply, Harts::Pll, timer);
+                    if deep {
+                        lent.harts(supply, Harts::Pll, timer);
+                    }
                 }
             }
         }

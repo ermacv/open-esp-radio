@@ -7,7 +7,9 @@
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_services_light_sleep::{AskRecord, AskRest, Ended, Last, Request, Rest, Sleep, Turns};
+use oer_hil_services_light_sleep::{
+    AskRecord, AskRest, Ended, How, Last, Request, Rest, Sleep, Turns,
+};
 use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
 
@@ -36,8 +38,23 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "the-first-wake",
-        within: Duration::from_secs(300),
+        within: Duration::from_secs(180),
         run: first_wake,
+    },
+    Case {
+        name: "the-words-of-a-deep-sleep",
+        within: Duration::from_secs(60),
+        run: words_alone,
+    },
+    Case {
+        name: "a-deep-sleep-wakes",
+        within: Duration::from_secs(300),
+        run: deep_wake,
+    },
+    Case {
+        name: "a-deep-sleep-with-two-domains-down-wakes",
+        within: Duration::from_secs(300),
+        run: deep_wake_domains_down,
     },
 ];
 
@@ -61,6 +78,7 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
         Sleep {
             times: 0,
             for_ms: 0,
+            how: How::Shallow,
         },
         ANSWER,
     )?;
@@ -74,6 +92,7 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
         let asked = Sleep {
             times: 1,
             for_ms: TEN_MINUTES_MS,
+            how: How::Shallow,
         };
         cx.call(asked, ANSWER)?;
         let began = Instant::now();
@@ -149,17 +168,8 @@ fn psram_rests(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// One second, and a hundred of it.
-const SLEEPS: [Sleep; 2] = [
-    Sleep {
-        times: 1,
-        for_ms: 1_000,
-    },
-    Sleep {
-        times: 100,
-        for_ms: 1_000,
-    },
-];
+/// One second: the time of every sleep here.
+const A_SECOND_MS: u32 = 1_000;
 /// What a sleep takes beside its time, at the most: the pattern by harts on the crystal, and its share of the waits in
 /// which the watchdog is fed.
 const A_SLEEP: Duration = Duration::from_millis(500);
@@ -168,43 +178,92 @@ const A_SLEEP: Duration = Duration::from_millis(500);
 /// SOURCE: `soc/espressif/esp32s31/registers/dictionaries.toml`, `PMU_WAKE_SOURCE`.
 const BY_THE_TIMER: u32 = 1 << 13;
 
-/// The chip sleeps and its timer wakes it: once, and where that is so a hundred times. The same boot answers behind
-/// it, and the PSRAM holds what it held.
-fn first_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    for asked in SLEEPS {
-        cx.call(asked, ANSWER)?;
-        cx.leaves_its_boot(ANSWER)?;
-        let sleep = Duration::from_millis(asked.for_ms.into());
-        std::thread::sleep(
-            sleep
-                .saturating_add(A_SLEEP)
-                .saturating_mul(asked.times.into()),
-        );
-        let same_boot = cx.console_returned();
-        if same_boot.is_err() {
-            // The watchdog ended it, and the next start has the record.
+/// `times` sleeps of a second, asked for as `how`: the record of them, and whether the same boot told it. One that
+/// does not end is ended by the watchdog, and the next start has the record.
+fn sleeps(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(Last, bool), Failure> {
+    let asked = Sleep {
+        times,
+        for_ms: A_SECOND_MS,
+        how,
+    };
+    cx.call(asked, ANSWER)?;
+    cx.leaves_its_boot(ANSWER)?;
+    let each = Duration::from_millis(A_SECOND_MS.into()).saturating_add(A_SLEEP);
+    std::thread::sleep(each.saturating_mul(times.into()));
+    let same_boot = match cx.console_returned() {
+        Ok(()) => true,
+        Err(_) => {
             cx.follow_restart_unread(WATCHDOG)?;
+            false
         }
-        let last = record(cx)?;
-        cx.measure(format!("sleeps-{}", asked.times), serde_json::json!(last));
-        same_boot?;
-        let whole = Last {
-            asked: asked.times,
-            begun: asked.times,
-            ended: asked.times,
-            woke: asked.times,
-            refused: 0,
-            outcome: Some(Ended::Woke(BY_THE_TIMER)),
-            wrong: 0,
-            ..last
-        };
-        if last != whole {
-            return Err(Failure::Fail(format!(
-                "a sleep did not end by its timer: {last:?}"
-            )));
-        }
+    };
+    let last = record(cx)?;
+    cx.measure(
+        format!("{how:?}-{times}"),
+        serde_json::json!({ "same_boot": same_boot, "record": last }),
+    );
+    Ok((last, same_boot))
+}
+
+/// Whether each of `last`'s sleeps was ended by its timer, on the one boot, and the PSRAM held what it held.
+fn woke(last: &Last, same_boot: bool) -> bool {
+    let whole = Last {
+        begun: last.asked,
+        ended: last.asked,
+        woke: last.asked,
+        refused: 0,
+        outcome: Some(Ended::Woke(BY_THE_TIMER)),
+        wrong: 0,
+        ..*last
+    };
+    same_boot && *last == whole
+}
+
+/// As [`sleeps`], and each has to be ended by its timer.
+fn wakes(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(), Failure> {
+    let (last, same_boot) = sleeps(cx, how, times)?;
+    if woke(&last, same_boot) {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "a sleep did not end by its timer, on the same boot {same_boot}: {last:?}"
+        )))
     }
-    Ok(())
+}
+
+/// The harts stall alone, with the words that cost no depth as the vendor writes them: once, then ten times. Where that
+/// does not wake the chip, once with those words as the reset leaves them, which tells whether it lies at them.
+fn first_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let released = wakes(cx, How::ShallowReleased, 1);
+    if released.is_err() {
+        let _told = sleeps(cx, How::Shallow, 1)?;
+        return released;
+    }
+    wakes(cx, How::ShallowReleased, 10)
+}
+
+/// All that a deep sleep writes, and no sleep: the words stand to be read.
+fn words_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (last, same_boot) = sleeps(cx, How::DeepWordsAlone, 1)?;
+    if same_boot && last.wrong == 0 {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "the program did not go on: {last:?}"
+        )))
+    }
+}
+
+/// The PLLs and the crystal off: once, then a hundred times.
+fn deep_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    wakes(cx, How::Deep, 1)?;
+    wakes(cx, How::Deep, 100)
+}
+
+/// The same with the modem's top domain and the LP peripherals down.
+fn deep_wake_domains_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    wakes(cx, How::DeepDomainsDown, 1)?;
+    wakes(cx, How::DeepDomainsDown, 100)
 }
 
 /// The record of the last request.

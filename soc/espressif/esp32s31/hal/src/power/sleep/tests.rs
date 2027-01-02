@@ -8,7 +8,9 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
     Count, Outcome, SleepClocks, SleepError, SleepRequest, now, sleep_until,
 };
 
-use super::{MIN_SLEEP, RawStatus, Sleep, SleepRegisters, SlowWaits};
+use super::{
+    Depth, Domains, Forces, MIN_SLEEP, RawStatus, Sleep, SleepRegisters, SlowWaits, State,
+};
 use oer_portable_values_counter::Hertz;
 
 type HostSleep<'a> = Sleep<
@@ -21,6 +23,13 @@ type HostSleep<'a> = Sleep<
 ///
 /// SOURCE: HW_S31_RC_SLOW_THREE_BOARDS_20261225.
 const FASTEST: Hertz = Hertz::constant::<152_911>();
+
+/// The depth whose words the tests read.
+const DEEP: State = State {
+    depth: Depth::Deep,
+    forces: Forces::Released,
+    domains: Domains::Powered,
+};
 
 /// Host memory of `bytes` bytes, each word `fill`.
 fn memory(bytes: usize, fill: u32) -> Vec<u32> {
@@ -36,7 +45,7 @@ fn with_owner(control_fill: u32, timer_fill: u32, check: impl FnOnce(&mut HostSl
     let mut timer = memory(instances::rtc_timer::SIZE, timer_fill);
     let mut owner = SleepRegisters::host(&mut state, &mut control, &mut timer)
         .expect("host memory holds the blocks")
-        .with_waits(SlowWaits::at(FASTEST).expect("every wait fits"));
+        .with_waits(SlowWaits::at(FASTEST).expect("every wait fits"), DEEP);
     check(&mut owner);
 }
 
