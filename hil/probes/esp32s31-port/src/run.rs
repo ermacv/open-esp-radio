@@ -1737,6 +1737,17 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
         9 => change(0x2010_4038, 0x7ff << 11, (asked & 0x7ff) << 11),
         10 => change(0x2010_4048, 0x1fff, asked & 0x1fff),
         11 => change(DEFAULTS, 1 << 29, (asked & 1) << 29),
+        // Thirty-two words of the MAC from the page in 6:0 on, read alone.
+        14 => {
+            let page = 0x2010_4000_usize.wrapping_add(((asked & 0x3f) as usize).wrapping_mul(128));
+            let mut told = [service::Window::default(); service::WINDOWS];
+            for (place, window) in told.iter_mut().take(16).enumerate() {
+                let at = page.wrapping_add(place.wrapping_mul(8));
+                window.lasted = measured_word(at);
+                window.busy = measured_word(at.wrapping_add(4));
+            }
+            return told;
+        }
         // One bit that the start of HE sets, by its number in 1:0, set as 4 says: its word ahead of that and behind it alone.
         13 => {
             let (word, bit) = match asked & 3 {

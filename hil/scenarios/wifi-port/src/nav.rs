@@ -121,6 +121,16 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             run: random_bits,
         },
         Case {
+            name: "identifier-zero",
+            within: Duration::from_secs(200),
+            run: identifier_zero,
+        },
+        Case {
+            name: "what-stays",
+            within: Duration::from_secs(400),
+            run: what_stays,
+        },
+        Case {
             name: "start-bits",
             within: Duration::from_secs(400),
             run: |cx| start_bits(cx, TWO_BITS, false),
@@ -2627,6 +2637,178 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     sets(cx, PLAIN)?;
     sets(cx, [windows(7, 31), for_all(0)])?;
     ear::heard(listening).map(|_| ())
+}
+
+/// The asked board a station of the third board's network, and the speaker in its access point's name: their addresses.
+fn a_station_is_asked(cx: &mut Cx<'_>) -> Result<([u8; 6], [u8; 6]), Failure> {
+    let [_, speaks] = STATIONS;
+    let (ap, own) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    start(cx, speaks)?;
+    let link = Join {
+        at: 0,
+        peer: Cycle::AP,
+        protection: Protection::Open,
+        traffic: Traffic::Qos,
+        reserves: Reserves::Nothing,
+    };
+    join(cx, speaks, link)?;
+    Ok((ap.octets(), own.octets()))
+}
+
+/// MEASURE (tasks/766, 89): whether the laptop reads an answer by the identifier 0: the station is told that it is its own.
+fn identifier_zero(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let [asks, speaks] = STATIONS;
+    let (ap, _) = a_station_is_asked(cx)?;
+    for (name, own, asked_of, kind) in [
+        ("0-own-is-123", Cycle::AID, Cycle::AID, 4_u8),
+        ("1-own-is-0", 0, 0, 4),
+        ("2-own-is-0-basic", 0, 0, 0),
+        ("3-own-is-123-asked-0", Cycle::AID, 0, 4),
+        ("4-own-is-123", Cycle::AID, Cycle::AID, 4),
+    ] {
+        count(cx, Some(own))?;
+        sets(cx, PLAIN)?;
+        let stands = reads(cx, 0xf6e0_0000)?;
+        let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
+        let laptop = the_laptop_reads_the_answers_of(asked_of, ap);
+        let was = answered(cx)?;
+        let _since = ear_of_the_third(cx)?;
+        let trigger = Raw::Trigger {
+            ap,
+            to: [0xff; 6],
+            aid: asked_of,
+            sense: false,
+            kind,
+            units: Some((61, 1)),
+            target: 60,
+            after_millis: 2,
+        };
+        let probe = Probe {
+            frames: 0,
+            measure: Some(Measure::Frames(trigger, 50)),
+        };
+        let went = format!("{:?}", cx.device(speaks)?.call(probe, STEP)?);
+        let (_, busy, _) = ear_of_the_third(cx)?;
+        let now = answered(cx)?;
+        ear::heard(listening).map(|_| ())?;
+        let told = serde_json::json!({
+            "laptop": laptop, "went": went, "busy": busy, "stands": stands,
+            "taken": now[0].wrapping_sub(was[0]) & 0xffff, "answered": [was[1], now[1]],
+        });
+        keep(cx, asks, &format!("zero/{name}"), &told);
+    }
+    Ok(())
+}
+
+/// MEASURE (tasks/766, 89): what a queue that was prepared for a Trigger leaves in the MAC's words.
+fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    use oer_hil_services_wifi_port::{HeCarriers, HeGuard, Rate, SetRate};
+    const HE: Rate = Rate::He {
+        mcs: 4,
+        guard: HeGuard::Ltf2xNs800,
+        carriers: HeCarriers::Single,
+    };
+    const HT: Rate = Rate::Ht {
+        mcs: 4,
+        width: Width::Mhz20,
+    };
+    const PREPARES: [u32; 4] = [
+        valid(0, 0xff),
+        asked(0, 1 << 18 | 15),
+        asked(1, 3 << 14 | 15 << 10 | 1_023),
+        asked(2, 0),
+    ];
+    const BACK: [u32; 2] = [asked(1, 0), asked(0, 0)];
+    let [asks, speaks] = STATIONS;
+    let (ap, _) = a_station_is_asked(cx)?;
+    count(cx, Some(Cycle::AID))?;
+    let mut first = 0_u16;
+    for (name, sets_them, sent, triggers) in [
+        ("0-first", false, 0_u16, false),
+        ("1-nothing", false, 0, false),
+        ("2-set-and-back", true, 0, false),
+        ("3-one-prepared", true, 1, false),
+        ("4-five-with-triggers", true, 5, true),
+        ("5-nothing", false, 0, false),
+    ] {
+        let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
+        let _laptop = the_laptop_reads_the_answers_to(ap);
+        sets(cx, PLAIN)?;
+        if sets_them {
+            let set = cx.device(asks)?.call(SetRate { rate: HE }, STEP)?;
+            check(
+                set == oer_hil_services_wifi_port::RateSet::Set,
+                format!("{set:?}"),
+            )?;
+            sets(cx, PREPARES)?;
+        }
+        let posted = if triggers {
+            let trigger = Raw::Trigger {
+                ap,
+                to: [0xff; 6],
+                aid: Cycle::AID,
+                sense: false,
+                kind: 0,
+                units: None,
+                target: 60,
+                after_millis: 2,
+            };
+            let probe = Probe {
+                frames: 0,
+                measure: Some(Measure::Frames(trigger, 50)),
+            };
+            Some(cx.device(speaks)?.post(probe)?)
+        } else {
+            None
+        };
+        if sent > 0 {
+            let pace = crate::Pace::Every { micros: 20_000 };
+            let _sent = sends(
+                cx,
+                first,
+                sent,
+                pace,
+                crate::Long::Short,
+                crate::Category::BestEffort,
+            )?;
+            first = first.wrapping_add(sent);
+        }
+        if let Some(posted) = posted {
+            let _went = cx.device(speaks)?.wait(posted, STEP)?;
+        }
+        if sets_them {
+            sets(cx, BACK)?;
+        }
+        sets(cx, PLAIN)?;
+        let mut pages = Vec::new();
+        for rate in [Rate::Ofdm24M, HT, HE] {
+            let set = cx.device(asks)?.call(SetRate { rate }, STEP)?;
+            check(
+                set == oer_hil_services_wifi_port::RateSet::Set,
+                format!("{set:?}"),
+            )?;
+            let _sent = sends(
+                cx,
+                first,
+                10,
+                crate::Pace::AtOnce,
+                crate::Long::Full,
+                crate::Category::BestEffort,
+            )?;
+            first = first.wrapping_add(10);
+        }
+        for page in 0..64 {
+            pages.push(reads(cx, 0xf6e0_0000 | page)?);
+        }
+        ear::heard(listening).map(|_| ())?;
+        keep(
+            cx,
+            asks,
+            &format!("stays/{name}"),
+            &serde_json::json!(pages),
+        );
+    }
+    Ok(())
 }
 
 /// What one row of the start's bits is.
