@@ -399,6 +399,94 @@ impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
                 .clear_hp_sleep_pd_lp_peri_pd_en();
         });
     }
+
+    /// The state of the modem awake with the harts asleep, which lies between a sleep and the active one, and how the
+    /// retention runs at each change: the vendor's start writes them, and a power-on leaves the state with every
+    /// clock open and nothing held.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/pmu_param.c:57-68,143-160,200-210,260-280,313-345`
+    /// (the defaults of the modem's state and of the retention) and
+    /// `components/esp_sleep/port/esp32s31/pmu_sleep.c:297-299,317-323` (the pads and the regulator's code written anew by
+    /// each sleep); HW_S31_VENDOR_SLEEP_WAKES_20270102 (the words as written).
+    fn modem_state(&mut self, lp_pads: PadHold) {
+        let state = &mut self.registers.state;
+        state.modify_hp_active_backup(|w| {
+            w.set_hp_sleep2active_backup_modem_clk_code(U32::constant::<2>())
+                .set_hp_modem2active_backup_modem_clk_code(U32::constant::<2>())
+                .set_hp_modem2active_backup_mode(U32::constant::<2>());
+        });
+        state.modify_hp_active_backup_clk(|w| {
+            w.set_hp_active_backup_icg_func_en(u32::MAX);
+        });
+        state.modify_hp_active_backup1_clk(|w| {
+            w.set_hp_active_backup_icg_func1_en(u32::MAX);
+        });
+        state.modify_hp_modem_icg_hp_func(|w| {
+            w.set_hp_modem_dig_icg_func_en(0);
+        });
+        state.modify_hp_modem_icg_hp_func1(|w| {
+            // The bus and the event matrix.
+            w.set_hp_modem_dig_icg_func1_en(0x8100);
+        });
+        state.modify_hp_modem_icg_hp_apb(|w| {
+            w.set_hp_modem_dig_icg_apb_en(0);
+        });
+        state.modify_hp_modem_icg_hp_apb1(|w| {
+            w.set_hp_modem_dig_icg_apb1_en(0);
+        });
+        state.modify_hp_modem_icg_modem(|w| {
+            w.set_hp_modem_dig_icg_modem_code(U32::constant::<1>());
+        });
+        state.modify_hp_modem_sysclk(|w| {
+            w.clear_hp_modem_dig_sys_clk_no_div()
+                .set_hp_modem_icg_sys_clock_en()
+                .set_hp_modem_sys_clk_slp_sel()
+                .set_hp_modem_icg_slp_sel()
+                .set_hp_modem_dig_sys_clk_sel(U32::constant::<0>());
+        });
+        state.modify_hp_modem_hp_sys_cntl(|w| {
+            w.set_hp_modem_c_channel()
+                .clear_hp_modem_uart_wakeup_en()
+                .assign_hp_modem_lp_pad_hold_all(lp_pads == PadHold::Held)
+                .clear_hp_modem_hp_pad_hold_all()
+                .clear_hp_modem_dig_pad_slp_sel()
+                .set_hp_modem_dig_pause_wdt()
+                .set_hp_modem_dig_cpu_stall();
+        });
+        state.modify_hp_modem_hp_ck_power(|w| {
+            w.clear_hp_modem_xpd_xtalx2()
+                .set_hp_modem_i2c_iso_en()
+                .set_hp_modem_i2c_retention()
+                .set_hp_modem_xpd_bb_i2c()
+                .set_hp_modem_xpd_cpll_i2c()
+                .set_hp_modem_xpd_bbpll_i2c()
+                .clear_hp_modem_xpd_apll_i2c()
+                .clear_hp_modem_xpd_mpll_i2c()
+                .set_hp_modem_xpd_cpll()
+                .set_hp_modem_xpd_bbpll()
+                .clear_hp_modem_xpd_apll()
+                .clear_hp_modem_xpd_mpll();
+        });
+        state.modify_hp_modem_backup(|w| {
+            w.set_hp_sleep2modem_backup_modem_clk_code(U32::constant::<1>())
+                .set_hp_sleep2modem_backup_mode(U32::constant::<1>());
+        });
+        state.modify_hp_modem_backup_clk(|w| {
+            w.set_hp_modem_backup_icg_func_en(u32::MAX);
+        });
+        state.modify_hp_modem_backup1_clk(|w| {
+            w.set_hp_modem_backup_icg_func1_en(u32::MAX);
+        });
+        state.modify_hp_modem_hp_regulator0(|w| {
+            w.clear_hp_modem_hp_regulator_slp_connect_en()
+                .clear_hp_modem_hp_regulator_slp_mem_xpd()
+                .clear_hp_modem_hp_regulator_slp_logic_xpd()
+                .set_hp_modem_hp_regulator_xpd()
+                .set_hp_modem_hp_regulator_slp_mem_dbias(U32::constant::<0>())
+                .set_hp_modem_hp_regulator_slp_logic_dbias(U32::constant::<0>())
+                .set_hp_modem_hp_regulator_dbias(U32::constant::<0x17>());
+        });
+    }
 }
 
 impl SleepRegisters {
@@ -441,6 +529,14 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             Domains::Powered => PowerDown::Powered,
             Domains::ModemAndLpPeripheralsDown => PowerDown::PoweredDown,
         };
+        // The LP pads are held where the LP peripherals lose their power.
+        let lp_pads = match domains {
+            Domains::Powered => PadHold::Released,
+            Domains::ModemAndLpPeripheralsDown => PadHold::Held,
+        };
+        if deep {
+            self.modem_state(lp_pads);
+        }
         let state = &mut self.registers.state;
         state.modify_hp_sleep_dig_power(|w| {
             w.set_hp_sleep_vdd_spi_pd_en(PowerDown::Powered)
@@ -486,7 +582,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         state.modify_hp_sleep_hp_sys_cntl(|w| {
             w.set_hp_sleep_c_channel()
                 .set_hp_sleep_uart_wakeup_en()
-                .set_hp_sleep_lp_pad_hold_all(PadHold::Released)
+                .set_hp_sleep_lp_pad_hold_all(lp_pads)
                 .set_hp_sleep_hp_pad_hold_all(PadHold::Released)
                 .assign_hp_sleep_dig_pad_slp_sel(deep)
                 .set_hp_sleep_dig_pause_wdt(WatchdogPause::Running)

@@ -18,7 +18,7 @@ use oer_soc_espressif_esp32s31_hal::system::{
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     Reference160Open, Share, Shares, holder, node,
 };
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply};
+use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply, ModemGating, SarSide};
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 
 use crate::{
@@ -174,6 +174,7 @@ impl Owners {
                     };
                     if deep {
                         lent.harts(supply, Harts::Crystal, timer);
+                        lent.as_the_vendor_awake(timer);
                     }
                     lent.keep_baseband_i2c();
                     let (_, before) = lent.baseband_pll(timer);
@@ -240,6 +241,9 @@ struct Lent<'a> {
     tree: &'a mut BootClockTree,
 }
 
+/// Longer than the microsecond that the analog bus of the converters stays in its reset.
+const SAR_RESET: Duration = Duration::from_micros(2);
+
 /// What the harts run from.
 #[derive(Clone, Copy)]
 enum Harts {
@@ -287,6 +291,17 @@ impl Lent<'_> {
         let mut word = self.parts.radio_phy.pmu_active_ck_power.lent();
         word.modify_hp_active_hp_ck_power(|w| {
             w.set_hp_active_xpd_bb_i2c();
+        });
+    }
+
+    /// What the vendor has in the active state beside it: the harts' PLL powered by a wake, the modem's clocks gated as
+    /// for an active modem, and the analog bus of the converters powered.
+    fn as_the_vendor_awake(&mut self, timer: &Timer<'_>) {
+        ActivePower::new(self.parts.radio_phy.pmu_active_ck_power.lent()).keep_cpu_pll();
+        ModemGating::new(self.parts.radio_clocks.pmu_modem_gating.lent()).gate_as_active();
+        SarSide::new(self.parts.temperature_sensor.pmu_sar_i2c.lent()).power_on(|| {
+            let end = timer.now().saturating_add(SAR_RESET);
+            while timer.now() < end {}
         });
     }
 

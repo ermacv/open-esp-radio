@@ -246,9 +246,16 @@ fn wake_forced(cx: &mut Cx<'_>) -> Result<(), Failure> {
     wakes(cx, How::Shallow, 10)
 }
 
-/// All that a deep sleep writes, and no sleep: the words stand to be read.
+/// How long the words stand for a debugger, which reads them by the board's other interface meanwhile: the end of the
+/// lease resets the board.
+const READ_BY_A_DEBUGGER: Duration = Duration::from_secs(25);
+
+/// All that a deep sleep writes, from a power-on, and no sleep: the words stand to be read. The power unit keeps
+/// what another program wrote over every reset, so the power goes first.
 fn words_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    cx.power_cycle()?;
     let (last, same_boot) = sleeps(cx, How::DeepWordsAlone, 1)?;
+    std::thread::sleep(READ_BY_A_DEBUGGER);
     if same_boot && last.wrong == 0 {
         Ok(())
     } else {
