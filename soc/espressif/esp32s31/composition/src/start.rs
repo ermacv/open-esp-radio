@@ -159,7 +159,7 @@ impl Last {
     pub fn of(causes: ResetCauses, monitor: &BusMonitor) -> Self {
         Self {
             causes,
-            stood: stood(|hart| monitor.lockup(hart)),
+            stood: stood(|hart| monitor.lockup(hart.index())),
             end: end(),
             starts: count(causes),
         }
@@ -351,7 +351,7 @@ impl Chip {
         // What the next start is told of this hart, by the loader's word already; what is
         // relied on is written here.
         hardware.monitor_clock.open();
-        hart1.permit.monitor().record(BOOT_HART);
+        hart1.permit.monitor().record(BOOT_HART.index());
         exception::report_stack_guard(&mut early::Booting::of(&mut hardware));
         Ok((
             hardware,

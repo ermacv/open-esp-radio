@@ -1,0 +1,13 @@
+# How the voltage monitor divides among its owners, and what it asks of the SoC around it. A chip
+# binds the roles for its instance, and says where the monitors of its groups lie.
+
+[inputs]
+clocks = ["bus", "function", "monitors1", "monitors2", "monitors3", "monitors4"]
+resets = ["top", "apb", "monitors1", "monitors2", "monitors3", "monitors4"]
+sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP", "ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"]
+
+[[divisions]]
+name = "Loop"
+registers = ["PMUP_BITMAP_LOW0", "PMUP_DRV_CFG", "PMUP_CHANNEL_CFG", "CLK_CFG", "DBIAS_CHANNEL_SEL0", "DBIAS_CHANNEL0_SEL", "DBIAS_CHANNEL1_SEL", "DBIAS_CHANNEL2_SEL", "DBIAS_CMD0", "DBIAS_CMD1", "DBIAS_CMD2", "DBIAS_TIMER", "COMB_PD_SITE2_UNIT0_VT1_CONF1", "COMB_PD_SITE2_UNIT1_VT1_CONF1", "COMB_PD_SITE2_UNIT2_VT1_CONF1", "COMB_PD_SITE2_UNIT0_VT1_CONF2"]
+description = "The monitors, the loop that moves the regulators' codes by them and the charge pump: one owner's."
+sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"]

@@ -32,7 +32,7 @@ oer-portable-time-contracts-settle = { path = "../../../../portable/time/contrac
 oer-soc-espressif-esp32s31-pac = { path = "../pac" }
 oer-soc-espressif-esp32s31-ip-hp-sys-block = { path = "../ip/hp-sys/block" }
 oer-soc-espressif-esp32s31-ip-interrupt-core-block = { path = "../ip/interrupt-core/block" }
-oer-soc-espressif-esp32s31-ip-bus-monitor-block = { path = "../ip/bus-monitor/block" }
+oer-ip-espressif-bus-monitor-block = { path = "../../../../ip/espressif/bus-monitor/block" }
 # It implements the family platform contracts and selects its chip.
 oer-soc-espressif-family-contracts-platform = { path = "../../family/contracts/platform", features = ["esp32s31"] }
 

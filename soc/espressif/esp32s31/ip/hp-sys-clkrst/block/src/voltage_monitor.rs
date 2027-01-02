@@ -23,6 +23,9 @@ mod tests;
 /// SOURCE: ESP_IDF_B30AD8BA_S31_PVT_LOOP (`PVT_CLK_DIV`).
 const DIVIDER: u8 = 1;
 
+/// Where the voltage monitor lies, which stands behind these clocks.
+pub type VoltageMonitorPlaced = At<instances::Pvt>;
+
 /// The voltage monitor's bus clock, its function clock and the clock of the group of
 /// monitors that the loop listens to.
 #[must_use = "dropping a register owner permanently loses its register authority"]

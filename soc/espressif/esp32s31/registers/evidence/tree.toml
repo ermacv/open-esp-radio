@@ -50,16 +50,8 @@ id = "ESP_IDF_4D80C1B2_S31_ETM_LL"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/hal/esp32s31/include/hal/etm_ll.h:43-95: HP_SYS_CLKRST.ETM_CTRL0: ETM_APB_CLK_EN is the bus clock, SOC_ETM_CLK_EN the function's, SOC_ETM_CLK_SEL 0 the crystal, 1 RC_FAST, 2 REF_F80M, ETM_RST_EN the reset of its registers."
 
 [[sources]]
-id = "ESP_IDF_4D80C1B2_S31_BUS_MONITOR_LL"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/esp_hal_debug_assist/esp32s31/include/hal/assist_debug_ll.h:160-180: HP_SYS_CLKRST.BUSMON_CTRL0 has a clock's gate and a reset for each hart."
-
-[[sources]]
 id = "ESP_IDF_4D80C1B2_S31_LP_AON_RESETS"
 description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/lp_aonclkrst_reg.h: LP_AONCLKRST_TIMER_REG.LP_TIMER_RST_EN and LP_AONCLKRST_ANAPERI_REG.LP_ANAPERI_RST_EN, each a reset by its name alone: nothing of the vendor's writes them."
-
-[[sources]]
-id = "ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"
-description = "SOURCE: ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d components/soc/esp32s31/register/soc/hp_sys_clkrst_reg.h:640-780: PVT0_CTRL0.PVT0_TOP_RST_EN and PVT0_APB_RST_EN, PVT0_PERI_CTRL0.PVT0_PERI_GROUP1 to 4, a reset and a gate each, groups 1 and 2 \"TOP power domain pvt clk en\", 3 and 4 \"modem power domain pvt clk en\"; components/esp_hw_support/port/esp32s31/pmu_pvt.c:101-104 opens the four gates and writes no reset."
 
 [[sources]]
 id = "ESP_IDF_4D80C1B2_S31_REG_BASE_H"

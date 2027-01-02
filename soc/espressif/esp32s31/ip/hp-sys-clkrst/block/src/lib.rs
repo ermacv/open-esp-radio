@@ -110,7 +110,7 @@ pub use timer_group::{
     TimerGroup0Clock, TimerGroup0Kept, TimerGroup0Lent, TimerGroup0Open, TimerGroup0Running,
     TimerGroup1Clock, TimerGroup1Found, TimerGroup1Open, TimerGroup1Running,
 };
-pub use voltage_monitor::VoltageMonitorClock;
+pub use voltage_monitor::{VoltageMonitorClock, VoltageMonitorPlaced};
 
 /// The CPU's root clocks (`SOC_CLK_SEL`).
 ///

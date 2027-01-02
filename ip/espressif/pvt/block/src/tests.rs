@@ -1,20 +1,18 @@
 //! The atoms over host memory from the block's base.
 
-use super::{LoopDistance, VoltageMonitor};
-use oer_portable_values_bounded::{SignMagnitude, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{
-    instances,
-    pvt::{
-        PvtLoop, clk_cfg, comb_pd_site2_unit0_vt1_conf1, comb_pd_site2_unit0_vt1_conf2,
-        comb_pd_site2_unit1_vt1_conf1, comb_pd_site2_unit2_vt1_conf1, dbias_channel_sel0,
-        dbias_channel0_sel, dbias_channel1_sel, dbias_channel2_sel, dbias_cmd0, dbias_cmd1,
-        dbias_cmd2, dbias_timer, pmup_bitmap_low0, pmup_channel_cfg, pmup_drv_cfg,
-    },
+use super::registers::{
+    self, Loop, clk_cfg, comb_pd_site2_unit0_vt1_conf1, comb_pd_site2_unit0_vt1_conf2,
+    comb_pd_site2_unit1_vt1_conf1, comb_pd_site2_unit2_vt1_conf1, dbias_channel_sel0,
+    dbias_channel0_sel, dbias_channel1_sel, dbias_channel2_sel, dbias_cmd0, dbias_cmd1, dbias_cmd2,
+    dbias_timer, pmup_bitmap_low0, pmup_channel_cfg, pmup_drv_cfg,
 };
+use super::{LoopDistance, VoltageMonitor};
+use oer_portable_values_address_space::Offset;
+use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use std::{vec, vec::Vec};
 
 fn memory(fill: u32) -> Vec<u32> {
-    vec![fill; instances::pvt::SIZE.div_ceil(4)]
+    vec![fill; registers::SIZE.div_ceil(4)]
 }
 
 /// The two boards' distances as they are burnt, the vendor's commands for them as his
@@ -54,10 +52,10 @@ fn the_loop_s_distance_is_eight_codes_less_than_the_measured_one_and_held_at_min
 /// SOURCE: HW_S31_VOLTAGE_MONITOR_20261224, `evidence/748/voltage/vendor-s31-b.log`.
 #[test]
 fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
-    let mut words = oer_soc_espressif_esp32s31_testing_models::facts::at_reset(
-        oer_soc_espressif_esp32s31_testing_models::regions::pvt::REGION,
-    );
-    let mut monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
+    let mut words = (0..registers::SIZE / 4)
+        .map(|word| oer_ip_espressif_testing_words::PVT.at_reset(Offset::new(4 * word as u32)))
+        .collect::<Vec<_>>();
+    let mut monitor = VoltageMonitor::new(Loop::host(&mut words).expect("holds the block"));
     monitor.open();
     monitor.set_up_loop(LoopDistance::of(SignMagnitude::Minus(U32::constant::<6>())));
     monitor.start_loop();
@@ -106,7 +104,7 @@ fn a_block_set_up_and_running_has_the_words_of_the_vendor_s_program() {
 #[test]
 fn a_stopped_block_leaves_the_monitor_s_enable_alone() {
     let mut words = memory(0);
-    let mut monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
+    let mut monitor = VoltageMonitor::new(Loop::host(&mut words).expect("holds the block"));
     monitor.open();
     monitor.start_loop();
     monitor.start_pump();
@@ -134,6 +132,6 @@ fn the_count_is_the_field_the_hardware_writes() {
     let mut words = memory(0);
     // The vendor's program on s31-b: 148.
     words[comb_pd_site2_unit0_vt1_conf1::OFFSET / 4] = 0xca00_025d;
-    let monitor = VoltageMonitor::new(PvtLoop::host(&mut words).expect("holds the block"));
+    let monitor = VoltageMonitor::new(Loop::host(&mut words).expect("holds the block"));
     assert_eq!(monitor.count().get(), 148);
 }

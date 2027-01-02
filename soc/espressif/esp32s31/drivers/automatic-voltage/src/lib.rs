@@ -31,6 +31,8 @@
 #[cfg(test)]
 extern crate std;
 
+use oer_ip_espressif_pvt_block::VoltageMonitor;
+pub use oer_ip_espressif_pvt_block::{DelayCells, LoopDistance};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{Deadlines, Duration};
@@ -38,9 +40,6 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block as clkrst;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, VoltageMonitorClock, holder, node};
 use oer_soc_espressif_esp32s31_ip_pmu_block as pmu;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{CoreSupply, Drive, LoopCodes};
-use oer_soc_espressif_esp32s31_ip_pvt_block as pvt;
-use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
-pub use oer_soc_espressif_esp32s31_ip_pvt_block::{DelayCells, LoopDistance};
 use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
@@ -50,7 +49,7 @@ mod tests;
 pub struct Devices<
     'a,
     P: Placement = pmu::Placed,
-    Q: Placement = pvt::Placed,
+    Q: Placement = clkrst::VoltageMonitorPlaced,
     R: Placement = clkrst::Placed,
 > {
     /// The regulators that the loop drives.
@@ -120,7 +119,7 @@ pub struct Reading {
 pub struct AutomaticVoltage<
     'a,
     P: Placement = pmu::Placed,
-    Q: Placement = pvt::Placed,
+    Q: Placement = clkrst::VoltageMonitorPlaced,
     R: Placement = clkrst::Placed,
 > {
     devices: Devices<'a, P, Q, R>,

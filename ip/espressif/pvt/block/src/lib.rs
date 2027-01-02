@@ -1,8 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-//! The voltage monitor (`PVT`): one device, [`VoltageMonitor`], over the PAC's `PvtLoop`
-//! partition, and its atoms.
+//! The voltage monitor (`PVT`): one device, [`VoltageMonitor`], over the unit's division
+//! [`registers::Loop`], and its atoms.
 //!
 //! Its monitor counts the delay cells that a clock's edge passes: fewer on a slow die, at a
 //! low voltage. Its loop moves the codes of the harts' regulator and of the LP system's,
@@ -19,9 +19,19 @@
 #[cfg(test)]
 extern crate std;
 
-use oer_portable_machine_mmio::{At, Placement};
+use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::{SignMagnitude, bits::U32};
-use oer_soc_espressif_esp32s31_pac::{instances, pvt::PvtLoop};
+
+/// The registers and the divisions, rendered from the unit's facts.
+#[expect(
+    clippy::fn_params_excessive_bools,
+    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
+)]
+pub mod registers {
+    include!(concat!(env!("OUT_DIR"), "/registers.rs"));
+}
+
+use registers::Loop;
 
 #[cfg(test)]
 mod tests;
@@ -90,18 +100,15 @@ impl LoopDistance {
     }
 }
 
-/// The block's place in the chip: its instance's base.
-pub type Placed = At<instances::Pvt>;
-
 /// The voltage monitor.
 #[must_use = "dropping a register owner permanently loses its register authority"]
-pub struct VoltageMonitor<P: Placement = Placed> {
-    part: PvtLoop<P>,
+pub struct VoltageMonitor<P: Placement> {
+    part: Loop<P>,
 }
 
 impl<P: Placement> VoltageMonitor<P> {
-    /// The device over its partition.
-    pub const fn new(part: PvtLoop<P>) -> Self {
+    /// The device over its division.
+    pub const fn new(part: Loop<P>) -> Self {
         Self { part }
     }
 
