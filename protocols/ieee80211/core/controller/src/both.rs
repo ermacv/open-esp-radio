@@ -208,7 +208,10 @@ impl<
             }
             ArbiterAction::Station(_)
             | ArbiterAction::Move(
-                MoveOrder::Home { .. } | MoveOrder::Widens { .. } | MoveOrder::Absence { .. },
+                MoveOrder::Home { .. }
+                | MoveOrder::Widens { .. }
+                | MoveOrder::Absence { .. }
+                | MoveOrder::Sleep { .. },
             ) => self.station.arbitrated(now, action, arbiter, events),
         }
     }

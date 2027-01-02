@@ -15,7 +15,7 @@ use oer_protocols_ieee80211_testing_radios::network::{
     NETWORK_ON, Network, OWN, PASSWORD, PMK, SSID,
 };
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Pace, Plan, STEADY, Shown, retry,
+    By, Do, FOREVER, Pace, Plan, PowerSave, STEADY, Shown, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use serde::{Deserialize, Serialize};
@@ -233,6 +233,7 @@ fn plan<'p>(script: &'p [Do], network: Network, ether: End) -> Plan<'p> {
         ether: Some(ether),
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     }
 }
 

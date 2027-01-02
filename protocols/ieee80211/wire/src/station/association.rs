@@ -383,6 +383,8 @@ pub struct AssociationResponse {
     /// an access point that refuses a protected association temporarily
     /// (status 30) names it.
     pub association_comeback: Option<crate::tsf::ComebackTime>,
+    /// How long the access point keeps the station without a word of it, where it says so.
+    pub max_idle: Option<crate::management::MaxIdlePeriod>,
 }
 
 impl AssociationResponse {
@@ -506,6 +508,7 @@ pub fn parse_association_response(
     let mut wmm_element = crate::scan::ElementPresence::Absent;
     let mut wmm_parameters = None;
     let mut association_comeback = None;
+    let mut max_idle = None;
     let mut remaining = information_elements;
     while let [id, length, ..] = *remaining {
         let length = usize::from(length);
@@ -520,6 +523,9 @@ pub fn parse_association_response(
             }
             (ElementId::SUPPORTED_OPERATING_CLASSES, [_, _, current, ..]) => {
                 class = OperatingClassSaid::Operates(OperatingClass::new(*current));
+            }
+            (ElementId::BSS_MAX_IDLE_PERIOD, _) => {
+                max_idle = crate::management::MaxIdlePeriod::read(element).or(max_idle);
             }
             _ => {}
         }
@@ -550,6 +556,7 @@ pub fn parse_association_response(
         wmm_element,
         wmm_parameters,
         association_comeback,
+        max_idle,
     })
 }
 

@@ -1009,6 +1009,7 @@ from then on it has one end, which brings the ticket back.
 | `Frame` | sends an MPDU that the controller encoded in a block of the port, in the clear and without its numbers | `Delivered`, `NotAcknowledged` or `NotSent` with why, and a block for the next |
 | `Ask` | from the moment on at which the request may go, its link open and its peer awake, the TID rests: it is lent no buffer. As the port holds nothing of it the engine writes the ADDBA Request, which names the number that is the TID's next then | the Request's |
 | `Agreement` | the TID rests no more, with a window from that number or with none. It is said at every end of a negotiation | at once |
+| `Idles` | keeps when the link had data last and when the group's frames were over last | as the link had none for so long and none waits; or as a frame to the group said that no more follows, or its time came; or the link is over. A beacon, our own Nulls and a frame to the group are no data, and a frame to the group counts that is dropped for its key |
 | `Watch` | watches the TIDs that it names | as there is something to say (`Watched`): data was laid for some that have no agreement, and a request may go; agreements had no BlockAck for as long as each may be idle; or the link is over |
 | `Link` | makes the link, held, or gives a made one the network's other rules of the air (`BssData`) | at once |
 | `Rest` | nothing of the station's goes on its channel: the link's data, the controller's frames, what the engine writes | at once |

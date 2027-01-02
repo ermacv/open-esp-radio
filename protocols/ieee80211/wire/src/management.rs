@@ -577,6 +577,97 @@ pub(crate) const fn association_comeback(element: &[u8]) -> Option<crate::tsf::C
     }
 }
 
+/// For how long an access point keeps a station that sends it nothing.
+///
+/// SOURCE: IEEE Std 802.11-2024, 9.4.2.77 (BSS Max Idle Period element), in units of 1000 TU.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MaxIdlePeriod {
+    thousands: core::num::NonZeroU16,
+    /// What counts as a word of the station's.
+    pub counts: KeepAlive,
+}
+
+/// Which frames of a station say that it is there (IEEE Std 802.11-2024, 11.21.13).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum KeepAlive {
+    /// Any, a Null among them.
+    Any,
+    /// A protected one alone.
+    Protected,
+}
+
+oer_portable_values_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.77 (the Max Idle Period field).
+    struct MaxIdle[2] (little) {
+        /// In units of 1000 TU.
+        thousands, with_thousands: {u16} = 0..16;
+    }
+}
+oer_portable_values_wire::bitfield! {
+    /// SOURCE: IEEE Std 802.11-2024, 9.4.2.77, Figure 9-542 (Idle Options field format).
+    struct IdleOptions[1] (little) {
+        protected_keep_alive_required, with_protected_keep_alive_required: bool = 0..1;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_max_idle_period_is_in_thousands_of_time_units_and_never_none() {
+    let span = |element: &[u8]| {
+        let read = MaxIdlePeriod::read(element)?;
+        Some((read.span::<()>().as_micros(), read.counts))
+    };
+    assert_eq!(
+        span(&[90, 3, 2, 1, 0]),
+        Some((258 * 1_024_000, KeepAlive::Any))
+    );
+    assert_eq!(
+        span(&[90, 3, 1, 0, 0xff]),
+        Some((1_024_000, KeepAlive::Protected))
+    );
+    assert_eq!(span(&[90, 3, 0, 0, 0]), None);
+    assert_eq!(span(&[90, 2, 1, 0]), None);
+}
+
+/// 1000 TU, in microseconds.
+const THOUSAND_TIME_UNITS: u64 = 1_024_000;
+
+impl MaxIdlePeriod {
+    /// So many thousands of time units.
+    pub const fn new(thousands: core::num::NonZeroU16, counts: KeepAlive) -> Self {
+        Self { thousands, counts }
+    }
+
+    /// That of a whole element; `None` of a short one, and of no time, which is reserved.
+    pub(crate) const fn read(element: &[u8]) -> Option<Self> {
+        let [_, _, low, high, options, ..] = *element else {
+            return None;
+        };
+        let Some(thousands) =
+            core::num::NonZeroU16::new(MaxIdle::from_bytes([low, high]).thousands())
+        else {
+            return None;
+        };
+        let options = IdleOptions::from_bytes([options]);
+        Some(Self {
+            thousands,
+            counts: if options.protected_keep_alive_required() {
+                KeepAlive::Protected
+            } else {
+                KeepAlive::Any
+            },
+        })
+    }
+
+    /// How long it is.
+    pub const fn span<D>(self) -> oer_portable_time_values::DomainDuration<D> {
+        // A count of 16 bits of some 2^20 microseconds fits.
+        oer_portable_time_values::DomainDuration::from_micros(
+            (self.thousands.get() as u64).wrapping_mul(THOUSAND_TIME_UNITS),
+        )
+    }
+}
+
 /// The element that asks a station to come back after `time`.
 pub(crate) fn association_comeback_element(
     time: crate::tsf::ComebackTime,

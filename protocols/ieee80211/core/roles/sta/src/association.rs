@@ -441,6 +441,8 @@ pub struct StaAssociatedPeer {
     pub protection: oer_protocols_ieee80211_core_upper_mac::protection::BssProtection,
     /// How far its beacons are apart, as the scan found them; the last of them says it anew.
     pub beacons: oer_protocols_ieee80211_wire::tsf::BeaconInterval,
+    /// For how long it keeps a station that sends it nothing, where it said so.
+    pub max_idle: Option<oer_protocols_ieee80211_wire::management::MaxIdlePeriod>,
     /// What it said last of the network's width.
     pub width: NetworkWidth,
     /// Whether the station meets what its basic HE set asks.
@@ -665,6 +667,7 @@ impl StaAssociatedPeer {
             width,
             demand,
             beacons: access_point.beacon_interval,
+            max_idle: response.max_idle,
             legacy_rates:
                 oer_protocols_ieee80211_core_upper_mac::rate_control::NegotiatedLegacyRates::from_rate_elements(
                     access_point.supported_rates_bytes(),

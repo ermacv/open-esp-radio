@@ -124,6 +124,11 @@ impl NetworkClock {
         }
     }
 
+    /// When the network's `tsf` is on our clock.
+    pub(super) const fn ours(&self, tsf: TsfInstant) -> Instant {
+        self.truest.ours(tsf)
+    }
+
     /// The network's time at `now`.
     pub(super) const fn time(&self, now: Instant) -> TsfInstant {
         self.truest.theirs(now)

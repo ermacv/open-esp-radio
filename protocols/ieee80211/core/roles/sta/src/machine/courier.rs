@@ -6,7 +6,7 @@ use oer_portable_memory_placement::Occupied;
 use oer_protocols_ieee80211_contracts_lower_mac::{InterfaceProtection, StationHe, StationReceive};
 use oer_protocols_ieee80211_core_datapath::engine::{
     Done, EmptyGroupRoom, EmptyKeyRoom, EmptyLinkRoom, EmptyRooms, FrameEnd, FrameKeys, FrameOrder,
-    GivenFrame, GroupWord, Keys, LetGo, LinkRoom, NewKey, Permit, SaysHow, StationCommand,
+    GivenFrame, GroupWord, Idles, Keys, LetGo, LinkRoom, NewKey, Permit, SaysHow, StationCommand,
     StationEnd, StationIs, StationTickets, Then, TicketOf, Watched, kind,
 };
 use oer_protocols_ieee80211_core_datapath::quiet::QuietInterval;
@@ -76,6 +76,7 @@ pub(super) struct Permits<T: StaTypes, K: 'static> {
     power: Permit<Ticket<kind::Power, T>, ()>,
     quiet: Permit<Ticket<kind::Quiet, T>, ()>,
     is: Permit<Ticket<kind::Is, T>, StationIs>,
+    idles: Permit<Ticket<kind::Idles, T>, LinkEpoch>,
     stop: Permit<Ticket<kind::Stop, T>, ()>,
     /// It goes with the block once the station gave its permits.
     /// The places of keys: they are out with a frame that brings any.
@@ -117,6 +118,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             power: Permit::Home(tickets.power),
             quiet: Permit::Home(tickets.quiet),
             is: Permit::Home(tickets.is),
+            idles: Permit::Home(tickets.idles),
             stop: Permit::Home(tickets.stop),
             pairwise: Permit::Home(pairwise),
             group: Permit::Home(group),
@@ -328,6 +330,17 @@ impl<T: StaTypes, K> Courier<T, K> {
         Some(StationCommand::Is(ticket, is, how))
     }
 
+    /// Whether the engine may be asked to wait for something.
+    pub(super) fn may_wait(&self) -> bool {
+        self.permits().is_some_and(|has| has.idles.is_home())
+    }
+
+    /// Have the engine say when `of` is so, of the connection `epoch`; `None` while it is asked for another.
+    pub(super) fn idles(&mut self, epoch: LinkEpoch, of: Idles) -> Option<Command<T, K>> {
+        let ticket = self.permits_mut()?.idles.take(epoch)?;
+        Some(StationCommand::Idles(ticket, of))
+    }
+
     /// Leave the interface empty, the last word of a connection.
     pub(super) fn stop(&mut self) -> Option<Command<T, K>> {
         let ticket = self.permits_mut()?.stop.take(())?;
@@ -365,6 +378,7 @@ impl<T: StaTypes, K> Courier<T, K> {
             StationEnd::Power(ticket, _) => has.power.back(ticket).map(|()| Ended::Told),
             StationEnd::Quiet(ticket, _) => has.quiet.back(ticket).map(|()| Ended::Told),
             StationEnd::Is(ticket, end) => has.is.back(ticket).map(|is| Ended::Is(is, end)),
+            StationEnd::Idle(ticket) => has.idles.back(ticket).map(Ended::Idle),
             StationEnd::Stopped(ticket) => has.stop.back(ticket).map(|()| Ended::Stopped),
         }
     }
@@ -387,6 +401,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 power: Permit::Home(_),
                 quiet: Permit::Home(_),
                 is: Permit::Home(_),
+                idles: Permit::Home(_),
                 stop: Permit::Home(_),
                 pairwise: Permit::Home(_),
                 group: Permit::Home(_),
@@ -413,6 +428,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                 power: Permit::Home(power),
                 quiet: Permit::Home(quiet),
                 is: Permit::Home(is),
+                idles: Permit::Home(idles),
                 stop: Permit::Home(stop),
                 pairwise: Permit::Home(pairwise),
                 group: Permit::Home(group),
@@ -432,6 +448,7 @@ impl<T: StaTypes, K> Courier<T, K> {
                     power,
                     quiet,
                     is,
+                    idles,
                     stop,
                 },
                 block,
@@ -475,6 +492,8 @@ pub(super) enum Ended {
     Receives(LinkEpoch),
     /// The access point was told so far where the station is.
     Is(StationIs, FrameEnd),
+    /// What the engine was asked to wait for, of this connection, is so.
+    Idle(LinkEpoch),
     /// The link's data goes, or the link is over.
     Released(Done),
     /// The interface is empty.

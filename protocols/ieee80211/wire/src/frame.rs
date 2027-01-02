@@ -88,6 +88,13 @@ impl FrameControl {
     pub const fn power_management(self) -> bool {
         self.fields().power_management()
     }
+    /// Whether the sender has more for the receiver, or for the group, behind this frame.
+    pub const fn more_data(self) -> BufferedTraffic {
+        match self.fields().more_data() {
+            true => BufferedTraffic::Buffered,
+            false => BufferedTraffic::Clear,
+        }
+    }
     /// The DS direction bits, ToDS followed by FromDS.
     pub const fn ds(self) -> u16 {
         self.fields().ds()

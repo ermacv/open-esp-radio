@@ -18,6 +18,11 @@ through which retunes, is the [mover's](../installation/README.md#a-move-of-the-
 - **An order goes when it is due**, `ArbiterPolicy::lead` before it begins, and not when it is known. The run has one
   permit, so while a move waits nothing else is asked of the radio. A halt waits for one move at the most: the lead, the
   longest absence and the retunes that the port bounds.
+- **A sleep of the radio is a move** (`Arbiter::sleep`, `MoveOrder::Sleep`): it takes the one place of the station's absence, so a
+  visit and a sleep exclude each other, and it goes as it is asked for. It is refused beside an access point of ours or
+  one on its way, ahead of a move that would come before its end, and where there is no time for its way (`InTheWay`). Nobody
+  takes it back: what wants the air is given to the engine, which ends it (`Arbiter::woke`). What else waits for the radio, an
+  access point's start among it, goes behind it.
 - **An absence ends by its time.** A lease given back in the middle of one ends as the port is home.
 - **An absence starts as it is ordered**, for nothing comes back before it is over. What the station gives for its
   channel from then on names that channel and goes there (`FrameGoes::On`).

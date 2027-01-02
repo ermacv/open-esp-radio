@@ -24,8 +24,8 @@ use oer_protocols_ieee80211_testing_radios::network::{NETWORK_ON, Network, REPEA
 use oer_protocols_ieee80211_testing_radios::own;
 use oer_protocols_ieee80211_testing_radios::rules::Seen;
 use oer_protocols_ieee80211_testing_radios::stand::{
-    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, failing, ms, retry,
-    shows,
+    Act, BEHIND_A_LINK, By, Do, FOREVER, Own, Pace, Plan, PowerSave, STEADY, Shown, Told, failing,
+    ms, retry, shows,
 };
 
 static ENDLESS: RetryPolicy = retry(Attempts::Endless);
@@ -64,6 +64,7 @@ fn runs_on(radio: &'static RadioPolicy, policy: &'static RetryPolicy, script: &[
             ether: None,
             silence: FOREVER,
             talks: 0,
+            power_save: PowerSave::Awake,
         })
     };
     let is = |shown: &Shown| {
@@ -490,6 +491,7 @@ fn holds(script: &[Do], (by, network, pace): (By, Network, Pace), cuts: &[(usize
         ether: None,
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     });
     let retired = shown.told.contains(&Told::Retired);
     let is = (retired, shown.linked, shown.on);
@@ -632,6 +634,7 @@ fn a_message1_in_front_of_the_link_is_the_only_one() {
             ether: None,
             silence: FOREVER,
             talks: 0,
+            power_save: PowerSave::Awake,
         });
         assert_eq!(shown.told, [Told::Linked]);
         assert_eq!(shown.said, 1, "{spacing:?} {late:?}");
@@ -659,6 +662,7 @@ fn both_show_on(radio: &'static RadioPolicy, policy: &'static RetryPolicy, scrip
         ether: None,
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     })
 }
 
@@ -779,6 +783,7 @@ fn own_shows(script: &[Do]) -> Shown {
         ether: None,
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     };
     let [alone, both] = [own::shows, both::shows].map(|shows| shows(&plan));
     let is = |shown: &Shown| {
@@ -886,6 +891,7 @@ fn every_place_over_both_comes_to_rest() {
                     ether: None,
                     silence: FOREVER,
                     talks: 0,
+                    power_save: PowerSave::Awake,
                 });
                 let is = (shown.linked, shown.serves, shown.on);
                 assert_eq!(
@@ -935,6 +941,7 @@ fn every_move_that_comes_to_nothing_comes_to_rest() {
                         ether: None,
                         silence: FOREVER,
                         talks: 0,
+                        power_save: PowerSave::Awake,
                     });
                     assert!(shown.linked && shown.on, "{by:?} {cuts:?} {:?}", shown.told);
                     shown
@@ -1004,6 +1011,7 @@ fn talking(
             ether: Some(ether),
             silence: FOREVER,
             talks,
+            power_save: PowerSave::Awake,
         }
     }
     let (station, own, went) = ether::meet(
@@ -1186,6 +1194,7 @@ fn our_network_gives_way_to_a_station_that_lost_its_own() {
         ether: None,
         silence: NonZeroDuration::constant::<3_000_000>(),
         talks: 0,
+        power_save: PowerSave::Awake,
     };
     // Each time the policy's half minute behind the loss, and behind a search that found nothing.
     let gone = [Do::Both, Do::Network(false), Do::Waits(70_000)];

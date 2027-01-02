@@ -8,7 +8,7 @@ use core::mem;
 use oer_portable_time_values::{Duration, Instant};
 use oer_protocols_ieee80211_contracts_lower_mac::InstanceChannel;
 use oer_protocols_ieee80211_core_arbiter::{
-    Absence, AbsencePlace, Arbiter, LeasePlace, NoRun, NotThere, Refusal, Stay, Visit,
+    Absence, AbsencePlace, Arbiter, InTheWay, LeasePlace, NoRun, NotThere, Refusal, Stay, Visit,
 };
 use oer_protocols_radio_contracts_installation::PoolPath;
 
@@ -106,6 +106,8 @@ impl<C: InstanceChannel, Path: PoolPath> LeaseRight<'_, C, Path> {
 pub(super) enum AbsenceRight<'id, Path: PoolPath> {
     Home(AbsencePlace<'id, Path>),
     Away(Absence<'id, Path>),
+    /// The radio sleeps on the link's channel, or is to: a frame that is given for it wakes it.
+    Asleep,
     /// It was given back, and the arbiter has yet to end it.
     Returning,
 }
@@ -133,12 +135,34 @@ impl<'id, Path: PoolPath> AbsenceRight<'id, Path> {
         asked
     }
 
+    /// Have the radio sleep from `now` on until `back`, by the stay that `lease` is.
+    pub(super) fn sleep<C: InstanceChannel>(
+        &mut self,
+        arbiter: &mut Arbiter<'id, C, Path>,
+        now: Instant,
+        back: Instant,
+        lease: &LeaseRight<'id, C, Path>,
+    ) -> Asked<(), InTheWay> {
+        let LeaseRight::Stays(home) = lease else {
+            return Asked::Out;
+        };
+        let (right, asked) = match mem::replace(self, Self::Returning) {
+            Self::Home(place) => match arbiter.sleep(now, back, home, place) {
+                Ok(()) => (Self::Asleep, Asked::Granted(())),
+                Err((why, place)) => (Self::Home(place), Asked::Refused(why)),
+            },
+            right => (right, Asked::Out),
+        };
+        *self = right;
+        asked
+    }
+
     /// The access point heard that the station leaves for it.
     pub(super) fn ready<C: InstanceChannel>(&self, arbiter: &mut Arbiter<'id, C, Path>) {
         match self {
             Self::Away(absence) => arbiter.ready(absence),
             // It ended meanwhile, and nothing waits for the word.
-            Self::Home(_) | Self::Returning => {}
+            Self::Home(_) | Self::Asleep | Self::Returning => {}
         }
     }
 
@@ -149,6 +173,11 @@ impl<'id, Path: PoolPath> AbsenceRight<'id, Path> {
         match mem::replace(self, Self::Returning) {
             Self::Home(place) => {
                 *self = Self::Home(place);
+                return Gives::Home;
+            }
+            // It is on the link's channel: what goes there wakes it, and nobody waits for its end.
+            Self::Asleep => {
+                *self = Self::Asleep;
                 return Gives::Home;
             }
             Self::Away(absence) => arbiter.stays(absence),
@@ -166,7 +195,7 @@ impl<'id, Path: PoolPath> AbsenceRight<'id, Path> {
     pub(super) const fn back(&self) -> Option<Instant> {
         match self {
             Self::Away(absence) => Some(absence.back()),
-            Self::Home(_) | Self::Returning => None,
+            Self::Home(_) | Self::Asleep | Self::Returning => None,
         }
     }
 }

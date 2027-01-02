@@ -75,6 +75,8 @@ octet_code! { "oer_protocols_ieee80211_wire::element";
         NONTRANSMITTED_BSSID_CAPABILITY = 83,
         /// Multiple BSSID-Index.
         MULTIPLE_BSSID_INDEX = 85,
+        /// BSS Max Idle Period.
+        BSS_MAX_IDLE_PERIOD = 90,
         /// Extended Capabilities.
         EXTENDED_CAPABILITIES = 127,
         /// VHT Capabilities.

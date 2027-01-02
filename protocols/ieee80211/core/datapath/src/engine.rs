@@ -2441,6 +2441,7 @@ where
             let category = match settled {
                 Settled::Data(ended) => {
                     self.queues.charge(ended.queue, ended.cost);
+                    self.parts.data_ended(ended.queue.peer(), turn.now);
                     ended.queue.category()
                 }
                 // It goes at a rate that nothing teaches, and is no data of the peer's: no account
@@ -4808,6 +4809,7 @@ mod beacons;
 mod end;
 mod given;
 mod group;
+mod idles;
 mod keys;
 mod part;
 mod permit;
@@ -4830,6 +4832,7 @@ pub use beacons::BssSays;
 pub use end::{AccessPointRoom, EitherEnd, GivesBack};
 use group::{GROUP_ADDRESS, GROUP_TID, GroupTxKeyPlace, NewGroupLink, Sleeper, WindowIs};
 pub use group::{GroupPeer, GroupWindow};
+pub use idles::Idles;
 pub use keys::{EmptyKeyRoom, KeyRoom, NewKey};
 use keys::{KeyIs, Keyed};
 use part::{AccessPointParts, Both, Data, Has, Interface, StationParts, disown};

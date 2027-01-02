@@ -507,6 +507,9 @@ pub trait Parts<
     /// controller's, or a BSS of ours that runs.
     fn waits(&self, port: &P, queues: &TxQueues<PEERS>) -> WhoWaits;
 
+    /// A chain of `peer`'s data had its end at `now`.
+    fn data_ended(&mut self, peer: Peer<PEERS>, now: Instant);
+
     /// The radio is for whom `leaves` says, in `stay`, at `now`; `None`: for everybody, on the
     /// channel that it left. The next target time of a BSS that has it.
     fn radio_is(&mut self, leaves: Option<&Leaves>, stay: Stay, now: Instant) -> Option<Instant>;
@@ -1581,6 +1584,10 @@ where
         }
     }
 
+    fn data_ended(&mut self, _: Peer<1>, now: Instant) {
+        self.1.air.works(now);
+    }
+
     of_one_part!(alone, 1);
 
     fn stops(
@@ -1711,8 +1718,11 @@ where
         handle: UnitHandle<'id, P::Held>,
     ) {
         let own = self.own();
-        let part = &mut self.0;
-        match own.whose(&section.view(&handle)) {
+        let (part, lane) = self;
+        let view = section.view(&handle);
+        lane.air
+            .heard(view.head, part.names_bss.as_ref(), section.now());
+        match own.whose(&view) {
             Some(readers) => receive.staged(section, part.links(), Length::ZERO, (handle, readers)),
             None => {
                 receive.foreign(section, handle);
@@ -1737,7 +1747,8 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        self.0.deadline()
+        let idles = self.1.idles_until();
+        self.0.deadline().into_iter().chain(idles).min()
     }
 }
 
@@ -1785,6 +1796,8 @@ where
             WhoWaits::Nobody
         }
     }
+
+    fn data_ended(&mut self, _: Peer<PEERS>, _: Instant) {}
 
     of_one_part!(member, PEERS);
 
@@ -2056,6 +2069,12 @@ where
         }
     }
 
+    fn data_ended(&mut self, peer: Peer<PEERS>, now: Instant) {
+        if peer == PeerOf::<Station, 1>::ACCESS_POINT.peer() {
+            self.3.air.works(now);
+        }
+    }
+
     of_one_part!(whose, PEERS);
 
     fn stops(
@@ -2256,8 +2275,12 @@ where
         handle: UnitHandle<'id, P::Held>,
     ) {
         let own = self.own();
-        let (station, access_point, _, _, lane) = self;
-        match own.whose(&section.view(&handle)) {
+        let (station, access_point, _, commands, lane) = self;
+        let view = section.view(&handle);
+        commands
+            .air
+            .heard(view.head, station.names_bss.as_ref(), section.now());
+        match own.whose(&view) {
             Some(readers @ (Readers::One(VifRole::Station) | Readers::Both)) => {
                 let readers = match access_point.radio.air {
                     Air::Here | Air::Rests => readers,
@@ -2311,9 +2334,14 @@ where
     }
 
     fn deadline(&self) -> Option<Instant> {
-        let (station, access_point, _, _, lane) = self;
+        let (station, access_point, _, commands, lane) = self;
         let beacon = lane.deadline(access_point);
-        let deadlines = [station.deadline(), access_point.deadline(), beacon];
+        let deadlines = [
+            station.deadline(),
+            access_point.deadline(),
+            beacon,
+            commands.idles_until(),
+        ];
         deadlines.into_iter().flatten().min()
     }
 }

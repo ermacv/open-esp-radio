@@ -10,7 +10,7 @@ use oer_protocols_ieee80211_testing_radios::engine::Talks;
 use oer_protocols_ieee80211_testing_radios::ether::{self, End};
 use oer_protocols_ieee80211_testing_radios::network::Network;
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Pace, Plan, STEADY, Shown, Told, retry,
+    By, Do, FOREVER, Pace, Plan, PowerSave, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_ieee80211_wire::frame::FrameProtection;
@@ -40,6 +40,7 @@ fn meeting_by(joins: &[Do], station: Network, access_point: Network) -> (Shown, 
         ether: Some(ether),
         silence: FOREVER,
         talks: 0,
+        power_save: PowerSave::Awake,
     };
     let serves: &[Do] = &[Do::Start, Do::Waits(25_000)];
     let (station, own, _) = ether::meet(

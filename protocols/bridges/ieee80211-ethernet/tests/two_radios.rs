@@ -33,7 +33,7 @@ use oer_protocols_ieee80211_testing_radios::engine::{Behind, MSDU};
 use oer_protocols_ieee80211_testing_radios::ether::{self, End, Trouble, Went};
 use oer_protocols_ieee80211_testing_radios::network::{Network, OWN};
 use oer_protocols_ieee80211_testing_radios::stand::{
-    By, Do, FOREVER, Own, Pace, Plan, STEADY, Shown, Told, retry,
+    By, Do, FOREVER, Own, Pace, Plan, PowerSave, STEADY, Shown, Told, retry,
 };
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use oer_protocols_network_contracts_ethernet::CopyPlace;
@@ -468,6 +468,7 @@ fn meets(
         silence: FOREVER,
         // Both have QoS and ask for agreements.
         talks: 1,
+        power_save: PowerSave::Awake,
     };
     let terms = Terms::<2>::new(Serving {
         address: Ipv4::new(

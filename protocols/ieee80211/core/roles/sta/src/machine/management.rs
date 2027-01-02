@@ -276,6 +276,11 @@ impl ManagementProtection {
         Ok(())
     }
 
+    /// Whether a procedure goes on, or an answer is owed.
+    pub(super) const fn is_busy(&self) -> bool {
+        !matches!((&self.answer, &self.query), (Answer::Nothing, Query::Idle))
+    }
+
     fn pending(&self) -> Option<SaQuery> {
         match (&self.answer, &self.query) {
             (Answer::Owed(transaction), _) => Some(SaQuery::Response {

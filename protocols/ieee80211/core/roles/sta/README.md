@@ -457,7 +457,7 @@ be called from the runtime path; their checked values remain in closed types.
 
 `StaConfig::listen_interval` uses the checked nonzero `StationListenInterval`
 in beacon intervals. Association advertises that exact value; the composition
-chooses it together with its power-save policy, without a hidden station default.
+chooses it together with `StaConfig::power_save`, without a hidden station default.
 `StaConfig::access_point_margin`: owner policy 6 dB, supplied by the
 composition.
 
@@ -523,6 +523,34 @@ each side, joins what touches, and tells the engine (`StationCommand::Quiet`), w
 - **The application is told of a silence that is longer than an open beacon can ask for** (`StaNotice::Air`, `AirStands`): the link
   stands, and what it gives waits until then. It is told of the end too. A shorter one is as a busy channel.
 - A move to another channel ends what was said of the last.
+
+**The radio of a connected station sleeps between beacons** where its application says so (`StaConfig::power_save`, which has no
+default; `machine/doze.rs`). `PowerSave::Sleeps` names for which beacons it wakes (`Wakes::EachDtim`, or
+`EachListenInterval`, rounded down to a DTIM), the lead by which the way back begins ahead of one, and the times of the
+protocol (`SleepTimes::DEFAULT`, the vendor's).
+
+| Step | What it waits for |
+|---|---|
+| awake | nothing keeps it so (`KeepsAwake` names each cause, `Awake` all that hold), and it is home for 50 ms |
+| settles | the engine: no data of the link went or came for 50 ms (`StationCommand::Idles`) |
+| says that it sleeps | the acknowledgement: without one it says that it is home, and does not try again before another beacon |
+| lingers | 5 ms, for what the access point had on its way |
+| sleeps | the arbiter's word that the radio hears again (`Arbiter::sleep`, `StationNotice::SleepEnded`) |
+| listens | the beacon, 25 ms at the most |
+| the group | behind a DTIM that announces it: the engine, as a frame to the group says that no more follows, or 15 ms |
+
+- **A wake for a beacon is no end of it**: it sleeps on behind the beacon and says nothing, for the access point has it asleep yet.
+- **It says that it is home** for what the TIM has for it, for whatever keeps it awake, for a sleep that ended before its time
+  (somebody waited for the air) or did not begin, and behind a beacon that did not come. It fetches what waits so, and sends
+  no PS-Poll. What the station wants of a radio that sleeps it gives the engine at once, which ends the sleep.
+- **The next beacon to wake for is counted from the last TIM that was read.** Behind a missed one nothing is known, and the
+  station is awake until the next TIM. A missed one is told as `Late` where the radio was not awake by its time, and as `Lost`
+  else (`StaEvent::BeaconMissed`).
+- **Where the access point names a BSS max idle period** the word that the station sleeps goes again within half of it, its PM
+  bit as it was. Where a protected frame alone counts none goes, for a Null says nothing there.
+- **A word that was acknowledged and not read** leaves the access point believing that the station is awake: what it sends
+  then is lost until the station's next word. The station cannot know it.
+- While the radio slept nobody could be heard, and the watch over the link does not count it.
 
 **An SA Query begins as its first Request can go**, and its time with it: the standard counts from the beginning, and
 leaves that to the station (11.13). What asks for one while the station is silent, away or has a frame out is remembered,
