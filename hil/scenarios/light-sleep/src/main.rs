@@ -39,7 +39,7 @@ const CASES: &[Case] = &[
     Case {
         name: "a-shallow-sleep-wakes",
         within: Duration::from_secs(120),
-        run: |cx| wakes(cx, How::Shallow, &[(10, 1_000)]),
+        run: shallow,
     },
     Case {
         name: "a-deep-sleep-wakes",
@@ -252,6 +252,18 @@ fn wakes(cx: &mut Cx<'_>, how: How, turns: &[(u16, u32)]) -> Result<(), Failure>
         }
     }
     Ok(())
+}
+
+/// Ten shallow sleeps of a second. The system timer counts through each, so it is given nothing.
+fn shallow(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (last, same_boot) = sleeps(cx, How::Shallow, (10, 1_000))?;
+    if woke(&last, same_boot) && last.given_us == 0 {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!(
+            "a sleep did not end by its timer, or the system timer was given time: {last:?}"
+        )))
+    }
 }
 
 /// How often each of the alarms is tried, and the length of each sleep.

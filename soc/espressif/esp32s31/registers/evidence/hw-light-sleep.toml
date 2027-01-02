@@ -39,3 +39,38 @@ description = "SOURCE: stand s31-b rev0, 2027-01-02, scenario light-sleep from a
 id = "HW_S31_SLEEP_KEEPS_THE_TIME_20270102"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-b rev v0.0, our image light-sleep, run light-sleep-1798891340074958006 of 2027-01-02, evidence/766-1/t. The slow clock was measured over 32 of its cycles ahead of each sleep: 301 deep sleeps, 111 s asleep of 130 s, left the system timer 24 ms ahead of the computer's clock, where one measure at the start had left it 545 ms ahead. The rate rose from 142 936 to 143 933 Hz while it slept a hundred times a second, which is 0.7 percent within two minutes."
+
+[[sources]]
+id = "HW_S31_ONE_GATE_KEEPS_THE_TIME_IN_A_SLEEP_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, a measuring build of the probe light-sleep, evidence 766-1/e. Sleeps with every PLL and the crystal on, the harts stalled, and the maps of the sleep's gates as they were chosen. With all four words of the two maps zero it woke 100 of 100 by the LP timer, with HP_SLEEP_ICG_SYS_CLOCK_EN set and clear alike; from the target to the first step awake 279, 287 and 292 us (least, median, most). The system timer stood through each, and counted with all four words at ones. One word at ones at a time, it counted by HP_SLEEP_DIG_ICG_FUNC1_EN alone; one bit of that word at a time, each of the 32, by bit 5 alone, which is bit 37 of the function map, the header's SYSTIMER. So its function gate is enough and its bus gate is not needed. One sleep of 100 ms for each word and bit."
+
+[[sources]]
+id = "HW_S31_CONSOLE_STAYS_IN_A_SLEEP_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, a measuring build of the probe light-sleep, evidence 766-1/e. Sleeps of one second with the crystal and every PLL on and the console left on USB. Ten with every gate of the two maps open, and four with all four words zero and HP_SLEEP_ICG_SYS_CLOCK_EN clear: in both the computer's kernel saw no leave, and the same link answered behind them. What was shut there: the map of bus gates, which has a row for USB_DEVICE, bit 16, a number that the header leaves in doubt. What was not: the console's 48 MHz clock, CNNT_SYS.SYS_HP_USB_DEVICE_CTRL.SYS_USB_DEVICE_48M_CLK_EN, for which neither map has a row, and the 480 MHz PLL above it. So the run says that the block answers the host by itself while its bus clock is asked to be shut, and not that it lives without a clock. Not asked: whether bit 16 reaches the block at all, a transfer under way as the sleep begins, and the console in a deep sleep, in which that PLL is off."
+
+[[sources]]
+id = "HW_S31_DEEP_SLEEP_CHANGES_NO_WORD_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, the probe light-sleep read by a debugger ahead of a deep sleep of one second and behind it, evidence 766-1/e (f1). None of 1170 words was another: 600 from INTERRUPT_CORE0 on, CLIC's first two and its 192 from 0x1000 on as hart 0 has them, 128 of HP_SYS, 200 of HP_SYS_CLKRST, 16 of MODEM_SYSCON and 32 of MODEM_LPCON. No domain of power goes down in that sleep. Most of those words are zero: five of the first 600 are not, 39 of CLIC's, 98 of HP_SYS_CLKRST's. Not read: the words of hart 1, and those of a radio, which was at rest."
+
+[[sources]]
+id = "HW_S31_MAC_TIME_STANDS_IN_A_DEEP_SLEEP_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, the probe light-sleep with no radio, MODEM_PWR.COUNTER read by a debugger, evidence 766-1/e (f2a, f2b). With MODEM_LPCON.CLK_CONF.CLK_WIFIPWR_EN alone the counter read zero, ahead of a deep sleep and behind it. With RC_SLOW chosen in WIFI_LP_CLK_CONF as well, and CLK_WIFIPWR_FO set, it counted 512 thousand in 504 ms; over 17.775 s with a deep sleep of one second among them it counted 16.769 s, and went on behind the wake at its rate. So it stood while the chip slept and kept its count. Not asked: which of the two writes starts it, and the modem's own maps of states."
+
+[[sources]]
+id = "HW_S31_DEEP_SLEEP_COSTS_A_MILLISECOND_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, a measuring build of the probe light-sleep, 1000 deep sleeps of 10 ms, evidence 766-1/e. Least, median and most: from the LP timer's target to the first step awake 549, 560 and 566 us; from there until the PSRAM has its clocks 333, 335 and 336 us; from there to the end of the operation, the PLLs of the harts and of USB back, 469, 470 and 494 us. The console is a terminal of the computer's again some 0.3 s behind its clocks, by the kernel's log."
+
+[[sources]]
+id = "HW_S31_BOTH_HARTS_GO_ON_BEHIND_A_SLEEP_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, from a cut of the port's power, a measuring build of the probe light-sleep, evidence 766-1/h1. Hart 1 counted in a loop of the SRAM with its interrupts masked, and hart 0 took the chip to sleep: one deep sleep of 1 s, 20 of 100 ms, one shallow sleep of 1 s. Each time the count went on by itself behind the wake, by some 58 700 in 2 ms, and it had stood in the sleep: over the whole of a deep one it moved by 4 000 to 4 300, which is the way down and back. So HP_SLEEP_DIG_CPU_STALL stalls both harts and the wake lets both go on where they stood. Runs light-sleep-1798893055272396277 and light-sleep-1798893114761088847."
+
+[[sources]]
+id = "HW_S31_A_LONG_SLEEP_IN_PIECES_KEEPS_THE_TIME_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, the probe light-sleep, evidence 766-1/u. Two minutes of deep sleep with the slow clock measured ahead of each piece: 24 pieces of 5 s left the system timer 34 ms ahead of the computer's clock (run light-sleep-1798892598637080735, the rate from 143016 to 143868 Hz), 120 of 1 s left it 13 ms ahead (light-sleep-1798892771856405852)."
