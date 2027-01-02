@@ -100,7 +100,9 @@ impl<T, C: Copy> Radio<T, C> {
                 Self::Off(RadioTickets { asks, runs }),
                 Heard::NotStarted(why),
             ),
-            (Self::Moves, RadioAnswer::Moved { .. }) => (Self::Runs { asks }, Heard::Moved),
+            (Self::Moves, RadioAnswer::Moved { .. } | RadioAnswer::Slept { .. }) => {
+                (Self::Runs { asks }, Heard::Moved)
+            }
             (Self::Moves, RadioAnswer::NotMoved(NotMoved::Stays(_))) => {
                 (Self::Runs { asks }, Heard::NotBegun)
             }

@@ -63,21 +63,22 @@ use oer_protocols_ieee80211_contracts_lower_mac::PLACES as PORT_PLACES;
 use oer_protocols_ieee80211_contracts_lower_mac::data::Sealed;
 use oer_protocols_ieee80211_contracts_lower_mac::{
     AccessPoint, AggregateEnd, AggregateOutcome, AggregateWent, Agreement, AgreementAt,
-    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, BeforePayload, Behind,
+    AgreementSlot, AmpduCapabilities, AmpduLengthTable, AmpduPhy, Asleep, BeforePayload, Behind,
     BlockAckReport, ByCategory, ByContender, CHAIN_FRAMES, ChainKey, ChainLength, Channel,
-    Contention, ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames, Front, FrontLength,
-    GatePort, GroupAt, GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities, IndeterminateCause,
-    InstalledGroup, InstalledPairwise, InterfaceCounts, InterfaceLayout, InterfaceProtection,
-    InterfaceRole, Joins, Laying, LayingBlock, Layout, LayoutRights, LinkCommands, LongestAmpdu,
-    LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot, PlaceSet, PortBase, PortKey,
-    PortRates, PortWake, Ppdu, Prepared, Protection, Publish, Published, QueueNow, RadioLayout,
-    RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving, Released, Rest, Retired,
-    RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits, RoomsHome, Running, RxHead,
-    RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd, SingleOutcome, SinglePhy,
-    SingleResponse, SingleWent, SoundingReport, Staged, StagedPlaces, Start, StartFailed,
-    StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll, StopRight, Stopped,
-    Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning, TsfStopped,
-    TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome, ValueCommand, VifRole,
+    ClosePoll, Closing, Contention, ControlCommands, Delivery, Facts, FrameRoom, FrameSet, Frames,
+    Front, FrontLength, GatePort, GroupAt, GroupSlot, HardwareIs, HeSu, Ieee80211Capabilities,
+    IndeterminateCause, InstalledGroup, InstalledPairwise, InterfaceCounts, InterfaceLayout,
+    InterfaceProtection, InterfaceRole, Joins, Laying, LayingBlock, Layout, LayoutRights,
+    LinkCommands, LongestAmpdu, LowerMacCapabilities, NoBuffer, NotLaid, PairwiseAt, PairwiseSlot,
+    PlaceSet, PortBase, PortKey, PortRates, PortWake, Ppdu, Prepared, Protection, Publish,
+    Published, QueueNow, RadioLayout, RadioPort, RateSupport, ReceiveOff, ReceivePort, Receiving,
+    Released, Rest, Retired, RetuneCause, RetuneFailure, RetunePoll, Retuning, RingUnits,
+    RoomsHome, Running, RxHead, RxMeta, Seal, Sent, SentOf, Settlement, Signal, Single, SingleEnd,
+    SingleOutcome, SinglePhy, SingleResponse, SingleWent, SoundingReport, Staged, StagedPlaces,
+    Start, StartFailed, StartFailure, StartPoll, Starting, Station, StationHe, StopFrom, StopPoll,
+    StopRight, Stopped, Stopping, SupportedBlockAck, SupportedChannel, Taken, TsfIs, TsfRunning,
+    TsfStopped, TxContender, TxOutcome, TxPort, TxQueue, TxQueueSet, TxTypes, UnitsHome,
+    ValueCommand, VifRole, WakePoll, Waking,
 };
 use oer_protocols_ieee80211_contracts_lower_mac::{Elsewhere, Exchange, UnitOffset};
 use oer_protocols_ieee80211_contracts_security::Ccmp128Key;
@@ -354,6 +355,8 @@ pub enum Switched {
 pub enum Programmed {
     /// The channel a start or a retune tuned.
     Channel(Channel),
+    /// RF closed for a sleep, or open again.
+    Rf(Switched),
     /// The interrupts unmasked or masked.
     Interrupts(Switched),
     /// The transmit queues enabled or disabled.
@@ -394,6 +397,7 @@ impl Programmed {
             | Self::Receive(role, ..) => Some(role),
             Self::Tsf(_) => Some(VifRole::AccessPoint),
             Self::Channel(_)
+            | Self::Rf(_)
             | Self::Interrupts(_)
             | Self::Queues(_)
             | Self::Walker(_)
@@ -700,6 +704,9 @@ enum Phase {
     Running,
     Retuning,
     RetuneFailed,
+    Closing,
+    Asleep,
+    Waking,
     Stopping,
 }
 
@@ -1729,7 +1736,19 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize>
         self.start_failure = Some(failure);
     }
 
-    /// Make the next retune fail: its channel is not tuned.
+    /// What of a move, a close or a waking fails now, if anything does: the MAC, which goes quiet before anything else is
+    /// touched, or `behind` it, what the move is for.
+    fn unmoved(&mut self, behind: RetuneCause) -> Option<RetuneCause> {
+        let busy = self.parts.has(Part::Busy).then_some(RetuneCause::Mac);
+        let detuned = self.parts.has(Part::Detuned).then_some(behind);
+        let cause = busy.or(detuned)?;
+        self.parts.off(Part::Detuned);
+        // The radio does not run; its stop takes it down.
+        self.phase = Phase::RetuneFailed;
+        Some(cause)
+    }
+
+    /// Make the next retune fail, or the next close or waking: its channel is not tuned, or RF does not turn.
     pub const fn fail_retune(&mut self) {
         self.parts.on(Part::Detuned);
     }
@@ -2443,16 +2462,7 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
             self.waits(cx);
             return Ok(RetunePoll::Pending(retuning));
         }
-        // The MAC goes quiet before the channel is touched.
-        let busy = self.parts.has(Part::Busy).then_some(RetuneCause::Mac);
-        let detuned = self
-            .parts
-            .has(Part::Detuned)
-            .then_some(RetuneCause::Channel);
-        if let Some(cause) = busy.or(detuned) {
-            self.parts.off(Part::Detuned);
-            // The radio does not run; its stop takes it down.
-            self.phase = Phase::RetuneFailed;
+        if let Some(cause) = self.unmoved(RetuneCause::Channel) {
             return Err(RetuneFailure {
                 failed: self.key.retune_failed(retuning),
                 cause,
@@ -2460,6 +2470,64 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         }
         self.phase = Phase::Running;
         Ok(RetunePoll::Running(self.key.retuned(retuning)))
+    }
+
+    fn sleep(&mut self, running: Running<'id>, _now: Instant) -> Closing<'id> {
+        self.call();
+        self.gate_used();
+        self.phase = Phase::Closing;
+        self.key.close(running)
+    }
+
+    fn poll_sleep(
+        &mut self,
+        closing: Closing<'id>,
+        cx: &mut Context<'_>,
+        _now: Instant,
+    ) -> Result<ClosePoll<'id>, RetuneFailure<'id>> {
+        self.call();
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return Ok(ClosePoll::Pending(closing));
+        }
+        if let Some(cause) = self.unmoved(RetuneCause::Rf) {
+            return Err(RetuneFailure {
+                failed: self.key.close_failed(closing),
+                cause,
+            });
+        }
+        self.phase = Phase::Asleep;
+        self.program(Programmed::Rf(Switched::Off));
+        Ok(ClosePoll::Asleep(self.key.closed(closing)))
+    }
+
+    fn wake(&mut self, asleep: Asleep<'id>, _now: Instant) -> Waking<'id> {
+        self.call();
+        self.gate_used();
+        self.phase = Phase::Waking;
+        self.key.wake(asleep)
+    }
+
+    fn poll_wake(
+        &mut self,
+        waking: Waking<'id>,
+        cx: &mut Context<'_>,
+        _now: Instant,
+    ) -> Result<WakePoll<'id>, RetuneFailure<'id>> {
+        self.call();
+        if self.parts.has(Part::LifeHeld) {
+            self.waits(cx);
+            return Ok(WakePoll::Pending(waking));
+        }
+        if let Some(cause) = self.unmoved(RetuneCause::Rf) {
+            return Err(RetuneFailure {
+                failed: self.key.wake_failed(waking),
+                cause,
+            });
+        }
+        self.phase = Phase::Running;
+        self.program(Programmed::Rf(Switched::On));
+        Ok(WakePoll::Running(self.key.woken(waking)))
     }
 
     fn stop(&mut self, _right: &mut StopRight<'id>, from: StopFrom<'id>) -> Stopping<'id> {
@@ -2470,9 +2538,15 @@ impl<'id, L: Served, const PLACES: usize, R, Q: TxQueue, const BUFFERS: usize> R
         }
         self.due = None;
         self.left = match (self.has(Fault::StopTakesARunAlone), &from) {
-            (true, StopFrom::Starting(_) | StopFrom::Retuning(_) | StopFrom::RetuneFailed(_)) => {
-                Left::AsItWas
-            }
+            (
+                true,
+                StopFrom::Starting(_)
+                | StopFrom::Retuning(_)
+                | StopFrom::RetuneFailed(_)
+                | StopFrom::Closing(_)
+                | StopFrom::Asleep(_)
+                | StopFrom::Waking(_),
+            ) => Left::AsItWas,
             _ => Left::TakenDown,
         };
         self.phase = Phase::Stopping;

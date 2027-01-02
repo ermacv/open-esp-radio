@@ -170,7 +170,7 @@ impl Rules {
                     Radio::Runs,
                     "M1 a move beside another, or without a run"
                 );
-                if let Move::Station { .. } = to {
+                if let Move::Station { .. } | Move::Sleep { .. } = to {
                     if self.links {
                         let heard = Sleep::Told(FrameEnd::Delivered);
                         assert_eq!(self.sleep, heard, "M2 nobody heard that the station leaves");
@@ -199,7 +199,9 @@ impl Rules {
         let was = self.radio;
         self.radio = match ended {
             RadioAnswer::Started => Radio::Runs,
-            RadioAnswer::Moved { .. } | RadioAnswer::NotMoved(NotMoved::Stays(_)) => Radio::Runs,
+            RadioAnswer::Moved { .. }
+            | RadioAnswer::Slept { .. }
+            | RadioAnswer::NotMoved(NotMoved::Stays(_)) => Radio::Runs,
             RadioAnswer::NotStarted(_) | RadioAnswer::NotMoved(_) | RadioAnswer::Halted => {
                 Radio::Off
             }

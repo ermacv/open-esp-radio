@@ -277,6 +277,10 @@ lies between is the [machine that walks a move](../installation/README.md#a-move
 - **A wider channel of the same primary is no other place** (`Leaves::Widens`). The gate shuts for the retune, so a chain on
   the air ends first; behind it nobody is silent, a BSS of ours runs on, and what was laid for the stay goes. Links, numbers
   and agreements are as they were. How wide a frame goes from there on is the BSS's rules' to say (`BssData::widest`).
+- **A sleep is no other place either** (`Leaves::Sleep`): the radio stays on its channel with RF closed and the gate shut. A
+  radio with a BSS of ours does not sleep (`Stays::Listens`), for its clients send as they like. `Engine::waits` says whether
+  somebody waits for the air: data for the access point, in the network's storage or in the port, a reply, a question or a
+  frame of the station's, its word where it is, its stop, or a BSS of ours, one that starts during the sleep too. What is on the air does not wait: the shutting gate does for it.
 - **A stay has a name** (`Stay`), which is the engine's alone: what it wrote for one stay is over behind it.
 - **A BSS leaves its channel by its own word alone.** `Leaves::Bss` takes the `Announced` that its last
   switch ended with. An earlier one, one of a BSS that stopped, and a move for good without any are

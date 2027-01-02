@@ -14,8 +14,8 @@ use oer_ip_espressif_wifi_mac_block::events::{MacInterruptSeen, MacInterruptSeen
 /// What the record says of the ring's walk.
 pub use oer_ip_espressif_wifi_mac_receive_order::{Anomaly, LastLost, Stray};
 use oer_protocols_ieee80211_contracts_lower_mac::{
-    PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running, Signal, Starting,
-    StopFrom, StopRight, Stopped, Stopping, UnitsHome,
+    Asleep, Closing, PortKey, Released, Retired, RetuneFailed, Retuning, RoomsHome, Running,
+    Signal, Starting, StopFrom, StopRight, Stopped, Stopping, UnitsHome, Waking,
 };
 
 use oer_protocols_ieee80211_transmit_book::BuffersHome;
@@ -348,6 +348,36 @@ impl<'id> Rights<'id> {
     /// A retune failed.
     pub const fn retune_failed(&self, retuning: Retuning<'id>) -> RetuneFailed<'id> {
         self.key.retune_failed(retuning)
+    }
+
+    /// A close of RF began.
+    pub const fn close(&self, running: Running<'id>) -> Closing<'id> {
+        self.key.close(running)
+    }
+
+    /// RF is closed.
+    pub const fn closed(&self, closing: Closing<'id>) -> Asleep<'id> {
+        self.key.closed(closing)
+    }
+
+    /// A close failed.
+    pub const fn close_failed(&self, closing: Closing<'id>) -> RetuneFailed<'id> {
+        self.key.close_failed(closing)
+    }
+
+    /// A waking began.
+    pub const fn wake(&self, asleep: Asleep<'id>) -> Waking<'id> {
+        self.key.wake(asleep)
+    }
+
+    /// RF is open, and the radio on its channel.
+    pub const fn woken(&self, waking: Waking<'id>) -> Running<'id> {
+        self.key.woken(waking)
+    }
+
+    /// A waking failed.
+    pub const fn wake_failed(&self, waking: Waking<'id>) -> RetuneFailed<'id> {
+        self.key.wake_failed(waking)
     }
 
     /// A stop began.

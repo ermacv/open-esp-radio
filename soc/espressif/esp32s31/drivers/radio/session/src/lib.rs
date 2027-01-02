@@ -46,7 +46,8 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::client::{
     LendsRadio, MacAtRest, UnresetMac, WifiOff, WifiOn,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::link::{
-    Answers, Home, Lent, NeedsMac, NoRadio, RunLink, SessionLink, TuneFailed, Tuned,
+    Answers, Home, Lent, NeedsMac, NoRadio, RfFailed, RfGone, RfTo, RunLink, SessionLink,
+    TuneFailed, Tuned,
 };
 use oer_soc_espressif_esp32s31_drivers_radio_phy::owner::{Tracking, tracking_due};
 use oer_soc_espressif_esp32s31_drivers_radio_phy::record::ExhaustedWait;
@@ -115,10 +116,11 @@ pub struct With<'w, 's, T, P: RadioPlaces, O> {
 }
 
 /// The first thing that comes in a run: a question of the port's, or a pass.
-enum Next<H, R, C> {
+enum Next<H, R, C, F> {
     Home(H),
     Halted(R),
     Channel(C),
+    Rf(F),
     Pass,
 }
 
@@ -127,6 +129,8 @@ enum Next<H, R, C> {
 pub enum Turned<P: RadioPlaces> {
     /// A channel was tuned, or was not.
     Channel(Tuned),
+    /// RF was closed or woken, or was not.
+    Rf(RfGone),
     /// A tracking pass ran, and each child's outcome; or it failed, and the
     /// port was told that a stop is needed.
     Tracked(Result<PhyParamTrackingOutcome, PhyFault>),
@@ -172,6 +176,11 @@ pub struct PassFailed {
 enum Phase {
     /// The port has the MAC, and the PHY serves it.
     Lent,
+    /// The same, RF closed under the quiet MAC.
+    Asleep,
+    /// RF is open again, and the port asks its channel next. A pass that fell due meanwhile waits for that: it takes some
+    /// 20 ms, and the MAC is quiet till the channel's answer.
+    Woken,
     /// The MAC is halted: nothing of the run needs a tracked RF.
     Halted,
 }
@@ -228,7 +237,7 @@ impl Run {
     {
         let pass = match self.phase {
             Ok(Phase::Lent) => Some(next_pass(on.over().0, with)),
-            Ok(Phase::Halted) | Err(PhyFault) => None,
+            Ok(Phase::Asleep | Phase::Woken | Phase::Halted) | Err(PhyFault) => None,
         };
         // Before anything is taken, so that a turn let go here has taken
         // nothing: what is left of the sensor's wait behind its power-on or a
@@ -238,13 +247,14 @@ impl Run {
             pinned!(mut home = link.home.next());
             pinned!(mut halted = link.reset.next());
             pinned!(mut channel = link.channel.next());
+            pinned!(mut rf = link.rf.next());
             pinned!(mut due = async {
                 match pass {
                     Some(at) => with.timer.wait_until(at).await,
                     None => core::future::pending().await,
                 }
             });
-            // The first `Ready` ends the wait, and all four end with this block: none is polled
+            // The first `Ready` ends the wait, and all five end with this block: none is polled
             // after its end.
             poll_fn(|cx| {
                 if let Poll::Ready(home) = home.as_mut().poll(cx) {
@@ -256,6 +266,9 @@ impl Run {
                 if let Poll::Ready(channel) = channel.as_mut().poll(cx) {
                     return Poll::Ready(Next::Channel(channel));
                 }
+                if let Poll::Ready(rf) = rf.as_mut().poll(cx) {
+                    return Poll::Ready(Next::Rf(rf));
+                }
                 due.as_mut().poll(cx).map(|()| Next::Pass)
             })
             .await
@@ -264,7 +277,7 @@ impl Run {
             Next::Home(reply) => {
                 let (_, home) = reply.answer(|home| ((), home));
                 let (mac, after) = match (home, self.phase) {
-                    (Home::Ended(mac), Ok(Phase::Lent | Phase::Halted)) => (mac, After::Stays),
+                    (Home::Ended(mac), Ok(_)) => (mac, After::Stays),
                     (Home::Ended(mac), Err(PhyFault)) | (Home::NotReady(mac), _) => {
                         (mac, After::Ends)
                     }
@@ -272,7 +285,7 @@ impl Run {
                 Turned::Home(mac, after)
             }
             Next::Halted(reply) => {
-                if let Ok(Phase::Lent) = self.phase {
+                if let Ok(Phase::Lent | Phase::Asleep | Phase::Woken) = self.phase {
                     self.phase = Ok(Phase::Halted);
                 }
                 let width = width(on.over().0);
@@ -282,7 +295,7 @@ impl Run {
             Next::Channel(reply) => {
                 let channel = reply.question();
                 let tuned = match self.phase {
-                    Ok(Phase::Lent | Phase::Halted) => tune(
+                    Ok(Phase::Lent | Phase::Asleep | Phase::Woken | Phase::Halted) => tune(
                         on.over_and_bus(),
                         phy_channel(channel),
                         settled,
@@ -296,9 +309,29 @@ impl Run {
                 if tuned.is_err() {
                     // The port ends the run on this answer.
                     self.phase = Err(PhyFault);
+                } else if let Ok(Phase::Woken) = self.phase {
+                    self.phase = Ok(Phase::Lent);
+                } else {
+                    // The phase stands.
                 }
                 reply.give(tuned);
                 Turned::Channel(tuned)
+            }
+            Next::Rf(reply) => {
+                let to = reply.question();
+                let gone = match (self.phase, to) {
+                    (Ok(Phase::Lent), RfTo::Close) => close(on.over().0, settled),
+                    (Ok(Phase::Asleep), RfTo::Wake) => wake(on.over().0),
+                    // Nothing more is asked of a PHY that failed, and the port asks no other order.
+                    _ => Err(PhyFault),
+                };
+                self.phase = gone.map(|()| match to {
+                    RfTo::Close => Phase::Asleep,
+                    RfTo::Wake => Phase::Woken,
+                });
+                let gone = gone.map_err(|PhyFault| RfFailed);
+                reply.give(gone);
+                Turned::Rf(gone)
             }
             Next::Pass => {
                 // Let go in the middle, a pass is due still.
@@ -421,6 +454,35 @@ where
         wifi,
     )?;
     Ok(outcome)
+}
+
+/// RF closed under the quiet MAC. The sensor stays powered, and its next reading needs no wait.
+fn close<T, P>(
+    phy: &mut Phy<'_, '_, T, P>,
+    sensor: Settled<'_, '_, SensorSupply<P>, T>,
+) -> Result<(), PhyFault>
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlaces,
+{
+    let Rf::Open(open) = phy.rf() else {
+        return Err(PhyFault);
+    };
+    let _closed = open.close(sensor)?;
+    Ok(())
+}
+
+/// RF open again, on the channel that it was closed on.
+fn wake<T, P>(phy: &mut Phy<'_, '_, T, P>) -> Result<(), PhyFault>
+where
+    T: Timer + SettleCounter + WaitTally,
+    P: RadioPlaces,
+{
+    let Rf::Closed(closed) = phy.rf() else {
+        return Err(PhyFault);
+    };
+    let _open = closed.wake()?;
+    Ok(())
 }
 
 /// The channel tuned, and the PHY's cap on the powers there. The MAC is quiet, or its core not

@@ -120,6 +120,10 @@ pub enum RadioAnswer {
     Moved {
         next_beacon: Option<Instant>,
     },
+    /// The radio slept, and its gate is open again since `open`.
+    Slept {
+        open: Instant,
+    },
     NotMoved(NotMoved),
     /// The radio is stopped.
     Halted,
@@ -427,9 +431,10 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
                         next_beacon,
                         stands,
                     } => (stands, RadioAnswer::Moved { next_beacon }),
+                    MoveEnd::Slept { open, stands } => (stands, RadioAnswer::Slept { open }),
                     MoveEnd::GivenUp(permit) => {
                         let then = Some((asks, failed(Unreached::Interrupted)));
-                        return self.falls(runs, then, running(permit), up);
+                        return self.falls(runs, then, Permit::Live(permit), up);
                     }
                     MoveEnd::Failed(why, permit) => {
                         return self.falls(runs, Some((asks, failed(why))), permit, up);
@@ -446,7 +451,11 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
                         stands: Stands { permit, .. },
                         ..
                     }
-                    | MoveEnd::GivenUp(permit) => running(permit),
+                    | MoveEnd::Slept {
+                        stands: Stands { permit, .. },
+                        ..
+                    } => running(permit),
+                    MoveEnd::GivenUp(permit) => Permit::Live(permit),
                     MoveEnd::Failed(_, permit) => permit,
                 };
                 self.falls(runs, then, permit, up)
@@ -477,7 +486,7 @@ impl<'id, C: Copy, T> Keeper<'id, C, T> {
         up: &mut impl FnMut(T, RadioEndWord),
     ) -> Does<'id, C> {
         self.at = match permit {
-            Permit::Live(permit @ Live::Running(_)) => {
+            Permit::Live(permit @ (Live::Running(_) | Live::Asleep(_))) => {
                 self.at = At::Falls { runs, then };
                 return Does::Ask(Request::halt(permit, None));
             }

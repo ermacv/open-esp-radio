@@ -1,5 +1,31 @@
-environment states visited: 489; machine states: 27; ways of a step: 150; the longest step asks 3
+environment states visited: 519; machine states: 30; ways of a step: 198; the longest step asks 3
 dead ends: 0
+| asleep | - | halt | stopped, ok | stopped | stop_data, stop, rest, ok/halted | wake |
+| asleep | - | halt | stopped, pending | stopping | stop_data, stop | wake |
+| asleep | - | needs_stop | stopped, ok | stopped | interrupted, stop_data, stop, rest | wake |
+| asleep | - | needs_stop | stopped, pending | stopping | interrupted, stop_data, stop | wake |
+| asleep | - | network_stopped | — | asleep | — | wake |
+| asleep | - | release_stays | stopped, ok | stopped | end_binding, stop_data, stop, rest, end_tokens | wake |
+| asleep | - | release_stays | stopped, pending | stopping | end_binding, stop_data, stop | wake |
+| asleep | - | release_stops | stopped, ok | stopped | stop_network, end_binding, stop_data, stop, rest, end_tokens | wake |
+| asleep | - | release_stops | stopped, pending | stopping | stop_network, end_binding, stop_data, stop | wake |
+| asleep | - | turn | — | asleep | — | wake |
+| asleep | - | wake | failed, stopped, ok | stopped | wake, err/start_refused, stop_data, stop, rest | wake |
+| asleep | - | wake | failed, stopped, pending | stopping | wake, err/start_refused, stop_data, stop | wake |
+| asleep | - | wake | pending | waking | wake | wake |
+| asleep | - | wake | woken | running | wake, ok/started | wake |
+| closing | close | deadline | stopped, ok | stopped | err/deadline, stop_data, stop, rest | wake |
+| closing | close | deadline | stopped, pending | stopping | err/deadline, stop_data, stop | wake |
+| closing | close | needs_stop | stopped, ok | stopped | err/interrupted, stop_data, stop, rest | wake |
+| closing | close | needs_stop | stopped, pending | stopping | err/interrupted, stop_data, stop | wake |
+| closing | close | network_stopped | closed | asleep | close, ok/asleep | wake |
+| closing | close | network_stopped | failed, stopped, ok | stopped | close, err/start_refused, stop_data, stop, rest | wake |
+| closing | close | network_stopped | failed, stopped, pending | stopping | close, err/start_refused, stop_data, stop | wake |
+| closing | close | network_stopped | pending | closing | close | wake |
+| closing | close | turn | closed | asleep | close, ok/asleep | wake |
+| closing | close | turn | failed, stopped, ok | stopped | close, err/start_refused, stop_data, stop, rest | wake |
+| closing | close | turn | failed, stopped, pending | stopping | close, err/start_refused, stop_data, stop | wake |
+| closing | close | turn | pending | closing | close | wake |
 | released | - | network_stopped | — | released | — | wake |
 | released | - | turn | — | released | — | wake |
 | retired | - | network_stopped | — | retired | — | wake |
@@ -24,6 +50,10 @@ dead ends: 0
 | retuning | run | turn | failed, stopped, pending | stopping | retune, err/start_refused, stop_data, stop | wake |
 | retuning | run | turn | pending | retuning | retune | wake |
 | retuning | run | turn | retuned | running | retune, ok/started | wake |
+| running | - | close | closed | asleep | close, ok/asleep | wake |
+| running | - | close | failed, stopped, ok | stopped | close, err/start_refused, stop_data, stop, rest | wake |
+| running | - | close | failed, stopped, pending | stopping | close, err/start_refused, stop_data, stop | wake |
+| running | - | close | pending | closing | close | wake |
 | running | - | halt | stopped, ok | stopped | stop_data, stop, rest, ok/halted | wake |
 | running | - | halt | stopped, pending | stopping | stop_data, stop | wake |
 | running | - | needs_stop | stopped, ok | stopped | interrupted, stop_data, stop, rest | wake |
@@ -48,6 +78,7 @@ dead ends: 0
 | starting | run | turn | pending | starting | start | wake |
 | starting | run | turn | refused | stopped | start, err/start_refused | wake |
 | starting | run | turn | started | running | start, ok/started | wake |
+| stopped | - | close | — | stopped | err/interrupted | wake |
 | stopped | - | halt | — | stopped | ok/halted | wake |
 | stopped | - | network_stopped | — | stopped | — | wake |
 | stopped | - | release_stays | — | stopped | end_binding | wake |
@@ -66,6 +97,7 @@ dead ends: 0
 | stopped | - | run | started | running | start, ok/started | wake |
 | stopped | - | tokens_ended | — | stopped | — | wake |
 | stopped | - | turn | — | stopped | — | wake |
+| stopped | - | wake | — | stopped | err/interrupted | wake |
 | stopped | release_stays | deadline | — | stopped | err/deadline | wake |
 | stopped | release_stays | network_stopped | — | stopped | — | wake |
 | stopped | release_stays | network_stopped | home, ok | retired | memory_home, retire | round |
@@ -138,6 +170,8 @@ dead ends: 0
 | stopping | run | turn | ok, refused | stopped | stop, rest, start, err/start_refused | wake |
 | stopping | run | turn | ok, started | running | stop, rest, start, ok/started | wake |
 | stopping | run | turn | pending | stopping | stop | wake |
+| stopping | service | close | ok | stopped | err/interrupted, stop, rest | wake |
+| stopping | service | close | pending | stopping | err/interrupted, stop | wake |
 | stopping | service | halt | ok | stopped | stop, rest, ok/halted | wake |
 | stopping | service | halt | pending | stopping | stop | wake |
 | stopping | service | network_stopped | ok | stopped | stop, rest | wake |
@@ -150,3 +184,17 @@ dead ends: 0
 | stopping | service | retune | pending | stopping | err/interrupted, stop | wake |
 | stopping | service | turn | ok | stopped | stop, rest | wake |
 | stopping | service | turn | pending | stopping | stop | wake |
+| stopping | service | wake | ok | stopped | err/interrupted, stop, rest | wake |
+| stopping | service | wake | pending | stopping | err/interrupted, stop | wake |
+| waking | wake | deadline | stopped, ok | stopped | err/deadline, stop_data, stop, rest | wake |
+| waking | wake | deadline | stopped, pending | stopping | err/deadline, stop_data, stop | wake |
+| waking | wake | needs_stop | stopped, ok | stopped | err/interrupted, stop_data, stop, rest | wake |
+| waking | wake | needs_stop | stopped, pending | stopping | err/interrupted, stop_data, stop | wake |
+| waking | wake | network_stopped | failed, stopped, ok | stopped | wake, err/start_refused, stop_data, stop, rest | wake |
+| waking | wake | network_stopped | failed, stopped, pending | stopping | wake, err/start_refused, stop_data, stop | wake |
+| waking | wake | network_stopped | pending | waking | wake | wake |
+| waking | wake | network_stopped | woken | running | wake, ok/started | wake |
+| waking | wake | turn | failed, stopped, ok | stopped | wake, err/start_refused, stop_data, stop, rest | wake |
+| waking | wake | turn | failed, stopped, pending | stopping | wake, err/start_refused, stop_data, stop | wake |
+| waking | wake | turn | pending | waking | wake | wake |
+| waking | wake | turn | woken | running | wake, ok/started | wake |

@@ -64,8 +64,10 @@ or build dependency turns that on (`oer-tools-test-layers`,
 | --- | --- | --- | --- |
 | `Stopped` | the install, a confirmed stop, a failed start | the installation machine | `start`, `retire` |
 | `Starting`, `Retuning`, `Stopping` | `start`, `retune`, `stop` | the machine | their polls |
-| `RetuneFailed` | a failed retune (`RetuneFailure`, the retune poll's error) | the machine | `stop` |
-| `Running` | a confirmed start or retune | the machine | `retune`, `stop`; lent to `ShutGate::open` and to what makes the data flow |
+| `Closing`, `Waking` | `sleep`, `wake` | the machine | their polls, `stop` |
+| `Asleep` | a confirmed sleep | the machine | `wake`, `stop` |
+| `RetuneFailed` | a failed retune, sleep or waking (`RetuneFailure`, the error of their polls) | the machine | `stop` |
+| `Running` | a confirmed start, retune or waking | the machine | `retune`, `sleep`, `stop`; lent to `ShutGate::open` and to what makes the data flow |
 | `StopRight` | the install | the machine, lent to a stop | `release` |
 | `Retired` | `retire`, with `Stopped` and `UnitsHome` | the machine | the engine's end, `TransmitGate::rooms_home` |
 | `RoomsHome` | the installation's one gate, which its engine holds, of `Retired` | who releases | `release` |
@@ -152,14 +154,14 @@ place at rest writes only its own state.
 
 `RadioPort` (module `life`): `start(stopped, channel, now)` and
 `poll_start`, `retune(running, channel, now)` and
-`poll_retune`, `stop(&mut StopRight, from)` and `poll_stop`,
+`poll_retune`, `sleep(running, now)` and `poll_sleep`, `wake(asleep, now)` and `poll_wake`, `stop(&mut StopRight, from)` and `poll_stop`,
 `poll_units_home`, `retire(stopped, units)` and
-`release(rooms, right)`. The two polls answer `Result`: a start that
+`release(rooms, right)`. The polls but the stop's answer `Result`: a start that
 fails is its error, `StartFailed` (the radio stopped and its
 `StartFailure`); a retune that fails is its error, `RetuneFailure` (the
 radio opened and untuned, `RetuneFailed`, and its `RetuneCause`), which only a stop
 leaves. Each cause names the level that failed: of a start the radio, the MAC or the channel; of a
-retune the MAC, which did not go quiet, or the channel. A stop always ends in `Stopped`, with what the hardware held of
+retune the MAC, which did not go quiet, or the channel; of a sleep and a waking RF besides. A stop always ends in `Stopped`, with what the hardware held of
 every interface ended: its pairwise and group keys, its receive agreements
 and its receive rule cleared, the gate shut and what was on the air ended.
 `poll_units_home` answers once every unit the network held is home, and every
@@ -168,11 +170,17 @@ the data, so whoever polls it lets the engine take them first.
 The data's stop writes none of these ends: each place writes its rest by
 the radio's `Stopped`.
 
-A run is one value, `Running`, which a confirmed start or retune makes and nothing else does
+A run is one value, `Running`, which a confirmed start, retune or waking makes and nothing else does
 (`tests/ui/forged_right.rs`, `copied_running.rs`). A stop and a retune take it. Lent, it is the proof
 that opens the gate and lets the data flow, so nobody but its one holder, the installation machine, can
 say that the radio runs. A retune is asked under the shut gate: it begins with the gate shut, and until
 it ends there is no `Running` to open the gate by. There is no restart.
+
+**A radio that sleeps** has RF closed and holds all else: its channel, its keys, its agreements, its rules, its values, and a
+TSF of ours. `sleep` is asked under the shut gate like a retune and gives `Asleep`, which is no `Running`: nothing goes and
+nothing is heard until it woke, and by the type nobody opens the gate meanwhile. `wake` names no channel, since the port knows
+its own. What an operation of the other traits writes while the radio sleeps (a key, an agreement, a receive rule, a value) is
+the MAC's and holds behind the waking; none of them needs RF. What the ring holds from before is read as ever.
 
 Between the retirement and the release the engine ends: it gives back every room that crossed to it
 with a command (a key's, a link's, a BSS's), and its gate makes `RoomsHome` of `Retired`, which the
