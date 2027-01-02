@@ -269,6 +269,45 @@ fn a_client_that_does_not_answer_leaves_and_the_key_changes() {
     assert_eq!(bench.at(now + BEHIND), "1: protected g1 #4");
 }
 
+/// A client that slept for all the time of its message missed no attempt: it is told again, as if for the first time, however
+/// often that is.
+#[test]
+fn a_message_that_never_went_was_no_attempt() {
+    let mut slot = MaybeUninit::uninit();
+    let (mut bench, [mut gone, mut sleeper]) = with::<2>(&mut slot, Client::new);
+    bench.leaves(&mut gone, 0);
+    assert_eq!(bench.at(BEHIND), "1: protected g1 #3");
+    // Its Listen Interval is ten beacons of 100 time units.
+    let waits = POLICY
+        .frame
+        .get()
+        .saturating_add(Duration::from_micros(10 * 100 * 1024));
+    assert_eq!(bench.order.unwrap().until, at(BEHIND).saturating_add(waits));
+    for counter in 4..12 {
+        bench.now += waits.as_micros();
+        let over = FrameEnd::NotSent(Unsent::Over);
+        assert_eq!(bench.end_of(1, over), format!("1: protected g1 #{counter}"));
+    }
+    bench.end_of(1, Delivered);
+    assert_eq!(
+        bench.hears(&sleeper.group_answer(11)).1,
+        "the group goes under 2"
+    );
+}
+
+/// Two clients are told at once, and who joins meanwhile has a block.
+#[test]
+fn who_is_told_leaves_blocks_for_who_joins() {
+    let mut slot = MaybeUninit::uninit();
+    let (mut bench, _clients) = with::<CLIENTS>(&mut slot, Client::new);
+    let every = bench.ap.poll_deadline().unwrap();
+    assert!(every < at(DAY));
+    bench.heard = DAY;
+    bench.verified = DAY;
+    assert_eq!(bench.at(DAY), "0: protected g1 #3, 1: protected g1 #3");
+    assert_eq!(bench.end_of(1, NotAcknowledged), "2: protected g1 #3");
+}
+
 /// The answer to any transmission of the message counts. One in the open, of a counter that none had, or forged, does not.
 #[test]
 fn an_answer_to_an_earlier_repeat_counts_and_a_wrong_one_does_not() {

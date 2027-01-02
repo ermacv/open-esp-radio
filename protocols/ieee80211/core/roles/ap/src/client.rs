@@ -24,7 +24,7 @@ use oer_portable_values_bounded::Index;
 use oer_protocols_ieee802_wire::IndividualAddress;
 use oer_protocols_ieee80211_contracts_lower_mac::{LinkMetric, Width};
 use oer_protocols_ieee80211_core_datapath::engine::{
-    ClientReading, Done, FrameEnd, LastHeard, Then, Watched,
+    ClientReading, Done, FrameEnd, LastHeard, Then, Unsent, Watched,
 };
 use oer_protocols_ieee80211_core_datapath::plane::LinkRates;
 use oer_protocols_ieee80211_core_security_rsn::authenticator::{
@@ -413,6 +413,14 @@ pub(crate) enum Numbers {
     Unsettled,
     /// The engine says it.
     Engines,
+}
+
+/// How the clients may be told of the group's newest key at a step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Telling {
+    pub numbers: Numbers,
+    /// Whether another client may be: its message lies in the engine with a block until a client that sleeps wakes.
+    pub another: Lies,
 }
 
 /// Who has a client's pairwise key.
@@ -1093,6 +1101,22 @@ impl Place {
         }
     }
 
+    /// Whether the client is being told of the group's newest key: its message is on its way, or its number is.
+    pub const fn is_told(&self) -> bool {
+        matches!(
+            self.client,
+            Client::Authorized(Authorized {
+                group: Some(OfGroup {
+                    told: ToldOfGroup::Hears(
+                        Exchanging::Asked(_) | Exchanging::Numbered(..) | Exchanging::Out(_)
+                    ),
+                    ..
+                }),
+                ..
+            })
+        )
+    }
+
     /// There is a newer key of the group's than the client was told of: it is told from here on. One whose handshake runs is
     /// told once its port is open.
     pub const fn renews(&mut self) {
@@ -1312,12 +1336,12 @@ impl Place {
     }
 
     /// What the settled client owes at `now` and to whom, as far as it is `ready`; `None` while it
-    /// waits. `numbers` says where the packet number of the group's newest key is from.
+    /// waits. `telling` is of the group's newest key.
     pub fn owes(
         &mut self,
         now: Instant,
         ready: Ready,
-        numbers: Numbers,
+        telling: Telling,
     ) -> Option<(IndividualAddress, Owes<'_>)> {
         let Self { client, .. } = self;
         let address = client.peer()?.address;
@@ -1345,7 +1369,7 @@ impl Place {
                     Some(Owes::Message1(message, sending))
                 }
                 (Exchanging::Send(attempt), RsnApMessage::Message3(_))
-                    if ready.on_link() && numbers != Numbers::Unsettled =>
+                    if ready.on_link() && telling.numbers != Numbers::Unsettled =>
                 {
                     Some(Owes::Read(Read::Handshaking(step, attempt)))
                 }
@@ -1366,7 +1390,7 @@ impl Place {
                     _,
                 ) => None,
             },
-            Client::Authorized(ref mut client) => client.owes(now, ready, numbers),
+            Client::Authorized(ref mut client) => client.owes(now, ready, telling),
             Client::Leaving(Leaving { ref mut step, .. }) => match *step {
                 Leave::Unlink => ready.word().then_some(Owes::Unlink(EndLink::Leaving(step))),
                 Leave::Say(farewell, under) => {
@@ -1473,6 +1497,11 @@ impl Place {
                 };
                 let reached = match end {
                     FrameEnd::Delivered => Reached::Yes,
+                    // It never went: its client slept for all its time. No attempt was missed, and it goes again.
+                    FrameEnd::NotSent(Unsent::Over) => {
+                        *told = ToldOfGroup::Hears(Exchanging::Send(attempt));
+                        return;
+                    }
                     FrameEnd::NotAcknowledged | FrameEnd::NotSent(_) => Reached::No,
                 };
                 let until = now.saturating_add(window(attempt, reached, policy));
@@ -1845,8 +1874,11 @@ enum GroupGoes {
 
 impl OfGroup {
     /// What goes now of the exchange, if anything does.
-    const fn goes(&self, numbers: Numbers) -> Option<(Attempt, GroupGoes)> {
-        match (self.told, numbers) {
+    const fn goes(&self, telling: Telling) -> Option<(Attempt, GroupGoes)> {
+        if matches!(self.told, ToldOfGroup::Hears(Exchanging::Send(_))) && !telling.another.here() {
+            return None;
+        }
+        match (self.told, telling.numbers) {
             (ToldOfGroup::Hears(Exchanging::Send(attempt)), Numbers::None) => {
                 Some((attempt, GroupGoes::Message(CcmpPacketNumber::ZERO)))
             }
@@ -1916,7 +1948,7 @@ impl Authorized {
     }
 
     /// See [`Place::owes`].
-    fn owes(&mut self, now: Instant, ready: Ready, numbers: Numbers) -> Option<Owes<'_>> {
+    fn owes(&mut self, now: Instant, ready: Ready, telling: Telling) -> Option<Owes<'_>> {
         match self.announced {
             Announced::Nobody => {
                 return ready
@@ -1936,7 +1968,7 @@ impl Authorized {
         }
         let negotiates = self.may_negotiate(ready);
         let asked = self.reading == Reading::Asked;
-        let goes = self.group.as_ref().and_then(|group| group.goes(numbers));
+        let goes = self.group.as_ref().and_then(|group| group.goes(telling));
         if let Some((attempt, goes)) = goes
             && ready.on_link()
             && !(asked && matches!(goes, GroupGoes::Question))

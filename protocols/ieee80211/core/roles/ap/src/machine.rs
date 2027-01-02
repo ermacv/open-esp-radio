@@ -51,9 +51,9 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
 use oer_protocols_ieee80211_core_datapath::AggregateRetry;
 use oer_protocols_ieee80211_core_datapath::engine::{
     BssCommand, BssEnd, BssFacts, BssSays, BssSwitch, Client as DataClient, ClientCommand,
-    ClientEnd, Done, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, NewKey, NotStarted,
-    QueryCommand, QueryEnd, QueryWord, Question, SaysHow, Switches, Then, Unsent, WatchCommand,
-    WatchEnd,
+    ClientEnd, Done, FrameClass, FrameEnd, FrameGoes, FrameOrder, FrameTo, GIVEN_FRAMES, NewKey,
+    NotStarted, QueryCommand, QueryEnd, QueryWord, Question, SaysHow, Switches, Then, Unsent,
+    WatchCommand, WatchEnd,
 };
 use oer_protocols_ieee80211_core_datapath::plane::{BssData, ClientLink, HtLimits, PeerLink};
 use oer_protocols_ieee80211_core_security_rsn::{
@@ -110,8 +110,8 @@ use oer_protocols_ieee80211_wire::tsf::BeaconInterval;
 
 use crate::client::protection::{NoUse, OwedSaQuery, Passage, SendSaQuery};
 use crate::client::{
-    Answer, Authenticated, Authorized, Client, EapolRefused, Ended, Knows, Numbers, Owes, Pairwise,
-    Peer, Place, Proof, Sending, Settles, Under,
+    Answer, Authenticated, Authorized, Client, EapolRefused, Ended, Knows, Lies, Numbers, Owes,
+    Pairwise, Peer, Place, Proof, Sending, Settles, Telling, Under,
 };
 pub use crate::client::{ApLeaveCause, ClientFacts, ClientFormat};
 use crate::policy::{ApPolicy, ClientAgreements};
@@ -1594,6 +1594,15 @@ impl<
         let group = serves.and_then(|serves| serves.group);
         // Of a network without the keys nothing is settled.
         let numbers = group.map_or(Numbers::Engines, |group| group.numbers);
+        let told = places.iter().filter(|place| place.is_told()).count();
+        let telling = Telling {
+            numbers,
+            another: if told < TOLD_AT_ONCE {
+                Lies::Here
+            } else {
+                Lies::Away
+            },
+        };
         let mut desk = Desk {
             config,
             rate: air.channel.rate(),
@@ -1603,7 +1612,7 @@ impl<
         for client in Index::every() {
             let ready = desk.courier.ready(client);
             let place = client.slot(places);
-            if let Some((address, owes)) = place.owes(now, ready, numbers) {
+            if let Some((address, owes)) = place.owes(now, ready, telling) {
                 let step = ClientStep {
                     client,
                     address,
@@ -1653,6 +1662,12 @@ impl<
         Owed::Nothing
     }
 }
+
+/// How many blocks are left for who joins while clients are told of the group's key: a client that sleeps may keep a message
+/// waiting for its whole Listen Interval.
+const LEFT_TO_JOIN: usize = 2;
+/// How many clients are told of it at once.
+const TOLD_AT_ONCE: usize = GIVEN_FRAMES - LEFT_TO_JOIN;
 
 /// What became of the clients at `places` since this was asked last, and whether the engine may change the group's key as far as they go.
 fn of_clients<const CLIENTS: usize>(places: &mut [Occupied<'_, Place>; CLIENTS]) -> (Ended, Knows) {
@@ -1977,6 +1992,10 @@ impl<const CLIENTS: usize> ClientStep<'_, CLIENTS> {
                 end.went();
                 Owed::word(desk.courier.unlink(client))
             }
+            // DEPARTURE: IEEE Std 802.11-2024, 11.2.3.6 has an access point keep a bufferable frame for a client that
+            // sleeps, and 11.2.2 has a Deauthentication and a Disassociation among those. Ours go at once, whether the
+            // client sleeps. Of a network that stops that is by the owner's word: to wait would make each stop as long as
+            // a sleep. One to a single client alone is to wait, and does not yet.
             Owes::Farewell(farewell) => {
                 let says = (farewell.kind, farewell.reason, farewell.under);
                 match desk.farewell(client, address, says) {

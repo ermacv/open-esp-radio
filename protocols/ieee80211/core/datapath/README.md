@@ -1066,6 +1066,10 @@ from then on it has one end, which brings the ticket back.
 - **A question waits for a client that sleeps** until its time. An SA Query Request and a DELBA are said by the
   beacon and brought by a poll. An ADDBA Request serves nobody that sleeps: it waits for the waking, and until then
   its TID's data goes, by polls too.
+- **A frame of EAPOL waits for a client that sleeps** as its data does, for it is an MSDU and lies among them: the beacon
+  says so, and a poll or the waking brings it (IEEE Std 802.11-2024, 11.2.3.6). The controller says nothing of that and
+  gives the time alone, by which the frame ends; its block waits with it, and is not taken for the network's want of
+  buffers. On a link that is held it goes: a handshake is what opens that.
 - **A frame has a place, and not its client**: the controller has as many tickets of frames as blocks,
   so two clients' frames lie beside each other, and each ends by its own fate and its own time. One
   that is over behind another in the interface's list is given up there, as behind data.

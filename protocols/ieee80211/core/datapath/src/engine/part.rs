@@ -454,8 +454,12 @@ pub trait Parts<
     /// What of `peer`'s data goes now.
     fn goes(&self, peer: Peer<PEERS>) -> Goes;
 
-    /// Put the queues behind whose data a controller has a frame that waits into `into`, which seldom has one.
+    /// Put the queues behind whose data a controller has a frame that goes, whether that data does, into `into`, which
+    /// seldom has one.
     fn gives(&self, into: &mut QueueSet<PEERS>);
+
+    /// The same of a frame that waits, for whatever it does.
+    fn given(&self, into: &mut QueueSet<PEERS>);
 
     /// Whether a reply of a receive agreement or our SA Query Request waits for `peer`, owed or laid
     /// and not on the air.
@@ -1591,6 +1595,10 @@ where
         self.0.gives(into);
     }
 
+    fn given(&self, into: &mut QueueSet<1>) {
+        self.0.given_waits(into);
+    }
+
     fn keep(&mut self, _peer: Peer<1>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
         self.1.keep(room)
     }
@@ -1783,6 +1791,10 @@ where
 
     fn gives(&self, into: &mut QueueSet<PEERS>) {
         self.0.gives(into);
+    }
+
+    fn given(&self, into: &mut QueueSet<PEERS>) {
+        self.0.given_waits(into);
     }
 
     fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
@@ -2046,6 +2058,11 @@ where
     fn gives(&self, into: &mut QueueSet<PEERS>) {
         self.0.gives(into);
         self.1.gives(into);
+    }
+
+    fn given(&self, into: &mut QueueSet<PEERS>) {
+        self.0.given_waits(into);
+        self.1.given_waits(into);
     }
 
     fn keep(&mut self, peer: Peer<PEERS>, room: EmptyKeyRoom) -> Option<EmptyKeyRoom> {
@@ -3527,8 +3544,18 @@ impl<
         }
     }
 
-    /// The queues behind whose data a frame of the controller's waits, but while a key of their
-    /// peer is being written.
+    /// The queues behind whose data a frame of the controller's waits.
+    fn given_waits<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
+        for lane in self.given.lines().iter().filter_map(Line::waits) {
+            if let Lane::Tid(peer, tid) = lane {
+                into.insert(Self::peer_at(peer).queue(tid).id());
+            }
+        }
+    }
+
+    /// Those of them that go whether their data does: on a link that is held, but not while a key of their peer is being
+    /// written. Of a client that sleeps none: the frame is an MSDU, which is kept for it as its data is, the beacon says
+    /// so, and a poll or the waking brings it (IEEE Std 802.11-2024, 11.2.3.6).
     fn gives<const PEERS: usize>(&self, into: &mut QueueSet<PEERS>) {
         if self.radio.air != Air::Here || self.is_silent() || self.plane.is_quiet() {
             return;
@@ -3536,7 +3563,7 @@ impl<
         for lane in self.given.lines().iter().filter_map(Line::waits) {
             if let Lane::Tid(peer, tid) = lane {
                 let peer = Self::peer_at(peer);
-                if self.keys.place(peer.index()).is() != KeyIs::Writing {
+                if self.keys.place(peer.index()).is() != KeyIs::Writing && !self.sleeps(peer) {
                     into.insert(peer.queue(tid).id());
                 }
             }
