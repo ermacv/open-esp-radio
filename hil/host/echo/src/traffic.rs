@@ -285,28 +285,51 @@ impl Echoes {
     }
 }
 
-/// The stream that the device gives over one connection to its `port`, to its end: its octets, and how long it took.
-pub fn read_stream((address, port): (Ipv4Addr, u16)) -> Result<(u64, Duration), Failure> {
+/// A stream as this host had it.
+#[derive(Clone, Copy, Debug)]
+pub struct Flowed {
+    pub octets: u64,
+    pub whole: Duration,
+    /// How long after the first octet the first [`MEGABYTE`] was here, of one that this host read.
+    pub first_megabyte: Option<Duration>,
+}
+
+/// What a short stream has, a picture or a page: how long it takes is how a stream begins.
+const MEGABYTE: u64 = 1_000_000;
+
+/// The stream that the device gives over one connection to its `port`, to its end.
+pub fn read_stream((address, port): (Ipv4Addr, u16)) -> Result<Flowed, Failure> {
     let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, port)), STEP)
         .map_err(io("the connection"))?;
     stream
         .set_read_timeout(Some(STEP))
         .map_err(io("the connection"))?;
     let (begun, mut octets, mut heard) = (Instant::now(), 0_u64, vec![0; 64 * 1_024]);
+    let (mut first, mut first_megabyte) = (begun, None);
     loop {
         match stream.read(&mut heard).map_err(io("the stream"))? {
-            0 => return Ok((octets, begun.elapsed())),
-            more => octets = octets.saturating_add(u64::try_from(more).unwrap_or(0)),
+            0 => {
+                return Ok(Flowed {
+                    octets,
+                    whole: begun.elapsed(),
+                    first_megabyte,
+                });
+            }
+            more => {
+                if octets == 0 {
+                    first = Instant::now();
+                }
+                octets = octets.saturating_add(u64::try_from(more).unwrap_or(0));
+            }
+        }
+        if first_megabyte.is_none() && octets >= MEGABYTE {
+            first_megabyte = Some(first.elapsed());
         }
     }
 }
 
-/// A stream to the device over one connection to its `port` for `whole`, as fast as it takes it, to the device's own end: its octets,
-/// and how long it took.
-pub fn write_stream(
-    (address, port): (Ipv4Addr, u16),
-    whole: Duration,
-) -> Result<(u64, Duration), Failure> {
+/// A stream to the device over one connection to its `port` for `whole`, as fast as it takes it, to the device's own end.
+pub fn write_stream((address, port): (Ipv4Addr, u16), whole: Duration) -> Result<Flowed, Failure> {
     const PART: usize = 16 * 1_024;
     let mut stream = TcpStream::connect_timeout(&SocketAddr::from((address, port)), STEP)
         .map_err(io("the connection"))?;
@@ -324,7 +347,11 @@ pub fn write_stream(
         .map_err(io("the stream's end"))?;
     // The device ends its own behind all of ours.
     while stream.read(&mut [0; 16]).map_err(io("the stream's end"))? != 0 {}
-    Ok((octets, begun.elapsed()))
+    Ok(Flowed {
+        octets,
+        whole: begun.elapsed(),
+        first_megabyte: None,
+    })
 }
 
 /// `offered` bits a second for `whole` over one connection, which the device sends back: the octets that went and
