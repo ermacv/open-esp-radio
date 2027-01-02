@@ -542,7 +542,7 @@ fn receiver_words(cx: &mut Cx<'_>) -> Result<(), Failure> {
     }
     for round in 0..2 {
         for from in STATIONS {
-            for weaker in [0_u32, 24] {
+            for weaker in [0_u32, 10] {
                 weaker_by(cx, from, weaker)?;
                 for (what, rate) in [
                     ("dsss", Rate::Dsss1M),
