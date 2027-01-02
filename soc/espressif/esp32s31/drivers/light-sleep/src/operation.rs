@@ -7,14 +7,16 @@ use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_drivers_baseband_pll as baseband_pll;
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_drivers_cpu_clock::{CpuClockDevices, CpuClockFailure};
-use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast::LpFastClock;
+use oer_soc_espressif_esp32s31_drivers_cpu_clock::{
+    Back, CpuClockDevices, CpuClockFailure, OnCrystal,
+};
+use oer_soc_espressif_esp32s31_drivers_lp_clocks::fast::{LpFastClock, RcFast};
 use oer_soc_espressif_esp32s31_drivers_psram::PsramStartFailure;
 use oer_soc_espressif_esp32s31_hal::{
     peripherals::system_timer::Enables,
     power::sleep::{Depth, Sleep, SleepRegisters, SlowWaits},
     system::{
-        boot::{BOOT_BUDGET, BootClockTree},
+        boot::{BOOT_BUDGET, BootClockTree, CpuProfile},
         radio_parts::RadioParts,
         root::Hart1Parts,
     },
@@ -27,7 +29,6 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
 };
 
 use crate::{
-    levels::{OnCrystal, RcFast},
     missed,
     psram::{Lent, Psram},
 };
@@ -136,8 +137,9 @@ pub fn sleep<K: Clock>(
                 asleep::sleep_until(sleep, request).map_err(Failure::Request)
             }
             Depth::Deep => {
-                let _fast = RcFast::of(
+                let fast = RcFast::of(
                     LpFastClock::new(radio.radio_clocks.lp_aon_radio_clock.lent()),
+                    BOOT_BUDGET,
                     clock,
                 );
                 let devices = CpuClockDevices {
@@ -148,7 +150,14 @@ pub fn sleep<K: Clock>(
                     active: &mut active,
                     supply,
                 };
-                OnCrystal::of(devices, clock)
+                let profile = CpuProfile::DEFAULT.clock();
+                let back = Back {
+                    root: profile.root,
+                    dividers: profile.dividers,
+                    pll: profile.pll,
+                    budget: BOOT_BUDGET,
+                };
+                let outcome = OnCrystal::of(devices, back, clock)
                     .map_err(Failure::Harts)
                     .and_then(|harts| {
                         let request = request(sleep);
@@ -171,7 +180,10 @@ pub fn sleep<K: Clock>(
                             )
                             .map_err(Failure::Memory)?
                             .map_err(Failure::Request)
-                    })
+                    });
+                // Every level inside it is up again.
+                drop(fast);
+                outcome
             }
         };
         let calibrating = clock.now();

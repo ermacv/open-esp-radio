@@ -2,7 +2,7 @@
 //! driver's level ([`Unclocked`]) with what it stands on, and the code inside it.
 
 use oer_ip_espressif_i2c_ana_mst_block::{Master, registers::clocks as master};
-use oer_portable_machine_mmio::{Placement, Shut, StandsOn};
+use oer_portable_machine_mmio::{Placement, StandsOn};
 use oer_portable_machine_riscv::HartCycles;
 use oer_portable_time_contracts_clock::Clock;
 use oer_portable_time_values::{CounterRate, DomainInstant, Duration};
@@ -19,14 +19,13 @@ use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
 use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::Placed as MasterPlaced;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CPLL, MemoryPllDivider};
-use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{self as lpcon, ClockGate, LowPowerGates};
+use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{
+    self as lpcon, ClockGate, LowPowerGates, ShutLowPowerGates,
+};
 use oer_soc_espressif_esp32s31_ip_modem_syscon_block::{
-    self as syscon, ClkI2cMstSel160m, ModemGates,
+    self as syscon, ClkI2cMstSel160m, ModemGates, ShutModemGates,
 };
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
-use oer_soc_espressif_esp32s31_pac::{
-    modem_lpcon::ModemLpconChipClocks, modem_syscon::ModemSysconClocks,
-};
 use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline};
 
 /// The time of what runs without the PSRAM: the hart's cycles since `begun`, at the CPU PLL's rate, the
@@ -77,17 +76,12 @@ impl StandsOn<master::Master, Clocked> for MasterPlaced {}
 /// The analog master's clock, on; its end switches it off. The HAL's own of the bootstrap is made of the
 /// same two words, which a program has among its radio's.
 struct AnalogMasterOn<'a> {
-    low_power: &'a mut LowPowerWords,
-    modem: &'a mut ModemWords,
+    low_power: &'a mut ShutLowPowerGates,
+    modem: &'a mut ShutModemGates,
 }
 
-/// The modem's low-power words, behind its register bus.
-type LowPowerWords = Shut<ModemLpconChipClocks<lpcon::Placed>, lpcon::clocks::Bus>;
-/// The modem's clock words, behind the same bus.
-type ModemWords = Shut<ModemSysconClocks<syscon::Placed>, syscon::clocks::Bus>;
-
 impl<'a> AnalogMasterOn<'a> {
-    fn of(low_power: &'a mut LowPowerWords, modem: &'a mut ModemWords) -> Self {
+    fn of(low_power: &'a mut ShutLowPowerGates, modem: &'a mut ShutModemGates) -> Self {
         let level = Self { low_power, modem };
         LowPowerGates::new(level.low_power.opened(&LeftOpen)).set_analog_master(ClockGate::Enabled);
         ModemGates::new(level.modem.opened(&LeftOpen))
@@ -111,8 +105,8 @@ pub struct Lent<'a, P: Placement> {
     pub gates: &'a mut PllGates,
     pub power: &'a mut BootPower,
     pub active: &'a mut ActivePower<Plls, P>,
-    pub low_power: &'a mut LowPowerWords,
-    pub modem: &'a mut ModemWords,
+    pub low_power: &'a mut ShutLowPowerGates,
+    pub modem: &'a mut ShutModemGates,
     pub bus: &'a mut AnalogBusPeripherals,
     pub cache: &'a mut L1Cache,
 }

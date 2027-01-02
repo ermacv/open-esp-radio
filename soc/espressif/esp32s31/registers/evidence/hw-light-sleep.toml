@@ -29,3 +29,8 @@ description = "SOURCE: stand s31-b rev0, 2027-01-02, probe esp32s31-light-sleep,
 id = "HW_S31_PMU_KEEPS_A_PROGRAM_BEFORE_20270102"
 kind = "unattested-hil-observation"
 description = "SOURCE: stand s31-b rev0, 2027-01-02, evidence 766-1/w1ocd and 766-1/w3. A program of ours that writes no word of the PMU's HP_MODEM state was started by resets of the core over a program of the vendor's. The debugger read those words as the vendor's had left them (HP_MODEM_HP_REGULATOR0's code 0x1a, both pads held). From a cut of the port's power the same program left them at the register model's reset values. So what a run shows of the PMU is its own program's only where the power was cut ahead of it."
+
+[[sources]]
+id = "HW_S31_SLEPT_TIME_GIVEN_BACK_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: stand s31-b rev0, 2027-01-02, scenario light-sleep from a cut of the port's power, the sleep's driver, evidence 766-1/o. Behind each deep sleep the system timer's unit 0 was loaded with its count and the time that it missed by the slow clock. An alarm armed for the middle of a deep sleep of 100 ms came 20 of 20 times, once each, within 1 us of the sleep's end: a comparator raises for a target that a load of the counter jumps over. One armed for a minute ahead did not come (run light-sleep-1798885454881653638). Over 301 deep sleeps, 111 s of them, the device's clock went 129.36 s while the computer's went 128.85 s: 0.46 % of the slept time too much, by a slow clock measured once, at the start, at 143011 Hz (run light-sleep-1798885520498618204). Over 1000 sleeps of 10 ms, the rate told as 143447 Hz, the two went 28.383 s and 28.387 s (run light-sleep-1798885662887822242)."

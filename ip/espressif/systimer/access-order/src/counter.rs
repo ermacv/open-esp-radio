@@ -224,6 +224,9 @@ pub const LEAST_FORWARD: Duration = Duration::from_micros(100);
 /// The counter of `latch` forward by `span`: a time that passed while it stood. It is given a span and no count, and
 /// never goes back. It loses the few steps that it makes between its reading and its load.
 ///
+/// An alarm whose target the counter jumps over is raised by it, once (SOURCE(esp32s31):
+/// `HW_S31_SLEPT_TIME_GIVEN_BACK_20270102`).
+///
 /// Nobody else reads or strobes the latch meanwhile, and no interrupt comes between: the caller holds both harts.
 pub fn forward<L: CounterLatch>(
     latch: &L,

@@ -4832,7 +4832,6 @@ dependencies = [
  "oer-ip-espressif-i2c-ana-mst-block",
  "oer-ip-espressif-systimer-access-order",
  "oer-portable-machine-mmio",
- "oer-portable-machine-model",
  "oer-portable-machine-riscv",
  "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
@@ -4851,8 +4850,6 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-drivers-pmu",
 ]

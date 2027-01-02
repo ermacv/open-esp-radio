@@ -7,7 +7,6 @@ use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_family_drivers_pmu::sleep::{Counts, SlowClock};
 
-mod levels;
 #[cfg(target_arch = "riscv32")]
 mod operation;
 #[cfg(target_arch = "riscv32")]
@@ -15,7 +14,6 @@ mod psram;
 #[cfg(test)]
 mod tests;
 
-pub use levels::{OnCrystal, RcFast};
 #[cfg(target_arch = "riscv32")]
 pub use operation::{Asked, Ended, Failure, Owners, Sleeper, sleep};
 #[cfg(target_arch = "riscv32")]

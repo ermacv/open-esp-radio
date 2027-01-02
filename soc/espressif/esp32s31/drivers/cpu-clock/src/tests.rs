@@ -25,7 +25,9 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_esp32s31_testing_models::pll::CPU_PLL_CALIBRATED;
 use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait, TICK, WaitFailure};
 
-use super::{ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, bring_up, take_down};
+use super::{
+    Back, ClockStart, ClockWaits, CpuClockDevices, CpuClockFailure, OnCrystal, bring_up, take_down,
+};
 use model::{ClockTree, PMU, Pair, Seen, Selector, Staged, Tie};
 
 const fn wait(name: &'static str, bound: Duration) -> BootWait {
@@ -120,6 +122,8 @@ enum Then {
     Nothing,
     /// The clock down, and brought up again.
     DownAndUp,
+    /// On the crystal for the life of the guard.
+    OnCrystal,
 }
 
 impl Run {
@@ -301,10 +305,24 @@ fn run_then(tree: ClockTree, found: Found, then: Then) -> Run {
             };
         }
         let answered = up!();
-        let again = (then == Then::DownAndUp).then(|| {
-            let down = take_down(devices!(), WAITS, &deadline);
-            (down, up!())
-        });
+        let back = Back {
+            root: ROOT,
+            dividers: DIVIDERS,
+            pll: Some(PAIR),
+            budget,
+        };
+        let again = match then {
+            Then::Nothing => None,
+            Then::DownAndUp => {
+                let down = take_down(devices!(), WAITS, &deadline);
+                Some((down, up!()))
+            }
+            // Its end answers nothing: what it wrote is told by the accesses.
+            Then::OnCrystal => {
+                let down = OnCrystal::of(devices!(), back, &ticking).map(drop);
+                Some((down, Ok(ClockStart::SetUp)))
+            }
+        };
         (answered, again)
     };
     Run {
@@ -349,8 +367,11 @@ fn assert_set_up(seen: &[Seen]) {
 /// set-up's, step for step.
 #[test]
 fn a_clock_taken_down_comes_back_as_the_first_time() {
-    for found in [Found::Rom, Found::Loader] {
-        let run = run_then(tree(UPDATE, CALIBRATION), found, Then::DownAndUp);
+    for (found, then) in [Found::Rom, Found::Loader]
+        .into_iter()
+        .flat_map(|found| [Then::DownAndUp, Then::OnCrystal].map(|then| (found, then)))
+    {
+        let run = run_then(tree(UPDATE, CALIBRATION), found, then);
         assert_eq!(run.again, Some((Ok(()), Ok(ClockStart::SetUp))));
         let seen = run.seen();
         let (first, rest) = seen.split_at(10);

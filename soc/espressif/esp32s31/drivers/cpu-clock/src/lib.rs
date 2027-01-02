@@ -54,8 +54,11 @@ use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CpllDivider, CpllDivider
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CoreSupply, Plls};
 use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 
+mod on_crystal;
 #[cfg(test)]
 mod tests;
+
+pub use on_crystal::{Back, OnCrystal};
 
 /// The devices the CPU clock's set-up writes, lent by the bootstrap, or by a program whose radio is at rest.
 pub struct CpuClockDevices<

@@ -10,11 +10,8 @@
 //! runs from the SRAM. The active state a wake returns to is the bootstrap's
 //! (`oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower`), written at the start.
 //!
-//! Who asks for a deep one has two words more, beside these:
-//! - the LP system's fast clock from the fast RC oscillator. On the crystal, which this sleep switches off, neither
-//!   the timer's wake comes nor the watchdog's reset;
-//! - the baseband's analog I2C powered in the active state, without which the 480 MHz PLL does not calibrate
-//!   behind a wake. A shallow sleep needs that too.
+//! Who asks for a deep one has the LP system's fast clock on the fast RC oscillator first. On the crystal, which this
+//! sleep switches off, neither the timer's wake comes nor the watchdog's reset.
 //!
 //! Ours besides: the vendor powers the modem's top domain and the LP peripherals down too, clears the force bits of
 //! every domain, which stand here as the reset leaves them, and writes the modem's state between a sleep and the

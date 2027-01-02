@@ -80,3 +80,39 @@ fn a_spent_deadline_refuses_the_settle_after_the_source_is_written() {
     assert_eq!(run.writes.len(), 1);
     assert_eq!(run.held, []);
 }
+
+/// A clock that goes on by a microsecond a look.
+#[derive(Default)]
+struct Ticking(core::cell::Cell<u64>);
+impl Clock for Ticking {
+    fn now(&self) -> oer_portable_time_values::Instant {
+        self.0.set(self.0.get() + 1);
+        oer_portable_time_values::Instant::from_micros(self.0.get())
+    }
+}
+
+/// On the oscillator for as long as the guard lives, and on the crystal behind it, whatever stood there.
+#[test]
+fn the_lp_clock_leaves_the_crystal_for_the_guard_s_life() {
+    type Log = JournalLog<FromFacts, Unmarked>;
+    let source = |log: &Log| {
+        LpAonRadioClock::<Hooked<'_, Log, instances::LpAonClkrst>>::new(Block::hooked(log))
+            .read_root_clk_conf()
+            .fast_clk_sel_variant()
+    };
+    let budget = BootBudget::below(Duration::from_millis(1), Duration::from_secs(1))
+        .expect("below its watchdog");
+    for found in [0, u32::MAX] {
+        let log = Log::new(FromFacts);
+        log.fill(found);
+        let clock = Ticking::default();
+        let fast = LpFastClock::new(LpAonRadioClock::new(Block::hooked_at(
+            &log,
+            instances::LpAonClkrst,
+        )));
+        let level = RcFast::of(fast, budget, &clock);
+        assert_eq!(source(&log), Some(FastClkSel::RcFast));
+        drop(level);
+        assert_eq!(source(&log), Some(FastClkSel::Xtal));
+    }
+}
