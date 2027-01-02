@@ -102,6 +102,24 @@ fn begins<'id>(engine: &mut BothEngine<'_, 'id>, around: &mut Around<'id, Layout
     let _ = engine.transmitted(&mut around.turn());
 }
 
+/// Beside a station that waits for nothing, a BSS of ours keeps RF open from its start to its stop.
+#[test]
+fn a_bss_beside_the_station_is_who_waits_for_the_air() {
+    running::<Layout, _>(|run| {
+        let mut slot = Ground::<RoomOf<BothEngine<'_, '_>>>::new();
+        let (engine, mut around, ..) = both(run, &mut slot);
+        around.port.set_air_of(TxContender::Beacon, Air::Ack);
+        let side = VifRole::AccessPoint;
+        for _ in 0..2 {
+            stops(engine, &mut around, side);
+            assert!(stopped(engine, &mut around, side));
+            assert_eq!(engine.waits(&around.port), WhoWaits::Nobody);
+            begins(engine, &mut around, side);
+            assert_eq!(engine.waits(&around.port), WhoWaits::Somebody);
+        }
+    });
+}
+
 /// Of `side`, what the port holds.
 fn holds(around: &Around<'_, Layout>, side: VifRole) -> InterfaceState {
     let state = around.port.state();

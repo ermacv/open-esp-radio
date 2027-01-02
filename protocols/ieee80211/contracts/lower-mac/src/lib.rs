@@ -133,10 +133,10 @@ pub use contention::{
     RemainingLifetime,
 };
 pub use life::{
-    Install, MintSeal, OnChannel, PortBase, PortKey, PortPools, PortRates, RadioPort, Released,
-    Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, RoomsHome, Running,
-    StartFailed, StartFailure, StartPoll, Starting, StopFrom, StopPoll, StopRight, Stopped,
-    Stopping, UnitsHome,
+    Asleep, ClosePoll, Closing, Install, MintSeal, OnChannel, PortBase, PortKey, PortPools,
+    PortRates, RadioPort, Released, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll,
+    Retuning, RoomsHome, Running, StartFailed, StartFailure, StartPoll, Starting, StopFrom,
+    StopPoll, StopRight, Stopped, Stopping, UnitsHome, WakePoll, Waking,
 };
 pub use receive::{
     FramesWithoutABuffer, JoinedUnits, Last, Lendable, MacCounts, PLACES, PlaceSet, ReceivePort,

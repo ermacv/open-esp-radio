@@ -260,6 +260,9 @@ impl<'id, L: Served> suite::Harness<'id, L> for Model<'id, L> {
     fn fail_retune(&mut self) {
         self.port.fail_retune();
     }
+    fn fail_rf(&mut self) {
+        self.port.fail_retune();
+    }
     fn hold_life(&mut self) {
         self.port.hold_life();
     }
@@ -700,6 +703,11 @@ fn a_closing_gate_takes_back_what_waits_for_the_air() {
     installed(|mut model, rights| {
         suite::a_closing_gate_takes_back_what_waits_for_the_air(&mut model, rights)
     });
+}
+
+#[test]
+fn a_radio_sleeps_and_wakes_as_it_was() {
+    installed(|mut model, rights| suite::a_radio_sleeps_and_wakes_as_it_was(&mut model, rights));
 }
 
 #[test]

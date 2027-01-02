@@ -2832,6 +2832,18 @@ code = "4d4f5442fa12af75ef2e5812397498dc48790a1b212b83e057d734b17062b05a"
 [[function]]
 artifact = "libnet80211"
 member = "ieee80211_ioctl.o"
+symbol = "wifi_rf_phy_disable"
+code = "58790bb0677eb88037625a914156ea7db604a9e7b3c9ec060cf99bd08c288bbf"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
+symbol = "wifi_rf_phy_enable"
+code = "414b1d736e7ba5f7adba1dee6d1475a31dc9b53562006a0c7be73905264e9126"
+
+[[function]]
+artifact = "libnet80211"
+member = "ieee80211_ioctl.o"
 symbol = "wifi_set_max_tpw"
 code = "7eb973456d854bdc8dc36d2709972964db9806292186c59d46a0b8fd46586a43"
 
@@ -6126,6 +6138,12 @@ code = "45a597d4b8ad933909d03e6d52425ec28f3fc4933fc7c985110e25c32ef219ec"
 [[function]]
 artifact = "libpp"
 member = "pm.o"
+symbol = "pm_dream"
+code = "833aaf803dfc928e1cd123963fec356cc7f0ba028a2753f9d9f3153156ba22d9"
+
+[[function]]
+artifact = "libpp"
+member = "pm.o"
 symbol = "pm_get_tx_blocks_retention_mask"
 code = "1d73e2b676e1bfe2e3a8ac9a8755742d368d658634e35265951bb822b22cfee2"
 
@@ -6152,6 +6170,12 @@ artifact = "libpp"
 member = "pm.o"
 symbol = "pm_on_tbtt"
 code = "7aef2e82858b1bb222cfccd44fa716be5c285a620caf739799a072191d0726f0"
+
+[[function]]
+artifact = "libpp"
+member = "pm.o"
+symbol = "pm_sleep"
+code = "d08907be823d7bc2f28e604e88acffc65054c26554ea1758f722f40757eccd1d"
 
 [[function]]
 artifact = "libpp"

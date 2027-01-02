@@ -7,7 +7,9 @@
 //! - `W2`: the permit is always in one place, and each order ends once and gives it back;
 //! - `W3`: an end says where the radio stands, and `Moved` and what never left leave the gate open;
 //! - `W4`: whatever came, time and the port's answers alone end the move: it rests on nothing that
-//!   does not come.
+//!   does not come;
+//! - `W6`: no gate is open over a closed RF, RF is closed for a sleep alone and within its window, and it does not stay
+//!   closed while somebody waits for the air, whenever that came.
 //!
 //! A move of a BSS is the runtime's to test, whose engine makes the announcement.
 
@@ -20,7 +22,7 @@ use std::vec::Vec;
 use std::{format, println};
 
 use super::*;
-use crate::{Aim, RetuneCause};
+use crate::{Aim, LiveStopped, RetuneCause};
 use oer_protocols_ieee80211_contracts_lower_mac::{GateNow, TransmitGate};
 
 const HOME: u8 = 1;
@@ -43,6 +45,7 @@ enum Kind {
     /// Its time may be over before the gate is shut.
     ShortAbsence,
     Home,
+    Sleep,
     /// The engine does not let the radio go.
     Refused,
 }
@@ -57,6 +60,10 @@ impl Kind {
         match self {
             Self::Absence => absence(5),
             Self::ShortAbsence => absence(2),
+            Self::Sleep => Move::Sleep {
+                window: WINDOW,
+                back: at(5),
+            },
             Self::Home | Self::Refused => Move::Home {
                 to: THERE,
                 window: WINDOW,
@@ -73,6 +80,8 @@ enum Act {
     /// The air is quiet: a closing gate is shut.
     Quiet,
     Tuned,
+    /// Something for the station comes to the engine.
+    Waits,
     /// The retune fails, or the port needs a stop.
     Fails,
     GiveUp,
@@ -96,6 +105,9 @@ enum Holds<'id> {
     Mover,
     /// The retune to this channel.
     Port(LiveRuns<'id>, u8),
+    /// The close of RF, and its waking.
+    Closes(LiveRuns<'id>),
+    Wakes(LiveAsleep<'id>),
     /// The radio stopped.
     Stopped,
 }
@@ -105,6 +117,12 @@ struct World<'id> {
     now: u64,
     gate: Gate,
     channel: u8,
+    /// RF is closed.
+    closed: bool,
+    /// Somebody waits for the air.
+    waits: WhoWaits,
+    /// How often that may come yet.
+    raises: u8,
     holds: Holds<'id>,
     kind: Kind,
     /// Since when the gate closes for this move.
@@ -135,6 +153,9 @@ impl<'id> World<'id> {
             now: 0,
             gate: Gate::Open,
             channel: HOME,
+            closed: false,
+            waits: WhoWaits::Nobody,
+            raises: 1,
             holds: Holds::Controller(permit()),
             kind: Kind::Home,
             began: None,
@@ -163,15 +184,26 @@ impl<'id> World<'id> {
         }
         match &self.holds {
             Holds::Controller(_) if self.orders > 0 && self.gate == Gate::Open && self.runs => {
-                let kinds = [Kind::Absence, Kind::ShortAbsence, Kind::Home, Kind::Refused];
+                let kinds = [
+                    Kind::Absence,
+                    Kind::ShortAbsence,
+                    Kind::Home,
+                    Kind::Sleep,
+                    Kind::Refused,
+                ];
                 acts.extend(kinds.map(Act::Order));
             }
             Holds::Controller(_) | Holds::Stopped => {}
-            Holds::Port(..) => acts.extend([Act::Tuned, Act::Fails]),
+            Holds::Port(..) | Holds::Closes(_) | Holds::Wakes(_) => {
+                acts.extend([Act::Tuned, Act::Fails]);
+            }
             Holds::Mover => {}
         }
-        if let Holds::Mover | Holds::Port(..) = &self.holds {
+        if !matches!(self.holds, Holds::Controller(_) | Holds::Stopped) {
             acts.push(Act::Turn);
+            if self.kind == Kind::Sleep && self.raises > 0 {
+                acts.push(Act::Waits);
+            }
             if self.runs {
                 acts.push(Act::Over);
             }
@@ -199,6 +231,21 @@ impl<'id> World<'id> {
                 self.engine_moved();
                 return;
             }
+            Act::Waits => {
+                self.raises -= 1;
+                self.waits = WhoWaits::Somebody;
+                self.reached
+                    .push(match (&self.holds, self.gate, self.closed) {
+                        (Holds::Closes(_), ..) => "it came in the close",
+                        (Holds::Wakes(_), ..) => "it came in the waking",
+                        (_, _, true) => "it came in the sleep",
+                        (_, Gate::Closing, _) => "it came as the gate closed",
+                        _ => "it came before",
+                    });
+                // Whoever lays it pends the level.
+                self.engine_moved();
+                return;
+            }
             Act::Order(kind) => {
                 let Holds::Controller(permit) = mem::replace(&mut self.holds, Holds::Mover) else {
                     unreachable!("the controller has the permit");
@@ -217,20 +264,36 @@ impl<'id> World<'id> {
                 self.words -= 1;
                 Input::GiveUp
             }
-            Act::Tuned | Act::Fails => {
-                let Holds::Port(permit, to) = mem::replace(&mut self.holds, Holds::Mover) else {
-                    unreachable!("a retune is under way");
+            Act::Fails => {
+                let why = match &self.holds {
+                    Holds::Port(..) => RetuneCause::Channel,
+                    _ => RetuneCause::Rf,
                 };
-                if act == Act::Tuned {
+                self.holds = Holds::Mover;
+                let stopped = Live::Stopped(LiveStopped {
+                    brand: core::marker::PhantomData,
+                });
+                Input::Ended(Err(Unreached::RetuneFailed(why)), Permit::Live(stopped))
+            }
+            Act::Tuned => match mem::replace(&mut self.holds, Holds::Mover) {
+                Holds::Port(permit, to) => {
                     self.channel = to;
                     Input::Ended(Ok(End::Started), Permit::Live(Live::Running(permit)))
-                } else {
-                    let why = Unreached::RetuneFailed(RetuneCause::Channel);
-                    let brand = core::marker::PhantomData;
-                    let stopped = Live::Stopped(crate::LiveStopped { brand });
-                    Input::Ended(Err(why), Permit::Live(stopped))
                 }
-            }
+                Holds::Closes(LiveRuns { brand }) => {
+                    self.closed = true;
+                    let permit = LiveAsleep { brand };
+                    Input::Ended(Ok(End::Asleep), Permit::Live(Live::Asleep(permit)))
+                }
+                Holds::Wakes(LiveAsleep { brand }) => {
+                    self.closed = false;
+                    let permit = LiveRuns { brand };
+                    Input::Ended(Ok(End::Started), Permit::Live(Live::Running(permit)))
+                }
+                Holds::Controller(_) | Holds::Mover | Holds::Stopped => {
+                    unreachable!("the port works")
+                }
+            },
         };
         self.step(input);
     }
@@ -266,11 +329,14 @@ impl<'id> World<'id> {
                             })
                         }
                         Gate::Closing => ask.closing(),
-                        Gate::Shut => ask.shut(&shut),
+                        Gate::Shut => ask.shut(&shut, self.waits),
                     },
                     Step::Open(ask) => {
                         if self.gate != Gate::Shut {
                             self.problems.push("W1 a gate is to open that is not shut");
+                        }
+                        if self.closed {
+                            self.problems.push("W6 a gate opens over a closed RF");
                         }
                         let runs = self.runs;
                         if runs {
@@ -278,21 +344,42 @@ impl<'id> World<'id> {
                         }
                         ask.shut(|_, _| runs.then_some(Arrived { next_beacon: None }))
                     }
+                    Step::Sleeps(ask) => ask.answer(self.waits),
                     Step::Rests(rests) => break rests,
                 };
             }
         };
         self.rests(rests);
+        if self.closed && self.waits == WhoWaits::Somebody && matches!(self.holds, Holds::Mover) {
+            self.problems.push("W6 it sleeps while somebody waits");
+        }
     }
 
     fn rests(&mut self, rests: Rests<'id, u8>) {
         self.until = None;
         match rests {
             Rests::Until(until) => self.until = until,
-            Rests::Retune(request) => {
+            Rests::Asks(request) => {
                 let Request { aim, brand, .. } = request;
-                let Aim::Retune(to) = aim else {
-                    unreachable!("it asks retunes alone");
+                let to = match aim {
+                    Aim::Retune(to) => to,
+                    Aim::Close => {
+                        let begun = self.began.is_some_and(|began| (1..=2).contains(&began));
+                        if self.kind != Kind::Sleep || !begun || self.gate != Gate::Shut {
+                            self.problems.push("W6 RF is closed out of a sleep");
+                        }
+                        self.holds = Holds::Closes(LiveRuns { brand });
+                        return;
+                    }
+                    Aim::Wake => {
+                        self.reached
+                            .push(if self.now < 5 { "woken early" } else { "woken" });
+                        self.holds = Holds::Wakes(LiveAsleep { brand });
+                        return;
+                    }
+                    Aim::Run(_) | Aim::Halt | Aim::Release(_) => {
+                        unreachable!("no move asks that")
+                    }
                 };
                 if self.gate != Gate::Shut {
                     self.problems
@@ -300,7 +387,9 @@ impl<'id> World<'id> {
                 }
                 let back = match self.kind.order() {
                     Move::Station { back, .. } => Some(back),
-                    Move::Home { .. } | Move::Widens { .. } | Move::Bss(_) => None,
+                    Move::Home { .. } | Move::Widens { .. } | Move::Bss(_) | Move::Sleep { .. } => {
+                        None
+                    }
                 };
                 let begun = self.began.is_some_and(|began| (1..=2).contains(&began));
                 let over = back.is_some_and(|back| back <= at(self.now));
@@ -333,6 +422,7 @@ impl<'id> World<'id> {
                     NotBegun::Late => "late",
                     NotBegun::GivenUp => "given up before",
                     NotBegun::Stays(_) => "refused",
+                    NotBegun::Wanted => "wanted",
                 });
                 if self.began.is_some() && self.gate != Gate::Open {
                     self.problems.push("W3 it stayed behind its own shut gate");
@@ -354,7 +444,19 @@ impl<'id> World<'id> {
                 }
                 stands
             }
-            MoveEnd::GivenUp(permit) => {
+            MoveEnd::Slept { open, stands } => {
+                self.reached.push("slept");
+                if self.gate != Gate::Open || open != at(self.now) || self.closed {
+                    self.problems.push("W3 it slept, and is not back");
+                }
+                stands
+            }
+            MoveEnd::GivenUp(Live::Asleep(_) | Live::Stopped(_)) => {
+                self.reached.push("given up asleep");
+                self.holds = Holds::Stopped;
+                return;
+            }
+            MoveEnd::GivenUp(Live::Running(permit)) => {
                 self.reached.push("given up");
                 if !self.runs && self.gate == Gate::Shut {
                     self.reached.push("shut over an ended run");
@@ -373,6 +475,7 @@ impl<'id> World<'id> {
         if stands.on != self.channel {
             self.problems.push("W3 an end says another channel");
         }
+        self.waits = WhoWaits::Nobody;
         self.holds = Holds::Controller(stands.permit);
         // What the search orders next goes from the first channel.
         if self.channel != HOME {
@@ -385,7 +488,7 @@ impl<'id> World<'id> {
         for _ in 0..40 {
             match &self.holds {
                 Holds::Controller(_) | Holds::Stopped => return true,
-                Holds::Port(..) => self.act(Act::Tuned),
+                Holds::Port(..) | Holds::Closes(_) | Holds::Wakes(_) => self.act(Act::Tuned),
                 Holds::Mover if self.gate == Gate::Closing => self.act(Act::Quiet),
                 Holds::Mover => match self.until {
                     Some(until) => {
@@ -405,6 +508,7 @@ impl<'id> World<'id> {
             self.mover,
             (
                 (self.now, self.gate, self.channel, &self.holds),
+                (self.closed, self.waits, self.raises),
                 (self.kind, self.began, self.away, self.runs),
                 (self.orders, self.words, self.closes, self.until),
             )
@@ -444,7 +548,7 @@ fn search_every_order_of_what_comes_to_a_move() {
             continue;
         }
         assert!(
-            seen.len() < 60_000,
+            seen.len() < 120_000,
             "the search passed its ceiling: {wrong:?}"
         );
         for act in world.acts() {
@@ -474,6 +578,15 @@ fn search_every_order_of_what_comes_to_a_move() {
         "given up",
         "shut over an ended run",
         "failed",
+        "slept",
+        "woken",
+        "woken early",
+        "wanted",
+        "given up asleep",
+        "it came as the gate closed",
+        "it came in the close",
+        "it came in the sleep",
+        "it came in the waking",
     ] {
         assert!(reached.contains(must), "nothing reached: {must}");
     }

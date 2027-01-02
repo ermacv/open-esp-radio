@@ -37,9 +37,12 @@
 //! is closed by exactly one [`Ended`].
 //!
 //! The port's one indication, "the port needs a stop" ([`Input::NeedsStop`]),
-//! is answered by the stop the machine has: a start or a retune in progress
-//! is given up and its request ends; a running radio's run is interrupted,
+//! is answered by the stop the machine has: a start, a retune, a close or a waking in progress
+//! is given up and its request ends; the run of a running radio or of a sleeping one is interrupted,
 //! the controller is told, the data stops and then the radio.
+//!
+//! A radio that sleeps ([`Request::close`]) has a permit of its own, for which no proof is lent, so nothing opens the
+//! gate over a closed RF. Its one way back is [`Request::wake`].
 
 pub mod keeper;
 pub mod mover;
@@ -52,9 +55,9 @@ use core::mem::{self, MaybeUninit};
 use oer_portable_time_values::Instant;
 use oer_protocols_ieee80211_contracts_lower_mac::ShutGate;
 use oer_protocols_ieee80211_contracts_lower_mac::life::{
-    Released, Retired, RetuneCause, RetuneFailed, RetuneFailure, RetunePoll, Retuning, Running,
-    StartFailed, StartFailure, StartPoll, Starting, StopPoll, StopRight, Stopped, Stopping,
-    UnitsHome,
+    Asleep, ClosePoll, Closing, Released, Retired, RetuneCause, RetuneFailed, RetuneFailure,
+    RetunePoll, Retuning, Running, StartFailed, StartFailure, StartPoll, Starting, StopPoll,
+    StopRight, Stopped, Stopping, UnitsHome, WakePoll, Waking,
 };
 
 /// The brand of one port's installations, invariant in `'id`.
@@ -80,6 +83,16 @@ pub struct LiveRuns<'id> {
     brand: Brand<'id>,
 }
 
+/// The controller's right to ask anything of a radio that was confirmed to sleep: its waking, a halt, a
+/// release. Affine, of no size, made by the machine alone. No proof is lent for it, so nothing opens the gate.
+///
+/// As a run's, it says that the sleep began and not that it goes on.
+#[must_use = "a permit is the controller's only way to ask"]
+#[derive(Debug)]
+pub struct LiveAsleep<'id> {
+    brand: Brand<'id>,
+}
+
 /// The controller's right to ask anything: its installation's tokens are
 /// held. Typed by the radio's position when it was made.
 #[must_use = "a permit is the controller's only way to ask"]
@@ -89,6 +102,8 @@ pub enum Live<'id> {
     Stopped(LiveStopped<'id>),
     /// The radio was confirmed to run.
     Running(LiveRuns<'id>),
+    /// It was confirmed to sleep.
+    Asleep(LiveAsleep<'id>),
 }
 
 /// The controller's right to ask a release, and nothing else: a release was
@@ -124,6 +139,8 @@ pub enum Network {
 enum Aim<C> {
     Run(C),
     Retune(C),
+    Close,
+    Wake,
     Halt,
     Release(Network),
 }
@@ -163,6 +180,31 @@ impl<'id, C> Request<'id, C> {
         let LiveRuns { brand } = permit;
         Self {
             aim: Aim::Retune(channel),
+            deadline,
+            brand,
+        }
+    }
+
+    /// RF of the running radio closed, asked under this installation's shut gate, lent, as a retune is. What the
+    /// request's end gives back lends no proof, so the gate stays shut until the radio was woken.
+    pub const fn close(
+        permit: LiveRuns<'id>,
+        _gate: &ShutGate<'_, 'id>,
+        deadline: Option<Instant>,
+    ) -> Self {
+        let LiveRuns { brand } = permit;
+        Self {
+            aim: Aim::Close,
+            deadline,
+            brand,
+        }
+    }
+
+    /// The sleeping radio woken, on the channel that it ran on.
+    pub const fn wake(permit: LiveAsleep<'id>, deadline: Option<Instant>) -> Self {
+        let LiveAsleep { brand } = permit;
+        Self {
+            aim: Aim::Wake,
             deadline,
             brand,
         }
@@ -242,8 +284,10 @@ pub enum Waited {
 /// What a request reached.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum End {
-    /// The radio runs on the channel asked.
+    /// The radio runs, on the channel asked or the one that it fell asleep on.
     Started,
+    /// RF is closed.
+    Asleep,
     /// The radio is stopped and the data's places rest.
     Halted,
 }
@@ -253,10 +297,9 @@ pub enum End {
 pub enum Unreached {
     /// The start failed, and the radio is stopped.
     StartFailed(StartFailure),
-    /// The retune failed, and the radio's stop follows.
+    /// The retune failed, or the close or the waking, and the radio's stop follows.
     RetuneFailed(RetuneCause),
-    /// The port needed a stop: the start or the retune is given up, or the run was over before the
-    /// retune was asked.
+    /// The port needed a stop: what was under way is given up, or the run was over before it was asked.
     Interrupted,
     /// The deadline passed, while the machine waited for this.
     Deadline(Waited),
@@ -316,6 +359,24 @@ pub enum RetuneAsk<'id, C> {
     Going(Retuning<'id>),
 }
 
+/// A close the port is asked: begun from the running radio, or polled.
+#[derive(Debug)]
+pub enum CloseAsk<'id> {
+    /// Begin it.
+    Begin(Running<'id>),
+    /// The close in progress, asked again.
+    Going(Closing<'id>),
+}
+
+/// A waking the port is asked: begun from the sleeping radio, or polled.
+#[derive(Debug)]
+pub enum WakeAsk<'id> {
+    /// Begin it.
+    Begin(Asleep<'id>),
+    /// The waking in progress, asked again.
+    Going(Waking<'id>),
+}
+
 /// A stop the port is asked: begun from a start in progress or an opened
 /// radio, or polled.
 #[derive(Debug)]
@@ -328,6 +389,12 @@ pub enum StopAsk<'id> {
     Retuning(Retuning<'id>),
     /// Begin the stop of a failed retune.
     RetuneFailed(RetuneFailed<'id>),
+    /// Begin the stop of a close in progress.
+    Closing(Closing<'id>),
+    /// Begin the stop of a sleeping radio.
+    Asleep(Asleep<'id>),
+    /// Begin the stop of a waking in progress.
+    Waking(Waking<'id>),
     /// The stop in progress, asked again.
     Going(Stopping<'id>),
 }
@@ -339,6 +406,10 @@ pub enum Step<'m, 'id, C> {
     Start(StartAsk<'id, C>, Resume<'m, 'id, C, AskStart>),
     /// Ask the port's retune.
     Retune(RetuneAsk<'id, C>, Resume<'m, 'id, C, AskRetune>),
+    /// Ask the port's close of RF.
+    Close(CloseAsk<'id>, Resume<'m, 'id, C, AskClose>),
+    /// Ask the port's waking.
+    Wake(WakeAsk<'id>, Resume<'m, 'id, C, AskWake>),
     /// Ask the port's stop, with the stop's right [`Resume::right`] lends.
     Stop(StopAsk<'id>, Resume<'m, 'id, C, AskStop>),
     /// Ask the data plane to stop the data: it answers at once, and the
@@ -388,6 +459,12 @@ pub struct AskStart(());
 
 /// A retune is asked.
 pub struct AskRetune(());
+
+/// A close is asked.
+pub struct AskClose(());
+
+/// A waking is asked.
+pub struct AskWake(());
 
 /// A stop is asked.
 pub struct AskStop(());
@@ -444,6 +521,9 @@ enum Opened<'id> {
     Running(Running<'id>),
     Retuning(Retuning<'id>),
     RetuneFailed(RetuneFailed<'id>),
+    Closing(Closing<'id>),
+    Asleep(Asleep<'id>),
+    Waking(Waking<'id>),
 }
 
 /// The radio's position, each holding the right its name says.
@@ -453,6 +533,9 @@ enum At<'id> {
     Running(Running<'id>),
     Retuning(Retuning<'id>),
     RetuneFailed(RetuneFailed<'id>),
+    Closing(Closing<'id>),
+    Asleep(Asleep<'id>),
+    Waking(Waking<'id>),
     Stopping(Stopping<'id>),
     Retired(Retired<'id>),
     /// The position's right is out with a step's ask.
@@ -467,6 +550,9 @@ enum Position {
     Running,
     Retuning,
     RetuneFailed,
+    Closing,
+    Asleep,
+    Waking,
     Stopping,
     Retired,
 }
@@ -480,6 +566,9 @@ const fn proof<'p, 'id, C>(at: &'p At<'id>, goal: &Goal<C>) -> Option<&'p Runnin
         | At::Starting(_)
         | At::Retuning(_)
         | At::RetuneFailed(_)
+        | At::Closing(_)
+        | At::Asleep(_)
+        | At::Waking(_)
         | At::Stopping(_)
         | At::Retired(_)
         | At::Out(_) => None,
@@ -494,6 +583,9 @@ impl At<'_> {
             Self::Running(_) => Position::Running,
             Self::Retuning(_) => Position::Retuning,
             Self::RetuneFailed(_) => Position::RetuneFailed,
+            Self::Closing(_) => Position::Closing,
+            Self::Asleep(_) => Position::Asleep,
+            Self::Waking(_) => Position::Waking,
             Self::Stopping(_) => Position::Stopping,
             Self::Retired(_) => Position::Retired,
             Self::Out(position) => *position,
@@ -543,7 +635,8 @@ impl<C> Goal<C> {
             } => true,
             Self::None
             | Self::Open {
-                want: Want::Run(_), ..
+                want: Want::Run(_) | Want::Close | Want::Wake,
+                ..
             } => false,
         }
     }
@@ -553,6 +646,8 @@ impl<C> Goal<C> {
 #[derive(Clone, Copy, Debug)]
 enum Want<C> {
     Run(C),
+    Close,
+    Wake,
     Halt,
     Release(NetworkStep),
 }
@@ -759,6 +854,9 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
                 | Position::Starting
                 | Position::Retuning
                 | Position::RetuneFailed
+                | Position::Closing
+                | Position::Asleep
+                | Position::Waking
                 | Position::Stopping,
             ) => Permit::Live(Live::Stopped(LiveStopped { brand: PhantomData })),
             (Tokens::Held, Position::Retired)
@@ -779,6 +877,12 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
     fn end_started(self, now: Instant) -> Step<'m, 'id, C> {
         let permit = Permit::Live(Live::Running(LiveRuns { brand: PhantomData }));
         self.ended(Ok(End::Started), permit, Next::Wake, now)
+    }
+
+    /// The open request ends in a sleeping radio: its permit asks a waking, and no proof is lent for it.
+    fn end_asleep(self, now: Instant) -> Step<'m, 'id, C> {
+        let permit = Permit::Live(Live::Asleep(LiveAsleep { brand: PhantomData }));
+        self.ended(Ok(End::Asleep), permit, Next::Wake, now)
     }
 
     fn ended(
@@ -852,6 +956,8 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         } = request;
         let want = match &aim {
             Aim::Run(channel) | Aim::Retune(channel) => Want::Run(*channel),
+            Aim::Close => Want::Close,
+            Aim::Wake => Want::Wake,
             Aim::Halt => Want::Halt,
             Aim::Release(Network::Stays) => Want::Release(NetworkStep::Stays),
             Aim::Release(Network::Stops) => Want::Release(NetworkStep::Told),
@@ -873,6 +979,9 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
             | At::Running(_)
             | At::Retuning(_)
             | At::RetuneFailed(_)
+            | At::Closing(_)
+            | At::Asleep(_)
+            | At::Waking(_)
             | At::Stopping(_)
             | At::Out(_) => Next::EndBinding,
         };
@@ -882,6 +991,8 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
             }
             Aim::Release(Network::Stays) => self.go(binding, now),
             Aim::Retune(channel) => self.retune(channel, now),
+            Aim::Close => self.close(now),
+            Aim::Wake => self.wakes(now),
             Aim::Run(_) | Aim::Halt => self.advance(now),
         }
     }
@@ -898,6 +1009,9 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
             | At::Starting(_)
             | At::Retuning(_)
             | At::RetuneFailed(_)
+            | At::Closing(_)
+            | At::Asleep(_)
+            | At::Waking(_)
             | At::Stopping(_)
             | At::Retired(_)
             | At::Out(_)) => {
@@ -907,21 +1021,65 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
         }
     }
 
-    /// The port needs a stop: a start or a retune is given up and its
-    /// request ends; a running radio's run is interrupted; a failed retune
+    /// A close of RF asked of the running radio, as a retune is.
+    fn close(mut self, now: Instant) -> Step<'m, 'id, C> {
+        match self.take() {
+            At::Running(running) => {
+                Step::Close(CloseAsk::Begin(running), self.resume(now, AskClose(())))
+            }
+            at @ (At::Stopped(_)
+            | At::Starting(_)
+            | At::Retuning(_)
+            | At::RetuneFailed(_)
+            | At::Closing(_)
+            | At::Asleep(_)
+            | At::Waking(_)
+            | At::Stopping(_)
+            | At::Retired(_)
+            | At::Out(_)) => {
+                *self.at = at;
+                self.end(Err(Unreached::Interrupted), Next::Advance, now)
+            }
+        }
+    }
+
+    /// A waking asked of the sleeping radio. One whose run was over by then is started for nobody.
+    fn wakes(mut self, now: Instant) -> Step<'m, 'id, C> {
+        match self.take() {
+            At::Asleep(asleep) => Step::Wake(WakeAsk::Begin(asleep), self.resume(now, AskWake(()))),
+            at @ (At::Stopped(_)
+            | At::Starting(_)
+            | At::Running(_)
+            | At::Retuning(_)
+            | At::RetuneFailed(_)
+            | At::Closing(_)
+            | At::Waking(_)
+            | At::Stopping(_)
+            | At::Retired(_)
+            | At::Out(_)) => {
+                *self.at = at;
+                self.end(Err(Unreached::Interrupted), Next::Advance, now)
+            }
+        }
+    }
+
+    /// The port needs a stop: a start, a retune, a close or a waking is given up and its
+    /// request ends; the run of a running radio or of a sleeping one is interrupted; a failed retune
     /// and a stop go on to the stop.
     fn needs_stop(self, now: Instant) -> Step<'m, 'id, C> {
         let open = matches!(self.goal, Goal::Open { .. });
         match self.at.position() {
             // A start or a retune still asked is given up and its request
             // ends; one given up already goes on to its stop.
-            Position::Starting | Position::Retuning if open => {
+            Position::Starting | Position::Retuning | Position::Closing | Position::Waking
+                if open =>
+            {
                 self.end(Err(Unreached::Interrupted), Next::Advance, now)
             }
             // A running radio has no request open: an ending's stop is
             // asked in its request's step. The run is interrupted and the
             // controller told.
-            Position::Running => {
+            Position::Running | Position::Asleep => {
                 *self.goal = Goal::Service;
                 Step::Interrupted(self.resume(
                     now,
@@ -930,7 +1088,9 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
                     },
                 ))
             }
-            Position::Starting | Position::Retuning => self.advance(now),
+            Position::Starting | Position::Retuning | Position::Closing | Position::Waking => {
+                self.advance(now)
+            }
             Position::RetuneFailed | Position::Stopping | Position::Stopped | Position::Retired => {
                 self.advance(now)
             }
@@ -976,6 +1136,32 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
                     self.opened_stop(Opened::Retuning(retuning), now)
                 }
             },
+            // So is a close, and a waking.
+            At::Closing(closing) => match goal {
+                Goal::Open {
+                    want: Want::Close, ..
+                } => Step::Close(CloseAsk::Going(closing), self.resume(now, AskClose(()))),
+                Goal::None | Goal::Service | Goal::Open { .. } => {
+                    self.opened_stop(Opened::Closing(closing), now)
+                }
+            },
+            At::Waking(waking) => match goal {
+                Goal::Open {
+                    want: Want::Wake, ..
+                } => Step::Wake(WakeAsk::Going(waking), self.resume(now, AskWake(()))),
+                Goal::None | Goal::Service | Goal::Open { .. } => {
+                    self.opened_stop(Opened::Waking(waking), now)
+                }
+            },
+            // It sleeps until a waking is asked, in that request's step.
+            At::Asleep(asleep) => {
+                if goal.ends() {
+                    self.opened_stop(Opened::Asleep(asleep), now)
+                } else {
+                    *self.at = At::Asleep(asleep);
+                    self.wake()
+                }
+            }
             // Only a stop leaves a failed retune, whatever the goal.
             At::RetuneFailed(failed) => self.opened_stop(Opened::RetuneFailed(failed), now),
             At::Stopping(stopping) => {
@@ -1021,6 +1207,9 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
                 | At::Running(_)
                 | At::Retuning(_)
                 | At::RetuneFailed(_)
+                | At::Closing(_)
+                | At::Asleep(_)
+                | At::Waking(_)
                 | At::Stopping(_)
                 | At::Retired(_)
                 | At::Out(_)) => {
@@ -1028,6 +1217,11 @@ impl<'m, 'id, C: Copy> Port<'m, 'id, C> {
                     self.wake()
                 }
             },
+            // The run that was to sleep or to wake is over.
+            Goal::Open {
+                want: Want::Close | Want::Wake,
+                ..
+            } => self.end(Err(Unreached::Interrupted), Next::Wake, now),
             // The stop the port asked for is done; the controller, told at
             // its beginning, says what comes next.
             Goal::Service => {
@@ -1114,6 +1308,48 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskRetune> {
     }
 }
 
+impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskClose> {
+    /// The port's answer to the close, as [`Resume::answer`] of a retune's.
+    pub fn answer(self, answer: Result<ClosePoll<'id>, RetuneFailure<'id>>) -> Step<'m, 'id, C> {
+        let Self { port, now, .. } = self;
+        match answer {
+            Ok(ClosePoll::Asleep(asleep)) => {
+                *port.at = At::Asleep(asleep);
+                port.end_asleep(now)
+            }
+            Ok(ClosePoll::Pending(closing)) => {
+                *port.at = At::Closing(closing);
+                port.wake()
+            }
+            Err(RetuneFailure { failed, cause }) => {
+                *port.at = At::RetuneFailed(failed);
+                port.end(Err(Unreached::RetuneFailed(cause)), Next::Advance, now)
+            }
+        }
+    }
+}
+
+impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskWake> {
+    /// The port's answer to the waking, as [`Resume::answer`] of a retune's: its end lends the proof again.
+    pub fn answer(self, answer: Result<WakePoll<'id>, RetuneFailure<'id>>) -> Step<'m, 'id, C> {
+        let Self { port, now, .. } = self;
+        match answer {
+            Ok(WakePoll::Running(running)) => {
+                *port.at = At::Running(running);
+                port.end_started(now)
+            }
+            Ok(WakePoll::Pending(waking)) => {
+                *port.at = At::Waking(waking);
+                port.wake()
+            }
+            Err(RetuneFailure { failed, cause }) => {
+                *port.at = At::RetuneFailed(failed);
+                port.end(Err(Unreached::RetuneFailed(cause)), Next::Advance, now)
+            }
+        }
+    }
+}
+
 impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskStop> {
     /// The stop's right, lent for the port's stop.
     pub fn right(&mut self) -> &mut StopRight<'id> {
@@ -1150,6 +1386,9 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskStopData<'id>> {
             Opened::Running(running) => StopAsk::Running(running),
             Opened::Retuning(retuning) => StopAsk::Retuning(retuning),
             Opened::RetuneFailed(failed) => StopAsk::RetuneFailed(failed),
+            Opened::Closing(closing) => StopAsk::Closing(closing),
+            Opened::Asleep(asleep) => StopAsk::Asleep(asleep),
+            Opened::Waking(waking) => StopAsk::Waking(waking),
         };
         Step::Stop(ask, port.resume(now, AskStop(())))
     }
@@ -1197,6 +1436,9 @@ impl<'m, 'id, C: Copy> Resume<'m, 'id, C, AskMemory> {
             | At::Running(_)
             | At::Retuning(_)
             | At::RetuneFailed(_)
+            | At::Closing(_)
+            | At::Asleep(_)
+            | At::Waking(_)
             | At::Stopping(_)
             | At::Retired(_)
             | At::Out(_)) => {

@@ -757,6 +757,9 @@ impl<'p, 'id, H: Dma, L: Layout> suite::Harness<'id, L> for Stand<'p, 'id, H, L>
     fn fail_retune(&mut self) {
         self.session.detuned.set(true);
     }
+    fn fail_rf(&mut self) {
+        self.session.stuck.set(true);
+    }
     fn hold_life(&mut self) {
         self.session.held.set(true);
     }
@@ -1142,6 +1145,8 @@ cases! {
         };
     the_gates_closing_waits_for_the_air: StationModel, "wifi_test_gate",
         |stand, rights| suite::the_gates_closing_waits_for_the_air(&mut stand, rights);
+    a_radio_sleeps_and_wakes_as_it_was: StationModel, "wifi_test_sleeps",
+        |stand, rights| suite::a_radio_sleeps_and_wakes_as_it_was(&mut stand, rights);
     a_retune_begins_under_a_gate_the_port_shut: StationModel, "wifi_test_retune",
         |stand, rights| suite::a_retune_begins_under_a_gate_the_port_shut(&mut stand, rights);
     the_indication_holds_until_the_stop: StationModel, "wifi_test_indication",

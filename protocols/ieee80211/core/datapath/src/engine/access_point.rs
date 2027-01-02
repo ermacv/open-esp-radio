@@ -761,6 +761,12 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
         kept.min()
     }
 
+    /// Whether the radio is to listen: a BSS of ours runs, whose clients may send at any time. One that starts while the
+    /// radio sleeps ends that sleep.
+    pub(super) const fn waits(&self) -> bool {
+        matches!(self.bss, BssIs::Runs(_))
+    }
+
     /// Whether the radio may leave as `leaves` says.
     pub(super) fn may_leave(&self, leaves: &Leaves) -> Result<(), Stays> {
         match (&self.bss, leaves) {
@@ -769,7 +775,10 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
                 Err(Stays::Unannounced)
             }
             (BssIs::Runs(_), Leaves::Station | Leaves::Widens)
-            | (BssIs::Nothing, Leaves::Station | Leaves::Home | Leaves::Widens) => Ok(()),
+            | (BssIs::Nothing, Leaves::Station | Leaves::Home | Leaves::Widens | Leaves::Sleep) => {
+                Ok(())
+            }
+            (BssIs::Runs(_), Leaves::Sleep) => Err(Stays::Listens),
         }
     }
 

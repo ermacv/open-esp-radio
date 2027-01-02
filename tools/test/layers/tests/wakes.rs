@@ -104,7 +104,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("soc/espressif/esp32s31/ieee80211/src/station.rs", 2),
         (
             "soc/espressif/esp32s31/drivers/radio/ieee80211/src/link.rs",
-            12,
+            14,
         ),
         // A question's asker is a task of the application's; a worker on another level is told by
         // its line's pend.

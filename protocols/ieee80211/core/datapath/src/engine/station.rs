@@ -578,6 +578,14 @@ pub struct StationLane<T, B, K: 'static> {
     rooms: EmptyRooms,
 }
 
+impl<T, B, K> StationLane<T, B, K> {
+    /// Whether a command waits that ends on the air: a frame, or the interface's stop, which goes behind one.
+    pub(super) const fn waits(&self) -> bool {
+        matches!(self.frame, FramePlace::Behind(..) | FramePlace::Lies(..))
+            || matches!(self.stop, StopPlace::Waits(_) | StopPlace::Goes(_))
+    }
+}
+
 /// What came of a release.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Released {
