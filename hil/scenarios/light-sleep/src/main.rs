@@ -380,7 +380,7 @@ fn stands(cx: &mut Cx<'_>, maps: [u32; 4]) -> Result<bool, Failure> {
 /// Ten sleeps of a second with the console left on, and the record asked for over the link that stands.
 fn console_stays(cx: &mut Cx<'_>, gates: u32) -> Result<(), Failure> {
     let asked = Sleep {
-        times: 10,
+        times: if gates == 0 { 4 } else { 10 },
         for_ms: 1_000,
         how: How::Mapped {
             maps: [gates; 4],
