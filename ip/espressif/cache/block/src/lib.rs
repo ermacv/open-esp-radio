@@ -71,8 +71,6 @@ pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
 
-/// The octets of a line of each cache.
-pub use registers::LINE_BYTES;
 /// The model's names of the data cache's arbitration, and of an instruction bus's
 /// access to its cache.
 pub use registers::dictionaries::{CacheArbitration, IbusAccess};
@@ -80,6 +78,8 @@ use registers::{
     Control,
     dictionaries::{L1Cache as Cache, L1CacheMap},
 };
+/// The octets of a line of each cache; the octets and the ways of each hart's cache of code.
+pub use registers::{L1_ICACHE_BYTES, L1_ICACHE_WAYS, LINE_BYTES};
 
 pub mod counters;
 

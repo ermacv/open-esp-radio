@@ -11,7 +11,7 @@ use oer_analysis_profile::names::path as named;
 use oer_analysis_riscv_execute::{Attempt, Watch};
 use oer_build_image_path::cache::{self, Geometry, Through};
 use oer_build_image_path::form::{self, Case, Function, Hart, Run};
-use oer_ip_espressif_cache_block::LINE_BYTES;
+use oer_ip_espressif_cache_block::{L1_ICACHE_BYTES, L1_ICACHE_WAYS, LINE_BYTES};
 
 use crate::checkout::{Asked, Read, Ready, with_words};
 use crate::chip::Chip;
@@ -20,15 +20,20 @@ use crate::names::{Writer, writer};
 use crate::run::{self, LeftOut, Listens, Seen};
 use crate::{Result, build, programs, spread};
 
-/// The cache of the code of each hart of the ESP32-S31: 32 KB in two ways, of which the line that came first goes; and the
+/// The cache of the code of each hart of the ESP32-S31, by its block's facts. Of a set the line that came first goes, and the
 /// next line is there where a stretch ends in the last eight octets of one.
 ///
-/// SOURCE: `HW_S31_CODE_CACHE_FILLS_20261230`, `S31_CACHE_WAY_GEOMETRY`, `S31_CACHE_LINE_GEOMETRY`
-/// (`ip/espressif/cache/facts/sources.toml`).
+/// SOURCE: `HW_S31_CODE_CACHE_FILLS_20261230` (`ip/espressif/cache/facts/sources.toml`).
 const CACHE: Geometry = Geometry {
     line: LINE_BYTES,
-    sets: 256,
-    ways: 2,
+    sets: const {
+        let of_a_way = L1_ICACHE_WAYS * LINE_BYTES;
+        if !L1_ICACHE_BYTES.is_multiple_of(of_a_way) {
+            panic!("the cache is made of whole sets");
+        }
+        L1_ICACHE_BYTES / of_a_way
+    },
+    ways: L1_ICACHE_WAYS,
     ahead_from: 56,
 };
 
@@ -167,14 +172,8 @@ fn smaller_of<'i>(cases: &'i [image::Case], case: &image::Case) -> Vec<&'i image
     smaller.into_iter().map(|(_, case)| case).collect()
 }
 
-/// What the cases of a program came to: the path, and by name what its image has no room for.
-pub(crate) struct Told {
-    pub(crate) path: form::Path,
-    pub(crate) left_out: Vec<String>,
-}
-
 /// The path of `program`, whose octets are `elf`, by the cases that `names` has.
-fn told(program: &Ready, elf: &[u8], names: &[String]) -> Result<Told> {
+fn told(program: &Ready, elf: &[u8], names: &[String]) -> Result<form::Path> {
     let image = &program.image;
     let cases = names.iter().map(|name| {
         let case = image.cases.iter().find(|case| case.name == *name);
@@ -189,7 +188,7 @@ fn told(program: &Ready, elf: &[u8], names: &[String]) -> Result<Told> {
     let cases = cases.collect::<core::result::Result<Vec<_>, _>>()?;
     let (functions, of) = of_the_path(image, &program.around);
     let ran = spread::spread(&cases, spread::cores(), |case| {
-        let mut left_out = Vec::new();
+        let mut why = None;
         for case in core::iter::once(*case).chain(smaller_of(&image.cases, case)) {
             let mut traced = Traced {
                 image,
@@ -211,31 +210,36 @@ fn told(program: &Ready, elf: &[u8], names: &[String]) -> Result<Told> {
                         frames: case.together,
                         goes: traced.goes.split_off(first),
                     };
-                    return Ok((Some(ran), left_out));
+                    return Ok((Some(ran), why));
                 }
                 Err(error) if error.is::<LeftOut>() => {
-                    left_out.push(format!("{}: {error}", case.name));
+                    // Why the case itself has no room, and not each smaller one.
+                    if why.is_none() {
+                        why = Some(error.to_string());
+                    }
                 }
                 Err(error) => return Err(format!("{}: {error}", case.name)),
             }
         }
-        Ok((None, left_out))
+        Ok((None, why))
     })?;
-    let mut told = Told {
-        path: form::Path {
-            elf: form::digest(elf),
-            cache: CACHE,
-            functions,
-            cases: Vec::new(),
-        },
+    let mut path = form::Path {
+        elf: form::digest(elf),
+        cache: CACHE,
+        functions,
+        cases: Vec::new(),
         left_out: Vec::new(),
     };
-    for ran in ran {
-        let (case, left_out) = ran?;
-        told.path.cases.extend(case);
-        told.left_out.extend(left_out);
+    for (asked, ran) in cases.iter().zip(ran) {
+        let (case, why) = ran?;
+        path.left_out.extend(why.map(|why| form::LeftOut {
+            case: asked.name.clone(),
+            why,
+            instead: case.as_ref().map(|case| case.name.clone()),
+        }));
+        path.cases.extend(case);
     }
-    Ok(told)
+    Ok(path)
 }
 
 /// What is said of `path` to who reads the command: of each case how much runs, and how many lines of the cache a frame fills
@@ -258,6 +262,13 @@ fn says(path: &form::Path, at: impl Fn(usize) -> Option<u32>) -> String {
             lines(Through::One),
             lines(Through::Only(Hart::Radio)),
             lines(Through::Only(Hart::Other)),
+        ));
+    }
+    for of in &path.left_out {
+        let instead = of.instead.as_deref().unwrap_or("nothing");
+        says.push_str(&format!(
+            "{}: {}; in its place ran {instead}\n",
+            of.case, of.why
         ));
     }
     says
@@ -291,11 +302,8 @@ pub(crate) fn run(root: &Path, cli: &Cli) -> Result<String> {
         checkouts: 1,
     };
     let program = with_words(root, &of, &built, &asked)?;
-    let told = told(&program, &built.elf, &of.path)?;
-    for why in &told.left_out {
-        eprintln!("passes: left out: {why}");
-    }
-    let octets = told.path.write()?;
+    let path = told(&program, &built.elf, &of.path)?;
+    let octets = path.write()?;
     oer_host_os_files::write(
         &oer_host_os_files::Host,
         &cli.to,
@@ -310,7 +318,7 @@ pub(crate) fn run(root: &Path, cli: &Cli) -> Result<String> {
         .zip(of)
         .filter_map(|(function, of)| of.map(|_| function.begins))
         .collect();
-    Ok(says(&told.path, |function| begins.get(function).copied()))
+    Ok(says(&path, |function| begins.get(function).copied()))
 }
 
 /// The command has no right to start a program: a build that starts this one must not come to another build.

@@ -4,7 +4,7 @@
 //! (return types, variable declarations).
 
 use crate::{Contents, Error, Executable, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -56,6 +56,109 @@ pub fn functions<R: gimli::Reader>(dwarf: &gimli::Dwarf<R>) -> Result<BTreeSet<S
         }
     }
     Ok(names)
+}
+
+/// Where the code of a function lies: each place where it is inlined, and its own where it has one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Code {
+    /// The function, demangled without hashes.
+    pub function: String,
+    pub begins: u64,
+    pub ends: u64,
+}
+
+/// The code of every function that `dwarf` describes. What is inlined in an inlined function is that one's code too. One walk
+/// of the entries: for a question of all code, where [`Symbolizer::frames`] answers for an address.
+pub fn code<R: gimli::Reader>(dwarf: &gimli::Dwarf<R>) -> Result<Vec<Code>> {
+    let mut units = Vec::new();
+    let mut headers = dwarf.units();
+    while let Some(header) = headers.next()? {
+        units.push(dwarf.unit(header)?);
+    }
+    let mut names = BTreeMap::new();
+    let mut code = Vec::new();
+    for (at, unit) in units.iter().enumerate() {
+        let mut entries = unit.entries();
+        while let Some(entry) = entries.next_dfs()? {
+            if !matches!(
+                entry.tag(),
+                gimli::DW_TAG_subprogram | gimli::DW_TAG_inlined_subroutine
+            ) {
+                continue;
+            }
+            let mut ranges = dwarf.die_ranges(unit, entry)?;
+            while let Some(range) = ranges.next()? {
+                if range.begin >= range.end {
+                    continue;
+                }
+                let Some(function) = name_of(dwarf, &units, (at, entry.offset()), &mut names)?
+                else {
+                    break;
+                };
+                code.push(Code {
+                    function,
+                    begins: range.begin,
+                    ends: range.end,
+                });
+            }
+        }
+    }
+    Ok(code)
+}
+
+/// An entry: the place of its unit among the units, and its own in the unit.
+type At<O> = (usize, gimli::UnitOffset<O>);
+
+/// How many entries stand between a place of a function's code and its name at the most: the place, the function without one, and
+/// its declaration.
+const ORIGINS: usize = 4;
+
+/// The name of the function whose entry is `at`, by the entries that it says it comes of. `names` has those that were asked.
+fn name_of<R: gimli::Reader>(
+    dwarf: &gimli::Dwarf<R>,
+    units: &[gimli::Unit<R>],
+    at: At<R::Offset>,
+    names: &mut BTreeMap<At<R::Offset>, Option<String>>,
+) -> Result<Option<String>> {
+    let mut of = at;
+    let mut passed = Vec::new();
+    let mut found = None;
+    for _ in 0..ORIGINS {
+        if let Some(known) = names.get(&of) {
+            found.clone_from(known);
+            break;
+        }
+        passed.push(of);
+        let Some(unit) = units.get(of.0) else { break };
+        let entry = unit.entry(of.1)?;
+        let name = entry
+            .attr_value(gimli::DW_AT_linkage_name)
+            .or_else(|| entry.attr_value(gimli::DW_AT_name));
+        if let Some(name) = name {
+            let name = dwarf.attr_string(unit, name)?;
+            found = Some(crate::demangle(&name.to_string_lossy()?));
+            break;
+        }
+        let origin = entry
+            .attr_value(gimli::DW_AT_abstract_origin)
+            .or_else(|| entry.attr_value(gimli::DW_AT_specification));
+        of = match origin {
+            Some(gimli::AttributeValue::UnitRef(offset)) => (of.0, offset),
+            Some(gimli::AttributeValue::DebugInfoRef(offset)) => {
+                let there = units
+                    .iter()
+                    .enumerate()
+                    .find_map(|(at, unit)| Some((at, offset.to_unit_offset(&unit.header)?)));
+                let Some(there) = there else { break };
+                there
+            }
+            _ => break,
+        };
+    }
+    for of in passed {
+        names.insert(of, found.clone());
+    }
+    Ok(found)
 }
 
 /// The reader of the DWARF a [`DebugSections`] lends: slices of the ELF's

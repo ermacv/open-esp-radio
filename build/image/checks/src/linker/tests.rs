@@ -791,6 +791,7 @@ fn the_analysis_only_first_pass_omits_guards_until_the_bound_is_known() {
                 sections: oer_build_chip_profile::image_sections::ImageSections::default(),
                 installed_traps: Vec::new(),
                 stack_reviews: Vec::new(),
+                path: None,
             })
             .unwrap()
             .as_bytes(),

@@ -173,6 +173,9 @@ pub enum Statement {
     /// One input section of one file, by its exact names: what an
     /// analysis of a link selects.
     Selected { file: String, section: String },
+    /// The statements of a file that the linker finds on its search path, which its writer makes
+    /// for one link: what it has not, no check here sees.
+    Include(String, Source),
     /// A symbol's definition.
     Symbol(Symbol),
     /// `. = ALIGN(alignment)`, for the reader its source names.

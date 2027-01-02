@@ -40,6 +40,11 @@ fn path() -> Path {
                 goes: vec![vec![run(1, 0, 2, Hart::Radio)]],
             },
         ],
+        left_out: vec![LeftOut {
+            case: "sent, 32".into(),
+            why: "there is room for 4".into(),
+            instead: Some("sent".into()),
+        }],
     }
 }
 
@@ -66,8 +71,8 @@ fn the_path_of_another_program_is_refused() {
 /// Another version is told as such, whatever else its head has.
 #[test]
 fn a_path_of_another_version_is_refused_as_one() {
-    let octets = b"{\"path\":2,\"something\":\"new\"}\n";
-    assert_eq!(Path::read(octets, ""), Err(Refusal::Version { found: 2 }));
+    let octets = b"{\"path\":1,\"something\":\"new\"}\n";
+    assert_eq!(Path::read(octets, ""), Err(Refusal::Version { found: 1 }));
 }
 
 #[test]
@@ -85,7 +90,7 @@ fn a_path_that_is_cut_or_goes_on_is_refused() {
             Err(Refusal::Length { found, told })
         );
     }
-    for octets in [&b""[..], b"{\"path\":1", b"nothing\n"] {
+    for octets in [&b""[..], b"{\"path\":2", b"nothing\n"] {
         assert!(matches!(Path::read(octets, ""), Err(Refusal::Head(_))));
     }
 }

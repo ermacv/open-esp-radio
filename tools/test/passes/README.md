@@ -29,7 +29,7 @@ counter names none of them, so a part of another subject is counted by a package
 **What runs for a frame, for who makes an image.** `cargo passes path` runs the cases that a program's table names as its
 `path`, and writes which functions ran in them, in which order and what of each, in the form of the image pipeline
 ([path](../../../build/image/path/README.md)). Where the image has no room for a case, the next smaller one of its way stands in
-its place. The command is given the program built, and builds and starts nothing: a build of an image that asks for the
+its place, and the file says so. `runs-by` in that table names this command's package to the image pipeline. The command is given the program built, and builds and starts nothing: a build of an image that asks for the
 path starts it, and it must not come to another build.
 
 ```

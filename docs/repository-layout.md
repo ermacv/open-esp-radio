@@ -190,6 +190,12 @@ crate's module tree:
   no render. Its readers are the recipes of `soc/` and `hil/probes/`, the
   image pipeline with its checks and its stack analysis, and the register
   model.
+- `build/image/` is the image pipeline. What it must know of a role's
+  frames it asks a program that lies above it: it finds the role's program
+  by the package manifests (`[[package.metadata.passes]]`, whose `plays` is
+  the role), builds it, and starts the host tool that the same table names
+  by `runs-by`. So no package of `build/` depends on one that runs a radio,
+  and the two meet in the form of `build/image/path` alone.
 - `build/link/script/` is the linker scripts' engine: a script as typed
   rows (regions with attributes, output sections with their requirement of
   memory, symbols, assertions), checked and rendered with each row's fact

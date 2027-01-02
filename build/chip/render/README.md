@@ -32,7 +32,9 @@ it.
   entry includes before its own sections: `link.x` (each hart's
   stack sizes and guards, the sections the first link's analysis found
   strict, each selected from its file, from the family's
-  `[[link.inserts]]` rows). The image linker writes it before each link;
+  `[[link.inserts]]` rows), and the two lists of the path of an image's role,
+  `path-in-sram.x` and `path-in-order.x`, which the script includes among the inputs
+  of `.path.text` and `.text`. The image linker writes them before each link;
 - `link`: the links of a chip's staged images. `configure_runtime` and
   `configure_bootstrap` are the one line of a build script that links a
   binary: they hand the linker the stage's rendered entry and the

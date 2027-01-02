@@ -304,6 +304,7 @@ fn a_fresh_unchanged_runtime_link_restores_the_last_builds_record_and_cleans_not
             reviews: &[],
             panics: &oer_build_image_checks::panics::Contract::default(),
             radio: None,
+            path: None,
             console: crate::console::Console::Text,
         },
         |input, _bundle| {
@@ -388,6 +389,7 @@ fn build_refuses_a_cached_bootstrap_even_with_no_or_reported_gates() {
                 reviews: &[],
                 panics: &oer_build_image_checks::panics::Contract::default(),
                 radio: None,
+                path: None,
                 console: crate::console::Console::Text,
             },
             |input, _bundle| {

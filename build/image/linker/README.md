@@ -97,7 +97,14 @@ no part in the sizing.
 Before the first link it writes the link's part of the runtime's script beside the
 specification, which it adds to the linker's search path
 (`oer_build_chip_render::parts`): `link.x`, each hart's stack sizes and guards (the image's allocations
-or the policy's analysis placeholders) with no strict section.
+or the policy's analysis placeholders) with no strict section; and
+`path-in-sram.x` and `path-in-order.x`, empty.
+
+**The path of the image's role**, where the image asks for one
+([image build](../build/README.md#the-path-of-a-roles-frames)), is found in the first link: the functions by their
+names without types, and those that are inlined everywhere by the DWARF. The second link takes the two lists, a line
+`*(.text.<symbol>)` a function; strict code is in neither, for it has its place. Less than 90 % of what runs found fails
+the link, with the largest functions that are missing.
 
 One second link rewrites `link.x` with each used hart's
 `ISR_STACK_HART<N>_BYTES` and the strict code and the data it reaches, each

@@ -53,6 +53,8 @@ pub(crate) struct CompileInput<'a> {
     panics: &'a oer_build_image_checks::panics::Contract,
     /// The numbers of its radio.
     radio: Option<oer_build_image_radio::Numbers>,
+    /// The path of its role; none where it asks for none.
+    path: Option<crate::role::InWorkspace<'a>>,
     output: &'a Path,
     /// The runtime link the last build left in the output, read before the
     /// output was emptied.
@@ -118,6 +120,8 @@ pub(crate) struct Declared<'a> {
     pub(crate) panics: &'a oer_build_image_checks::panics::Contract,
     /// The numbers of its radio.
     pub(crate) radio: Option<oer_build_image_radio::Numbers>,
+    /// The path of its role; none where it asks for none.
+    pub(crate) path: Option<crate::role::InWorkspace<'a>>,
     /// What its console speaks.
     pub(crate) console: crate::console::Console,
 }
@@ -151,6 +155,7 @@ pub(crate) fn build<H: Hold>(
         reviews: own_reviews,
         panics,
         radio,
+        path,
         console,
     } = declared;
     let Environment { fs, clock } = environment;
@@ -215,6 +220,7 @@ pub(crate) fn build<H: Hold>(
             own_reviews,
             panics,
             radio,
+            path,
             output: &output,
             previous_link: previous_link.as_ref(),
             log: &log,

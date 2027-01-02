@@ -24,6 +24,8 @@ oer-build-image-stack = { path = "../stack" }
 oer-build-chip-profile = { path = "../../chip/profile" }
 oer-build-image-bundle = { path = "../bundle" }
 oer-build-image-report = { path = "../report" }
+oer-build-image-path = { path = "../path" }
+oer-analysis-profile = { path = "../../../analysis/profile" }
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-chip-render = { path = "../../chip/render" }
 oer-host-os-files = { path = "../../../host-os/files" }

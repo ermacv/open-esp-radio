@@ -26,6 +26,7 @@ pub(crate) fn configure(
         sections: spec.sections,
         installed_traps: spec.installed_traps.clone(),
         stack_reviews: spec.stack_reviews.clone(),
+        path: spec.path.clone(),
     };
     let path = std::path::absolute(output.join(SPEC_FILE))?;
     crate::write_over(fs, &path, toml::to_string(&analysis)?.as_bytes())?;
@@ -174,16 +175,16 @@ pub(crate) fn restore_if_matching(
 }
 
 /// The parts the image linker writes for `placement`, as a test holds
-/// them: a link's part that selects its sections.
+/// them: a link's part that selects its sections, and two lists of no path.
 #[cfg(test)]
-pub(crate) fn parts_of(placement: &Placement) -> [String; 1] {
+pub(crate) fn parts_of(placement: &Placement) -> [String; 3] {
     let strict = placement.strict();
     let link = [strict.code, strict.constants, strict.data, strict.zeroed]
         .into_iter()
         .flatten()
         .map(|selected| format!("    \"{}\"(\"{}\");\n", selected.file, selected.section))
         .collect();
-    [link]
+    [link, String::new(), String::new()]
 }
 
 #[cfg(test)]
@@ -205,6 +206,7 @@ mod tests {
             sections: oer_build_chip_profile::image_sections::ImageSections::default(),
             installed_traps: Vec::new(),
             stack_reviews: Vec::new(),
+            path: None,
         };
         let mut command = Program::new("not-executed");
         let path = configure(&fs, &mut command, &spec, root, true).unwrap();
@@ -259,6 +261,7 @@ mod tests {
         let placed = Placement {
             isr_stacks: Vec::new(),
             stacks: Vec::new(),
+            path: None,
             functions: vec![PlacedFunction {
                 name: "strict".into(),
                 symbol: "strict".into(),

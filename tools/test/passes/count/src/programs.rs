@@ -11,6 +11,7 @@
 //! plays = "station"                          # the role of its application in the scenarios, or several: "one, another"
 //! scenarios = "tools/test/passes/scenarios"  # their directory
 //! path = ["station, sent: 32 datagrams"]     # the cases that are the path of its role's frames ([`crate::path`])
+//! runs-by = "oer-tools-test-passes-count"    # the package whose command `path` an image's build starts for them: this one
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +50,8 @@ pub(crate) struct Program {
     /// The cases that are the path of its role's frames ([`crate::path`]), by their names.
     #[serde(default)]
     pub(crate) path: Vec<String>,
+    /// Who runs them for the build of an image, which reads it; there is this runner alone.
+    pub(crate) runs_by: Option<String>,
     /// The package that it is a binary of, and the features that the binary asks for.
     #[serde(skip)]
     pub(crate) package: String,
@@ -265,6 +268,7 @@ mod tests {
             plays: None,
             scenarios: None,
             path: Vec::new(),
+            runs_by: None,
             package: "has".to_owned(),
             features: Vec::new(),
         };

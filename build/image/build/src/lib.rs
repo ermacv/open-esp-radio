@@ -47,6 +47,7 @@ pub mod manifest;
 pub mod panic_budget;
 pub mod probe;
 mod radio;
+pub mod role;
 mod sections;
 pub mod sizes;
 mod stack_reviews;
@@ -190,6 +191,7 @@ pub fn build(parent: oer_host_os_process::Parent, spec: &ImageSpec) -> Result<Bu
             reviews: &declared.reviews,
             panics: &panics,
             radio: declared.radio,
+            path: manifest.path(),
             console: declared.console,
         },
         |input, bundle| staged::cargo(parent, input, bundle),

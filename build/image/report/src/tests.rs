@@ -174,6 +174,7 @@ fn the_parts_stand_in_the_records_order() {
             "interrupt-reachability.txt",
             "interrupt-stack-profile.txt",
             "runtime-sram-reach.txt",
+            "runtime-path.txt",
             "interrupt-stack.txt",
             "interrupt-placement.txt",
             "runtime-stack.txt",
