@@ -175,6 +175,8 @@ impl Owners {
                     if deep {
                         lent.harts(supply, Harts::Crystal, timer);
                     }
+                    let (_, before) = lent.baseband_pll(timer);
+                    kept.pll(before, None);
                     for turn in 0..sleep.times {
                         kept.begins();
                         let pattern = written(pattern, turn.into());
@@ -187,14 +189,14 @@ impl Owners {
                                 #[inline(always)]
                                 |_| next.take(),
                             );
-                            last = lent.baseband_pll(timer);
                             slept.unwrap_or((Ended::NotAsked, 0))
                         } else {
-                            let slept = oer_portable_machine_riscv::interrupt_free(|| next.take());
-                            last = lent.baseband_pll(timer);
-                            slept
+                            oer_portable_machine_riscv::interrupt_free(|| next.take())
                         };
                         kept.ended(ended, steps, wrong(pattern, turn.into()));
+                        let (open, behind) = lent.baseband_pll(timer);
+                        last = open;
+                        kept.pll(before, behind);
                         // The system timer stands in a deep sleep, and the executor feeds the watchdog by it.
                         let fed = turn % SLEEPS_PER_FEED == 0;
                         waited(timer, if fed { A_FEED } else { BETWEEN }).await;
@@ -278,8 +280,9 @@ impl Lent<'_> {
         }
     }
 
-    /// The 480 MHz PLL calibrated behind a wake, which brought its power back and nothing else.
-    fn baseband_pll(&mut self, timer: &Timer<'_>) -> Reference160Open {
+    /// The 480 MHz PLL calibrated, and how long it took; none where it did not within its wait. The gate of its 160 MHz
+    /// reference is open behind it.
+    fn baseband_pll(&mut self, timer: &Timer<'_>) -> (Reference160Open, Option<u32>) {
         let mut active = ActivePower::new(self.parts.radio_phy.pmu_active_ck_power.lent());
         let devices = baseband_pll::Devices {
             clocks: &mut self.tree.clocks,
@@ -287,10 +290,14 @@ impl Lent<'_> {
             power: &mut self.tree.power,
             active: &mut active,
         };
+        let began = timer.now();
         let deadline = BootDeadline::start(timer, BOOT_BUDGET);
         match baseband_pll::bring_up(devices, &deadline) {
-            Ok(last) => last,
-            Err(_) => starve(timer),
+            Ok(last) => {
+                let took = timer.now().saturating_duration_since(began).as_micros();
+                (last, u32::try_from(took).ok())
+            }
+            Err(_) => (self.tree.clocks.open_reference_160m(), None),
         }
     }
 }

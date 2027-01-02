@@ -81,6 +81,10 @@ pub struct Last {
     pub slow_hz: u32,
     /// The words of the pattern ([`PATTERN_WORDS`]) that were not as they were written, in all sleeps.
     pub wrong: u32,
+    /// How long the 480 MHz PLL took to calibrate with no sleep before it, and behind the last that ended, in
+    /// microseconds; none where it did not within its wait.
+    pub pll_before_us: Option<u32>,
+    pub pll_behind_us: Option<u32>,
 }
 
 /// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the

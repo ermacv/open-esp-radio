@@ -241,9 +241,9 @@ fn first_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
     wakes(cx, How::ShallowReleased, 10)
 }
 
-/// The harts stall alone, and every domain is forced to stay as it is: once.
+/// The harts stall alone, and every domain is forced to stay as it is: ten times.
 fn wake_forced(cx: &mut Cx<'_>) -> Result<(), Failure> {
-    wakes(cx, How::Shallow, 1)
+    wakes(cx, How::Shallow, 10)
 }
 
 /// All that a deep sleep writes, and no sleep: the words stand to be read.
