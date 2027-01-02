@@ -1,0 +1,23 @@
+[package]
+name = "oer-soc-espressif-esp32s31-drivers-entropy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "ESP32-S31 entropy: a draw of the true random number generator, which runs for the draw's time alone"
+
+[dependencies]
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio" }
+oer-portable-time-contracts-settle = { path = "../../../../../portable/time/contracts/settle" }
+oer-portable-time-values = { path = "../../../../../portable/time/values" }
+oer-soc-espressif-esp32s31-ip-trng-block = { path = "../../ip/trng/block" }
+
+[dev-dependencies]
+oer-portable-machine-mmio = { path = "../../../../../portable/machine/mmio", features = ["test-support"] }
+oer-portable-machine-model = { path = "../../../../../portable/machine/model" }
+oer-soc-espressif-esp32s31-pac = { path = "../../pac" }
+oer-soc-espressif-esp32s31-testing-models = { path = "../../testing/models" }
+
+[lints]
+workspace = true

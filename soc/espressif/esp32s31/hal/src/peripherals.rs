@@ -8,7 +8,6 @@
 //! - [`crypto_clocks`]: the crypto blocks' clocks and their source;
 //! - [`ecc`]: the ECC accelerator;
 //! - [`efuse`]: the factory identity from eFuse;
-//! - [`entropy`]: the true random number generator;
 //! - [`reset_cause`]: why each HP core last left reset;
 //! - [`sha`]: the SHA accelerator;
 //! - [`sleep`]: the PMU's light-sleep request and the LP timer that wakes it;
@@ -24,7 +23,6 @@ pub mod cache;
 pub mod crypto_clocks;
 pub mod ecc;
 pub mod efuse;
-pub mod entropy;
 pub mod reset_cause;
 pub mod sha;
 pub mod software_interrupt;

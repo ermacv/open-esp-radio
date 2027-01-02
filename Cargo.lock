@@ -4734,6 +4734,7 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-protocols-ieee802-wire",
  "oer-soc-espressif-esp32s31-drivers-brownout",
+ "oer-soc-espressif-esp32s31-drivers-entropy",
  "oer-soc-espressif-esp32s31-drivers-psram",
  "oer-soc-espressif-esp32s31-drivers-watchdog",
  "oer-soc-espressif-esp32s31-hal",
@@ -4851,6 +4852,19 @@ dependencies = [
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-drivers-entropy"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
+ "oer-portable-time-contracts-settle",
+ "oer-portable-time-values",
+ "oer-soc-espressif-esp32s31-ip-trng-block",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
 ]
 
 [[package]]
@@ -5139,6 +5153,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
+ "oer-soc-espressif-esp32s31-ip-trng-block",
  "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
@@ -5375,6 +5390,17 @@ name = "oer-soc-espressif-esp32s31-ip-pvt-block"
 version = "0.1.0"
 dependencies = [
  "oer-portable-machine-mmio",
+ "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-pac",
+ "oer-soc-espressif-esp32s31-testing-models",
+]
+
+[[package]]
+name = "oer-soc-espressif-esp32s31-ip-trng-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
  "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",

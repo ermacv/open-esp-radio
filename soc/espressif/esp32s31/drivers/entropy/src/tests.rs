@@ -17,9 +17,8 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use oer_soc_espressif_esp32s31_testing_models::regions;
 
-use super::super::{
-    Entropy, EntropyError, EntropyRegisters, Generator, PROFILE, READ_GAP, RngOpen,
-};
+use super::{Entropy, EntropyError, EntropyRegisters, READ_GAP};
+use oer_soc_espressif_esp32s31_ip_trng_block::{Generator, PROFILE};
 
 const WORD: u32 = 0x0403_0201;
 
@@ -151,9 +150,8 @@ fn stores(log: &Log) -> Vec<Access> {
 /// The stores of one start and one stop, whatever lies between.
 fn start_and_stop() -> Vec<Access> {
     over(good(), |log, mut entropy| {
-        let generator = &mut entropy.registers.generator;
-        let open = generator.start(&PROFILE);
-        generator.stop(&open);
+        let open = entropy.registers.start(&PROFILE);
+        entropy.registers.stop(&open);
         stores(log)
     })
 }
@@ -220,40 +218,4 @@ fn a_failed_test_refuses_its_draw_alone_and_the_generator_is_stopped() {
             assert_eq!(entropy.failures(), 2);
         });
     }
-}
-
-/// The start and the stop against the atoms that each is made of. The stop ends the tests before it
-/// takes what feeds them, and the bus clock, by which the other words are reached, last.
-#[test]
-fn the_generator_starts_behind_its_reset_and_its_stop_closes_the_bus_clock_last() {
-    let made = |step: fn(&mut Generator<Hooked<'_, Log, _>, Hooked<'_, Log, _>>)| {
-        over(good(), |log, mut entropy| {
-            step(&mut entropy.registers.generator);
-            stores(log)
-        })
-    };
-    let started = made(|generator| {
-        let open = generator.open_bus_clock();
-        generator.open_clock(&open);
-        generator.assert_reset();
-        generator.release_reset();
-        generator.configure_noise(&open, &PROFILE);
-        generator.configure_health_test(&open, PROFILE.startup_samples);
-        generator.enable_sampling(&open);
-        generator.start_health_test(&open);
-    });
-    assert_eq!(
-        made(|generator| {
-            let _: RngOpen = generator.start(&PROFILE);
-        }),
-        started
-    );
-    let stopped = made(|generator| {
-        let open = RngOpen(());
-        generator.end_health_tests(&open);
-        generator.disable_sampling(&open);
-        generator.close_clock(&open);
-        generator.close_bus_clock();
-    });
-    assert_eq!(made(|generator| generator.stop(&RngOpen(()))), stopped);
 }

@@ -38,7 +38,7 @@ controller; the image reaches them only as hart 0's `PendLines` (in `Hardware`),
 handle of a line fixed at build (`LinePend`) and nothing else: no clear,
 no index made at run time, no access to the part. Beside them lies hart 1's way to hart 0's
 pending bytes, its window (`CLIC_OTHER`), by which a level's task of hart 0 is woken from hart 1. Ordinary blocks are `peripherals::<block>`:
-`aes`, `analog_bus`, `efuse`, `entropy`, `reset_cause`, `software_interrupt`,
+`aes`, `analog_bus`, `efuse`, `reset_cause`, `software_interrupt`,
 `system_timer`, `temperature_sensor`, `timer_group` and `usb_serial_jtag`. `system`
 is above every other module and joins them: the reset root (`root`), the harts (`cores`), the platform port (`platform`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
@@ -53,8 +53,7 @@ The modules use each other in one direction: `types` and `power`, then `peripher
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`
 ([layer tests](../../../../tools/test/layers/README.md)): the boot policy and waits in
-`system::boot`, and the entropy read gap and the wait behind a draw's start in
-`peripherals/entropy.rs`. The list only shrinks; no
+`system::boot`. The list only shrinks; no
 new file joins it. The scan does not find driver code without such a marker.
 
 The analog bus's whole
@@ -194,8 +193,8 @@ bus, whose clock's map is empty under that code.
 
 `boot::Soc` owns the core-control and access-filter parts and the generator of random
 numbers. `Soc::initialize` holds the secondary harts and opens the filters, in that order; the bootstrap's own order around it is the family's runner's.
-`peripherals::entropy` has the generator, its one set-up (`PROFILE`) and the program's owner,
-which has it run for the time of a draw alone: the start, the startup test's time, the words, the flag and the stop.
+The generator of random numbers is a block (`ip/trng`), and the order of a draw its driver's (`drivers/entropy`): the root
+gives its words out.
 `cores::steps` has what the core-control words do in an order or behind a wait: status,
 park, run and stall with their confirmation, the stop of the other hart and the
 preparation of a reset. `cores` has the affine owner, the

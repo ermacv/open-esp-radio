@@ -19,6 +19,7 @@ test-support = [
 ]
 
 [dependencies]
+oer-soc-espressif-esp32s31-ip-trng-block = { path = "../ip/trng/block" }
 oer-soc-espressif-esp32s31-layout = { path = "../layout" }
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }

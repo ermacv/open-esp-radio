@@ -11,6 +11,7 @@ description = "The ESP32-S31 side of an image's platform over the Espressif stag
 [features]
 
 [dependencies]
+oer-soc-espressif-esp32s31-drivers-entropy = { path = "../drivers/entropy" }
 oer-protocols-ieee802-wire = { path = "../../../../protocols/ieee802/wire" }
 oer-portable-crypto-contracts-engine = { path = "../../../../portable/crypto/contracts/engine" }
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
