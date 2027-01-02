@@ -1,5 +1,5 @@
 //! The image's fatal paths, each of which ends in the chip's reset ([`reset`]), over the image's platform `P`
-//! ([`Platform`](oer_soc_espressif_family_contracts_platform::Platform): the chip HAL's port).
+//! ([`Platform`](oer_soc_espressif_family_contracts_platform::Platform): the chip's platform).
 //!
 //! The platform masks the hart's interrupts (the CLIC threshold at its
 //! maximum, then `mstatus.MIE` clear) before lending its proof

@@ -19,7 +19,6 @@ use oer_soc_espressif_esp32s31_hal::{
     peripherals::{system_timer::Enables, timer_group::ShutAlarm0},
     system::{
         boot::{BootClockTree, RunningClocks},
-        cores::Cores,
         radio_parts::RadioParts,
         root::SlowClockParts,
     },
@@ -29,6 +28,7 @@ use oer_soc_espressif_esp32s31_ip_pmu_block::{
     ActivePower, CoreSupply, Depth, RejectCauses, SleepClocks, WakeCauses,
 };
 use oer_soc_espressif_esp32s31_ip_rtc_timer_block::SlowClock;
+use oer_soc_espressif_esp32s31_platform::cores::Cores;
 use oer_soc_espressif_esp32s31_sleep::{
     self as light_sleep, Cycles, Piece, Psram,
     request::{self as asleep, Outcome, SleepError, SleepRequest, Slept},

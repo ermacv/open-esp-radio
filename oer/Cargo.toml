@@ -14,6 +14,7 @@ description = "What an application may name: its chip's start, the time, the net
 esp32s31 = [
     "dep:oer-soc-espressif-esp32s31-composition",
     "dep:oer-soc-espressif-esp32s31-interrupt-table",
+    "dep:oer-soc-espressif-esp32s31-platform",
     "dep:oer-soc-espressif-esp32s31-hal",
     "dep:oer-soc-espressif-family-platform-executor",
     "dep:oer-soc-espressif-family-platform-runtime",
@@ -123,6 +124,7 @@ oer-protocols-radio-regulatory = { path = "../protocols/radio/regulatory", optio
 oer-soc-espressif-esp32s31-composition = { path = "../soc/espressif/esp32s31/composition", optional = true }
 oer-soc-espressif-esp32s31-ieee80211 = { path = "../soc/espressif/esp32s31/ieee80211", optional = true }
 oer-soc-espressif-esp32s31-interrupt-table = { path = "../soc/espressif/esp32s31/interrupt-table", optional = true }
+oer-soc-espressif-esp32s31-platform = { path = "../soc/espressif/esp32s31/platform", optional = true }
 oer-soc-espressif-esp32s31-hal = { path = "../soc/espressif/esp32s31/hal", optional = true }
 oer-soc-espressif-family-platform-executor = { path = "../soc/espressif/family/platform/executor", optional = true }
 oer-soc-espressif-family-platform-runtime = { path = "../soc/espressif/family/platform/runtime", optional = true }

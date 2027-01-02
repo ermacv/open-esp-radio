@@ -586,6 +586,84 @@ pub(crate) fn text(
     markdown(&blocks(now, before, all, wanted))
 }
 
+/// So many rows has a list of the [`screen`].
+const SCREEN: usize = 12;
+
+/// How far a price moved, in thousandths of what it was; the whole of one that is new.
+fn moved((_, was, now): &growth::Price) -> u64 {
+    let was = was.unwrap_or(0);
+    let by = now.abs_diff(was).saturating_mul(1_000);
+    by.checked_div(was).unwrap_or(1_000)
+}
+
+/// What a reader wants first, on one screen: beside another revision what moved by a hundredth and more, the most first; the
+/// dearest frames and prices; what is steep; and where the rest is.
+pub(crate) fn screen(now: &[Case], before: Option<&[Case]>) -> String {
+    let (single, was) = (alone(now), before.map(alone));
+    let was = was.as_deref();
+    let costs = single.iter().map(|case| {
+        let was = named(was, &case.name).map(cost);
+        (case.name.clone(), was, cost(case))
+    });
+    let mut costs: Vec<growth::Price> = costs.collect();
+    let mut prices = growth::prices(now, before);
+    let table = |rows: &[&growth::Price]| {
+        let mut table = Table {
+            heads: heads([("", Column::Text)]),
+            rows: Vec::new(),
+        };
+        table
+            .heads
+            .extend(compared(before.is_some(), "before", "instructions"));
+        table.rows.extend(rows.iter().map(|(name, was, now)| {
+            let was = before.map(|_| was.unwrap_or(0));
+            let mut row = vec![name.clone()];
+            row.extend(beside(*now, was));
+            row
+        }));
+        Block::Table(table)
+    };
+    let mut blocks = vec![Block::Says(format!(
+        "{} cases by the frame, and {} prices of what grows by the go, in instructions.",
+        costs.len(),
+        prices.len()
+    ))];
+    if before.is_some() {
+        let all = costs.iter().chain(&prices);
+        let mut far: Vec<_> = all.filter(|of| moved(of) >= 10).collect();
+        far.sort_by_key(|of| core::cmp::Reverse(moved(of)));
+        blocks.push(Block::Says(match far.len() {
+            0 => "Nothing moved by a hundredth.".to_owned(),
+            count => format!("Moved by a hundredth and more: {count}, the most first."),
+        }));
+        far.truncate(SCREEN);
+        if !far.is_empty() {
+            blocks.push(table(&far));
+        }
+    }
+    for (says, of) in [
+        ("The dearest frames.", &mut costs),
+        ("The dearest of what grows.", &mut prices),
+    ] {
+        of.sort_by_key(|(_, _, now)| core::cmp::Reverse(*now));
+        let dearest: Vec<_> = of.iter().take(CALLS).collect();
+        if !dearest.is_empty() {
+            blocks.push(Block::Says(says.to_owned()));
+            blocks.push(table(&dearest));
+        }
+    }
+    if let Some(steepest) = growth::calls(now).filter(|of| !of.rows.is_empty()) {
+        let says: Vec<_> = steepest.rows.iter().map(|row| row.says.as_str()).collect();
+        blocks.push(Block::Says(format!("The steepest: {}.", says.join("; "))));
+    }
+    blocks.push(Block::Says(
+        "The rest is on the page. `--case <name>` prints a case with its steps, its functions and its calls, `--at <numbers>` \
+         beside it one point of what grows, and `--whole` everything."
+            .to_owned(),
+    ));
+    markdown(&blocks)
+}
+
 /// So many cases stand among what calls for attention, of each kind.
 const CALLS: usize = 3;
 
@@ -766,6 +844,42 @@ mod tests {
                 .collect(),
             ..Case::default()
         }
+    }
+
+    /// Beside another revision what moved stands first, the most at its head, and a hair's breadth not at all; the dearest
+    /// stand in any case, and no case's functions do.
+    #[test]
+    fn a_screen_has_what_moved_and_what_is_dear_and_no_more() {
+        let named = |name: &str, instructions| Case {
+            name: name.to_owned(),
+            ..case(&[("oer_a::gone", instructions)])
+        };
+        let before = [
+            named("dear", 40_000),
+            named("grew", 400),
+            named("fell", 4_000),
+        ];
+        let now = [
+            named("dear", 40_100),
+            named("grew", 800),
+            named("fell", 3_600),
+        ];
+        let text = screen(&now, Some(&before));
+        let moved = text
+            .split("The dearest frames.")
+            .next()
+            .expect("the first part");
+        assert!(moved.contains("more: 2, the most first"), "{moved}");
+        let (grew, fell) = (moved.find("| grew |"), moved.find("| fell |"));
+        assert!(grew.is_some() && grew < fell, "{moved}");
+        assert!(!moved.contains("| dear |"), "{moved}");
+        assert!(
+            text.contains("| dear |") && !text.contains("oer_a::gone"),
+            "{text}"
+        );
+        let text = screen(&now, None);
+        assert!(!text.contains("Moved"), "{text}");
+        assert!(text.lines().count() < 50, "{text}");
     }
 
     /// State and the frames' octets stand apart, by the frame, and the largest of each stand first.

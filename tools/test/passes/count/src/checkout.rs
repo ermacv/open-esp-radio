@@ -1,16 +1,18 @@
 //! The programs of a checkout: built, read, and their cases counted.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
 use oer_host_os_process::Parent;
 
+use crate::asked::{At, Known};
 use crate::growth::{self, Point};
 use crate::places::Places;
 use crate::programs::Program;
 use crate::scenario::Scenario;
 use crate::words::Words;
-use crate::{Result, build, count, image, names, never, programs, radio, run, spread};
+use crate::{Result, asked, build, count, image, names, never, programs, radio, run, spread};
 
 /// How the words of a checkout are read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -31,6 +33,8 @@ pub(crate) struct Asked<'a> {
     pub(crate) elf: Option<&'a Path>,
     /// What the names of the cases hold.
     pub(crate) case: &'a str,
+    /// The one point of the ways that it names; every one where none is asked for.
+    pub(crate) at: Option<&'a At>,
     pub(crate) words: Read,
     /// So many checkouts are built at once.
     pub(crate) checkouts: u64,
@@ -59,6 +63,17 @@ pub(crate) struct Ready {
     pub(crate) around: Vec<String>,
     /// By their places among the image's.
     cases: Vec<usize>,
+    /// Every case and every way that it has.
+    known: BTreeSet<Known>,
+}
+
+/// Why nothing of `programs` is counted where a case is `asked` for that none of them has; nothing where one has it.
+pub(crate) fn nothing_asked(programs: &[Ready], asked: &Asked<'_>) -> Option<String> {
+    if programs.iter().any(|program| !program.cases.is_empty()) {
+        return None;
+    }
+    let known = programs.iter().flat_map(|program| program.known.clone());
+    Some(asked::refusal(asked.case, asked.at, &known.collect()))
 }
 
 /// The programs of the checkout at `root` that are `asked` for; none where no package of it has one. A program none of whose
@@ -106,17 +121,27 @@ pub(crate) fn with_words(
         image::steps_are_there(&built.elf, &words)?;
     }
     let mut image = image::Image::read(&built.elf, of.bus, &words)?;
-    image.cases.extend(scenarios(root, of)?);
-    // A way that grows is counted at all its points or at none.
-    let called = |case: &image::Case| match &case.point {
-        Some(point) => point.way.contains(asked.case),
-        None => case.name.contains(asked.case),
+    let (scenarios, ways) = scenarios(root, of, asked.at)?;
+    let known = known(&image.cases, &ways);
+    image.cases.extend(scenarios);
+    // A way that grows is counted at all its points, at the one that is asked for, or at none.
+    let called = |case: &image::Case| match (&case.point, asked.at) {
+        (Some(point), None) => point.way.contains(asked.case),
+        (Some(point), Some(at)) => point.way.contains(asked.case) && at.is(point),
+        (None, None) => case.name.contains(asked.case),
+        (None, Some(_)) => false,
     };
     let cases = image.cases.iter().enumerate();
     let cases = cases
         .filter(|(_, case)| called(case))
         .map(|(at, _)| at)
         .collect();
+    if asked.at.is_some() {
+        // By itself it is a case as any other, with its functions and its calls.
+        for case in &mut image.cases {
+            case.point = None;
+        }
+    }
     let own = of.name.replace('-', "_");
     if !names::has_one_of(image.functions.iter().map(|of| of.name.as_str()), &own) {
         return Err("the ELF has no function of this program: it is another's".into());
@@ -131,13 +156,30 @@ pub(crate) fn with_words(
         words,
         around,
         cases,
+        known,
     })
 }
 
-/// The cases of the scenarios in the checkout at `root` that the program `of` plays, each choice of their lists one.
-fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
+/// What a program has: of its `cases` each that stands by itself, and each way once; and the `ways` of its scenarios.
+fn known(cases: &[image::Case], ways: &[Known]) -> BTreeSet<Known> {
+    let own = cases.iter().map(|case| match &case.point {
+        Some(point) => Known {
+            name: point.way.clone(),
+            axes: point.at.iter().map(|(axis, _)| axis.clone()).collect(),
+        },
+        None => Known {
+            name: case.name.clone(),
+            axes: Vec::new(),
+        },
+    });
+    own.chain(ways.iter().cloned()).collect()
+}
+
+/// The cases of the scenarios in the checkout at `root` that the program `of` plays, each choice of their lists one, or each of
+/// them `at` the numbers that are asked for; and by what each scenario is known.
+fn scenarios(root: &Path, of: &Program, at: Option<&At>) -> Result<(Vec<image::Case>, Vec<Known>)> {
     let (Some(plays), Some(directory)) = (&of.plays, &of.scenarios) else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let mut files = Vec::new();
     for entry in
@@ -149,7 +191,7 @@ fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
         }
     }
     files.sort();
-    let mut cases = Vec::new();
+    let (mut cases, mut known) = (Vec::new(), Vec::new());
     for file in files {
         let text = std::fs::read_to_string(root.join(&file))
             .map_err(|error| format!("{file}: {error}"))?;
@@ -159,7 +201,19 @@ fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
                 continue;
             }
             let way = format!("{plays}, {}", scenario.name.replace('-', " "));
-            for (choice, one) in scenario.choices() {
+            let choices = scenario.choices();
+            let axes = choices.first().map_or(Vec::new(), |(choice, _)| {
+                choice.iter().map(|(axis, _)| axis.clone()).collect()
+            });
+            known.push(Known {
+                name: way.clone(),
+                axes,
+            });
+            let choices = match at {
+                Some(At(numbers)) => scenario.choice_at(numbers).into_iter().collect(),
+                None => choices,
+            };
+            for (choice, one) in choices {
                 let play = radio::play(&one, plays)?;
                 let point = (!choice.is_empty()).then(|| Point {
                     way: way.clone(),
@@ -177,7 +231,7 @@ fn scenarios(root: &Path, of: &Program) -> Result<Vec<image::Case>> {
             }
         }
     }
-    Ok(cases)
+    Ok((cases, known))
 }
 
 /// The cases of `checkouts`, each run by itself, with all the cores for all of them.

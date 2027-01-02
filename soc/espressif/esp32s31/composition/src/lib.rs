@@ -10,7 +10,7 @@
 //! The ESP32-S31 side of an image's platform over the Espressif staged
 //! runtime (`oer-soc-espressif-family-platform-runtime`) and executor
 //! (`oer-soc-espressif-family-platform-executor`), whose fatal paths and owned blocks are the
-//! HAL's port ([`oer_soc_espressif_esp32s31_hal::system::platform::Port`]).
+//! platform's port ([`oer_soc_espressif_esp32s31_platform::Port`]).
 //!
 //! - `Esp32s31`: the executor's chip binding (chip target only), whose statics `bind!`
 //!   declares here once: the storage of the port's owned blocks, the one
@@ -50,7 +50,7 @@ pub mod exception;
 #[cfg(target_arch = "riscv32")]
 pub mod level_alarm;
 
-/// The ESP32-S31's executor binding over the HAL's platform port; the
+/// The ESP32-S31's executor binding over the chip's platform; the
 /// executor runs on the chip target only.
 #[cfg(target_arch = "riscv32")]
 pub struct Esp32s31 {
@@ -59,8 +59,8 @@ pub struct Esp32s31 {
 #[cfg(target_arch = "riscv32")]
 oer_soc_espressif_family_platform_executor::bind!(
     Esp32s31,
-    oer_soc_espressif_esp32s31_hal::system::platform::Port,
-    level pend oer_soc_espressif_esp32s31_hal::system::platform::TaskPend
+    oer_soc_espressif_esp32s31_platform::Port,
+    level pend oer_soc_espressif_esp32s31_platform::TaskPend
 );
 
 /// The slow clock's period for the MAC's cold start, by its rate as the bootstrap of this start

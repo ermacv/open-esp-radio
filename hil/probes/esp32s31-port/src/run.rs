@@ -40,7 +40,7 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
     wifi::{Cold, TxSide, radio::RestParts},
 };
 use oer_soc_espressif_esp32s31_drivers_radio_session::PhyTargets;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::Line;
 
 use crate::ask::{Ask, AwayFor, Own, Reply, Settling, To, Turn, attempts};

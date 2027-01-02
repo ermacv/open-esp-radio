@@ -356,7 +356,7 @@ jobs:
         if: ${{ !cancelled() }}
         # Named, the shell fails a pipe by its first command: a count that was not made.
         shell: bash
-        run: cargo passes | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cargo passes --whole | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Image reports
         # The text and JSON reports beside each image's ELFs (stack bounds,
         # unresolved sites, reachability, panics, sizes), also when a later
@@ -581,7 +581,7 @@ jobs:
         shell: bash
         run: |
           git worktree add --detach target/base HEAD^1
-          cargo passes --against target/base | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo passes --whole --against target/base | tee -a "$GITHUB_STEP_SUMMARY"
   mutants:
     # Mutation testing (tools/README.md, "Mutation testing"): on a pull
     # request, the mutants of its diff in each crate it changes that is

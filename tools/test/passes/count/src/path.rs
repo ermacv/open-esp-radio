@@ -298,6 +298,7 @@ pub(crate) fn run(root: &Path, cli: &Cli) -> Result<String> {
         image: None,
         elf: None,
         case: "",
+        at: None,
         words: Read::Whole,
         checkouts: 1,
     };

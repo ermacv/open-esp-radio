@@ -2,7 +2,7 @@
 
 `oer-soc-espressif-family-platform-bootstrap` owns flash entry, the application descriptor,
 payload validation, relocation and the non-returning stage-two handoff.
-It reaches the chip through `oer-soc-espressif-family-contracts-platform`; the S31 HAL
+It reaches the chip through `oer-soc-espressif-family-contracts-platform`; the S31's platform
 implements that contract. The mapping it leaves is the second stage's ground: that
 stage holds no register of the PSRAM, of its cache or of its MMU.
 

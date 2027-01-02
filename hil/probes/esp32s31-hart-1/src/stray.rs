@@ -6,15 +6,14 @@ use oer_ip_riscv_clic_block::registers::{Enables, EnablesWords, Lines as Wiring,
 use oer_portable_machine_mmio::{At, Block, InterruptSource as _, assume_owned};
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_values_bounded::{Index, bits::U32};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::software_interrupt::FromCpu3Irq,
-    system::platform::{Hart, interrupt_controller::unserved},
-};
 use oer_soc_espressif_esp32s31_pac::{
     instances,
     interrupt_core::{
         InterruptCore0, InterruptCore0Claim, InterruptCore1, InterruptCore1Claim, route,
     },
+};
+use oer_soc_espressif_esp32s31_platform::{
+    Hart, interrupt_controller::unserved, software_interrupt::FromCpu3Irq,
 };
 
 const INDEX: Index<{ ip::COUNT }> = Index::constant::<{ STRAY_LINE as usize }>();

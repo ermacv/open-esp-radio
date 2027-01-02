@@ -59,16 +59,16 @@ use core::{marker::PhantomData, sync::atomic::Ordering};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_memory_placement::{Claim, ClaimCell, Held, HoldKey, Right};
 
-use crate::system::root::rights::{CoreControl, Uart0Clock};
+use crate::rights::{CoreControl, Uart0Clock};
 
-use crate::system::platform::Hart1Grant;
-use crate::system::platform::core_control::{CoreControlRegisters, Uart0ClockRegisters};
-pub use crate::system::platform::{BOOT_HART, HARTS, Hart, SecondaryHart};
+use crate::Hart1Grant;
+use crate::core_control::{CoreControlRegisters, Uart0ClockRegisters};
+pub use crate::{BOOT_HART, HARTS, Hart, SecondaryHart};
 
 mod launch;
 mod steps;
 #[cfg(test)]
-pub(in crate::system) mod tests;
+pub(crate) mod tests;
 
 pub use launch::LaunchPermit;
 pub use oer_soc_espressif_family_contracts_platform::{RomClock, SecondaryEntry};
@@ -105,7 +105,7 @@ oer_soc_espressif_family_contracts_layout::uncached_static! {
 /// Install the core-control words and UART0's clock word for the cores'
 /// owner and the fatal paths, from the reset root, and make that owner. The
 /// adoption calls it on the boot hart, where the owner stays (not `Send`).
-pub(crate) fn install(
+pub fn install(
     (core_control, core_right): (CoreControlRegisters, Right<CoreControl>),
     (uart0_clock, uart0_right): (Uart0ClockRegisters, Right<Uart0Clock>),
 ) -> Cores {
@@ -122,7 +122,7 @@ pub enum Fault {
 
 fn current_hart() -> Result<Hart, Fault> {
     #[cfg(target_arch = "riscv32")]
-    let raw = crate::system::platform::word(oer_portable_machine_riscv::hart_id());
+    let raw = crate::word(oer_portable_machine_riscv::hart_id());
     #[cfg(not(target_arch = "riscv32"))]
     let raw = BOOT_HART as u32;
     Hart::new(raw).map_err(|invalid| Fault::InvalidHart { raw: invalid.raw })

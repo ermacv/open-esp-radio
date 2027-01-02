@@ -9,7 +9,7 @@ use oer_portable_time_contracts_settle::SettleCounter as _;
 use oer_portable_values_counter::Reading;
 use oer_protocols_host_link_device::log;
 use oer_protocols_host_link_line::text;
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 /// The lines that wait for the link.
 pub(crate) const LINES: usize = 16;
