@@ -129,6 +129,7 @@ impl<
             });
         }
         self.neighbor_changes = changes;
+        self.groups.tick(now);
         self.names_go_on(now);
     }
 
@@ -259,7 +260,8 @@ impl<
         let server = self.address.server().and_then(|server| server.deadline());
         let tcp = self.tcp.deadline();
         let names = self.names.deadline();
-        [neighbors, client, server, tcp, names, self.oldest()]
+        let groups = self.groups.deadline();
+        [neighbors, client, server, tcp, names, groups, self.oldest()]
             .into_iter()
             .flatten()
             .min()

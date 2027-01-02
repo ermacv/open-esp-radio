@@ -224,6 +224,7 @@ impl<
         }
         if link.state == LinkState::Up {
             self.neighbors.on_another_link(now);
+            self.groups.on_another_link(&mut self.serial);
             self.replies.clear();
             self.neighbors_moved();
         }
