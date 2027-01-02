@@ -9,7 +9,8 @@ use core::{
 use embassy_futures::select::{Either, select};
 use oer_hil_agent::{Mount, Writer};
 use oer_hil_services_light_sleep::{
-    self as service, AskRecord, AskRest, Going, LEAVES_MS, Request, Rest, Sleep,
+    self as service, AskBoth, AskRecord, AskRest, Both, BothDid, Going, LEAVES_MS, Request, Rest,
+    Sleep,
 };
 use oer_portable_machine_riscv::OnHart;
 use oer_portable_memory_hand_over::{
@@ -18,6 +19,7 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::{Next, Place, pinned};
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::Duration;
+use oer_soc_espressif_esp32s31_composition::secondary::Wake1;
 use oer_soc_espressif_esp32s31_composition::{
     console::{self, Device},
     platform::Entropy,
@@ -31,6 +33,7 @@ use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use crate::{
     late::{self, Late},
     rest::{Asked, By, Owners, Pattern, starve},
+    second,
     voltage::Voltage,
 };
 
@@ -45,6 +48,9 @@ oer_soc_espressif_family_platform_runtime::interrupt_table! {
     alarm: AppAlarm = Alarm0<SystimerAlarm0> => Alarm0::enter, line 42, context app, hart 0, Hardware;
     /// An alarm beside the executor's, for a sleep that it falls due in.
     late: LateAlarm = late::Part => late::came, line 43, context app, hart 0, Hardware;
+    /// Hart 1's own.
+    wake1: Wake1Token = Wake1 => Wake1::enter, line 40, context app, hart 1, Rest;
+    alarm1: Alarm1Token = second::Part => second::Part::enter, line 42, context app, hart 1, Hardware;
 }
 
 /// The console's state: only the console's future touches it.
@@ -56,6 +62,7 @@ type Notify = AtomicWaker;
 enum Ask {
     Sleep(Sleep),
     Rest(Rest),
+    Both(Both),
 }
 
 /// What the host asked, on its way from the agent to the future that has the console's device.
@@ -63,6 +70,14 @@ type Asks = WakingSpscQueue<Ask, 1, Notify, Notify>;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
 static PATTERN: Place<Next<Next<First>>, Pattern> = Place::new([0; service::PATTERN_WORDS]);
 
+/// The rights after the image's own places: hart 1's.
+type Orders = Next<Next<Next<First>>>;
+pub type Still = Next<Next<Orders>>;
+static ORDERS: Place<Orders, second::Queue<second::Order>> = Place::new(WakingSpscQueue::new());
+static TOLD: Place<Next<Orders>, second::Queue<second::Told>> = Place::new(WakingSpscQueue::new());
+static WORDS: Place<Next<Still>, second::Words> = Place::new([0; second::WORDS]);
+
+oer_soc_espressif_esp32s31_composition::second!(pub Second: second::Lent => second::run, table InterruptTable);
 oer_soc_espressif_esp32s31_composition::entry!(main);
 
 fn main(chip: Chip) -> ! {
@@ -73,12 +88,13 @@ fn main(chip: Chip) -> ! {
 /// Bring the probe up and run it for good.
 fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let last = chip.last();
-    let (chip, irq, hart, hart1) = chip.adopt_with_hart1_held(InterruptTable)?;
+    let (chip, irq, hart, hart1) = chip.adopt_both::<Second>(InterruptTable)?;
     let Interrupts {
         wake,
         console_usb,
         alarm,
         late,
+        alarm1,
     } = irq;
     let time = Time::start(chip.system_timer)?;
     let waits = Waits::new();
@@ -99,7 +115,24 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     watchdog.count_in_sleep();
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
-    let (pattern, _rights) = rights.next();
+    let (pattern, rights) = rights.next();
+    let (orders, rights) = rights.next();
+    let (told, rights) = rights.next();
+    let (still, rights) = rights.next();
+    let (words, _rights) = rights.next();
+    let (orders, ordered) = ORDERS.take(orders).split();
+    let (tells, told) = TOLD.take(told).split();
+    let (rester, holder) = second::STILL.take(still).into_mut().split();
+    let alarm1 = hart1.alarm(time.clock, alarm1, time.alarm2);
+    // It serves for the program's life.
+    drop(hart1.run(second::Lent {
+        alarm: alarm1,
+        rester,
+        clock: time.clock,
+        orders: ordered,
+        told: tells,
+        words: WORDS.take(words),
+    }));
     let pattern = PATTERN.take(pattern);
     let (ask, mut asked) = ASKS.take(asks).split();
     let timer = own.timer();
@@ -113,7 +146,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
             registers: chip.sleep,
             slow_clock: chip.slow_clock,
             timer_group: chip.timg0_alarm,
-            hart1,
+            holder,
+            orders,
+            told,
+            answer: Duration::ZERO,
             enables: time.enables,
             late: Late {
                 target: time.alarm1.target,
@@ -223,6 +259,7 @@ async fn served(
         let asked = match ask {
             Ask::Sleep(sleep) => Asked::Sleep(sleep, &mut host.by),
             Ask::Rest(rest) => Asked::Rest(rest),
+            Ask::Both(both) => Asked::Both(both, &mut host.by),
         };
         let (at_rest, clock) = device.rest();
         let (back, clock) = owners.turns(clock, pattern, asked, timer).await;
@@ -293,6 +330,16 @@ impl service::Commander for Asking {
     async fn rest(&mut self, rest: Rest) -> Going {
         self.ask.ready().await.send(Ask::Rest(rest));
         Going
+    }
+
+    async fn both(&mut self, both: Both) -> Going {
+        self.ask.ready().await.send(Ask::Both(both));
+        Going
+    }
+
+    async fn ask_both(&mut self, _: AskBoth) -> BothDid {
+        HEARD.store(true, SeqCst);
+        crate::both::last()
     }
 
     async fn ask_rest(&mut self, _: AskRest) -> service::Rested {

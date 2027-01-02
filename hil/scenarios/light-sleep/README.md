@@ -19,3 +19,12 @@ that the system timer stood has to be given back to it.
 
 In `an-alarm-that-falls-due-in-a-sleep-comes-once` an alarm of the system timer is armed for the middle of a deep sleep, and has to come once, at once behind it.
 One armed for a minute ahead does not come.
+
+Four cases have both harts at work. In each hart 1 is never held while it works, no wake of either hart is slept over, and one boot answers.
+
+| Case | What the harts do |
+|---|---|
+| `both-harts-keep-their-memory` | a thousand sleeps of 10 ms; hart 1 writes 64 KiB of the PSRAM ahead of each and finds them behind it |
+| `a-wait-of-the-other-hart-falls-due-in-a-sleep` | a wait of hart 1's ends the sleep that hart 0 would have had for longer, a hundred times; then one that falls due a minute ahead does not come |
+| `the-chip-sleeps-where-both-harts-rest` | hart 1 works three of each ten milliseconds and hart 0 seven of each eleven; the chip sleeps where both rest, and hart 1 begins each turn in its time |
+| `no-wake-of-either-hart-is-slept-over` | 60 000 times hart 0 wakes hart 1's task and asks to hold it right behind, and that task wakes hart 0's as its last word; the distance of the two is another each time |
