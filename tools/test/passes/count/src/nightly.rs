@@ -87,6 +87,7 @@ fn counted(parent: Parent, root: &Path, merge: &Merge) -> Point {
         image: None,
         elf: None,
         case: "",
+        at: None,
         words: Read::AsFarAsTheyGo,
         checkouts: 1,
     };
