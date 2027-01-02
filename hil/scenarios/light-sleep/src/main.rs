@@ -53,6 +53,11 @@ const CASES: &[Case] = &[
         },
     },
     Case {
+        name: "an-alarm-that-falls-due-in-a-sleep-comes-once",
+        within: Duration::from_secs(120),
+        run: alarms,
+    },
+    Case {
         name: "a-thousand-deep-sleeps-wake",
         within: Duration::from_secs(600),
         run: |cx| wakes(cx, How::Deep, &[(1_000, 10)]),
@@ -80,6 +85,7 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
             times: 0,
             for_ms: 0,
             how: How::Shallow,
+            alarm_ms: None,
         },
         ANSWER,
     )?;
@@ -94,6 +100,7 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
             times: 1,
             for_ms: TEN_MINUTES_MS,
             how: How::Shallow,
+            alarm_ms: None,
         };
         cx.call(asked, ANSWER)?;
         let began = Instant::now();
@@ -182,8 +189,23 @@ const BY_THE_TIMER: u32 = 1 << 13;
 
 /// `times` sleeps of `for_ms`, asked for as `how`: the record of them, and whether the same boot told it. One that
 /// does not end is ended by the watchdog, and the next start has the record.
-fn sleeps(cx: &mut Cx<'_>, how: How, (times, for_ms): (u16, u32)) -> Result<(Last, bool), Failure> {
-    let asked = Sleep { times, for_ms, how };
+fn sleeps(cx: &mut Cx<'_>, how: How, of: (u16, u32)) -> Result<(Last, bool), Failure> {
+    sleeps_with(cx, how, of, None)
+}
+
+/// As [`sleeps`], with an alarm armed so many milliseconds ahead before each.
+fn sleeps_with(
+    cx: &mut Cx<'_>,
+    how: How,
+    (times, for_ms): (u16, u32),
+    alarm_ms: Option<u32>,
+) -> Result<(Last, bool), Failure> {
+    let asked = Sleep {
+        times,
+        for_ms,
+        how,
+        alarm_ms,
+    };
     cx.call(asked, ANSWER)?;
     cx.leaves_its_boot(ANSWER)?;
     let each = Duration::from_millis(for_ms.into()).saturating_add(A_SLEEP);
@@ -203,8 +225,7 @@ fn sleeps(cx: &mut Cx<'_>, how: How, (times, for_ms): (u16, u32)) -> Result<(Las
     Ok((last, same_boot))
 }
 
-/// Whether each of `last`'s sleeps was ended by its timer, on the one boot, the PSRAM held what it held, and the
-/// 480 MHz PLL came back.
+/// Whether each of `last`'s sleeps was ended by its timer, on the one boot, and the PSRAM held what it held.
 fn woke(last: &Last, same_boot: bool) -> bool {
     let whole = Last {
         begun: last.asked,
@@ -215,7 +236,7 @@ fn woke(last: &Last, same_boot: bool) -> bool {
         wrong: 0,
         ..*last
     };
-    same_boot && *last == whole && last.pll_behind_us.is_some()
+    same_boot && *last == whole
 }
 
 /// Each of `turns`, so many sleeps of so many milliseconds, asked for as `how`: every one has to be ended by its timer.
@@ -225,6 +246,30 @@ fn wakes(cx: &mut Cx<'_>, how: How, turns: &[(u16, u32)]) -> Result<(), Failure>
         if !woke(&last, same_boot) {
             return Err(Failure::Fail(format!(
                 "a sleep did not end by its timer, on the same boot {same_boot}: {last:?}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// How often each of the alarms is tried, and the length of each sleep.
+const ALARMS: (u16, u32) = (20, 100);
+/// The longest that an alarm which fell due in the sleep may come behind its end, in microseconds: the interrupts are
+/// on again at once.
+const AT_ONCE_US: u32 = 100;
+
+/// An alarm that falls due in a deep sleep comes at once behind it, and once. One that falls due a minute behind it
+/// does not come.
+fn alarms(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (times, for_ms) = ALARMS;
+    for (alarm_ms, comes) in [(for_ms / 2, times), (60_000, 0)] {
+        let (last, same_boot) = sleeps_with(cx, How::Deep, ALARMS, Some(alarm_ms))?;
+        let at_once = last
+            .alarm_after_us
+            .is_none_or(|[_, latest]| latest <= AT_ONCE_US);
+        if !woke(&last, same_boot) || last.alarms != comes || !at_once {
+            return Err(Failure::Fail(format!(
+                "of an alarm {alarm_ms} ms ahead of a sleep of {for_ms} ms, {comes} were to come: {last:?}"
             )));
         }
     }

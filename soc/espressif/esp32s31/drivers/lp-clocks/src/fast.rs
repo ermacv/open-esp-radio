@@ -6,8 +6,9 @@
 
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
+use oer_portable_time_values::Deadlines;
 pub use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{LpFastClock, LpFastSource};
-use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
+use oer_soc_espressif_family_boot::wait::{BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]
 mod tests;
@@ -25,10 +26,10 @@ pub struct Profile {
 /// # Errors
 ///
 /// The deadline did not admit the settle.
-pub fn select<P: Placement, C: Clock<Boot> + ?Sized>(
+pub fn select<P: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     clock: &mut LpFastClock<P>,
     profile: &Profile,
-    deadline: &BootDeadline<'_, C>,
+    deadline: &BootDeadline<'_, C, D>,
 ) -> Result<(), WaitFailure> {
     clock.select(profile.source);
     deadline.hold(profile.settle)

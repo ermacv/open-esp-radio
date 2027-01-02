@@ -14,4 +14,8 @@ and behind it reads them: no word may be wrong, and the same boot has to answer.
 
 In the case `a-shallow-sleep-wakes` the harts stall alone, ten times for a second. In `a-deep-sleep-wakes` the PLLs and the crystal go off:
 once for a second, then a hundred times each for 10 ms, 100 ms and a second. `a-thousand-deep-sleeps-wake` has a thousand of 10 ms. Each sleep has to
-be ended by its timer, on one boot, with no word of the pattern wrong and the 480 MHz PLL back, by which USB answers.
+be ended by its timer, on one boot, with no word of the pattern wrong. The harness compares the device's clock with its own, so the time
+that the system timer stood has to be given back to it.
+
+In `an-alarm-that-falls-due-in-a-sleep-comes-once` an alarm of the system timer is armed for the middle of a deep sleep, and has to come once, at once behind it.
+One armed for a minute ahead does not come.

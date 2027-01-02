@@ -2,32 +2,29 @@
 //! pattern beside them, written anew before each turn and read behind it.
 
 use oer_hil_services_light_sleep::{Ended, How, PATTERN_WORDS, Rest, Rested, Sleep, Turns};
-use oer_portable_machine_mmio::RegisterOwner as _;
-use oer_portable_machine_mmio::write_volatile;
+use oer_portable_machine_mmio::{RegisterOwner as _, write_volatile};
 use oer_portable_memory_placement::retained::RetainedGuard;
 use oer_portable_time_contracts_clock::{Clock as _, Timer as _};
 use oer_portable_time_values::{DomainDuration, Duration};
 use oer_soc_espressif_esp32s31_composition::{console::ConsoleClock, start::Timer};
-use oer_soc_espressif_esp32s31_drivers_baseband_pll as baseband_pll;
 use oer_soc_espressif_esp32s31_drivers_cache::L1Cache;
-use oer_soc_espressif_esp32s31_drivers_cpu_clock::{self as cpu_clock, CpuClockDevices};
-use oer_soc_espressif_esp32s31_hal::system::{
-    boot::{BOOT_BUDGET, BootClockTree, CpuProfile, RunningClocks},
-    radio_parts::RadioParts,
+use oer_soc_espressif_esp32s31_drivers_light_sleep::{self as light_sleep, Cycles, Psram, Sleeper};
+use oer_soc_espressif_esp32s31_hal::{
+    peripherals::system_timer::Enables,
+    power::sleep::Depth,
+    system::{
+        boot::{BootClockTree, RunningClocks},
+        radio_parts::RadioParts,
+        root::Hart1Parts,
+    },
 };
-use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
-    Reference160Open, Share, Shares, holder, node,
+use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, Shares, holder, node};
+use oer_soc_espressif_esp32s31_ip_pmu_block::ActivePower;
+use oer_soc_espressif_family_drivers_pmu::sleep::{
+    Outcome, RejectCauses, SleepError, Slept, WakeCauses,
 };
-use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{LpFastClock, LpFastSource};
-use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply};
-use oer_soc_espressif_family_boot::wait::BootDeadline;
 
-use crate::{
-    asleep::Sleeper,
-    psram::{Cycles, Psram},
-    record,
-    voltage::Voltage,
-};
+use crate::{late::Late, record, voltage::Voltage};
 
 oer_soc_espressif_family_contracts_layout::retained_static! {
     static RECORD: Words;
@@ -122,10 +119,20 @@ pub struct Owners {
     pub cache: L1Cache,
 }
 
+/// What a sleep is asked by, beside what it stops.
+pub struct By {
+    pub sleeper: Sleeper,
+    /// Hart 1 was never started.
+    pub hart1: Hart1Parts,
+    /// The system timer's load.
+    pub enables: Enables,
+    pub late: Late,
+}
+
 /// What the turns are for.
 pub enum Asked<'a> {
     Rest(Rest),
-    Sleep(Sleep, &'a mut Sleeper),
+    Sleep(Sleep, &'a mut By),
 }
 
 impl Owners {
@@ -166,43 +173,37 @@ impl Owners {
                     }
                 }
             }
-            Asked::Sleep(sleep, sleeper) => {
-                if let Some(mut kept) = record::Kept::new(sleep, sleeper.rate().get()) {
-                    let supply = &mut owners.voltage.parts.supply;
-                    let deep = sleep.how == How::Deep;
-                    if deep {
-                        lent.harts(supply, Harts::Crystal, timer);
-                        lent.lp_fast(LpFastSource::RcFast, timer);
-                    }
-                    let (_, before) = lent.baseband_pll(timer);
-                    kept.pll(before, None);
+            Asked::Sleep(sleep, by) => {
+                if let Some(mut kept) = record::Kept::new(sleep, by.sleeper.rate().get()) {
                     for turn in 0..sleep.times {
                         kept.begins();
                         let pattern = written(pattern, turn.into());
-                        let next = sleeper.next(sleep.for_ms, sleep.how);
-                        let (ended, steps) = if deep {
-                            let slept = lent.psram.unclocked(
-                                lent.tree,
-                                lent.parts,
-                                lent.cache,
-                                #[inline(always)]
-                                |_| next.take(),
-                            );
-                            slept.unwrap_or((Ended::NotAsked, 0))
-                        } else {
-                            oer_portable_machine_riscv::interrupt_free(|| next.take())
+                        by.late.arm(sleep.alarm_ms);
+                        let owners = light_sleep::Owners {
+                            tree: lent.tree,
+                            supply: &mut owners.voltage.parts.supply,
+                            radio: lent.parts,
+                            psram: lent.psram,
+                            cache: lent.cache,
+                            hart1: &by.hart1,
+                            timer: &mut by.enables,
                         };
-                        kept.ended(ended, steps, wrong(pattern, turn.into()));
-                        let (open, behind) = lent.baseband_pll(timer);
-                        last = open;
-                        kept.pll(before, behind);
-                        // The system timer stands in a deep sleep, and the executor feeds the watchdog by it.
-                        let fed = turn % SLEEPS_PER_FEED == 0;
-                        waited(timer, if fed { A_FEED } else { BETWEEN }).await;
-                    }
-                    if deep {
-                        lent.lp_fast(LpFastSource::Xtal, timer);
-                        lent.harts(supply, Harts::Pll, timer);
+                        let ended = light_sleep::sleep(
+                            owners,
+                            &mut by.sleeper,
+                            of(sleep),
+                            timer,
+                            by.late.clock.latch(),
+                        );
+                        let awake = by.late.clock.count();
+                        last = ended.reference;
+                        let (how, steps) = told(ended.outcome);
+                        kept.ended(how, steps, wrong(pattern, turn.into()));
+                        kept.back(micros(ended.calibrated), micros(ended.given));
+                        // The executor feeds the watchdog by the system timer, which has the slept time again.
+                        waited(timer, BETWEEN).await;
+                        let (times, after) = by.late.came(awake);
+                        kept.alarmed(times, after);
                     }
                 }
             }
@@ -224,12 +225,8 @@ async fn waited(timer: &Timer<'_>, time: Duration) {
     }
 }
 
-/// How many sleeps, of a second at most, lie between two waits of [`A_FEED`]: the watchdog's hold is nine.
-const SLEEPS_PER_FEED: u16 = 4;
-/// Longer than the executor's period of feeding.
-const A_FEED: Duration = Duration::from_millis(1_100);
 /// The executor runs between two turns.
-const BETWEEN: Duration = Duration::from_millis(1);
+const BETWEEN: Duration = Duration::from_millis(2);
 
 /// What one turn is lent.
 struct Lent<'a> {
@@ -239,81 +236,43 @@ struct Lent<'a> {
     tree: &'a mut BootClockTree,
 }
 
-/// Longer than the 3 microseconds that the vendor gives the switch of the LP system's fast clock.
-const LP_FAST_SWITCH: Duration = Duration::from_micros(5);
-
-/// What the harts run from.
-#[derive(Clone, Copy)]
-enum Harts {
-    Crystal,
-    Pll,
+/// `sleep` as the driver is asked for it.
+const fn of(sleep: Sleep) -> light_sleep::Asked {
+    light_sleep::Asked {
+        depth: match sleep.how {
+            How::Shallow => Depth::Shallow,
+            How::Deep => Depth::Deep,
+        },
+        length: Duration::from_millis(sleep.for_ms),
+        late: LATE,
+    }
 }
 
-impl Lent<'_> {
-    /// The harts to the crystal, their PLL off, or back by the bootstrap's own set-up. Where a clock does not
-    /// come the hart is kept, and the watchdog ends it.
-    fn harts(&mut self, supply: &mut CoreSupply, to: Harts, timer: &Timer<'_>) {
-        let mut active = ActivePower::new(self.parts.radio_phy.pmu_active_ck_power.lent());
-        let devices = CpuClockDevices {
-            clocks: &mut self.tree.clocks,
-            divider: &mut self.tree.divider,
-            gates: &mut self.tree.gates,
-            power: &mut self.tree.power,
-            active: &mut active,
-            supply,
-        };
-        let deadline = BootDeadline::start(timer, BOOT_BUDGET);
-        let there = match to {
-            Harts::Crystal => cpu_clock::take_down(devices, cpu_clock::WAITS, &deadline),
-            Harts::Pll => {
-                let profile = CpuProfile::DEFAULT.clock();
-                cpu_clock::bring_up(
-                    devices,
-                    profile.root,
-                    profile.dividers,
-                    profile.pll,
-                    cpu_clock::WAITS,
-                    &deadline,
-                )
-                .map(|_| ())
-            }
-        };
-        if there.is_err() {
-            starve(timer);
-        }
-    }
+/// How long past its target a sleep may be without an outcome before it is told so.
+const LATE: Duration = Duration::from_millis(1_000);
 
-    /// The LP system's fast clock from `source`: a sleep that switches the crystal off needs another under the power
-    /// unit.
-    ///
-    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/Kconfig.rtc:36-55` (the RC oscillator by default;
-    /// the crystal as this clock keeps it powered in a sleep) and `rtc_clk.c:137-141`.
-    fn lp_fast(&mut self, source: LpFastSource, timer: &Timer<'_>) {
-        LpFastClock::new(self.parts.radio_clocks.lp_aon_radio_clock.lent()).select(source);
-        let end = timer.now().saturating_add(LP_FAST_SWITCH);
-        while timer.now() < end {}
-    }
-
-    /// The 480 MHz PLL calibrated, and how long it took; none where it did not within its wait. The gate of its 160 MHz
-    /// reference is open behind it.
-    fn baseband_pll(&mut self, timer: &Timer<'_>) -> (Reference160Open, Option<u32>) {
-        let mut active = ActivePower::new(self.parts.radio_phy.pmu_active_ck_power.lent());
-        let devices = baseband_pll::Devices {
-            clocks: &mut self.tree.clocks,
-            gates: &mut self.tree.gates,
-            power: &mut self.tree.power,
-            active: &mut active,
-        };
-        let began = timer.now();
-        let deadline = BootDeadline::start(timer, BOOT_BUDGET);
-        match baseband_pll::bring_up(devices, &deadline) {
-            Ok(last) => {
-                let took = timer.now().saturating_duration_since(began).as_micros();
-                (last, u32::try_from(took).ok())
-            }
-            Err(_) => (self.tree.clocks.open_reference_160m(), None),
+/// How a sleep ended, and its steps of the slow clock.
+fn told(outcome: Result<Slept, light_sleep::Failure>) -> (Ended, u32) {
+    match outcome {
+        Ok(slept) => {
+            let steps = slept.resumed.since(slept.requested).count();
+            let ended = match slept.outcome {
+                Outcome::Woke {
+                    causes: WakeCauses(causes),
+                } => Ended::Woke(causes),
+                Outcome::Rejected {
+                    causes: RejectCauses(causes),
+                } => Ended::Refused(causes),
+            };
+            (ended, u32::try_from(steps).unwrap_or(u32::MAX))
         }
+        Err(light_sleep::Failure::Request(SleepError::NoOutcome { .. })) => (Ended::NoOutcome, 0),
+        Err(_) => (Ended::NotAsked, 0),
     }
+}
+
+fn micros(time: Duration) -> u32 {
+    u32::try_from(time.as_micros()).unwrap_or(u32::MAX)
 }
 
 /// Keep the hart, so that nothing feeds the watchdog, which resets the chip.
@@ -349,9 +308,21 @@ fn one(
     let pattern = written(pattern, turn);
     kept.change(|words| words.begun = words.begun.saturating_add(1));
     let began = timer.now();
-    let rested = lent
-        .psram
-        .unclocked(lent.tree, lent.parts, lent.cache, |clock| held(clock, time));
+    let rested = {
+        let mut active = ActivePower::new(lent.parts.radio_phy.pmu_active_ck_power.lent());
+        let under = light_sleep::Lent {
+            clocks: &mut lent.tree.clocks,
+            divider: &mut lent.tree.memory_divider,
+            gates: &mut lent.tree.gates,
+            power: &mut lent.tree.power,
+            active: &mut active,
+            low_power: &mut lent.parts.radio_clocks.modem_lpcon_chip_clocks,
+            modem: &mut lent.parts.radio_clocks.modem_syscon_clocks,
+            bus: &mut lent.parts.analog_bus,
+            cache: lent.cache,
+        };
+        lent.psram.unclocked(under, |clock| held(clock, time))
+    };
     let took = timer.now().saturating_duration_since(began).as_micros();
     let took = u32::try_from(took).unwrap_or(u32::MAX);
     let wrong = wrong(pattern, turn);

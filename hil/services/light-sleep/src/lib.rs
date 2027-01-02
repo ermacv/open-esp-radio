@@ -26,6 +26,9 @@ pub struct Sleep {
     /// The time to the target of each, in milliseconds.
     pub for_ms: u32,
     pub how: How,
+    /// An alarm of the system timer armed ahead of each sleep, so many milliseconds from there; none armed where it
+    /// is none.
+    pub alarm_ms: Option<u32>,
 }
 
 /// How deep a sleep goes.
@@ -73,10 +76,14 @@ pub struct Last {
     pub slow_hz: u32,
     /// The words of the pattern ([`PATTERN_WORDS`]) that were not as they were written, in all sleeps.
     pub wrong: u32,
-    /// How long the 480 MHz PLL took to calibrate with no sleep before it, and behind the last that ended, in
-    /// microseconds; none where it did not within its wait.
-    pub pll_before_us: Option<u32>,
-    pub pll_behind_us: Option<u32>,
+    /// How long the 480 MHz PLL took to calibrate behind the last that ended, in microseconds.
+    pub pll_us: u32,
+    /// What the system timer was given back behind the last, in microseconds.
+    pub given_us: u32,
+    /// How often the alarm of [`Sleep::alarm_ms`] came in all turns. It is looked for a while behind each.
+    pub alarms: u16,
+    /// The earliest and the latest that one came behind the end of its sleep, in microseconds.
+    pub alarm_after_us: Option<[u32; 2]>,
 }
 
 /// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the

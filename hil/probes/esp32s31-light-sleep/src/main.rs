@@ -4,11 +4,9 @@
 //! README.
 
 #[cfg(target_arch = "riscv32")]
-mod asleep;
-#[cfg(target_arch = "riscv32")]
 mod image;
 #[cfg(target_arch = "riscv32")]
-mod psram;
+mod late;
 #[cfg(target_arch = "riscv32")]
 mod record;
 #[cfg(target_arch = "riscv32")]

@@ -10,7 +10,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 }
 
 /// What tells a record from what another image, or none, left here.
-const MARK: u32 = 0x6c73_6c72;
+const MARK: u32 = 0x6c73_6c73;
 
 /// The record as the memory has it: every bit pattern is a value.
 #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
@@ -29,7 +29,10 @@ struct Words {
     longest: u32,
     slow_hz: u32,
     wrong: u32,
-    pll: [u32; 2],
+    pll: u32,
+    given: u32,
+    alarms: u32,
+    alarm_after: [u32; 2],
 }
 
 const WOKE: u32 = 1;
@@ -59,18 +62,30 @@ impl Kept {
                 longest: 0,
                 slow_hz,
                 wrong: 0,
-                pll: [NEVER; 2],
+                pll: 0,
+                given: 0,
+                alarms: 0,
+                alarm_after: [u32::MAX, 0],
             },
         );
         Some(Self(words))
     }
 
-    /// The 480 MHz PLL calibrated ahead of the sleeps and behind the last of them.
-    pub fn pll(&mut self, before: Option<u32>, behind: Option<u32>) {
-        write_volatile(
-            &mut self.0.pll,
-            [before, behind].map(|us| us.unwrap_or(NEVER)),
-        );
+    /// Behind a sleep: the 480 MHz PLL calibrated in `pll`, and the system timer was given `given`, in microseconds.
+    pub fn back(&mut self, pll: u32, given: u32) {
+        write_volatile(&mut self.0.pll, pll);
+        write_volatile(&mut self.0.given, given);
+    }
+
+    /// The alarm came `times`, the last time `after` microseconds behind the sleep's end.
+    pub fn alarmed(&mut self, times: u32, after: u32) {
+        let words = &mut *self.0;
+        let alarms = words.alarms.saturating_add(times);
+        write_volatile(&mut words.alarms, alarms);
+        if times > 0 {
+            let [least, most] = words.alarm_after;
+            write_volatile(&mut words.alarm_after, [least.min(after), most.max(after)]);
+        }
     }
 
     /// A sleep is asked for next.
@@ -112,13 +127,6 @@ impl Kept {
     }
 }
 
-/// A PLL that did not calibrate within its wait.
-const NEVER: u32 = u32::MAX;
-
-fn took(us: u32) -> Option<u32> {
-    (us != NEVER).then_some(us)
-}
-
 /// The record of the last request, of this start or one before.
 pub fn last() -> Record {
     let words = RECORD
@@ -144,8 +152,10 @@ pub fn last() -> Record {
             longest: words.longest,
             slow_hz: words.slow_hz,
             wrong: words.wrong,
-            pll_before_us: took(words.pll[0]),
-            pll_behind_us: took(words.pll[1]),
+            pll_us: words.pll,
+            given_us: words.given,
+            alarms: count(words.alarms),
+            alarm_after_us: (words.alarms > 0).then_some(words.alarm_after),
         }),
     }
 }

@@ -8,8 +8,7 @@ What it did lies in memory that a reset keeps, a mark ahead of each sleep and it
 program tells it when it is back, and the next start does where a sleep did not end. The RTC watchdog
 counts through the sleeps, so that one which nothing ends is ended by it.
 
-For a deep sleep it takes the harts to the crystal, the PSRAM out of its clocks and the LP system's fast clock to the RC oscillator, and
-puts each back. A program whose console does not come back behind its sleeps ends itself by the watchdog after half a minute unasked, so that the next
+The sleep is the chip's driver's ([light-sleep](../../../soc/espressif/esp32s31/drivers/light-sleep/README.md)). A program whose console does not come back behind its sleeps ends itself by the watchdog after half a minute unasked, so that the next
 start has the record.
 
 It also takes the PSRAM that it runs from out of its clocks and back with no sleep between, which it does from

@@ -267,8 +267,20 @@ impl Chip {
     /// # Errors
     /// The bootstrap left no rate of the slow clock, or the image has no interrupt stack.
     pub fn adopt<T: Table>(self, table: T) -> Result<(Hardware, T::Tokens, Hart0<T>), StartFault> {
-        let (hardware, (tokens, _own), hart, _hart1) = self.ground(table)?;
+        let (hardware, tokens, hart, _hart1) = self.adopt_with_hart1_held(table)?;
         Ok((hardware, tokens, hart))
+    }
+
+    /// [`Self::adopt`], with what hart 1 is started by: who has it knows that the hart was never started.
+    ///
+    /// # Errors
+    /// As [`Self::adopt`].
+    pub fn adopt_with_hart1_held<T: Table>(
+        self,
+        table: T,
+    ) -> Result<(Hardware, T::Tokens, Hart0<T>, Hart1Parts), StartFault> {
+        let (hardware, (tokens, _own), hart, hart1) = self.ground(table)?;
+        Ok((hardware, tokens, hart, hart1))
     }
 
     /// [`Self::adopt`] for an image that runs hart 1 too: the hart is up as this returns,
