@@ -209,7 +209,7 @@ each a list of its own (`TxQueue`, which names by what its chains contend, and
 through it the hardware queue), each frame with the engine's record `R`, in the port's `FRAMES` buffers of
 `BYTES` octets, sent as the engine's publications at rates of the port's
 capabilities `K`. The buffers, their book and the hardware queues are the
-port's (`oer-soc-espressif-family-radio-ieee80211-transmit-book`): the engine sees
+port's (`oer-protocols-ieee80211-transmit-book`): the engine sees
 no index or view, and of a buffer only that it was lent one. A record is the engine's: the port
 carries it, gives it back and never reads it. A publication is the
 engine's too, and of its call (`Publish<'c, ..>`): the port gives it to its hardware as the rate and the format

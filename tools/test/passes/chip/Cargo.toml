@@ -79,7 +79,7 @@ oer-protocols-ieee80211-core-datapath = { path = "../../../../protocols/ieee8021
 oer-protocols-radio-contracts-installation = { path = "../../../../protocols/radio/contracts/installation" }
 oer-protocols-radio-regulatory = { path = "../../../../protocols/radio/regulatory", features = ["test-support"] }
 oer-soc-espressif-family-contracts-layout = { path = "../../../../soc/espressif/family/contracts/layout" }
-oer-soc-espressif-family-radio-ieee80211-transmit-book = { path = "../../../../soc/espressif/family/radio/ieee80211/transmit-book" }
+oer-protocols-ieee80211-transmit-book = { path = "../../../../protocols/ieee80211/transmit-book" }
 oer-portable-memory-placement = { path = "../../../../portable/memory/placement" }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }
 oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../../soc/espressif/esp32s31/drivers/watchdog" }

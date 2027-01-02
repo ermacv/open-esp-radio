@@ -18,7 +18,7 @@ use oer_protocols_ieee80211_contracts_lower_mac::{
     StopFrom, StopRight, Stopped, Stopping, UnitsHome,
 };
 
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::BuffersHome;
+use oer_protocols_ieee80211_transmit_book::BuffersHome;
 
 use crate::{
     MacSeen,

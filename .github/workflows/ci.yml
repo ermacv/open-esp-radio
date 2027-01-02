@@ -201,7 +201,7 @@ jobs:
           packages=$(cargo metadata --format-version 1 --no-deps --locked \
             | jq -r '.packages[] | select(.manifest_path | test("/(protocols|portable|soc)/"))
               | select(.manifest_path | test("/protocols/.*/testing/") | not)
-              | select(.manifest_path | test("/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
+              | select(.manifest_path | test("/soc/espressif/(esp32s31/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not) | "-p " + .name')
           cargo check --locked --target riscv32imafc-unknown-none-elf $packages
       - name: Clippy for the chip target
         # Every package the chip builds: the libraries, the platform and
@@ -217,7 +217,7 @@ jobs:
           libraries() {
             jq -r --argjson image "$image" '.packages[]
               | select(.name | IN($image[]))
-              | select(.manifest_path | test("/examples/|/hil/(images|probes)/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
+              | select(.manifest_path | test("/examples/|/hil/(images|probes)/|/soc/espressif/(esp32s31/(board|bootstrap)|family/platform/(runtime|bootstrap))/") | not)
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }
@@ -226,7 +226,7 @@ jobs:
           # image a pass of its own.
           firmware() {
             jq -r '.packages[]
-              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(platform/board|bootstrap)|family/platform/(runtime|bootstrap))/"))
+              | select(.manifest_path | test("/examples/|/hil/images/|/soc/espressif/(esp32s31/(board|bootstrap)|family/platform/(runtime|bootstrap))/"))
               | select(.metadata."open-radio" | (.instrumentation == null and .features == null))
               | "-p", .name' <<<"$meta"
           }

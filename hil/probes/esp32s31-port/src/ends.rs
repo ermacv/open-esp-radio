@@ -55,7 +55,7 @@ use oer_protocols_ieee80211_wire::{
     tsf::TimestampField,
 };
 
-use oer_soc_espressif_family_radio_ieee80211_transmit_book::Room as Lendable;
+use oer_protocols_ieee80211_transmit_book::Room as Lendable;
 
 use crate::memory::{BUFFERS, Caps, NetEnd, NetIs, ProbePort, STAGING, TxBuffer, Unit, Words};
 use crate::radio::Identity;

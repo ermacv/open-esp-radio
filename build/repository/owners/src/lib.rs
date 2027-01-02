@@ -75,7 +75,7 @@ mod tests {
     fn what_several_use_is_of_whoever_called_it() {
         for (path, of) in [
             (
-                "oer_soc_espressif_family_radio_ieee80211_transmit_book::Book::take",
+                "oer_protocols_ieee80211_transmit_book::Book::take",
                 Some(Group::Driver),
             ),
             (

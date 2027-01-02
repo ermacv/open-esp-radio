@@ -99,7 +99,7 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 | the laboratory's router | `lab/router` | its equipment |
 | libphy against our PHY | `tools/vendor/run` | it joins the vendor's binary and our code |
 | an IP packet's priority as Wi-Fi's | `protocols/bridges/` | it joins two standards |
-| a board's memory and pins, as an image needs them | `soc/<vendor>/<soc>/platform/` over `facts/boards/` | it is a fact of what carries the chip; the root `board/` is a board on this computer |
+| a board's memory and pins, as an image needs them | `soc/<vendor>/<soc>/board` over `facts/boards/` | it is a fact of what carries the chip; the root `board/` is a board on this computer |
 
 `cargo metadata --no-deps` lists the packages.
 
@@ -234,7 +234,8 @@ only for code proved neutral.
 | `contracts/` | What a chip's HAL and the family's platform agree on: the platform's side of a chip and the staged layout |
 | `starts`, `stage-two`, `memory-map` | In a family's root, what separate programs read of a staged boot: the words that a start leaves in retained memory, the header of the stage-two image, the type of a chip's address map |
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
-| `platform/` | Startup and execution; a chip's holds what an image needs of the board that carries it |
+| `platform/` | Startup and execution, in a family's root |
+| `layout`, `board` | In a chip's root, what its images are given as constants: the address map of the staged boot, and what the board that carries the chip asks of them |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
 | a protocol's name in a chip's root (`ieee80211`) | The same of that protocol on the chip: its memory, its driver under the protocol's runtime and its tasks, so that an image without it builds none of it |
 | `bootstrap` | A chip's first image |
@@ -267,7 +268,8 @@ A package's role names its level and what it may use
 ([the table](../tools/test/layers/README.md#roles)) and is written nowhere else,
 but for the two the layer tests list. A path without a role fails the layer
 tests.
-A package under a protocol's
+What the ports of a protocol keep alike, whatever the chip, stands below its port on the port and
+the codec alone (`ieee80211/transmit-book`), and a driver uses it. A package under a protocol's
 `contracts/` is a protocol contract, which a backend may use, except
 `contracts/lower-mac`, whose role is the port's; `testing/conformance` is a
 backend conformance suite, `testing/model` a reference model and
@@ -303,6 +305,11 @@ is `ip/<vendor>/testing/words`, taken as a model is.
   the folder says.
 - HAL production files that wait or poll are listed with exact counts: those of
   `system::boot`, until the boot's sequence leaves the HAL.
+
+- `soc/espressif/esp32s31/drivers/{brownout,cache}` are each one unit's sequence in
+  substance: what holds them in the chip's folder is the family's boot wait and, for the caches, one
+  clock of the keeper. They stay by choice until a second chip reads them, which shows what the
+  interface of the unit's driver is.
 
 The layer tests hold the roles and the HAL's files each in a list of its own,
 with what ends it, that only shrinks. No normal dependency is outside

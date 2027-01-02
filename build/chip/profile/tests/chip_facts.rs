@@ -17,10 +17,7 @@ use oer_build_chip_profile::Profile;
 use oer_soc_espressif_family_contracts_layout::zeroed::RUNTIME_ZEROED_REGIONS;
 use oer_soc_espressif_family_memory_map::{Layout, Region as LayoutRegion};
 
-const CHIPS: [(&str, Layout); 1] = [(
-    "esp32s31",
-    oer_soc_espressif_esp32s31_platform_layout::LAYOUT,
-)];
+const CHIPS: [(&str, Layout); 1] = [("esp32s31", oer_soc_espressif_esp32s31_layout::LAYOUT)];
 
 fn profile(id: &str) -> Facts {
     Profile::tracked(id).unwrap().facts

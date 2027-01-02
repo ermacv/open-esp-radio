@@ -298,7 +298,7 @@ an arena, the receive ring's own where the image makes them one, held whole by i
 received frame's lie, and the MIC and FCS room after them. The transmit installation
 (`TxInstallation`, the MAC's unit's) holds the descriptors, one a place, and a lay writes the room's address into its
 place's. The port's book has the room
-(`oer-soc-espressif-family-radio-ieee80211-transmit-book`), or whoever writes the next
+(`oer-protocols-ieee80211-transmit-book`), or whoever writes the next
 payload in it. The port's transmit device lays a frame in a buffer, starts
 its queue with the buffer's first descriptor and takes the queue's right back
 at its completion or its abort. Only the final PAC register publication

@@ -9,7 +9,7 @@
 use oer_protocols_radio_regulatory::{Mbm, MilliBel, PowerLimits};
 
 /// Conducted power limits: the gain of the module's antenna
-/// (`[module.antenna]` of its facts, `../../facts/modules/`), chip maximum (the PHY
+/// (`[module.antenna]` of its facts, `../facts/modules/`), chip maximum (the PHY
 /// calibration ceiling), and an optional installation cap. The stand cap
 /// is an installation setting, not a board fact.
 pub const fn wifi_power_limits(chip_maximum: Mbm, owner_cap: Option<Mbm>) -> PowerLimits {

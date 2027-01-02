@@ -15,7 +15,7 @@ serde = { workspace = true, features = ["derive"] }
 toml = { workspace = true }
 
 [dev-dependencies]
-oer-soc-espressif-esp32s31-platform-layout = { path = "../../../soc/espressif/esp32s31/platform/layout" }
+oer-soc-espressif-esp32s31-layout = { path = "../../../soc/espressif/esp32s31/layout" }
 oer-soc-espressif-family-contracts-layout = { path = "../../../soc/espressif/family/contracts/layout" }
 oer-soc-espressif-family-memory-map = { path = "../../../soc/espressif/family/memory-map" }
 oer-os-files = { path = "../../../os/files", features = ["test-support"] }
