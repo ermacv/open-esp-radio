@@ -11,7 +11,7 @@ use oer_protocols_network_wire::dns::multicast::{
 };
 use serde_json::json;
 
-use crate::avahi::{Avahi, Interface, Service};
+use crate::avahi::{Avahi, Interface, Service, Told};
 use crate::link::io;
 
 /// The names that the images have (`hil/echo`, `place.rs`).
@@ -78,6 +78,25 @@ pub fn asked(own: Ipv4Addr, host: &str, device: Ipv4Addr) -> Result<Option<Durat
     }
 }
 
+/// The service that this computer tells, for a device to find.
+pub const DESK: Told<'static> = Told {
+    name: "An echo's desk",
+    kind: KIND,
+    host: "oer-desk",
+    port: 4242,
+    texts: &["a=1", "another text"],
+};
+
+/// Have this computer's resolver tell [`DESK`] on the network where it has `own`, until the talk with it is let go.
+///
+/// # Errors
+/// It does not.
+pub fn a_desk(own: Ipv4Addr) -> Result<Avahi, Failure> {
+    let mut avahi = Avahi::on(Interface::of(own)?)?;
+    avahi.tells(&DESK, own)?;
+    Ok(avahi)
+}
+
 /// Ask for the name many times, and have this computer's resolver find the host and its service.
 ///
 /// # Errors
@@ -102,29 +121,37 @@ pub fn by_its_name(cx: &mut Cx<'_>, own: Ipv4Addr, device: Ipv4Addr) -> Result<(
         took.len() >= 18,
         format!("{} of {TIMES} questions were answered", took.len()),
     )?;
+    by_this_computer(own, (HOST, SERVICE), device)?;
+    cx.measure("this-computer-s-resolver", json!("finds both"));
+    Ok(())
+}
+
+/// This computer's resolver finds the host and its service, by the names that `device` has, in the network where it is `own`.
+///
+/// # Errors
+/// It does not.
+pub fn by_this_computer(
+    own: Ipv4Addr,
+    (host, service): (&str, &str),
+    device: Ipv4Addr,
+) -> Result<(), Failure> {
     let mut avahi = Avahi::on(Interface::of(own)?)?;
-    let host = format!("{HOST}.local");
-    let device = device.to_string();
-    let found_it = avahi.address_of(&host)?.as_ref() == Some(&device);
-    let there = avahi.services_of(KIND)?;
-    let listed_it = there.iter().any(|name| name == SERVICE)
-        && avahi.service(SERVICE, KIND)?
-            == Some(Service {
-                host,
-                address: device,
-                port: ECHO,
-            });
-    cx.measure(
-        "this-computer-s-resolver",
-        json!({ "name": found_it, "service": listed_it }),
-    );
+    let host = format!("{host}.local");
+    let address = device.to_string();
+    let found = avahi.address_of(&host)?;
     check(
-        found_it,
-        "this computer's resolver does not find the name".to_owned(),
+        found.as_ref() == Some(&address),
+        format!("this computer's resolver does not find {host}"),
     )?;
+    let there = avahi.services_of(KIND)?;
+    let at = Service {
+        host,
+        address,
+        port: ECHO,
+    };
     check(
-        listed_it,
-        "this computer's resolver does not list the echo".to_owned(),
+        there.iter().any(|name| name == service) && avahi.service(service, KIND)? == Some(at),
+        format!("this computer's resolver does not find {service}"),
     )
 }
 

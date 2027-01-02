@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 
 use super::{
     Arguments, Avahi, Body, ERROR_NAME, Interface, MEMBER, Message, REPLY_SERIAL, SIGNATURE,
-    Service, aligned, interface_in, length, lengths, string,
+    Service, Told, aligned, interface_in, length, lengths, string,
 };
 
 /// A bus that says what was written down, and keeps what it is told.
@@ -178,4 +178,45 @@ fn an_interface_is_the_one_that_has_our_address() {
     assert_eq!(of(Ipv4Addr::new(192, 0, 2, 3)), None);
     assert_eq!(of(Ipv4Addr::new(198, 51, 100, 1)), None);
     assert_eq!(interface_in(b"", Ipv4Addr::LOCALHOST), None);
+}
+
+/// What is told goes to our interface alone, and it is told once its names are ours.
+#[test]
+fn a_service_is_told_on_the_interface() {
+    let state = |serial, state| message(2, Some(serial), "", &nothing().int(state));
+    let mut talk = talk(&[
+        message(2, Some(2), "", &nothing().string("/Client1/EntryGroup1")),
+        message(2, Some(3), "", &nothing()),
+        message(2, Some(4), "", &nothing()),
+        message(2, Some(5), "", &nothing()),
+        state(6, 1),
+        state(7, 2),
+    ]);
+    let told = Told {
+        name: "A desk",
+        kind: "_http._tcp",
+        host: "desk",
+        port: 80,
+        texts: &["a", "bcdef"],
+    };
+    talk.tells(&told, Ipv4Addr::new(192, 0, 2, 7)).unwrap();
+    let mut called = called(&talk.bus);
+    for (name, body) in &mut called {
+        if name.starts_with("Add") {
+            assert_eq!(body.word(), Some(7), "{name}");
+        }
+    }
+    let (_, service) = &mut called[3];
+    service.skip_words(2).unwrap();
+    let texts = ["A desk", "_http._tcp", "local", "desk.local"];
+    assert!(
+        texts
+            .iter()
+            .all(|text| service.string().as_deref() == Some(text))
+    );
+    assert_eq!(service.half(), Some(80));
+    // The octets of both, behind which the second begins at a multiple of four.
+    assert_eq!(service.word(), Some(4 + 1 + 3 + 4 + 5));
+    assert_eq!((service.word(), service.take()), (Some(1), Some(*b"a")));
+    assert_eq!((service.word(), service.take()), (Some(5), Some(*b"bcdef")));
 }

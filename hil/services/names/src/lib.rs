@@ -1,7 +1,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 //! The HIL service of names: a host asks for the addresses of a name, and the device looks it up over its own network, as an
-//! application of its would; and it reads by which name the device is found itself, and ends that.
+//! application of its would; it has the device look for others in the local network, by multicast DNS; and it reads by which name
+//! the device is found itself, and ends that.
 
 use postcard_schema::Schema;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,12 @@ oer_protocols_host_link_wire::messages! {
     topic OwnNames = "names/own";
     endpoint TakeLeave = "names/take-leave" => Left;
     topic Left = "names/left";
+    endpoint FindHost = "names/find-host" => FoundHost;
+    topic FoundHost = "names/found-host";
+    endpoint ListOthers = "names/list-others" => Others;
+    topic Others = "names/others";
+    endpoint FindOther = "names/find-other" => FoundOther;
+    topic FoundOther = "names/found-other";
 }
 
 /// Look `name` up, for a minute at the most.
@@ -72,6 +79,66 @@ pub struct Left {
     pub us: u32,
 }
 
+/// A name of the local network, without what stands behind it: octets, as they came.
+pub type Label = heapless::Vec<u8, NAME>;
+/// The names of a list that are told.
+pub const LISTED: usize = 3;
+/// The texts of a service that are told, and how much of each.
+pub const TEXTS: usize = 2;
+pub const TEXT: usize = 32;
+
+/// Look for a host of the local network.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct FindHost {
+    pub host: Label,
+}
+
+/// The answer to [`FindHost`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct FoundHost {
+    pub end: Result<heapless::Vec<[u8; 4], ADDRESSES>, Why>,
+    pub us: u32,
+}
+
+/// Look for the other echoes of the local network.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct ListOthers;
+
+/// The answer to [`ListOthers`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Others {
+    /// The first of them.
+    pub names: heapless::Vec<Label, LISTED>,
+    /// How many were found.
+    pub count: u8,
+    /// Whether there were more than the device keeps.
+    pub more: bool,
+    pub us: u32,
+}
+
+/// Where is this echo?
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct FindOther {
+    pub name: Label,
+}
+
+/// The answer to [`FindOther`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct FoundOther {
+    pub end: Result<Other, Why>,
+    pub us: u32,
+}
+
+/// Where an echo is.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Other {
+    /// The host's name; `None` of the address: it is not of the local network.
+    pub host: Label,
+    pub address: Option<[u8; 4]>,
+    pub port: u16,
+    pub texts: heapless::Vec<heapless::Vec<u8, TEXT>, TEXTS>,
+}
+
 /// How a look for a name ended.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum End {
@@ -105,5 +172,8 @@ oer_protocols_host_link_device::service! {
         LookUp(LookUp) => command look_up,
         ReadOwnNames(ReadOwnNames) => command read_own_names,
         TakeLeave(TakeLeave) => command take_leave,
+        FindHost(FindHost) => command find_host,
+        ListOthers(ListOthers) => command list_others,
+        FindOther(FindOther) => command find_other,
     }
 }

@@ -9,7 +9,7 @@ use std::vec::Vec;
 use oer_protocols_network_wire::dns::multicast::{Label, Over, ServiceKind, Texts};
 
 use super::*;
-use crate::{HostName, Service};
+use crate::{HostName, Nobody, Service};
 
 const MASK: Ipv4Address = Ipv4Address::new([255, 255, 255, 0]);
 const PAGES: ServiceKind<'_> = match ServiceKind::new("_http", Over::Tcp) {
@@ -195,7 +195,9 @@ fn hears<const S: usize>(
     octets: &[u8],
 ) -> Option<Vec<u8>> {
     let mut room = vec![0; LONGEST];
-    let out = host.input(now, from, octets, &mut room).unwrap()?;
+    let out = host
+        .input(now, from, octets, (&mut room, &mut Nobody))
+        .unwrap()?;
     assert_eq!(out.to, Some(from.0));
     Some(room[..out.length].to_vec())
 }
@@ -409,7 +411,7 @@ impl Net {
                     let who = from(u8::try_from(by).unwrap() + 1);
                     let mut room = vec![0; LONGEST];
                     if let Some(out) = self.hosts[hearer]
-                        .input(now, (who, came), &octets, &mut room)
+                        .input(now, (who, came), &octets, (&mut room, &mut Nobody))
                         .unwrap()
                     {
                         self.says(now, hearer, out, &room);
@@ -914,7 +916,12 @@ fn what_is_no_word_for_us_changes_nothing() {
     let mut short = [0; 100];
     assert_eq!(host.step(at(0), &mut short), Err(NoRoom));
     assert_eq!(
-        host.input(at(0), (from(7), Came::ToTheGroup), &his, &mut short),
+        host.input(
+            at(0),
+            (from(7), Came::ToTheGroup),
+            &his,
+            (&mut short, &mut Nobody)
+        ),
         Err(NoRoom)
     );
 }

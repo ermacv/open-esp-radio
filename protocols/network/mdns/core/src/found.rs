@@ -43,6 +43,12 @@ impl<'a> HostName<'a> {
             None => None,
         }
     }
+
+    /// As others are asked for.
+    #[must_use]
+    pub const fn label(self) -> Label<'a> {
+        self.0
+    }
 }
 
 /// A service that a program has.

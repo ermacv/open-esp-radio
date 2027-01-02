@@ -1,16 +1,18 @@
 //! The host's questions of names, carried out by a program of the network's, as an application asks; and of the names by which
-//! the device is found itself.
+//! the device is found itself, and finds others.
 
 use embassy_futures::select::{Either, Either3, select, select3};
 use oer::network::core::{Addresses, NoAddresses};
-use oer::network::mdns::{Handle, Named, Stands};
+use oer::network::mdns::{self, Finder, Handle, Host, Named, NotFound, Rest, Stands};
 use oer::network::runtime::Resolver;
 use oer::network::wire::dns::Name;
 use oer::time::{Duration, Timer};
+use oer_hil_echo::place::KIND;
 use oer_hil_services_names::{
-    Commander, End, Left, LookUp, LookedUp, Observer, OwnName, OwnNames, OwnStands, ReadOwnNames,
-    TakeLeave, Why,
+    Commander, End, FindHost, FindOther, FoundHost, FoundOther, Left, ListOthers, LookUp, LookedUp,
+    Observer, Other, Others, OwnName, OwnNames, OwnStands, ReadOwnNames, TakeLeave, Why,
 };
+use oer_hil_services_names::{TEXT, TEXTS};
 use oer_portable_memory_hand_over::exchange::{Answering, Asking, Line};
 
 /// How long a name is waited for: longer than its servers have for it.
@@ -21,6 +23,9 @@ pub enum Question {
     LookUp(LookUp),
     OwnNames,
     Leave,
+    FindHost(FindHost),
+    ListOthers,
+    FindOther(FindOther),
 }
 
 /// The answer, each to its question.
@@ -28,6 +33,9 @@ pub enum Answer {
     LookUp(LookedUp),
     OwnNames(OwnNames),
     Leave(Left),
+    FoundHost(FoundHost),
+    Others(Others),
+    FoundOther(FoundOther),
 }
 
 /// The console's end: it asks the program.
@@ -68,6 +76,33 @@ impl Commander for LooksUp<'_> {
             _ => Left { us: u32::MAX },
         }
     }
+
+    async fn find_host(&mut self, asked: FindHost) -> FoundHost {
+        match self.0.call(Question::FindHost(asked)).await {
+            Ok(Answer::FoundHost(found)) => found,
+            _ => FoundHost {
+                end: Err(Why::Retired),
+                us: 0,
+            },
+        }
+    }
+
+    async fn list_others(&mut self, ListOthers: ListOthers) -> Others {
+        match self.0.call(Question::ListOthers).await {
+            Ok(Answer::Others(others)) => others,
+            _ => none_listed(0),
+        }
+    }
+
+    async fn find_other(&mut self, asked: FindOther) -> FoundOther {
+        match self.0.call(Question::FindOther(asked)).await {
+            Ok(Answer::FoundOther(found)) => found,
+            _ => FoundOther {
+                end: Err(Why::Retired),
+                us: 0,
+            },
+        }
+    }
 }
 
 /// The program gave no answer, and no name stands.
@@ -83,8 +118,8 @@ impl Observer for NothingAnswered {}
 
 /// The program: it looks up each name that it is asked for, and answers for those by which the device is found. It answers
 /// for the network's address too (`leased`), which it has of the host that is found by it: the network has one watch.
-pub async fn looks_up(
-    resolver: &mut Resolver<'_>,
+pub async fn looks_up<const FOUND: usize>(
+    (resolver, finder): (&mut Resolver<'_>, &mut Finder<'_, FOUND>),
     handle: &mut Handle<'_, 1>,
     asked: &mut Answering<'_, Question, Answer>,
     leased: &mut Answering<'_, (), Option<[u8; 4]>>,
@@ -118,6 +153,9 @@ pub async fn looks_up(
             Question::LookUp(asked) => Asks::For(asked.name.clone()),
             Question::OwnNames => Asks::OwnNames,
             Question::Leave => Asks::Leave,
+            Question::FindHost(asked) => Asks::Host(asked.host.clone()),
+            Question::ListOthers => Asks::Others,
+            Question::FindOther(asked) => Asks::Other(asked.name.clone()),
         });
         let us = || {
             let took = timer.now().saturating_duration_since(begun).as_micros();
@@ -140,6 +178,19 @@ pub async fn looks_up(
                 handle.end().await;
                 Answer::Leave(Left { us: us() })
             }
+            Asks::Host(host) => {
+                let end = host_of(finder, &host).await;
+                Answer::FoundHost(FoundHost { end, us: us() })
+            }
+            Asks::Others => {
+                let mut others = others_of(finder).await;
+                others.us = us();
+                Answer::Others(others)
+            }
+            Asks::Other(name) => {
+                let end = other_of(finder, &name).await;
+                Answer::FoundOther(FoundOther { end, us: us() })
+            }
         });
     }
 }
@@ -148,6 +199,89 @@ enum Asks {
     For(heapless::String<{ oer_hil_services_names::NAME }>),
     OwnNames,
     Leave,
+    Host(Label),
+    Others,
+    Other(Label),
+}
+
+type Label = oer_hil_services_names::Label;
+
+/// As many of `items` as there is room for.
+fn as_many<T, const ROOM: usize>(items: impl Iterator<Item = T>) -> heapless::Vec<T, ROOM> {
+    let mut kept = heapless::Vec::new();
+    for item in items {
+        if kept.push(item).is_err() {
+            break;
+        }
+    }
+    kept
+}
+
+async fn host_of<const FOUND: usize>(
+    finder: &mut Finder<'_, FOUND>,
+    host: &Label,
+) -> Result<heapless::Vec<[u8; 4], { oer_hil_services_names::ADDRESSES }>, Why> {
+    let host = mdns::Label::new(host).ok_or(Why::NoSuchName)?;
+    let found = finder.addresses(host).await.map_err(not_found)?;
+    Ok(as_many(found.iter().map(|address| address.octets())))
+}
+
+const fn none_listed(us: u32) -> Others {
+    Others {
+        names: heapless::Vec::new(),
+        count: 0,
+        more: false,
+        us,
+    }
+}
+
+async fn others_of<const FOUND: usize>(finder: &mut Finder<'_, FOUND>) -> Others {
+    let mut others = none_listed(0);
+    if let Ok(found) = finder.services(KIND).await {
+        for name in found.names() {
+            others.count = others.count.saturating_add(1);
+            // A label is shorter than the message's; what is beyond its room for names is counted alone.
+            if let Ok(name) = Label::from_slice(name.octets())
+                && others.names.push(name).is_err()
+            {
+                continue;
+            }
+        }
+        others.more = found.rest() == Rest::Some;
+    }
+    others
+}
+
+async fn other_of<const FOUND: usize>(
+    finder: &mut Finder<'_, FOUND>,
+    name: &Label,
+) -> Result<Other, Why> {
+    let name = mdns::Label::new(name).ok_or(Why::NoSuchName)?;
+    let at = finder.service(name, KIND).await.map_err(not_found)?;
+    let (host, address) = match at.host {
+        Host::Local(host, address) => (
+            Label::from_slice(host.octets()).unwrap_or_default(),
+            Some(address.octets()),
+        ),
+        Host::Elsewhere(_) => (Label::new(), None),
+    };
+    Ok(Other {
+        host,
+        address,
+        port: at.port,
+        texts: as_many::<_, TEXTS>(
+            at.texts()
+                .map(|text| as_many::<_, TEXT>(text.iter().copied())),
+        ),
+    })
+}
+
+const fn not_found(why: NotFound) -> Why {
+    match why {
+        NotFound::NoAddress => Why::NoAddress,
+        NotFound::Silent => Why::Silent,
+        NotFound::Retired => Why::Retired,
+    }
 }
 
 fn own(named: &Named) -> OwnName {

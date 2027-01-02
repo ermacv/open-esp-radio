@@ -469,9 +469,18 @@ async fn names_of(
         socket,
         mut program,
         mut handle,
+        mut finder,
     } = found;
     pinned!(found = echo::found(socket, &mut program, address, timer));
-    pinned!(asks = looks_up(&mut asker, &mut handle, &mut asked, leased, timer));
+    pinned!(
+        asks = looks_up(
+            (&mut asker, &mut finder),
+            &mut handle,
+            &mut asked,
+            leased,
+            timer
+        )
+    );
     match select(found, asks).await {
         Either::First(()) => core::future::pending().await,
         Either::Second(never) => never,

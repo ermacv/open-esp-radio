@@ -71,6 +71,7 @@ pub(crate) fn run(
         PhoneOperation::Ping { address, count } => {
             serde_json::to_value(phone.ping(*address, *count)?)
         }
+        PhoneOperation::Find { name } => serde_json::to_value(phone.find(&Name::new(name)?)?),
         PhoneOperation::Forget { ssid } => serde_json::to_value(phone.forget(&Name::new(ssid)?)?),
     }
     .map_err(|error| error.to_string())

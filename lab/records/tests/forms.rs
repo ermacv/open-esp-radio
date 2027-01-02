@@ -320,8 +320,8 @@ fn a_laptop_operation_keeps_its_form() {
 #[test]
 fn a_phone_operation_and_its_results_keep_their_forms() {
     use oer_lab_records::phone::{
-        PhoneCountry, PhoneEchoes, PhoneHears, PhoneJoined, PhoneKey, PhoneLink, PhoneOperation,
-        PhoneSecurity, PhoneWifi,
+        PhoneCountry, PhoneEchoes, PhoneFound, PhoneHears, PhoneJoined, PhoneKey, PhoneLink,
+        PhoneOperation, PhoneSecurity, PhoneWifi,
     };
     let address = Ipv4Addr::new(10, 0, 0, 1);
     form(&PhoneOperation::State, r#"{"phone":"state"}"#);
@@ -356,6 +356,18 @@ fn a_phone_operation_and_its_results_keep_their_forms() {
             count: EchoCount::Ten,
         },
         r#"{"phone":"ping","address":"10.0.0.1","count":10}"#,
+    );
+    form(
+        &PhoneOperation::Find {
+            name: "lamp".to_owned(),
+        },
+        r#"{"phone":"find","name":"lamp"}"#,
+    );
+    form(
+        &PhoneFound {
+            address: Some(address),
+        },
+        r#"{"address":"10.0.0.1"}"#,
     );
     form(
         &PhoneOperation::Forget {

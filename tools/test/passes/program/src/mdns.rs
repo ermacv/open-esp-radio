@@ -5,9 +5,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use oer_portable_time_values::{Duration, Instant};
-use oer_protocols_network_mdns_core::{Came, Found, Here, HostName, Responder, Service, To};
+use oer_protocols_network_mdns_core::{
+    Came, Finder, Found, Here, HostName, Listens, Nobody, Notes, Responder, Service, To,
+};
 use oer_protocols_network_wire::address::Ipv4Address;
-use oer_protocols_network_wire::dns::multicast::{LONGEST, Over, PORT, ServiceKind, Texts};
+use oer_protocols_network_wire::dns::multicast::{
+    KeptKind, KeptLabel, LONGEST, Label, Over, PORT, ServiceKind, Texts,
+};
 
 use crate::cases::{COUNTED, WARM, mark};
 
@@ -32,6 +36,8 @@ pub(crate) enum Comes {
     AlikeRecords,
     /// The same of the kinds that there are.
     AlikeKinds,
+    /// As many services of our kind as there is room for, each another.
+    OtherServices,
     /// Names that lead through each other, one further with each.
     FarNames,
     /// Questions that all lead to one name of 250 octets, as many as are read.
@@ -124,6 +130,15 @@ fn octets(comes: Comes) -> Vec<u8> {
             }
             counted(message, 6, count + 1)
         }
+        Comes::OtherServices => {
+            let mut message = question(OURS);
+            let count = (LONGEST - message.len()) / 16;
+            for nth in 0..count {
+                message.extend([0xC0, 19, 0, 12, 0, 1, 0, 0, 0x11, 0x94, 0, 4]);
+                message.extend([1, u8::try_from(nth).unwrap(), 0xC0, 19]);
+            }
+            counted(message, 6, count)
+        }
         Comes::AlikeKinds => {
             let mut message = question(b"\x09_services\x07_dns-sd\x04_udp\x05local\x00");
             let at = u8::try_from(message.len() + 11).unwrap();
@@ -169,7 +184,31 @@ fn octets(comes: Comes) -> Vec<u8> {
     }
 }
 
+/// The same message, as of one who says it.
+fn answer(comes: Comes) -> Vec<u8> {
+    let mut message = octets(comes);
+    message[2] = 0x84;
+    message
+}
+
+/// The host looks for nobody.
 pub(crate) fn run(comes: Comes) {
+    hears(&octets(comes), &mut Nobody);
+}
+
+/// It asks for the services of its own kind, and has a full list of sixteen. What comes is an answer.
+pub(crate) fn run_looking(comes: Comes) {
+    let kind = ServiceKind::new("_http", Over::Tcp).unwrap();
+    let room = Box::leak(Box::new([[0; 64]; 16]));
+    let label = KeptLabel::of(Label::new(b"x").unwrap());
+    let notes = Box::leak(Box::new(Notes::over(room, label, KeptKind::of(kind))));
+    notes.services_of(kind);
+    let mut finder = Finder::<16>::new(1);
+    assert!(finder.asks(Instant::from_micros(0), notes).is_ok());
+    hears(&answer(comes), &mut finder);
+}
+
+fn hears(message: &[u8], listens: &mut impl Listens) {
     let kind = ServiceKind::new("_http", Over::Tcp).unwrap();
     let services = ["Lamp a", "Lamp b", "Lamp d", "Lamp c"]
         .map(|name| Service::new(name, kind, 80, Texts::NONE).unwrap());
@@ -186,17 +225,25 @@ pub(crate) fn run(comes: Comes) {
         now = next;
         while host.step(now, &mut room).ok().unwrap().is_some() {}
     }
-    let message = octets(comes);
     let from = To {
         address: Ipv4Address::new([192, 0, 2, 7]),
         port: PORT,
     };
+    // What fills a list, for who has one.
+    let others = answer(Comes::OtherServices);
+    let filled = host.input(now, (from, Came::ToTheGroup), &others, (&mut room, listens));
+    assert_eq!(filled.ok(), Some(None));
     for nth in 0..WARM + COUNTED {
         now = now.saturating_add(Duration::from_secs(2));
         if nth >= WARM {
             mark(1);
         }
-        let out = host.input(now, (from, Came::ToTheGroup), &message, &mut room);
+        let out = host.input(
+            now,
+            (from, Came::ToTheGroup),
+            &message,
+            (&mut room, listens),
+        );
         core::hint::black_box(&out);
         if nth >= WARM {
             mark(2);

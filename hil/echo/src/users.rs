@@ -17,7 +17,7 @@ use crate::speed::{self, Idles};
 #[cfg(feature = "mdns")]
 pub async fn found<B: Brand>(
     socket: Option<Udp<B>>,
-    program: &mut oer::network::mdns::Program<'static, 1>,
+    program: &mut oer::network::mdns::Program<'static, 1, impl oer::network::mdns::Looks>,
     mut watch: Watch<'_>,
     timer: &impl Timer,
 ) {

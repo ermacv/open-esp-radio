@@ -101,7 +101,8 @@ pub fn leases_in(cx: &mut Cx<'_>, limit: Duration, server: Ipv4Addr) -> Result<I
     leases_of(cx, DUT, limit, server)
 }
 
-fn leases_of(
+/// The same of the station on the board of `role`.
+pub fn leases_of(
     cx: &mut Cx<'_>,
     role: &str,
     limit: Duration,

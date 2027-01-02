@@ -9,7 +9,9 @@ use oer_hil_host_harness::{Cause, Cx, Failure, Need, Operating, Operation, check
 use oer_hil_services_access_point::{Halt, NameNetwork, Named, Security, Serve, Served};
 use oer_lab_records::claims::spectrum::{self, Emits};
 use oer_lab_records::laptop::LaptopOperation;
-use oer_lab_records::phone::{PhoneEchoes, PhoneJoined, PhoneKey, PhoneOperation, PhoneWifi};
+use oer_lab_records::phone::{
+    PhoneEchoes, PhoneFound, PhoneJoined, PhoneKey, PhoneOperation, PhoneWifi,
+};
 use oer_lab_records::readiness::{LAPTOP, PHONE, ROUTER};
 use oer_lab_records::router::{CaptureWidth, EchoCount, HeldRate, RouterOperation};
 use oer_lab_records::station::{
@@ -379,6 +381,23 @@ pub fn pings_of_the_phone(cx: &mut Cx<'_>, name: &str) -> Result<Vec<u32>, Failu
         .finished(JOINS)?;
     serde_json::from_value::<PhoneEchoes>(given.result)
         .map(|echoes| echoes.answered_us)
+        .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the phone: {error}")))
+}
+
+/// The address at which the phone's system finds the host `host` of the local network.
+pub fn the_phone_finds(
+    cx: &mut Cx<'_>,
+    name: &str,
+    host: &str,
+) -> Result<Option<Ipv4Addr>, Failure> {
+    let request = PhoneOperation::Find {
+        name: host.to_owned(),
+    };
+    let given = cx
+        .operate(name, Operation::Phone { request })?
+        .finished(JOINS)?;
+    serde_json::from_value::<PhoneFound>(given.result)
+        .map(|found| found.address)
         .map_err(|error| Failure::NotJudged(Cause::Stand, format!("the phone: {error}")))
 }
 

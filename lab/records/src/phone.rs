@@ -31,6 +31,8 @@ pub enum PhoneOperation {
     /// `count` pings from the phone to `address`, a second apart. Result: a
     /// [`PhoneEchoes`].
     Ping { address: Ipv4Addr, count: EchoCount },
+    /// Have the phone's system look up `name` of the local network, `name.local`, by one ping. Result: a [`PhoneFound`].
+    Find { name: String },
     /// Forget the network `ssid`, which the phone was offered. Result:
     /// null.
     Forget { ssid: String },
@@ -46,6 +48,7 @@ impl core::fmt::Debug for PhoneOperation {
             Self::RestartWifi => f.write_str("RestartWifi"),
             Self::Join { ssid, by } => write!(f, "Join({ssid}, {by:?})"),
             Self::Ping { address, count } => write!(f, "Ping({address}, {})", count.get()),
+            Self::Find { name } => write!(f, "Find({name})"),
             Self::Forget { ssid } => write!(f, "Forget({ssid})"),
         }
     }
@@ -129,6 +132,14 @@ pub struct PhoneJoined {
     pub link: PhoneLink,
     /// From the offer of the network until the phone had its address.
     pub took_ms: u64,
+}
+
+/// What the phone's system found of a name.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct PhoneFound {
+    /// `None`: it knows no such host.
+    pub address: Option<Ipv4Addr>,
 }
 
 /// The echoes that the phone sent.

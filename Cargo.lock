@@ -2842,6 +2842,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-scenarios-station-names-two"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-scenarios-station",
+]
+
+[[package]]
 name = "oer-hil-scenarios-station-small"
 version = "0.1.0"
 dependencies = [

@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::network::{
     ACCESS_POINT, KEPT, KEPT_OF_A_STREAM, NEEDS_OF_ALL, Network, heard, pings_of_the_phone,
-    the_laptop_s, the_phone_is, the_router_listens,
+    the_laptop_s, the_phone_finds, the_phone_is, the_router_listens,
 };
 use crate::others::{KEPT_A_WHILE, Streams, came, messages_of_a_tid, rate_of, unread};
 use crate::restart;
@@ -57,12 +57,50 @@ const CASES: [Case; 6] = [
     },
 ];
 
+/// Of an image that is found by its name.
+const FOUND: [Case; 1] = [Case {
+    name: "finds-the-device",
+    within: Duration::from_secs(300),
+    run: finds,
+}];
+
+/// The phone's own system looks for the device by its name. Whether it asks by multicast DNS at all is not ours: where it finds
+/// nothing of a device that answers this host's question beside it, nothing is judged.
+fn finds(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, _) = on_the_network(cx)?;
+    let mut found = Vec::new();
+    for look in 0..3 {
+        let address = the_phone_finds(cx, &format!("look-{look}"), oer_hil_host_echo::found::HOST)?;
+        found.push(address);
+    }
+    cx.measure("found", json!(found));
+    network.forgotten_by_the_phone(cx, "forgets")?;
+    halts(cx)?;
+    ends(cx)?;
+    if found.iter().all(Option::is_none) {
+        return Err(Failure::NotJudged(
+            Cause::Stand,
+            "the phone's system finds no such name".to_owned(),
+        ));
+    }
+    check(
+        found
+            .iter()
+            .flatten()
+            .all(|address| *address == ACCESS_POINT),
+        format!("the phone finds {found:?}"),
+    )
+}
+
 /// The program of the scenario `name`, which puts `image` through the phone's cases.
 pub fn main(name: &'static str, image: &'static str) -> Main {
     runs(
         name,
         image,
-        &[Group::built(&[("dut", &[])], &CASES).leasing(&NEEDS_OF_ALL)],
+        &[
+            Group::built(&[("dut", &[])], &CASES).leasing(&NEEDS_OF_ALL),
+            Group::built(&[("dut", &["mdns"])], &FOUND).leasing(&NEEDS_OF_ALL),
+        ],
     )
 }
 
