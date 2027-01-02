@@ -57,6 +57,16 @@ const CASES: &[Case] = &[
         run: deep_wake,
     },
     Case {
+        name: "deep-sleeps-of-every-length",
+        within: Duration::from_secs(600),
+        run: lengths,
+    },
+    Case {
+        name: "a-thousand-deep-sleeps",
+        within: Duration::from_secs(600),
+        run: |cx| wakes_of(cx, How::DeepWithout(Part::All), (1_000, 10)),
+    },
+    Case {
         name: "a-deep-sleep-without-modem-state",
         within: Duration::from_secs(120),
         run: |cx| without(cx, Part::ModemState),
@@ -215,23 +225,19 @@ const UNHEARD: Duration = Duration::from_secs(30);
 const A_SECOND_MS: u32 = 1_000;
 /// What a sleep takes beside its time, at the most: the pattern by harts on the crystal, and its share of the waits in
 /// which the watchdog is fed.
-const A_SLEEP: Duration = Duration::from_millis(500);
+const A_SLEEP: Duration = Duration::from_millis(330);
 /// The bit of the LP timer among the power unit's wake causes.
 ///
 /// SOURCE: `soc/espressif/esp32s31/registers/dictionaries.toml`, `PMU_WAKE_SOURCE`.
 const BY_THE_TIMER: u32 = 1 << 13;
 
-/// `times` sleeps of a second, asked for as `how`: the record of them, and whether the same boot told it. One that
+/// `times` sleeps of `for_ms`, asked for as `how`: the record of them, and whether the same boot told it. One that
 /// does not end is ended by the watchdog, and the next start has the record.
-fn sleeps(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(Last, bool), Failure> {
-    let asked = Sleep {
-        times,
-        for_ms: A_SECOND_MS,
-        how,
-    };
+fn sleeps(cx: &mut Cx<'_>, how: How, (times, for_ms): (u16, u32)) -> Result<(Last, bool), Failure> {
+    let asked = Sleep { times, for_ms, how };
     cx.call(asked, ANSWER)?;
     cx.leaves_its_boot(ANSWER)?;
-    let each = Duration::from_millis(A_SECOND_MS.into()).saturating_add(A_SLEEP);
+    let each = Duration::from_millis(for_ms.into()).saturating_add(A_SLEEP);
     std::thread::sleep(each.saturating_mul(times.into()));
     let same_boot = match cx.console_returned() {
         Ok(()) => true,
@@ -242,7 +248,7 @@ fn sleeps(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(Last, bool), Failure
     };
     let last = record(cx)?;
     cx.measure(
-        format!("{how:?}-{times}"),
+        format!("{how:?}-{times}-of-{for_ms}-ms"),
         serde_json::json!({ "same_boot": same_boot, "record": last }),
     );
     Ok((last, same_boot))
@@ -264,7 +270,12 @@ fn woke(last: &Last, same_boot: bool) -> bool {
 
 /// As [`sleeps`], and each has to be ended by its timer.
 fn wakes(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(), Failure> {
-    let (last, same_boot) = sleeps(cx, how, times)?;
+    wakes_of(cx, how, (times, A_SECOND_MS))
+}
+
+/// As [`wakes`], each of so many milliseconds.
+fn wakes_of(cx: &mut Cx<'_>, how: How, of: (u16, u32)) -> Result<(), Failure> {
+    let (last, same_boot) = sleeps(cx, how, of)?;
     if woke(&last, same_boot) {
         Ok(())
     } else {
@@ -292,7 +303,7 @@ const READ_BY_A_DEBUGGER: Duration = Duration::from_secs(25);
 /// what another program wrote over every reset, so the power goes first.
 fn words_alone(cx: &mut Cx<'_>) -> Result<(), Failure> {
     cx.power_cycle()?;
-    let (last, same_boot) = sleeps(cx, How::DeepWordsAlone, 1)?;
+    let (last, same_boot) = sleeps(cx, How::DeepWordsAlone, (1, A_SECOND_MS))?;
     std::thread::sleep(READ_BY_A_DEBUGGER);
     if same_boot && last.wrong == 0 {
         Ok(())
@@ -313,6 +324,12 @@ fn deep_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn deep_wake_domains_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
     wakes(cx, How::DeepDomainsDown, 1)?;
     wakes(cx, How::DeepDomainsDown, 100)
+}
+
+/// The PLLs and the crystal off for 10 ms and for 100 ms, a hundred times each.
+fn lengths(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    wakes_of(cx, How::DeepWithout(Part::All), (100, 10))?;
+    wakes_of(cx, How::DeepWithout(Part::All), (100, 100))
 }
 
 /// The PLLs and the crystal off, with one of the vendor's words left as a power-on has it: ten times. The power goes
