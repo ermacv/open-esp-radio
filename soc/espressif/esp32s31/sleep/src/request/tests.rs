@@ -3,12 +3,12 @@
 extern crate std;
 use std::vec::Vec;
 
+use super::Access;
 use super::{
     COUNTER_BITS, Count, Counts, Outcome, POLLS_PER_TIMER_READ, RawOutcome, Registers,
     RejectCauses, SleepClocks, SleepError, SleepRequest, Slept, WakeBy, WakeCauses, check_timer,
     sleep_until,
 };
-use crate::Access;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Op {

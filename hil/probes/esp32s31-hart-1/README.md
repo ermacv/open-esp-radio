@@ -48,7 +48,7 @@ their wakers:
 - **`hart-1/upkeep`** has the cache's sync engine write lines back or drop them, 64 times, and
   hart 0 rest or load past the cache until each ends.
 - **`hart-1/whole`** has both harts write the whole PSRAM and read it back (`src/whole.rs`).
-  The program lies in that memory, its stacks too, so the pass is a routine in the SRAM
+  The program lies in that memory, hart 1's stack too, so the pass is a routine in the SRAM
   without a stack, with both harts' interrupts masked for its half a second. The memory
   behind the program first; then the program is copied there, its own place written and read,
   and the program copied back and compared once the cache has let it go. A memory that was

@@ -43,12 +43,11 @@ pending bytes, its window (`CLIC_OTHER`), by which a level's task of hart 0 is w
 is above every other module and joins them: the reset root (`root`), the harts (`cores`), the platform port (`platform`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `instances` are the names by which a driver says where
-its blocks lie. `power` holds the
-PMU sleep (`sleep`). No module is the radio's: its clocks and its registers are its drivers' (`drivers/radio`), and the root
+its blocks lie. No module is the radio's: its clocks and its registers are its drivers' (`drivers/radio`), and the root
 hands its partitions out as they are (`system::radio_parts`). The root drops the PAC's owners of their
 blocks at its claim, as it drops the PMU wake observer, and the Bluetooth and IEEE 802.15.4 baseband words with them.
 
-The modules use each other in one direction: `types` and `power`, then `peripherals`, then `system`.
+The modules use each other in one direction: `types`, then `peripherals`, then `system`.
 
 Production files that wait, poll or run on deadlines are a per-file list
 with exact marker counts in `oer-tools-test-layers`

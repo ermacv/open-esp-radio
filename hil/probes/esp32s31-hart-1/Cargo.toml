@@ -49,7 +49,8 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run hart-1`'s.
 console = "hil"
-harts = { boot = {}, 1 = {} }
+# Hart 0 times loops that must run without the cache, and such a loop is called on no stack behind it.
+harts = { boot = { stack = { region = "sram" } }, 1 = {} }
 # The loop that no program may have: what it does to the other hart is measured.
 cached-polls = ["oer_hil_probes_esp32s31_hart_1::misses::poll"]
 

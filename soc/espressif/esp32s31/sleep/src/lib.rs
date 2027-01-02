@@ -15,10 +15,10 @@ use oer_portable_values_counter::Ticks;
 use oer_soc_espressif_esp32s31_drivers_lp_clocks::slow::{CountedCycles, Profile};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
+use oer_soc_espressif_esp32s31_ip_rtc_timer_block::{Counts, SlowClock};
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_boot::wait::BootWait;
 use oer_soc_espressif_family_boot::wait::{BootBudget, Tries};
-use oer_soc_espressif_family_drivers_pmu::sleep::{Counts, SlowClock};
 
 #[cfg(target_arch = "riscv32")]
 mod operation;
@@ -26,8 +26,10 @@ mod operation;
 mod other;
 #[cfg(target_arch = "riscv32")]
 mod psram;
+pub mod request;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 #[cfg(target_arch = "riscv32")]
 pub use operation::{Asked, Ended, Failure, Lost, Owners, sleep};
