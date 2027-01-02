@@ -325,6 +325,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         // open; the watchdogs count on, for a sleep that nothing ends is ended by the RTC
         // watchdog alone, and the CPU stalls. The vendor lets them count where its caller has that
         // watchdog run through the sleep (`RTC_SLEEP_USE_RTC_WDT`, `pmu_param.h:366`).
+        // SOURCE: HW_S31_WATCHDOG_ENDS_A_SLEEP_20270102.
         state.modify_hp_sleep_hp_sys_cntl(|w| {
             w.set_hp_sleep_c_channel()
                 .set_hp_sleep_uart_wakeup_en()

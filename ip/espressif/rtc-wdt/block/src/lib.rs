@@ -206,7 +206,10 @@ impl<P: Placement> ArmedRtcWatchdog<P> {
     /// Have it count while the chip sleeps too, until it is armed anew: a sleep that nothing ends
     /// is then ended by its stages.
     ///
-    /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP.
+    /// A system reset did not end one, the RTC domain's did.
+    ///
+    /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP,
+    /// HW_S31_WATCHDOG_ENDS_A_SLEEP_20270102.
     pub fn count_in_sleep(&mut self) {
         self.words.modify_wprotect(|w| {
             w.set_wdt_wkey(WdtWkey::Unlock);
