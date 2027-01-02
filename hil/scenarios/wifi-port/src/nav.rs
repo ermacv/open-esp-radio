@@ -136,6 +136,11 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             run: what_stays,
         },
         Case {
+            name: "by-hand",
+            within: Duration::from_secs(400),
+            run: by_hand,
+        },
+        Case {
             name: "start-bits",
             within: Duration::from_secs(400),
             run: |cx| start_bits(cx, TWO_BITS, false),
@@ -2956,6 +2961,135 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
         );
     }
     Ok(())
+}
+
+/// Whom the Triggers ahead of a row are to, and what the laptop is told.
+const NOBODYS_AID: u16 = 0x7d0;
+
+/// MEASURE (tasks/766, 89): an HE TB PPDU by hand, without a Trigger and behind one, beside the same frames in HE SU.
+fn by_hand(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const SU: u32 = 0;
+    const ZERO: u32 = 20;
+    const ONE: u32 = 21;
+    let [asks, speaks] = STATIONS;
+    let (ap, own) = crate::he::joined(cx, Protection::Open, Reserves::Nothing)?;
+    let (ap, own) = (ap.octets(), own.octets());
+    start(cx, speaks)?;
+    let link = Join {
+        at: 0,
+        peer: Cycle::AP,
+        protection: Protection::Open,
+        traffic: Traffic::Qos,
+        reserves: Reserves::Nothing,
+    };
+    join(cx, speaks, link)?;
+    count(cx, Some(Cycle::AID))?;
+    crate::he::goes_at(
+        cx,
+        asks,
+        0,
+        oer_hil_services_wifi_port::HeGuard::Ltf2xNs1600,
+    )?;
+    crate::he::weaker_by(cx, asks, 10)?;
+    // The asked board goes a slot behind what was on the air.
+    let quick = asked(1, 2 << 14 | 1 << 10);
+    let mut first = 0_u16;
+    let mut control: Option<(i8, i8)> = None;
+    for (name, shape, frames, ahead) in [
+        ("00-su", SU, 50_u16, None),
+        ("01-zero", ZERO, 50, None),
+        ("02-su", SU, 50, None),
+        ("03-one", ONE, 50, None),
+        ("04-su", SU, 50, None),
+        ("05-triggers-alone", SU, 0, Some(NOBODYS_AID)),
+        ("06-zero-behind", ZERO, 50, Some(NOBODYS_AID)),
+        ("07-one-behind", ONE, 50, Some(NOBODYS_AID)),
+        ("08-su-behind", SU, 50, Some(NOBODYS_AID)),
+        ("09-one-behind-0", ONE, 50, Some(0)),
+        ("10-su", SU, 50, None),
+    ] {
+        sets(cx, PLAIN)?;
+        sets(cx, [if ahead.is_some() { quick } else { asked(1, 0) }])?;
+        let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
+        let laptop = the_laptop_reads_the_answers_of(ahead.unwrap_or(Cycle::AID), ap);
+        let _before = crate::take(cx, AP)?;
+        let _shape = cx.device(asks)?.call(
+            WatchChannel {
+                micros: shape << 24 | 200,
+            },
+            STEP,
+        )?;
+        let _since = ear_of_the_third(cx)?;
+        let posted = match ahead {
+            Some(aid) => {
+                let trigger = Raw::Trigger {
+                    ap,
+                    to: [0xff; 6],
+                    aid,
+                    sense: false,
+                    kind: 4,
+                    units: None,
+                    target: 30,
+                    after_millis: 1,
+                };
+                let probe = Probe {
+                    frames: 0,
+                    measure: Some(Measure::Frames(trigger, 200)),
+                };
+                Some(cx.device(speaks)?.post(probe)?)
+            }
+            None => None,
+        };
+        let sent = if frames > 0 {
+            let pace = crate::Pace::Every { micros: 4_000 };
+            let sent = sends(
+                cx,
+                first,
+                frames,
+                pace,
+                crate::Long::Full,
+                crate::Category::BestEffort,
+            )?;
+            first = first.wrapping_add(frames);
+            sent
+        } else {
+            String::new()
+        };
+        let went = match posted {
+            Some(posted) => format!("{:?}", cx.device(speaks)?.wait(posted, STEP)?),
+            None => String::new(),
+        };
+        let (lasted, busy, ear) = ear_of_the_third(cx)?;
+        let words = [
+            reads(cx, 0xf6e0_0000 | 0x494 / 128)?,
+            reads(cx, 0xf6e0_0000 | 0x500 / 128)?,
+        ];
+        let _shape = cx.device(asks)?.call(WatchChannel { micros: 200 }, STEP)?;
+        let (octets, _) = ear::heard(listening)?;
+        let heard = levels(&octets, own, ap)?;
+        let received = crate::take(cx, AP)?;
+        let [of, ..] = received.from;
+        keep(
+            cx,
+            asks,
+            &format!("by-hand/{name}"),
+            &serde_json::json!({
+                "laptop": laptop, "sent": sent, "went": went, "lasted": lasted, "busy": busy, "ear": ear, "words": words,
+                "heard": heard.len(), "median": heard.get(heard.len() / 2), "loudest": heard.last(), "to_ap": format!("{of:?}"),
+            }),
+        );
+        if let (Some(median), Some(loudest)) = (heard.get(heard.len() / 2), heard.last()) {
+            match control {
+                None => control = Some((*median, *loudest)),
+                Some((was, most)) => check(
+                    *median <= was.saturating_add(3) && *loudest <= most.saturating_add(3),
+                    format!("{name}: {median} and {loudest} dBm for {was} and {most}"),
+                )?,
+            }
+        }
+    }
+    sets(cx, [asked(1, 0)])?;
+    crate::he::weaker_by(cx, asks, 0)
 }
 
 /// What one row of the start's bits is.

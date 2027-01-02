@@ -1523,6 +1523,12 @@ impl<P: Placement> Mac<P> {
                 },
             },
         );
+        #[cfg(target_arch = "riscv32")]
+        trigger_based_by_hand(
+            shape,
+            parameters.rate.mcs.signal_mcs().into(),
+            u32::from(parameters.apep_length.field()),
+        );
         // Unlike HT's three fresh-read edges, the HE leaf writes all three
         // descriptor counts in one store of the whole word.
         let count = parameters.format.descriptor_count().field();
@@ -1955,6 +1961,64 @@ impl<P: Placement> Mac<P> {
         queue::publish_queue::<M, P>(&mut self.words, queue);
         self.words.order(Fence::All);
     }
+}
+
+/// MEASURE (tasks/766, 89): an HE TB PPDU made by hand, 242 tones, of `psdu` octets: shape 20, and 21 with a one in the field
+/// 29:23. Any other shape leaves the words as they are found, at zero. The order and the constants are
+/// `librftest[phy_test.o]::phy_11ax_tx_mode`'s, the four numbers by the arithmetic of its table at HE-MCS 0.
+#[cfg(target_arch = "riscv32")]
+fn trigger_based_by_hand(shape: u32, mcs: U32<4>, psdu: u32) {
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    const SWITCH: usize = 0x2010_4494;
+    const WORDS: [usize; 5] = [
+        0x2010_44c4,
+        0x2010_44c8,
+        0x2010_44cc,
+        0x2010_44d0,
+        0x2010_44d4,
+    ];
+    let change = |word: usize, mask: u32, bits: u32| {
+        measure_word(word, measured_word(word) & !mask | bits & mask);
+    };
+    change(SWITCH, 1 << 15, 0);
+    let [form, symbols_word, second, first, lengths] = WORDS;
+    if !matches!(shape, 20 | 21) {
+        if measured_word(form) != 0 {
+            for word in WORDS {
+                measure_word(word, 0);
+            }
+        }
+        return;
+    }
+    let symbols = psdu
+        .saturating_mul(8)
+        .saturating_add(22)
+        .div_ceil(117)
+        .saturating_add(2);
+    let room = symbols.saturating_mul(117).saturating_sub(22);
+    let octets = room / 8;
+    let tail = room.saturating_sub((octets & !3).saturating_mul(8));
+    let length = symbols
+        .saturating_mul(144)
+        .saturating_add(280)
+        .div_ceil(40)
+        .saturating_mul(3)
+        .saturating_sub(5);
+    change(SWITCH, 1 << 15, 1 << 15);
+    change(form, 0x7f << 23, u32::from(shape == 21) << 23);
+    change(form, 1 << 22, 0);
+    change(form, 1 << 21, 1 << 21);
+    change(form, 0xff << 13, 61 << 14);
+    change(form, 0x1fff, 1);
+    change(symbols_word, 0x1f << 23, tail << 23);
+    change(symbols_word, 0x7ff << 12, 0);
+    change(symbols_word, 0xfff, symbols);
+    change(second, 0xffff << 16, 0xffff << 16);
+    change(second, 0xffff, octets.saturating_sub(psdu));
+    change(first, 0x1f << 26, 0);
+    change(first, 0x3ff_ffff, 0xff_ff80);
+    change(lengths, 0xfff, length);
+    change(lengths, 0xf << 25, u32::from(mcs) << 25);
 }
 
 /// The program of one chain's PPDU, by its format.
