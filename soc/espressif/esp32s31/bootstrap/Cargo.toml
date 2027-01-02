@@ -9,6 +9,7 @@ publish.workspace = true
 build = "build.rs"
 
 [dependencies]
+oer-portable-values-voltage = { path = "../../../../portable/values/voltage" }
 oer-protocols-host-link-line = { path = "../../../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../../../protocols/host-link/wire" }
 oer-portable-values-counter = { path = "../../../../portable/values/counter" }
@@ -34,7 +35,6 @@ oer-soc-espressif-esp32s31-drivers-lp-clocks = { path = "../drivers/lp-clocks" }
 oer-soc-espressif-esp32s31-drivers-cpu-clock = { path = "../drivers/cpu-clock" }
 oer-soc-espressif-esp32s31-drivers-psram = { path = "../drivers/psram" }
 oer-soc-espressif-esp32s31-drivers-flash = { path = "../drivers/flash" }
-oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../ip/pmu/block" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-ip-espressif-systimer-access-order = { path = "../../../../ip/espressif/systimer/access-order" }

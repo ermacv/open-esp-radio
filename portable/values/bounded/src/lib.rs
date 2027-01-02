@@ -19,12 +19,14 @@ mod length;
 mod octet;
 mod row;
 pub mod set;
+mod signed;
 
 pub use copy::copy;
 pub use length::{Length, LengthError};
 pub use octet::IndexOctet;
 pub use row::{Entries, Filled, Row, RowIndex};
 pub use set::{Member, Set};
+pub use signed::SignMagnitude;
 
 /// A number below `COUNT`: an element of a register array, or any number
 /// the type bounds (a lane, the last word of a chunk, a table entry).

@@ -5,6 +5,7 @@ use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_address_space::Offset;
 use oer_portable_values_bounded::bits::U32;
 use oer_portable_values_counter::{Hertz, Ticks};
+use oer_portable_values_voltage::{Microvolts, SupplyRange};
 use oer_soc_espressif_esp32s31_drivers_bias_reference as bias_reference;
 use oer_soc_espressif_esp32s31_drivers_brownout as brownout;
 use oer_soc_espressif_esp32s31_drivers_cache as cache;
@@ -18,10 +19,7 @@ use oer_soc_espressif_esp32s31_hal::clock_sources::XTAL;
 use oer_soc_espressif_esp32s31_hal::peripherals::efuse::MeasuredSupply;
 use oer_soc_espressif_esp32s31_hal::system::{boot, root::ProgramRight};
 use oer_soc_espressif_esp32s31_ip_pmu_block::PsramSupplyLevel;
-use oer_soc_espressif_esp32s31_knowledge::{
-    devices::PSRAM_SUPPLY,
-    supply::{Microvolts, SupplyRange},
-};
+use oer_soc_espressif_esp32s31_layout::{LAYOUT, devices::PSRAM_SUPPLY};
 use oer_soc_espressif_family_boot::psram::{SensorCode, SupplyCodes, SupplyTaken};
 use oer_soc_espressif_family_boot::{cache::CacheFailure, wait::BootWait};
 
@@ -35,6 +33,13 @@ pub const LP_CORE_SLEEP: BootWait = const {
     match BootWait::new("lp-core-sleep", Duration::from_micros(20)) {
         Ok(wait) => wait,
         Err(_) => panic!("a boot wait has a nonzero bound"),
+    }
+};
+
+// The facts' boot hart is the one that the bootstrap admits: here both are known, the layout's and the contract's.
+const _: () = {
+    if LAYOUT.boot_hart != oer_soc_espressif_family_contracts_layout::boot::BOOT_HART as u32 {
+        panic!("the layout's boot hart is not the boot contract's");
     }
 };
 
@@ -124,7 +129,7 @@ pub static TUNING_REFERENCE: Place<ProgramRight, TuningPages> = Place::new([[0; 
 /// linker script aligns the span to; the driver keeps its own constant, held
 /// equal here.
 pub const TUNING_PAGES: usize = const {
-    let bytes = oer_soc_espressif_esp32s31_layout::LAYOUT.flash_tuning_reference_bytes;
+    let bytes = LAYOUT.flash_tuning_reference_bytes;
     let page = flash::TUNING_PAGE_BYTES.get();
     if oer_soc_espressif_esp32s31_layout::LINK.flash_tuning_page_bytes != page {
         panic!("the flash tuning sweep's page differs from the layout's");
@@ -154,11 +159,10 @@ const _: () = {
 /// The board's PSRAM: the layout's PSRAM region's size (the module's), and the
 /// memory PLL's analog values the HAL names.
 pub const PSRAM: psram::PsramProfile = const {
-    let size =
-        match psram::Size::new(oer_soc_espressif_esp32s31_layout::LAYOUT.psram.length() as usize) {
-            Ok(size) => size,
-            Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
-        };
+    let size = match psram::Size::new(LAYOUT.psram.length() as usize) {
+        Ok(size) => size,
+        Err(_) => panic!("the layout's PSRAM fits the PSRAM window"),
+    };
     match psram::PsramProfile::octal(
         size,
         psram::MemoryPllAnalog {

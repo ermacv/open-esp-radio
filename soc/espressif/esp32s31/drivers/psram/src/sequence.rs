@@ -28,7 +28,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, CurrentLimit, Plls};
-use oer_soc_espressif_esp32s31_knowledge::{devices::PSRAM_CHIP_SELECT, memory};
+use oer_soc_espressif_esp32s31_layout::{devices::PSRAM_CHIP_SELECT, memory};
 use oer_soc_espressif_family_boot::{
     mmu::{self, MappedRange, MmuRegisters, MmuWindow, Psram},
     wait::{Boot, BootDeadline, BootWait, WaitFailure},

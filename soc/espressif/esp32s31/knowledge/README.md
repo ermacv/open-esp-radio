@@ -1,5 +1,4 @@
-# ESP32-S31 chip knowledge
+# What is known of two radios without code
 
-The tables and pure functions the HAL, the drivers and the host tools share,
-without hardware access. The crate is `no_std`.
-
+Tables of the ESP32-S31's Bluetooth LE and IEEE 802.15.4, whose code the tree does not hold. No package reads them. They lie
+here until each radio's blocks are units, and go to the facts of these.

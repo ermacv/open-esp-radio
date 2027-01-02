@@ -453,7 +453,7 @@ What the mechanisms guarantee today, which is less than the policy asks, says
   ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). A field of a shared word has one writer:
   there is no owner of common power, and what the radio's modules share is written by
   the modem clock's accounting at its first hold and its last release
-  ([modem clock](../soc/espressif/family/radio/modem-clock/README.md)).
+  ([the radio's clocks](../soc/espressif/esp32s31/drivers/radio/clocks/README.md)).
 - **Harts.** The chip's facts name them. The bootstrap holds each secondary hart; an
   image declares the ones it runs, and one it does not declare stays contained
   ([facts](../soc/espressif/esp32s31/facts/README.md#secondary-hart-launch-and-containment)).

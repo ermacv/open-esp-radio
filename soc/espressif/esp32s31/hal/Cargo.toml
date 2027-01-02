@@ -19,6 +19,7 @@ test-support = [
 ]
 
 [dependencies]
+oer-soc-espressif-esp32s31-layout = { path = "../layout" }
 oer-ip-espressif-aes-block = { path = "../../../../ip/espressif/aes/block" }
 oer-ip-espressif-ecc-block = { path = "../../../../ip/espressif/ecc/block" }
 oer-ip-espressif-sha-block = { path = "../../../../ip/espressif/sha/block" }
@@ -29,7 +30,6 @@ oer-ip-riscv-clic-block = { path = "../../../../ip/riscv/clic/block" }
 oer-ip-espressif-usb-serial-jtag-block = { path = "../../../../ip/espressif/usb-serial-jtag/block" }
 oer-ip-espressif-wifi-mac-block = { path = "../../../../ip/espressif/wifi-mac/block" }
 oer-portable-time-contracts-clock = { path = "../../../../portable/time/contracts/clock" }
-oer-soc-espressif-esp32s31-knowledge = { path = "../knowledge" }
 oer-soc-espressif-family-boot = { path = "../../family/boot" }
 oer-ip-espressif-systimer-block = { path = "../../../../ip/espressif/systimer/block" }
 oer-soc-espressif-family-drivers-pmu = { path = "../../family/drivers/pmu" }

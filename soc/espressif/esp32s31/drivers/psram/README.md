@@ -47,7 +47,7 @@ composition gives (`PsramProfile::with_supply`): where a level comes from the dr
 know. The two bus clocks' divider (the memory
 PLL's 500 MHz over the PSRAM's 250 MHz, divided in a const item) and the
 latencies are the driver's. The window's base is the chip facts' rendered
-`[memory] psram-window` (`oer-soc-espressif-esp32s31-knowledge`), its entries and page
+`[memory] psram-window` (`oer-soc-espressif-esp32s31-layout`), its entries and page
 field the unit's.
 
 The bring-up is built for the chip and for the tests; its tests run it over

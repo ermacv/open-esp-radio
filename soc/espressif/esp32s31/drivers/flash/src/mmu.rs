@@ -4,7 +4,7 @@
 use oer_ip_espressif_spi_mem_c_block::{ENTRIES, EntryIndex, FlashController, PAGE_BITS, Page};
 use oer_portable_machine_mmio::Placement;
 use oer_portable_values_address_space::{Address, Image, Offset};
-use oer_soc_espressif_esp32s31_knowledge::memory::{self, MMU_PAGE_BYTES};
+use oer_soc_espressif_esp32s31_layout::memory::{self, MMU_PAGE_BYTES};
 use oer_soc_espressif_family_boot::{
     BootFailure,
     mmu::{Entry, Flash as FlashMemory, FlashImage, MappedImage, MmuRegisters, MmuWindow},

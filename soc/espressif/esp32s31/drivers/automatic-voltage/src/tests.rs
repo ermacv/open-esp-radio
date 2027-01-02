@@ -5,11 +5,10 @@ use super::{AutomaticVoltage, Devices, LoopDistance, Waits, start};
 use oer_portable_machine_mmio::{Block, hook::Hooked};
 use oer_portable_machine_model::{Direction, Entry, EntryIndex, JournalLog, Probe, Unmarked};
 use oer_portable_time_values::Duration;
-use oer_portable_values_bounded::bits::U32;
+use oer_portable_values_bounded::{SignMagnitude, bits::U32};
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Trunk, VoltageMonitorClock};
 use oer_soc_espressif_esp32s31_ip_pmu_block::CoreSupply;
 use oer_soc_espressif_esp32s31_ip_pvt_block::VoltageMonitor;
-use oer_soc_espressif_esp32s31_knowledge::supply::CodeDistance;
 use oer_soc_espressif_esp32s31_pac::dictionaries::ClockGate;
 use oer_soc_espressif_esp32s31_pac::instances;
 use oer_soc_espressif_esp32s31_pac::{
@@ -162,7 +161,7 @@ fn run_to(budget: u64, end: impl FnOnce(&Log, Running<'_, '_>)) -> (Log, Result<
                 clock: &mut clock,
             },
             &mut shares.voltage,
-            LoopDistance::of(CodeDistance::Minus(U32::constant::<6>())),
+            LoopDistance::of(SignMagnitude::Minus(U32::constant::<6>())),
             WAITS,
             &deadline,
         )

@@ -27,8 +27,6 @@ oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../../ip/lp-aon
 oer-soc-espressif-esp32s31-ip-modem-lpcon-block = { path = "../../../ip/modem-lpcon/block" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../../../ip/modem-syscon/block" }
 oer-soc-espressif-esp32s31-ip-pmu-block = { path = "../../../ip/pmu/block" }
-oer-soc-espressif-esp32s31-knowledge = { path = "../../../knowledge" }
-oer-soc-espressif-family-radio-modem-clock = { path = "../../../../family/radio/modem-clock" }
 
 [dev-dependencies]
 oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio", features = ["test-support"] }

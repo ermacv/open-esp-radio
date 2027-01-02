@@ -19,7 +19,7 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PadHold;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls};
-use oer_soc_espressif_esp32s31_knowledge::devices::PSRAM_CHIP_SELECT;
+use oer_soc_espressif_esp32s31_layout::devices::PSRAM_CHIP_SELECT;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait};
 
 use crate::{
