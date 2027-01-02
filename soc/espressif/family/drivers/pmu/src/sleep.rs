@@ -144,9 +144,8 @@ pub trait Registers {
     /// own time.
     fn min_sleep(&self) -> Counts;
 
-    /// Write the sleep state: no domain powered down, the PLLs, the main
-    /// crystal and the fast RC oscillator kept on and the regulators at
-    /// their active output; `clocks` selects the clock gates.
+    /// Write the sleep state: no domain powered down, the PLLs and the main
+    /// crystal off and the regulators at a sleep's output; `clocks` selects the clock gates.
     fn configure_state(&mut self, access: Access<'_>, clocks: SleepClocks);
     /// Write the sleep's waits: the minimum sleep and the analog, power,
     /// crystal and PLL waits.

@@ -10,7 +10,7 @@ oer_soc_espressif_family_contracts_layout::retained_static! {
 }
 
 /// What tells a record from what another image, or none, left here.
-const MARK: u32 = 0x6c73_6c70;
+const MARK: u32 = 0x6c73_6c71;
 
 /// The record as the memory has it: every bit pattern is a value.
 #[derive(Clone, Copy, bytemuck::AnyBitPattern)]
@@ -28,6 +28,7 @@ struct Words {
     shortest: u32,
     longest: u32,
     slow_hz: u32,
+    wrong: u32,
 }
 
 const WOKE: u32 = 1;
@@ -56,6 +57,7 @@ impl Kept {
                 shortest: u32::MAX,
                 longest: 0,
                 slow_hz,
+                wrong: 0,
             },
         );
         Some(Self(words))
@@ -67,9 +69,11 @@ impl Kept {
         write_volatile(&mut self.0.begun, begun);
     }
 
-    /// It ended so, after `steps` of the slow clock.
-    pub fn ended(&mut self, ended: Ended, steps: u32) {
+    /// It ended so, after `steps` of the slow clock, and `wrong` words of the pattern were changed behind it.
+    pub fn ended(&mut self, ended: Ended, steps: u32, wrong: u32) {
         let words = &mut *self.0;
+        let wrong = words.wrong.saturating_add(wrong);
+        write_volatile(&mut words.wrong, wrong);
         let (how, causes) = match ended {
             Ended::Woke(causes) => (WOKE, causes),
             Ended::Refused(causes) => (REFUSED, causes),
@@ -122,6 +126,7 @@ pub fn last() -> Record {
             shortest: words.shortest,
             longest: words.longest,
             slow_hz: words.slow_hz,
+            wrong: words.wrong,
         }),
     }
 }
