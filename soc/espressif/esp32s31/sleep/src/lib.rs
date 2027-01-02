@@ -52,7 +52,7 @@ pub const TRIES: Tries = Tries {
 /// above 566 kHz by themselves; the highest here is the oscillator's own, as at the bootstrap.
 ///
 /// SOURCE: ESP-IDF b30ad8ba `components/esp_sleep/sleep_modes.c:152,815` (`RTC_CLK_SRC_CAL_CYCLES`);
-/// HW_S31_SLEPT_TIME_GIVEN_BACK_20270102 (what a rate of the start costs).
+/// HW_S31_SLEPT_TIME_GIVEN_BACK_20270102 (what a rate of the start costs); HW_S31_SLEEP_KEEPS_THE_TIME_20270102.
 #[cfg(target_arch = "riscv32")]
 const SLOW_CLOCK: Profile = Profile::new(
     XTAL,
