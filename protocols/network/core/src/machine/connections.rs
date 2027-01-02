@@ -8,6 +8,7 @@ use oer_protocols_network_wire::tcp::{self, SegmentSize, Span};
 use crate::block::{Block, Pool};
 use crate::dhcp::server::Serves;
 use crate::dns::Looks;
+use crate::groups::Hears;
 use crate::interface::is_unicast;
 use crate::neighbor::Look;
 use crate::tcp::table::{Streams, Wanted};
@@ -38,7 +39,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// The largest text of a segment that fits the interface.
     pub(super) fn segment_size(&self) -> SegmentSize {
@@ -58,7 +60,8 @@ impl<
     S: Serves,
     X: Connects<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Open a connection to `remote`: its SYN is owed, and
     /// [`Self::progress`] says when the handshake ended. It keeps its next

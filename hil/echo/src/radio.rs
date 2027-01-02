@@ -5,6 +5,8 @@ use oer::network::core::{
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{Sizes, Socket};
+#[cfg(feature = "groups")]
+use oer::network::wire::address::{Ipv4Address, Ipv4Group};
 /// The blocks that the port has to copy into.
 pub use oer_hil_plan::radio::COPIES;
 pub use oer_hil_plan::radio::NEIGHBORS;
@@ -61,5 +63,13 @@ pub fn network<
         (),
     );
     made.service.copy_into(Group::shared(), PLACES);
+    #[cfg(feature = "groups")]
+    for address in oer_hil_services_link::HEARD_GROUPS {
+        let group = Ipv4Group::new(Ipv4Address::new(address));
+        // One that was not joined is not heard, and the host's case says which.
+        if group.is_none_or(|group| made.service.join_group(&made.ends.udp, group).is_err()) {
+            break;
+        }
+    }
     made
 }

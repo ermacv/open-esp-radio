@@ -1,7 +1,7 @@
 //! The sockets: what runs in their places, how each work ends, and what came for them.
 
 use core::marker::PhantomData;
-use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::address::{Ipv4Address, Ipv4Group};
 
 use oer_portable_time_values::Instant;
 use oer_portable_values_bounded::{Index, Length, RowIndex};
@@ -13,6 +13,7 @@ use crate::block::{Block, CoreBrand, Group, Pool, Tag};
 use crate::dhcp::server::Serves;
 use crate::diagnostics::{Count, counted};
 use crate::dns::Looks;
+use crate::groups::Hears;
 use crate::loans::{Lender, LoansRefused};
 use crate::neighbor::Look;
 use crate::places::{
@@ -23,6 +24,7 @@ use crate::serial::{Serial, Serials};
 use crate::tcp::table::Streams;
 
 use super::frames::{Remembered, Through};
+use super::groups::TimeToLive;
 use super::needs::{DataNeeds, may_resolve, resolve};
 use super::received::Undelivered;
 use super::work::WorkId;
@@ -46,7 +48,7 @@ pub struct FirstSocket<B> {
     group: Group<B>,
 }
 
-impl<B, N> CoreBrand<B, N> {
+impl<B, N, G> CoreBrand<B, N, G> {
     /// The socket that this brand's core will be made with, whose datagrams carry `dscp` and whose
     /// received ones count toward `group`. It is open once the core is made with it
     /// ([`NetworkOwner::with_first`](crate::NetworkOwner::with_first)); without, its handle is
@@ -304,8 +306,8 @@ pub enum SendRefusal {
     NoPlace,
     /// Longer than the interface's MTU. A final refusal.
     TooLong,
-    /// No route leads there, or it is neither a host's address nor a broadcast
-    /// of the interface: a group's, a loopback's, a network's number. A final
+    /// No route leads there, or it is no host's address, no group's and no broadcast
+    /// of the interface: a loopback's, a network's number. A final
     /// refusal for this configuration.
     NoRoute,
     /// Every neighbor entry is asked for or holds a neighbor a datagram
@@ -376,6 +378,8 @@ pub(super) struct Socket<
     serial: Opening,
     pub(super) opened: Opened<B>,
     pub(super) dscp: Dscp,
+    /// How long what it sends to a group lives.
+    pub(super) to_groups: TimeToLive,
     /// What its received data counts toward.
     pub(super) group: Group<B>,
     /// Its commands' places, the close's among them: held from the
@@ -400,6 +404,7 @@ impl<
             serial: Opening::Never,
             opened: Opened::Closed,
             dscp: BEST_EFFORT,
+            to_groups: TimeToLive::THIS_NETWORK,
             group: Group::shared(),
             places: Places::new(),
             remembered: Remembered::nothing(),
@@ -431,6 +436,7 @@ impl<
     pub(super) fn begins(&mut self) {
         self.serial = Opening::Never;
         self.opened = Opened::Closed;
+        self.to_groups = TimeToLive::THIS_NETWORK;
         self.places.begins();
         self.remembered.forget();
         self.received.clear();
@@ -515,7 +521,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Open a socket on `port`, whose datagrams carry `dscp`.
     ///
@@ -601,6 +608,7 @@ impl<
         socket.opened = Opened::Open { port, mode };
         socket.remembered.forget();
         socket.dscp = dscp;
+        socket.to_groups = TimeToLive::THIS_NETWORK;
         socket.group = group;
         Ok(SocketId {
             index: index.erased(),
@@ -618,7 +626,25 @@ impl<
             .filter(|socket| socket.serial == Opening::Last(serial))
     }
 
-    /// Commit `block` as a datagram to `remote`. This is the acceptance
+    /// What is open as `socket`.
+    ///
+    /// # Errors
+    /// [`StaleSocket`]: it is closed.
+    pub(super) fn open_of(
+        &mut self,
+        socket: &SocketId<B>,
+    ) -> Result<&mut Socket<'m, B, SIZE, CREDITS, RECEIVED, NEIGHBORS, T>, StaleSocket> {
+        self.socket_mut(socket.index, socket.serial)
+            .filter(|open| matches!(open.opened, Opened::Open { .. }))
+            .ok_or(StaleSocket)
+    }
+
+    /// Commit `block` as a datagram to `remote`, a host, a group or a broadcast. Nobody joins a group to send to it.
+    ///
+    /// DEPARTURE: RFC 1112, 6.2, has a copy of what goes to a group come back to who sent it, if its host is in the
+    /// group, unless the sender inhibits it. A socket here always does: a port has one socket, so the copy would come to
+    /// the sender itself.
+    /// This is the acceptance
     /// point: a refusal returns the block and moved nothing, and after it
     /// the block is the core's until the datagram's end. That is told once, with `credit`: by the publication
     /// whose frame its port took, or by [`Self::next_end`].
@@ -698,6 +724,7 @@ impl<
             serial: opening,
             opened,
             dscp,
+            to_groups,
             places,
             remembered,
             ..
@@ -735,7 +762,9 @@ impl<
             }
             hop
         } else {
-            let (hop, known) = if self.address.is_broadcast(remote.address) {
+            let (hop, known) = if self.address.is_broadcast(remote.address)
+                || Ipv4Group::new(remote.address).is_some()
+            {
                 (None, true)
             } else {
                 let hop = ipv4.next_hop(remote.address).ok_or(SendRefusal::NoRoute)?;
@@ -753,6 +782,7 @@ impl<
                     hop,
                     from: (self.station.hardware, ipv4.address(), *port),
                     services: dscp.field(),
+                    to_groups: *to_groups,
                 };
                 if let Some(made) = through.prepare(now, &self.neighbors) {
                     remembered.keep(made);
@@ -913,10 +943,7 @@ impl<
         socket: SocketId<B>,
         pool: &mut Pool<'m, B, SIZE>,
     ) -> Result<(), StaleSocket> {
-        let open = self
-            .socket_mut(socket.index, socket.serial)
-            .filter(|open| matches!(open.opened, Opened::Open { .. }))
-            .ok_or(StaleSocket)?;
+        let open = self.open_of(&socket)?;
         let was = core::mem::replace(&mut open.opened, Opened::Closed);
         if let Opened::Open {
             mode: Mode::Lend(lender),
@@ -933,6 +960,7 @@ impl<
         let released = open.places.protects();
         open.places.end_all(Outcome::Closed, pool);
         open.places.close();
+        self.groups.leave_all(socket.index);
         if released {
             self.neighbors_moved();
         }

@@ -226,6 +226,13 @@ const SPEED: [Case; 9] = [
     },
 ];
 
+/// Of an image whose echo hears groups of hosts.
+const GROUPS: [Case; 1] = [Case {
+    name: "groups",
+    within: Duration::from_secs(240),
+    run: groups,
+}];
+
 /// The services of an image of a station: the link's and its own.
 pub(crate) const KEYS: [&[oer_protocols_host_link_wire::Key]; 2] = [
     oer_hil_services_link::Request::KEYS,
@@ -268,6 +275,7 @@ pub fn main(name: &'static str, image: &'static str, judges: At40) -> Main {
             Group::built(&[("dut", &[])], &life::CASES).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &[])], &many::OF_HT).leasing(&network::WIDE_NEEDS),
             Group::built(&[("dut", &["names"])], &names::CASES).leasing(&network::NEEDS),
+            Group::built(&[("dut", &["groups"])], &GROUPS).leasing(&network::NEEDS),
             Group::built(&[("dut", &[])], &overlap::CASES).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["near"])], &overlap::FOREIGN).leasing(&network::OVERLAP_NEEDS),
             Group::built(&[("dut", &["speed", "near"])], &foreign::CASES)
@@ -735,6 +743,19 @@ fn five_minutes(cx: &mut Cx<'_>) -> Result<(), Failure> {
     )?;
     // The radio is down once every buffer is home.
     ends(cx)
+}
+
+/// This host is the access point by the laptop's radio: what it sends to a group goes to the group's station address on the
+/// air, and the station's radio hears it or does not. What the station sends to one comes here.
+fn groups(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    let (network, serves) = Network::of_the_laptop(cx)?;
+    names(cx, &network, Security::Wpa3, network.passphrase())?;
+    joins(cx, LINK)?;
+    let address = leases_in(cx, LINK, SERVED_ADDRESS)?;
+    let heard = oer_hil_host_echo::groups::both_ways(cx, SERVED_ADDRESS, address);
+    leaves(cx)?;
+    serves.end(ANSWER)?;
+    heard
 }
 
 /// The laptop's network, which protects its beacons and renews their key three times while the laptop pings the

@@ -12,6 +12,7 @@ use crate::dhcp::Client;
 use crate::dhcp::server::Serves;
 use crate::dns::Looks;
 use crate::echo::IcmpDrop;
+use crate::groups::Hears;
 use crate::places::{Protection, Verdict, Waits};
 use crate::tcp::connection::Works;
 use crate::tcp::table::Streams;
@@ -32,7 +33,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Advance to `now`: ask again for neighbors that expired under a waiting
     /// datagram, and end what waited for one that never answered. This comes
