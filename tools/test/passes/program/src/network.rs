@@ -363,6 +363,7 @@ fn network<'t, B: Brand + 't>(right: NetworkClaim<B>, at_once: usize, a_turn: us
             producer: (),
             diagnostics: (),
             seats,
+            names: (),
         },
         Group::shared(),
         lanes,

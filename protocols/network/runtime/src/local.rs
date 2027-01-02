@@ -16,8 +16,9 @@ use oer_portable_records_contracts_events::{EventSink, report};
 use oer_portable_time_values::Instant;
 use oer_protocols_network_contracts_ethernet::FramePort;
 use oer_protocols_network_core::{
-    Count, DatagramSize, Declined, Ends, Flow, NetworkOwner, OpenRefused, Outcome, Payload, Remote,
-    SendRefusal, Serves, SocketEnd, SocketId, Streams, TagState, Undelivered, Whose, WorkId,
+    Count, DatagramSize, Declined, Ends, Flow, Looks, NetworkOwner, OpenRefused, Outcome, Payload,
+    Remote, SendRefusal, Serves, SocketEnd, SocketId, Streams, TagState, Undelivered, Whose,
+    WorkId,
 };
 
 use crate::boundary::Bell;
@@ -486,7 +487,8 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
-> Owner<B, T> for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>
+    N: Looks,
+> Owner<B, T> for NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
 {
     fn declare(
         &mut self,
@@ -545,9 +547,10 @@ impl<
     T: Copy,
     S: Serves,
     X: Streams<'m, B, SIZE>,
+    N: Looks,
     P: FramePort,
 > Owner<B, T>
-    for Telling<'_, NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>, P>
+    for Telling<'_, NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>, P>
 {
     fn declare(
         &mut self,

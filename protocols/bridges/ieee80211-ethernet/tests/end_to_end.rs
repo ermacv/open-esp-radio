@@ -563,6 +563,7 @@ fn exchange(runs: Runs, answers: Answers, meanwhile: Meanwhile) {
                     producer: (),
                     diagnostics: (),
                     seats: (),
+                    names: (),
                 },
             );
             service.copy_into(copies, PLACES);
@@ -1298,6 +1299,7 @@ fn a_pool_has_every_block_behind_a_recall() {
                         producer: (),
                         diagnostics: (),
                         seats: (),
+                        names: (),
                     },
                 );
                 service.copy_into(copies, PLACES);

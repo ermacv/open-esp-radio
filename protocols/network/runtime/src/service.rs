@@ -18,14 +18,15 @@ use oer_protocols_network_contracts_ethernet::{
 };
 use oer_protocols_network_core::{
     Block, CopyPlaces, CoreBrand, CoreRoom, Count, Demand, Ends, Evicted, Eviction, Flow, Grant,
-    Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused, NeighborWrites, NetEvent,
-    NetworkOwner, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks, Pool, Serves,
-    SocketEnd, SocketId, StaleSocket, Streams, Tells, Told, Unsent, Went, Whose,
+    Group, Intake, Interface, LentDatagram, LinkNews, LoansRefused, Looks, NeighborWrites,
+    NetEvent, NetworkOwner, NoNames, NoServer, NoTcp, OpenRefused, Outcome, Payload, PlaceOfBlocks,
+    Pool, Serves, SocketEnd, SocketId, StaleSocket, Streams, Tells, Told, Unsent, Went, Whose,
 };
 use oer_protocols_network_wire::ip::Dscp;
 
 use crate::diagnostics::{Diagnostics, Stage, Tally};
 use crate::local::{LocalRefused, NextOffers, Part, Produce, Producer, Producers, Telling};
+use crate::names::{Naming, sealed::Answers as _};
 use crate::observation::{Blocks, Credits, LocalEvent, PublishEnd, ServiceEvent, TurnEnd, seen};
 use crate::socket::{
     Command, Ending, LendingService, LendingSocket, RestingLanes, RestingLendingLanes, Sent,
@@ -401,16 +402,26 @@ impl<
     D,
     L: Producers<B, CREDITS>,
     S,
-> Roomed for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
+    R: Naming<'m, B>,
+> Roomed for Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R>
 {
     type Room =
         ServiceRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, P::Held, Self>;
 }
 
 /// What a service is made of, for [`Service::place`].
-pub struct Opening<'m, B, const SIZE: usize, T: Tcp<'m, B, SIZE>, D, L, S> {
+pub struct Opening<
+    'm,
+    B,
+    const SIZE: usize,
+    T: Tcp<'m, B, SIZE>,
+    D,
+    L,
+    S,
+    R: Naming<'m, B> = NoNames,
+> {
     /// The right to the brand's core, and its one pool.
-    pub brand: CoreBrand<B>,
+    pub brand: CoreBrand<B, R::Table>,
     pub pool: Pool<'m, B, SIZE>,
     pub interface: Interface<S>,
     /// The table of connections: [`NoTcp`] for none.
@@ -424,12 +435,17 @@ pub struct Opening<'m, B, const SIZE: usize, T: Tcp<'m, B, SIZE>, D, L, S> {
     pub diagnostics: D,
     /// The service's ends of the TCP seats ([`Seats::open`]): `()` for none.
     pub seats: T::Seats,
+    /// The service's half of the askers of names ([`ResolverStorage::open`]): `()` for none.
+    ///
+    /// [`ResolverStorage::open`]: crate::ResolverStorage::open
+    pub names: R::Half,
 }
 
 /// The network's task. `T` is its TCP: [`NoTcp`], at no cost, or [`WithTcp`]. `D` are its
 /// switchable diagnostics: `()` for none, at no cost, or an image's.
 /// `L` is its local producer: `()` for none, at no
-/// cost, or a [`Producer`]. `S` is the DHCP server of its interface.
+/// cost, or a [`Producer`]. `S` is the DHCP server of its interface. `R` is who asks for names: [`NoNames`], at no cost, or
+/// [`WithNames`](crate::WithNames).
 pub struct Service<
     'm,
     B,
@@ -443,11 +459,26 @@ pub struct Service<
     D = (),
     L: Producers<B, CREDITS> = (),
     S = NoServer,
+    R: Naming<'m, B> = NoNames,
 > {
-    owner: NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag, S, T::Table>,
+    owner: NetworkOwner<
+        'm,
+        B,
+        SIZE,
+        SOCKETS,
+        CREDITS,
+        RECEIVED,
+        NEIGHBORS,
+        L::Tag,
+        S,
+        T::Table,
+        R::Table,
+    >,
     /// Its TCP seats: `()` for none, at no cost, or [`Seats`]
     /// ([`WithTcp`]).
     seats: T::Seats,
+    /// Its askers of names: `()` for none, at no cost.
+    names: R::Half,
     /// Each socket's half here, which lies in the room of this.
     bound: [Occupied<'m, Seated<'m, B, SIZE, RECEIVED, CREDITS, P::Held>>; SOCKETS],
     stop: Receiver<'m, (), 1>,
@@ -478,7 +509,8 @@ impl<
     L: Producers<B, CREDITS>,
     D: Diagnostics,
     S: Serves,
-> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, D, L, S>
+    R: Naming<'m, B>,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, WithTcp, D, L, S, R>
 {
     /// Listen on a port for `seats`: they are servers from here on, and the
     /// port is listened on until the last of them is dropped. A connection
@@ -514,6 +546,7 @@ impl<
     D,
     Q: Produce,
     S: Serves,
+    R: Naming<'m, B>,
 >
     Service<
         'm,
@@ -528,6 +561,7 @@ impl<
         D,
         Producer<'m, B, Q, CREDITS>,
         S,
+        R,
     >
 {
     /// Open the producer's socket on `port`, whose datagrams carry `dscp`. It
@@ -562,7 +596,8 @@ impl<
     D: Diagnostics,
     L: Producers<B, CREDITS>,
     S: Serves,
-> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S>
+    R: Naming<'m, B>,
+> Service<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, P, T, D, L, S, R>
 {
     /// The service of `opening`, made in `place`, where it stays: an image's, in
     /// a static, whose task runs it.
@@ -596,7 +631,7 @@ impl<
     #[inline]
     pub fn place(
         room: &'m mut RoomOf<Self>,
-        opening: Opening<'m, B, SIZE, T, D, L, S>,
+        opening: Opening<'m, B, SIZE, T, D, L, S, R>,
     ) -> Occupied<'m, Self> {
         Self::made(room, opening, NetworkOwner::with_tcp, None)
     }
@@ -607,7 +642,7 @@ impl<
     #[inline]
     pub fn place_with<W: Birth<SEATS>, const SEATS: usize>(
         room: &'m mut RoomOf<Self>,
-        mut opening: Opening<'m, B, SIZE, T, D, L, S>,
+        mut opening: Opening<'m, B, SIZE, T, D, L, S, R>,
         group: Group<B>,
         lanes: RestingLanes<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
     ) -> (
@@ -632,10 +667,10 @@ impl<
     #[inline(always)]
     fn made(
         room: &'m mut RoomOf<Self>,
-        opening: Opening<'m, B, SIZE, T, D, L, S>,
+        opening: Opening<'m, B, SIZE, T, D, L, S, R>,
         owner: impl FnOnce(
             &'m mut CoreRoom<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, L::Tag>,
-            CoreBrand<B>,
+            CoreBrand<B, R::Table>,
             Interface<S>,
             Pool<'m, B, SIZE>,
             T::Table,
@@ -650,6 +685,7 @@ impl<
             L::Tag,
             S,
             T::Table,
+            R::Table,
         >,
         first: Option<Woken<'m, B, SIZE, RECEIVED, CREDITS>>,
     ) -> Occupied<'m, Self> {
@@ -677,11 +713,13 @@ impl<
             producer,
             diagnostics,
             seats,
+            names,
         } = opening;
         let mut first = first.into_iter();
         let made = Self {
             owner: owner(core, brand, interface, pool, tcp),
             seats,
+            names,
             // Its half is put together in its place, of what is small: put together before, it is moved there.
             bound: bound.each_mut().map(|place| match first.next() {
                 Some((id, group, side, ending)) => Occupied::fill(
@@ -977,6 +1015,7 @@ impl<
                 self.commands(port, now, index, events);
             }
             self.seats.hears(now, &mut self.owner, events);
+            self.names.hears(now, &mut self.owner);
         }
         tally.stage(Stage::Intake, &mut self.diagnostics);
         // Lent memory coming back is the frames' own: every turn takes it.
@@ -1051,6 +1090,7 @@ impl<
             .is_some_and(|watching| watching.seen != Some(self.owner.configuration_changes()));
         due || unpublished
             || self.seats.said() == Words::Some
+            || self.names.said() == Words::Some
             || self
                 .bound
                 .iter()
@@ -1107,6 +1147,7 @@ impl<
             bound.hand_back(&mut self.owner, tally.steps());
         }
         self.local.deliver(&mut self.owner, events, tally.steps());
+        self.names.tells(&mut self.owner);
     }
 
     /// Tell `events` what was free when the turn ended.
@@ -1511,6 +1552,7 @@ impl<
             local,
             diagnostics,
             seats,
+            names,
             ..
         } = self;
         let ready = poll_fn(|cx| {
@@ -1523,6 +1565,7 @@ impl<
             ready |= port.register(cx).is_ready();
             ready |= local.register(cx, events).is_ready();
             ready |= seats.poll(cx).is_ready();
+            ready |= names.poll(cx).is_ready();
             for bound in bound.iter_mut().filter_map(|place| place.as_mut()) {
                 ready |= bound.poll_lanes(cx).is_ready();
             }
@@ -1610,6 +1653,7 @@ impl<
         }
         self.local.ends(&mut self.owner);
         self.seats.ends(&mut self.owner);
+        self.names.ends(&mut self.owner);
         while self.take_returns(&mut Tally::off()) != Returned::Nothing {}
         self.owner.begins();
         self.next_block = Index::FIRST;
@@ -1764,10 +1808,11 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         T: Copy,
         S: Serves,
         X: Streams<'m, B, SIZE>,
+        N: Looks,
     >(
         &mut self,
         side: SideOf<'m, 'm, B, SIZE, RECEIVED, CREDITS>,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
     ) {
         while let Some(Command { tag, .. }) = self.ending.0.sends.try_receive() {
             self.ended(tag, Sent::Ended(Outcome::Closed));
@@ -1784,9 +1829,10 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         T: Copy,
         S: Serves,
         X: Streams<'m, B, SIZE>,
+        N: Looks,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
         count: &impl Count,
     ) {
         // Only what the core tells: running commands are not looked at, and what the port took ended as it went.
@@ -1851,9 +1897,10 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         T: Copy,
         S: Serves,
         X: Streams<'m, B, SIZE>,
+        N: Looks,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
     ) {
         if self.stands.open().is_some() {
             self.stands = Standing::Closed;
@@ -1869,9 +1916,10 @@ impl<'m, B, const SIZE: usize, const RECEIVED: usize, const CREDITS: usize, H>
         T: Copy,
         S: Serves,
         X: Streams<'m, B, SIZE>,
+        N: Looks,
     >(
         &mut self,
-        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X>,
+        owner: &mut NetworkOwner<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
     ) {
         if let Some(side) = self.ending.0.last.take() {
             self.abort(side, owner);

@@ -291,6 +291,22 @@ nothing ended it before, and then `Gone`. What lies in a reader's lane is still 
 A service that is dropped says `Gone` alone: nobody knows the count then, and none is
 said. No wait outlives either.
 
+## The addresses of a name
+
+A service whose applications ask for names is one `WithNames`; `NoNames` is without, at no cost.
+`ResolverStorage::open` takes the right to the core and gives it back with the table of questions, the service's half
+of the askers (`Resolvers`, for its `Opening`), and the askers themselves, as many as the composition says.
+
+`Resolver::addresses` asks for one name and waits for its end: the addresses and how long they hold, or why there
+are none (the core's README, "The addresses of a name"). It is a handle's one question at a time, by its `&mut`. **A
+dropped wait gives the question up:** nothing of it goes any more, and its answer is nobody's. So how long a program
+waits is a timer of its own around the call. Without an address the question waits for one.
+
+A network that ends tells each asker `Retired`, one whose question no turn had taken among them. The next run answers
+again; a service that is dropped ends its askers for good.
+
+Each name is asked for anew. A program that connects often to one keeps the addresses for as long as they hold.
+
 ## Lending sockets
 
 A socket receives in one mode, chosen at its bind, and paths never switch

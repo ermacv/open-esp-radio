@@ -151,6 +151,7 @@ pub fn network<
             producer: (),
             diagnostics,
             seats,
+            names: (),
         },
         Group::shared(),
         lanes,
