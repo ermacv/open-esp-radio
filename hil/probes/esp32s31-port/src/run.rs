@@ -1734,6 +1734,11 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
         // The two windows of UORA_CONTROL, the higher in 6:0; the identifier for all in 0x20104038; RX_FIELD_CONTROL's
         // named bits; HE_TRS_SUPPORT.
         8 => change(0x2010_4c84, 0x3fff << 18, (asked & 0x3fff) << 18),
+        // The station's own identifier, in both its places.
+        9 if asked >> 12 & 1 == 1 => {
+            change(0x2010_4004, 0x7ff << 16, (asked & 0x7ff) << 16);
+            change(0x2010_4038, 0x7ff, asked & 0x7ff);
+        }
         9 => change(0x2010_4038, 0x7ff << 11, (asked & 0x7ff) << 11),
         10 => change(0x2010_4048, 0x1fff, asked & 0x1fff),
         11 => change(DEFAULTS, 1 << 29, (asked & 1) << 29),
@@ -1765,8 +1770,8 @@ fn statuses(asked: u32) -> [service::Window; service::WINDOWS] {
             (first.lasted, first.busy) = (before, measured_word(word));
             return told;
         }
-        // Bits 17:0 of UORA_CONTROL, one at the most.
-        12 if (asked & 0x3_ffff).count_ones() <= 1 => {
+        // Bits 17:0 of UORA_CONTROL.
+        12 => {
             change(0x2010_4c84, 0x3_ffff, asked & 0x3_ffff);
         }
         // Bits 16:0 of a queue's control word, whose banks go the other way round.

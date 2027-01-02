@@ -118,7 +118,12 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
         Case {
             name: "random-bits",
             within: Duration::from_secs(400),
-            run: random_bits,
+            run: |cx| random_bits(cx, &EACH_ALONE),
+        },
+        Case {
+            name: "random-halves",
+            within: Duration::from_secs(400),
+            run: |cx| random_bits(cx, &HALVES),
         },
         Case {
             name: "identifier-zero",
@@ -2498,7 +2503,7 @@ struct Part {
 
 /// MEASURE (tasks/766, 89): whether the asked board contends for a unit that is for whoever comes, with each unnamed bit of
 /// UORA_CONTROL set by itself, and as it is between two of them.
-fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
+fn random_bits(cx: &mut Cx<'_>, states: &[u32]) -> Result<(), Failure> {
     const ONE: Option<(u8, u8)> = Some((61, 1));
     const fn one_bit(bits: u32) -> u32 {
         0xf6c0_0000 | bits
@@ -2530,13 +2535,9 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let listening = ear::the_laptop_listens(cx, "random-bits.pcap", CHANNEL)?;
     let mut first = 0_u16;
     let mut ground = [0_u32; 2];
-    for state in 0..37_u32 {
-        let bit = (state % 2 == 1).then_some(state / 2);
-        let name = bit.map_or_else(
-            || format!("{:02}-as-it-is", state / 2),
-            |bit| format!("{bit:02}-set"),
-        );
-        let bits = bit.map_or(0, |bit| 1 << bit);
+    for (state, &bits) in states.iter().enumerate() {
+        let bit = (bits != 0).then_some(bits);
+        let name = format!("{state:02}-{bits:05x}");
         // A part anew where the air had more than was asked.
         let mut tries = 0;
         let parts = loop {
@@ -2639,6 +2640,24 @@ fn random_bits(cx: &mut Cx<'_>) -> Result<(), Failure> {
     ear::heard(listening).map(|_| ())
 }
 
+/// Each bit by itself, with the word as it is ahead of it and behind.
+const EACH_ALONE: [u32; 37] = {
+    let mut states = [0; 37];
+    let mut bit = 0;
+    while bit < 18 {
+        states[bit * 2 + 1] = 1 << bit;
+        bit += 1;
+    }
+    states
+};
+/// Forty random halves of the eighteen, drawn once; the word as it is at both ends and behind each ten.
+const HALVES: [u32; 45] = [
+    0, 0x1917c, 0x24ed4, 0x0d566, 0x31659, 0x2f298, 0x35915, 0x33338, 0x07768, 0x2af24, 0x2d9c1, 0,
+    0x394d8, 0x162ae, 0x07ec2, 0x29366, 0x0a3f2, 0x2ab4a, 0x17aa8, 0x2c72c, 0x2d83a, 0x3147a, 0,
+    0x225cb, 0x3cc15, 0x0f159, 0x0e5c6, 0x0e25b, 0x15a8d, 0x16933, 0x1b427, 0x3552a, 0x0477c, 0,
+    0x03979, 0x09e36, 0x13b32, 0x2a6e1, 0x246ab, 0x24d6c, 0x13b15, 0x1ea83, 0x2362d, 0x1398e, 0,
+];
+
 /// The asked board a station of the third board's network, and the speaker in its access point's name: their addresses.
 fn a_station_is_asked(cx: &mut Cx<'_>) -> Result<([u8; 6], [u8; 6]), Failure> {
     let [_, speaks] = STATIONS;
@@ -2659,6 +2678,7 @@ fn a_station_is_asked(cx: &mut Cx<'_>) -> Result<([u8; 6], [u8; 6]), Failure> {
 fn identifier_zero(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let [asks, speaks] = STATIONS;
     let (ap, _) = a_station_is_asked(cx)?;
+    count(cx, Some(Cycle::AID))?;
     for (name, own, asked_of, kind) in [
         ("0-own-is-123", Cycle::AID, Cycle::AID, 4_u8),
         ("1-own-is-0", 0, 0, 4),
@@ -2666,8 +2686,8 @@ fn identifier_zero(cx: &mut Cx<'_>) -> Result<(), Failure> {
         ("3-own-is-123-asked-0", Cycle::AID, 0, 4),
         ("4-own-is-123", Cycle::AID, Cycle::AID, 4),
     ] {
-        count(cx, Some(own))?;
         sets(cx, PLAIN)?;
+        sets(cx, [0xf690_1000 | u32::from(own)])?;
         let stands = reads(cx, 0xf6e0_0000)?;
         let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
         let laptop = the_laptop_reads_the_answers_of(asked_of, ap);
@@ -2723,17 +2743,74 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
     let (ap, _) = a_station_is_asked(cx)?;
     count(cx, Some(Cycle::AID))?;
     let mut first = 0_u16;
-    for (name, sets_them, sent, triggers) in [
-        ("0-first", false, 0_u16, false),
-        ("1-nothing", false, 0, false),
-        ("2-set-and-back", true, 0, false),
-        ("3-one-prepared", true, 1, false),
-        ("4-five-with-triggers", true, 5, true),
-        ("5-nothing", false, 0, false),
+    let he = |mcs| Rate::He {
+        mcs,
+        guard: HeGuard::Ltf2xNs800,
+        carriers: HeCarriers::Single,
+    };
+    for (name, sets_them, sent, triggers, down, polled) in [
+        ("0-first", false, 0_u16, false, None, false),
+        (
+            "1-down-ofdm",
+            false,
+            0,
+            false,
+            Some((Rate::Ofdm24M, 0)),
+            false,
+        ),
+        ("2-down-ht", false, 0, false, Some((HT, 0)), false),
+        ("3-down-he", false, 0, false, Some((HE, 0)), false),
+        ("4-up-er", false, 0, false, Some((he(0), 0x104)), false),
+        ("5-down-er", false, 0, false, Some((he(0), 4)), false),
+        ("6-bsrp", false, 0, false, None, true),
+        ("7-basic", true, 5, true, None, false),
+        ("8-nothing", false, 0, false, None, false),
     ] {
         let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
         let _laptop = the_laptop_reads_the_answers_to(ap);
         sets(cx, PLAIN)?;
+        if let Some((rate, shape)) = down {
+            let up = shape >> 8 == 1;
+            let from = if up { asks } else { AP };
+            let shaped = |shape: u32| WatchChannel {
+                micros: (shape & 0xff) << 24 | 200,
+            };
+            let _shape = cx.device(from)?.call(shaped(shape), STEP)?;
+            let set = cx.device(from)?.call(SetRate { rate }, STEP)?;
+            check(
+                set == oer_hil_services_wifi_port::RateSet::Set,
+                format!("{set:?}"),
+            )?;
+            let send = oer_hil_services_wifi_port::Send {
+                to: 0,
+                first,
+                frames: 50,
+                long: crate::Long::Full,
+                pace: crate::Pace::AtOnce,
+                category: crate::Category::BestEffort,
+            };
+            first = first.wrapping_add(50);
+            let _sent = crate::settled(from, cx.device(from)?.call(send, STEP)?)?;
+            let _shape = cx.device(from)?.call(shaped(0), STEP)?;
+        }
+        if polled {
+            sets(cx, [S0, valid(1, 0)])?;
+            let trigger = Raw::Trigger {
+                ap,
+                to: [0xff; 6],
+                aid: Cycle::AID,
+                sense: false,
+                kind: 4,
+                units: None,
+                target: 60,
+                after_millis: 2,
+            };
+            let probe = Probe {
+                frames: 0,
+                measure: Some(Measure::Frames(trigger, 50)),
+            };
+            let _went = cx.device(speaks)?.call(probe, STEP)?;
+        }
         if sets_them {
             let set = cx.device(asks)?.call(SetRate { rate: HE }, STEP)?;
             check(
