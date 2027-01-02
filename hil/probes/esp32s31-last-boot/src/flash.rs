@@ -57,7 +57,7 @@ pub fn driver(parts: FlashParts) -> Flash {
 
 /// The flash on the crystal: none if a wait of the take ran out. Another call finds it so and writes
 /// nothing.
-#[oer_portable_memory_hot::hot(1)]
+#[oer_portable_memory_uncached::uncached]
 pub fn rest(flash: &mut Flash, caches: &mut L1Cache) -> Option<()> {
     oer_portable_machine_riscv::interrupt_free(|| {
         let clock = Cycles {

@@ -36,7 +36,6 @@
 pub mod codegen;
 pub mod copies;
 mod futures;
-pub mod hot_reach;
 pub mod interrupt_masks;
 pub mod interrupts;
 pub mod linker;
@@ -46,6 +45,7 @@ mod polls;
 pub mod roots;
 pub mod sections;
 pub mod sizes;
+pub mod sram_reach;
 pub mod stack;
 pub mod stretches;
 #[cfg(feature = "test-support")]
@@ -574,11 +574,11 @@ fn interrupts_check(
         }
         let placement = crate::interrupts::InterruptPlacement::of(image, stacks, context.profile)?;
         // A report beside the placement; it decides nothing.
-        match crate::hot_reach::part(image, stacks, &placement, &context.shared.linked) {
-            Ok(reach) => piece.add(Part::HotReach { reach }),
+        match crate::sram_reach::part(image, stacks, &placement, &context.shared.linked) {
+            Ok(reach) => piece.add(Part::SramReach { reach }),
             Err(error) => piece
                 .warnings
-                .push(format!("runtime-hot-reach.txt: {error}")),
+                .push(format!("runtime-sram-reach.txt: {error}")),
         }
         let linked = &context.shared.linked;
         piece.add(Part::InterruptStack {

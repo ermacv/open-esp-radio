@@ -15,13 +15,12 @@
 //! roots, each interrupt level and exception) whose bound reaches its
 //! caller, and each root has its totals.
 //!
-//! Each site carries two marks ([`Repeated`], [`Hot`]): whether it lies on
+//! Each site says ([`Repeated`]) whether it lies on
 //! a path that repeats, in a loop of its own function's graph or called
 //! from inside a loop of a caller on the way from a root, with the nearest
-//! such loop; and whether its function or such a caller lies in the hot
-//! code, the sections `.hot.text` and `.hot.<N>.text` by their addresses.
+//! such loop.
 //! The sites of a constant size of at least [`MARKED_BYTES`], and the
-//! variable ones, whose nearest loop or hot function lies at most
+//! variable ones, whose nearest loop lies at most
 //! [`NEAREST_CALLS`] calls above them are listed one by one. How often
 //! a site runs is not known statically: a mark says where it may repeat,
 //! never how often. Of all this one thing is a check ([`held`]): no copy of a
@@ -118,7 +117,6 @@ pub struct Site {
     /// A tail jump: the entry returns to the caller's caller.
     pub tail: bool,
     pub repeated: Repeated,
-    pub hot: Option<Hot>,
 }
 
 /// Whether a site lies on a path that repeats.
@@ -141,14 +139,6 @@ pub enum Repeated {
         function: Address<Space>,
         calls: u32,
     },
-}
-
-/// The nearest function in the hot code on a site's way up: its own, at
-/// `calls` 0, or a caller's.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct Hot {
-    pub function: Address<Space>,
-    pub calls: u32,
 }
 
 /// The image's calls as the stack analysis knows them, by callee, and the
@@ -238,33 +228,12 @@ impl Calls {
             })
     }
 
-    /// The places above `site` in `caller`, nearest first: each function
-    /// with the place in it on the way and the calls between them. A place
-    /// is visited once.
-    fn up(
-        &self,
-        caller: Address<Space>,
-        site: Address<Space>,
-    ) -> impl Iterator<Item = (Address<Space>, Address<Space>, u32)> + '_ {
-        let mut queue = VecDeque::from([(caller, site, 0u32)]);
-        let mut seen = BTreeSet::from([(caller, site)]);
-        std::iter::from_fn(move || {
-            let (function, at, calls) = queue.pop_front()?;
-            for (above, call) in self.of(function) {
-                if seen.insert((above, call)) {
-                    queue.push_back((above, call, calls.saturating_add(1)));
-                }
-            }
-            Some((function, at, calls))
-        })
-    }
-
     /// Whether `site` in `caller` lies on a path that repeats.
     fn repeated(&self, caller: Address<Space>, site: Address<Space>) -> Repeated {
         let mut nearest: Option<Repeated> = None;
         let mut unknown = None;
-        // Unlike `up`, the walk goes on only past places in no loop: a loop
-        // found is the nearest on its way.
+        // The places above, nearest first, each visited once; the walk goes on only past places
+        // in no loop: a loop found is the nearest on its way.
         let mut queue = VecDeque::from([(caller, site, 0u32)]);
         let mut seen = BTreeSet::from([(caller, site)]);
         while let Some((function, at, calls)) = queue.pop_front() {
@@ -294,35 +263,12 @@ impl Calls {
         }
         nearest.or(unknown).unwrap_or(Repeated::No)
     }
-
-    /// The nearest function in `hot` on the way up from `site` in `caller`.
-    fn hot(
-        &self,
-        caller: Address<Space>,
-        site: Address<Space>,
-        hot: &[(Address<Space>, Address<Space>)],
-    ) -> Option<Hot> {
-        // No hot code: no walk up finds any.
-        if hot.is_empty() {
-            return None;
-        }
-        self.up(caller, site)
-            .find(|&(function, ..)| {
-                hot.iter()
-                    .any(|&(start, end)| (start..end).contains(&function))
-            })
-            .map(|(function, _, calls)| Hot { function, calls })
-    }
 }
 
 /// The copy sites in every function of `image` that is not itself a copy
 /// entry, each marked over the calls of the roots of `roots` (every
-/// caller's when `None`) and the hot code `hot`.
-pub fn sites(
-    image: &crate::stack::Image,
-    hot: &[(Address<Space>, Address<Space>)],
-    roots: Option<&[Root]>,
-) -> Vec<Site> {
+/// caller's when `None`).
+pub fn sites(image: &crate::stack::Image, roots: Option<&[Root]>) -> Vec<Site> {
     let (analysis, names) = (&image.analysis, &image.names);
     let calls = Calls::new(analysis, &image.resolutions, roots);
     let entry = |address: Address<Space>| names.any(address, copy_entry);
@@ -358,7 +304,6 @@ pub fn sites(
                 bytes,
                 tail: !call,
                 repeated: calls.repeated(caller, transfer.site),
-                hot: calls.hot(caller, transfer.site, hot),
             });
         }
     }
@@ -491,10 +436,6 @@ pub fn copies(
                     calls,
                 },
             },
-            hot: site.hot.map(|hot| recorded::Hot {
-                function: named(hot.function),
-                calls: hot.calls,
-            }),
         })
         .collect();
     Ok(recorded::Copies {
@@ -545,8 +486,7 @@ pub(crate) fn part(
     limit: u32,
 ) -> Result<recorded::Copies> {
     let symbolizer = oer_analysis_elf::dwarf::Symbolizer::shared(image.elf.clone())?;
-    let hot = crate::sections::hot_code(&oer_analysis_elf::Executable::read(&image.elf)?);
-    let sites = sites(image, &hot, roots);
+    let sites = sites(image, roots);
     let mut found = copies(image, &sites, &symbolizer, root, roots, limit)?;
     found.paths = paths(image, &sites, entries);
     Ok(found)

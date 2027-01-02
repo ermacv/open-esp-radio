@@ -279,7 +279,6 @@ fn analysis(
         stack_policy: profile.stack_policy(),
         harts: manifest.harts(profile)?,
         sections: manifest.declared.sections,
-        hot: manifest.declared.hot,
         installed_traps: manifest.declared.installed.clone(),
         stack_reviews: manifest.declared.reviews.clone(),
     })

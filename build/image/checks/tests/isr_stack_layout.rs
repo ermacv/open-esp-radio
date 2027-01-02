@@ -104,9 +104,7 @@ fn link_guarded(
             .collect(),
         strict: oer_build_chip_render::parts::Strict::default(),
     };
-    // The image takes hot level 1: the fixture's level-2 function stays
-    // with ordinary code.
-    let script = runtime_link(&facts, harts, 1, &data);
+    let script = runtime_link(&facts, harts, &data);
 
     let mut object = Object::new(BinaryFormat::Elf, Architecture::Riscv32, Endianness::Little);
     let text = object.add_section(Vec::new(), b".text._start".to_vec(), SectionKind::Text);
@@ -147,23 +145,6 @@ fn link_guarded(
         section: SymbolSection::Section(trap),
         flags: SymbolFlags::None,
     });
-    for (section, symbol) in [
-        (&b".hot.1.text.fixture::taken"[..], &b"taken"[..]),
-        (b".hot.2.text.fixture::not_taken", b"not_taken"),
-    ] {
-        let hot = object.add_section(Vec::new(), section.to_vec(), SectionKind::Text);
-        object.append_section_data(hot, &0x00008067_u32.to_le_bytes(), 4);
-        object.add_symbol(Symbol {
-            name: symbol.to_vec(),
-            value: 0,
-            size: 4,
-            kind: SymbolKind::Text,
-            scope: SymbolScope::Linkage,
-            weak: false,
-            section: SymbolSection::Section(hot),
-            flags: SymbolFlags::None,
-        });
-    }
     let isr = object.add_section(Vec::new(), b".isr.text".to_vec(), SectionKind::Text);
     object.append_section_data(isr, &0x00008067_u32.to_le_bytes(), 4);
     let bss = object.add_section(
@@ -217,42 +198,6 @@ fn exact_noload_stacks_precede_isr_code_and_leave_only_state_in_critical_bss() {
             assert_eq!(elf.section_by_name(".critical.bss").unwrap().size(), 64);
         }
     }
-}
-
-#[test]
-fn the_hot_levels_an_image_takes_load_in_sram_and_the_others_with_ordinary_code() {
-    let bytes = link(1, &[32768], 0x20000000).unwrap();
-    let elf = object::File::parse(&*bytes).unwrap();
-    let address = |name: &str| elf.symbol_by_name(name).unwrap().address();
-    let section = |name: &str| elf.section_by_name(name).unwrap();
-    let level = section(".hot.1.text");
-    assert_eq!(address("taken"), level.address());
-    assert!(address("__runtime_hot_text_start") <= level.address());
-    assert_eq!(
-        address("__runtime_hot_text_end"),
-        level.address() + level.size()
-    );
-    let text = section(".text");
-    assert!((text.address()..text.address() + text.size()).contains(&address("not_taken")));
-    assert!(elf.section_by_name(".hot.2.text").is_none());
-    // Of the ordinary code the marks hold that function alone, and the report finds both.
-    let read = oer_analysis_elf::Executable::read(&bytes).unwrap();
-    let left = [oer_build_image_checks::sections::hot_left(&read).unwrap()];
-    let at = |name: &str| {
-        oer_portable_values_address_space::Address::of_field("a function", address(name)).unwrap()
-    };
-    let within = |name: &str| oer_build_image_checks::sections::within(&left, at(name));
-    assert!(within("not_taken"));
-    assert!(!within("taken") && !within("_runtime_start"));
-    let of = |name: &str| oer_build_image_checks::sections::hot_section_of(&read, at(name));
-    assert_eq!(of("taken").as_deref(), Some(".hot.1.text"));
-    assert_eq!(of("not_taken"), None);
-    // One copy at start: the levels load at the hot code's offset (the
-    // script asserts it), so the load image is as long as the code.
-    assert_eq!(
-        address("__runtime_hot_text_load_end") - address("__runtime_hot_text_load_start"),
-        address("__runtime_hot_text_end") - address("__runtime_hot_text_start")
-    );
 }
 
 #[test]

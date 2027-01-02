@@ -16,7 +16,7 @@ A package costs two passes: the first, and the one of its kind.
 
 ```console
 cargo lint                      # the whole workspace
-cargo lint -p oer-portable-hot  # one package, or several
+cargo lint -p oer-portable-memory-uncached  # one package, or several
 cargo lint --chip -p oer        # an image's package for the chip's target
 cargo lint packages             # which packages are an image's code
 ```

@@ -415,12 +415,14 @@ fn moving_code_to_sram_has_zero_net_code_and_the_ram_growth_is_reported() {
     runtime(&mut a).sections.get_mut(".text").unwrap().memory = Storage::Psram;
     let mut b = a.clone();
     runtime(&mut b).sections.get_mut(".text").unwrap().bytes -= 512;
-    let mut hot = psram_contents(512, true);
-    hot.memory = Storage::Sram;
-    runtime(&mut b).sections.insert(".hot.text".into(), hot);
+    let mut strict = psram_contents(512, true);
+    strict.memory = Storage::Sram;
+    runtime(&mut b)
+        .sections
+        .insert(".strict.text".into(), strict);
     let (verdict, code, shown) = compare(&a, &b).unwrap();
     assert_eq!((verdict, code), (Verdict::Report, 0));
-    assert!(shown.contains("section `.hot.text` +512 B"));
+    assert!(shown.contains("section `.strict.text` +512 B"));
     assert!(!shown.contains("code growth"));
 }
 
@@ -803,7 +805,6 @@ fn analysed(site: u32, line: &str, passes: u64, bytes: u64) -> Report {
                     source: vec![line.into()],
                     roots: Vec::new(),
                     repeated: Repeated::No,
-                    hot: None,
                 }],
                 paths: vec![CopyPath {
                     root: "T1".into(),

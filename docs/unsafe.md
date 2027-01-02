@@ -385,14 +385,13 @@ it read the density and mapped the range, from its own constants; the range is n
 argument of anyone's. `Zeroable` of the executor's flag rests on the documented
 form of its atomic byte.
 
-### The hot attributes
+### The attribute of code without the cache
 
-`portable/memory/hot` holds no `unsafe` and is above the boundary: its two attributes,
-`#[hot(N)]` and `#[uncached]`, write `#[unsafe(link_section = ".hot.<N>.text.<module path>::<name>")]`,
-or `.uncached.text.<module path>::<name>`, and `#[inline(never)]` into their caller for a
-bare-metal target, and nothing on the host. They take functions only and name two families of
-sections, which the runtime's script maps to executable memory: a wrong level costs SRAM, never
-soundness. The attribute is the expansion's, so its caller still forbids `unsafe`.
+`portable/memory/uncached` holds no `unsafe` and is above the boundary: its attribute,
+`#[uncached]`, writes `#[unsafe(link_section = ".uncached.text.<module path>::<name>")]`
+and `#[inline(never)]` into its caller for a
+bare-metal target, and nothing on the host. It takes functions only and names one family of
+sections, which the runtime's script maps to executable memory. The attribute is the expansion's, so its caller still forbids `unsafe`.
 
 The state of a function without the cache is a static of the layout's `uncached_static!`, whose
 borrow says its place by its type (`Uncached`, `UncachedRef` of `portable/memory/placement`). No

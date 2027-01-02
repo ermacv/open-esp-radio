@@ -20,9 +20,9 @@ fn of(layout: &Layout, image: SectionImage) -> impl Iterator<Item = &Section> {
         .filter(move |section| section.image == image)
 }
 
-/// The spans that hold the runtime's code: its text, the strict code and the hot one. The link writes their
+/// The spans that hold the runtime's code: its text and the strict code. The link writes their
 /// ends as a table (`body = "code-spans"`), which the runtime reads by this count.
-pub(crate) const CODE: [&str; 3] = ["text", "isr", "hot_text"];
+pub(crate) const CODE: [&str; 2] = ["text", "isr"];
 
 /// The runtime's declarations of its spans' bounds and load bounds and of the table of its code's spans,
 /// inside its existing extern block (`section_markers!()`), and `spans()`: every
@@ -396,7 +396,6 @@ mod tests {
                 "__runtime_critical_data_start",
                 "__runtime_critical_bss_end",
                 "__runtime_dma_bss_end",
-                "__runtime_hot_text_start",
                 "__runtime_rodata_start",
                 "__runtime_text_start",
             ]
@@ -455,7 +454,7 @@ mod tests {
         assert!(arms.contains(&"\".psram.runtime.payload\") => { \".psram.runtime.payload\" };"));
         // What an output refuses, `COMMON` and a pattern with an inner
         // wildcard have none.
-        for absent in ["\".noinit\"", "\".rtc_fast.bss\"", "COMMON", "\".hot"] {
+        for absent in ["\".noinit\"", "\".rtc_fast.bss\"", "COMMON"] {
             assert!(
                 !arms.iter().any(|arm| arm.starts_with(absent)),
                 "{absent} has an arm"
