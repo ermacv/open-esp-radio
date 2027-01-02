@@ -1061,7 +1061,7 @@ mod tests {
         let fs = Memory::new();
         let directory = Path::new(POLICIES);
         let base_path = directory.join("base.toml");
-        let base_source = include_str!("../../../../soc/espressif/esp32s31/facts/stack.toml");
+        let base_source = include_str!("../../../../soc/espressif/esp32s31/decisions/stack.toml");
         fs.put(&base_path, base_source.as_bytes()).unwrap();
         let base = StackPolicy::load(&fs, &base_path).unwrap();
         let path = directory.join("stack.toml");
@@ -1110,7 +1110,7 @@ mod tests {
         fs.put(&policy, b"extends = 'base.toml'\n").unwrap();
         fs.put(
             &base,
-            include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../soc/espressif/esp32s31/decisions/stack.toml"),
         )
         .unwrap();
         let mut inputs = oer_os_files::inputs::Inputs::tracked();
@@ -1119,6 +1119,11 @@ mod tests {
         let digests = inputs.into_digests();
         let layers = [
             "soc/espressif/family/facts/layers/family.toml",
+            "soc/espressif/family/decisions/layers/boot.toml",
+            "soc/espressif/family/decisions/layers/interrupts.toml",
+            "soc/espressif/family/decisions/layers/link.toml",
+            "soc/espressif/esp32s31/decisions/layers/boot.toml",
+            "soc/espressif/esp32s31/decisions/layers/memory.toml",
             "soc/espressif/esp32s31/facts/chip.toml",
             "soc/espressif/esp32s31/facts/rom-rev0.toml",
             "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
@@ -1912,10 +1917,10 @@ mod launch_tests {
     #[test]
     fn the_chip_policy_holds_hart_1_as_a_template() {
         let fs = oer_os_files::Memory::new();
-        let path = Path::new("/repository/soc/espressif/esp32s31/facts/stack.toml");
+        let path = Path::new("/repository/soc/espressif/esp32s31/decisions/stack.toml");
         fs.put(
             path,
-            include_bytes!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
+            include_bytes!("../../../../soc/espressif/esp32s31/decisions/stack.toml"),
         )
         .unwrap();
         let policy = StackPolicy::load(&fs, path).unwrap();

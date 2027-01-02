@@ -45,5 +45,5 @@ reason = "interrupt_table! places the image's immutable typed Rust MTVT rows, ma
 [[reviewed]]
 symbols = ["@bootstrap-text"]
 category = "linker-label"
-source = "soc/espressif/family/facts/layers/family.toml"
+source = "soc/espressif/family/decisions/layers/link.toml"
 reason = "Bootstrap SRAM section boundaries ([[link.outputs]], rendered into each chip's bootstrap.x) contain no instructions of their own. The code they precede is analysed under its own symbols."

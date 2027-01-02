@@ -4,6 +4,7 @@
 //! `oer-build-chip-render`'s).
 
 use alloc::{
+    collections::BTreeMap,
     format,
     string::{String, ToString as _},
     vec::Vec,
@@ -101,7 +102,8 @@ pub struct PmaWindow {
 
 impl PmaWindow {
     /// The windows of `facts`' `[pma-chain] ranges`, in its order, each
-    /// region's bounds and access taken from `[memory]`.
+    /// region's bounds and access taken from `[memory]`, each window's bounds from
+    /// `[windows]`.
     pub fn of(facts: &Facts) -> Result<Vec<Self>> {
         let missing = |what: &str| format!("{}: the PMA chain needs {what}", facts.id);
         let ranges = &facts
@@ -113,7 +115,7 @@ impl PmaWindow {
         ranges
             .iter()
             .map(|range| {
-                let (start, end, access, _) = resolve(range, memory)?;
+                let (start, end, access, _) = resolve(range, memory, &facts.windows)?;
                 Ok(Self {
                     name: range.name().into(),
                     start,
@@ -169,7 +171,7 @@ impl Pma {
         let mut flash = None;
         let mut previous = 0_u32;
         for range in ranges {
-            let (start, end, access, cached) = resolve(range, memory)?;
+            let (start, end, access, cached) = resolve(range, memory, &facts.windows)?;
             if start < previous || end <= start {
                 return Err(format!(
                     "PMA range `{}` {start:#010x}..{end:#010x} is empty or not above the previous range",
@@ -317,7 +319,11 @@ fn configuration(csrs: PmaCsrs, access: PmaAccess, cached: bool) -> u32 {
 }
 
 /// A range's bounds, access and cacheability.
-fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAccess, bool)> {
+fn resolve(
+    range: &PmaRange,
+    memory: &crate::Memory,
+    windows: &BTreeMap<String, crate::Window>,
+) -> Result<(u32, u32, PmaAccess, bool)> {
     match range {
         PmaRange::Region(PmaRegion { name, region }) => {
             let (bounds, attributes) = memory.place(*region).ok_or_else(|| {
@@ -331,15 +337,20 @@ fn resolve(range: &PmaRange, memory: &crate::Memory) -> Result<(u32, u32, PmaAcc
             };
             Ok((bounds.origin(), bounds.end(), access, attributes.cached()))
         }
-        PmaRange::Bounds(bounds) => Ok((bounds.start, bounds.end, bounds.access, bounds.cached)),
+        PmaRange::Window(grant) => {
+            let window = windows
+                .get(&grant.window)
+                .ok_or_else(|| format!("PMA range `{}` names no `[windows]` row", grant.window))?;
+            Ok((window.start, window.end, grant.access, grant.cached))
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PmaBounds;
     use crate::tests::tracked;
+    use crate::{PmaGrant, Window as Bounds};
     use alloc::string::ToString;
 
     #[test]
@@ -544,47 +555,62 @@ mod tests {
             .as_mut()
             .unwrap()
             .ranges
-            .push(PmaRange::Bounds(PmaBounds {
-                name: "top".into(),
+            .push(grant("top"));
+        to_the_top.windows.insert(
+            "top".into(),
+            Bounds {
                 start: 0xf000_0000,
                 end: 0xffff_ff80,
-                access: PmaAccess::Rw,
-                cached: false,
-            }));
+            },
+        );
         let pma = Pma::of(&to_the_top).expect("a chain with a range at the top");
         assert_eq!(pma.entries.last().unwrap().name, "top");
+    }
+
+    fn grant(window: &str) -> PmaRange {
+        PmaRange::Window(PmaGrant {
+            window: window.into(),
+            access: PmaAccess::Rw,
+            cached: false,
+        })
     }
 
     #[test]
     fn overlapping_unaligned_mixed_or_excess_ranges_are_refused() {
         let base = tracked("esp32s31");
-        let edit = |change: &dyn Fn(&mut Vec<PmaRange>)| {
+        // Each window is added to the chip's and given to the hart at a place of the chain.
+        let with = |added: &[(usize, u32, u32)]| {
             let mut facts = base.clone();
-            change(&mut facts.pma_chain.as_mut().unwrap().ranges);
+            for (number, (at, start, end)) in added.iter().enumerate() {
+                let (name, start, end) = (format!("added-{number}"), *start, *end);
+                let ranges = &mut facts.pma_chain.as_mut().unwrap().ranges;
+                ranges.insert((*at).min(ranges.len()), grant(&name));
+                facts.windows.insert(name, Bounds { start, end });
+            }
             Pma::of(&facts)
         };
-        assert!(edit(&|ranges| ranges.reverse()).is_err());
-        let bounds = |start: u32, end: u32| {
-            PmaRange::Bounds(PmaBounds {
-                name: "added".into(),
-                start,
-                end,
-                access: PmaAccess::Rw,
-                cached: false,
-            })
-        };
-        assert!(edit(&|ranges| ranges.insert(0, bounds(0x2010_0001, 0x2010_0101))).is_err());
-        assert!(edit(&|ranges| ranges.insert(1, bounds(0, 0x100))).is_err());
+        let mut reversed = base.clone();
+        reversed.pma_chain.as_mut().unwrap().ranges.reverse();
+        assert!(Pma::of(&reversed).is_err());
+        let mut unnamed = base.clone();
+        unnamed.windows.remove("peripherals");
+        let refusal = Pma::of(&unnamed).expect_err("a window that the chip has not");
+        assert!(
+            refusal.to_string().contains("`peripherals` names no"),
+            "{refusal}"
+        );
+        assert!(with(&[(0, 0x2010_0001, 0x2010_0101)]).is_err());
+        assert!(with(&[(1, 0, 0x100)]).is_err());
         // A word is not enough: the CSR would keep another bound than was written.
-        assert!(edit(&|ranges| ranges.insert(0, bounds(0, 0x80))).is_ok());
-        assert!(edit(&|ranges| ranges.insert(0, bounds(0, 0x84))).is_err());
-        let too_many = edit(&|ranges| {
-            for step in 1..12 {
+        assert!(with(&[(0, 0, 0x80)]).is_ok());
+        assert!(with(&[(0, 0, 0x84)]).is_err());
+        let above: Vec<_> = (1..12)
+            .map(|step| {
                 let start = 0x6000_0000 + step * 0x100_0000;
-                ranges.push(bounds(start, start + 0x80));
-            }
-        });
-        let refusal = too_many.expect_err("more ranges than the hart has entries");
+                (usize::MAX, start, start + 0x80)
+            })
+            .collect();
+        let refusal = with(&above).expect_err("more ranges than the hart has entries");
         assert!(
             refusal.to_string().contains("needs 1 to 16 entries"),
             "{refusal}"
@@ -597,7 +623,7 @@ mod tests {
     #[test]
     fn a_range_in_a_file_names_one_of_its_two_shapes() {
         let range = |text: &str| toml::from_str::<PmaRange>(text);
-        let bounds = "name = 'a'\nstart = 0\nend = 16\naccess = 'rw'\n";
+        let bounds = "window = 'a'\naccess = 'rw'\n";
         assert_eq!(
             range("name = 'a'\nregion = 'sram'\n"),
             Ok(PmaRange::Region(PmaRegion {

@@ -1355,8 +1355,8 @@ fn the_repository_policies_load_with_their_chips_reviews() {
         .iter()
         .copied()
         .chain([(
-            "soc/espressif/esp32s31/facts/stack.toml",
-            include_str!("../../../../../soc/espressif/esp32s31/facts/stack.toml"),
+            "soc/espressif/esp32s31/decisions/stack.toml",
+            include_str!("../../../../../soc/espressif/esp32s31/decisions/stack.toml"),
         )])
     {
         fs.put(&root.join(path), text.as_bytes()).unwrap();

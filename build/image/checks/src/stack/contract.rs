@@ -92,7 +92,7 @@ pub(crate) fn tracked_margins(id: &str) -> BTreeMap<u32, u32> {
 
 #[cfg(any(test, feature = "test-support"))]
 fn tracked_policy(id: &str) -> oer_build_chip_profile::policy::StackPolicy {
-    let text = oer_build_chip_facts::tracked::text(&format!("soc/espressif/{id}/facts/stack.toml"))
+    let text = oer_build_chip_facts::tracked::text(&oer_build_chip_facts::stack_policy(id))
         .expect("a tracked stack policy");
     toml::from_str(text).expect("a stack policy")
 }

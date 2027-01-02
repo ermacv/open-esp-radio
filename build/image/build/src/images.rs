@@ -368,7 +368,7 @@ mod tests {
                 assert_eq!(speed.application, spec.application);
                 assert_eq!(
                     spec.stack_policy,
-                    Path::new("soc/espressif/esp32s31/facts/stack.toml")
+                    Path::new("soc/espressif/esp32s31/decisions/stack.toml")
                 );
                 assert!(spec.runtime_environment.is_empty());
                 let gates = spec.checks.unwrap();

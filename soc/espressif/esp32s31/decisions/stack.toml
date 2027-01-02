@@ -52,7 +52,7 @@ analysis_stack_bytes = 0x4000
 
 # A stack's bounds are not written here: a hart's runtime stacks are named
 # by the family's facts (build/chip/facts/src/stacks.rs), the bootstrap's
-# by its `stack` span (soc/espressif/family/facts/layers/family.toml `[[sections]]`).
+# by its `stack` span (soc/espressif/family/decisions/layers/link.toml `[[sections]]`).
 #
 # Each stack is bounded from the function that runs on it from its top: the
 # worst-case call chain of that root, from the image's machine code and the

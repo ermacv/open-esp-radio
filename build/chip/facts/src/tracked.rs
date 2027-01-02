@@ -11,9 +11,9 @@ use alloc::{
 
 use crate::{Facts, Result, Source};
 
-/// Every tracked layer file (the ROM's of each revision included) and each
-/// chip's stack policy
-/// (`soc/<vendor>/<id>/facts/stack.toml`, whose default task stack the layout
+/// Every tracked layer file (the ROM's of each revision and the decisions
+/// included) and each chip's stack policy
+/// (`soc/<vendor>/<id>/decisions/stack.toml`, whose default task stack the layout
 /// takes): its path relative to the root and its text.
 pub const FILES: &[(&str, &str)] = &[
     (
@@ -29,8 +29,28 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../../../../soc/espressif/esp32s31/facts/rom-rev0.toml"),
     ),
     (
-        "soc/espressif/esp32s31/facts/stack.toml",
-        include_str!("../../../../soc/espressif/esp32s31/facts/stack.toml"),
+        "soc/espressif/esp32s31/decisions/stack.toml",
+        include_str!("../../../../soc/espressif/esp32s31/decisions/stack.toml"),
+    ),
+    (
+        "soc/espressif/family/decisions/layers/boot.toml",
+        include_str!("../../../../soc/espressif/family/decisions/layers/boot.toml"),
+    ),
+    (
+        "soc/espressif/family/decisions/layers/interrupts.toml",
+        include_str!("../../../../soc/espressif/family/decisions/layers/interrupts.toml"),
+    ),
+    (
+        "soc/espressif/family/decisions/layers/link.toml",
+        include_str!("../../../../soc/espressif/family/decisions/layers/link.toml"),
+    ),
+    (
+        "soc/espressif/esp32s31/decisions/layers/boot.toml",
+        include_str!("../../../../soc/espressif/esp32s31/decisions/layers/boot.toml"),
+    ),
+    (
+        "soc/espressif/esp32s31/decisions/layers/memory.toml",
+        include_str!("../../../../soc/espressif/esp32s31/decisions/layers/memory.toml"),
     ),
     (
         "soc/espressif/esp32s31/facts/parts/esp32-s31nrv16.toml",
@@ -130,7 +150,7 @@ mod tests {
 
     /// The layer files of the tree this crate is built from: the family's
     /// and, for every tracked chip, its chip layer, the ROM layer of each of
-    /// its revisions that has one, its stack policy,
+    /// its revisions that has one, its decisions,
     /// parts, modules and boards.
     #[test]
     fn the_tracked_files_are_every_layer_of_the_tree() {
@@ -138,6 +158,7 @@ mod tests {
         let chips = root.join("soc/espressif");
         let mut found = Vec::new();
         toml_files(&chips.join("family/facts/layers"), &mut found);
+        toml_files(&chips.join("family/decisions"), &mut found);
         for entry in std::fs::read_dir(&chips).expect("soc/espressif/ is readable") {
             let entry = entry.expect("a readable entry").path();
             let facts = entry.join("facts");
@@ -155,7 +176,7 @@ mod tests {
                     }
                 }
                 found.push(facts.join("chip.toml"));
-                found.push(facts.join("stack.toml"));
+                toml_files(&entry.join("decisions"), &mut found);
                 toml_files(&facts.join("parts"), &mut found);
                 toml_files(&facts.join("modules"), &mut found);
                 toml_files(&facts.join("boards"), &mut found);

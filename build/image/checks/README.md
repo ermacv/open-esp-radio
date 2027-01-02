@@ -57,7 +57,7 @@ compares it over the images, so a review that none of them applies is found by n
 The stack and interrupt checks also fail when a root's walk, which follows
 calls into the ROM, reaches a function overlapping the ROM's code, naming
 the path that reached it. The ROM's code is the `rom` row of the chip's
-address map (`[pma-chain]` of `chip.toml`, `Facts::rom_code`); a chip whose
+address map (`[windows]` of `chip.toml`, `Facts::rom_code`); a chip whose
 facts name a mask ROM (`[rom]`) without that row does not load.
 
 The stack check has to pass. A task stack whose size the image
@@ -556,7 +556,7 @@ a `stop` requires a question to the owner. The build README gives an example.
 ## Reachability reports
 
 The family's `observed-functions`
-([`family.toml`](../../../soc/espressif/family/facts/layers/family.toml)) and an
+([`link.toml`](../../../soc/espressif/family/decisions/layers/link.toml)) and an
 image stack policy's `observed_functions` select demangled linked function
 names, examining every alias and the analysed ROM companions. `*` matches
 any substring; every other character is literal. An extending image policy

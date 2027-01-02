@@ -59,9 +59,7 @@ pub fn check(fs: &dyn FileSystem, root: &Path, chip: &str) -> Result<()> {
             root.join(file).display()
         ))
     };
-    let files = oer_build_chip_facts::top_layer(&mut tree, chip)
-        .and_then(|top| oer_build_chip_facts::chain(&mut tree, &top))
-        .map_err(|_| stale(&chip_file))?;
+    let files = oer_build_chip_facts::files(&mut tree, chip).map_err(|_| stale(&chip_file))?;
     for file in files {
         let current = tree.text(&file).map_err(super::io_error)?;
         if tracked::text(&file) != Some(current.as_str()) {
@@ -109,6 +107,7 @@ mod tests {
         for path in [
             oer_build_chip_facts::chip_file(chip),
             "soc/espressif/family/facts/layers/family.toml".to_owned(),
+            oer_build_chip_facts::LINK_ROWS.to_owned(),
         ] {
             let built = tracked::text(&path).unwrap();
             write(
