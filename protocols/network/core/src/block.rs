@@ -2,6 +2,7 @@
 
 use crate::brand::{Brand, NetworkClaim};
 use crate::dns::NoNames;
+use crate::groups::NoGroups;
 use crate::interface::Mtu;
 use crate::loans::{Loans, LoansBack};
 use crate::serial::Serials;
@@ -25,11 +26,13 @@ pub(crate) type Tag<B> = PhantomData<fn(B) -> B>;
 /// [`claim`] gives. It carries the last serial given, so a later run of the core gives none
 /// of the old ones again and an old handle stays stale.
 #[derive(Debug)]
-pub struct CoreBrand<B, N = NoNames> {
+pub struct CoreBrand<B, N = NoNames, G = NoGroups> {
     pub(crate) brand: Tag<B>,
     pub(crate) serial: Serials,
     /// What the core asks names with ([`CoreBrand::with_names`]).
     pub(crate) names: N,
+    /// The places of its sockets' memberships ([`CoreBrand::with_groups`]).
+    pub(crate) groups: G,
 }
 
 /// What a brand's claim gives: its one pool and the right to its core.
@@ -73,6 +76,7 @@ pub fn claim<'m, B: Brand, const SIZE: usize, const BLOCKS: usize>(
             brand,
             serial: Serials::new(),
             names: NoNames,
+            groups: NoGroups,
         },
     )
 }

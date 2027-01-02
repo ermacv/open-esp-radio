@@ -28,6 +28,8 @@ the image.
 With the feature `names` a program of its asks for names by a `Resolver`, and the host what it found
 ([the service](../../services/names/src/lib.rs)). The images that are measured have none of that code.
 
+With the feature `groups` its echo over UDP hears three groups of hosts ([the link's service](../../services/link/src/lib.rs) names them).
+
 With the feature `near` it sends nothing above 3 dBm: for the cases with the stand's second router, which lies so close that
 at 40 MHz it misses the acknowledgments of a louder station (`src/settings/start.rs` has the figures).
 

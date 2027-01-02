@@ -32,6 +32,8 @@ use crate::dhcp::server::{NoServer, ServerEvent, Serves};
 use crate::dhcp::{Client, DhcpDrop};
 use crate::dns::{Looks, NoNames};
 use crate::echo::{Echoes, IcmpDrop};
+use crate::groups::Hears;
+use crate::groups::NoGroups;
 use crate::interface::{Addressing, Interface, Station};
 use crate::loans::NotLent;
 use crate::neighbor::Neighbors;
@@ -43,6 +45,7 @@ mod address;
 mod connections;
 mod demands;
 mod frames;
+mod groups;
 mod names;
 mod needs;
 mod published;
@@ -56,6 +59,7 @@ pub use address::{AddressState, Configuration, LinkNews};
 pub(crate) use demands::Alike;
 use frames::ARP_FRAME;
 pub use frames::FillFailed;
+pub use groups::{JoinRefused, TimeToLive};
 pub use received::{LendTo, Undelivered, WhyUndelivered};
 pub use sockets::{
     Arrival, Datagram, DatagramSize, Ends, Evicted, Eviction, FirstSocket, Flow, OpenRefused,
@@ -217,6 +221,7 @@ pub struct Core<
     S = NoServer,
     X = NoTcp,
     N = NoNames,
+    G = NoGroups,
 > {
     station: Station,
     /// These three lie in their places of the [`CoreRoom`], which goes with this.
@@ -245,6 +250,8 @@ pub struct Core<
     tcp: X,
     /// The questions of its askers, or nothing.
     names: N,
+    /// The groups that its sockets hear.
+    groups: G,
     /// The port's link, as last observed.
     link: LinkSnapshot,
     brand: Tag<B>,
@@ -261,12 +268,13 @@ impl<
     T: Copy,
     S: Serves,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, NoTcp, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, NoTcp, N, G>
 {
     /// The core of `brand` without connections: as [`Self::with_tcp`].
     pub fn new(
         room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
     ) -> Self {
         Self::with_tcp(room, brand, interface, NoTcp)
@@ -285,7 +293,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     const FITS: () = {
         if SOCKETS > 255 || CREDITS >= 255 || NEIGHBORS > 255 {
@@ -302,7 +311,7 @@ impl<
     #[inline(always)]
     pub fn with_tcp(
         room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         tcp: X,
     ) -> Self {
@@ -313,7 +322,7 @@ impl<
     #[inline(always)]
     pub(crate) fn with_first(
         room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         tcp: X,
         first: FirstSocket<B>,
@@ -329,7 +338,7 @@ impl<
     #[inline(always)]
     fn made(
         room: RoomOf<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T>,
-        brand: CoreBrand<B, N>,
+        brand: CoreBrand<B, N, G>,
         interface: Interface<S>,
         tcp: X,
         first: Option<FirstSocket<B>>,
@@ -376,6 +385,7 @@ impl<
             echoes: Echoes::new(),
             tcp,
             names: brand.names,
+            groups: brand.groups,
             link: LinkSnapshot::DOWN,
             brand: brand.brand,
         }
@@ -405,6 +415,7 @@ impl<
         }
         self.neighbors.forget();
         self.replies.clear();
+        self.groups.forget();
         self.echoes.begins();
         self.cursor = 0;
         self.link = LinkSnapshot::DOWN;
@@ -445,6 +456,7 @@ impl<
         self.echoes.take_all(|owed| pool.give(owed.block));
         self.tcp.retire(pool);
         self.names.retire();
+        self.groups.forget();
         // The link is down, and a leased address gone, for whoever reads them.
         self.configured();
     }

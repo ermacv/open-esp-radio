@@ -10,11 +10,13 @@ use crate::dhcp::server::{Due, DueFrame, Serves};
 use crate::dhcp::{Client, Destination};
 use crate::diagnostics::{Count, counted};
 use crate::dns::Looks;
+use crate::groups::Hears;
 use crate::places::{By, Running};
 use crate::serial::Serial;
 use crate::tcp::noted::Has;
 use crate::tcp::table::{Carries, Streams};
 
+use super::groups::station_of_all;
 use super::sockets::{Flow, Socket, SocketId};
 use super::work::{Demand, Grant, Work, WorkId};
 use super::{BEST_EFFORT, Core};
@@ -31,7 +33,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Whether certainly no work is ready, as [`Self::demands`] would find
     /// none: no ARP reply, echo reply or DHCP message is owed, no socket's
@@ -70,7 +73,7 @@ impl<
         &'s self,
         now: Instant,
         count: &'s C,
-    ) -> Demands<'s, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N> {
+    ) -> Demands<'s, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N, G> {
         Demands {
             core: self,
             now,
@@ -261,7 +264,7 @@ impl<
                 Some((found.holds(), found.hardware.get()))
             }
         };
-        let peer = found.map_or(Eui48::BROADCAST, |(_, peer)| peer);
+        let peer = found.map_or_else(|| station_of_all(remote.address), |(_, peer)| peer);
         Some(Demand {
             peer,
             dscp: socket.dscp,
@@ -500,9 +503,9 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     Leasing(Option<Serial>),
     /// The next echo reply owed after this serial (`None`: the oldest).
     Echoes(Option<Serial>),
-    /// The next answer to a stranger, by its place in the list.
     /// The questions of names, from behind this serial on.
     Questions(Option<Serial>),
+    /// The next answer to a stranger, by its place in the list.
     Answers(usize),
     /// The next connection to look at for a handshake or an acknowledgement.
     Acknowledgements(Option<RowIndex>),
@@ -582,8 +585,9 @@ pub struct Demands<
     S,
     X,
     N,
+    G,
 > {
-    core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>,
+    core: &'s Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>,
     now: Instant,
     count: &'s C,
     at: DemandAt<CREDITS, NEIGHBORS>,
@@ -605,7 +609,8 @@ impl<
     S,
     X,
     N,
-> Clone for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N>
+    G,
+> Clone for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N, G>
 {
     fn clone(&self) -> Self {
         Self {
@@ -631,7 +636,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N>
+    G: Hears,
+> Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N, G>
 {
     /// Walk of each socket the datagrams to `station` alone, `near` first: an entry that may be its.
     fn only_to(&mut self, station: Eui48, near: Option<Index<NEIGHBORS>>) {
@@ -716,7 +722,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Iterator for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N>
+    G: Hears,
+> Iterator for Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N, G>
 {
     type Item = Demand<B>;
 
@@ -740,7 +747,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N>
+    G: Hears,
+> Demands<'_, 'm, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, C, S, X, N, G>
 {
     /// Leave the next in `into`, or nothing. It is written where it stays.
     pub(crate) fn step(&mut self, into: &mut Option<Grant<B>>) {

@@ -1,7 +1,7 @@
 //! The frame of a granted work, written where it lies in the port's buffer, and what a socket prepares for its next ones.
 
 use oer_protocols_ieee802_wire::{EtherType, Eui48};
-use oer_protocols_network_wire::address::Ipv4Address;
+use oer_protocols_network_wire::address::{Ipv4Address, Ipv4Group};
 use oer_protocols_network_wire::ip::IpProtocol;
 
 use oer_portable_time_values::Instant;
@@ -21,6 +21,7 @@ use oer_protocols_network_wire::udp_frame::UdpFrameTemplate;
 use crate::dhcp::Outgoing;
 use crate::dhcp::server::{ServerReply, Serves};
 use crate::dns::Looks;
+use crate::groups::Hears;
 use crate::neighbor::{Holds, Neighbors};
 use crate::payload::Payload;
 use crate::places::{Command, Running};
@@ -28,6 +29,7 @@ use crate::serial::Serial;
 use crate::tcp::table::{Goes, SegmentShort, Streams, Which};
 use oer_protocols_network_contracts_ethernet::Slot;
 
+use super::groups::{TimeToLive, station_of_all};
 use super::sockets::{DatagramSize, Socket};
 use super::work::{Declined, Grant, Work, WorkId};
 use super::{BEST_EFFORT, Core, Remote};
@@ -257,9 +259,9 @@ pub(super) struct Prepared<const NEIGHBORS: usize> {
     remote: Remote,
     version: u32,
     pub(super) hop: Option<Ipv4Address>,
-    /// The neighbor's entry; none for a broadcast.
+    /// The neighbor's entry; none for a broadcast and for a group.
     pub(super) through: Option<Index<NEIGHBORS>>,
-    /// The look and the station address it found; none for a broadcast.
+    /// The look and the station address it found; none for a broadcast and for a group.
     pub(super) found: Option<(Holds, Eui48)>,
     template: UdpFrameTemplate,
 }
@@ -269,11 +271,21 @@ pub(super) struct Through<const NEIGHBORS: usize> {
     pub(super) remote: Remote,
     /// The address in use, by its changes.
     pub(super) version: u32,
-    /// None for a broadcast, with its entry.
+    /// None for a broadcast and for a group, with its entry.
     pub(super) hop: Option<(Ipv4Address, Index<NEIGHBORS>)>,
     /// The station, its address and the socket's port.
     pub(super) from: (Eui48, Ipv4Address, u16),
     pub(super) services: DsField,
+    /// Of its socket: for a group alone.
+    pub(super) to_groups: TimeToLive,
+}
+
+/// How long a datagram to `remote` lives: one to a group as its socket says.
+fn lives(remote: Ipv4Address, to_groups: TimeToLive) -> u8 {
+    match Ipv4Group::new(remote) {
+        Some(_) => to_groups.get(),
+        None => TIME_TO_LIVE,
+    }
 }
 
 impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
@@ -289,6 +301,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             hop,
             from: (hardware, source, port),
             services,
+            to_groups,
         } = *self;
         let found = match hop {
             Some((_, at)) => {
@@ -298,7 +311,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             None => None,
         };
         let ethernet = EthernetHeader {
-            destination: found.map_or(Eui48::BROADCAST, |(_, peer)| peer),
+            destination: found.map_or_else(|| station_of_all(remote.address), |(_, peer)| peer),
             source: hardware,
             ether_type: EtherType::IPV4,
         };
@@ -306,7 +319,7 @@ impl<const NEIGHBORS: usize> Through<NEIGHBORS> {
             services,
             total_length: 0,
             identification: 0,
-            time_to_live: TIME_TO_LIVE,
+            time_to_live: lives(remote.address, to_groups),
             protocol: IpProtocol::UDP,
             source,
             destination: remote.address,
@@ -412,7 +425,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// Write the frame of `grant` into `slot`; `None` if the work is no longer that one.
     ///
@@ -496,9 +510,9 @@ impl<
             return Some(Err(FillFailed::SlotTooShort));
         };
         let may = |goes: &Goes| {
-            let reaches = goes.through.is_none_or(|(through, _)| {
-                self.next_hop(now, Some(through), found, peer) == Some(peer)
-            });
+            let reaches = goes
+                .through
+                .is_none_or(|(through, _)| self.next_hop(now, through, found, peer) == Some(peer));
             reaches
                 && self
                     .usable(now)
@@ -640,7 +654,7 @@ impl<
         found: &Holds,
     ) -> Option<Frame<'_, S::Reply<'_>>> {
         let owed = self.echoes.get(serial)?;
-        if self.next_hop(now, Some(owed.hop), Some(found), peer)? != peer {
+        if self.next_hop(now, owed.hop, Some(found), peer)? != peer {
             return None;
         }
         let request = Echo::parse(owed.block.octets()).ok()?;
@@ -669,7 +683,7 @@ impl<
         found: &Holds,
     ) -> Option<Frame<'_, S::Reply<'_>>> {
         let goes = self.names.goes(serial)?;
-        if self.next_hop(now, Some(goes.hop), Some(found), peer)? != peer {
+        if self.next_hop(now, goes.hop, Some(found), peer)? != peer {
             return None;
         }
         let headers = UdpHeaders::new(
@@ -726,18 +740,15 @@ impl<
         Some(Frame::Arp(frame))
     }
 
-    /// The station address of `hop`, none for a broadcast: what the demand
+    /// The station address of `hop`: what the demand
     /// `found` while that holds, else a new look at the table.
     pub(super) fn next_hop(
         &self,
         now: Instant,
-        hop: Option<Ipv4Address>,
+        hop: Ipv4Address,
         found: Option<&Holds>,
         peer: Eui48,
     ) -> Option<Eui48> {
-        let Some(hop) = hop else {
-            return Some(Eui48::BROADCAST);
-        };
         match found {
             // What was found holds: it found `peer`.
             Some(found) if self.neighbors.holds_still(found, now) => Some(peer),
@@ -778,7 +789,7 @@ impl<
             Some(prepared) if prepared.serves(remote, self.version, &self.neighbors, now) => {
                 let next_hop = prepared
                     .found
-                    .map_or(Eui48::BROADCAST, |(_, hardware)| hardware);
+                    .map_or_else(|| station_of_all(remote.address), |(_, hardware)| hardware);
                 if next_hop != peer {
                     return None;
                 }
@@ -829,7 +840,10 @@ impl<
         (peer, found): (Eui48, Option<&Holds>),
     ) -> Option<UdpFrameTemplate> {
         let source_port = open.opened.port()?;
-        let next_hop = self.next_hop(now, hop, found, peer)?;
+        let next_hop = match hop {
+            Some(hop) => self.next_hop(now, hop, found, peer)?,
+            None => station_of_all(remote.address),
+        };
         if next_hop != peer {
             return None;
         }
@@ -843,7 +857,7 @@ impl<
                 services: open.dscp.field(),
                 total_length: 0,
                 identification: self.identification,
-                time_to_live: TIME_TO_LIVE,
+                time_to_live: lives(remote.address, open.to_groups),
                 protocol: IpProtocol::UDP,
                 source,
                 destination: remote.address,

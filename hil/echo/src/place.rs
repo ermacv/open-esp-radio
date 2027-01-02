@@ -22,6 +22,34 @@ pub use oer_hil_plan::{ONE_WAITS, SOCKET, listen};
 use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 
+/// Whether the echo hears groups of hosts, and where its memberships lie.
+#[cfg(feature = "groups")]
+mod groups {
+    use oer::network::core::{CoreBrand, MembershipStorage, Memberships};
+
+    pub type Groups = Memberships<'static>;
+    pub type Storage = core::mem::MaybeUninit<MembershipStorage<3>>;
+
+    pub fn opens<B, N>(
+        brand: CoreBrand<B, N>,
+        storage: &'static mut Storage,
+    ) -> CoreBrand<B, N, Groups> {
+        brand.with_groups(storage.write(MembershipStorage::new()).places())
+    }
+}
+/// It hears none.
+#[cfg(not(feature = "groups"))]
+mod groups {
+    use oer::network::core::{CoreBrand, NoGroups};
+
+    pub type Groups = NoGroups;
+    pub type Storage = ();
+
+    pub fn opens<B, N>(brand: CoreBrand<B, N>, (): &'static mut Storage) -> CoreBrand<B, N> {
+        brand
+    }
+}
+
 /// What waits longer than this is for nobody.
 pub const AGE: Age = match Age::new(Duration::from_secs(5)) {
     Some(age) => age,
@@ -39,7 +67,22 @@ pub type Net<
     const DATAGRAMS: usize,
     const NEIGHBORS: usize,
     R,
-> = Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D, (), S, R>;
+> = Service<
+    'static,
+    B,
+    SIZE,
+    1,
+    CREDITS,
+    DATAGRAMS,
+    NEIGHBORS,
+    P,
+    WithTcp,
+    D,
+    (),
+    S,
+    R,
+    groups::Groups,
+>;
 /// Whether a network's program asks for names, and what that takes: [`NoNames`], nothing, or [`WithNames`], one asker.
 pub trait Asks<B: 'static>: Naming<'static, B> + 'static {
     type Memory: Zeroable + 'static;
@@ -107,6 +150,7 @@ pub struct Places<
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
     stop: MaybeUninit<StopLane>,
+    groups: groups::Storage,
     names: R::Memory,
     service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R>>,
 }
@@ -185,6 +229,7 @@ pub fn network<
         seats,
     }: Born<'_, '_, _, W, SIZE, 1> = born(right, &mut places.blocks, table, TERMS, secret.clone());
     let (brand, half, asker) = R::opens(brand, &mut places.names, secret);
+    let brand = groups::opens(brand, &mut places.groups);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
