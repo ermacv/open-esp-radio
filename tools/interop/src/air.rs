@@ -63,6 +63,9 @@ pub struct Left {
     pub sequence: u16,
     /// A frame of this TID with a later number had left before it: the kernel overtook itself.
     pub overtaken: bool,
+    /// Another datagram of this TID had left with the same number: two processors of the kernel's took it at once. Its receiver
+    /// has to take the second for a repeat of the first (IEEE Std 802.11-2024, 10.3.2.14).
+    pub twin: bool,
     pub to: To,
     pub number: u32,
 }
@@ -365,11 +368,15 @@ impl<'a> Air<'a> {
             .left
             .iter()
             .any(|left| left.tid == tid && is_behind(sequence, left.sequence));
+        let twin = self.heard.left.iter().any(|left| {
+            (left.tid, left.sequence) == (tid, sequence) && (left.to, left.number) != (to, number)
+        });
         self.heard.left.push(Left {
             at,
             tid,
             sequence,
             overtaken,
+            twin,
             to,
             number,
         });

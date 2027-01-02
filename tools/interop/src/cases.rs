@@ -18,7 +18,7 @@ use oer_protocols_ieee80211_testing_radios::stand::{
 use oer_protocols_ieee80211_testing_radios::{both, own};
 use serde::{Deserialize, Serialize};
 
-use crate::air::{Air, Does, Heard, Trouble, mhz_of};
+use crate::air::{Air, Does, Heard, Left, Trouble, mhz_of};
 use crate::hwsim::Medium;
 use crate::names::{Kind, Name, Side};
 use crate::numbers::{Kernels, Ours, To, Told};
@@ -278,6 +278,13 @@ fn left(heard: &Heard, to: To, number: u32) -> String {
     }
 }
 
+/// Whether the datagram `number` of the series `to` left the kernel under another one's number: that it is missing is the
+/// kernel's fault.
+fn is_twin(heard: &Heard, to: To, number: u32) -> bool {
+    let mut all = heard.left.iter();
+    all.any(|left| left.twin && (left.to, left.number) == (to, number))
+}
+
 /// What a right run has to tell all the same: what left the kernel before the link stood and did not come, and how often the
 /// kernel overtook itself. Our side sends nothing before it has a link.
 pub fn beside(case: Case, outcome: &Outcome) -> Option<String> {
@@ -291,11 +298,27 @@ pub fn beside(case: Case, outcome: &Outcome) -> Option<String> {
         };
         left.number < from && !series.has(left.number)
     });
-    let early: Vec<String> = early.map(|one| left(heard, one.to, one.number)).collect();
+    // To everybody it speaks before anybody is there, too.
+    let (early, unheard): (Vec<&Left>, Vec<&Left>) = early.partition(|one| one.to == To::One);
+    let early: Vec<String> = early
+        .iter()
+        .map(|one| left(heard, one.to, one.number))
+        .collect();
     let overtaken = heard.left.iter().filter(|left| left.overtaken).count();
     let mut told = Vec::new();
     if !early.is_empty() {
         told.push(format!("lost before the link stood: {}", early.join(", ")));
+    }
+    if !unheard.is_empty() {
+        let count = unheard.len();
+        told.push(format!("{count} to everybody before the link stood"));
+    }
+    for twin in heard.left.iter().filter(|left| left.twin) {
+        let (to, number) = (twin.to, twin.number);
+        told.push(format!(
+            "to {to:?}: {}, a number that the kernel had given before",
+            left(heard, to, number)
+        ));
     }
     if overtaken > 0 {
         told.push(format!("the kernel overtook itself {overtaken} times"));
@@ -398,6 +421,7 @@ pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
             let missing = series.missing(from);
             let told: Vec<String> = missing
                 .iter()
+                .filter(|number| side == Side::Theirs || !is_twin(heard, to, **number))
                 .map(|number| match side {
                     Side::Ours => left(heard, to, *number),
                     Side::Theirs => number.to_string(),
@@ -405,7 +429,7 @@ pub fn judges(case: Case, outcome: &Outcome) -> Vec<String> {
                 .collect();
             // A second and a half of them at the least.
             check(
-                series.count(from) >= 30 && missing.is_empty(),
+                series.count(from) >= 30 && told.is_empty(),
                 format!(
                     "to {side:?}, to {to:?}: {} datagrams came since the link stood, and these did not: {told:?}",
                     series.count(from)
@@ -461,7 +485,7 @@ pub fn disturbed(case: Case, outcome: &Outcome) -> Vec<Case> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::air::{Left, Went};
+    use crate::air::Went;
 
     fn case(trouble: Option<(Name, Trouble)>) -> Case {
         Case {
@@ -518,6 +542,7 @@ mod tests {
                     tid: Some(0),
                     sequence: 7,
                     overtaken: true,
+                    twin: false,
                     to: To::One,
                     number: 9,
                 }],
@@ -542,6 +567,12 @@ mod tests {
             told.starts_with("lost before the link stood: 9 left"),
             "{told}"
         );
+        // Under a number that another had, it is the kernel's fault and told as that.
+        assert!(!is_twin(&outcome.heard, To::One, 9));
+        outcome.heard.left[0].twin = true;
+        assert!(is_twin(&outcome.heard, To::One, 9) && !is_twin(&outcome.heard, To::Everybody, 9));
+        let told = beside(case(None), &outcome).unwrap();
+        assert!(told.contains("had given before"), "{told}");
         outcome.heard.linked = None;
         assert_eq!(stood(case(None), &outcome), None);
         let wrong = judges(case(None), &outcome);

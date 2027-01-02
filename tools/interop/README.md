@@ -39,7 +39,8 @@ every message that went (`outcome.json`, `log`).
   where it should be, and one that comes twice says that a repeat was taken for a new frame. They are judged from the moment on
   at which both sides said that the link stands. What went before is told beside the run and is nobody's fault: the kernel gives
   all that it kept as its own port opens, before the other side's does. A missing one is told with the sequence number by which
-  it left the kernel, which overtakes itself at times.
+  it left the kernel, which overtakes itself at times. Once in a thousand runs it gives two datagrams one number, and the second
+  is a repeat to whoever receives it: that is told and is no fault of ours.
 
 ## What it keeps its hands off
 
