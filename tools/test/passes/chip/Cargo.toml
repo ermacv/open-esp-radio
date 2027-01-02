@@ -151,6 +151,8 @@ image = "oer-hil-images-station-and-access-point"
 path = [
     "station of both, received from one: 1 client, 32 datagrams",
     "station of both, sent to one: 1 client, 32 datagrams",
+    "station of both, received as a stream: 8 segments",
+    "station of both, sent as a stream: 32 segments",
     "access point of both, received from one: 1 client, 32 datagrams",
     "access point of both, sent to one: 1 client, 32 datagrams",
 ]
