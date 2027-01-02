@@ -117,7 +117,6 @@ mod neighbor;
 mod owner;
 mod payload;
 mod places;
-mod random;
 mod serial;
 mod tcp;
 
