@@ -2362,11 +2362,11 @@ dependencies = [
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
  "oer-soc-espressif-esp32s31-sleep",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-pmu",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-platform-executor",
  "oer-soc-espressif-family-platform-runtime",
@@ -5153,6 +5153,7 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-esp32s31-ip-pvt-block",
+ "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
  "oer-soc-espressif-esp32s31-ip-trng-block",
  "oer-soc-espressif-esp32s31-layout",
  "oer-soc-espressif-esp32s31-pac",
@@ -5160,7 +5161,6 @@ dependencies = [
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
- "oer-soc-espressif-family-drivers-pmu",
  "oer-soc-espressif-family-drivers-usb-serial-jtag",
  "oer-soc-espressif-family-interrupt-table",
  "oer-soc-espressif-family-memory-map",
@@ -5396,6 +5396,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-ip-rtc-timer-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-machine-mmio",
+ "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-ip-trng-block"
 version = "0.1.0"
 dependencies = [
@@ -5488,8 +5497,8 @@ dependencies = [
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
+ "oer-soc-espressif-esp32s31-ip-rtc-timer-block",
  "oer-soc-espressif-family-boot",
- "oer-soc-espressif-family-drivers-pmu",
 ]
 
 [[package]]
@@ -5563,13 +5572,6 @@ dependencies = [
  "oer-protocols-host-link-wire",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-interrupt-table",
-]
-
-[[package]]
-name = "oer-soc-espressif-family-drivers-pmu"
-version = "0.1.0"
-dependencies = [
- "oer-portable-values-counter",
 ]
 
 [[package]]

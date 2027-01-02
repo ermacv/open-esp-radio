@@ -103,7 +103,7 @@ of both` and `of access point of both`; beside the station `clients` are those o
 | `client <k> asks for an address`, `each client …`; `renews its address` | of an access point's server: until the client has it |
 | `peer 1 takes the address back` | the server refuses what it is asked next |
 | `expect the address is leased` | a station was given its address in this go, once |
-| `program reads` | all that came, datagrams and the stream |
+| `program reads` | all that came, datagrams and the stream; what is there it reads before the network has its turn, as a task does that waits for the next |
 | `air ends` | what is published goes and is acknowledged, until nothing more comes of it |
 | `expect the air is empty` | and nothing of ours went |
 | `client <k> sleeps`, `wakes` | |

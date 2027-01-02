@@ -156,9 +156,7 @@ pub trait Serve<B: Binding> {
     /// After them: have the comparator hold the earliest deadline.
     fn settle(&mut self) -> Next;
     /// The earliest deadline, which the comparator holds; none where no task waits for a time.
-    fn until(&self) -> Option<Count> {
-        None
-    }
+    fn until(&self) -> Option<Count>;
     /// The hart's interrupts are masked, and no task is ready: wait by `wait` until an enabled line pends. `_works` says whether a task
     /// was woken since.
     #[inline(always)]
@@ -178,6 +176,9 @@ impl<B: Binding, const SWI: u8> WaitsBy<B, SWI> for NoWaits {
 
 impl<B: Binding> Serve<B> for NoWaits {
     fn dispatch(&mut self) {}
+    fn until(&self) -> Option<Count> {
+        None
+    }
     fn settle(&mut self) -> Next {
         Next::Sleep
     }

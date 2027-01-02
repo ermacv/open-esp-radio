@@ -9,7 +9,7 @@ One operation, `sleep`, goes down the levels that its depth needs, asks the powe
 | The LP system's fast clock on the RC oscillator (`lp-clocks`, `RcFast`) | a deep one: the power unit and the watchdog work by it, and the crystal goes off | the crystal again |
 | The harts on the crystal, their PLL off (`cpu-clock`, `OnCrystal`) | a deep one | the PLL calibrated, the harts on it |
 | The fetch over the cache shut, the PSRAM out of its clocks (`Psram::unclocked`) | a deep one | the clocks, then the fetch |
-| The power unit's request (`oer_soc_espressif_family_drivers_pmu::sleep`) | both | woken, or refused |
+| The power unit's request (`request`, on the words of `ip/pmu` and `ip/rtc-timer`) | both | woken, or refused |
 
 Each level is a guard of its device's driver, so a step that is refused takes back those before it. Behind them the 480 MHz PLL is calibrated, and the system
 timer, which stands in a deep sleep, goes forward by the time it missed.

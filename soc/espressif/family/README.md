@@ -16,7 +16,7 @@ neutral, so a chip may hold a directory the family lacks.
 | `platform/` | Startup and execution: bootstrap, runtime, the executor |
 | `boot/` | Cold-start sequences and runtime adoption |
 | `memory-map/`, `stage-two/`, `starts/` | Values alone: the staged boot's address map, the header of the second stage's image, and the words by which one start tells the next |
-| `drivers/` | The PMU's sleep and the USB Serial/JTAG |
+| `drivers/` | The USB Serial/JTAG |
 | `radio/` | Coexistence, and what the chips share of a protocol: Wi-Fi's choice of a rate |
 
 The words are defined in [repository layout](../../../docs/repository-layout.md#chip-crates).

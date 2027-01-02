@@ -646,20 +646,26 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
                 }
                 told::READS => {
                     rests!();
+                    // A task that waits for the next has all that is there before the network's has its turn.
                     let mut heard = 0;
-                    while let Some(arrival) = udp.try_receive() {
-                        let Arrival::Datagram(datagram) = arrival else {
-                            panic!("each of ours arrived");
-                        };
-                        heard += 1;
-                        drop(datagram);
+                    loop {
+                        let before = heard;
+                        while let Some(arrival) = udp.try_receive() {
+                            let Arrival::Datagram(datagram) = arrival else {
+                                panic!("each of ours arrived");
+                            };
+                            heard += 1;
+                            drop(datagram);
+                        }
                         rests!();
+                        if heard == before {
+                            break;
+                        }
                     }
                     fact(told::HEARD, heard);
                     if let Some(stream) = &mut stream {
                         let (_, mut reader) = stream.halves();
                         let mut octets = 0;
-                        // A task that waits for the next has all that is there before the network's has its turn.
                         loop {
                             let before = octets;
                             while let Some(said) = by_now(&mut cx, reader.received()) {
