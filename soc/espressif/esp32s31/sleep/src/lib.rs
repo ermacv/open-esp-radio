@@ -44,7 +44,7 @@ pub const TRIES: Tries = Tries {
     },
 };
 
-/// The slow clock's measure ahead of each sleep: 32 of its cycles against the crystal, 0.22 ms. One step of the
+/// The slow clock's measure ahead of each sleep: 32 of its cycles against the crystal, 0.24 ms. One step of the
 /// crystal's count is then 0.011 % of the rate, a tenth of a millisecond in a slept second. The vendor takes ten cycles
 /// (0.036 %); the bootstrap's 1024 would cost 7 ms, most of a sleep of ten.
 ///
@@ -60,6 +60,12 @@ const SLOW_CLOCK: Profile = Profile::new(
     Hertz::constant::<600_000>(),
     const {
         match BootWait::new("sleep-rc-slow-end-periodic", Duration::from_millis(1)) {
+            Ok(wait) => wait,
+            Err(_) => panic!("nonzero bound"),
+        }
+    },
+    const {
+        match BootWait::new("sleep-rc-slow-runs", Duration::from_micros(236)) {
             Ok(wait) => wait,
             Err(_) => panic!("nonzero bound"),
         }

@@ -32,7 +32,7 @@ Each way back is tried three times at the most, each within 50 ms (`TRIES`), far
 
 A sleep that nothing ends is ended by the RTC watchdog, which has to be told to count in a sleep.
 
-**The slow clock is measured before each sleep**, 32 of its cycles against the crystal, 0.22 ms: the sleep's length, its waits and the time given
+**The slow clock is measured before each sleep**, 32 of its cycles against the crystal, 0.24 ms: the sleep's length, its waits and the time given
 back are counted by that rate, and the answer has it. The RC oscillator goes with the temperature and the supply, so a rate of the start was half a
 percent off within the day. A sleep whose measure fails is refused, and no level is gone down. The time given back is rounded down.
 

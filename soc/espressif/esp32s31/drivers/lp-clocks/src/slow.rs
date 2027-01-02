@@ -8,7 +8,9 @@
 //!    waits for its end;
 //! 2. selects RC_SLOW, undivided ([`CalibrationClock::select_rc_slow`]);
 //! 3. starts one count over the profile's cycles, with the profile's
-//!    timeout ([`FrequencyCounter::start`]), and waits for its end.
+//!    timeout ([`FrequencyCounter::start`]), lets the time of it pass, and then waits for its end.
+//!    The end and the value of the count before stand behind a start: read at once, they are taken
+//!    for this one's (HW_S31_COUNT_BEFORE_STANDS_20270102).
 //!
 //! The scope's end takes the two levels down in the reverse of their
 //! set-up, the vendor's order: the start cleared, then the divider and
@@ -45,6 +47,7 @@ pub struct Profile {
     timeout: CrystalCycles,
     highest: Hertz,
     end_periodic: BootWait,
+    runs: BootWait,
     count: BootWait,
 }
 
@@ -58,11 +61,17 @@ impl Profile {
     ///
     /// That timeout is the lowest rate a count can say. A count that says
     /// more than `highest` is wrong, and is refused.
+    ///
+    /// `runs` is the time of the count at the rate that the vendor reckons with. No look is taken before it
+    /// has passed.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba `rtc_time.c:124-132` (`us_time_estimate`), `clk_tree_defs.h:56` (136 kHz).
     pub const fn new(
         crystal: Hertz,
         CountedCycles(cycles): CountedCycles,
         highest: Hertz,
         end_periodic: BootWait,
+        runs: BootWait,
         count: BootWait,
     ) -> Self {
         Self {
@@ -71,6 +80,7 @@ impl Profile {
             timeout: CrystalCycles(U32::<25>::field::<0>(cycles.place::<10>(0))),
             highest,
             end_periodic,
+            runs,
             count,
         }
     }
@@ -133,6 +143,7 @@ pub fn measure<P: Placement, Q: Placement, C: Clock<D> + ?Sized, D: Deadlines>(
     // then the selection's end writes the divider and the target.
     let counted = clock.select_rc_slow().during(|| {
         let counting = counter.start(profile.cycles, profile.timeout);
+        deadline.hold(profile.runs)?;
         deadline.poll(profile.count, || match counting.count() {
             Count::Ready(cycles) => Some(Ok(cycles)),
             Count::TimedOut => Some(Err(SlowClockFailure::Timeout)),
