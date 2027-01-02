@@ -94,6 +94,7 @@ Data is not run, so it lies with the thing it tells of: a chip's facts in
 | a checksum the image's maker and the chip's loader need | `portable/values/checksum` | it knows nothing outside |
 | a power in dBm, of a block's word and of a frame's element | `portable/values/power` | it knows nothing outside |
 | a voltage, of a regulator's level and of what a memory runs at | `portable/values/voltage` | it knows nothing outside |
+| a time drawn by chance, that not all speak at once | `portable/time/chance` | it knows a span and nothing outside |
 | a clock a test moves by hand | `portable/time/model` | it stands in for the time's contract |
 | writing an image to a plugged board | `board/device` | one board, no laboratory |
 | `cargo fw flash` | `tools/fw` | it joins the making, the board and the laboratory |
@@ -289,7 +290,8 @@ runtime; neither side names it. Each `protocols/network/*` package has an explic
 `oer-tools-test-layers`: the network codec stands on the values and the time of
 `portable/` and the IEEE 802 wire (`protocols/ieee802/wire`), and the network
 contract on the two codecs. An application's protocol over it (`protocols/network/mdns/core`) stands on
-its messages in the codec, and on neither the network's core nor its runtime. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
+its messages in the codec, and on neither the network's core nor its runtime; its program (`protocols/network/mdns/runtime`)
+stands on it and on a socket of that runtime. The IEEE 802 wire holds the addresses and the EtherTypes both the IEEE 802.11 and the
 network codecs carry and stands on `oer-portable-values-wire` alone. A package
 `ip/<vendor>/<unit>/block` is a unit's block: it stands on `portable/` alone, its
 MMIO among it, and names no chip; the PAC depends on it, which makes its

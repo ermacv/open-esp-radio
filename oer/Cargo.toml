@@ -40,6 +40,7 @@ network-on-hart-1 = [
 network = [
     "dep:oer-protocols-network-core",
     "dep:oer-protocols-network-runtime",
+    "dep:oer-protocols-network-mdns-runtime",
     "dep:oer-protocols-network-contracts-ethernet",
     "dep:oer-protocols-network-wire",
     "dep:oer-protocols-ieee802-wire",
@@ -116,6 +117,7 @@ oer-portable-values-power = { path = "../portable/values/power", optional = true
 oer-protocols-ieee80211-wire = { path = "../protocols/ieee80211/wire", optional = true }
 oer-protocols-network-contracts-ethernet = { path = "../protocols/network/contracts/ethernet", optional = true }
 oer-protocols-network-core = { path = "../protocols/network/core", optional = true }
+oer-protocols-network-mdns-runtime = { path = "../protocols/network/mdns/runtime", optional = true }
 oer-protocols-network-runtime = { path = "../protocols/network/runtime", optional = true }
 oer-protocols-network-wire = { path = "../protocols/network/wire", optional = true }
 oer-protocols-radio-regulatory = { path = "../protocols/radio/regulatory", optional = true }

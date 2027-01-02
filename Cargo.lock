@@ -1209,6 +1209,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
+ "oer-protocols-network-mdns-runtime",
  "oer-protocols-network-runtime",
  "oer-protocols-network-wire",
  "oer-protocols-radio-regulatory",
@@ -1967,6 +1968,7 @@ dependencies = [
  "oer-build-repository-owners",
  "oer-hil-host-harness",
  "oer-hil-services-link",
+ "oer-protocols-network-wire",
  "rustix",
  "serde_json",
 ]
@@ -4602,6 +4604,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-protocols-network-mdns-runtime"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-model",
+ "oer-portable-time-values",
+ "oer-portable-values-bounded",
+ "oer-protocols-ieee802-wire",
+ "oer-protocols-network-contracts-ethernet",
+ "oer-protocols-network-core",
+ "oer-protocols-network-mdns-core",
+ "oer-protocols-network-runtime",
+ "oer-protocols-network-wire",
+]
+
+[[package]]
 name = "oer-protocols-network-runtime"
 version = "0.1.0"
 dependencies = [
@@ -5957,6 +5979,7 @@ dependencies = [
  "oer-protocols-ieee80211-wire",
  "oer-protocols-network-contracts-ethernet",
  "oer-protocols-network-core",
+ "oer-protocols-network-mdns-core",
  "oer-protocols-network-runtime",
  "oer-protocols-network-wire",
  "oer-protocols-radio-contracts-installation",

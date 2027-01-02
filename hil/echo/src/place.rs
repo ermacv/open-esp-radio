@@ -23,12 +23,12 @@ use oer_portable_memory_placement::Occupied;
 use oer_portable_time_values::Duration;
 
 /// Whether the echo hears groups of hosts, and where its memberships lie.
-#[cfg(feature = "groups")]
+#[cfg(any(feature = "groups", feature = "mdns"))]
 mod groups {
     use oer::network::core::{CoreBrand, MembershipStorage, Memberships};
 
     pub type Groups = Memberships<'static>;
-    pub type Storage = core::mem::MaybeUninit<MembershipStorage<3>>;
+    pub type Storage = core::mem::MaybeUninit<MembershipStorage<4>>;
 
     pub fn opens<B, N>(
         brand: CoreBrand<B, N>,
@@ -38,7 +38,7 @@ mod groups {
     }
 }
 /// It hears none.
-#[cfg(not(feature = "groups"))]
+#[cfg(not(any(feature = "groups", feature = "mdns")))]
 mod groups {
     use oer::network::core::{CoreBrand, NoGroups};
 
@@ -49,6 +49,127 @@ mod groups {
         brand
     }
 }
+
+/// Whether the host is found by its name, and what that takes: a socket, its lanes, and a program.
+#[cfg(feature = "mdns")]
+mod found {
+    use core::mem::MaybeUninit;
+
+    use bytemuck::Zeroable;
+    use oer::network::core::{Brand, Group, PlaceOfBlocks, Serves, TimeToLive};
+    use oer::network::ethernet::{FramePort, FrameSource};
+    use oer::network::mdns::{
+        Found, GROUP, Handle, HostName, Over, PORT, Program, Service as Shown, ServiceKind,
+        Storage as Host, Texts,
+    };
+    use oer::network::runtime::{Diagnostics, Socket, SocketLanes};
+
+    use super::{Asks, Net};
+
+    /// The echo's, and that of multicast DNS.
+    pub const SOCKETS: usize = 2;
+
+    /// What a host is told of it by is in the image alone, so the build has it.
+    const HOST: HostName<'_> = match HostName::new("oer-echo") {
+        Some(name) => name,
+        None => panic!("a host's name"),
+    };
+    /// The echo over UDP.
+    const ECHO: Shown<'_> = {
+        let Some(kind) = ServiceKind::new("_oer-echo", Over::Udp) else {
+            panic!("a kind of service");
+        };
+        let Some(texts) = Texts::new(&["rfc=862"]) else {
+            panic!("a short text");
+        };
+        match Shown::new("An echo", kind, oer_hil_plan::ECHO, texts) {
+            Some(service) => service,
+            None => panic!("a service"),
+        }
+    };
+
+    #[derive(Zeroable)]
+    #[zeroable(bound = "")]
+    pub struct Storage<B: 'static, const SIZE: usize, const DATAGRAMS: usize, const CREDITS: usize> {
+        lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
+        host: Host<'static, 1>,
+    }
+
+    /// A host to be found: its socket, its program and its handle. `None` in the place of the socket: the network refused
+    /// it, and the host is found by nobody, which the laboratory's case says.
+    pub struct ToBeFound<
+        B: 'static,
+        const SIZE: usize,
+        const DATAGRAMS: usize,
+        const CREDITS: usize,
+    > {
+        pub socket: Option<Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
+        pub program: Program<'static, 1>,
+        pub handle: Handle<'static, 1>,
+    }
+
+    pub fn opens<
+        B: Brand,
+        P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>,
+        D: Diagnostics,
+        S: Serves,
+        const SIZE: usize,
+        const CREDITS: usize,
+        const DATAGRAMS: usize,
+        const NEIGHBORS: usize,
+        R: Asks<B>,
+    >(
+        service: &mut Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R>,
+        storage: &'static mut Storage<B, SIZE, DATAGRAMS, CREDITS>,
+        seed: u64,
+    ) -> ToBeFound<B, SIZE, DATAGRAMS, CREDITS> {
+        let lanes = SocketLanes::place(&mut storage.lanes);
+        let socket = service
+            .bind(PORT, oer_hil_plan::SOCKET.dscp, Group::shared(), lanes)
+            .ok()
+            .filter(|socket| {
+                service.join_group(socket, GROUP).is_ok()
+                    && service.to_groups_within(socket, TimeToLive::MOST).is_ok()
+                    && service.to_hosts_within(socket, TimeToLive::MOST).is_ok()
+            });
+        // One service, so no two are alike.
+        let found = Found::one(HOST, ECHO);
+        let (program, handle) = storage.host.open(found, seed);
+        ToBeFound {
+            socket,
+            program,
+            handle,
+        }
+    }
+}
+/// It is not.
+#[cfg(not(feature = "mdns"))]
+mod found {
+    use core::marker::PhantomData;
+
+    use bytemuck::Zeroable;
+
+    pub const SOCKETS: usize = 1;
+
+    #[derive(Zeroable)]
+    #[zeroable(bound = "")]
+    pub struct Storage<B, const SIZE: usize, const DATAGRAMS: usize, const CREDITS: usize>(
+        PhantomData<B>,
+    );
+
+    pub struct ToBeFound<B, const SIZE: usize, const DATAGRAMS: usize, const CREDITS: usize>(
+        PhantomData<B>,
+    );
+
+    pub fn opens<N, B, const SIZE: usize, const DATAGRAMS: usize, const CREDITS: usize>(
+        _: &mut N,
+        Storage(nobody): &'static mut Storage<B, SIZE, DATAGRAMS, CREDITS>,
+        _: u64,
+    ) -> ToBeFound<B, SIZE, DATAGRAMS, CREDITS> {
+        ToBeFound(*nobody)
+    }
+}
+pub use found::ToBeFound;
 
 /// What waits longer than this is for nobody.
 pub const AGE: Age = match Age::new(Duration::from_secs(5)) {
@@ -71,7 +192,7 @@ pub type Net<
     'static,
     B,
     SIZE,
-    1,
+    { found::SOCKETS },
     CREDITS,
     DATAGRAMS,
     NEIGHBORS,
@@ -150,6 +271,7 @@ pub struct Places<
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
     stop: MaybeUninit<StopLane>,
+    found: found::Storage<B, SIZE, DATAGRAMS, CREDITS>,
     groups: groups::Storage,
     names: R::Memory,
     service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R>>,
@@ -178,6 +300,8 @@ pub struct Made<
     pub ends: Ends<B, SIZE, CREDITS, DATAGRAMS>,
     /// Who asks for names, if anybody does.
     pub names: R::Asker,
+    /// The host to be found by its name, with the feature `mdns`.
+    pub found: ToBeFound<B, SIZE, DATAGRAMS, CREDITS>,
 }
 
 /// Make the network of `right` in `places`, by the plan `W`: its service, for its task, and its
@@ -234,7 +358,7 @@ pub fn network<
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
     let lanes = SocketLanes::place(&mut places.lanes);
-    let (service, udp) = Service::place_with::<W, 1>(
+    let (mut service, udp) = Service::place_with::<W, 1>(
         &mut places.service,
         Opening {
             brand,
@@ -253,9 +377,11 @@ pub fn network<
         lanes,
     );
     let ends = Ends { udp, tcp: server };
+    let found = found::opens(&mut *service, &mut places.found, seed);
     Made {
         service,
         ends,
         names: asker,
+        found,
     }
 }

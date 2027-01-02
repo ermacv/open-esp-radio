@@ -14,7 +14,7 @@ completeness = "complete"
 naming = "descriptive"
 
 [review.opaque]
-sources = ["ROM_REV0_PHY_BLOBRAY_GAPS"]
+sources = ["HW_WIFIBB_UNNAMED_WORDS_THAT_MOVE_20270102", "ROM_REV0_PHY_BLOBRAY_GAPS"]
 provenance = "observed"
 accuracy = "unknown"
 completeness = "unknown"
@@ -767,6 +767,17 @@ completeness = "partial"
 [review.entity."WORD_085C_CHANGING.BITS_6_29_CHANGING"]
 sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
 completeness = "partial"
+
+[review.entity."RX_11B_FREQUENCY_OFFSET"]
+sources = ["HW_WIFIBB_OFFSET_OF_AN_11B_PPDU_20270102"]
+accuracy = "bounded"
+completeness = "partial"
+
+[review.entity."RX_11B_FREQUENCY_OFFSET.HALF"]
+sources = ["HW_WIFIBB_OFFSET_OF_AN_11B_PPDU_20270102"]
+
+[review.entity."RX_11B_FREQUENCY_OFFSET.HALF_BESIDE"]
+sources = ["HW_WIFIBB_OFFSET_OF_AN_11B_PPDU_20270102"]
 
 [review.entity."RX_FREQUENCY_OFFSET_0"]
 sources = ["HW_WIFIBB_WORDS_THAT_CHANGE_BY_THEMSELVES_20261231", "HW_WIFIBB_FREQUENCY_OFFSET_OF_A_PPDU_20261231"]
@@ -2959,6 +2970,23 @@ name = "VALUE"
 bits = "14:0"
 class = "read-only"
 description = "Project-assigned name. As RX_FREQUENCY_OFFSET_0, equal to CLOCK_OFFSET of the receive header in 170 of 170 frames. How it differs from the other is not known: in silence the two differ at times."
+
+[[registers]]
+name = "RX_11B_FREQUENCY_OFFSET"
+offset = 0x103c
+description = "Project-assigned name. The offset between the sender's clock and ours, of the last 802.11b PPDU that was received. OFDM and HT do not change it."
+
+[[registers.fields]]
+name = "HALF"
+bits = "31:16"
+class = "read-only"
+description = "Half of CLOCK_OFFSET of that PPDU's receive header, signed. SOURCE: HW_WIFIBB_OFFSET_OF_AN_11B_PPDU_20270102."
+
+[[registers.fields]]
+name = "HALF_BESIDE"
+bits = "15:0"
+class = "read-only"
+description = "The same within two of a hundred, signed. What the two are apart for is not known. SOURCE: HW_WIFIBB_OFFSET_OF_AN_11B_PPDU_20270102."
 
 [[registers]]
 name = "WORD_08C4_CHANGING"
