@@ -51,6 +51,7 @@ fn a_copied_datagram_is_its_sockets_in_the_block_it_lies_in() {
         let arrival = core.receive(&socket).unwrap().unwrap();
         let mut got = datagram(arrival);
         assert_eq!(got.block.octets(), b"in place");
+        assert_eq!(got.to(), crate::SentTo::Us);
         assert_eq!(
             got.remote,
             Remote {

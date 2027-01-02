@@ -114,7 +114,24 @@ pub struct LendTo<B> {
     pub flow: Flow,
     pub lender: Lender<B>,
     pub remote: Remote,
+    pub to: SentTo,
     pub data: core::ops::Range<usize>,
+}
+
+/// To whom a datagram was sent that a socket receives.
+///
+/// SOURCE: RFC 1122, 4.1.3.5: who receives one is told to which address it came.
+///
+/// It begins at a word and ends at one, so that it is copied by words, and what lies behind it in a block is where it was.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(align(4))]
+pub enum SentTo {
+    /// The interface's own address.
+    Us,
+    /// Every host of the network.
+    Everybody,
+    /// A group that the socket is in.
+    Group(Ipv4Group),
 }
 
 /// How an open socket takes a datagram.
@@ -129,6 +146,7 @@ struct Arrived<'f, B, const SOCKETS: usize> {
     socket: Index<SOCKETS>,
     receives: Receives<B>,
     remote: Remote,
+    to: SentTo,
     data: Unsummed<'f>,
 }
 
@@ -241,6 +259,7 @@ impl<
                     flow: Flow::socket(arrived.socket.erased()),
                     lender: *lender,
                     remote: arrived.remote,
+                    to: arrived.to,
                     data: at..end,
                 })
             }
@@ -299,13 +318,14 @@ impl<
             };
             // It lies inside `payload`, which the parse sliced.
             let begins = data.as_ptr().addr().wrapping_sub(payload.as_ptr().addr());
-            Some((arrived.socket, arrived.remote, begins, data.len()))
+            let from_to = (arrived.remote, arrived.to);
+            Some((arrived.socket, from_to, begins, data.len()))
         });
-        let Some((socket, remote, begins, length)) = datagram else {
+        let Some((socket, from_to, begins, length)) = datagram else {
             pool.give(block);
             return;
         };
-        let taken = self.receive_block(socket, remote, block, (begins, length), pool);
+        let taken = self.receive_block(socket, from_to, block, (begins, length), pool);
         if let Err((block, refused)) = taken {
             pool.give(block);
             report(events, || refused);
@@ -316,7 +336,7 @@ impl<
     fn receive_block(
         &mut self,
         socket: Index<SOCKETS>,
-        remote: Remote,
+        (remote, to): (Remote, SentTo),
         mut block: Block<'m, B, SIZE>,
         (begins, length): (usize, usize),
         pool: &mut Pool<'m, B, SIZE>,
@@ -331,6 +351,7 @@ impl<
         if pool.regroup(&mut block, socket.group).is_err() {
             return Err((block, NetEvent::GroupLimit));
         }
+        block.came(to);
         let datagram = Arrival::Datagram(Datagram { remote, block });
         match socket.received.push_back(datagram) {
             Err(Arrival::Datagram(datagram)) => Err((datagram.block, NetEvent::ReceiveFull)),
@@ -448,12 +469,11 @@ impl<
         // The frame may have come to our station alone: an access point may send a group's so, to each of its own.
         let group = Ipv4Group::new(destination);
         let heard = group.is_some_and(|group| self.groups.any_hears(group) == Has::Something);
-        let ours = heard
-            || self
-                .address
-                .ipv4()
-                .is_some_and(|ipv4| ipv4.address() == destination)
-            || self.is_broadcast(destination);
+        let to_us = self
+            .address
+            .ipv4()
+            .is_some_and(|ipv4| ipv4.address() == destination);
+        let ours = heard || to_us || self.is_broadcast(destination);
         // RFC 2131, 2 and 4.1: before its address, a client takes what a
         // server unicasts to the address it offers; the client's own checks
         // decide.
@@ -580,6 +600,11 @@ impl<
                     address: source,
                     port: header.ports.source,
                 },
+                to: match group {
+                    Some(group) => SentTo::Group(group),
+                    None if to_us => SentTo::Us,
+                    None => SentTo::Everybody,
+                },
                 data,
             });
         }
@@ -698,6 +723,7 @@ impl<
             report(events, || refused);
             return;
         }
+        block.came(arrived.to);
         let datagram = Datagram {
             remote: arrived.remote,
             block,

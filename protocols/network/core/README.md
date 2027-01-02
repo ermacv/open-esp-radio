@@ -691,7 +691,8 @@ question goes over TCP (RFC 7766, 5). A third is at the first of the times.
 
 **Anybody sends to a group** (RFC 1112, 2): a datagram to 224.0.0.0 to 239.255.255.255 goes at once, as a broadcast does,
 to the station address that the group has, 01-00-5E and the last 23 bits (6.4). No neighbor is asked for and nobody joins
-for it. It lives for one network (6.1), or as long as its socket says with `to_groups_within`; what goes to one host is not changed.
+for it. It lives for one network (6.1), or as long as its socket says with `to_groups_within`. What goes to one host or to
+everybody has 64, or what `to_hosts_within` says (RFC 1122, 4.1.4).
 
 **A socket hears the groups that it joined**, on its own port: `join_group`, `leave_group`. Whether a core's sockets may is a
 parameter of it, `G`: `NoGroups`, the default, has none of the code for it, and `CoreBrand::with_groups` lends it the places
@@ -701,6 +702,8 @@ A frame to a group of stations is taken where somebody hears a group of that sta
 group of hosts (RFC 1122, 3.3.6). 32 groups share each station address, so the datagram says which it is. One that came to
 our station alone counts too: an access point may send a group's frames so, to each of its own. What is to a group is
 never an answer to DHCP or to a question of names, and an echo request to one is not answered (RFC 1122, 3.2.2.6, leaves that open).
+
+**A datagram says to whom it came** (RFC 1122, 4.1.3.5), in a group or not: `SentTo` is us, everybody, or a group by its name.
 
 One departure, at `Core::send`: what goes to a group never comes back to its own host (RFC 1112, 6.2).
 

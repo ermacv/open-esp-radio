@@ -143,8 +143,8 @@ pub use machine::{
     AddressState, Arrival, Class, Configuration, Core, CoreRoom, Datagram, DatagramSize, Declined,
     Demand, Ends, Evicted, Eviction, FillFailed, FirstSocket, Flow, Grant, JoinRefused, LendTo,
     LinkNews, NetEvent, OpenRefused, Outcome, Queued, Ready, Remote, SendRefusal, SendRefused,
-    SocketEnd, SocketId, StaleSocket, TagState, TimeToLive, Undelivered, Went, WhyUndelivered,
-    WorkId,
+    SentTo, SocketEnd, SocketId, StaleSocket, TagState, TimeToLive, Undelivered, Went,
+    WhyUndelivered, WorkId,
 };
 pub use neighbor::NeighborWrites;
 pub use owner::{Intake, LentDatagram, NetworkOwner, Tells, Told, Transmitted, Unsent};
