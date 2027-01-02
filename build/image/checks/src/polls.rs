@@ -8,8 +8,8 @@
 //! the cache is the chip's map.
 //!
 //! What it refuses: a load of an address behind the cache in a loop that
-//! waits or counts, but the load of a compiler's jump table in one that counts:
-//! that is a `match` in a loop over something else, whose end does not hang on the
+//! waits, or that counts and is not proven to end after a few turns ([`FEW`]), but the load of a
+//! compiler's jump table in one that counts: that is a `match` in a loop over something else, whose end does not hang on the
 //! table, which nobody writes; a loop that waits and whose address the analysis cannot
 //! read, since the silence would hide the first; and one that waits while it
 //! loads from its own stack, which may lie in the cached memory. An atomic
@@ -85,6 +85,7 @@ pub(crate) fn part(image: &Image, cached: &[Region], root: &std::path::Path) -> 
                 ends: match poll.turns {
                     Turns::Wait => Ends::Waits,
                     Turns::Count => Ends::Counts,
+                    Turns::CountTo(most) => Ends::CountsTo(most),
                     Turns::Change => Ends::Settles,
                 },
             });
@@ -95,16 +96,30 @@ pub(crate) fn part(image: &Image, cached: &[Region], root: &std::path::Path) -> 
     Ok(Polls { polls })
 }
 
+/// How often a loop that counts may read one word behind the cache.
+///
+/// What it costs the other hart is taken by a model that is worse than what was seen: each read throws that hart's
+/// miss back to its begin. Beside a hart that polls the PSRAM without an end the longest miss was 160 or 162 cycles in
+/// nearly every run, and never more than 612. So eight reads cost 1 296 cycles, or 4 896 by the longest: 15 us at 320 MHz,
+/// less than the 20 us that driver code may spin, and a thirteenth of the 65 535 cycles after which the hart that
+/// waits takes an access fault. What a loop without a bound costs nobody knows: it may be for good, the vendor says.
+///
+/// SOURCE: `HW_S31_DCACHE_ARBITRATION_20261224`, `HW_S31_DCACHE_ARBITRATION_PSRAM_POLL_20261224`,
+/// `ESP_IDF_ISSUE_19369_DCACHE_ARBITRATION` (`soc/espressif/esp32s31/registers/evidence/memory.toml`).
+const FEW: u32 = 8;
+
 /// Whether the rule forbids `poll`.
 fn forbidden(poll: &Poll) -> bool {
     match (&poll.reads, poll.ends) {
+        (Reads::Cached { .. }, Ends::CountsTo(most)) => most > FEW,
         (Reads::Cached { .. }, Ends::Waits | Ends::Counts)
         | (Reads::JumpTable { .. } | Reads::Stack | Reads::Unread, Ends::Waits) => true,
         (Reads::Uncached { .. }, _)
         | (Reads::Cached { .. }, Ends::Settles)
-        | (Reads::JumpTable { .. } | Reads::Stack | Reads::Unread, Ends::Counts | Ends::Settles) => {
-            false
-        }
+        | (
+            Reads::JumpTable { .. } | Reads::Stack | Reads::Unread,
+            Ends::Counts | Ends::CountsTo(_) | Ends::Settles,
+        ) => false,
     }
 }
 

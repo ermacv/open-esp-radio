@@ -498,3 +498,74 @@ fn a_state_whose_number_is_one_of_two_waits() {
     words.extend(by_a_state(add(A2, 0, 0)).into_iter().skip(1));
     assert_eq!(polls_of(&words), [(5, LoadAddress::Unread, Turns::Wait)]);
 }
+
+/// Three groups written into a table of places, each once (`Groups::join` in a loop over an array): a turn reads the same
+/// words of the socket, looks the group up, and where it is there already stores nothing. `first` gives the count what it
+/// begins with, `step` moves it, and `last` ends the loop.
+fn by_groups(first: u32, step: u32, last: impl Fn(u32) -> u32) -> Vec<u32> {
+    vec![
+        upper(A1, 0x5_0001),
+        add(A3, 0, 3),
+        first,
+        // The loop: the socket's word, and out of it where it is none.
+        load(A0, 0x10, A1),
+        branch(EQUAL, A0, 0, 4, 10),
+        step,
+        // The group is there, or it is stored.
+        load(A4, 0, A2),
+        branch(EQUAL, A4, A0, 7, 9),
+        STORE,
+        last(9),
+    ]
+}
+
+const SOCKET: u32 = 0x5000_1010;
+/// The count of [`by_groups`], a register that a call would keep.
+const S2: u32 = 18;
+
+#[test]
+fn a_count_from_a_constant_to_a_constant_says_how_often_it_reads() {
+    let again = |from| branch(NOT_EQUAL, S2, A3, from, 3);
+    for (first, turns) in [(0, 3), (1, 2), (-5, 8)] {
+        let words = by_groups(add(S2, 0, first), add(S2, S2, 1), again);
+        assert!(
+            polls_of(&words).contains(&(3, exact(SOCKET), Turns::CountTo(turns))),
+            "{first}: {:?}",
+            polls_of(&words)
+        );
+    }
+    // Down to nothing, by three.
+    let down = by_groups(add(S2, 0, 9), add(S2, S2, -3), |from| {
+        branch(NOT_EQUAL, S2, 0, from, 3)
+    });
+    assert!(polls_of(&down).contains(&(3, exact(SOCKET), Turns::CountTo(3))));
+}
+
+/// The nearest loops that are not known to end soon: each differs from the one before in one instruction.
+#[test]
+fn a_count_without_a_proven_end_has_no_bound_and_a_wait_stays_one() {
+    let again = |from| branch(NOT_EQUAL, S2, A3, from, 3);
+    let of_the_socket = |words: &[u32]| -> Vec<Turns> {
+        let polls = polls_of(words);
+        let socket = polls.into_iter().filter(|(at, ..)| *at == 3);
+        socket.map(|(_, _, turns)| turns).collect()
+    };
+    // It begins with what the caller gave, and it steps past its bound.
+    let given = by_groups(copy(S2, A4), add(S2, S2, 1), again);
+    let past = by_groups(add(S2, 0, 0), add(S2, S2, 2), again);
+    for words in [given, past] {
+        assert_eq!(of_the_socket(&words), [Turns::Count]);
+    }
+    // The word itself leads back, past the count: for as long as it stands there.
+    let mut waits = by_groups(add(S2, 0, 0), add(S2, S2, 1), again);
+    waits[4] = branch(EQUAL, A0, 0, 4, 3);
+    assert_eq!(of_the_socket(&waits), [Turns::Wait]);
+    // The three turns are made again and again: nothing is stored in between.
+    let mut anew = by_groups(add(S2, 0, 0), add(S2, S2, 1), again);
+    anew.push(branch(EQUAL, 0, 0, 10, 2));
+    assert_eq!(of_the_socket(&anew), [Turns::Count]);
+    // Behind a store it is another search, and each of them has its three.
+    let mut stored = by_groups(add(S2, 0, 0), add(S2, S2, 1), again);
+    stored.extend([STORE, branch(NOT_EQUAL, A4, 0, 11, 2)]);
+    assert_eq!(of_the_socket(&stored), [Turns::CountTo(3)]);
+}
