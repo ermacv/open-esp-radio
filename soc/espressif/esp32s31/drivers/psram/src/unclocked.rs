@@ -113,8 +113,6 @@ where
         pads.hold(PadHold::Held);
         controllers.select_crystal();
         clocks_off(controllers, power, gates, active);
-        // A sleep's wake powers the PLL by the active state's word, as at the vendor; awake the word does nothing.
-        active.keep_memory_pll();
         Ok(Self {
             devices,
             back,
