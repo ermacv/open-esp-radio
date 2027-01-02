@@ -40,6 +40,7 @@ pub(super) enum End {
     Protected(Done),
     Switches(Switches),
     GroupKeyed(Done),
+    Closes,
     Stopped,
     Linked(u8, Done),
     Released(u8, Done),
@@ -182,6 +183,7 @@ pub(super) fn ends<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) -> 
             BssEndWord::Protected(done) => End::Protected(done),
             BssEndWord::Switches(switches) => End::Switches(switches),
             BssEndWord::GroupKeyed(done, _) => End::GroupKeyed(done),
+            BssEndWord::Closes => End::Closes,
             BssEndWord::Stopped(_) => End::Stopped,
         });
     }
@@ -552,6 +554,134 @@ fn a_message_that_its_client_slept_through_waits_for_it() {
         let delivered = [End::Frame(0, FrameEnd::Delivered)];
         assert_eq!(ends(engine, &mut around), delivered);
     });
+}
+
+/// The two farewells to client A, tagged 7 and 8, at the places 0 and 1: the second is given as the first ended.
+fn farewell<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>, tag: u8, until: u64) {
+    let (at, then) = match tag {
+        7 => (0, Then::Farewell),
+        _ => (1, Then::Unlink),
+    };
+    let order = FrameOrder {
+        until: Instant::from_micros(until),
+        ..order(FrameClass::Management, OPEN)
+    };
+    let frame = frame(around, order, tag).then(then);
+    give(engine, around, (at, FrameTo::Client(A)), frame);
+}
+
+fn closes<'id>(engine: &mut Two<'_, 'id>, around: &mut Beside<'id>) {
+    let _ = engine.bss(BssCommand::Closes(tickets().closes), &mut around.turn());
+}
+
+/// What brings a farewell to a client that sleeps.
+#[derive(Clone, Copy)]
+enum Brings {
+    APoll,
+    TheWaking,
+    AReturn,
+}
+
+/// A farewell is bufferable (IEEE Std 802.11-2024, 11.2.2), and waits for a client that sleeps in no list of the port's, so
+/// another client's goes past it. The beacon says so; a poll brings it, before the data, or the waking, or the client's own
+/// wish to come back. It says that another follows, and that one goes at once. Behind it the link ends.
+#[test]
+fn a_farewell_waits_for_a_client_that_sleeps() {
+    for brings in [Brings::APoll, Brings::TheWaking, Brings::AReturn] {
+        on_clients(|engine, mut around| {
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            farewell(engine, &mut around, 7, 1_000_000);
+            around.net.offer(1, UP0, CLIENT_A);
+            let _ = engine.offered(&mut around.turn());
+            let other = frame(&mut around, order(FrameClass::Management, OPEN), 9);
+            give(engine, &mut around, (2, FrameTo::Client(B)), other);
+            assert_eq!(sent(&around), [9], "it waits, and the other's does not");
+            assert!(waits(engine, &around));
+            answers(engine, &mut around, Air::Ack);
+            let passed = [End::Frame(2, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), passed);
+
+            match brings {
+                Brings::APoll => polls(engine, &mut around),
+                Brings::TheWaking => {
+                    let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::Active);
+                }
+                Brings::AReturn => {
+                    let mut authentication = vec![0xb0, 0, 0, 0];
+                    for address in [ACCESS_POINT_ADDRESS, CLIENT_A, ACCESS_POINT_ADDRESS] {
+                        authentication.extend(address);
+                    }
+                    authentication.extend([0x50, 0, 0, 0, 1, 0, 0, 0]);
+                    around.port.land(&authentication, meta());
+                    let _ = engine.received(&mut around.turn());
+                }
+            }
+            assert!(ends(engine, &mut around).is_empty());
+            assert_eq!(sent(&around), [9, 7]);
+            let first = around.port.published().last().unwrap().frames[0].clone();
+            let listens = matches!(brings, Brings::TheWaking);
+            assert_eq!(first[1] & 0x20 == 0, listens, "another follows");
+            answers(engine, &mut around, Air::Ack);
+            let said = [End::Frame(0, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), said);
+            farewell(engine, &mut around, 8, 1_000_000);
+            assert!(ends(engine, &mut around).is_empty());
+            assert_eq!(sent(&around), [9, 7, 8], "at once");
+            answers(engine, &mut around, Air::Ack);
+            let said = [End::Frame(1, FrameEnd::Delivered)];
+            assert_eq!(ends(engine, &mut around), said);
+            assert!(engine.parts.0.unlinked(A));
+        });
+    }
+}
+
+/// The time of a farewell ends it though its client sleeps on, and what follows it follows.
+#[test]
+fn a_farewell_that_waited_for_its_whole_time_ends_the_link() {
+    on_clients(|engine, mut around| {
+        let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+        farewell(engine, &mut around, 8, 1_500);
+        assert_eq!(engine.deadline(), Some(Instant::from_micros(1_500)));
+        around.micros = 1_400;
+        let _ = engine.due(&mut around.turn());
+        assert_eq!(ends(engine, &mut around), []);
+        around.micros = 1_500;
+        let _ = engine.due(&mut around.turn());
+        let over = [End::Frame(1, FrameEnd::NotSent(Unsent::Over))];
+        assert_eq!(ends(engine, &mut around), over);
+        assert!(sent(&around).is_empty());
+        assert!(engine.parts.0.unlinked(A));
+    });
+}
+
+/// A network that closes waits for nobody: what waits for a client that sleeps goes at the word, a farewell or a message, and
+/// what comes behind it is not kept. The client's data is.
+#[test]
+fn nothing_waits_in_a_network_that_closes() {
+    for message_waits in [false, true] {
+        on_clients(|engine, mut around| {
+            let _ = says(engine, &mut around, CLIENT_A, StaPowerManagement::PowerSave);
+            around.net.offer(1, UP0, CLIENT_A);
+            let _ = engine.offered(&mut around.turn());
+            if message_waits {
+                message(engine, &mut around, 7, 1_000_000);
+            } else {
+                farewell(engine, &mut around, 7, 1_000_000);
+            }
+            assert!(sent(&around).is_empty());
+            closes(engine, &mut around);
+            assert_eq!(ends(engine, &mut around), [End::Closes]);
+            assert_eq!(sent(&around), [7]);
+            for _ in 0..2 {
+                answers(engine, &mut around, Air::NoAck);
+            }
+            let unheard = [End::Frame(0, FrameEnd::NotAcknowledged)];
+            assert_eq!(ends(engine, &mut around), unheard, "by its plan of two");
+            farewell(engine, &mut around, 8, 1_000_000);
+            assert!(ends(engine, &mut around).is_empty());
+            assert_eq!(sent(&around), [7, 7, 8]);
+        });
+    }
 }
 
 /// The question that a poll was to bring is over in the poll's own section: the data answers it there.

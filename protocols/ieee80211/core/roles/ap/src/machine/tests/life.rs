@@ -501,7 +501,7 @@ fn an_open_network_stops_with_a_client_that_only_authenticated() {
     assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
     assert_eq!(bench.ended(Delivered), "");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: deauthentication 3");
+    assert_eq!(table::stops(&mut bench), "0: deauthentication 3");
     assert_eq!(bench.ended(Delivered), "bss stops");
     assert_eq!(bench.stopped(), "stopped");
     // The network is idle: it starts again.
@@ -689,7 +689,7 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
             "started",
             "",
             "reply: deauthentication 6",
-            "0: disassociation 8, then more",
+            "bss closes, 0: disassociation 8, then more",
             "0: deauthentication 3, then its link's end",
             "0: left Stopped, bss stops",
             "stopped",
@@ -873,7 +873,10 @@ fn a_frame_that_does_not_fit_its_block_ends_as_one_that_did_not_go() {
     assert_eq!(bench.hear(&client.association()), "0: link made");
     assert_eq!(bench.state(0), "associating");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: link ended, 0: left Stopped, bss stops");
+    assert_eq!(
+        table::stops(&mut bench),
+        "0: link ended, 0: left Stopped, bss stops"
+    );
 }
 
 #[test]
@@ -940,7 +943,7 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
     );
     assert_eq!(bench.ended(Delivered), "0: joined");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: disassociation 8, then more");
+    assert_eq!(table::stops(&mut bench), "0: disassociation 8, then more");
     assert_eq!(
         bench.ended(Delivered),
         "0: deauthentication 3, then its link's end"
@@ -1049,7 +1052,7 @@ fn a_switch_is_told_one_at_a_time_and_a_stop_waits_for_its_word() {
         format!("switches {:?}, switch to 3", Switches::TooLate)
     );
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "");
+    assert_eq!(table::stops(&mut bench), "");
     bench
         .ap
         .bss_ended(BssEnd::Switches(ticket(), Switches::Stopped), at(1));

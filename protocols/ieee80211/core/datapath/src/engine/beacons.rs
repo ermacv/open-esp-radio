@@ -505,6 +505,7 @@ where
             until,
             // One that was written before the radio moved says what was true there.
             on: LiesFor::Stay(self.radio.stay),
+            more: BufferedTraffic::Clear,
         };
         match self.lay(
             port,

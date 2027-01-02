@@ -116,6 +116,8 @@ pub(super) enum Interface {
     /// The start is on its way.
     Starting,
     Up,
+    /// It is up, and is told first that the network closes.
+    Closes,
     /// The stop is.
     Stopping,
 }
@@ -172,6 +174,8 @@ impl RunKeys for SaeKeys {
 pub(super) enum RunStep<const CLIENTS: usize> {
     /// The engine is to start the BSS, with this key of the group's when it protects its links.
     Start(Option<NetworkKey>),
+    /// It is to keep nothing for a client that sleeps any more.
+    Closes,
     Notify(ApNotice<CLIENTS>),
 }
 
@@ -227,6 +231,14 @@ impl<S> Run<S> {
     /// left.
     fn stop(&mut self) -> Result<(), ApNotServing> {
         let (has, air) = self.interface().ok_or(ApNotServing)?;
+        let has = match has {
+            Interface::Up => Interface::Closes,
+            // It has no client to wait for.
+            has @ (Interface::Empty
+            | Interface::Starting
+            | Interface::Closes
+            | Interface::Stopping) => has,
+        };
         *self = Self::Stopping(has, air);
         Ok(())
     }
@@ -299,7 +311,7 @@ impl<S> Run<S> {
                 *has = Interface::Stopping;
                 Some(Cleared::Stop)
             }
-            Self::Stopping(Interface::Starting | Interface::Stopping, ..)
+            Self::Stopping(Interface::Starting | Interface::Closes | Interface::Stopping, ..)
             | Self::Idle
             | Self::Keyed(..)
             | Self::Refused(_) => None,
@@ -330,6 +342,10 @@ impl<S: RunKeys> Run<S> {
             &mut Self::Refused(why) => {
                 *self = Self::Idle;
                 Some(RunStep::Notify(ApNotice::NotStarted(why)))
+            }
+            Self::Stopping(has @ Interface::Closes, _) => {
+                *has = Interface::Up;
+                Some(RunStep::Closes)
             }
             Self::Idle | Self::Keyed(..) | Self::Stopping(..) => None,
         }

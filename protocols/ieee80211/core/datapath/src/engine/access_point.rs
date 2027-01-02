@@ -43,12 +43,14 @@ use oer_protocols_ieee80211_wire::security::Spp;
 use super::beacons::{Bss, BssSays};
 use super::group::{GroupKeyIs, GroupPeer, GroupTxKeyPlace, NewGroupLink};
 use super::keys::{EmptyKeyRoom, erased};
-use super::part::{AccessPointParts, Data, Has, HasClientLane, OnAir, Part, SaysHow, on_air};
+use super::part::{
+    AccessPointParts, Data, Has, HasClientLane, Keeps, OnAir, Part, SaysHow, on_air,
+};
 use super::radio::{Air, Announced, Leaves, Stays};
 use super::room::{RoomOf, Roomed};
 use super::station::{
-    Behind, Done, EmptyRooms, Following, FrameEnd, FrameKeys, FramePlace, GivenFrame, Keys, Place,
-    StopPlace, Then, TicketOf, Unsent, Watched, erased_word,
+    Behind, Done, EmptyRooms, Following, FrameClass, FrameEnd, FrameKeys, FramePlace, GivenFrame,
+    Keys, Place, StopPlace, Then, TicketOf, Unsent, Watched, erased_word,
 };
 use super::{
     Carrying, Engine, EngineOfBoth, EnginePort, GroupPlaceNow, KeyPlace, LastHeard, Parts,
@@ -209,12 +211,14 @@ pub mod bss_kind {
     pub enum Switch {}
     /// Of [`BssCommand::GroupKey`](super::BssCommand::GroupKey).
     pub enum GroupKey {}
+    /// Of [`BssCommand::Closes`](super::BssCommand::Closes).
+    pub enum Closes {}
     /// Of [`BssCommand::Stop`](super::BssCommand::Stop).
     pub enum Stop {}
 }
 
 /// The tickets of the BSS's lane: so many cells it has.
-pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 5;
+pub const BSS_COMMANDS: usize = GIVEN_FRAMES + 6;
 
 /// The ticket of a frame, which names the frame's place too.
 pub struct FrameTicket<T> {
@@ -236,6 +240,7 @@ pub struct BssTickets<T> {
     pub protection: TicketOf<bss_kind::Protection, T>,
     pub switch: TicketOf<bss_kind::Switch, T>,
     pub group_key: TicketOf<bss_kind::GroupKey, T>,
+    pub closes: TicketOf<bss_kind::Closes, T>,
     pub stop: TicketOf<bss_kind::Stop, T>,
 }
 
@@ -251,6 +256,7 @@ impl<T> BssTickets<T> {
             protection,
             switch,
             group_key,
+            closes,
             stop,
         ]: [T; BSS_COMMANDS],
     ) -> Self {
@@ -266,6 +272,7 @@ impl<T> BssTickets<T> {
             protection: TicketOf::new(protection),
             switch: TicketOf::new(switch),
             group_key: TicketOf::new(group_key),
+            closes: TicketOf::new(closes),
             stop: TicketOf::new(stop),
         }
     }
@@ -282,6 +289,7 @@ impl<T> BssTickets<T> {
             self.protection.0,
             self.switch.0,
             self.group_key.0,
+            self.closes.0,
             self.stop.0,
         ]
     }
@@ -301,6 +309,10 @@ pub enum BssCommand<T, B, K: 'static, const CLIENTS: usize> {
     /// The group's frames go under this key from the next one on, whose packet numbers begin anew. Each
     /// client has it already, beside the one before.
     GroupKey(TicketOf<bss_kind::GroupKey, T>, GroupKeyId, BssKeyRoom),
+    /// The network closes: nothing of its controller's waits for a client that sleeps any more. What waits goes at once, and
+    /// nothing is kept from here on. The data that is kept stays so, until its link ends. It is the first word of a stop,
+    /// before the farewells; the next start keeps again.
+    Closes(TicketOf<bss_kind::Closes, T>),
     /// The interface stops, whatever else goes on with the radio: the frames that were given before
     /// go or end by their time, then the receive rule goes off, every link ends with its keys, the
     /// group's too, and what the engine owed of its own is withdrawn. It is the last of a run's
@@ -315,6 +327,7 @@ pub enum BssWord<B, K: 'static, const CLIENTS: usize> {
     Protection(ApBssProtection),
     Switch(BssSwitch),
     GroupKey(GroupKeyId, BssKeyRoom),
+    Closes,
     Stop,
 }
 
@@ -329,6 +342,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             Self::Protection(ticket, protection) => (ticket.0, BssWord::Protection(protection)),
             Self::Switch(ticket, switch) => (ticket.0, BssWord::Switch(switch)),
             Self::GroupKey(ticket, key_id, key) => (ticket.0, BssWord::GroupKey(key_id, key)),
+            Self::Closes(ticket) => (ticket.0, BssWord::Closes),
             Self::Stop(ticket) => (ticket.0, BssWord::Stop),
         }
     }
@@ -342,6 +356,7 @@ impl<T, B, K, const CLIENTS: usize> BssCommand<T, B, K, CLIENTS> {
             BssWord::Protection(protection) => Self::Protection(TicketOf::new(ticket), protection),
             BssWord::Switch(switch) => Self::Switch(TicketOf::new(ticket), switch),
             BssWord::GroupKey(key_id, key) => Self::GroupKey(TicketOf::new(ticket), key_id, key),
+            BssWord::Closes => Self::Closes(TicketOf::new(ticket)),
             BssWord::Stop => Self::Stop(TicketOf::new(ticket)),
         }
     }
@@ -363,6 +378,8 @@ pub enum BssEnd<T, B, K: 'static> {
     /// No frame of the group goes under the key before any more, and here is the place of the new one's.
     /// `Done::Stopped`: no BSS with a key runs, or it stops, and the key does not go.
     GroupKeyed(TicketOf<bss_kind::GroupKey, T>, Done, EmptyBssKeyRoom),
+    /// Nothing waits for a client that sleeps any more.
+    Closes(TicketOf<bss_kind::Closes, T>),
     /// The interface is empty: it has no rule, no link and no key, and nothing of it lies in the
     /// port or is on the air. It is told behind the end of every other command, of each lane, and
     /// brings the place of the facts of the BSS that ran.
@@ -376,6 +393,7 @@ pub enum BssEndWord<B, K: 'static> {
     Protected(Done),
     Switches(Switches),
     GroupKeyed(Done, EmptyBssKeyRoom),
+    Closes,
     Stopped(Option<EmptyBssRoom<K>>),
 }
 
@@ -390,6 +408,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             Self::Protected(ticket, done) => (ticket.0, BssEndWord::Protected(done)),
             Self::Switches(ticket, switches) => (ticket.0, BssEndWord::Switches(switches)),
             Self::GroupKeyed(ticket, done, room) => (ticket.0, BssEndWord::GroupKeyed(done, room)),
+            Self::Closes(ticket) => (ticket.0, BssEndWord::Closes),
             Self::Stopped(ticket, room) => (ticket.0, BssEndWord::Stopped(room)),
         }
     }
@@ -406,6 +425,7 @@ impl<T, B, K> BssEnd<T, B, K> {
             BssEndWord::GroupKeyed(done, room) => {
                 Self::GroupKeyed(TicketOf::new(ticket), done, room)
             }
+            BssEndWord::Closes => Self::Closes(TicketOf::new(ticket)),
             BssEndWord::Stopped(room) => Self::Stopped(TicketOf::new(ticket), room),
         }
     }
@@ -584,6 +604,7 @@ pub struct AccessPointLane<'r, T: AccessPointTickets, B, K: 'static, const CLIEN
     protection: Place<(TicketOf<bss_kind::Protection, T::Bss>, Done)>,
     switch: Place<(TicketOf<bss_kind::Switch, T::Bss>, Switches)>,
     group_key: GroupKeyPlace<T::Bss>,
+    closes: Place<TicketOf<bss_kind::Closes, T::Bss>>,
     /// How many switches were ordered, wrapping: it tells an announcement from the next.
     orders: u32,
     pub(super) stop: StopPlace<TicketOf<bss_kind::Stop, T::Bss>>,
@@ -639,6 +660,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
                 protection: Place::Free,
                 switch: Place::Free,
                 group_key: GroupKeyPlace::Free,
+                closes: Place::Free,
                 orders: 0,
                 stop: StopPlace::Free,
                 clients: clients.each_mut().map(|place| {
@@ -700,11 +722,43 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
         &self,
         part: &Part<'_, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
     ) -> Option<Instant> {
-        match (&self.bss, &self.stop, part.radio.air) {
+        let beats = match (&self.bss, &self.stop, part.radio.air) {
             (_, StopPlace::Goes(_), _) | (BssIs::Nothing, _, _) => None,
             (BssIs::Runs(bss), _, Air::Here) => bss.deadline(part.clock.is()),
             (BssIs::Runs(_), _, _) => None,
+        };
+        // Most of the time nobody sleeps over one.
+        if part.keeps_any() {
+            return beats.into_iter().chain(self.kept_until(part)).min();
         }
+        beats
+    }
+
+    /// When the first of the frames that are kept for clients that sleep is over.
+    #[cold]
+    fn kept_until<
+        'id,
+        P: ReceivePort<'id>,
+        Pace: RateControl,
+        const AGREEMENTS: usize,
+        const STAGING: usize,
+        const WINDOW: usize,
+    >(
+        &self,
+        part: &Part<'_, 'id, P, AccessPoint, Pace, CLIENTS, 0, AGREEMENTS, STAGING, WINDOW>,
+    ) -> Option<Instant> {
+        let kept = self.frames.iter().filter_map(|cell| match &cell.place {
+            FramePlace::Behind(_, frame)
+                if cell
+                    .to
+                    .client()
+                    .is_some_and(|client| part.given_waits(client)) =>
+            {
+                Some(frame.order.until)
+            }
+            _ => None,
+        });
+        kept.min()
     }
 
     /// Whether the radio may leave as `leaves` says.
@@ -765,6 +819,7 @@ impl<'r, T: AccessPointTickets, B, K, const CLIENTS: usize> AccessPointLane<'r, 
             && matches!(self.protection, Place::Free)
             && matches!(self.switch, Place::Free)
             && matches!(self.group_key, GroupKeyPlace::Free)
+            && matches!(self.closes, Place::Free)
             && self.commands.is_empty()
             && self.queries.is_empty()
             && self.watches.is_empty()
@@ -926,6 +981,8 @@ step! {
                 let mut rest = Rest::Event;
                 if frame.then.rests()
                     && let Some(client) = to.client()
+                    // One that waits holds its client's data as it goes.
+                    && !clients!(engine).waits_for(client)
                     && let Some(mut data) = data!(engine)
                     && let PeerPlace::Linked(mut linked) = data.client(client)
                 {
@@ -998,6 +1055,13 @@ step! {
                 engine.parts.lane().group_key = place;
                 rest.and(steps!(follow(engine, turn)))
             }
+            BssCommand::Closes(ticket) => {
+                clients!(engine).keeps = Keeps::Nothing;
+                engine.parts.lane().closes = Place::Taken(ticket);
+                let rest = steps!(follow(engine, turn));
+                // What lies among a sleeper's data goes too.
+                rest.and(engine.intake(turn))
+            }
             BssCommand::Stop(ticket) => {
                 engine.parts.lane().stop = StopPlace::Waits(ticket);
                 steps!(follow(engine, turn))
@@ -1047,6 +1111,7 @@ step! {
         }
         let bss = Bss::new(facts);
         let access_point = clients!(engine);
+        access_point.keeps = Keeps::ForSleepers;
         access_point.plane.join(bss.facts.bss);
         // Its own rates and its preamble hold from now on, whether its members ask for more or not.
         access_point.plane.protects(bss.asks(), turn.port);
@@ -1292,9 +1357,32 @@ step! {
             let access_point = clients!(engine);
             let writes = to.client().is_some_and(|client| access_point.writes(client));
             let unlinked = to.client().is_none_or(|client| access_point.unlinked(client));
+            let sleeper = to.client().filter(|client| access_point.waits_for(*client));
             let cell = at.slot(&mut engine.parts.lane().frames);
             match core::mem::replace(&mut cell.place, FramePlace::Free) {
+                // A management frame is bufferable (IEEE Std 802.11-2024, 11.2.2) and kept for a client that sleeps, as its
+                // data is. It lies in no list of the port's meanwhile, which others share.
+                FramePlace::Behind(ticket, frame)
+                    if !writes
+                        && frame.order.class == FrameClass::Management
+                        && turn.now < frame.order.until
+                        && let Some(client) = sleeper =>
+                {
+                    clients!(engine).is_kept(client);
+                    let cell = at.slot(&mut engine.parts.lane().frames);
+                    cell.place = FramePlace::Behind(ticket, frame);
+                    return rest;
+                }
                 FramePlace::Behind(ticket, frame) if !writes => {
+                    if let Some(client) = to.client() {
+                        clients!(engine).is_given(client);
+                        if frame.then.rests()
+                            && let Some(mut data) = data!(engine)
+                            && let PeerPlace::Linked(mut linked) = data.client(client)
+                        {
+                            rest = rest.and(linked.hold(turn));
+                        }
+                    }
                     let whose = (at, to.client());
                     let when = (engine.data, turn.now);
                     let laid = clients!(engine).lay_given(turn.port, frame, whose, when);
@@ -1500,6 +1588,9 @@ ends! {
         {
             return Some(BssEnd::GroupKeyed(ticket, done, room));
         }
+        if let Some(ticket) = lane.closes.give() {
+            return Some(BssEnd::Closes(ticket));
+        }
         for at in Index::every() {
             if engine.parts.lane().is_free(at) {
                 continue;
@@ -1647,6 +1738,9 @@ pub(super) fn bss_ends<
     let key = core::mem::replace(&mut lane.group_key, GroupKeyPlace::Free);
     if let Some((ticket, done, room)) = key.leaves() {
         end(AccessPointEnd::Bss(BssEnd::GroupKeyed(ticket, done, room)));
+    }
+    if let Some(ticket) = lane.closes.give() {
+        end(AccessPointEnd::Bss(BssEnd::Closes(ticket)));
     }
     let room = match core::mem::replace(&mut lane.bss, BssIs::Nothing) {
         BssIs::Runs(bss) => Some(bss.facts.vacate().1),

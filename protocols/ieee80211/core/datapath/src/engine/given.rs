@@ -11,14 +11,16 @@ use oer_protocols_ieee80211_core_upper_mac::rate_control::RateControl;
 use oer_protocols_ieee80211_wire::ampdu::PsduOctets;
 use oer_protocols_ieee80211_wire::ccmp::{CCMP_HEADER_LEN, CCMP_MIC_LEN, CcmpKeyId};
 use oer_protocols_ieee80211_wire::data::PeerQos;
-use oer_protocols_ieee80211_wire::frame::FrameProtection;
+use oer_protocols_ieee80211_wire::frame::{FrameProtection, set_more_data};
 use oer_protocols_ieee80211_wire::qos::WmmUserPriority;
 use oer_protocols_ieee80211_wire::sequence::SequenceNumber;
 
 use super::keys::KeyIs;
 use super::part::{Data, Part, SaysHow, empty};
 use super::station::{FrameClass, GivenFrame, SEQUENCE_CONTROL, Then, Unsent};
-use super::{DataEvent, EnginePort, EventSink, FrameGoes, LiesFor, Query, Question};
+use super::{
+    BufferedTraffic, DataEvent, EnginePort, EventSink, FrameGoes, LiesFor, Query, Question, Sleep,
+};
 use crate::names::PeerOf;
 use crate::numbers::{Drawn, Hold};
 use crate::own::{
@@ -78,6 +80,13 @@ where
             plan: order.plan,
             until: order.until,
             on: LiesFor::Order(order.goes),
+            // Who polled for the first of two farewells stays awake for the second.
+            more: if then.is_followed() && peer.is_some_and(|peer| self.sleep(peer) != Sleep::Awake)
+            {
+                BufferedTraffic::Buffered
+            } else {
+                BufferedTraffic::Clear
+            },
         };
         match self.lay(port, (block, length), goes, (at.widen(), peer), now) {
             Ok(()) => Ok(then),
@@ -109,6 +118,7 @@ where
             plan,
             until,
             on,
+            more,
         } = goes;
         if until <= now || self.radio.is_over(on) {
             return Err((Unsent::Over, block));
@@ -176,6 +186,11 @@ where
             Length::clamped(length.get()),
             |mpdu| {
                 number(mpdu, class.header(), sequence, drawn);
+                if more == BufferedTraffic::Buffered
+                    && let Some(field) = mpdu.first_chunk_mut::<2>()
+                {
+                    set_more_data(field, more);
+                }
                 Ok(laying)
             },
         );
@@ -311,6 +326,8 @@ pub(super) struct Goes {
     pub(super) plan: ManagementTxPlan,
     pub(super) until: Instant,
     pub(super) on: LiesFor,
+    /// Whether it says that another follows.
+    pub(super) more: BufferedTraffic,
 }
 
 /// Write the numbers of the MPDU `mpdu`, whose MAC header is `header` octets: its Sequence Number,
