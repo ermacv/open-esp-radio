@@ -81,6 +81,7 @@ fn raw_atomic_wakers_stay_within_the_reviewed_inventory() {
         ("soc/espressif/esp32s31/composition/src/secondary.rs", 2),
         ("hil/probes/esp32s31-hart-1/src/image.rs", 2),
         ("hil/probes/esp32s31-last-boot/src/image.rs", 2),
+        ("hil/probes/esp32s31-light-sleep/src/image.rs", 2),
         // The console's root and the network's ask each other, both on the application's level.
         ("hil/probes/esp32s31-port/src/image.rs", 3),
         // The network waits on the application's level; the radio's, above it, tells.

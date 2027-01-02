@@ -1,0 +1,11 @@
+# light-sleep
+
+A program that sleeps lightly as the host asks
+([the service](../../services/light-sleep/src/lib.rs)): so often, so long. Its console is off USB
+meanwhile, its voltage's loop stopped and its interrupts masked. It sleeps on hart 0 alone, with no radio.
+
+What it did lies in memory that a reset keeps, a mark ahead of each sleep and its end behind it: the
+program tells it when it is back, and the next start does where a sleep did not end. The RTC watchdog
+counts through the sleeps, so that one which nothing ends is ended by it.
+
+[The scenario](../../scenarios/light-sleep/README.md) has the order and the verdict.

@@ -40,6 +40,7 @@ pub mod registers {
 }
 
 pub use registers::dictionaries::StageAction;
+use registers::dictionaries::WatchdogPause;
 
 #[cfg(test)]
 mod tests;
@@ -146,7 +147,8 @@ impl<P: Placement> RtcWatchdog<P> {
     /// Arm the watchdog: the key, the holds, both stages' actions, a feed,
     /// then the enable with the flash boot protection cleared, and the lock.
     /// The holds are in place before the feed and the enable comes last.
-    /// Without a `second` stage, stage 1 is off, whatever it was.
+    /// Without a `second` stage, stage 1 is off, whatever it was. It stands still while the chip
+    /// sleeps, as behind its reset, until [`ArmedRtcWatchdog::count_in_sleep`].
     ///
     /// SOURCE(esp32s31): ESP-IDF 4d80c1b2 `bootloader_init.c:92-98`
     /// (`wdt_hal_config_stage(WDT_STAGE0, …)`, then `wdt_hal_enable`, which
@@ -162,7 +164,8 @@ impl<P: Placement> RtcWatchdog<P> {
             });
         }
         self.words.modify_config0(|w| {
-            w.set_wdt_stg0(first.action)
+            w.set_wdt_pause_in_slp(WatchdogPause::Paused)
+                .set_wdt_stg0(first.action)
                 .set_wdt_stg1(second.map_or(StageAction::Off, |second| second.action));
         });
         self.words.trigger_feed_feed();
@@ -195,6 +198,22 @@ impl<P: Placement> ArmedRtcWatchdog<P> {
             w.set_wdt_wkey(WdtWkey::Unlock);
         });
         self.words.trigger_feed_feed();
+        self.words.modify_wprotect(|w| {
+            w.set_wdt_wkey(WdtWkey::Lock);
+        });
+    }
+
+    /// Have it count while the chip sleeps too, until it is armed anew: a sleep that nothing ends
+    /// is then ended by its stages.
+    ///
+    /// SOURCE(esp32s31): ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP.
+    pub fn count_in_sleep(&mut self) {
+        self.words.modify_wprotect(|w| {
+            w.set_wdt_wkey(WdtWkey::Unlock);
+        });
+        self.words.modify_config0(|w| {
+            w.set_wdt_pause_in_slp(WatchdogPause::Running);
+        });
         self.words.modify_wprotect(|w| {
             w.set_wdt_wkey(WdtWkey::Lock);
         });
