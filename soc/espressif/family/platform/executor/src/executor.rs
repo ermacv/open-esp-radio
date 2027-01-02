@@ -1,5 +1,6 @@
 use crate::SoftwareInterrupt;
 use core::{marker::PhantomData, task::Context};
+use oer_portable_values_bounded::Length;
 use oer_soc_espressif_family_contracts_platform::{ExecutorPlatform, HartLine};
 
 use oer_soc_espressif_family_interrupt_table::{
@@ -15,7 +16,7 @@ use crate::chip::{
 };
 use crate::context::Running;
 use crate::own::{Next, Serve, WaitsBy};
-use crate::task::{Ready, TaskIndex};
+use crate::task::{MAX_TASKS, Ready, TaskIndex};
 
 use oer_soc_espressif_family_contracts_platform::HARTS;
 
@@ -220,7 +221,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
         ready_roots::<R, SWI>();
         loop {
             if round::<B, R, _, SWI>(&mut served, &mut roots) == Next::Sleep {
-                wait_for_work::<B, R, SWI>();
+                wait_for_work::<B, R, _, SWI>(&mut served);
             }
         }
     }
@@ -245,7 +246,7 @@ impl<B: Binding, const SWI: u8> Executor<B, SWI> {
                 match (roots.standing(), next) {
                     (crate::task::Standing::Ended, _) => break,
                     (crate::task::Standing::Running, Next::Sleep) => {
-                        wait_for_work::<B, R, SWI>();
+                        wait_for_work::<B, R, _, SWI>(&mut served);
                     }
                     (crate::task::Standing::Running, Next::Again) => {}
                 }
@@ -386,15 +387,20 @@ pub(crate) fn pend_task<B: Binding>(swi: SoftwareInterrupt) {
     }
 }
 
-fn wait_for_work<B: Binding, R: crate::task::Roots, const SWI: u8>() {
+/// Whether a task of executor `swi`, which has `tasks` of them, was woken since its round began.
+#[inline(always)]
+pub(crate) fn woken(swi: SoftwareInterrupt, tasks: Length<MAX_TASKS>) -> bool {
+    // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
+    // ready mark the waker wrote before it is seen by `any` below.
+    swi.at(&WORK_PENDING.0).load(Ordering::Acquire) != 0 || swi.at(&READY).any(tasks)
+}
+
+fn wait_for_work<B: Binding, R: crate::task::Roots, S: Serve<B>, const SWI: u8>(served: &mut S) {
     let swi = const { SoftwareInterrupt::constant::<SWI>() };
     oer_portable_machine_riscv::interrupt_free(|| {
-        // ORDERING: Acquire: pairs with a pend's `Release` store of 1, so the
-        // ready mark the waker wrote before it is seen by `any` below.
-        if swi.at(&WORK_PENDING.0).load(Ordering::Acquire) == 0
-            && !swi.at(&READY).any(crate::task::count::<R>())
-        {
-            crate::chip::wait_for_interrupt::<B, SWI>();
+        let works = || woken(swi, crate::task::count::<R>());
+        if !works() {
+            served.idle(works, crate::chip::wait_for_interrupt::<B, SWI>);
         }
     });
 }

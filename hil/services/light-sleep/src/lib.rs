@@ -12,9 +12,12 @@ oer_protocols_host_link_wire::messages! {
     endpoint AskRecord = "light-sleep/record" => Record;
     endpoint Rest = "light-sleep/rest" => Going;
     endpoint AskRest = "light-sleep/rested" => Rested;
+    endpoint Both = "light-sleep/both" => Going;
+    endpoint AskBoth = "light-sleep/both-did" => BothDid;
     topic Going = "light-sleep/going";
     topic Record = "light-sleep/record-is";
     topic Rested = "light-sleep/rested-is";
+    topic BothDid = "light-sleep/both-did-is";
 }
 
 /// Take the console off USB, the harts to the crystal and the PSRAM out of its clocks, sleep, and put all of it
@@ -127,6 +130,63 @@ pub struct Turns {
     pub longest_us: u32,
 }
 
+/// Have both harts work, and the chip sleep deeply between, off USB as for [`Sleep`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Both {
+    pub what: What,
+    pub times: u16,
+    /// The longest sleep, in milliseconds.
+    pub for_ms: u32,
+}
+
+/// What hart 1 does, and hart 0 beside it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum What {
+    /// Hart 1 writes its words of the PSRAM ahead of each sleep, and reads them behind it.
+    Pattern,
+    /// A wait of hart 1 falls due in the middle of each sleep.
+    DueWithin,
+    /// A wait of hart 1 falls due a minute ahead, and is let go behind each sleep.
+    DueFar,
+    /// Hart 1 works three of each ten milliseconds and hart 0 seven of each eleven, and the chip sleeps where both rest.
+    Turns,
+    /// Hart 0 wakes a task of hart 1 right ahead of its question, and that task wakes one of hart 0 as its last word before hart 1 rests. Each
+    /// sixteenth time the chip sleeps.
+    Wakes,
+}
+
+/// Ask what was done of the last [`Both`], of this boot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct AskBoth;
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct BothDid {
+    /// The turns that were begun and ended.
+    pub turns: u32,
+    /// The sleeps, and the time in them by the system timer.
+    pub slept: u32,
+    pub slept_us: u64,
+    /// How often hart 1 was held, did not rest or had work, and was held while a task of hart 0 had been woken.
+    pub held: u32,
+    pub busy: u32,
+    pub woken: u32,
+    /// Hart 1 was held with a task of its own that was woken before, and hart 0 went to sleep over one of its own.
+    pub lost: [u32; 2],
+    /// The words of hart 1 that were not as it had written them.
+    pub wrong: u32,
+    /// How often a wait of hart 1's that was due came, and the latest behind the sleep's end; in [`What::Turns`] the latest behind its
+    /// own time. In microseconds.
+    pub came: u32,
+    pub late_us: u32,
+    /// From the question to its answer, in microseconds: the longest.
+    pub answer_us: u32,
+    /// Hart 1 was held while it worked.
+    pub overlaps: u32,
+    /// The time that hart 1 worked, and that the whole took, in microseconds.
+    pub worked_us: u64,
+    pub took_us: u64,
+}
+
 /// How a sleep ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Ended {
@@ -146,5 +206,7 @@ oer_protocols_host_link_device::service! {
         AskRecord(AskRecord) => command ask_record,
         Rest(Rest) => command rest,
         AskRest(AskRest) => command ask_rest,
+        Both(Both) => command both,
+        AskBoth(AskBoth) => command ask_both,
     }
 }
