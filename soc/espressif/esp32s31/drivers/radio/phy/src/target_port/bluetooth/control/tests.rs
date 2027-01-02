@@ -62,7 +62,7 @@ fn run(
     let mut record = PhyRecord::CLEAN;
     let outcomes = with_sensed_hardware(log, |hardware| {
         for &(register, value) in seeded {
-            let byte = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(register)
+            let byte = oer_soc_espressif_esp32s31_ip_analog_routes_block::routed(register)
                 .expect("a host serves the block");
             crate::analog::i2c::write_byte(log, hardware, byte, value, &mut record, SITE)
                 .expect("the seed's bus is idle");

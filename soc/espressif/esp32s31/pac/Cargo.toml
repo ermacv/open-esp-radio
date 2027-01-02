@@ -20,6 +20,7 @@ oer-ip-espressif-fe-block = { path = "../../../../ip/espressif/fe/block" }
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../ip/espressif/i2c-ana-mst/block" }
 oer-ip-espressif-bus-monitor-block = { path = "../../../../ip/espressif/bus-monitor/block" }
 oer-ip-espressif-pvt-block = { path = "../../../../ip/espressif/pvt/block" }
+oer-ip-espressif-i2c-ana-mst-mem-block = { path = "../../../../ip/espressif/i2c-ana-mst-mem/block" }
 oer-ip-espressif-lp-ana-block = { path = "../../../../ip/espressif/lp-ana/block" }
 oer-ip-espressif-modem-pwr-block = { path = "../../../../ip/espressif/modem-pwr/block" }
 oer-ip-espressif-rtc-wdt-block = { path = "../../../../ip/espressif/rtc-wdt/block" }

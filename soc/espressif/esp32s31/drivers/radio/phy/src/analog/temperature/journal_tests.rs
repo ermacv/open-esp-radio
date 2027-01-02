@@ -19,7 +19,7 @@ use oer_ip_espressif_tsens_model::TemperatureSensor;
 use oer_portable_machine_model::JournalPlaces;
 use oer_portable_machine_model::host_idle::HostIdle;
 use oer_portable_machine_model::{JournalLog, compare_runs_by};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
 use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;
 use oer_soc_espressif_esp32s31_testing_models::analog::bus_view;

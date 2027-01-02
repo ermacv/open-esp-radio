@@ -93,7 +93,7 @@ impl<P: PhyPlaces, C> SensorAccess for SensedHardware<'_, P, C> {
 
 /// The sensor's DAC field on its routed byte.
 pub(crate) const DAC: ByteField<Request> =
-    match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(
+    match oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(
         analog_i2c::saradc::i2c_saradc_tsens_dac::I2C_SARADC_TSENS_DAC,
     ) {
         Some(field) => field,

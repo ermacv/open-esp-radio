@@ -254,7 +254,7 @@ fn shared_field<A: Answers>(
     use crate::analog::i2c::analog_i2c::bbtop::shared_rx_gain_calibration_enable::SHARED_RX_GAIN_CALIBRATION_ENABLE as FIELD;
     use crate::registers::partition::analog_master;
     use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
     analog_bus::write_field(
         analog_master(hardware),
         routed_field(FIELD)

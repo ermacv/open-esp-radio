@@ -17,7 +17,7 @@ oer-ip-espressif-cache-block = { path = "../../../../../ip/espressif/cache/block
 oer-soc-espressif-esp32s31-ip-hp-alive-sys-block = { path = "../../ip/hp-alive-sys/block" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../ip/hp-sys-clkrst/block" }
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../ip/espressif/i2c-ana-mst/block" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
+oer-soc-espressif-esp32s31-ip-analog-routes-block = { path = "../../../../../soc/espressif/esp32s31/ip/analog-routes/block" }
 oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block = { path = "../../ip/lp-aon-clkrst/block" }
 oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block = { path = "../../ip/iomux-mspi-pin/block" }
 oer-ip-espressif-spi-mem-s-block = { path = "../../../../../ip/espressif/spi-mem-s/block" }

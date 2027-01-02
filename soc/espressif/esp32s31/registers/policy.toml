@@ -1138,7 +1138,7 @@ division = "Transport"
 [[partitions.parts]]
 name = "PhyI2cCommandRam"
 instance = "I2C_ANA_MST_MEM"
-registers = ["COMMAND_MEMORY%s"]
+division = "CommandMemory"
 
 [[partitions]]
 name = "DebugPeripherals"

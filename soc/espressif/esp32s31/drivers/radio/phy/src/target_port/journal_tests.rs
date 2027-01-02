@@ -832,8 +832,8 @@ mod analog_bus {
     use oer_portable_machine_model::host_idle::HostIdle;
     use oer_portable_machine_model::{Answers, JournalLog};
     use oer_portable_time_contracts_settle::Unsettled;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
     use oer_soc_espressif_esp32s31_ip_modem_syscon_model::WifiBaseband;
     use oer_soc_espressif_esp32s31_root::analog_i2c::Field;
     use oer_soc_espressif_esp32s31_testing_models::analog::AnalogMaster;

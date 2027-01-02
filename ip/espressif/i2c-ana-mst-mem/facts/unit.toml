@@ -1,0 +1,11 @@
+# How the command memory divides among its owners: it has one. It asks for nothing of its own: no
+# header says what clocks it.
+
+[inputs]
+sources = ["ESP_IDF_ESP32S31_MODEM_REG_BASE"]
+
+[[divisions]]
+name = "CommandMemory"
+registers = ["COMMAND_MEMORY%s"]
+description = "The commands that the hardware sends by itself, one a slot: one owner's, who stores each whole."
+sources = ["BLOB_LIBPHY_PHY_I2C"]

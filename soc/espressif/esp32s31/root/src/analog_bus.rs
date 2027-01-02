@@ -14,13 +14,12 @@ use oer_ip_espressif_i2c_ana_mst_block::{
     registers::Transport,
     space::{Address, Host},
 };
-use oer_portable_machine_mmio::{At, Placement, Shut, StandsOn};
-use oer_portable_values_bounded::Index;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::{self as mem_block, Placed};
-use oer_soc_espressif_esp32s31_pac::{
-    i2c_ana_mst_mem::{PhyI2cCommandRam, command_memory},
-    instances,
+use oer_ip_espressif_i2c_ana_mst_mem_block::{
+    self as commands, Command, Slot, registers::CommandMemory,
 };
+use oer_portable_machine_mmio::{At, Placement, Shut, StandsOn};
+use oer_soc_espressif_esp32s31_ip_analog_routes_block::Placed;
+use oer_soc_espressif_esp32s31_pac::instances;
 
 /// The analog bus: its master and its command memory, one device of the
 /// partition the root's claim makes. The master is shut behind its clock's gate: its
@@ -28,14 +27,14 @@ use oer_soc_espressif_esp32s31_pac::{
 #[must_use = "dropping a register owner permanently loses its register authority"]
 pub struct AnalogBus<P: Placement = Placed, R: Placement = At<instances::I2cAnaMstMem>> {
     master: Shut<Transport<P>, clocks::Master>,
-    command_memory: PhyI2cCommandRam<R>,
+    command_memory: CommandMemory<R>,
 }
 
 impl<P: Placement, R: Placement> AnalogBus<P, R> {
     /// The bus of its two parts. No MMIO.
     pub const fn new(
         master: Shut<Transport<P>, clocks::Master>,
-        command_memory: PhyI2cCommandRam<R>,
+        command_memory: CommandMemory<R>,
     ) -> Self {
         Self {
             master,
@@ -44,7 +43,7 @@ impl<P: Placement, R: Placement> AnalogBus<P, R> {
     }
 
     /// Its two parts again. No MMIO.
-    pub fn into_parts(self) -> (Shut<Transport<P>, clocks::Master>, PhyI2cCommandRam<R>) {
+    pub fn into_parts(self) -> (Shut<Transport<P>, clocks::Master>, CommandMemory<R>) {
         (self.master, self.command_memory)
     }
 
@@ -75,7 +74,7 @@ impl<P: Placement, R: Placement> AnalogBus<P, R> {
 /// set-up atoms on it.
 pub struct OpenBus<'c, P: Placement = Placed, R: Placement = At<instances::I2cAnaMstMem>> {
     master: &'c mut Transport<P>,
-    command_memory: &'c mut PhyI2cCommandRam<R>,
+    command_memory: &'c mut CommandMemory<R>,
 }
 
 impl<'c, P: Placement, R: Placement> OpenBus<'c, P, R> {
@@ -118,21 +117,25 @@ impl<'c, P: Placement, R: Placement> OpenBus<'c, P, R> {
 
     /// `phy_i2c_master_cmd_mem_init`: every slot of the command memory, in
     /// slot order, holds the entry `entry` gives for it.
-    pub fn load_command_memory(
-        &mut self,
-        entry: impl Fn(Index<{ command_memory::COUNT }>) -> (Address, u8),
-    ) {
-        mem_block::load_command_memory(self.command_memory, entry);
+    pub fn load_command_memory(&mut self, entry: impl Fn(Slot) -> (Address, u8)) {
+        commands::load(self.command_memory, |slot| {
+            let (address, value) = entry(slot);
+            command(address, value)
+        });
     }
 
     /// One slot of the command memory holds `address` and `value`: the
     /// slot's one write.
-    pub fn write_command_slot(
-        &mut self,
-        slot: Index<{ command_memory::COUNT }>,
-        address: Address,
-        value: u8,
-    ) {
-        mem_block::write_command_slot(self.command_memory, slot, address, value);
+    pub fn write_command_slot(&mut self, slot: Slot, address: Address, value: u8) {
+        commands::store(self.command_memory, slot, command(address, value));
+    }
+}
+
+/// The command that writes `value` to `address`.
+const fn command(address: Address, value: u8) -> Command {
+    Command {
+        block: address.block(),
+        register: address.index(),
+        value,
     }
 }

@@ -185,7 +185,7 @@ pub(in crate::target_port::journal_tests) fn vendor_loopback<A: Answers>(
 ) -> bool {
     use crate::analog::i2c::analog_i2c::bbtop::tx_iq_loopback_enable::TX_IQ_LOOPBACK_ENABLE;
     let enable =
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(TX_IQ_LOOPBACK_ENABLE)
+        oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(TX_IQ_LOOPBACK_ENABLE)
             .expect("a host serves the block");
     let enable = match state {
         PhyClockPair::Enabled => enable.place(1),
@@ -812,7 +812,7 @@ fn vendor_read<A: Answers, V>(
 ) -> Option<u8> {
     analog_bus::read_field(
         analog_master(hardware),
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(field)
+        oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(field)
             .expect("a host serves the block"),
         runs::poll(counter, Duration::from_micros(20)),
     )
@@ -829,7 +829,7 @@ pub(in crate::target_port::journal_tests) fn vendor_write<A: Answers>(
 ) -> bool {
     analog_bus::write_byte(
         analog_master(hardware),
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(address)
+        oer_soc_espressif_esp32s31_ip_analog_routes_block::routed(address)
             .expect("a host serves the block"),
         value,
         runs::poll(counter, Duration::from_micros(20)),

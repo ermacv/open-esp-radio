@@ -43,9 +43,9 @@ use oer_portable_machine_model::{
 };
 use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::bits::U32;
+use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{BootClocks, PsramControllerClock};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PsramPads;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::MemoryPllDivider;
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, BootPower, Plls, PsramSupplyLevel};

@@ -261,7 +261,7 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
     // Each bank's sixteen places in turn, walked as slices; every place is
     // written, bank 0's zero fills them first.
     let filler =
-        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(TX_CAP_FIELDS[0]) {
+        match oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(TX_CAP_FIELDS[0]) {
             Some(field) => match field.place(0) {
                 Some(zero) => zero,
                 None => panic!("zero fits every field"),
@@ -272,8 +272,7 @@ const TX_CAP_WRITES: [[TxCapWrite; 16]; 2] = {
     let mut rest: &mut [[TxCapWrite; 16]] = &mut banks;
     let mut fields: &[crate::analog::i2c::Field] = &TX_CAP_FIELDS;
     while let ([writes, later @ ..], [field, others @ ..]) = (rest, fields) {
-        let field = match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(*field)
-        {
+        let field = match oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(*field) {
             Some(field) => field,
             None => panic!("a host serves the capacitance's block"),
         };

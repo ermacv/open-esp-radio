@@ -10,6 +10,7 @@ const UNITS: &[&str] = &[
     "ecc",
     "fe",
     "i2c-ana-mst",
+    "i2c-ana-mst-mem",
     "lp-ana",
     "modem-pwr",
     "pvt",

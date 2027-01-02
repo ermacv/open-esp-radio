@@ -367,7 +367,7 @@ pub struct PsramDevices<
     E = PsramControllerPlaced,
     F = oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::PsramPortPlaced,
     G = oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::Placed,
-    N = oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::Placed,
+    N = oer_soc_espressif_esp32s31_ip_analog_routes_block::Placed,
     Q = oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::Placed,
 > where
     A: Placement,

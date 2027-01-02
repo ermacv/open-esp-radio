@@ -124,7 +124,7 @@ fn vendor_dcode(counter: &RunCounter<'_, Devices>, hardware: &mut JournalHardwar
         internal_dcode_1::INTERNAL_DCODE_1,
     };
     use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
     for (label, index, mhz) in [
         ("channel 1", 12, 2_412),
         ("channel 5", 32, 2_432),

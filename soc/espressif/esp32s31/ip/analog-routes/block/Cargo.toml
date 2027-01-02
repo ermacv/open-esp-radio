@@ -1,0 +1,16 @@
+[package]
+name = "oer-soc-espressif-esp32s31-ip-analog-routes-block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The ESP32-S31's routes to the blocks behind its analog I2C master"
+
+[dependencies]
+oer-portable-bus-byte-registers = { path = "../../../../../../portable/bus/byte-registers" }
+oer-portable-machine-mmio = { path = "../../../../../../portable/machine/mmio" }
+oer-soc-espressif-esp32s31-pac = { path = "../../../pac" }
+
+[lints]
+workspace = true

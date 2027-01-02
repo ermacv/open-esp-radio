@@ -30,7 +30,7 @@ oer-ip-espressif-wifi-mac-block = { path = "../../../../../../ip/espressif/wifi-
 oer-soc-espressif-esp32s31-root = { path = "../../../root" }
 oer-ip-espressif-tsens-driver = { path = "../../../../../../ip/espressif/tsens/driver" }
 oer-ip-espressif-i2c-ana-mst-block = { path = "../../../../../../ip/espressif/i2c-ana-mst/block" }
-oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block = { path = "../../../../../../soc/espressif/esp32s31/ip/i2c-ana-mst-mem/block" }
+oer-soc-espressif-esp32s31-ip-analog-routes-block = { path = "../../../../../../soc/espressif/esp32s31/ip/analog-routes/block" }
 oer-soc-espressif-esp32s31-ip-modem-syscon-block = { path = "../../../ip/modem-syscon/block" }
 oer-portable-values-bounded = { path = "../../../../../../portable/values/bounded" }
 oer-protocols-radio-regulatory = { path = "../../../../../../protocols/radio/regulatory" }
