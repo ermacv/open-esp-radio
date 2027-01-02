@@ -21,12 +21,14 @@ reserved = { mask = 0x107fffff, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNEC
 
 [[registers.fields]]
 name = "USB_OTG20_UTMIFS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "23"
 class = "plain"
 description = "usb otg20 utmifs clk enable."
 
 [[registers.fields]]
 name = "USB_OTG20_ULPI_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "24"
 class = "plain"
 description = "usb otg20 ulpi clk enable."
@@ -39,24 +41,28 @@ description = "usb otg20 hs phy src sel. 2''d0: 12m, 2''d1: 25m, 2''d2: pad_hsph
 
 [[registers.fields]]
 name = "USB_OTG20_PHYREF_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "27"
 class = "plain"
 description = "usb otg20 hs phy refclk enable."
 
 [[registers.fields]]
 name = "USB_OTG20_PHY_RST_EN"
+values = { dictionary = "RESET" }
 bits = "29"
 class = "plain"
 description = "usb otg20 phy reset en"
 
 [[registers.fields]]
 name = "USB_OTG20_AHB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "30"
 class = "plain"
 description = "usb otg20 ahb reset en"
 
 [[registers.fields]]
 name = "USB_OTG20_APB_RST_EN"
+values = { dictionary = "RESET" }
 bits = "31"
 class = "plain"
 description = "usb otg20 apb reset en"
@@ -90,11 +96,13 @@ reserved = { mask = 0xfffffff8, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNEC
 
 [[registers.fields]]
 name = "EMAC_USELESS_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 
 [[registers.fields]]
 name = "EMAC_RST_EN"
+values = { dictionary = "RESET" }
 bits = "1"
 class = "plain"
 
@@ -117,12 +125,14 @@ description = "select emac reference clock source. 0: mpll 500MHz, 1: cpll 300MH
 
 [[registers.fields]]
 name = "EMAC_REF_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 description = "Set as 1 to enable emac reference clock source selection"
 
 [[registers.fields]]
 name = "EMAC_REF_50M_PAD_OUT_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 
@@ -140,6 +150,7 @@ reserved = { mask = 0xfffffff9, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNEC
 
 [[registers.fields]]
 name = "EMAC_RMII_PAD_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 
@@ -161,11 +172,13 @@ class = "plain"
 
 [[registers.fields]]
 name = "EMAC_RMII_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "1"
 class = "plain"
 
 [[registers.fields]]
 name = "EMAC_RMII_PAD_OUT_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "2"
 class = "plain"
 
@@ -182,6 +195,7 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNEC
 
 [[registers.fields]]
 name = "EMAC_RX_PAD_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 
@@ -197,6 +211,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "EMAC_RX_180_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 
@@ -208,6 +223,7 @@ reserved = { mask = 0xfffffff0, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNEC
 
 [[registers.fields]]
 name = "EMAC_TX_PAD_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 
@@ -223,6 +239,7 @@ class = "plain"
 
 [[registers.fields]]
 name = "EMAC_TX_180_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "3"
 class = "plain"
 
@@ -234,6 +251,7 @@ reserved = { mask = 0xfffffffc, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_CONNEC
 
 [[registers.fields]]
 name = "EMAC_PTP_REF_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "0"
 class = "plain"
 description = "Set as 1 to enable emac PTP clock source selection."

@@ -185,7 +185,7 @@ sources = ["ESP_IDF_4D80C1B2_S31_POWER_DOMAINS"]
 [[shared-controls]]
 name = "CRYPTO_CTRL0_REG_CRYPTO_CLK_SRC_SEL"
 field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL"
-instances = ["AES", "ECC", "SHA"]
+instances = ["AES", "DS", "ECC", "ECDSA", "HMAC", "RSA", "SHA"]
 sources = ["TRM_S31_V02_CRYPTO_CLOCKS"]
 
 [[shared-controls]]
@@ -308,6 +308,18 @@ field = "MODEM_SYSCON.CLK_CONF1.CLK_BTBB_EN"
 instances = ["BT_BB", "IEEE802154"]
 sources = ["ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L17", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L19", "ESP_IDF_4D59230D_S31_MODEM_CLOCK_IMPL_C_L180", "ESP_IDF_4D59230D_S31_MODEM_SYSCON_LL_H_L624"]
 
+[[shared-controls]]
+name = "TRACE_CTRL0_TRACE_CPU_CLK_EN"
+field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE_CPU_CLK_EN"
+instances = ["TRACE0", "TRACE1"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[shared-controls]]
+name = "TRACE_CTRL0_TRACE_SYS_CLK_EN"
+field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE_SYS_CLK_EN"
+instances = ["TRACE0", "TRACE1"]
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
 [[gate-groups]]
 name = "WIFI_BB"
 fields = [
@@ -398,6 +410,384 @@ sources = ["S31_MODEM_SYSCON_STRUCT", "ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK"]
 field = "MODEM_SYSCON.MODEM_RST_CONF.RST_BLE_TIMER"
 reason = "The Bluetooth LE timer, which has no instance here."
 sources = ["S31_MODEM_SYSCON_STRUCT", "ESP_IDF_7B9CC1AC_S31_MODEM_CLOCK"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.HPCORE0_CTRL0.REG_CORE_CPU_CLK_EN"
+reason = "Hart 0 itself, which has no row."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.HPCORE1_CTRL0.REG_CORE_CPU_CLK_EN"
+reason = "Hart 1 itself, which has no row."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.HPCORE0_CTRL0.REG_CORE_GLOBAL_RST_EN"
+reason = "Hart 0 itself, which has no row."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.HPCORE1_CTRL0.REG_CORE_GLOBAL_RST_EN"
+reason = "Hart 1 itself, which has no row."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TCM_CTRL0.REG_TCM_CPU_CLK_EN"
+reason = "The internal SRAM, a memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TCM_CTRL0.REG_TCM_RST_EN"
+reason = "The internal SRAM, a memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.ROM_CTRL0.REG_ROM_MEM_CLK_EN"
+reason = "The ROM, a memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.ROM_CTRL0.REG_ROM_RST_EN"
+reason = "The ROM, a memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MISC_CTRL0.REG_MISC_CPU_CLK_EN"
+reason = "The header names no block, and the field's description is empty."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MISC_CTRL0.REG_MISC_SYS_CLK_EN"
+reason = "The header names no block, and the field's description is empty."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MISC_CTRL0.REG_SYSREG_APB_CLK_EN"
+reason = "The header names no block, and the field's description is empty."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MISC_CTRL0.REG_HP_CLKRST_APB_CLK_EN"
+reason = "The keeper's own, by its name: it lies in the block that it clocks."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.REMOVE_TMP0.REG_GDMA_CPU_CLK_EN"
+reason = "The register's name is a remainder, and the address map has no such block."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.REMOVE_TMP0.REG_VPU_CPU_CLK_EN"
+reason = "The register's name is a remainder, and the address map has no such block."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.REMOVE_TMP0.REG_VPU_SYS_CLK_EN"
+reason = "The register's name is a remainder, and the address map has no such block."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SYS_CLK_EN"
+reason = "They hold every cryptographic block, each of which has its own beside them."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_RST_EN"
+reason = "They hold every cryptographic block, each of which has its own beside them."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SEC_CLK_EN"
+reason = "The bus clock of the cryptographic blocks as a whole, which the vendor opens beside each one's own, and a reset of that name that nothing of the vendor's writes."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SEC_RST_EN"
+reason = "The bus clock of the cryptographic blocks as a whole, which the vendor opens beside each one's own, and a reset of that name that nothing of the vendor's writes."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.GDMA_CTRL0.REG_GDMA_SYS_CLK_EN"
+reason = "Which of the DMA controllers it is no header says; each has its own beside it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.DSI_CTRL0.REG_DSI_SYS_CLK_EN"
+reason = "The address map has no display interface of this kind."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.DSI_PHY_CTRL0.REG_MIPI_DSI_DPHY_CFG_CLK_EN"
+reason = "The address map has no display interface of this kind."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.DSI_PHY_CTRL0.REG_MIPI_DSI_DPHY_PLL_REFCLK_EN"
+reason = "The address map has no display interface of this kind."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.DSI_DPI_CTRL0.REG_MIPI_DSI_DPICLK_EN"
+reason = "The address map has no display interface of this kind."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TIMERGRP0_TGRT_CTRL0.REG_TIMERGRP0_TGRT_CLK_EN"
+reason = "The clock that timer group 0 measures, and none that it runs from."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.REF_80M_CTRL0.REG_REF_80M_MUX_CLK_EN"
+reason = "A second gate of the 80 MHz reference, behind its selector; a source states one."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_480M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_240M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_160M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_120M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_80M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_60M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_48M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_20M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.TM_CLK_CTRL0.REG_TM_250M_CLK_EN"
+reason = "A clock of the chip's test mode, by the register's name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.HP_I2CMST_CTRL0.REG_HP_I2CMST_APB_CLK_EN"
+reason = "The address map has the modem's and the low-power side's analog-I2C masters, and none of this name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.HP_I2CMST_CTRL0.REG_HP_I2CMST_RST_EN"
+reason = "The address map has the modem's and the low-power side's analog-I2C masters, and none of this name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MODEM_CONF.MODEM_APB_CLK_EN"
+reason = "It holds the whole modem's bus and no one block of it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MODEM_CONF.MODEM_CLK_EN"
+reason = "It holds the whole modem's bus and no one block of it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MODEM_CONF.MODEM_PLL_CLK_EN"
+reason = "It holds the whole modem's bus and no one block of it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MODEM_CONF.MODEM_XTAL_CLK_EN"
+reason = "It holds the whole modem's bus and no one block of it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_SYS_CLKRST.MODEM_CONF.MODEM_RST_EN"
+reason = "It holds the whole modem's bus and no one block of it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_XTALX2_80M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_ROOT_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_XTAL_32K_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_RC_32K_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_SOSC_150K_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_PLL_80M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_AUDIO_PLL_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_FOSC_20M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_XTAL_40M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_CPLL_300M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_SPLL_480M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_MPLL_500M_CLK_EN"
+reason = "The way of a clock into the harts' side, by its name; the source runs without it."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_SDIO_PLL0_CLK_EN"
+reason = "The header names a PLL of the SD host's and no clock source has the name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_SDIO_PLL1_CLK_EN"
+reason = "The header names a PLL of the SD host's and no clock source has the name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "HP_ALIVE_SYS.HP_CLK_CTRL.HP_SDIO_PLL2_CLK_EN"
+reason = "The header names a PLL of the SD host's and no clock source has the name."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_ALIVE_SYS_REG_H"]
+
+[[unbound-controls]]
+field = "LP_PERICLKRST.CPU_CTRL.LP_CORE_RST_EN"
+reason = "The low-power core, which has no row."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_PERI_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "LP_PERICLKRST.ROM_CTRL.LP_ROM_RST_EN"
+reason = "A memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_PERI_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "LP_PERICLKRST.RAM_CTRL.LP_RAM_CLK_EN"
+reason = "A memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_PERI_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "LP_PERICLKRST.RAM_CTRL.LP_RAM_RST_EN"
+reason = "A memory and no block of registers."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_PERI_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "LP_PERICLKRST.DM_CTRL.LP_DM_CLK_EN"
+reason = "The low-power core's debug module, which has no row."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_LP_PERI_CLKRST_REG_H"]
+
+[[unbound-controls]]
+field = "MODEM_SYSCON.MODEM_RST_CONF.RST_COEX_BTMAC_APB"
+reason = "The Bluetooth side of the coexistence, which is no row of its own."
+sources = ["S31_MODEM_SYSCON_STRUCT"]
+
+[[unbound-controls]]
+field = "MODEM_SYSCON.MODEM_RST_CONF.RST_COEX_BTMAC"
+reason = "The Bluetooth side of the coexistence, which is no row of its own."
+sources = ["S31_MODEM_SYSCON_STRUCT"]
+
+[[clock-sources]]
+name = "APLL"
+parent = "XTAL"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+# A clock that comes in by a pin.
+[[clock-sources]]
+name = "PAD"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "LP_FAST"
+selector = { field = "LP_AON_CLKRST.LP_AONCLKRST_ROOT_CLK_CONF.LP_AONCLKRST_FAST_CLK_SEL", inputs = { 0 = "RC_FAST", 1 = "XTAL" } }
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "REF_500M"
+selector = { field = "HP_SYS_CLKRST.REF_500M_CTRL0.REG_REF_500M_SEL", inputs = { 0 = "CPLL", 1 = "MPLL" } }
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "PLL_F120M"
+parent = "BBPLL"
+frequency-hz = 120000000
+gate = "HP_SYS_CLKRST.REF_120M_CTRL0.REG_REF_120M_CLK_EN"
+divider = "HP_SYS_CLKRST.REF_120M_CTRL0.REG_REF_120M_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "PLL_F60M"
+parent = "BBPLL"
+frequency-hz = 60000000
+gate = "HP_SYS_CLKRST.REF_60M_CTRL0.REG_REF_60M_CLK_EN"
+divider = "HP_SYS_CLKRST.REF_60M_CTRL0.REG_REF_60M_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "PLL_F20M"
+parent = "BBPLL"
+frequency-hz = 20000000
+gate = "HP_SYS_CLKRST.REF_20M_CTRL0.REG_REF_20M_CLK_EN"
+divider = "HP_SYS_CLKRST.REF_20M_CTRL0.REG_REF_20M_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "PLL_F50M"
+parent = "REF_500M"
+gate = "HP_SYS_CLKRST.REF_50M_CTRL0.REG_REF_50M_CLK_EN"
+divider = "HP_SYS_CLKRST.REF_50M_CTRL0.REG_REF_50M_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
+
+[[clock-sources]]
+name = "PLL_F25M"
+parent = "REF_500M"
+gate = "HP_SYS_CLKRST.REF_25M_CTRL0.REG_REF_25M_CLK_EN"
+divider = "HP_SYS_CLKRST.REF_25M_CTRL0.REG_REF_25M_CLK_DIV_NUM"
+sources = ["ESP_IDF_4D80C1B2_S31_CLOCK_SOURCES"]
 
 [[clock-sources]]
 name = "HP_ROOT"
@@ -505,6 +895,7 @@ sources = ["ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L930", "ESP_IDF_4D59230D_S31_CLK_
 
 [[clock-sources]]
 name = "REF_F80M"
+gate = "HP_SYS_CLKRST.REF_80M_CTRL0.REG_REF_80M_CLK_EN"
 selector = { field = "HP_SYS_CLKRST.REF_80M_CTRL0.REG_REF_80M_SEL", inputs = { 0 = "BBPLL", 1 = "XTALX2" } }
 sources = ["ESP_IDF_4D80C1B2_S31_REF_80M", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L119", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L104", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L105", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L107", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L108", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L110", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L111"]
 
@@ -516,6 +907,295 @@ sources = ["ESP_IDF_B30AD8BA_S31_CLOCK_TREE", "ESP_IDF_4D59230D_S31_TIMER_LL_H_L
 [[clock-sources]]
 name = "XTAL32K"
 sources = ["ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L930", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L931", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L933", "ESP_IDF_4D59230D_S31_CLK_TREE_LL_H_L934"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 0
+instance = "UHCI0"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 1
+instance = "I2S0"
+part = "channel-0"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 2
+instance = "I2S0"
+part = "channel-1"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 3
+instance = "I2S0"
+part = "channel-2"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 4
+instance = "I2S0"
+part = "channel-3"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 5
+instance = "I2S1"
+part = "channel-0"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 6
+instance = "I2S1"
+part = "channel-1"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 7
+instance = "I2S1"
+part = "channel-2"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 8
+instance = "I2S1"
+part = "channel-3"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 10
+instance = "RMT"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 11
+instance = "ASRC"
+part = "channel-0"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 12
+instance = "ASRC"
+part = "channel-1"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 13
+instance = "CORDIC"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AHB_DMA"
+number = 14
+instance = "PVT"
+doubt = "the manual calls 14 to 63 invalid"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AXI_DMA"
+number = 0
+instance = "LCDCAM"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AXI_DMA"
+number = 1
+instance = "GPSPI2"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AXI_DMA"
+number = 2
+instance = "GPSPI3"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AXI_DMA"
+number = 3
+instance = "PARL_IO"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AXI_DMA"
+number = 4
+instance = "AES"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "AXI_DMA"
+number = 5
+instance = "SHA"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "LP_AHB_PDMA"
+number = 0
+instance = "ADC"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "LP_AHB_PDMA"
+number = 1
+instance = "LP_DAC"
+sources = ["ESP_IDF_4D80C1B2_S31_GDMA_REQUESTS", "TRM_S31_V02_DMA_REQUESTS"]
+
+[[dma-requests]]
+controller = "DMA2D"
+number = 0
+instance = "JPEG"
+sources = ["TRM_S31_V02_DMA2D_REQUESTS"]
+
+[[dma-requests]]
+controller = "DMA2D"
+number = 1
+instance = "PPA"
+part = "scale-rotate-mirror"
+sources = ["TRM_S31_V02_DMA2D_REQUESTS"]
+
+[[dma-requests]]
+controller = "DMA2D"
+number = 2
+direction = "in"
+instance = "PPA"
+part = "blend"
+sources = ["TRM_S31_V02_DMA2D_REQUESTS"]
+
+[[dma-requests]]
+controller = "DMA2D"
+number = 2
+direction = "out"
+instance = "PPA"
+part = "blend-0"
+sources = ["TRM_S31_V02_DMA2D_REQUESTS"]
+
+[[dma-requests]]
+controller = "DMA2D"
+number = 3
+direction = "out"
+instance = "PPA"
+part = "blend-1"
+sources = ["TRM_S31_V02_DMA2D_REQUESTS"]
+
+# What each bit of the power unit's two maps holds open in a sleep.
+[[sleep-maps]]
+name = "BUS"
+fields = ["PMU.HP_SLEEP_ICG_HP_APB.HP_SLEEP_DIG_ICG_APB_EN", "PMU.HP_SLEEP_ICG_HP_APB1.HP_SLEEP_DIG_ICG_APB1_EN"]
+sources = ["ESP_IDF_4D80C1B2_S31_SLEEP_MAPS"]
+gates = [
+  { bit = 0, name = "PWM0", of = ["MCPWM0"] },
+  { bit = 1, name = "PWM1", of = ["MCPWM1"] },
+  { bit = 2, name = "PWM2", of = ["MCPWM2"] },
+  { bit = 3, name = "PWM3", of = ["MCPWM3"] },
+  { bit = 4, name = "I2C0", of = ["I2C0"] },
+  { bit = 5, name = "I2C1", of = ["I2C1"] },
+  { bit = 6, name = "I2S0", of = ["I2S0"] },
+  { bit = 7, name = "I2S1", of = ["I2S1"] },
+  { bit = 8, name = "PCNT0", of = ["PCNT0"] },
+  { bit = 9, name = "PCNT1", of = ["PCNT1"] },
+  { bit = 10, name = "UART0", of = ["UART0"] },
+  { bit = 11, name = "UART1", of = ["UART1"] },
+  { bit = 12, name = "UART2", of = ["UART2"] },
+  { bit = 13, name = "UART3", of = ["UART3"], doubt = "the header gives the bit to UART3 and to PARL" },
+  { bit = 13, name = "PARL", of = ["PARL_IO"], doubt = "the header gives the bit to UART3 and to PARL" },
+  { bit = 14, name = "SPI2", of = ["GPSPI2"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 15, name = "SPI3", of = ["GPSPI3"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 16, name = "USB_DEVICE", of = ["USB_DEVICE"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 17, name = "LEDC0", of = ["LEDC0"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 18, name = "LEDC1", of = ["LEDC1"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 19, name = "TWAI0", of = ["TWAIFD0"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 20, name = "TWAI1", of = ["TWAIFD1"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 21, name = "LCDCAM", of = ["LCDCAM"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 22, name = "ANA_I2C", of = { unknown = "an analog-I2C master of the harts' side, or the low-power one; the header does not say which" }, doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 23, name = "UHCI", of = ["UHCI0"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 24, name = "SYSTIMER", of = ["SYSTIMER"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 25, name = "ZERO_DET", of = ["ZERO_DET"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 26, name = "CODIC", of = ["CORDIC"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 27, name = "USB_OTGHS_PHY", of = ["USB_OTGHS_PHY"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 28, name = "ETM", of = ["SOC_ETM"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 29, name = "TG0", of = ["TIMG0"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 30, name = "TG1", of = ["TIMG1"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 31, name = "IOMUX", of = ["IO_MUX"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 32, name = "MSPI_PAD_CNTR", of = ["IOMUX_MSPI_PIN"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 33, name = "INTMTX", of = ["INTERRUPT_CORE0", "INTERRUPT_CORE1"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 34, name = "CNNT_PAD_CNTR", of = ["CNNT_PAD_CTRL"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 35, name = "CLKRST", of = ["HP_SYS_CLKRST"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+  { bit = 36, name = "HP_SYS_REG", of = ["HP_SYS"], doubt = "the header gives bit 13 to two blocks: where one of them has 14, each behind it is one higher" },
+]
+
+[[sleep-maps]]
+name = "FUNCTION"
+fields = ["PMU.HP_SLEEP_ICG_HP_FUNC.HP_SLEEP_DIG_ICG_FUNC_EN", "PMU.HP_SLEEP_ICG_HP_FUNC1.HP_SLEEP_DIG_ICG_FUNC1_EN"]
+sources = ["ESP_IDF_4D80C1B2_S31_SLEEP_MAPS"]
+gates = [
+  { bit = 0, name = "USB_OTG_HS", of = ["USB_OTGHS"] },
+  { bit = 1, name = "SDMMC", of = ["SDMMC"] },
+  { bit = 2, name = "AHB_GDMA", of = ["AHB_DMA"] },
+  { bit = 3, name = "JPEG", of = ["JPEG"] },
+  { bit = 4, name = "PPA", of = ["PPA"] },
+  { bit = 5, name = "VPU", of = { unknown = "the chip has no such block in its address map" } },
+  { bit = 6, name = "2DDMA", of = ["DMA2D"] },
+  { bit = 7, name = "AXI_GDMA", of = ["AXI_DMA"] },
+  { bit = 8, name = "GMAC", of = ["GMAC"] },
+  { bit = 9, name = "PVT_MONITOR", of = ["PVT"] },
+  { bit = 10, name = "RMT", of = ["RMT"] },
+  { bit = 11, name = "BS", of = ["BITSCRAMBLER"] },
+  { bit = 12, name = "ASRC", of = ["ASRC"] },
+  { bit = 13, name = "MSPI_FLASH", of = ["SPI0", "SPI1"] },
+  { bit = 14, name = "MSPI_PSRAM", of = ["MEMSPI2", "MEMSPI3"] },
+  { bit = 15, name = "SEC", of = ["AES", "SHA", "RSA", "ECC", "DS", "HMAC", "ECDSA", "KEYMNG"] },
+  { bit = 16, name = "PWM0", of = ["MCPWM0"] },
+  { bit = 17, name = "PWM1", of = ["MCPWM1"] },
+  { bit = 18, name = "PWM2", of = ["MCPWM2"] },
+  { bit = 19, name = "PWM3", of = ["MCPWM3"] },
+  { bit = 20, name = "I2C0", of = ["I2C0"] },
+  { bit = 21, name = "I2C1", of = ["I2C1"] },
+  { bit = 22, name = "I2S0", of = ["I2S0"] },
+  { bit = 23, name = "I2S1", of = ["I2S1"] },
+  { bit = 24, name = "UART0", of = ["UART0"] },
+  { bit = 25, name = "UART1", of = ["UART1"] },
+  { bit = 26, name = "UART2", of = ["UART2"] },
+  { bit = 27, name = "UART3", of = ["UART3"] },
+  { bit = 28, name = "PARL", of = ["PARL_IO"] },
+  { bit = 29, name = "SPI2", of = ["GPSPI2"] },
+  { bit = 30, name = "SPI3", of = ["GPSPI3"] },
+  { bit = 31, name = "LEDC0", of = ["LEDC0"] },
+  { bit = 32, name = "LEDC1", of = ["LEDC1"] },
+  { bit = 33, name = "TWAI0", of = ["TWAIFD0"] },
+  { bit = 34, name = "TWAI1", of = ["TWAIFD1"] },
+  { bit = 35, name = "LCDCAM", of = ["LCDCAM"] },
+  { bit = 36, name = "UHCI", of = ["UHCI0"] },
+  { bit = 37, name = "SYSTIMER", of = ["SYSTIMER"] },
+  { bit = 38, name = "ZERO_DET", of = ["ZERO_DET"] },
+  { bit = 39, name = "CODIC", of = ["CORDIC"] },
+  { bit = 40, name = "ETM", of = ["SOC_ETM"] },
+  { bit = 41, name = "TG0", of = ["TIMG0"] },
+  { bit = 42, name = "TG1", of = ["TIMG1"] },
+  { bit = 43, name = "IOMUX", of = ["IO_MUX"] },
+  { bit = 44, name = "HPCORE0", of = { unknown = "hart 0 itself" } },
+  { bit = 45, name = "HPCORE1", of = { unknown = "hart 1 itself" } },
+  { bit = 46, name = "DEBUG", of = { unknown = "the harts' debug module, which has no row" } },
+  { bit = 47, name = "BUS", of = ["ICM", "ICM_SYS"] },
+  { bit = 48, name = "ROM", of = { unknown = "the ROM, which has no registers" } },
+  { bit = 49, name = "CACHE", of = ["CACHE"] },
+  { bit = 50, name = "TRACE", of = ["TRACE0", "TRACE1"] },
+  { bit = 51, name = "BUS_MON0", of = ["BUS_MONITOR"] },
+  { bit = 52, name = "BUS_MON1", of = ["BUS_MONITOR"] },
+  { bit = 53, name = "PSRAM_MON", of = ["MEM_MONITOR0"] },
+  { bit = 54, name = "TCM_MON", of = ["MEM_MONITOR1"] },
+  { bit = 55, name = "REGDMA", of = ["PAU"] },
+]
 
 [[interrupts]]
 name = "USB_SERIAL_JTAG"
@@ -752,268 +1432,274 @@ source = 154
 instance = "TRNG"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L173", "ESP_PACS_A1F6CF68_ESP32S31_SVD_ESP32S31_BASE_SVD"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 0
 name = "SYS_ICM"
-reason = "No binding to an imported instance and output is established."
+instance = "ICM"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L19"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 1
 name = "AXI_PERF_MON"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_PERF_MON"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L20"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 3
 name = "SDIO_HOST"
-reason = "No binding to an imported instance and output is established."
+instance = "SDMMC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L22"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 4
 name = "SPI2"
-reason = "No binding to an imported instance and output is established."
+instance = "GPSPI2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L23"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 5
 name = "SPI3"
-reason = "No binding to an imported instance and output is established."
+instance = "GPSPI3"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L24"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 6
 name = "I2S0"
-reason = "No binding to an imported instance and output is established."
+instance = "I2S0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L25"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 7
 name = "I2S1"
-reason = "No binding to an imported instance and output is established."
+instance = "I2S1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L26"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 8
 name = "UHCI0"
-reason = "No binding to an imported instance and output is established."
+instance = "UHCI0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L27"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 10
 name = "UART1"
-reason = "No binding to an imported instance and output is established."
+instance = "UART1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L29"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 11
 name = "UART2"
-reason = "No binding to an imported instance and output is established."
+instance = "UART2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L30"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 12
 name = "UART3"
-reason = "No binding to an imported instance and output is established."
+instance = "UART3"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L31"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 13
 name = "LCD_CAM"
-reason = "No binding to an imported instance and output is established."
+instance = "LCDCAM"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L32"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 14
 name = "PWM0"
-reason = "No binding to an imported instance and output is established."
+instance = "MCPWM0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L33"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 15
 name = "PWM1"
-reason = "No binding to an imported instance and output is established."
+instance = "MCPWM1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L34"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 16
 name = "PWM2"
-reason = "No binding to an imported instance and output is established."
+instance = "MCPWM2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L35"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 17
 name = "PWM3"
-reason = "No binding to an imported instance and output is established."
+instance = "MCPWM3"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L36"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 18
 name = "TWAI0"
-reason = "No binding to an imported instance and output is established."
+instance = "TWAIFD0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L37"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 19
 name = "TWAI0_TIMER"
-reason = "No binding to an imported instance and output is established."
+instance = "TWAIFD0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L38"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 20
 name = "TWAI1"
-reason = "No binding to an imported instance and output is established."
+instance = "TWAIFD1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L39"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 21
 name = "TWAI1_TIMER"
-reason = "No binding to an imported instance and output is established."
+instance = "TWAIFD1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L40"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 22
 name = "RMT"
-reason = "No binding to an imported instance and output is established."
+instance = "RMT"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L41"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 23
 name = "I2C0"
-reason = "No binding to an imported instance and output is established."
+instance = "I2C0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L42"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 24
 name = "I2C1"
-reason = "No binding to an imported instance and output is established."
+instance = "I2C1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L43"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 31
 name = "LEDC0"
-reason = "No binding to an imported instance and output is established."
+instance = "LEDC0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L50"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 32
 name = "LEDC1"
-reason = "No binding to an imported instance and output is established."
+instance = "LEDC1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L51"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 36
 name = "AHB_PDMA_IN_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L55"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 37
 name = "AHB_PDMA_IN_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L56"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 38
 name = "AHB_PDMA_IN_CH2"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L57"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 39
 name = "AHB_PDMA_IN_CH3"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L58"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 40
 name = "AHB_PDMA_IN_CH4"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L59"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 41
 name = "AHB_PDMA_OUT_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L60"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 42
 name = "AHB_PDMA_OUT_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L61"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 43
 name = "AHB_PDMA_OUT_CH2"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L62"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 44
 name = "AHB_PDMA_OUT_CH3"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L63"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 45
 name = "AHB_PDMA_OUT_CH4"
-reason = "No binding to an imported instance and output is established."
+instance = "AHB_DMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L64"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 46
 name = "ASRC_CHNL0"
-reason = "No binding to an imported instance and output is established."
+instance = "ASRC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L65"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 47
 name = "ASRC_CHNL1"
-reason = "No binding to an imported instance and output is established."
+instance = "ASRC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L66"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 48
 name = "AXI_PDMA_IN_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_DMA"
+output = "IN_CH0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L67"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 49
 name = "AXI_PDMA_IN_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_DMA"
+output = "IN_CH1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L68"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 50
 name = "AXI_PDMA_IN_CH2"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_DMA"
+output = "IN_CH2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L69"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 51
 name = "AXI_PDMA_OUT_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_DMA"
+output = "OUT_CH0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L70"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 52
 name = "AXI_PDMA_OUT_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_DMA"
+output = "OUT_CH1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L71"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 53
 name = "AXI_PDMA_OUT_CH2"
-reason = "No binding to an imported instance and output is established."
+instance = "AXI_DMA"
+output = "OUT_CH2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L72"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 54
 name = "RSA"
-reason = "No binding to an imported instance and output is established."
+instance = "RSA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L73"]
 
 [[interrupts]]
@@ -1037,196 +1723,209 @@ instance = "ECC"
 output = "DONE"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L76"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 58
 name = "ECDSA"
-reason = "No binding to an imported instance and output is established."
+instance = "ECDSA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L77"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 59
 name = "KM"
-reason = "No binding to an imported instance and output is established."
+instance = "KEYMNG"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L78"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 60
 name = "RMA"
-reason = "No binding to an imported instance and output is established."
+instance = "RMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L79"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 61
 name = "GPIO_INTR0"
-reason = "No binding to an imported instance and output is established."
+instance = "GPIO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L80"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 62
 name = "GPIO_INTR1"
-reason = "No binding to an imported instance and output is established."
+instance = "GPIO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L81"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 63
 name = "GPIO_INTR2"
-reason = "No binding to an imported instance and output is established."
+instance = "GPIO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L82"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 64
 name = "GPIO_INTR3"
-reason = "No binding to an imported instance and output is established."
+instance = "GPIO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L83"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 70
 name = "CPU_APM_M0"
-reason = "No binding to an imported instance and output is established."
+instance = "CPU_APM"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L89"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 71
 name = "CPU_APM_M1"
-reason = "No binding to an imported instance and output is established."
+instance = "CPU_APM"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L90"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 72
 name = "CPU_APM_M2"
-reason = "No binding to an imported instance and output is established."
+instance = "CPU_APM"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L91"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 73
 name = "CPU_APM_M3"
-reason = "No binding to an imported instance and output is established."
+instance = "CPU_APM"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L92"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 74
 name = "HP_MEM_APM_M0"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_MEM_APM"
+output = "M0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L93"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 75
 name = "HP_MEM_APM_M1"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_MEM_APM"
+output = "M1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L94"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 76
 name = "HP_MEM_APM_M2"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_MEM_APM"
+output = "M2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L95"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 77
 name = "HP_MEM_APM_M3"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_MEM_APM"
+output = "M3"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L96"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 78
 name = "HP_MEM_APM_M4"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_MEM_APM"
+output = "M4"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L97"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 79
 name = "HP_MEM_APM_M5"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_MEM_APM"
+output = "M5"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L98"]
 
 [[unbound-interrupts]]
 source = 80
 name = "CPU_PERI0_TIMEOUT"
-reason = "No binding to an imported instance and output is established."
+reason = "HP_SYS has a bus time-out of this name and no status word for it; who raises the line no header says."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L99"]
 
 [[unbound-interrupts]]
 source = 81
 name = "CPU_PERI1_TIMEOUT"
-reason = "No binding to an imported instance and output is established."
+reason = "HP_SYS has a bus time-out of this name and no status word for it; who raises the line no header says."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L100"]
 
 [[unbound-interrupts]]
 source = 82
 name = "HP_PERI0_TIMEOUT"
-reason = "No binding to an imported instance and output is established."
+reason = "HP_SYS has a bus time-out of this name and no status word for it; who raises the line no header says."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L101"]
 
 [[unbound-interrupts]]
 source = 83
 name = "HP_PERI1_TIMEOUT"
-reason = "No binding to an imported instance and output is established."
+reason = "HP_SYS has a bus time-out of this name and no status word for it; who raises the line no header says."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L102"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 84
 name = "HP_APM_M0"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L103"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 85
 name = "HP_APM_M1"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L104"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 86
 name = "HP_APM_M2"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L105"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 87
 name = "HP_APM_M3"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M3"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L106"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 88
 name = "HP_APM_M4"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M4"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L107"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 89
 name = "HP_APM_M5"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M5"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L108"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 90
 name = "HP_APM_M6"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_APM"
+output = "M6"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L109"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 91
 name = "HP_PERI0_PMS"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_PERI0_PMS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L110"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 92
 name = "HP_PERI1_PMS"
-reason = "No binding to an imported instance and output is established."
+instance = "HP_PERI1_PMS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L111"]
 
 [[unbound-interrupts]]
 source = 93
 name = "CPU0_PERI_PMS"
-reason = "No binding to an imported instance and output is established."
+reason = "No block of the address map has the access control of the harts' own peripherals."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L112"]
 
 [[unbound-interrupts]]
 source = 94
 name = "CPU1_PERI_PMS"
-reason = "No binding to an imported instance and output is established."
+reason = "As CPU0_PERI_PMS."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L113"]
 
 [[unbound-interrupts]]
@@ -1238,7 +1937,7 @@ sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L114"]
 [[unbound-interrupts]]
 source = 96
 name = "LPI"
-reason = "No binding to an imported instance and output is established."
+reason = "The name is that of a state of the Ethernet's link; the header gives the Ethernet SBD alone."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L115"]
 
 [[unbound-interrupts]]
@@ -1247,88 +1946,88 @@ name = "PMT"
 reason = "PMU alias uses PMT, while the SVD binds PMU to PMU_REG_0 and PMU_REG_1; source ownership is unresolved."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L116"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 98
 name = "SBD"
-reason = "No binding to an imported instance and output is established."
+instance = "GMAC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L117"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 99
 name = "USB_OTGHS"
-reason = "No binding to an imported instance and output is established."
+instance = "USB_OTGHS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L118"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 100
 name = "USB_OTGHS_ENDP_MULTI_PROC"
-reason = "No binding to an imported instance and output is established."
+instance = "USB_OTGHS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L119"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 101
 name = "JPEG"
-reason = "No binding to an imported instance and output is established."
+instance = "JPEG"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L120"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 102
 name = "PPA"
-reason = "No binding to an imported instance and output is established."
+instance = "PPA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L121"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 103
 name = "CORE0_TRACE"
-reason = "No binding to an imported instance and output is established."
+instance = "TRACE0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L122"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 104
 name = "CORE1_TRACE"
-reason = "No binding to an imported instance and output is established."
+instance = "TRACE1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L123"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 105
 name = "DMA2D_IN_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L124"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 106
 name = "DMA2D_IN_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L125"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 107
 name = "DMA2D_IN_CH2"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L126"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 108
 name = "DMA2D_OUT_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L127"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 109
 name = "DMA2D_OUT_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L128"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 110
 name = "DMA2D_OUT_CH2"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L129"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 111
 name = "DMA2D_OUT_CH3"
-reason = "No binding to an imported instance and output is established."
+instance = "DMA2D"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L130"]
 
 [[unbound-interrupts]]
@@ -1337,226 +2036,232 @@ name = "MSPI_PSRAM"
 reason = "Raising instance is unresolved between PSRAM_MSPI0 and PSRAM_MSPI1."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L131"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 114
 name = "PCNT0"
-reason = "No binding to an imported instance and output is established."
+instance = "PCNT0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L133"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 115
 name = "PCNT1"
-reason = "No binding to an imported instance and output is established."
+instance = "PCNT1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L134"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 116
 name = "HP_PAU"
-reason = "No binding to an imported instance and output is established."
+instance = "PAU"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L135"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 117
 name = "HP_PARLIO_RX"
-reason = "No binding to an imported instance and output is established."
+instance = "PARL_IO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L136"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 118
 name = "HP_PARLIO_TX"
-reason = "No binding to an imported instance and output is established."
+instance = "PARL_IO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L137"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 119
 name = "ASSIST_DEBUG"
-reason = "No binding to an imported instance and output is established."
+instance = "BUS_MONITOR"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L138"]
 
 [[unbound-interrupts]]
 source = 129
 name = "MODEM_BLE_TIMER"
-reason = "No binding to an imported instance and output is established."
+reason = "The block that raises it is not told by its name or by any header."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L148"]
 
 [[unbound-interrupts]]
 source = 130
 name = "MODEM_BLE_SEC"
-reason = "No binding to an imported instance and output is established."
+reason = "The block that raises it is not told by its name or by any header."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L149"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 134
 name = "CORDIC"
-reason = "No binding to an imported instance and output is established."
+instance = "CORDIC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L153"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 135
 name = "ZERO_DET"
-reason = "No binding to an imported instance and output is established."
+instance = "ZERO_DET"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L154"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 137
 name = "LP_TIMER_REG_0"
-reason = "No binding to an imported instance and output is established."
+instance = "RTC_TIMER"
+output = "REG_0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L156"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 138
 name = "LP_TIMER_REG_1"
-reason = "No binding to an imported instance and output is established."
+instance = "RTC_TIMER"
+output = "REG_1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L157"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 139
 name = "MB_HP"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_MAILBOX"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L158"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 140
 name = "MB_LP"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_MAILBOX"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L159"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 144
 name = "LP_ADC"
-reason = "No binding to an imported instance and output is established."
+instance = "ADC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L163"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 145
 name = "LP_DAC"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_DAC"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L164"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 146
 name = "LP_GPIO"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_GPIO"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L165"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 147
 name = "LP_I2C"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_I2C"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L166"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 148
 name = "LP_SPI"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_SPI"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L167"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 149
 name = "LP_TOUCH"
-reason = "No binding to an imported instance and output is established."
+instance = "TOUCH_SENS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L168"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 151
 name = "LP_UART"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_UART"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L170"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 152
 name = "LP_EFUSE"
-reason = "No binding to an imported instance and output is established."
+instance = "EFUSE"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L171"]
 
 [[unbound-interrupts]]
 source = 153
 name = "LP_SW"
-reason = "No binding to an imported instance and output is established."
+reason = "The block that raises it is not told by its name or by any header."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L172"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 155
 name = "LP_SYSREG"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_SYS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L174"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 156
 name = "LP_APM_M0"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_APM"
+output = "M0"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L175"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 157
 name = "LP_APM_M1"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_APM"
+output = "M1"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L176"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 158
 name = "LP_APM_M2"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_APM"
+output = "M2"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L177"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 159
 name = "LP_APM_M3"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_APM"
+output = "M3"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L178"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 160
 name = "LP_PERI0_PMS"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_PERI_PMS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L179"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 161
 name = "LP_PERI1_PMS"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_PERI_PMS"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L180"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 162
 name = "LP_HUK"
-reason = "No binding to an imported instance and output is established."
+instance = "HUK"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L181"]
 
 [[unbound-interrupts]]
 source = 163
 name = "LP_PERI_TIMEOUT"
-reason = "No binding to an imported instance and output is established."
+reason = "HP_SYS has a bus time-out of this name and no status word for it; who raises the line no header says."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L182"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 164
 name = "LP_AHB_PDMA_IN_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_AHB_PDMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L183"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 165
 name = "LP_AHB_PDMA_IN_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_AHB_PDMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L184"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 166
 name = "LP_AHB_PDMA_OUT_CH0"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_AHB_PDMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L185"]
 
-[[unbound-interrupts]]
+[[interrupts]]
 source = 167
 name = "LP_AHB_PDMA_OUT_CH1"
-reason = "No binding to an imported instance and output is established."
+instance = "LP_AHB_PDMA"
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L186"]
 
 [[unbound-interrupts]]
 source = 168
 name = "LP_SW_INVALID_SLEEP"
-reason = "No binding to an imported instance and output is established."
+reason = "The block that raises it is not told by its name or by any header."
 sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L187"]
 
 # The slaves' bits are the header's `REGI2C_*_BIT_MASK`, and a read's word has the first of

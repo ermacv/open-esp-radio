@@ -956,3 +956,89 @@ fn an_instance_is_each_hart_s_own_where_its_unit_is_and_binds_a_role_once_a_hart
         "{said}"
     );
 }
+
+/// The chip's root and policy cite a unit's record by its ID. A record has one
+/// place: a copy in the chip's evidence is refused, and two units hold one
+/// record with one text.
+#[test]
+fn the_chip_cites_a_unit_s_record_and_holds_no_copy_of_it() {
+    rendered_beside(
+        &texts(&[("sources = [\"SRC_HEADER\"]", "sources = [\"PULSE_MANUAL\"]")]),
+        &[(
+            "policy.toml",
+            "sources = [\"SRC_DRIVER\"]",
+            "sources = [\"PULSE_MANUAL\"]",
+        )],
+    )
+    .expect("the root and the policy cite the unit's manual");
+
+    let held_twice = rendered_beside(
+        &texts(&[]),
+        &[(
+            "evidence.toml",
+            "id = \"SRC_HEADER\"",
+            "id = \"PULSE_MANUAL\"\ndescription = \"Its manual.\"\n\n[[sources]]\nid = \"SRC_HEADER\"",
+        )],
+    )
+    .expect_err("the chip's copy of a unit's record is refused");
+    assert!(
+        held_twice.contains("PULSE_MANUAL") && held_twice.contains("so does the chip's evidence"),
+        "{held_twice}"
+    );
+
+    // A second unit of the same facts under another name, with its copy of the record.
+    let beside = |sources: &str| {
+        let second = "ip/vendor/second/facts";
+        let units = format!("units = [\"{DIRECTORY}\"");
+        let both = format!("units = [\"ip/vendor/second\", \"{DIRECTORY}\"");
+        rendered_beside(
+            &texts(&[]),
+            &[
+                ("chip.toml", &units, &both),
+                (
+                    &format!("{second}/type.toml"),
+                    "",
+                    &TYPE.replacen("name = \"PULSE\"", "name = \"SECOND_PULSE\"", 1),
+                ),
+                (&format!("{second}/unit.toml"), "", UNIT),
+                (&format!("{second}/sources.toml"), "", sources),
+                (
+                    &format!("{second}/layouts/record.toml"),
+                    "",
+                    &LAYOUT.replace("PULSE_RECORD", "SECOND_RECORD"),
+                ),
+            ],
+        )
+    };
+    beside(SOURCES).expect("two units hold one text");
+    let two_texts = beside(&SOURCES.replace("Its manual.", "Its other manual."))
+        .expect_err("one record with two texts is refused");
+    assert!(
+        two_texts.contains("PULSE_MANUAL") && two_texts.contains("two texts"),
+        "{two_texts}"
+    );
+}
+
+/// A range of the chip's evidence cites a unit's record, and none that nobody
+/// holds.
+#[test]
+fn a_range_cites_what_the_chip_or_its_units_hold() {
+    let range = |id: &str| {
+        rendered_beside(
+            &texts(&[]),
+            &[(
+                "evidence.toml",
+                "[[sources]]",
+                &format!(
+                    "[[ranges]]\nname = \"PULSES\"\nstart = 0x60008000\nend-exclusive = 0x60009000\nsources = [\"{id}\"]\n\n[[sources]]"
+                ),
+            )],
+        )
+    };
+    range("PULSE_MANUAL").expect("a unit's record");
+    let error = range("NOWHERE").expect_err("a record that nothing holds");
+    assert!(
+        error.contains("NOWHERE") && error.contains("PULSES"),
+        "{error}"
+    );
+}

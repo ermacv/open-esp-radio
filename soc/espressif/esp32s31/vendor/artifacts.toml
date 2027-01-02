@@ -535,6 +535,18 @@ path = "components/soc/esp32s31/include/soc/interrupts.h"
 sha256 = "1a4f155b87090376b1a40ac62e19de344c7f10dc53d9b4451b66d545e9e4717d"
 
 [[artifact]]
+id = "esp-idf/components/esp_hal_dma/esp32s31/include/hal/gdma_channel.h"
+source = "esp-idf"
+path = "components/esp_hal_dma/esp32s31/include/hal/gdma_channel.h"
+sha256 = "e9f47edc299fd494a893b303b9cf9890e6f5de13b53d7b59ac67811aa394c7ff"
+
+[[artifact]]
+id = "esp-idf/components/soc/esp32s31/include/soc/pmu_icg_mapping.h"
+source = "esp-idf"
+path = "components/soc/esp32s31/include/soc/pmu_icg_mapping.h"
+sha256 = "f64b5ad9f2c82892efaa2eba3748d7eb04707ba0a84737d819e1a1edba496da4"
+
+[[artifact]]
 id = "esp-idf/components/soc/esp32s31/include/soc/periph_defs.h"
 source = "esp-idf"
 path = "components/soc/esp32s31/include/soc/periph_defs.h"

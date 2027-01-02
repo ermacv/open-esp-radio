@@ -5,9 +5,5 @@ id = "HW15_S31_BBTOP_RUN05_20261027"
 description = "SOURCE: stand s31-b rev0 run hw15-20261027-opaque-05, lease #890; ermacv/oer-notes research/hw-opaque-wave2.md and its archived ELF/SRAM capture. BBTOP04 reads 0x10 in serial/parallel/serial after the four absolute syscon-map settings APB6/PERI4/WIFI6/BT4, modem/I2C power-reset, timing and register-mode prefix, without analog writes. The preparation differs from the six-map OR prefix of run07 and was not independently isolated; neither a cause for the observed 0x10 versus 0x1c difference nor a reset-byte value is established."
 
 [[sources]]
-id = "HW15_S31_I2C_20261027"
-description = "SOURCE: s31-b rev0, hw15-20261027-opaque-07 P-I2C: probe power/reset/map/timing prefix, no analog writes or calibrated epoch. BBTOP04=0x1c/TXRF08=0 across serial/parallel/serial and DATA seeds; BBTOP selector/host removal gives0xff, restoration0x1c. Ten commands meet40000-cycle observer bound; high ANA_CONF1 reads0 after0xff publication. Does not establish independent TXRF necessity, all modes/banks, reset values, PLL readiness or physical meanings. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-opaque.toml (source HW15_S31_I2C_20261027)."
-
-[[sources]]
 id = "HW11_S31_PLL_20261027"
 description = "SOURCE: stand s31-a rev0 run hw11-20261027-opaque-02, lease #848; ermacv/oer-notes research/hw-opaque-wave1.md P0. With CPU root XTAL, divider zero and fractional numerator zero, one six-field typed RMW per sourced image read back 0x3d,0x25 and 0x15,0x1d,0x2d,0x25. PMU active ICG code stayed 2. Closed six-bit images agree; the open images differ in XTAL-enable bit 5. No running modem-counter, PLL-lock or glitch-equivalence fact follows. Reserved high bits were preserved, not observed."

@@ -31,90 +31,105 @@ reserved = { mask = 0x1ffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_
 
 [[registers.fields]]
 name = "HP_XTALX2_80M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "17"
 class = "plain"
 description = "XTALx2 80M Clock Enalbe."
 
 [[registers.fields]]
 name = "HP_ROOT_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "18"
 class = "plain"
 description = "HP SoC Root Clock Enable."
 
 [[registers.fields]]
 name = "HP_XTAL_32K_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "19"
 class = "plain"
 description = "XTAL 32K Clock Enable."
 
 [[registers.fields]]
 name = "HP_RC_32K_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "20"
 class = "plain"
 description = "RC 32K Clock Enable."
 
 [[registers.fields]]
 name = "HP_SOSC_150K_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "21"
 class = "plain"
 description = "SOSC 150K Clock Enable."
 
 [[registers.fields]]
 name = "HP_PLL_80M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "22"
 class = "plain"
 description = "PLL 8M Clock Enable."
 
 [[registers.fields]]
 name = "HP_AUDIO_PLL_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "23"
 class = "plain"
 description = "AUDIO PLL Clock Enable."
 
 [[registers.fields]]
 name = "HP_FOSC_20M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "27"
 class = "plain"
 description = "FOSC 20M Clock Enable."
 
 [[registers.fields]]
 name = "HP_XTAL_40M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "28"
 class = "plain"
 description = "XTAL 40M Clock Enalbe."
 
 [[registers.fields]]
 name = "HP_CPLL_300M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "29"
 class = "plain"
 description = "CPLL 300M Clock Enable."
 
 [[registers.fields]]
 name = "HP_SPLL_480M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "30"
 class = "plain"
 description = "SPLL 480M Clock Enable."
 
 [[registers.fields]]
 name = "HP_MPLL_500M_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "MPLL 500M Clock Enable."
 
 [[registers.fields]]
 name = "HP_SDIO_PLL2_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "24"
 class = "plain"
 description = "The header calls it reserved. By its name the gate of the SDIO PLL's clock 2. ESP-IDF closes it at a cold start."
 
 [[registers.fields]]
 name = "HP_SDIO_PLL1_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "25"
 class = "plain"
 description = "The header calls it reserved. By its name the gate of the SDIO PLL's clock 1. ESP-IDF closes it at a cold start."
 
 [[registers.fields]]
 name = "HP_SDIO_PLL0_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "26"
 class = "plain"
 description = "The header calls it reserved. By its name the gate of the SDIO PLL's clock 0. ESP-IDF closes it at a cold start."
@@ -128,12 +143,14 @@ reserved = { mask = 0x3fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_PARLIO_TX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "30"
 class = "plain"
 description = "PARLIO TX Clock From Pad Enable."
 
 [[registers.fields]]
 name = "HP_PAD_PARLIO_RX_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "PARLIO RX Clock From Pad Enable."
@@ -147,6 +164,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_I2S0_MCLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "I2S0 MCLK Clock From Pad Enable."
@@ -160,6 +178,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_I2S1_MCLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "I2S1 MCLK Clock From Pad Enable."
@@ -187,6 +206,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_UART1_SLP_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "UART1 SLP Clock From Pad Enable."
@@ -200,6 +220,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_UART2_SLP_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "UART2 SLP Clock From Pad Enable."
@@ -213,6 +234,7 @@ reserved = { mask = 0x7fffffff, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGIST
 
 [[registers.fields]]
 name = "HP_PAD_UART3_SLP_CLK_EN"
+values = { dictionary = "CLOCK_GATE" }
 bits = "31"
 class = "plain"
 description = "UART3 SLP Clock From Pad Enable."

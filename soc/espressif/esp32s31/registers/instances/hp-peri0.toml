@@ -109,9 +109,9 @@ type = "CNNT_SYS"
 base = 0x20359000
 extent = { size = 0x6c }
 sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_USB_DEVICE"]
-clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+clocks = [{ role = "bus", field = "HP_SYS_CLKRST.CNNT_SYSREG_CTRL0.REG_CNNT_SYSREG_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] }]
 resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
-power-domains = { unknown = "its name is the domain's, HP_CNNT; no header says that it lies there, and the vendor writes nothing of it back behind a sleep" }
+power-domains = { unknown = "its name is the domain's, HP_CNNT; no header says that it lies there" }
 
 [[instances]]
 name = "PVT"
@@ -123,6 +123,9 @@ clocks = [
   { role = "bus", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
   { role = "function", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
   { role = "monitors", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP3_CLK_EN", feed = { unknown = "the header's description of the field is empty" }, sources = ["ESP_IDF_B30AD8BA_S31_PVT_LOOP"] },
+  { role = "monitors1", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP1_CLK_EN", feed = { unknown = "the header says of whose domain the monitors are and not what clocks them" }, sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },
+  { role = "monitors2", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP2_CLK_EN", feed = { unknown = "the header says of whose domain the monitors are and not what clocks them" }, sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },
+  { role = "monitors4", field = "HP_SYS_CLKRST.PVT0_PERI_CTRL0.REG_PVT0_PERI_GROUP4_CLK_EN", feed = { unknown = "the header says of whose domain the monitors are and not what clocks them" }, sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },
 ]
 resets = [
   { role = "top", field = "HP_SYS_CLKRST.PVT0_CTRL0.REG_PVT0_TOP_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_PVT_SWITCHES"] },
@@ -218,4 +221,421 @@ sources = ["ESP_IDF_4D80C1B2_S31_SHA"]
 clocks = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SHA_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_SHA"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_SHA"] } }]
 resets = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_SHA_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_SHA"], registers = { sources = ["ESP_IDF_4D80C1B2_S31_SHA"] } }]
 muxes = [{ role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] }]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+# What no code of ours touches: the joins alone, and none of its words.
+
+[[instances]]
+name = "USB_OTGHS"
+type = { unread = "no code of ours touches it" }
+base = 0x20300000
+extent = { size = 0x40000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "bus", field = "HP_SYS_CLKRST.USB_OTGHS_CTRL0.REG_USB_OTGHS_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "system", field = "HP_SYS_CLKRST.USB_OTGHS_CTRL0.REG_USB_OTGHS_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "phy-reference", field = "CNNT_SYS.USB_OTG20_CTRL.USB_OTG20_PHYREF_CLK_EN", feed = { unknown = "a selector of four before it, and no header names its inputs" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "full-speed", field = "CNNT_SYS.USB_OTG20_CTRL.USB_OTG20_UTMIFS_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "ulpi", field = "CNNT_SYS.USB_OTG20_CTRL.USB_OTG20_ULPI_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+]
+resets = [
+  { role = "ahb", field = "CNNT_SYS.USB_OTG20_CTRL.USB_OTG20_AHB_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "apb", field = "CNNT_SYS.USB_OTG20_CTRL.USB_OTG20_APB_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+]
+power-domains = [{ name = "HP_CNNT", sources = ["ESP_IDF_B30AD8BA_S31_CNNT_MODULES"] }]
+
+[[instances]]
+name = "PAU"
+type = { unread = "no code of ours touches it" }
+base = 0x20341000
+extent = { size = 0x4, partial = true, sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.REGDMA_CTRL0.REG_REGDMA_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.REGDMA_CTRL0.REG_REGDMA_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "it brings the other domains' registers back, so it runs before they do; no header names where it lies" }
+
+[[instances]]
+name = "SDMMC"
+type = { unread = "no code of ours touches it" }
+base = 0x20342000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.SDIO_HOST_CTRL0.REG_SDMMC_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "function", field = "HP_SYS_CLKRST.SDIO_HOST_CTRL0.REG_SDIO_LS_CLK_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "function-own", field = "HP_SYS_CLKRST.SDIO_HOST_FUNC_CTRL0.REG_SDIO_LS_SLF_CLK_EN", feed = { unknown = "the same clock in one of its phases, by the header's name" }, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "function-drive", field = "HP_SYS_CLKRST.SDIO_HOST_FUNC_CTRL0.REG_SDIO_LS_DRV_CLK_EN", feed = { unknown = "the same clock in one of its phases, by the header's name" }, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "function-sample", field = "HP_SYS_CLKRST.SDIO_HOST_FUNC_CTRL0.REG_SDIO_LS_SAM_CLK_EN", feed = { unknown = "the same clock in one of its phases, by the header's name" }, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = { unknown = "sdmmc_ll.h resets the controller by a word of its own; no reset of the keepers has its name" }
+muxes = [
+  { role = "function", field = "HP_SYS_CLKRST.SDIO_HOST_CTRL0.REG_SDIO_LS_CLK_SRC_SEL", inputs = { 0 = "MPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_SDMMC_LL"] },
+]
+power-domains = [{ name = "HP_CNNT", sources = ["ESP_IDF_B30AD8BA_S31_CNNT_MODULES"] }]
+
+[[instances]]
+name = "AHB_DMA"
+type = { unread = "no code of ours touches it" }
+base = 0x20343000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "bus", field = "HP_SYS_CLKRST.AHB_PDMA_CTRL0.REG_AHB_PDMA_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.AHB_PDMA_CTRL0.REG_AHB_PDMA_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_MODULES"] }]
+
+[[instances]]
+name = "JPEG"
+type = { unread = "no code of ours touches it" }
+base = 0x20344000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.JPEG_CTRL0.REG_JPEG_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.JPEG_CTRL0.REG_JPEG_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_MODULES"] }]
+
+[[instances]]
+name = "PPA"
+type = { unread = "no code of ours touches it" }
+base = 0x20345000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.PPA_CTRL0.REG_PPA_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.PPA_CTRL0.REG_PPA_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_MODULES"] }]
+
+[[instances]]
+name = "DMA2D"
+type = { unread = "no code of ours touches it" }
+base = 0x20346000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.DMA2D_CTRL0.REG_DMA2D_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.DMA2D_CTRL0.REG_DMA2D_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_MODULES"] }]
+
+[[instances]]
+name = "GMAC"
+type = { unread = "no code of ours touches it" }
+base = 0x20350000
+extent = { size = 0x4000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.EMAC_CTRL0.REG_EMAC_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "reference", field = "CNNT_SYS.HP_EMAC_REF_CTRL.EMAC_REF_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "reference-pad", field = "CNNT_SYS.HP_EMAC_REF_CTRL.EMAC_REF_50M_PAD_OUT_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "rmii-pad", field = "CNNT_SYS.HP_EMAC_RMII_PAD_CTRL.EMAC_RMII_PAD_CLK_EN", feed = "PAD", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "rmii", field = "CNNT_SYS.HP_EMAC_RMII_CTRL.EMAC_RMII_CLK_EN", feed = { unknown = "the selector before it takes the pad or the reference, by emac_ll.h; no header gives the two codes names" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "rmii-pad-out", field = "CNNT_SYS.HP_EMAC_RMII_CTRL.EMAC_RMII_PAD_OUT_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "receive-pad", field = "CNNT_SYS.HP_EMAC_RX_CTRL.EMAC_RX_PAD_CLK_EN", feed = "PAD", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "receive-180", field = "CNNT_SYS.HP_EMAC_RX_CTRL.EMAC_RX_180_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "transmit-pad", field = "CNNT_SYS.HP_EMAC_TX_CTRL.EMAC_TX_PAD_CLK_EN", feed = "PAD", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "transmit-180", field = "CNNT_SYS.HP_EMAC_TX_CTRL.EMAC_TX_180_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "time", field = "CNNT_SYS.HP_EMAC_PTP_CTRL.EMAC_PTP_REF_CLK_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+  { role = "useless", field = "CNNT_SYS.HP_EMAC_CTRL.EMAC_USELESS_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+]
+resets = [
+  { role = "block", field = "CNNT_SYS.HP_EMAC_CTRL.EMAC_RST_EN", sources = ["ESP_IDF_4D80C1B2_S31_CNNT_SYS_REG_H"] },
+]
+muxes = [
+  { role = "reference", field = "CNNT_SYS.HP_EMAC_REF_CTRL.EMAC_REF_CLK_SEL", inputs = { 0 = "MPLL", 1 = "CPLL", 2 = "APLL" }, sources = ["ESP_IDF_4D80C1B2_S31_EMAC_LL"] },
+  { role = "time", field = "CNNT_SYS.HP_EMAC_PTP_CTRL.EMAC_PTP_REF_CLK_SEL", inputs = { 0 = "XTAL", 1 = "REF_F80M" }, sources = ["ESP_IDF_4D80C1B2_S31_EMAC_LL"] },
+]
+power-domains = [{ name = "HP_CNNT", sources = ["ESP_IDF_B30AD8BA_S31_CNNT_MODULES"] }]
+
+[[instances]]
+name = "RMT"
+type = { unread = "no code of ours touches it" }
+base = 0x20355000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.RMT_CTRL0.REG_RMT_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "function", field = "HP_SYS_CLKRST.RMT_CTRL0.REG_RMT_CLK_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.RMT_CTRL0.REG_RMT_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+muxes = [
+  { role = "function", field = "HP_SYS_CLKRST.RMT_CTRL0.REG_RMT_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "REF_F80M" }, sources = ["ESP_IDF_4D80C1B2_S31_RMT_LL"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_MODULES"] }]
+
+[[instances]]
+name = "BITSCRAMBLER"
+type = { unread = "no code of ours touches it" }
+base = 0x20356000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.BITSRAMBLER_CTRL0.REG_BITSCRAMBLER_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "receive", field = "HP_SYS_CLKRST.BITSRAMBLER_CTRL0.REG_BITSCRAMBLER_RX_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "transmit", field = "HP_SYS_CLKRST.BITSRAMBLER_CTRL0.REG_BITSCRAMBLER_TX_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.BITSRAMBLER_CTRL0.REG_BITSCRAMBLER_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "receive", field = "HP_SYS_CLKRST.BITSRAMBLER_CTRL0.REG_BITSCRAMBLER_RX_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "transmit", field = "HP_SYS_CLKRST.BITSRAMBLER_CTRL0.REG_BITSCRAMBLER_TX_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "ASRC"
+type = { unread = "no code of ours touches it" }
+base = 0x20357000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.AHB_ASRC_CTRL0.REG_AHB_ASRC_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.AHB_ASRC_CTRL0.REG_AHB_ASRC_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_ASRC_RETENTION"] }]
+
+[[instances]]
+name = "TEE"
+type = { unread = "no code of ours touches it" }
+base = 0x20504000
+extent = { size = 0x400, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
+
+[[instances]]
+name = "CPU_APM"
+type = { unread = "no code of ours touches it" }
+base = 0x20504c00
+extent = { size = 0x400, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = [{ name = "TOP", sources = ["ESP_IDF_4D80C1B2_S31_TOP_RETENTION"] }]
+
+[[instances]]
+name = "HP_PERI0_PMS"
+type = { unread = "no code of ours touches it" }
+base = 0x20505000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "KEYMNG"
+type = { unread = "no code of ours touches it" }
+base = 0x20506000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "bus", field = "HP_SYS_CLKRST.KEY_MANAGER_CTRL0.REG_KEY_MANAGER_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "block", field = "HP_SYS_CLKRST.KEY_MANAGER_CTRL0.REG_CRYPTO_KM_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.KEY_MANAGER_CTRL0.REG_CRYPTO_KM_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "RSA"
+type = { unread = "no code of ours touches it" }
+base = 0x2050a000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_RSA_CLK_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_RSA_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+muxes = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+# Its reset holds AES and SHA too (TRM_S31_V02_CRYPTO_CLOCKS).
+[[instances]]
+name = "DS"
+type = { unread = "no code of ours touches it" }
+base = 0x2050c000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_DS_CLK_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_DS_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+muxes = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] },
+]
+power-domains = { unknown = "the vendor sets the keeper's word for it back behind a sleep with TOP off, and no header names where the block lies" }
+
+# Its reset holds SHA too (TRM_S31_V02_CRYPTO_CLOCKS).
+[[instances]]
+name = "HMAC"
+type = { unread = "no code of ours touches it" }
+base = 0x2050d000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_HMAC_CLK_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_HMAC_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+muxes = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+# Its reset holds ECC and SHA too (TRM_S31_V02_CRYPTO_CLOCKS).
+[[instances]]
+name = "ECDSA"
+type = { unread = "no code of ours touches it" }
+base = 0x2050e000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECDSA_CLK_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_ECDSA_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+muxes = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_CLK_SRC_SEL", inputs = { 0 = "XTAL", 1 = "RC_FAST", 2 = "PLL_F240M", 3 = "CPLL" }, sources = ["ESP_IDF_4D80C1B2_S31_ECC_CLOCKS", "TRM_S31_V02_CRYPTO_CLOCKS"] },
+]
+power-domains = { unknown = "the vendor sets the keeper's word for it back behind a sleep with TOP off, and no header names where the block lies" }
+
+[[instances]]
+name = "RMA"
+type = { unread = "no code of ours touches it" }
+base = 0x2050f000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_RMA_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.CRYPTO_CTRL0.REG_CRYPTO_RMA_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "ICM_SYS"
+type = { unread = "no code of ours touches it" }
+base = 0x20510000
+extent = { size = 0x400, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = { unknown = "no gate of the keepers of clocks has its name, and no header says what clocks it" }
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "ICM"
+type = { unread = "no code of ours touches it" }
+base = 0x20510400
+extent = { size = 0xc00, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "harts", field = "HP_SYS_CLKRST.ICM_CTRL0.REG_ICM_CPU_CLK_EN", feed = "CPU", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "memory", field = "HP_SYS_CLKRST.ICM_CTRL0.REG_ICM_MEM_CLK_EN", feed = "MEM", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "system", field = "HP_SYS_CLKRST.ICM_CTRL0.REG_ICM_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "bus", field = "HP_SYS_CLKRST.ICM_CTRL0.REG_ICM_APB_CLK_EN", feed = "APB", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = { unknown = "no reset of the keepers of clocks and resets has its name" }
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "AXI_PERF_MON"
+type = { unread = "no code of ours touches it" }
+base = 0x20511000
+extent = { size = 0x800, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "block", field = "HP_SYS_CLKRST.AXI_PERF_MON_CTRL0.REG_AXI_PERF_MON_CLK_EN", feed = { unknown = "the header names the gate and not what feeds it" }, sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.AXI_PERF_MON_CTRL0.REG_AXI_PERF_MON_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "TRACE0"
+type = { unread = "no code of ours touches it" }
+base = 0x2d000000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "harts", field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE_CPU_CLK_EN", feed = "CPU", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "system", field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE0_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "TRACE1"
+type = { unread = "no code of ours touches it" }
+base = 0x2d001000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "harts", field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE_CPU_CLK_EN", feed = "CPU", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "system", field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.TRACE_CTRL0.REG_TRACE1_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "MEM_MONITOR0"
+type = { unread = "no code of ours touches it" }
+base = 0x2d003000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "system", field = "HP_SYS_CLKRST.PSRAMMON_CTRL0.REG_PSRAM_MON_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.PSRAMMON_CTRL0.REG_PSRAM_MON_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }
+
+[[instances]]
+name = "MEM_MONITOR1"
+type = { unread = "no code of ours touches it" }
+base = 0x2d004000
+extent = { size = 0x1000, sources = ["TRM_S31_V02_ADDRESS_MAP"] }
+sources = ["ESP_IDF_4D80C1B2_S31_REG_BASE_H", "TRM_S31_V02_ADDRESS_MAP"]
+clocks = [
+  { role = "harts", field = "HP_SYS_CLKRST.TCMMON_CTRL0.REG_TCMMON_CPU_CLK_EN", feed = "CPU", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+  { role = "system", field = "HP_SYS_CLKRST.TCMMON_CTRL0.REG_TCMMON_SYS_CLK_EN", feed = "SYS", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
+resets = [
+  { role = "block", field = "HP_SYS_CLKRST.TCMMON_CTRL0.REG_TCMMON_RST_EN", sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_HP_SYS_CLKRST_REG_H"] },
+]
 power-domains = { unknown = "the vendor's retention over a sleep with TOP off does not name it" }

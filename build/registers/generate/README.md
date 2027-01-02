@@ -10,7 +10,7 @@ the register checks.
 ```console
 cargo registers validate --chip esp32s31
 cargo registers generate --chip esp32s31 --print <dir>
-cargo registers tree --chip esp32s31 [--by clock|power|reset | --of UART0]
+cargo registers tree --chip esp32s31 [--by clock|power|reset|sleep | --of UART0]
 ```
 
 `validate` loads the model and the policy, checks every rule of both and

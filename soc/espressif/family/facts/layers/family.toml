@@ -92,7 +92,7 @@ first-source-line = 16
 control-bits = 3
 # SOURCE: the same S31 header, `NLBITS` 3: HAL writes MNLBITS explicitly,
 # without assuming the ROM left reset configuration (SOURCE:
-# HW1_S31_CLIC_20261026 in esp32s31/registers/evidence/hw-interrupts.toml).
+# HW1_S31_CLIC_20261026 in ip/riscv/clic/facts/sources.toml).
 # SOURCE: HW1_S31_CLIC_20261026: S31 rev0 ROM leaves MNLBITS = 1; this is
 # not its reset value. Levels derive as 1 << level-bits; all implemented
 # control bits are levels, leaving no priority bits.
