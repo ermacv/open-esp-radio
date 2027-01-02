@@ -44,9 +44,6 @@ pub(crate) fn cargo(
     let mut sizes = crate::sizes::record(parent, spec, profile, instrumentation)?;
     crate::test_support::refuse(parent, root, &spec.application.package, target)?;
 
-    // Every image uplifts into the same `<target>/firmware` of the
-    // checkout's cache: each build holds it until its ELF and dependency information
-    // are copied out.
     let path = path
         .map(|asked| {
             let image = crate::role::Image {
@@ -58,6 +55,9 @@ pub(crate) fn cargo(
             crate::role::told(parent, image, asked, log, &mut laps)
         })
         .transpose()?;
+    // Every image uplifts into the same `<target>/firmware` of the
+    // checkout's cache: each build holds it until its ELF and dependency information
+    // are copied out.
     let release = cache.join(target).join(spec.level.profile());
     let runtime_elf = {
         let runtime_cache = crate::compiler::lock_compile_cache(&cache)?;
