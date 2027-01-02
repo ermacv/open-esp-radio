@@ -9,7 +9,7 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{
 };
 
 use super::{
-    Depth, Domains, Forces, MIN_SLEEP, RawStatus, Sleep, SleepRegisters, SlowWaits, State,
+    Depth, Domains, Forces, MIN_SLEEP, RawStatus, Sleep, SleepRegisters, SlowWaits, State, Words,
 };
 use oer_portable_values_counter::Hertz;
 
@@ -29,6 +29,8 @@ const DEEP: State = State {
     depth: Depth::Deep,
     forces: Forces::Released,
     domains: Domains::Powered,
+    modem: Words::AsVendor,
+    retention: Words::AsVendor,
 };
 
 /// Host memory of `bytes` bytes, each word `fill`.

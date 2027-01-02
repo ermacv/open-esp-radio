@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
 use oer_hil_services_light_sleep::{
-    AskRecord, AskRest, Ended, How, Last, Request, Rest, Sleep, Turns,
+    AskRecord, AskRest, Ended, How, Last, Part, Request, Rest, Sleep, Turns,
 };
 use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
@@ -55,6 +55,41 @@ const CASES: &[Case] = &[
         name: "a-deep-sleep-wakes",
         within: Duration::from_secs(300),
         run: deep_wake,
+    },
+    Case {
+        name: "a-deep-sleep-without-modem-state",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::ModemState),
+    },
+    Case {
+        name: "a-deep-sleep-without-retention",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::Retention),
+    },
+    Case {
+        name: "a-deep-sleep-without-modem-clocks",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::ModemClocks),
+    },
+    Case {
+        name: "a-deep-sleep-without-converter-bus",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::ConverterBus),
+    },
+    Case {
+        name: "a-deep-sleep-without-harts-pll",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::HartsPll),
+    },
+    Case {
+        name: "a-deep-sleep-without-forces",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::Forces),
+    },
+    Case {
+        name: "a-deep-sleep-without-all",
+        within: Duration::from_secs(120),
+        run: |cx| without(cx, Part::All),
     },
     Case {
         name: "a-deep-sleep-with-two-domains-down-wakes",
@@ -173,6 +208,9 @@ fn psram_rests(cx: &mut Cx<'_>) -> Result<(), Failure> {
     Ok(())
 }
 
+/// How long the program waits for a question behind its sleeps, and ends by the watchdog then.
+const UNHEARD: Duration = Duration::from_secs(30);
+
 /// One second: the time of every sleep here.
 const A_SECOND_MS: u32 = 1_000;
 /// What a sleep takes beside its time, at the most: the pattern by harts on the crystal, and its share of the waits in
@@ -198,7 +236,7 @@ fn sleeps(cx: &mut Cx<'_>, how: How, times: u16) -> Result<(Last, bool), Failure
     let same_boot = match cx.console_returned() {
         Ok(()) => true,
         Err(_) => {
-            cx.follow_restart_unread(WATCHDOG)?;
+            cx.follow_restart_unread(UNHEARD.saturating_add(WATCHDOG))?;
             false
         }
     };
@@ -275,6 +313,13 @@ fn deep_wake(cx: &mut Cx<'_>) -> Result<(), Failure> {
 fn deep_wake_domains_down(cx: &mut Cx<'_>) -> Result<(), Failure> {
     wakes(cx, How::DeepDomainsDown, 1)?;
     wakes(cx, How::DeepDomainsDown, 100)
+}
+
+/// The PLLs and the crystal off, with one of the vendor's words left as a power-on has it: ten times. The power goes
+/// first, since the power unit keeps over a reset what an earlier case wrote.
+fn without(cx: &mut Cx<'_>, part: Part) -> Result<(), Failure> {
+    cx.power_cycle()?;
+    wakes(cx, How::DeepWithout(part), 10)
 }
 
 /// The record of the last request.

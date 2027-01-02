@@ -219,7 +219,7 @@ async fn served(
 /// task's.
 static HEARD: AtomicBool = AtomicBool::new(false);
 /// How long the host has to ask for the record of a turn, from the console's return on.
-const UNHEARD: Duration = Duration::from_millis(10_000);
+const UNHEARD: Duration = Duration::from_millis(30_000);
 
 /// The time an answer has to leave.
 const LEAVES: Duration = Duration::from_millis(LEAVES_MS);

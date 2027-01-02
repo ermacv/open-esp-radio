@@ -1,7 +1,7 @@
 //! The PSRAM out of its clocks and back, with a sleep between or none: the program's code and data lie in it, and a
 //! pattern beside them, written anew before each turn and read behind it.
 
-use oer_hil_services_light_sleep::{Ended, How, PATTERN_WORDS, Rest, Rested, Sleep, Turns};
+use oer_hil_services_light_sleep::{Ended, How, PATTERN_WORDS, Part, Rest, Rested, Sleep, Turns};
 use oer_portable_machine_mmio::RegisterOwner as _;
 use oer_portable_machine_mmio::write_volatile;
 use oer_portable_memory_placement::retained::RetainedGuard;
@@ -23,7 +23,7 @@ use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply, ModemGati
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 
 use crate::{
-    asleep::Sleeper,
+    asleep::{Sleeper, deep, with},
     psram::{Cycles, Psram},
     record,
     voltage::Voltage,
@@ -169,13 +169,10 @@ impl Owners {
             Asked::Sleep(sleep, sleeper) => {
                 if let Some(mut kept) = record::Kept::new(sleep, sleeper.rate().get()) {
                     let supply = &mut owners.voltage.parts.supply;
-                    let deep = match sleep.how {
-                        How::Shallow | How::ShallowReleased => false,
-                        How::Deep | How::DeepDomainsDown | How::DeepWordsAlone => true,
-                    };
+                    let deep = deep(sleep.how);
                     if deep {
                         lent.harts(supply, Harts::Crystal, timer);
-                        lent.as_the_vendor_awake(timer);
+                        lent.as_the_vendor_awake(sleep.how, timer);
                         lent.lp_fast(LpFastSource::RcFast, timer);
                     }
                     lent.keep_baseband_i2c();
@@ -313,13 +310,19 @@ impl Lent<'_> {
 
     /// What the vendor has in the active state beside it: the harts' PLL powered by a wake, the modem's clocks gated as
     /// for an active modem, and the analog bus of the converters powered.
-    fn as_the_vendor_awake(&mut self, timer: &Timer<'_>) {
-        ActivePower::new(self.parts.radio_phy.pmu_active_ck_power.lent()).keep_cpu_pll();
-        ModemGating::new(self.parts.radio_clocks.pmu_modem_gating.lent()).gate_as_active();
-        SarSide::new(self.parts.temperature_sensor.pmu_sar_i2c.lent()).power_on(|| {
-            let end = timer.now().saturating_add(SAR_RESET);
-            while timer.now() < end {}
-        });
+    fn as_the_vendor_awake(&mut self, how: How, timer: &Timer<'_>) {
+        if with(how, Part::HartsPll) {
+            ActivePower::new(self.parts.radio_phy.pmu_active_ck_power.lent()).keep_cpu_pll();
+        }
+        if with(how, Part::ModemClocks) {
+            ModemGating::new(self.parts.radio_clocks.pmu_modem_gating.lent()).gate_as_active();
+        }
+        if with(how, Part::ConverterBus) {
+            SarSide::new(self.parts.temperature_sensor.pmu_sar_i2c.lent()).power_on(|| {
+                let end = timer.now().saturating_add(SAR_RESET);
+                while timer.now() < end {}
+            });
+        }
     }
 
     /// The 480 MHz PLL calibrated, and how long it took; none where it did not within its wait. The gate of its 160 MHz

@@ -41,8 +41,28 @@ pub enum How {
     Deep,
     /// The same with those two down.
     DeepDomainsDown,
+    /// As [`Self::Deep`], and one of its words as this program had it before.
+    DeepWithout(Part),
     /// All that [`Self::Deep`] writes, and no sleep asked for: its words stand to be read by a debugger.
     DeepWordsAlone,
+}
+
+/// What a deep sleep of the vendor's writes besides the state of a sleep itself, each by what it is left out of.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Part {
+    /// The state of the modem awake with the harts asleep.
+    ModemState,
+    /// How the retention runs at each change of state.
+    Retention,
+    /// The modem's clocks as for an active modem.
+    ModemClocks,
+    /// The power of the converters' analog bus.
+    ConverterBus,
+    /// The power of the harts' PLL in the active state, which a wake gives it.
+    HartsPll,
+    /// The force bits of the domains cleared, with the words beside them.
+    Forces,
+    All,
 }
 
 /// The console goes [`LEAVES_MS`] from here.

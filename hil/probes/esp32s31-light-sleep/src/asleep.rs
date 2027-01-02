@@ -1,10 +1,10 @@
 //! The sleep itself, asked for from the SRAM while the PSRAM has no clock.
 
-use oer_hil_services_light_sleep::{Ended, How};
+use oer_hil_services_light_sleep::{Ended, How, Part};
 use oer_portable_time_values::{CounterRate, Duration};
 use oer_portable_values_counter::Hertz;
 use oer_soc_espressif_esp32s31_hal::power::sleep::{
-    Depth, Domains, Forces, Sleep, SleepRegisters, SlowWaits, State,
+    Depth, Domains, Forces, Sleep, SleepRegisters, SlowWaits, State, Words,
 };
 use oer_soc_espressif_family_drivers_pmu::sleep::{
     self, Counts, Outcome, RejectCauses, SleepClocks, SleepError, SleepRequest, SlowClock,
@@ -56,22 +56,48 @@ pub struct Next<'a> {
     how: How,
 }
 
+/// Whether a sleep asked for so has the vendor's words of `part`.
+pub fn with(how: How, part: Part) -> bool {
+    match how {
+        How::Shallow => false,
+        How::ShallowReleased => part == Part::Forces,
+        How::Deep | How::DeepDomainsDown | How::DeepWordsAlone => true,
+        How::DeepWithout(out) => out != part && out != Part::All,
+    }
+}
+
+/// Whether the PLLs and the crystal go off.
+pub fn deep(how: How) -> bool {
+    !matches!(how, How::Shallow | How::ShallowReleased)
+}
+
 /// The words of a sleep asked for so.
-const fn state(how: How) -> State {
-    let (depth, forces, domains) = match how {
-        How::Shallow => (Depth::Shallow, Forces::AsReset, Domains::Powered),
-        How::ShallowReleased => (Depth::Shallow, Forces::Released, Domains::Powered),
-        How::Deep | How::DeepWordsAlone => (Depth::Deep, Forces::Released, Domains::Powered),
-        How::DeepDomainsDown => (
-            Depth::Deep,
-            Forces::Released,
-            Domains::ModemAndLpPeripheralsDown,
-        ),
+fn state(how: How) -> State {
+    let words = |part| {
+        if with(how, part) {
+            Words::AsVendor
+        } else {
+            Words::AsReset
+        }
     };
     State {
-        depth,
-        forces,
-        domains,
+        depth: if deep(how) {
+            Depth::Deep
+        } else {
+            Depth::Shallow
+        },
+        forces: if with(how, Part::Forces) {
+            Forces::Released
+        } else {
+            Forces::AsReset
+        },
+        domains: if how == How::DeepDomainsDown {
+            Domains::ModemAndLpPeripheralsDown
+        } else {
+            Domains::Powered
+        },
+        modem: words(Part::ModemState),
+        retention: words(Part::Retention),
     }
 }
 
@@ -90,9 +116,10 @@ fn once(sleep: &mut Sleep, length: Counts, late: Counts, how: How) -> (Ended, u3
     let request = SleepRequest {
         wake_at,
         give_up_after: wake_at.after(late),
-        clocks: match how {
-            How::Shallow | How::ShallowReleased => SleepClocks::Running,
-            How::Deep | How::DeepDomainsDown | How::DeepWordsAlone => SleepClocks::Gated,
+        clocks: if deep(how) {
+            SleepClocks::Gated
+        } else {
+            SleepClocks::Running
         },
     };
     if how == How::DeepWordsAlone {

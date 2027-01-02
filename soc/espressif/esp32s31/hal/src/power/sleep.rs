@@ -262,6 +262,15 @@ pub struct State {
     pub depth: Depth,
     pub forces: Forces,
     pub domains: Domains,
+    pub modem: Words,
+    pub retention: Words,
+}
+
+/// Words that the vendor's start writes and a power-on has otherwise.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Words {
+    AsReset,
+    AsVendor,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -400,15 +409,11 @@ impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
         });
     }
 
-    /// The state of the modem awake with the harts asleep, which lies between a sleep and the active one, and how the
-    /// retention runs at each change: the vendor's start writes them, and a power-on leaves the state with every
-    /// clock open and nothing held.
+    /// How the retention runs at each change of state, and by which clocks. None is switched on.
     ///
-    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/pmu_param.c:57-68,143-160,200-210,260-280,313-345`
-    /// (the defaults of the modem's state and of the retention) and
-    /// `components/esp_sleep/port/esp32s31/pmu_sleep.c:297-299,317-323` (the pads and the regulator's code written anew by
-    /// each sleep); HW_S31_VENDOR_SLEEP_WAKES_20270102 (the words as written).
-    fn modem_state(&mut self, lp_pads: PadHold) {
+    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/pmu_param.c:313-345`;
+    /// HW_S31_VENDOR_SLEEP_WAKES_20270102 (the words as written).
+    fn retention(&mut self) {
         let state = &mut self.registers.state;
         state.modify_hp_active_backup(|w| {
             w.set_hp_sleep2active_backup_modem_clk_code(U32::constant::<2>())
@@ -421,6 +426,27 @@ impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
         state.modify_hp_active_backup1_clk(|w| {
             w.set_hp_active_backup_icg_func1_en(u32::MAX);
         });
+        state.modify_hp_modem_backup(|w| {
+            w.set_hp_sleep2modem_backup_modem_clk_code(U32::constant::<1>())
+                .set_hp_sleep2modem_backup_mode(U32::constant::<1>());
+        });
+        state.modify_hp_modem_backup_clk(|w| {
+            w.set_hp_modem_backup_icg_func_en(u32::MAX);
+        });
+        state.modify_hp_modem_backup1_clk(|w| {
+            w.set_hp_modem_backup_icg_func1_en(u32::MAX);
+        });
+    }
+
+    /// The state of the modem awake with the harts asleep, which lies between a sleep and the active one: the vendor's start writes them, and a power-on leaves the state with every
+    /// clock open and nothing held.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/pmu_param.c:57-68,143-160,200-210,260-280`
+    /// (the defaults of the modem's state) and
+    /// `components/esp_sleep/port/esp32s31/pmu_sleep.c:297-299,317-323` (the pads and the regulator's code written anew by
+    /// each sleep); HW_S31_VENDOR_SLEEP_WAKES_20270102 (the words as written).
+    fn modem_state(&mut self, lp_pads: PadHold) {
+        let state = &mut self.registers.state;
         state.modify_hp_modem_icg_hp_func(|w| {
             w.set_hp_modem_dig_icg_func_en(0);
         });
@@ -467,16 +493,6 @@ impl<P: Placement, Q: Placement, T: Placement> Sleep<P, Q, T> {
                 .clear_hp_modem_xpd_apll()
                 .clear_hp_modem_xpd_mpll();
         });
-        state.modify_hp_modem_backup(|w| {
-            w.set_hp_sleep2modem_backup_modem_clk_code(U32::constant::<1>())
-                .set_hp_sleep2modem_backup_mode(U32::constant::<1>());
-        });
-        state.modify_hp_modem_backup_clk(|w| {
-            w.set_hp_modem_backup_icg_func_en(u32::MAX);
-        });
-        state.modify_hp_modem_backup1_clk(|w| {
-            w.set_hp_modem_backup_icg_func1_en(u32::MAX);
-        });
         state.modify_hp_modem_hp_regulator0(|w| {
             w.clear_hp_modem_hp_regulator_slp_connect_en()
                 .clear_hp_modem_hp_regulator_slp_mem_xpd()
@@ -520,6 +536,8 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             depth,
             forces,
             domains,
+            modem,
+            retention,
         } = self.state;
         if forces == Forces::Released {
             self.release();
@@ -534,8 +552,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
             Domains::Powered => PadHold::Released,
             Domains::ModemAndLpPeripheralsDown => PadHold::Held,
         };
-        if deep {
+        if modem == Words::AsVendor {
             self.modem_state(lp_pads);
+        }
+        if retention == Words::AsVendor {
+            self.retention();
         }
         let state = &mut self.registers.state;
         state.modify_hp_sleep_dig_power(|w| {
