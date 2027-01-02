@@ -4,7 +4,7 @@
 //!
 //! ```toml
 //! [package.metadata.open-radio.panic-budget]
-//! runtime = { hal = 2, core = 14, hardware = 6 }
+//! runtime = { soc = 2, core = 14, hardware = 6 }
 //! bootstrap = { core = 3 }
 //! ```
 //!

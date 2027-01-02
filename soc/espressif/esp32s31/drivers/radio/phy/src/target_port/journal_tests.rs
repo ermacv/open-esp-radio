@@ -57,15 +57,11 @@ fn close_and_wake<A: Answers>(log: &mut JournalLog<A>) -> Outcomes {
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     with_sensed_hardware(log, |hardware| {
-        let closed = radio_lifecycle::observe_temperature_with_hal(&timer, hardware, &mut state)
-            .and_then(|()| {
-                radio_lifecycle::execute_rf_close_with_hal::<_>(
-                    &timer,
-                    hardware,
-                    state.record_mut(),
-                )
+        let closed =
+            radio_lifecycle::observe_temperature(&timer, hardware, &mut state).and_then(|()| {
+                radio_lifecycle::execute_rf_close::<_>(&timer, hardware, state.record_mut())
             });
-        let woken = radio_lifecycle::execute_rf_wake_with_hal(
+        let woken = radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -81,7 +77,7 @@ fn wake<A: Answers>(log: &mut JournalLog<A>) {
     let timer = RunCounter::new(log);
     let mut state = PhyState::new(PhyConfig::production());
     let woken = with_sensed_hardware(log, |hardware| {
-        radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -205,7 +201,7 @@ fn the_close_observes_the_temperature_through_its_procedure() {
         |log| {
             let mut state = PhyState::new(PhyConfig::production());
             let observed = on(log, |timer, hardware| {
-                radio_lifecycle::observe_temperature_with_hal(timer, hardware, &mut state)
+                radio_lifecycle::observe_temperature(timer, hardware, &mut state)
             });
             assert!(observed.is_ok());
         },
@@ -284,7 +280,7 @@ fn the_close_s_order_is_the_vendor_s() {
         |log| {
             let mut record = crate::record::PhyRecord::CLEAN;
             let closed = on(log, |timer, hardware| {
-                radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
+                radio_lifecycle::execute_rf_close::<_>(timer, hardware, &mut record)
             });
             assert_eq!(closed, Ok(()));
         },
@@ -436,7 +432,7 @@ fn woken(devices: Devices) -> Result<(), super::PhyFault> {
     let mut log = JournalLog::new(devices);
     let mut state = PhyState::new(PhyConfig::production());
     on(&mut log, |timer, hardware| {
-        radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake(
             timer,
             hardware,
             &mut state,
@@ -496,7 +492,7 @@ fn the_wake_s_second_i2c_stage_puts_its_pairs_on_the_bus() {
     let parameters = state.rf_init_parameter_snapshot();
     let timer = RunCounter::new(&log);
     let woken = with_sensed_hardware(&log, |hardware| {
-        radio_lifecycle::execute_rf_wake_with_hal(
+        radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -583,7 +579,7 @@ fn wake_to_its_ends(
     let log = &*log;
     let timer = RunCounter::new(log);
     let answer = with_sensed_hardware(log, |hardware| {
-        let answer = radio_lifecycle::execute_rf_wake_with_hal(
+        let answer = radio_lifecycle::execute_rf_wake(
             &timer,
             hardware,
             &mut state,
@@ -725,7 +721,7 @@ fn a_close_whose_bus_is_stuck_makes_its_other_writes_and_keeps_the_fault() {
         let mut log = JournalLog::new(devices);
         let mut record = crate::record::PhyRecord::CLEAN;
         let closed = on(&mut log, |timer, hardware| {
-            radio_lifecycle::execute_rf_close_with_hal::<_>(timer, hardware, &mut record)
+            radio_lifecycle::execute_rf_close::<_>(timer, hardware, &mut record)
         });
         (closed, record, off_the_bus(&log))
     };

@@ -308,7 +308,7 @@ pub fn render_sequence(
         doc(
             body,
             &format!(
-                "Write the vendor's whole-word image `0x{:08x}`, undeclared bits included: one step of `{}`, which the HAL orders",
+                "Write the vendor's whole-word image `0x{:08x}`, undeclared bits included: one step of `{}`, which the block's code orders",
                 step.value, sequence.name
             ),
             &step.register,

@@ -44,7 +44,7 @@ fn test_support_breaches(
     let entries = dependency_entries(manifest, workspace);
     for (alias, package, _) in &entries {
         // A host tool reaches no image: it takes test support as a normal
-        // dependency (`tools/vendor/run` runs the HAL's models).
+        // dependency (`tools/vendor/run` runs the root's models).
         if !matches!(
             role_of_package(package),
             Some(Role::TestSupport | Role::ChipModels | Role::BlockModel | Role::UnitModel)
@@ -461,7 +461,7 @@ fn features_reaching(
     }
 }
 
-/// The HAL's `test-support` feature is the door of its host constructors,
+/// The root's `test-support` feature is the door of its host constructors,
 /// `RadioAccess::modelled` among them, which make what only an
 /// operation on the hardware may make. No normal or build dependency of
 /// any package turns it on, directly or through a feature of its own that
@@ -473,18 +473,18 @@ fn features_reaching(
 /// ([`reaches_the_image`]).
 #[test]
 fn the_hals_host_constructors_are_reached_only_by_tests() {
-    const HAL: &str = "oer-soc-espressif-esp32s31-root";
+    const ROOT: &str = "oer-soc-espressif-esp32s31-root";
     const FEATURE: &str = "test-support";
     let root = root();
     let image = ImageTarget::of(&root);
     let workspace = read_toml(&root.join("Cargo.toml"));
     let workspace = &workspace["workspace"];
     let packages = packages(&root);
-    let reaching = features_reaching(&packages, (HAL, FEATURE));
+    let reaching = features_reaching(&packages, (ROOT, FEATURE));
     let mut found = Vec::new();
     let mut tests = 0;
     for (path, manifest) in &packages {
-        // A host tool runs the HAL's models on the host and reaches no
+        // A host tool runs the root's models on the host and reaches no
         // image (`tools/vendor/run`).
         let tool = role(path) == Some(Role::Tool);
         for (package, feature) in &reaching {
@@ -510,17 +510,17 @@ fn the_hals_host_constructors_are_reached_only_by_tests() {
                     !defaults.is_some_and(|defaults| defaults
                         .iter()
                         .any(|f| f.as_str() == Some(feature.as_str()))),
-                    "{package} turns {feature}, which reaches the HAL's {FEATURE}, on by default"
+                    "{package} turns {feature}, which reaches the root's {FEATURE}, on by default"
                 );
             }
         }
     }
     found.sort();
     found.dedup();
-    assert!(tests > 0, "no test turns the HAL's host constructors on");
+    assert!(tests > 0, "no test turns the root's host constructors on");
     assert!(
         found.is_empty(),
-        "a product reaches the HAL's host constructors: {found:?}"
+        "a product reaches the root's host constructors: {found:?}"
     );
 }
 

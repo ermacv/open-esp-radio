@@ -173,11 +173,11 @@ enum Comparison {
     /// against our `dcode` after our registration.
     Dcode,
     /// The library's `phy_close_rf` run from the memory the registration
-    /// left, against our `execute_rf_close_with_hal` after our
+    /// left, against our `execute_rf_close` after our
     /// registration.
     Close,
     /// The library's `phy_wakeup_init` after its `phy_close_rf`, from the
-    /// registration's memory, against our `execute_rf_wake_with_hal` after
+    /// registration's memory, against our `execute_rf_wake` after
     /// our registration and our close.
     Wake,
     /// The library's `phy_chip_set_chan` from the registration's memory,

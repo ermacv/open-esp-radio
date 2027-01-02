@@ -3,7 +3,7 @@
 //!
 //! - a fixed image marked `whole-word` (the vendor's store of a whole word,
 //!   undeclared and read-only bits included), and each step of a fixed
-//!   sequence, one method per image; the HAL orders the steps;
+//!   sequence, one method per image; the block's code orders the steps;
 //! - a fixed image acknowledging write-one-to-clear events with its proof:
 //!   the enable word it masks first (`masks`) or the event the caller
 //!   consumed (`consumed-event`);
@@ -16,7 +16,7 @@
 //!   reference's image into a fresh read;
 //!
 //! Every other write is a sequence of field accessors and belongs to the
-//! HAL: the policy keeps no record of it. A fixed image of none of the forms
+//! block's code: the policy keeps no record of it. A fixed image of none of the forms
 //! above renders nothing and is refused; the loader refuses the other
 //! kinds' such records, or their types cannot write them.
 

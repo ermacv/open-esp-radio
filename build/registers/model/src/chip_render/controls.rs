@@ -4,7 +4,7 @@
 //!
 //! A link is a fact (which field gates or resets which instance), so its
 //! setter is generated beside the field accessors; when and in which order
-//! a gate opens or a reset is asserted is HAL logic. A control field
+//! a gate opens or a reset is asserted is the block's logic. A control field
 //! several instances share (`[[shared-controls]]`) gets one setter named
 //! after the shared control, never one per user, so no user's name hides
 //! that the bit is also another's. Mux links get none.

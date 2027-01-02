@@ -140,7 +140,7 @@ sources = ["IDF_TIMG_REG_H"]
 Hardware pointer and complete value-domain facts belong to the field in its
 block type; the ownership policy carries no second encoding, value list or
 domain. A domain narrower than an entire field's representable range
-remains in the HAL.
+remains with the block's code.
 
 ```toml
 [[registers.fields]]
@@ -284,7 +284,7 @@ description = "Bytes per cache line."
 ```
 
 These positive quantities generate constants in the block type's module.
-HAL derives bounds and wrapping moduli from this geometry.
+The block's code derives bounds and wrapping moduli from this geometry.
 
 Type-local `[[interrupt-pairs]]` state `status`, `clear` and `sources`.
 Both register keys exist and have matching widths and repetition; every
@@ -765,7 +765,7 @@ source establishes such a reset, the owner of its word says so (`CRYPTO_CTRL0`'s
 `soc/espressif/esp32s31/ip/hp-sys-clkrst/block/src/crypto.rs`).
 Known common controls use explicit field links and shared controls.
 Reference counts, module dependency sets, enable/reset order, writers,
-retention and fixed write sequences belong to HAL or PAC policy. In-block
+retention and fixed write sequences belong to the block's code or to the PAC's policy. In-block
 register-clock fields and interrupt status/acknowledgement banks belong to
 the block type.
 
@@ -994,7 +994,7 @@ sources = ["IDF_IEEE802154_ETM"]
 
 Each rendered fixed-register image also exposes `<NAME>_IMAGE: u32` in
 the block type's module, with its sources. The generated method uses that
-constant for its fixed payload; HAL policy can use the same image without
+constant for its fixed payload; the block's code can use the same image without
 reconstructing its lanes. Preserved bits remain outside the fixed payload.
 
 A part selects words of its `instance` by `registers` (element names
@@ -1069,7 +1069,7 @@ Transactions name `INSTANCE.REGISTER` and `INSTANCE.REGISTER.FIELD` of the
 root, a template key for every element (`MODEM_ETM.CH%s_EVENT.ID`), and take
 no `peripheral` or `exposure`. Each renders a method no field accessor
 expresses ("The thin PAC", "Owners, names and policy items"); every other
-write is a sequence of field accessors and belongs to the HAL, which keeps no
+write is a sequence of field accessors and belongs to the block's code, which keeps no
 record of it. The kinds:
 
 | Kind | What it renders |
@@ -1077,7 +1077,7 @@ record of it. The kinds:
 | `interrupt-snapshots` (`status`, optional `events`) | a sample of the status word into an affine token and its acknowledgement |
 | `zero-based-field-writes` (`fields`, `whole-word-bits`) | a write from zero of the fields beside the vendor's fixed ones |
 | `fixed-register-images` | a `whole-word` image, an acknowledgement with its proof (`masks` or `consumed-event`), or a configuration of a readable hardware-updated word without a modify accessor |
-| `fixed-register-sequences` | each step's whole-word image, one method a step; the HAL orders them |
+| `fixed-register-sequences` | each step's whole-word image, one method a step; the block's code orders them |
 | `field-or-modifies` (`field`) | the vendor's OR of a typed reference's image into a fresh read of one pointer field |
 | `vendor-narrowings` (`field`, `value`, `from`, `arithmetic`, `description`) | the vendor's fitting of a number of its own into one field: a setter `name` on the field's register writer |
 
@@ -1411,7 +1411,7 @@ What a write does with the lanes it does not set:
 - **Policy items.** The policy holds only items field accessors cannot
   express, and each renders: `whole-word` fixed images, each step of a
   fixed sequence
-  (one method per image, `<sequence>_<element>`; the HAL orders the
+  (one method per image, `<sequence>_<element>`; the block's code orders the
   steps), an element range (one method named after its sequence that
   stores every element of the range in ascending order through an indexed
   word array of exactly those elements, its order and count from the
@@ -1425,7 +1425,7 @@ What a write does with the lanes it does not set:
   pointer field (a typed reference's image ORed
   into a fresh read).
   Each becomes a method of the part that owns it; every
-  other write is HAL code over the accessors, with no policy record.
+  other write is the block's code over the accessors, with no policy record.
 
 ## Byte-register spaces
 
