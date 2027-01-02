@@ -15,6 +15,7 @@
 
 use oer_portable_machine_mmio::{At, Placement};
 use oer_soc_espressif_esp32s31_pac::{
+    dictionaries::ClockGate,
     hp_sys_clkrst::{HpSysClkrstRadio, modem_conf, modem_ctrl0, modem_ctrl0::RegModemClkEn},
     instances,
 };
@@ -63,7 +64,8 @@ impl<P: Placement> ModemClocks<P> {
     pub fn run_from_pll(&mut self) {
         self.stop_sources();
         self.part.modify_modem_conf(|w| {
-            w.set_modem_clk_source_sel().set_modem_pll_clk_en();
+            w.set_modem_clk_source_sel()
+                .set_modem_pll_clk_en(ClockGate::Enabled);
         });
     }
 
@@ -72,13 +74,15 @@ impl<P: Placement> ModemClocks<P> {
     pub fn run_from_crystal(&mut self) {
         self.stop_sources();
         self.part.modify_modem_conf(|w| {
-            w.clear_modem_clk_source_sel().set_modem_xtal_clk_en();
+            w.clear_modem_clk_source_sel()
+                .set_modem_xtal_clk_en(ClockGate::Enabled);
         });
     }
 
     fn stop_sources(&mut self) {
         self.part.modify_modem_conf(|w| {
-            w.clear_modem_pll_clk_en().clear_modem_xtal_clk_en();
+            w.set_modem_pll_clk_en(ClockGate::Disabled)
+                .set_modem_xtal_clk_en(ClockGate::Disabled);
         });
     }
 

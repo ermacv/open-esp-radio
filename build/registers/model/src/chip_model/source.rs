@@ -37,6 +37,11 @@ pub struct RootFile {
     #[serde(default)]
     pub power_domains: Vec<PowerDomain>,
     #[serde(default)]
+    pub dma_requests: Vec<DmaRequest>,
+    /// The maps of the gates that a sleep leaves open.
+    #[serde(default)]
+    pub sleep_maps: Vec<SleepMap>,
+    #[serde(default)]
     pub interrupts: Vec<Interrupt>,
     pub interrupt_sources: InterruptSources,
     #[serde(default)]
@@ -160,6 +165,59 @@ pub struct PowerDomain {
     #[serde(default)]
     pub after: Vec<String>,
     pub sources: Vec<String>,
+}
+
+/// What a DMA controller's channel is bound to by a number.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct DmaRequest {
+    pub controller: String,
+    pub number: u16,
+    /// The one way in which the number means this, where it means another in the other way.
+    #[serde(default)]
+    pub direction: Option<Direction>,
+    pub instance: String,
+    /// What of the instance asks, where more than one does.
+    #[serde(default)]
+    pub part: Option<String>,
+    /// Why the number may be another.
+    #[serde(default)]
+    pub doubt: Option<String>,
+    pub sources: Vec<String>,
+}
+
+/// The way of a DMA channel, as the controller sees it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd)]
+#[serde(rename_all = "kebab-case")]
+pub enum Direction {
+    /// From the peripheral into the memory.
+    In,
+    /// Out of the memory to the peripheral.
+    Out,
+}
+
+/// A map of the power unit's with a bit for each gate that it holds open in a sleep.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SleepMap {
+    pub name: String,
+    /// The fields that hold the map, its lowest bits first.
+    pub fields: Vec<String>,
+    pub gates: Vec<SleepGate>,
+    pub sources: Vec<String>,
+}
+
+/// A bit of a sleep's map. Every bit of a map has a row from 0 on.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SleepGate {
+    pub bit: u8,
+    pub name: String,
+    /// Whose clock it is, or what was searched.
+    pub of: Joined<String>,
+    /// Why the number may be another.
+    #[serde(default)]
+    pub doubt: Option<String>,
 }
 
 /// An instance's place in a power domain.

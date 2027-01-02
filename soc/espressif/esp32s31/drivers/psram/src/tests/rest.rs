@@ -51,7 +51,7 @@ pub(super) fn stands(block: &BlockWords<'_>, write: &Write, asleep: bool) -> Vec
     if write.region == regions::hp_alive_sys::REGION {
         let gates = HpAliveSysPllClock::host(&mut words).unwrap();
         return std::vec![Moved::PllGate(
-            gates.read_hp_clk_ctrl().hp_mpll_500m_clk_en()
+            gates.read_hp_clk_ctrl().hp_mpll_500m_clk_en() == ClockGate::Enabled
         )];
     }
     if write.region == regions::hp_sys_clkrst::REGION {

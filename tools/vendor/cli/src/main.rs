@@ -27,6 +27,7 @@ use clap::{Parser, Subcommand};
 mod copies;
 mod interrupts;
 mod lineage;
+mod peripherals;
 mod phy_archive;
 use oer_build_repository_checkout::Checkout;
 
@@ -107,6 +108,13 @@ enum Check {
         #[arg(long)]
         chip: String,
     },
+    /// Check the tree of the chip's peripherals against the vendor's pinned lists: every base,
+    /// every request to a DMA controller, every gate of a sleep's maps; fetches the pins first
+    /// when one is missing.
+    Peripherals {
+        #[arg(long)]
+        chip: String,
+    },
     /// Check that every vendor function production and the register model
     /// cite is registered with its reviewed, still pinned code; fetches the
     /// pins first when one is missing. Every verified chip without `--chip`.
@@ -170,6 +178,10 @@ fn run(parent: oer_os_process::Parent) -> Result<ExitCode> {
             Check::Interrupts { chip } => {
                 fetched(parent, &ctx, &chip)?;
                 interrupts::check(&ctx.root, &chip)?;
+            }
+            Check::Peripherals { chip } => {
+                fetched(parent, &ctx, &chip)?;
+                peripherals::check(&ctx.root, &chip)?;
             }
             Check::Provenance { chip: Some(chip) } => provenance(parent, &ctx, &chip)?,
             Check::Provenance { chip: None } => {

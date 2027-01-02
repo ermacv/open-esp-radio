@@ -6,6 +6,36 @@
 name = "AXI_DMA"
 sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA", "ESP_IDF_4D80C1B2_S31_AXI_DMA_LL"]
 description = "The AXI general-purpose DMA controller: channel 0's IN (peripheral to memory) and OUT (memory to peripheral) halves and the controller's memory ranges and clock."
+[[interrupt-outputs]]
+name = "IN_CH0"
+description = "The line of IN_CH0 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L67"]
+
+[[interrupt-outputs]]
+name = "IN_CH1"
+description = "The line of IN_CH1 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L68"]
+
+[[interrupt-outputs]]
+name = "IN_CH2"
+description = "The line of IN_CH2 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L69"]
+
+[[interrupt-outputs]]
+name = "OUT_CH0"
+description = "The line of OUT_CH0 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L70"]
+
+[[interrupt-outputs]]
+name = "OUT_CH1"
+description = "The line of OUT_CH1 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L71"]
+
+[[interrupt-outputs]]
+name = "OUT_CH2"
+description = "The line of OUT_CH2 by the vendor's name of the source."
+sources = ["ESP_IDF_4D59230D_SOC_ESP32S31_INCLUDE_SOC_INTERRUPTS_H_L72"]
+
 [review]
 sources = ["ESP_IDF_4D80C1B2_S31_AXI_DMA"]
 provenance = "imported"

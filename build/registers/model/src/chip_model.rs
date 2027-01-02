@@ -45,9 +45,10 @@ pub use error::{Error, ErrorKind};
 pub use joined::{Absent, Block, Feed, Joined};
 pub use source::{
     AddressRange, AddressView, AnalogInstance, AnalogSpace, Bus, ClockSource, CommandPortInstance,
-    CommandPortSpace, Condition, Control, Extent, GateGroup, Instance, InstanceFile, Interrupt,
-    InterruptSources, LayoutPlacement, Membership, Mux, PowerDomain, RamRegion, RamRegionRow,
-    RegionOrigin, RootFile, SharedControl, UnboundInterrupt,
+    CommandPortSpace, Condition, Control, Direction, DmaRequest, Extent, GateGroup, Instance,
+    InstanceFile, Interrupt, InterruptSources, LayoutPlacement, Membership, Mux, PowerDomain,
+    RamRegion, RamRegionRow, RegionOrigin, RootFile, SharedControl, SleepGate, SleepMap,
+    UnboundInterrupt,
 };
 
 /// Where an expanded register is.
@@ -305,6 +306,14 @@ impl ChipModel {
 
     pub fn power_domains(&self) -> &[PowerDomain] {
         &self.root.power_domains
+    }
+
+    pub fn dma_requests(&self) -> &[DmaRequest] {
+        &self.root.dma_requests
+    }
+
+    pub fn sleep_maps(&self) -> &[SleepMap] {
+        &self.root.sleep_maps
     }
 
     pub fn interrupts(&self) -> &[Interrupt] {

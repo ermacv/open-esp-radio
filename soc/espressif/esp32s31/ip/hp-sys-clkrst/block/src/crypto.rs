@@ -202,19 +202,19 @@ impl<P: Placement> CryptoClocks<P> {
             }
         };
         word.modify_crypto_ctrl0(|w| {
-            w.set_reg_crypto_sys_clk_en();
+            w.set_reg_crypto_sys_clk_en(ClockGate::Enabled);
         });
         word.modify_crypto_ctrl0(|w| {
-            w.set_reg_crypto_sec_clk_en();
+            w.set_reg_crypto_sec_clk_en(ClockGate::Enabled);
         });
         word.modify_crypto_ctrl0(|w| {
             w.set_reg_crypto_clk_src_sel(code);
         });
         word.modify_crypto_ctrl0(|w| {
-            w.clear_reg_crypto_rst_en();
-            w.clear_reg_crypto_ds_rst_en();
-            w.clear_reg_crypto_hmac_rst_en();
-            w.clear_reg_crypto_ecdsa_rst_en();
+            w.set_reg_crypto_rst_en(Reset::Released);
+            w.set_reg_crypto_ds_rst_en(Reset::Released);
+            w.set_reg_crypto_hmac_rst_en(Reset::Released);
+            w.set_reg_crypto_ecdsa_rst_en(Reset::Released);
         });
         CryptoClocksOn {
             group: self,
@@ -249,10 +249,10 @@ impl<P: Placement> Drop for CryptoClocksOn<'_, P> {
             w.set_reg_crypto_clk_src_sel(crypto_ctrl0::RegCryptoClkSrcSel::Xtal);
         });
         word.modify_crypto_ctrl0(|w| {
-            w.clear_reg_crypto_sys_clk_en();
+            w.set_reg_crypto_sys_clk_en(ClockGate::Disabled);
         });
         word.modify_crypto_ctrl0(|w| {
-            w.clear_reg_crypto_sec_clk_en();
+            w.set_reg_crypto_sec_clk_en(ClockGate::Disabled);
         });
         match self.source {
             CryptoSource::Crystal => {}
