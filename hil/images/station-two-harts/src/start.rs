@@ -204,7 +204,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let station::Parts {
         session,
         controller,
-        mut controller_ends,
+        controller_ends,
         curve,
         handles,
         secrets,
@@ -248,7 +248,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let lines = chip.software_interrupts;
     pinned!(curves = curve.run(clocks.ecc, curve_timer));
     match runs(
-        (session, (controller, &mut controller_ends), curves),
+        (session, (controller, controller_ends), curves),
         (
             &mut engines,
             &mut Watched {

@@ -181,7 +181,10 @@ pub type Profile = ApProfile<CLIENTS>;
 
 /// All that the radio has in memory that a cache may stand before, in one static of the image's. `ENGINE` is
 /// [`engine_octets`].
-pub struct Places<T: Table, const ENGINE: usize> {
+pub struct Places<T: Table, const ENGINE: usize, const PORT: usize> {
+    level: MaybeUninit<Start<T, ENGINE, PORT>>,
+    controller_ends: MaybeUninit<ControllerEnds>,
+    controller_at_rest: MaybeUninit<ControllerAtRest<T>>,
     radio: RadioPlaces<T>,
     net: NetPlaces<T>,
     engine: Ground<ENGINE>,
@@ -207,10 +210,13 @@ pub struct Places<T: Table, const ENGINE: usize> {
     controller: Ground<CONTROLLER>,
 }
 
-impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
+impl<T: Table, const ENGINE: usize, const PORT: usize> Places<T, ENGINE, PORT> {
     /// The places, empty.
     pub const fn new() -> Self {
         Self {
+            level: MaybeUninit::uninit(),
+            controller_ends: MaybeUninit::uninit(),
+            controller_at_rest: MaybeUninit::uninit(),
             radio: RadioPlaces::new(),
             net: NetPlaces::new(),
             engine: zeroed(),
@@ -235,7 +241,7 @@ impl<T: Table, const ENGINE: usize> Places<T, ENGINE> {
     }
 }
 
-impl<T: Table, const ENGINE: usize> Default for Places<T, ENGINE> {
+impl<T: Table, const ENGINE: usize, const PORT: usize> Default for Places<T, ENGINE, PORT> {
     fn default() -> Self {
         Self::new()
     }
@@ -336,10 +342,11 @@ pub type Nets<T> = &'static mut NetPort<T>;
 /// The radio, put together: each part for its task.
 pub struct Made<T: Table, const ENGINE: usize, const PORT: usize> {
     /// For [`data_level`].
-    pub level: Start<T, ENGINE, PORT>,
+    pub level: Occupied<'static, Start<T, ENGINE, PORT>>,
     pub session: Session<T>,
     pub controller: Controller<T>,
-    pub controller_ends: ControllerEnds,
+    /// In its place, which the controller's future borrows.
+    pub controller_ends: &'static mut ControllerEnds,
     /// The questions for the curve's engine, for [`curve`](crate::curve).
     pub curve: CurveAnswers,
     /// What the application has of its role.
@@ -361,8 +368,11 @@ pub struct ControllerEnds {
     stops: RadioStopAnswers<'static>,
 }
 
-/// The controller's side.
-pub struct Controller<T: Table> {
+/// The controller's side, in its place.
+pub struct Controller<T: Table>(Occupied<'static, ControllerAtRest<T>>);
+
+/// What the controller's future is made of.
+struct ControllerAtRest<T: Table> {
     rest: AtRest<'static, AccessPoint, CLIENTS>,
     secrets: (secret::Answers<'static>, secret::Curve<'static>),
     making: &'static mut MaybeUninit<secret::Making<'static>>,
@@ -412,7 +422,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         queries: of_queries,
         watches: of_watches,
     }: LaneRights,
-    places: &'static mut Places<T, ENGINE>,
+    places: &'static mut Places<T, ENGINE, PORT>,
     uncached: Uncached<T, PORT>,
     dma: Dma,
     found: Found,
@@ -444,6 +454,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
         stops,
     } = laid(
         &mut places.radio,
+        &mut places.level,
         Laying {
             uncached,
             engine: &mut places.engine,
@@ -491,7 +502,7 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
     Made {
         level,
         session,
-        controller_ends: ControllerEnds {
+        controller_ends: places.controller_ends.write(ControllerEnds {
             ends: Ends {
                 radio: radio::ControllerEnd {
                     commands: lane.send,
@@ -507,26 +518,29 @@ pub fn place<T: Table, const ENGINE: usize, const PORT: usize>(
             },
             answers,
             stops,
-        },
-        controller: Controller {
-            rest: AtRest {
-                radio: RadioTickets::of(lane.tickets),
-                access_point: permits,
-                under_the_port,
+        }),
+        controller: Controller(Occupied::fill(
+            &mut places.controller_at_rest,
+            ControllerAtRest {
+                rest: AtRest {
+                    radio: RadioTickets::of(lane.tickets),
+                    access_point: permits,
+                    under_the_port,
+                },
+                secrets: (secret_answers, ask_token),
+                making,
+                book: &mut places.told,
+                grounds: Grounds {
+                    arbiter: &mut places.arbiter,
+                    machine: &mut places.machine,
+                    controller: &mut places.controller,
+                },
+                told,
+                level: notify(),
+                settings,
+                address: identity.addresses.access_point(),
             },
-            secrets: (secret_answers, ask_token),
-            making,
-            book: &mut places.told,
-            grounds: Grounds {
-                arbiter: &mut places.arbiter,
-                machine: &mut places.machine,
-                controller: &mut places.controller,
-            },
-            told,
-            level: notify(),
-            settings,
-            address: identity.addresses.access_point(),
-        },
+        )),
         curve: (curve, (token, ())),
         handles,
         secrets,
@@ -550,7 +564,8 @@ impl<T: Table> Controller<T> {
         random: &mut impl RandomSource,
         timer: &impl Timer,
     ) -> impl Future<Output = ()> {
-        let Self {
+        let (at_rest, _place) = self.0.vacate();
+        let ControllerAtRest {
             rest,
             secrets,
             making,
@@ -560,7 +575,7 @@ impl<T: Table> Controller<T> {
             level,
             settings,
             address,
-        } = self;
+        } = at_rest;
         async move {
             let drops = &mut ();
             let policies = Policies {
