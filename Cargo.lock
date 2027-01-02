@@ -1643,6 +1643,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-build-image-path"
+version = "0.1.0"
+dependencies = [
+ "oer-host-os-files",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "oer-build-image-radio"
 version = "0.1.0"
 dependencies = [
@@ -5741,6 +5751,7 @@ dependencies = [
  "oer-build-chip-facts",
  "oer-build-chip-profile",
  "oer-build-image-build",
+ "oer-build-image-path",
  "oer-build-image-report",
  "oer-build-repository-checkout",
  "oer-build-repository-toolchain",

@@ -20,6 +20,7 @@ oer-analysis-riscv-execute = { path = "../../../../analysis/riscv-execute" }
 oer-build-chip-facts = { path = "../../../../build/chip/facts" }
 oer-build-chip-profile = { path = "../../../../build/chip/profile" }
 oer-build-image-build = { path = "../../../../build/image/build" }
+oer-build-image-path = { path = "../../../../build/image/path" }
 oer-build-image-report = { path = "../../../../build/image/report" }
 oer-build-repository-checkout = { path = "../../../../build/repository/checkout" }
 oer-build-repository-toolchain = { path = "../../../../build/repository/toolchain" }

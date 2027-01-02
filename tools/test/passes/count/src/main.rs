@@ -30,12 +30,14 @@ mod lease;
 mod names;
 mod never;
 mod nightly;
+mod path;
 mod places;
 mod played;
 mod programs;
 mod radio;
 mod renamed;
 mod report;
+mod run;
 mod scenario;
 mod spread;
 mod stream;
@@ -47,6 +49,9 @@ pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + S
 enum What {
     /// What the cases cost by the merges of main, and which merge moved them.
     History(nightly::Cli),
+    /// What runs for the frames of a program's role, for who makes an image: of a program that is built already, and with
+    /// nothing built.
+    Path(path::Cli),
 }
 
 #[derive(Parser)]
@@ -84,8 +89,13 @@ struct Cli {
 
 fn run(parent: Parent, cli: &Cli) -> Result<()> {
     let root = oer_build_repository_checkout::built_root();
-    if let Some(What::History(history)) = &cli.what {
-        return nightly::run(parent, &root, history);
+    match &cli.what {
+        Some(What::History(history)) => return nightly::run(parent, &root, history),
+        Some(What::Path(asked)) => {
+            print!("{}", path::run(&root, asked)?);
+            return Ok(());
+        }
+        None => {}
     }
     let asked = Asked {
         program: cli.program.as_deref(),

@@ -10,7 +10,7 @@ use crate::places::Places;
 use crate::programs::Program;
 use crate::scenario::Scenario;
 use crate::words::Words;
-use crate::{Result, build, count, image, names, never, programs, radio, spread};
+use crate::{Result, build, count, image, names, never, programs, radio, run, spread};
 
 /// How the words of a checkout are read.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,12 +51,12 @@ pub(crate) struct Counted {
 /// A program that is built and read, and those of its cases that are counted.
 pub(crate) struct Ready {
     name: String,
-    image: image::Image,
-    misaligned: oer_build_chip_facts::MisalignedAccess,
+    pub(crate) image: image::Image,
+    pub(crate) misaligned: oer_build_chip_facts::MisalignedAccess,
     bus: programs::Bus,
     words: Arc<Words>,
     /// The packages that stand around what is counted.
-    around: Vec<String>,
+    pub(crate) around: Vec<String>,
     /// By their places among the image's.
     cases: Vec<usize>,
 }
@@ -81,7 +81,7 @@ pub(crate) fn ready(parent: Parent, root: &Path, asked: &Asked<'_>) -> Result<Op
     };
     let programs: Vec<_> = wanted.iter().zip(built).collect();
     let ready = spread::spread(&programs, spread::cores(), |(of, built)| {
-        read(root, of, built, asked).map_err(|error| format!("{}: {error}", of.name))
+        with_words(root, of, built, asked).map_err(|error| format!("{}: {error}", of.name))
     })?;
     Ok(Some(
         ready.into_iter().collect::<std::result::Result<_, _>>()?,
@@ -89,7 +89,12 @@ pub(crate) fn ready(parent: Parent, root: &Path, asked: &Asked<'_>) -> Result<Op
 }
 
 /// The program `of`, `built`, with the words of the checkout at `root`, and those of its cases that are `asked` for.
-fn read(root: &Path, of: &Program, built: &build::Built, asked: &Asked<'_>) -> Result<Ready> {
+pub(crate) fn with_words(
+    root: &Path,
+    of: &Program,
+    built: &build::Built,
+    asked: &Asked<'_>,
+) -> Result<Ready> {
     let words = Arc::new(match &of.words {
         Some(named) => match asked.words {
             Read::Whole => Words::read(root, named)?,
@@ -204,7 +209,7 @@ pub(crate) fn cases(checkouts: &[&[Ready]]) -> Result<Vec<Counted>> {
                 ..counted
             })
             .map_err(|error| {
-                let is_left_out = error.is::<count::LeftOut>();
+                let is_left_out = error.is::<run::LeftOut>();
                 (is_left_out, format!("{}: {error}", case.name))
             })
     })?;
