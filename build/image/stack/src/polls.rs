@@ -405,7 +405,7 @@ struct Whole {
     forward: Graph,
     backward: Graph,
     start: Address<Image>,
-    /// Every jump of the function is known by its targets, so no way in is missing.
+    /// Every jump of the function is known by its targets or leaves it, so no way in is missing.
     closed: bool,
 }
 
@@ -1059,8 +1059,8 @@ fn turns(
 
 /// The loads of the function at `start` of `bytes`, whose graph is `edges`, that read one
 /// address at every turn of a loop past no store, call, fence or `wfi`; `addresses` is what
-/// the value analysis knows of each load, and `closed` whether it knows where each of the
-/// function's jumps goes.
+/// the value analysis knows of each load, and `closed` whether no jump leads into the function but by
+/// `edges`.
 pub(crate) fn polls(
     bytes: &[u8],
     start: Address<Image>,

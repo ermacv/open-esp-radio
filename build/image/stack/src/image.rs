@@ -271,6 +271,9 @@ pub(crate) struct Observation {
     pub edges: Vec<(Address<Image>, Address<Image>)>,
     /// Whether each jump inside the function is among [`Self::edges`] by all its targets.
     pub jumps_known: bool,
+    /// As [`Self::jumps_known`], but for jumps through a register of which the analysis knows nothing ([`OpenGraph::exits`]):
+    /// whether one leads into the function is the image's to say.
+    pub jumps_known_or_blind: bool,
     pub(crate) open_graph: OpenGraph,
 }
 
@@ -317,6 +320,11 @@ pub(crate) struct OpenGraph {
 impl OpenGraph {
     pub(crate) fn closed(&self) -> bool {
         !self.whole && self.sites.is_empty()
+    }
+
+    /// Whether all that opens the graph is jumps through a register whose targets are not known.
+    pub(crate) fn exits(&self) -> bool {
+        !self.whole && self.sites.values().all(|&eligible| eligible)
     }
 
     fn record(&mut self, record: &FunctionRecord) {
@@ -663,9 +671,10 @@ pub(crate) fn observing<R>(
         let dynamic = observer
             .dynamic
             .is_some_and(|first| !hands_back(code, function.address, first, set));
-        let jumps_known = summary.coverage.decoding
-            && observer.open_graph.closed()
+        let jumps_known_or_blind = summary.coverage.decoding
+            && observer.open_graph.exits()
             && observer.unexpanded.is_empty();
+        let jumps_known = jumps_known_or_blind && observer.open_graph.closed();
         let complete = jumps_known && !dynamic && !observer.expression_limited;
         let depth = (!dynamic)
             .then(|| Offset::of_field("deepest sp", observer.deepest.unsigned_abs()))
@@ -688,6 +697,7 @@ pub(crate) fn observing<R>(
             loads: observer.loads,
             predecessors: observer.predecessors,
             jumps_known,
+            jumps_known_or_blind,
             edges: {
                 let mut edges = observer.edges;
                 edges.sort_unstable();
