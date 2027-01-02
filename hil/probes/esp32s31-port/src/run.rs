@@ -403,6 +403,10 @@ async fn live<'id, 'w>(
                                 window.busy = measured_word(bank.wrapping_add(4));
                             }
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(windows)))
+                        } else if asked >> 24 == 0xf5 {
+                            Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(sounds(
+                                asked,
+                            ))))
                         } else if asked >> 24 == 0xf6 {
                             Reply::Host(Answer::ChannelWatched(ChannelWatched::Watched(statuses(
                                 asked,
@@ -1859,6 +1863,39 @@ fn colors() -> [service::Window; service::WINDOWS] {
 /// contention; 2, how many starts are free; 3, the steps begin anew; 4, two steps from the pair named on; 5, a timer of MU EDCA:
 /// its queue in 17:16, eight time units a step in 7:0, the AIFSN in 11:8, a reset in 12, its enable in 13; 6, the timers and
 /// the queues' words.
+/// MEASURE (tasks/766, 89): what stands behind every chain from here on, in 15:0 with 16 set. What was told of the last:
+/// how many were published and how many stood; the control word as it is and with 31:30 taken back; and the queue's words.
+fn sounds(asked: u32) -> [service::Window; service::WINDOWS] {
+    use core::sync::atomic::Ordering::SeqCst;
+    use oer_ip_espressif_wifi_mac_block::NDP;
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    const CONTROL: usize = 0x2010_4d20;
+    let mut told = [service::Window::default(); service::WINDOWS];
+    let [armed, went, stood] = &NDP;
+    armed.store(0, SeqCst);
+    let was = measured_word(CONTROL);
+    measure_word(CONTROL, was & !(3 << 30));
+    let words = [
+        went.swap(0, SeqCst),
+        stood.swap(0, SeqCst),
+        was,
+        measured_word(CONTROL),
+        measured_word(0x2010_4cb0),
+        measured_word(0x2010_4cb4),
+    ];
+    let near = [0x2010_4d14_usize, 0x2010_4d18, 0x2010_4d1c];
+    let vector = (0x2010_526c_usize..0x2010_52bc).step_by(4);
+    let mut all = words
+        .into_iter()
+        .chain(near.into_iter().chain(vector).map(measured_word));
+    for window in &mut told {
+        window.lasted = all.next().unwrap_or(0);
+        window.busy = all.next().unwrap_or(0);
+    }
+    armed.store((asked >> 16 & 1) << 31 | asked & 0xffff, SeqCst);
+    told
+}
+
 fn uplink(asked: u32) -> [service::Window; service::WINDOWS] {
     use core::sync::atomic::Ordering::SeqCst;
     use oer_ip_espressif_wifi_mac_block::{ARMED, CONTENDS, FREE, PLACE};

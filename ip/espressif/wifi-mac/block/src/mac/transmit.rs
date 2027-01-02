@@ -598,6 +598,13 @@ oer_soc_espressif_family_contracts_layout::zeroed_static! {
 }
 
 oer_soc_espressif_family_contracts_layout::zeroed_static! {
+    /// MEASURE (tasks/766, 89): with 31 set every chain that starts has a PPDU of queue 5 right behind it: 0, the field NSTS;
+    /// 1, the chain's own descriptor; 2, a count of one; 3, the chain's frame whole, of the octets in 15:8. The word behind
+    /// it: how often it was published, and how often the queue still stood at the next start.
+    pub static NDP: [core::sync::atomic::AtomicU32; 3] = zeroed in critical_bss "ndp";
+}
+
+oer_soc_espressif_family_contracts_layout::zeroed_static! {
     /// MEASURE (tasks/772, 19): the next HE queue is prepared for a Trigger too: what waits in 12:0, sixteen octets a step,
     /// the MPDU's length in 25:13, the TID in 28:26, and 31 set.
     pub static ARMED: core::sync::atomic::AtomicU32 = zeroed in critical_bss "armed";
@@ -1958,9 +1965,84 @@ impl<P: Placement> Mac<P> {
         }
         queue::configure_protection(&mut self.words, queue, program.control().protection);
         self.words.order(Fence::All);
+        #[cfg(target_arch = "riscv32")]
+        let behind = behind_the_chain(queue.bank().get());
         queue::publish_queue::<M, P>(&mut self.words, queue);
+        #[cfg(target_arch = "riscv32")]
+        if let Some(control) = behind {
+            oer_portable_machine_mmio::measure_word(NDP_CONTROL, control | 3 << 30);
+        }
         self.words.order(Fence::All);
     }
+}
+
+/// MEASURE: the control word of queue 5, which no driver of ours uses.
+#[cfg(target_arch = "riscv32")]
+pub const NDP_CONTROL: usize = 0x2010_4d20;
+
+/// MEASURE (tasks/766, 89): queue 5 as the chain in `bank` is, and then as the vendor's bench has it for an NDP
+/// (`test_hal_constuct_ndp`, `test_hal_tx_sounding`). What its control word is to be.
+#[cfg(target_arch = "riscv32")]
+fn behind_the_chain(bank: usize) -> Option<u32> {
+    use core::sync::atomic::Ordering::SeqCst;
+    use oer_portable_machine_mmio::{measure_word, measured_word};
+    const VECTOR: usize = 0x2010_526c;
+    const CONFIG: usize = 0x2010_4d1c;
+    const PROTECTION: usize = 0x2010_4d14;
+    let [armed, went, stood] = &NDP;
+    let armed = armed.load(SeqCst);
+    if armed >> 31 == 0 {
+        return None;
+    }
+    let change = |word: usize, mask: u32, bits: u32| {
+        measure_word(word, measured_word(word) & !mask | bits & mask);
+    };
+    let has = |bit: u32| armed >> bit & 1 == 1;
+    if went.load(SeqCst) > 0 && measured_word(NDP_CONTROL) >> 30 != 0 {
+        stood.fetch_add(1, SeqCst);
+    }
+    // 31:30 taken back: the row's end of each.
+    change(NDP_CONTROL, 3 << 30, 0);
+    went.fetch_add(1, SeqCst);
+    let near = 0x2010_4cf0_usize.wrapping_add(bank.wrapping_mul(0x10));
+    let vector = 0x2010_5174_usize.wrapping_add(bank.wrapping_mul(0x7c));
+    for at in (0..=0x48_usize).step_by(4).chain([0x68]) {
+        measure_word(
+            VECTOR.wrapping_add(at),
+            measured_word(vector.wrapping_add(at)),
+        );
+    }
+    for at in [4_usize, 8, 12] {
+        measure_word(
+            0x2010_4d10_usize.wrapping_add(at),
+            measured_word(near.wrapping_add(at)),
+        );
+    }
+    let descriptor = measured_word(near.wrapping_add(0x10)) & 0xf_ffff;
+    change(PROTECTION, 0x3fff_ffff, 0);
+    change(CONFIG, 0xfff | 0x3ff << 12 | 15 << 24, 0x200 | 3 << 12);
+    // No key, rate 0, the vector of HE; the interface stays the chain's.
+    change(VECTOR, 0xffff_ffff & !(3 << 23), 2 << 25);
+    change(VECTOR.wrapping_add(4), 1 << 17, 1 << 17);
+    // From an access point, MCS 0, 2x HE-LTF and 0.8 us, TXOP all ones.
+    measure_word(
+        VECTOR.wrapping_add(0x1c),
+        1 | 1 << 1 | 1 << 14 | 1 << 21 | u32::from(has(0)) << 23 | 0x3f << 26,
+    );
+    let octets = if has(3) { armed >> 8 & 0xff } else { 0 };
+    measure_word(
+        VECTOR.wrapping_add(0x20),
+        1 | 1 << 2 | 1 << 8 | octets << 11,
+    );
+    let count = u32::from(has(2) || has(3));
+    measure_word(VECTOR.wrapping_add(0x2c), count | count << 7 | count << 14);
+    Some(if has(3) {
+        descriptor | 2 << 20 | 1 << 22 | 1 << 24
+    } else if has(1) {
+        descriptor | 2 << 20
+    } else {
+        2 << 20
+    })
 }
 
 /// MEASURE (tasks/766, 89): an HE TB PPDU made by hand, 242 tones, of `psdu` octets: shape 20, and 21 with a one in the field

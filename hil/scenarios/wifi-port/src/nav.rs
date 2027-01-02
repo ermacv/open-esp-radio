@@ -136,6 +136,32 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             run: what_stays,
         },
         Case {
+            name: "one-ndp",
+            within: Duration::from_secs(400),
+            run: |cx| sounded(cx, 1, &[("00-alone", 0), ("01-recipe", 1 << 16 | 1)]),
+        },
+        Case {
+            name: "five-ndps",
+            within: Duration::from_secs(400),
+            run: |cx| {
+                sounded(
+                    cx,
+                    50,
+                    &[
+                        ("00-alone", 0),
+                        ("01-whole", 1 << 16 | 29 << 8 | 8),
+                        ("02-recipe", 1 << 16 | 1),
+                        ("03-one-stream", 1 << 16),
+                        ("04-with-a-descriptor", 1 << 16 | 2 | 1),
+                        ("05-with-a-count", 1 << 16 | 4 | 1),
+                        ("06-alone", 0),
+                        ("07-recipe", 1 << 16 | 1),
+                        ("08-whole", 1 << 16 | 29 << 8 | 8),
+                    ],
+                )
+            },
+        },
+        Case {
             name: "by-hand",
             within: Duration::from_secs(400),
             run: by_hand,
@@ -2973,6 +2999,74 @@ fn what_stays(cx: &mut Cx<'_>) -> Result<(), Failure> {
         );
     }
     Ok(())
+}
+
+/// MEASURE (tasks/766, 89): an NDP by the whole recipe of the vendor's bench behind each of `times` announcements to the third
+/// board, which is a station here: nobody is the access point.
+fn sounded(cx: &mut Cx<'_>, times: u8, rows: &[(&str, u32)]) -> Result<(), Failure> {
+    let [sends, _] = STATIONS;
+    boot(cx)?;
+    let third = start(cx, AP)?.station;
+    let _own = start(cx, sends)?;
+    for (role, peer) in [(AP, Cycle::AP), (sends, third)] {
+        let link = Join {
+            at: 0,
+            peer,
+            protection: Protection::Open,
+            traffic: Traffic::Qos,
+            reserves: Reserves::Nothing,
+        };
+        join(cx, role, link)?;
+    }
+    let installed = cx.device(AP)?.call(
+        Probe {
+            frames: 0,
+            measure: Some(Measure::Count(Some(Cycle::AID))),
+        },
+        STEP,
+    )?;
+    keep(cx, AP, "installed", &format!("{installed:?}"));
+    crate::he::weaker_by(cx, sends, 10)?;
+    // The bench's announcement: two slots, and one more for what is behind it.
+    sets(cx, [asked(1, 2 << 14 | 2)])?;
+    for (name, behind) in rows {
+        let listening = ear::the_laptop_listens(cx, &format!("{name}.pcap"), CHANNEL)?;
+        let _ready = reads(cx, 0xf500_0000 | behind)?;
+        let counted = |cx: &mut Cx<'_>| -> Result<[serde_json::Value; 2], Failure> {
+            let mut pages = [serde_json::Value::Null, serde_json::Value::Null];
+            for (page, place) in [0x380_u32 / 128, 0x500 / 128].into_iter().zip(&mut pages) {
+                let micros = 0xf6e0_0000 | page;
+                *place = serde_json::json!(cx.device(AP)?.call(WatchChannel { micros }, STEP)?);
+            }
+            Ok(pages)
+        };
+        let before = counted(cx)?;
+        let _since = ear_of_the_third(cx)?;
+        let frame = Raw::Announcement {
+            ap: Cycle::AP,
+            to: third,
+            aid: Cycle::AID,
+        };
+        let went = cx.device(sends)?.call(
+            Probe {
+                frames: 0,
+                measure: Some(Measure::Frames(frame, times)),
+            },
+            STEP,
+        )?;
+        let (lasted, busy, ear) = ear_of_the_third(cx)?;
+        let after = counted(cx)?;
+        let words = reads(cx, 0xf500_0000)?;
+        let again = reads(cx, 0xf500_0000)?;
+        ear::heard(listening).map(|_| ())?;
+        let told = serde_json::json!({
+            "went": format!("{went:?}"), "lasted": lasted, "busy": busy, "ear": ear,
+            "words": words, "again": again, "before": before, "after": after,
+        });
+        keep(cx, sends, &format!("ndp/{name}"), &told);
+    }
+    sets(cx, [asked(1, 0)])?;
+    crate::he::weaker_by(cx, sends, 0)
 }
 
 /// Whom the Triggers ahead of a row are to, and what the laptop is told.
