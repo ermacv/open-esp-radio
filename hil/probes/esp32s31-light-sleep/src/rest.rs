@@ -175,6 +175,7 @@ impl Owners {
                     if deep {
                         lent.harts(supply, Harts::Crystal, timer);
                     }
+                    lent.keep_baseband_i2c();
                     let (_, before) = lent.baseband_pll(timer);
                     kept.pll(before, None);
                     for turn in 0..sleep.times {
@@ -278,6 +279,15 @@ impl Lent<'_> {
         if there.is_err() {
             starve(timer);
         }
+    }
+
+    /// The baseband's analog I2C powered in the PMU's active state, to which a wake returns: as the vendor has it, and
+    /// the start of this program has not.
+    fn keep_baseband_i2c(&mut self) {
+        let mut word = self.parts.radio_phy.pmu_active_ck_power.lent();
+        word.modify_hp_active_hp_ck_power(|w| {
+            w.set_hp_active_xpd_bb_i2c();
+        });
     }
 
     /// The 480 MHz PLL calibrated, and how long it took; none where it did not within its wait. The gate of its 160 MHz
