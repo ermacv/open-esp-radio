@@ -36,11 +36,11 @@ use oer_soc_espressif_esp32s31_drivers_radio_ieee80211::{
 use oer_soc_espressif_esp32s31_drivers_radio_phy::registers::PhyRegisters;
 use oer_soc_espressif_esp32s31_drivers_radio_session::parts::split;
 use oer_soc_espressif_esp32s31_drivers_watchdog::{HangReset, Holds, arm_runtime};
-use oer_soc_espressif_esp32s31_hal::system::platform::Port;
 use oer_soc_espressif_esp32s31_hal::system::root::{
     Armed, PlatformParts, ProgramRight, Root, WatchdogParts, Watchdogs,
 };
 use oer_soc_espressif_esp32s31_hal::types::SlowClockPeriod;
+use oer_soc_espressif_esp32s31_platform::Port;
 use oer_soc_espressif_family_drivers_usb_serial_jtag::early::Speaks;
 use oer_soc_espressif_family_interrupt_table::{Entry, Here, Leaves, Table as _, WithPend};
 use oer_soc_espressif_family_platform_runtime::Handoff;
@@ -55,7 +55,7 @@ oer_soc_espressif_family_platform_runtime::entry!(entered, Port);
 type WifiPart = WithPend<MacInterruptEventRegisters, MacRaise<Nobody, Nobody>>;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; radio: 4; }
     // The evaluator enters it where a case says that the MAC interrupts.
     wifi: WifiIrq = WifiPart => wifi_interrupt, with here, line 19, context radio, hart 0, Hardware, words 4;
@@ -239,7 +239,7 @@ async fn runs<T>(
     memory: Memory,
     session: SessionLink<Nobody, ()>,
     mac: ResetMac,
-    cycles: oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter,
+    cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
 ) -> T {
     let Ok(channel) = Channel::ghz2_4(1, WIDTH) else {
         panic!("channel 1");

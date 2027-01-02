@@ -56,6 +56,7 @@ oer-protocols-network-runtime = { path = "../../../../protocols/network/runtime"
 oer-soc-espressif-esp32s31-composition = { path = "../composition" }
 oer-soc-espressif-esp32s31-drivers-radio-clocks = { path = "../drivers/radio/clocks", optional = true }
 oer-soc-espressif-esp32s31-drivers-radio-ieee80211 = { path = "../drivers/radio/ieee80211", optional = true }
+oer-soc-espressif-esp32s31-platform = { path = "../platform" }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }
 oer-soc-espressif-esp32s31-ieee80211 = { path = "../ieee80211", optional = true }
 oer-soc-espressif-family-contracts-layout = { path = "../../family/contracts/layout", optional = true }

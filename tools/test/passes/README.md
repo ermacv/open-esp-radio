@@ -10,7 +10,15 @@ those of both revisions share the cores; the report does not depend on it. CI ru
 pull request that changes what the program is made of, its base beside its
 result, and once a day on `main` beside the images' sizes.
 
-Beside what it prints it writes the same as a page, `target/fw/passes.html`. It begins with
+It prints what a reader wants first, on one screen: under `--against` what moved by a hundredth and more, then the dearest
+frames and prices, what is steep, and where the rest is. `--whole` prints all, as CI does. What it is asked for it prints whole:
+
+| | |
+|---|---|
+| `--case "station, received"` | The cases with these words in their names, each with its steps, its functions and its calls. Where there is none the command fails and tells the names that are near |
+| `--case "station, received" --at 8` | One point of a way that grows, as a case by itself, with the same of it. A number for each axis, as `2,32`; a scenario is played at any number, be it in its list or not, and a way in Rust has the points that it has |
+
+It writes everything as a page, `target/fw/passes.html`. It begins with
 the dearest frames, and under `--against` with the cases that grew most; it has a bar of each
 case's instructions by whose they are, with each subject's owners, and sixty functions of each list. The page of the images,
 `target/fw/index.html`, links it.
@@ -103,7 +111,7 @@ of both` and `of access point of both`; beside the station `clients` are those o
 | `client <k> asks for an address`, `each client …`; `renews its address` | of an access point's server: until the client has it |
 | `peer 1 takes the address back` | the server refuses what it is asked next |
 | `expect the address is leased` | a station was given its address in this go, once |
-| `program reads` | all that came, datagrams and the stream |
+| `program reads` | all that came, datagrams and the stream; what is there it reads before the network has its turn, as a task does that waits for the next |
 | `air ends` | what is published goes and is acknowledged, until nothing more comes of it |
 | `expect the air is empty` | and nothing of ours went |
 | `client <k> sleeps`, `wakes` | |

@@ -73,7 +73,7 @@ Sans-IO code contains no `unsafe` and no runtime panic paths, including
 assertions, `unwrap`/`expect`, indexing or slicing that can
 panic, arithmetic overflow or invalid division, and panicking core methods.
 Those paths return typed errors. Sans-IO crates do not depend on fatal, reset or retained-record
-owners and do not reset: reset belongs to the image or HAL owner. Their
+owners and do not reset: reset belongs to the image or the platform. Their
 explicitly selected finite reset deadlines are enforced by the platform
 watchdog owner, outside sans-IO; the portable deadline policy only takes time
 observations and returns typed errors.
@@ -167,6 +167,7 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/family/platform/bootstrap` | the reset entry, the loader's descriptor in its section, the first image's checks and its jump |
 | `soc/espressif/esp32s31/pac` | the one claim of the chip's registers |
 | `ip/espressif/wifi-mac/block` | release proofs of the receive ring, which it observed |
+| `soc/espressif/esp32s31/platform` | the stores of a task line, which its proof of the hart makes its own |
 | `soc/espressif/esp32s31/hal` | DMA addresses, the placement constructor |
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
@@ -317,7 +318,7 @@ with it.
   else does. A model of the hardware writes and reads by a `Device`, which refuses a
   buffer that is not lent, so a release made too early is seen. An image has neither.
 
-The HAL also promises, of a task's line, that after its disable the line is
+The chip's platform also promises, of a task's line, that after its disable the line is
 entered no more, but for an entry the controller took before the store reached
 it, which comes at the first instruction behind the store at the latest (`TaskLineControl`,
 `TaskController`). The place of a level's task rests on it: the owner empties
@@ -431,7 +432,7 @@ interrupts, the memory's attributes) before the first Rust function runs.
 ## Who may name the PAC
 
 The consumers of the PAC are listed apart from `unsafe` (`pac_authority` of the
-layer tests): the chip's HAL, its blocks and models, the probes that claim words a
+layer tests): the chip's HAL, its platform, its blocks and models, the probes that claim words a
 second time, and some drivers for their tests alone. Every other package reaches a
 register through a HAL owner, and gets no raw pointer, no lifetime it could
 stretch and no callback over PAC types.

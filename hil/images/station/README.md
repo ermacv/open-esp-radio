@@ -25,7 +25,8 @@ With the feature `speed` the image counts the chains that the station sent, keep
 and serves the [sampler](../../services/profile/README.md): for the figures of speed. Without it nothing of that is in
 the image.
 
-With the feature `names` a program of its asks for names by a `Resolver`, and the host what it found
+With the feature `names` a program of its asks for names by a `Resolver`, and the host what it found; and the station is found
+itself as `oer-echo.local`, with its echo over UDP
 ([the service](../../services/names/src/lib.rs)). The images that are measured have none of that code.
 
 With the feature `groups` its echo over UDP hears three groups of hosts ([the link's service](../../services/link/src/lib.rs) names them).

@@ -25,7 +25,7 @@ use oer_soc_espressif_family_platform_executor::{Root, Waits};
 use oer_soc_espressif_family_platform_runtime::name;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;

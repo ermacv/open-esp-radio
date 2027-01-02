@@ -2,8 +2,8 @@
 
 Owners and hardware atoms over the thin PAC (docs/architecture.md,
 "Layers"): the reset root and its partitions, typestate, register atoms,
-fixed sourced vendor write series, interrupt routing, implementations of the
-family drivers' register ports and of the platform contracts, and the typed
+fixed sourced vendor write series, implementations of the
+family drivers' register ports, and the typed
 DMA addresses with the placement of statics in their window. A sequence that waits, polls, retries or decides on a read value
 is driver code. The analog bus is the unit
 `oer-ip-espressif-i2c-ana-mst-block`, the master with its whole transactions, and
@@ -16,31 +16,13 @@ wait's kind and bound stay the caller's (the PHY's 20 µs observation
 settle, the boot's `bod-threshold` poll under the boot deadline). An address reaches a transaction routed
 by construction, a `Request` made in a const item.
 
-`root` claims the chip and splits its partitions. `platform` holds the chip
-bindings: the hart geometry, core control, each hart's interrupt grant and
-controller and the family platform contracts (`platform::Port`); `cores`
-holds the fatal path's stop, the software reset and the secondary launch.
-
-The CLIC is context-relative: each hart reaches its own at one address
-(`HW1_S31_CLIC_20261026`), and the PAC claims its parts once per hart, each a type of its hart. It is
-the unit `ip/riscv/clic`, which writes a line's bytes; a bank's routes are written by the chip's block
-`ip/interrupt-core`. What the HAL adds is the pairing. The
-root pairs each hart's CLIC parts with that hart's route bank in one
-`InterruptGrant` (hart 0's in `InterruptBlocks`, hart 1's in the
-`LaunchPermit`, which the launch hands to hart 1). A grant reads and writes
-nothing until `into_controller`, which takes the proof of its own hart
-(`OnHart`); the controller (`InterruptController`, hart 1's
-`Hart1Controller`) is `!Send`. The staged runtime calls it in each hart's
-handoff. Hart 0's level bits are set when the root splits the partition on
-the boot hart, hart 1's when hart 1 makes its controller. Each hart's
-pending bytes lie in one static place that its grant holds for its
-controller; the image reaches them only as hart 0's `PendLines` (in `Hardware`), which gives the pend
-handle of a line fixed at build (`LinePend`) and nothing else: no clear,
-no index made at run time, no access to the part. Beside them lies hart 1's way to hart 0's
-pending bytes, its window (`CLIC_OTHER`), by which a level's task of hart 0 is woken from hart 1. Ordinary blocks are `peripherals::<block>`:
-`aes`, `analog_bus`, `efuse`, `reset_cause`, `software_interrupt`,
+`root` claims the chip and splits its partitions. What the chip's code runs on, the harts, their
+interrupts, the clock every context reads and the chip's reset, lies below it
+([platform](../platform/README.md)): the root gives it its parts, and pairs each hart's CLIC parts with
+that hart's route bank by it. Ordinary blocks are `peripherals::<block>`:
+`aes`, `analog_bus`, `efuse`, `reset_cause`,
 `system_timer`, `temperature_sensor`, `timer_group` and `usb_serial_jtag`. `system`
-is above every other module and joins them: the reset root (`root`), the harts (`cores`), the platform port (`platform`), the memory map's
+is above every other module and joins them: the reset root (`root`), the memory map's
 windows and the statics of the DMA window (`memory`; the `dma_static!` macro is
 exported at the crate root) and the bootstrap's owners with the console's early writer (`boot`). `instances` are the names by which a driver says where
 its blocks lie. No module is the radio's: its clocks and its registers are its drivers' (`drivers/radio`), and the root
@@ -194,19 +176,9 @@ bus, whose clock's map is empty under that code.
 numbers. `Soc::initialize` holds the secondary harts and opens the filters, in that order; the bootstrap's own order around it is the family's runner's.
 The generator of random numbers is a block (`ip/trng`), and the order of a draw its driver's (`drivers/entropy`): the root
 gives its words out.
-`cores::steps` has what the core-control words do in an order or behind a wait: status,
-park, run and stall with their confirmation, the stop of the other hart and the
-preparation of a reset. `cores` has the affine owner, the
-CAS election, the seal of a `ClaimCell`, the masked fatal proof and the final system-reset
-trigger. The containment only clears ROM entries; the launch
-(`release_into`, boot word last, and `retire_boot_address`) is
-reached only through `Cores::start_secondary`, which consumes the runtime
-root's one-shot `LaunchPermit` and gives the hart's grant. Confirmation counts at most 10,000 completed status reads, with a fence
-before sampling and after success, and no peripheral takeover authority.
-
 The system timer is a unit (`ip/espressif/systimer`): its block has the registers, its
 `access-order` latch settling and LO/HI/LO verification: 64 VALID polls per settle and 16 verification rounds,
-preserving the unverified floor. HAL says its place, its counter's rate and its clocks. The executor reaches the
+preserving the unverified floor. The platform says its place and its counter's rate (`counter`), the HAL its clocks. The executor reaches the
 owned counter through the family's `contracts/platform` and its binding requires the
 family's latch port. The generic `Monotonic::start_initial_latch_check` explicitly
 names the initial bounded check, before a `BootDeadline` exists. The reset

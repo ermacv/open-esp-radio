@@ -43,6 +43,7 @@ fn compiler_imports_stay_in_the_reporter_and_its_private_bridge() {
 /// from; every other package forbids unsafe code. The owner alone adds one.
 const BELOW_THE_BOUNDARY: &[&str] = &[
     "soc/espressif/esp32s31/pac",
+    "soc/espressif/esp32s31/platform",
     "soc/espressif/esp32s31/hal",
     "ip/espressif/wifi-mac/block",
     "soc/espressif/family/platform/bootstrap",
@@ -94,8 +95,8 @@ const OUTSIDE_MIRI: &[(&str, &str)] = &[
 /// `unsafe` (`the_modules_miri_runs_are_those_that_hold_unsafe`).
 const PARTLY_UNDER_MIRI: &[(&str, &[&str], &str)] = &[
     (
-        "soc/espressif/esp32s31/hal",
-        &["system::platform::interrupt_controller::"],
+        "soc/espressif/esp32s31/platform",
+        &["interrupt_controller::"],
         "its other tests run safe code over the register journal, up to a minute each",
     ),
     (

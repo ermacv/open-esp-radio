@@ -92,6 +92,17 @@ pub struct Found<'a, const SERVICES: usize> {
     pub(crate) services: [Service<'a>; SERVICES],
 }
 
+impl<'a> Found<'a, 1> {
+    /// With one service: there is none to be like it.
+    #[must_use]
+    pub const fn one(host: HostName<'a>, service: Service<'a>) -> Self {
+        Self {
+            host,
+            services: [service],
+        }
+    }
+}
+
 impl<'a, const SERVICES: usize> Found<'a, SERVICES> {
     /// `None`: two services of one kind have one name, whatever the case of its letters.
     #[must_use]

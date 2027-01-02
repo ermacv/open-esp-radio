@@ -38,18 +38,18 @@ asked = "an end that the host of a probe or of a HIL image asks for: it is the c
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::program_fault:terminal-reference:program_fault:1" = { owner = "soc/espressif/esp32s31/composition", stays = "mechanism" }
 "soc/espressif/esp32s31/composition/src/start.rs:crate::start::restart_chip:terminal-reference:restart_chip:1" = { owner = "soc/espressif/esp32s31/composition", stays = "mechanism" }
 
-# soc/espressif/esp32s31/hal/src/system/cores.rs
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::fatal_with:terminal-entry:fatal_with:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::reset_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/cores.rs:crate::system::cores::reset_sealed_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
+# soc/espressif/esp32s31/platform/src/cores.rs
+"soc/espressif/esp32s31/platform/src/cores.rs:crate::cores::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
+"soc/espressif/esp32s31/platform/src/cores.rs:crate::cores::fatal_with:terminal-entry:fatal_with:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
+"soc/espressif/esp32s31/platform/src/cores.rs:crate::cores::reset_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
+"soc/espressif/esp32s31/platform/src/cores.rs:crate::cores::reset_sealed_with:reset-trigger:request_system_reset:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
 
-# soc/espressif/esp32s31/hal/src/system/platform/core_control.rs
-"soc/espressif/esp32s31/hal/src/system/platform/core_control.rs:crate::system::platform::core_control::impl CoreControlRegisters < P , Q , R , S , T >::request_system_reset:reset-trigger:trigger_sys_ctrl_sys_sw_rst:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
+# soc/espressif/esp32s31/platform/src/core_control.rs
+"soc/espressif/esp32s31/platform/src/core_control.rs:crate::core_control::impl CoreControlRegisters < P , Q , R , S , T >::request_system_reset:reset-trigger:trigger_sys_ctrl_sys_sw_rst:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
 
-# soc/espressif/esp32s31/hal/src/system/platform/port.rs
-"soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
-"soc/espressif/esp32s31/hal/src/system/platform/port.rs:crate::system::platform::port::impl port :: Platform for Port::software_reset:terminal-reference:software_reset:1" = { owner = "soc/espressif/esp32s31/hal", stays = "mechanism" }
+# soc/espressif/esp32s31/platform/src/port.rs
+"soc/espressif/esp32s31/platform/src/port.rs:crate::port::impl port :: Platform for Port::fatal:terminal-entry:fatal:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
+"soc/espressif/esp32s31/platform/src/port.rs:crate::port::impl port :: Platform for Port::software_reset:terminal-reference:software_reset:1" = { owner = "soc/espressif/esp32s31/platform", stays = "mechanism" }
 
 # soc/espressif/family/platform/executor/src/chip.rs
 "soc/espressif/family/platform/executor/src/chip.rs:crate::chip::invalid_hart:terminal-entry:invalid_hart:1" = { owner = "soc/espressif/family/platform/executor", classes = ["unexpected-hardware"], stays = "hardware" }

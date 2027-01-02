@@ -364,6 +364,28 @@ fn alike(ways: &[Way<'_>]) -> Option<Table> {
     (!whats.is_empty()).then_some(table)
 }
 
+/// A price of a way: the way with what it is the price of, before where it was there, and now.
+pub(crate) type Price = (String, Option<u64>, u64);
+
+/// The price of one more along each axis of the ways of `now`, in instructions a go, beside that of `before`.
+pub(crate) fn prices(now: &[Case], before: Option<&[Case]>) -> Vec<Price> {
+    let before = before.map(ways).unwrap_or_default();
+    let whole = |price: &i128| u64::try_from(rounded(*price)).unwrap_or(0);
+    let mut told = Vec::new();
+    for way in ways(now) {
+        let Some(prices) = way.prices() else { continue };
+        let mut was = before.iter();
+        let was = was.find(|was| was.name == way.name && was.axes() == way.axes());
+        let was = was.and_then(Way::prices);
+        for (at, (axis, price)) in way.axes().iter().zip(&prices.more).enumerate() {
+            let was = was.as_ref().and_then(|was| was.more.get(at)).map(whole);
+            let name = format!("{}, one {} more", way.name, one(axis));
+            told.push((name, was, whole(price)));
+        }
+    }
+    told
+}
+
 /// So many of the steepest call for attention.
 const CALLS: usize = 5;
 
@@ -483,6 +505,29 @@ mod tests {
         let more: Vec<_> = prices.more.iter().map(|price| rounded(*price)).collect();
         assert_eq!(more, [250, 3_000]);
         assert!(found[0].fits(&prices).starts_with("within 0."));
+    }
+
+    /// A price stands beside what it was; a way that was not there has nothing beside it.
+    #[test]
+    fn a_price_is_told_beside_what_it_was() {
+        let of = |frame| {
+            grid(&CLIENTS, &FRAMES, move |clients, frames| {
+                250 * clients + frame * frames
+            })
+        };
+        let (client, frame) = ("sent, one client more", "sent, one frame more");
+        let told = |was: [Option<u64>; 2]| {
+            [
+                (client.to_owned(), was[0], 250),
+                (frame.to_owned(), was[1], 3_000),
+            ]
+        };
+        let now = of(3_000);
+        assert_eq!(
+            prices(&now, Some(&of(2_000))),
+            told([Some(250), Some(2_000)])
+        );
+        assert_eq!(prices(&now, Some(&[])), told([None, None]));
     }
 
     /// Where each client costs each frame something, no base and two prices say it, and the report says so with a point.

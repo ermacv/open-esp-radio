@@ -35,7 +35,7 @@ use oer_soc_espressif_esp32s31_composition::{
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::{
     Alarm, Enables, SystimerAlarm0, SystimerAlarm1, SystimerAlarm2, SystimerTarget1,
 };
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 use oer_soc_espressif_family_interrupt_table::TaskPart;
 use oer_soc_espressif_family_platform_executor::{Root, Waits, level};
 
@@ -43,7 +43,7 @@ use crate::level::{AlarmPart, LevelPend};
 use crate::trial::{Cycle, Cycles, Rate, Seen, before, classify, distance, expected};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; level: 2; level_alarm: 3; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     level: LevelTask = TaskPart => crate::level::Level, line 17, context level, hart 0, Task;

@@ -115,6 +115,18 @@ impl Scenario {
     /// Every choice of its lists, each with the scenario that has one number in the place of each: the first list goes the
     /// slowest. One without a list is its own one choice.
     pub(crate) fn choices(&self) -> Vec<(Choice, Self)> {
+        self.chosen(None)
+    }
+
+    /// The one choice that has `numbers` in the places of its lists, be they in the lists or not; none where it has not so
+    /// many lists.
+    pub(crate) fn choice_at(&self, numbers: &[u64]) -> Option<(Choice, Self)> {
+        let only = self.chosen(Some(numbers)).pop();
+        only.filter(|(choice, _)| choice.len() == numbers.len())
+    }
+
+    /// Every choice, or the one of the numbers that are `asked` as far as they go.
+    fn chosen(&self, asked: Option<&[u64]>) -> Vec<(Choice, Self)> {
         let mut done = Vec::new();
         let mut left = vec![(Choice::new(), self.clone())];
         while let Some((choice, scenario)) = left.pop() {
@@ -122,7 +134,12 @@ impl Scenario {
                 done.push((choice, scenario));
                 continue;
             };
-            for number in numbers.iter().rev() {
+            // The lists are taken in their order, so the next number is for this one.
+            let wanted = match asked {
+                Some(asked) => asked.get(choice.len()).map_or(Vec::new(), |one| vec![*one]),
+                None => numbers.clone(),
+            };
+            for number in wanted.iter().rev() {
                 let mut one = scenario.clone();
                 let mut choice = choice.clone();
                 if let Some(line) = one.lines().nth(line) {
@@ -236,6 +253,20 @@ go
         ];
         let expected = expected.map(|(said, number)| (said.to_owned(), number.to_owned()));
         assert_eq!(named, expected);
+    }
+
+    #[test]
+    fn a_choice_is_made_at_numbers_that_no_list_has() {
+        let scenario = read(TEXT).unwrap();
+        let (choice, one) = scenario.choice_at(&[3, 5]).expect("a number for each list");
+        assert_eq!(
+            choice,
+            [("clients".to_owned(), 3), ("datagrams".to_owned(), 5)]
+        );
+        assert_eq!((&*one.there[0].words[1], &*one.go[0].words[2]), ("3", "5"));
+        for numbers in [&[3][..], &[3, 5, 7]] {
+            assert!(scenario.choice_at(numbers).is_none(), "{numbers:?}");
+        }
     }
 
     #[test]

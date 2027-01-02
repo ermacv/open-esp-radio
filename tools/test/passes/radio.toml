@@ -53,6 +53,7 @@ turn = "other"
 name = "the network"
 of = [
     "oer_protocols_network_core",
+    "oer_protocols_network_mdns_core",
     "oer_protocols_network_runtime",
     "oer_protocols_network_wire",
 ]
