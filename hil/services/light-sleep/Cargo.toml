@@ -1,0 +1,18 @@
+[package]
+name = "oer-hil-services-light-sleep"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "The HIL light-sleep service: the chip asked to sleep, and what the record of it says"
+
+[dependencies]
+oer-protocols-host-link-device = { path = "../../../protocols/host-link/device" }
+oer-protocols-host-link-wire = { path = "../../../protocols/host-link/wire" }
+postcard-schema = { version = "0.2.5", default-features = false, features = ["derive", "heapless-v0_9"] }
+serde = { version = "1.0.219", default-features = false, features = ["derive"] }
+
+[lints]
+workspace = true

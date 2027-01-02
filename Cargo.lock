@@ -2324,6 +2324,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-hil-probes-esp32s31-light-sleep"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "embassy-futures",
+ "oer-build-chip-render",
+ "oer-hil-agent",
+ "oer-hil-services-light-sleep",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-riscv",
+ "oer-portable-memory-hand-over",
+ "oer-portable-memory-placement",
+ "oer-portable-time-contracts-clock",
+ "oer-portable-time-values",
+ "oer-portable-values-counter",
+ "oer-protocols-hil-agent",
+ "oer-soc-espressif-esp32s31-composition",
+ "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
+ "oer-soc-espressif-esp32s31-hal",
+ "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-family-boot",
+ "oer-soc-espressif-family-contracts-layout",
+ "oer-soc-espressif-family-contracts-platform",
+ "oer-soc-espressif-family-drivers-pmu",
+ "oer-soc-espressif-family-interrupt-table",
+ "oer-soc-espressif-family-platform-executor",
+ "oer-soc-espressif-family-platform-runtime",
+]
+
+[[package]]
 name = "oer-hil-probes-esp32s31-port"
 version = "0.1.0"
 dependencies = [
@@ -2595,6 +2625,17 @@ dependencies = [
  "oer-hil-host-harness",
  "oer-hil-services-last-boot",
  "oer-portable-machine-riscv",
+ "oer-protocols-hil-protocol",
+ "oer-protocols-host-link-wire",
+ "serde_json",
+]
+
+[[package]]
+name = "oer-hil-scenarios-light-sleep"
+version = "0.1.0"
+dependencies = [
+ "oer-hil-host-harness",
+ "oer-hil-services-light-sleep",
  "oer-protocols-hil-protocol",
  "oer-protocols-host-link-wire",
  "serde_json",
@@ -2895,6 +2936,16 @@ dependencies = [
 
 [[package]]
 name = "oer-hil-services-last-boot"
+version = "0.1.0"
+dependencies = [
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-light-sleep"
 version = "0.1.0"
 dependencies = [
  "oer-protocols-host-link-device",
