@@ -1,7 +1,7 @@
 //! A WPA3 network: who is admitted, by which proof, and who can end an
 //! association. The last is as well a WPA2 network's whose client protects its management frames. The table's rows are the ones a WPA2 network has not.
 
-use super::table::check_on;
+use super::table::{check_on, stops};
 use super::*;
 use FrameEnd::{Delivered, NotAcknowledged};
 use oer_protocols_ieee80211_core_security_rsn::announced::AnnouncedParameters;
@@ -243,20 +243,20 @@ fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
         ],
         |bench, _| {
             bench.ap.stop().unwrap();
-            bench.steps()
+            stops(bench)
         },
     );
     check(
         "the next deadline",
         [
-            "=",
+            "the group goes under 2",
             "0: deauthentication 2 -> leaving",
             "-> leaving",
             "0: m1 #2",
             "=",
             "0: m3 #3",
             "0: protected disassociation 4, then more -> leaving",
-            "=",
+            "the group goes under 2",
         ],
         |bench, _| {
             let Some(due) = bench.ap.poll_deadline() else {
@@ -278,7 +278,10 @@ fn a_protected_leave_keeps_its_link_until_the_last_frame_is_out() {
     let mut client = Client::wpa3(1);
     bench.admit(&mut client, 0);
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: protected disassociation 8, then more");
+    assert_eq!(
+        stops(&mut bench),
+        "0: protected disassociation 8, then more"
+    );
     assert_eq!(
         bench.ended(NOT_SENT),
         "0: protected deauthentication 3, then its link's end"
@@ -722,7 +725,9 @@ fn an_association_that_ends_beside_the_last_one_s_farewell_is_told_under_its_key
         } else {
             bench.now += POLICY.association.get().as_micros();
         }
-        assert_eq!(bench.steps(), "", "the first frame is on its way");
+        // The first frame is on its way. The client that came back left, as far as the group's key goes.
+        let changed = if heard { "" } else { "the group goes under 2" };
+        assert_eq!(bench.steps(), changed);
         assert_eq!(
             bench.ended(NotAcknowledged),
             "0: protected deauthentication 2, then its link's end"
@@ -888,16 +893,18 @@ fn computing(bench: &mut Bench<'_>) -> Computed {
 /// permits wait for the right that its answer brings.
 #[test]
 fn the_permits_wait_for_the_operation_that_is_on_its_way_and_a_stop_does_not() {
-    for stops in [true, false] {
+    for by_word in [true, false] {
         let mut slot = MaybeUninit::uninit();
         let mut bench = serving(&mut slot);
         let completion = computing(&mut bench);
-        if stops {
+        let did = if by_word {
             bench.ap.stop().unwrap();
+            stops(&mut bench)
         } else {
             bench.ap.finish();
-        }
-        assert_eq!(bench.steps(), "bss stops");
+            bench.steps()
+        };
+        assert_eq!(did, "bss stops");
         assert_eq!(bench.stopped(), "stopped");
         assert!(bench.ap.give().is_none(), "the right is out");
         bench.ap.computed(
@@ -1085,7 +1092,7 @@ fn a_frame_of_an_exchange_is_awaited_before_the_next_one() {
     assert_eq!(bench.hear(&first), "sae: commit 126");
     assert_eq!(bench.hear(&second), "");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "");
+    assert_eq!(stops(&mut bench), "");
     bench.sae_ended();
     assert_eq!(bench.steps(), "bss stops");
 }

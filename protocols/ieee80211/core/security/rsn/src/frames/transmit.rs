@@ -141,6 +141,31 @@ pub(crate) fn message4(akm: Akm, replay_counter: ReplayCounter) -> EapolKeyField
     message
 }
 
+/// A Group Message 1 with the wrapped `key_data` (IEEE Std 802.11-2024, 12.7.7.2).
+pub(crate) fn group_message1(
+    akm: Akm,
+    replay_counter: ReplayCounter,
+    key_rsc: [u8; 8],
+    key_data: &[u8],
+) -> EapolKeyFields<'_> {
+    EapolKeyFields {
+        fixed: EapolKeyFixedFields {
+            protocol_version: ACCESS_POINT_VERSION,
+            key_information: KeyInformation::EMPTY
+                .with_descriptor_version(akm.key_descriptor_version())
+                .with_ack(true)
+                .with_mic(true)
+                .with_secure(true)
+                .with_encrypted_key_data(true),
+            key_length: EapolLength::ZERO,
+            replay_counter,
+            nonce: Nonce::ZERO,
+            key_rsc,
+        },
+        key_data,
+    }
+}
+
 /// A Group Message 2.
 pub(crate) fn group_message2(akm: Akm, replay_counter: ReplayCounter) -> EapolKeyFields<'static> {
     EapolKeyFields {

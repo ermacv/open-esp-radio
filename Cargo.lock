@@ -1539,6 +1539,7 @@ dependencies = [
  "oer-build-image-bundle",
  "oer-build-image-checks",
  "oer-build-image-esp-idf",
+ "oer-build-image-path",
  "oer-build-image-radio",
  "oer-build-image-report",
  "oer-build-image-stack",
@@ -1577,6 +1578,7 @@ version = "0.1.0"
 dependencies = [
  "object",
  "oer-analysis-elf",
+ "oer-analysis-profile",
  "oer-analysis-riscv-analysis",
  "oer-analysis-riscv-decode",
  "oer-analysis-riscv-lift",
@@ -1587,6 +1589,7 @@ dependencies = [
  "oer-build-chip-render",
  "oer-build-image-bundle",
  "oer-build-image-checks",
+ "oer-build-image-path",
  "oer-build-image-report",
  "oer-build-image-stack",
  "oer-build-link-script",
@@ -1643,6 +1646,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-build-image-path"
+version = "0.1.0"
+dependencies = [
+ "oer-host-os-files",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "oer-build-image-radio"
 version = "0.1.0"
 dependencies = [
@@ -1656,6 +1669,7 @@ version = "0.1.0"
 dependencies = [
  "oer-build-chip-facts",
  "oer-build-image-bundle",
+ "oer-build-image-path",
  "oer-host-os-files",
  "serde",
  "serde_json",
@@ -2079,6 +2093,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-echo",
  "oer-hil-services-link",
+ "oer-hil-services-names",
  "oer-hil-services-profile",
  "oer-hil-services-station",
  "oer-portable-crypto-contracts-engine",
@@ -2688,6 +2703,7 @@ dependencies = [
  "oer-hil-host-echo",
  "oer-hil-host-harness",
  "oer-hil-services-link",
+ "oer-hil-services-names",
  "oer-hil-services-station",
  "oer-hil-services-station-fails",
  "oer-hil-services-wifi-port",
@@ -2961,6 +2977,17 @@ dependencies = [
 name = "oer-hil-services-link"
 version = "0.1.0"
 dependencies = [
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-names"
+version = "0.1.0"
+dependencies = [
+ "heapless",
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
  "postcard-schema",
@@ -5774,11 +5801,10 @@ dependencies = [
  "oer-analysis-riscv-decode",
  "oer-analysis-riscv-execute",
  "oer-build-chip-facts",
- "oer-build-chip-profile",
  "oer-build-image-build",
+ "oer-build-image-path",
  "oer-build-image-report",
  "oer-build-repository-checkout",
- "oer-build-repository-toolchain",
  "oer-host-os-command-line",
  "oer-host-os-files",
  "oer-host-os-process",

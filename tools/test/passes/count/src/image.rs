@@ -85,6 +85,8 @@ pub(crate) struct Image {
     segments: Vec<(At, Use, Vec<u8>)>,
     /// The sections of functions marked to run without the cache: where each begins and ends.
     uncached: Vec<(u32, u32)>,
+    /// Where the code begins and ends that nobody gave a place.
+    ordinary: (u32, u32),
 }
 
 fn address(of: u64) -> Result<u32> {
@@ -299,11 +301,17 @@ impl Image {
             }
         }
         let mut uncached = Vec::new();
+        let mut ordinary = (0, 0);
         for section in elf.sections() {
-            if !section.name.starts_with(".uncached.text.") {
+            let is_ordinary = section.name == ".text";
+            if !is_ordinary && !section.name.starts_with(".uncached.text.") {
                 continue;
             }
             let begins = address(section.address)?;
+            if is_ordinary {
+                ordinary = (begins, begins.saturating_add(address(section.size)?));
+                continue;
+            }
             uncached.push((begins, begins.saturating_add(address(section.size)?)));
         }
         Ok(Self {
@@ -315,6 +323,7 @@ impl Image {
             symbolizer: Mutex::new(Symbolizer::new(bytes)?),
             segments,
             uncached,
+            ordinary,
         })
     }
 
@@ -345,13 +354,19 @@ impl Image {
         uncached.then_some("uncached")
     }
 
+    /// Whether nobody gave the code at `pc` a place: it lies in no section of its own.
+    pub(crate) const fn is_ordinary(&self, pc: u32) -> bool {
+        let (begins, ends) = self.ordinary;
+        begins <= pc && pc < ends
+    }
+
     /// The function that `pc` lies in.
     pub(crate) fn function_at(&self, pc: u32) -> Option<&Function> {
         self.functions.get(self.function(pc)?)
     }
 
     /// Its place among them.
-    fn function(&self, pc: u32) -> Option<usize> {
+    pub(crate) fn function(&self, pc: u32) -> Option<usize> {
         let behind = self
             .functions
             .partition_point(|function| function.begins <= pc);

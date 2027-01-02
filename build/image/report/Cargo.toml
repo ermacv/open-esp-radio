@@ -11,6 +11,7 @@ description = "An image's record: one typed value of everything the image pipeli
 [dependencies]
 oer-build-chip-facts = { path = "../../chip/facts" }
 oer-build-image-bundle = { path = "../bundle" }
+oer-build-image-path = { path = "../path" }
 oer-host-os-files = { path = "../../../host-os/files" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

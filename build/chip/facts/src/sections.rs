@@ -187,13 +187,31 @@ pub struct Mark {
     pub offset: u32,
 }
 
-/// A line of a section's inputs: input section patterns, or a symbol among
-/// them.
+/// A list of input sections that an image's link writes.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct List {
+    pub list: PathList,
+}
+
+/// The functions of an image's path, by where they lie.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PathList {
+    /// Those that the image has in the SRAM.
+    PathInSram,
+    /// The others, in the order in which they run.
+    PathInOrder,
+}
+
+/// A line of a section's inputs: input section patterns, a symbol among
+/// them, or a list that the link brings.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Input {
     Sections(Vec<String>),
     Mark(Mark),
+    List(List),
 }
 
 /// An output section of one image, in its script's order.
@@ -229,7 +247,7 @@ impl Output {
     pub fn patterns(&self) -> impl Iterator<Item = &String> {
         self.inputs.iter().flat_map(|input| match input {
             Input::Sections(patterns) => patterns.as_slice(),
-            Input::Mark(_) => &[],
+            Input::Mark(_) | Input::List(_) => &[],
         })
     }
 
@@ -237,7 +255,7 @@ impl Output {
     pub fn marks(&self) -> impl Iterator<Item = &Mark> {
         self.inputs.iter().filter_map(|input| match input {
             Input::Mark(mark) => Some(mark),
-            Input::Sections(_) => None,
+            Input::Sections(_) | Input::List(_) => None,
         })
     }
 }
@@ -478,7 +496,7 @@ impl Layout {
                             patterns.retain(|pattern| !taken.contains(pattern));
                             !patterns.is_empty()
                         }
-                        Input::Mark(_) => true,
+                        Input::Mark(_) | Input::List(_) => true,
                     });
                 }
             }

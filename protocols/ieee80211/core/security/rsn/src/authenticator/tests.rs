@@ -526,3 +526,88 @@ fn a_second_message2_changes_nothing() {
         Ok(RsnApEapol::Authorized)
     );
 }
+
+/// The client's answer to the Group Message 1 of `counter`, signed under `ptk`.
+fn group_answer(ptk: &Ptk, counter: u64) -> Packet {
+    let answer = RsnSigned {
+        fields: crate::frames::group_message2(
+            Akm::Psk,
+            oer_protocols_ieee80211_wire::eapol::ReplayCounter::new(counter),
+        ),
+        akm: ptk.akm(),
+        kck: ptk.kck(),
+    };
+    let mut place = [0; 512];
+    Packet::of(answer.write(&mut place, &mut software()).unwrap())
+}
+
+/// Tell `connected` of the key 2, whose last packet number is `number`.
+fn group_message1(connected: &mut RsnApConnected, number: u64) -> Packet {
+    let gtk = RsnGtk::new(GroupKeyId::new(2).unwrap(), &[0x66; 16]);
+    let key_data = RsnPlainKeyData::<128>::group(&gtk, None).unwrap();
+    let mut place = [0; 512];
+    let message =
+        connected.group_message1(&material(&key_data, number), &mut place, &mut software());
+    Packet::of(message.unwrap())
+}
+
+/// A Group Message 1 goes under a counter above the handshake's, says what IEEE Std 802.11-2024, 12.7.7.2, has it say, and
+/// brings the key wrapped; each repeat has a counter of its own.
+#[test]
+fn a_group_message1_goes_on_behind_the_handshake() {
+    assert!(started(&STATION_RSN).connected().is_none());
+    let mut connected = awaiting_message4().connected().unwrap();
+    for (repeat, number) in [(0, 0), (1, 9)] {
+        let message = group_message1(&mut connected, number);
+        let key = message.key_frame();
+        assert_eq!(key.message(), EapolKeyMessage::GroupMessage1);
+        assert_eq!(key.replay_counter().get(), REPLAY + 2 + repeat);
+        assert!(key.nonce().is_zero());
+        assert!(key.key_info().secure() && key.key_info().encrypted_key_data());
+        assert_eq!(key.key_receive_sequence(), Ok(group_packet_number(number)));
+        assert_eq!(key.check_mic(&ptk(), &mut software()), Ok(()));
+        let mut buffer = RsnKeyData::new();
+        let mut engines = software();
+        let ptk = ptk();
+        let wrapped = buffer.wrapped(key.key_data()).unwrap();
+        let plain = rfc3394::unwrap(engines.aes(), ptk.kek().aes_key(), wrapped);
+        let plain = plain.unwrap_or_else(|_| panic!("the key data is wrapped under the KEK"));
+        // The GTK's KDE: its key's identifier behind the OUI and the data type.
+        assert_eq!(plain[..8], [0xdd, 22, 0x00, 0x0f, 0xac, 1, 2, 0]);
+        assert_eq!(plain[8..24], [0x66; 16]);
+    }
+}
+
+/// An answer to any repeat is the answer. One in another client's keys, of another counter or of an exchange before is
+/// none, and neither is another message.
+#[test]
+fn a_group_message2_answers_what_is_awaited_alone() {
+    let refused = |why| Err(RsnApError::Rejected(why));
+    let mut connected = awaiting_message4().connected().unwrap();
+    let answers = |connected: &RsnApConnected, frame: &Packet| {
+        connected.on_group_message2(frame.key_frame(), &mut software())
+    };
+    let (first, second) = (REPLAY + 2, REPLAY + 3);
+    let stale = refused(RsnStateError::ReplayCounterMismatch);
+    assert_eq!(answers(&connected, &group_answer(&ptk(), first)), stale);
+    let _first = group_message1(&mut connected, 0);
+    let _second = group_message1(&mut connected, 0);
+    for counter in [first, second] {
+        let answer = group_answer(&ptk(), counter);
+        assert_eq!(answers(&connected, &answer), Ok(()));
+        let invalid = refused(RsnStateError::InvalidMic);
+        assert_eq!(answers(&connected, &forged(&answer)), invalid);
+    }
+    assert_eq!(
+        answers(&connected, &signed_message4(first)),
+        refused(RsnStateError::UnsupportedMessage)
+    );
+    connected.begins();
+    assert_eq!(answers(&connected, &group_answer(&ptk(), first)), stale);
+    let _third = group_message1(&mut connected, 0);
+    assert_eq!(answers(&connected, &group_answer(&ptk(), second)), stale);
+    assert_eq!(
+        answers(&connected, &group_answer(&ptk(), REPLAY + 4)),
+        Ok(())
+    );
+}

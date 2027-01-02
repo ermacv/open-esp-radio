@@ -340,7 +340,19 @@ enum Sleep {
     Asleep {
         since: Instant,
         poll: Retrieval,
+        letter: Letter,
     },
+}
+
+/// What of a management frame of its controller's for a client that sleeps.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Letter {
+    Nothing,
+    /// One waits for it, unlaid.
+    Waits,
+    /// It asked to be taken in since it slept, and so it listens for the answer: one that is given goes. Its data does
+    /// not, for anybody can ask that in its name.
+    Goes,
 }
 
 /// What a client that sleeps asked for by a PS-Poll: one MSDU a poll, and until that one was
@@ -698,6 +710,35 @@ impl<Pace> Kept<Pace> {
     const fn poll_is(&mut self, next: Retrieval) {
         if let Sleep::Asleep { poll, .. } = &mut self.sleep {
             *poll = next;
+        }
+    }
+
+    /// Whether a management frame of the controller's waits for the peer, which sleeps.
+    const fn given_waits(&self) -> bool {
+        matches!(
+            self.sleep,
+            Sleep::Asleep {
+                letter: Letter::Waits,
+                ..
+            }
+        )
+    }
+
+    /// The peer asks to be taken in: one that slept listens for the answer.
+    fn asks_to_join(&mut self) {
+        if let Sleep::Asleep { letter, .. } = &mut self.sleep {
+            *letter = Letter::Goes;
+        }
+    }
+
+    /// The peer, which slept, says so again: it listens for no answer any more.
+    fn sleeps_on(&mut self) {
+        if let Sleep::Asleep {
+            letter: letter @ Letter::Goes,
+            ..
+        } = &mut self.sleep
+        {
+            *letter = Letter::Nothing;
         }
     }
 
@@ -4400,6 +4441,9 @@ where
 /// Of a queue whose chain is on the air none is taken: the chain's frames are older, and
 /// the window would pass them. Its end makes them ask again.
 ///
+/// Nor is one taken of a queue with a frame of the controller's: that one's buffer is the controller's, and would not come to
+/// the network, and the same frame would be given anew and taken again.
+///
 /// Nor is one taken of a queue of `goers`, which a client's poll is answered from. Its other
 /// queues give theirs: the answer may wait for a buffer itself, and with every buffer the
 /// client's own nobody would ever be sent anything.
@@ -4433,13 +4477,18 @@ where
     P: EnginePort<'id, PEERS, BYTES, FRAMES>,
     S: Parts<'id, P, PEERS, BYTES, FRAMES, STAGING>,
 {
+    let mut given = QueueSet::EMPTY;
+    parts.given(&mut given);
     let laid = |peer: Peer<PEERS>| {
         WmmUserPriority::ALL
             .into_iter()
             .map(move |tid| QueueId::new(peer, tid))
             .filter(|queue| {
                 let now = port.queue(queue.list());
-                !goers.stands(*queue) && now.waiting().get() != 0 && now.out.get() == 0
+                !goers.stands(*queue)
+                    && !given.has(*queue)
+                    && now.waiting().get() != 0
+                    && now.out.get() == 0
             })
             .min_by_key(|queue| precedence(queue.tid()))
     };
@@ -4483,7 +4532,7 @@ impl<Pace> Kept<Pace> {
             // order would tell; nor has one two that sleep.
             match self.sleep {
                 Sleep::Awake => None,
-                Sleep::Asleep { poll, .. } => Some(poll),
+                Sleep::Asleep { poll, letter, .. } => Some((poll, letter)),
             },
             (
                 self.carriage.is(),

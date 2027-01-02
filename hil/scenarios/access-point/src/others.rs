@@ -5,13 +5,17 @@ use std::net::{Ipv4Addr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use oer_hil_host_air::{Farewell, Joining, Refusal, block_acks, farewells, joining};
+use oer_hil_host_air::{
+    Farewell, Joining, Refusal, behind_a_waking, block_acks, farewells, farewells_again, joining,
+};
 use oer_hil_host_echo::link::{
     Beside, Goes, LASTS, from_the_device, from_the_device_at, moved, socket_from, socket_to,
 };
 use oer_hil_host_echo::traffic::{datagrams_from, stream_from};
 use oer_hil_host_harness::{Case, Cause, Cx, Failure, check};
-use oer_hil_services_access_point::{Akm, Client, Clients, Management, Protection, Security};
+use oer_hil_services_access_point::{
+    Akm, Client, Clients, Management, Protection, Remove, Removed, Security,
+};
 use oer_hil_services_link::{MoveDatagrams, Way};
 use oer_lab_records::station::{ACCESS_POINT_OVER_THE_ROUTER, StationPower, StationSecurity};
 use oer_protocols_ieee802_wire::Eui48;
@@ -21,10 +25,12 @@ use crate::network::{
     ACCESS_POINT, KEPT, Network, ROUTER_THERE, heard, pings, pings_of_the_laptop, the_laptop_s,
     the_router_listens,
 };
-use crate::{DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one};
-use crate::{restart, waits};
+use crate::{
+    ANSWER, DUT, STREAM, awaits, clients, ends, halts, none_lost, refused, stands, the_one,
+};
+use crate::{group_key, restart, waits};
 
-pub const CASES: [Case; 10] = [
+pub const CASES: [Case; 12] = [
     Case {
         name: "echoed",
         within: Duration::from_secs(240),
@@ -74,6 +80,16 @@ pub const CASES: [Case; 10] = [
         name: "a-farewell",
         within: Duration::from_secs(300),
         run: a_farewell,
+    },
+    Case {
+        name: "a-farewell-to-a-sleeper",
+        within: Duration::from_secs(300),
+        run: a_farewell_to_a_sleeper,
+    },
+    Case {
+        name: "the-group-s-key-behind-a-leave",
+        within: Duration::from_secs(300),
+        run: group_key::behind_a_leave,
     },
 ];
 
@@ -267,6 +283,71 @@ pub fn is_by(client: &Client, by: StationSecurity, expected: Management) -> Resu
         fits && management == expected,
         format!("a client by {by:?} has keys of {akm:?}, its management frames {management:?}"),
     )
+}
+
+/// The application sends the laptop away while it sleeps, three times, its management frames in the open: it hears that by its
+/// waking, so the frame goes once, right behind the frame that says that it listens. It comes back by itself.
+fn a_farewell_to_a_sleeper(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    const TIMES: usize = 3;
+    /// Until a laptop that may sleep does.
+    const QUIET: Duration = Duration::from_secs(25);
+    /// A farewell later than this behind a waking was not what that one was for.
+    const AT_ONCE: Duration = Duration::from_millis(100);
+    let (network, _) = Network::named(cx, Security::Wpa3Overriding)?;
+    network.serves(cx)?;
+    let by = (StationSecurity::Wpa2, StationPower::Saves);
+    let joined = network.joined_by_the_laptop(cx, "asleep", by)?;
+    let client = the_one(&awaits(cx, |now| now.iter().count() == 1)?)?;
+    let own = stands(cx)?.own;
+    let listens = the_router_listens(cx, "asleep.pcap", KEPT)?;
+    for _ in 0..TIMES {
+        let before = awaits(cx, |now| now.iter().count() == 1)?;
+        std::thread::sleep(QUIET);
+        let removes = Remove {
+            client: client.address,
+        };
+        let removed = cx.device(DUT)?.call(removes, ANSWER)?;
+        check(
+            removed == Removed::Leaves,
+            format!("the laptop was not sent away: {removed:?}"),
+        )?;
+        awaits(cx, |now| came(&before, now) == 1)?;
+    }
+    let file = heard(listens)?;
+    let (_, left) = joined.leaves()?;
+    let (own, laptop) = (Eui48::new(own), Eui48::new(client.address));
+    let told = farewells(&file, own, laptop).map_err(unread)?;
+    let again = farewells_again(&file, own, laptop).map_err(unread)?;
+    let behind = behind_a_waking(&file, own, laptop).map_err(unread)?;
+    cx.measure(
+        "asleep",
+        json!({
+            "told": told,
+            "again": again,
+            "behind_a_waking_us": behind.iter().map(|one| one.map(|one| one.as_micros())).collect::<Vec<_>>(),
+            "joins": left.joins,
+        }),
+    );
+    halts(cx)?;
+    ends(cx)?;
+    // IEEE Std 802.11-2024, Table 9-79: the previous authentication is no longer valid.
+    check(
+        told == [Farewell::Deauthentication(2); TIMES],
+        format!("the laptop was told {told:?}"),
+    )?;
+    // One that goes into a sleep goes again six times.
+    check(
+        again <= TIMES,
+        format!("the farewells went again {again} times"),
+    )?;
+    let slept = behind.iter().flatten().any(|behind| *behind <= AT_ONCE);
+    if slept {
+        return Ok(());
+    }
+    Err(Failure::NotJudged(
+        Cause::Stand,
+        format!("the laptop slept at none of them: {behind:?}"),
+    ))
 }
 
 /// The network ends with the laptop on it, awake and then asleep, its management frames in the open: it is told that the
@@ -609,7 +690,7 @@ pub fn pulses(cx: &mut Cx<'_>, own: Ipv4Addr, beside: &mut impl Beside) -> Resul
 }
 
 /// The datagrams that come until none does for two seconds: the number of each, once, and when it came, in microseconds.
-fn numbered(socket: &UdpSocket) -> std::collections::BTreeMap<u32, u64> {
+pub fn numbered(socket: &UdpSocket) -> std::collections::BTreeMap<u32, u64> {
     let begun = Instant::now();
     let mut came = std::collections::BTreeMap::new();
     let mut text = [0; 2_048];

@@ -50,7 +50,7 @@ fn meeting_by(joins: &[Do], station: Network, access_point: Network) -> (Shown, 
         },
         async |end| {
             let plan = plan(serves, access_point, end);
-            own::lives_with(&plan, Talks::of(0), Owner::Lives).await
+            own::lives_with(&plan, Talks::of(0), (Owner::Lives, both::GROUP_RENEWAL)).await
         },
     );
     (station, own)

@@ -496,6 +496,7 @@ fn networks(
     let Made {
         service: mut joins,
         ends: Ends { mut udp, mut tcp },
+        ..
     } = behind::network(network, JOINED.take(memory), interface, seed);
     let address = joins.watch(ADDRESS.take(address));
     let Served {
@@ -509,6 +510,7 @@ fn networks(
     let Made {
         service: mut serves,
         ends: of_our_own,
+        ..
     } = behind::network(network, SERVED.take(memory), interface, !seed);
     let Ends {
         udp: mut own_udp,

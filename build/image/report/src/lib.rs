@@ -40,6 +40,7 @@ pub mod page;
 pub mod panics;
 pub mod placement;
 pub mod polls;
+mod role_path;
 pub mod sites;
 pub mod sram_reach;
 pub mod stack;
@@ -196,6 +197,10 @@ pub enum Part {
     /// The runtime's interrupt code outside SRAM, and SRAM code nothing there
     /// reaches.
     SramReach { reach: sram_reach::SramReach },
+    /// What the runtime has of its role's path.
+    Path {
+        path: oer_build_image_path::record::Record,
+    },
     /// The runtime's placement against the chip's contract.
     Placement { placement: placement::Placement },
     /// The bootstrap's cache-off placement.
@@ -268,6 +273,7 @@ pub enum Order {
     InterruptReachability,
     InterruptProfiles,
     SramReach,
+    Path,
     InterruptStack,
     InterruptPlacement,
     RuntimeMainStacks,
@@ -291,7 +297,7 @@ pub enum Order {
 
 impl Order {
     /// Every place, in the record's order.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::Cores,
         Self::Masks,
         Self::Stretches,
@@ -300,6 +306,7 @@ impl Order {
         Self::InterruptReachability,
         Self::InterruptProfiles,
         Self::SramReach,
+        Self::Path,
         Self::InterruptStack,
         Self::InterruptPlacement,
         Self::RuntimeMainStacks,
@@ -376,6 +383,7 @@ impl Order {
             Self::InterruptReachability => "interrupt-reachability.txt",
             Self::InterruptProfiles => "interrupt-stack-profile.txt",
             Self::SramReach => "runtime-sram-reach.txt",
+            Self::Path => "runtime-path.txt",
             Self::InterruptStack => "interrupt-stack.txt",
             Self::InterruptPlacement => "interrupt-placement.txt",
             Self::RuntimeMainStacks => "runtime-stack.txt",
@@ -424,6 +432,7 @@ impl Part {
             Self::Futures { .. } => Order::Futures,
             Self::Generics { .. } => Order::Generics,
             Self::SramReach { .. } => Order::SramReach,
+            Self::Path { .. } => Order::Path,
             Self::Placement { .. } => Order::Placement,
             Self::BootstrapPlacement { .. } => Order::BootstrapPlacement,
             Self::BootstrapLoader { .. } => Order::BootstrapLoader,
@@ -454,6 +463,7 @@ impl Part {
             Self::Futures { futures } => futures.render(),
             Self::Generics { generics } => generics.render(),
             Self::SramReach { reach } => reach.render(),
+            Self::Path { path } => role_path::render(path),
             Self::Placement { placement } => placement.render(),
             Self::BootstrapPlacement { placement } => placement.render(),
             Self::BootstrapLoader { loader } => loader.render(),

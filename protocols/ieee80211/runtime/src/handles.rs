@@ -9,7 +9,8 @@
 //! beside a Connect it says what comes meanwhile, and its word of the Connect before may be the first that it has.
 
 use oer_portable_memory_hand_over::exchange::{Asking, LetGo, Line};
-use oer_protocols_ieee80211_core_controller::access_point::{AccessPointRefusal, Started};
+use oer_protocols_ieee802_wire::IndividualAddress;
+use oer_protocols_ieee80211_core_controller::access_point::{AccessPointRefusal, Removed, Started};
 use oer_protocols_ieee80211_core_controller::clients::Clients;
 use oer_protocols_ieee80211_core_controller::station::{Connected, StationRefusal};
 use oer_protocols_ieee80211_core_roles_ap::profile::ApProfile;
@@ -40,6 +41,14 @@ pub enum ServeRefused {
     Serves,
     /// A Serve whose wait was let go is at work yet: a halt ends it.
     GoesOn,
+    Unserved,
+}
+
+/// Why a client was not sent away.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RemoveRefused {
+    /// No client has the address, or it leaves already.
+    NotThere,
     Unserved,
 }
 
@@ -106,6 +115,7 @@ impl<'d, K> Station<'d, K> {
 pub struct AccessPoint<'d, const CLIENTS: usize> {
     serve: Line<'d, ApProfile<CLIENTS>, ServeEnd>,
     halt: Line<'d, (), ()>,
+    remove: Line<'d, IndividualAddress, Removed>,
 }
 
 impl<'d, const CLIENTS: usize> AccessPoint<'d, CLIENTS> {
@@ -113,10 +123,12 @@ impl<'d, const CLIENTS: usize> AccessPoint<'d, CLIENTS> {
     pub const fn new(
         serve: Asking<'d, ApProfile<CLIENTS>, ServeEnd>,
         halt: Asking<'d, (), ()>,
+        remove: Asking<'d, IndividualAddress, Removed>,
     ) -> Self {
         Self {
             serve: Line::new(serve),
             halt: Line::new(halt),
+            remove: Line::new(remove),
         }
     }
 
@@ -148,6 +160,22 @@ impl<'d, const CLIENTS: usize> AccessPoint<'d, CLIENTS> {
     /// Nobody serves it.
     pub async fn halt(&mut self) -> Result<(), Unserved> {
         self.halt.call(()).await.map_err(|_| Unserved)
+    }
+
+    /// Send the client of `address` away. It answers as that is taken; the client's leave, which the watch of the clients says,
+    /// comes as it was told, and one that sleeps is waited for, for its Listen Interval. It may join again.
+    ///
+    /// **Let go, the client leaves all the same.**
+    ///
+    /// # Errors
+    ///
+    /// Nobody was sent away, and why.
+    pub async fn remove(&mut self, address: IndividualAddress) -> Result<(), RemoveRefused> {
+        match self.remove.call(address).await {
+            Ok(Removed::Leaves) => Ok(()),
+            Ok(Removed::NotThere) => Err(RemoveRefused::NotThere),
+            Err(LetGo(_)) => Err(RemoveRefused::Unserved),
+        }
     }
 }
 

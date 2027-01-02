@@ -580,6 +580,7 @@ fn sends(to: To, chains: usize) -> Shown {
                         producer: (),
                         diagnostics: (),
                         seats: (),
+                        names: (),
                     },
                 );
                 service.copy_into(copies, PLACES);

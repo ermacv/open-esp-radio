@@ -21,6 +21,8 @@ oer_protocols_host_link_wire::messages! {
     topic Served = "access-point/served";
     endpoint Halt = "access-point/halt" => Halted;
     topic Halted = "access-point/halted";
+    endpoint Remove = "access-point/remove" => Removed;
+    topic Removed = "access-point/removed";
     endpoint EndRadio = "access-point/end-radio" => RadioEnded;
     topic RadioEnded = "access-point/radio-ended";
     endpoint Restart = "access-point/restart" => Restarts;
@@ -105,6 +107,23 @@ pub struct Halt;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
 pub enum Halted {
     Done,
+    /// The controller is gone.
+    Unserved,
+}
+
+/// Send the client of this address away.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub struct Remove {
+    pub client: [u8; 6],
+}
+
+/// The answer to [`Remove`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+pub enum Removed {
+    /// It leaves, and is told so first.
+    Leaves,
+    /// No client has the address, or it leaves already.
+    NotThere,
     /// The controller is gone.
     Unserved,
 }
@@ -230,6 +249,7 @@ oer_protocols_host_link_device::service! {
         NameNetwork(NameNetwork) => command name_network,
         Serve(Serve) => command serve,
         Halt(Halt) => command halt,
+        Remove(Remove) => command remove,
         EndRadio(EndRadio) => command end_radio,
         Restart(Restart) => command restart,
         Read(Read) => observe read,

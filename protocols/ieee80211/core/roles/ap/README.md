@@ -66,7 +66,7 @@ table, run through the public calls.
 | Authenticated | the address, what it proved (nothing, or the password by SAE), its response, a deadline to associate |
 | Associating | the request's facts, the start (open, or the handshake), and how far the former link's end (a frame that tells of it first, if its client answered no query), the new link and the response are |
 | Handshaking | the handshake and where its present message stands; the pairwise key goes with the first Message 3, before it; from Message 2 on, the management frames of an association that protects them are protected |
-| Authorized | what the engine and the application were told, when its silence is asked after; the SA Query of a client that protects its management frames; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
+| Authorized | the KCK, the KEK and the counter by which it is told of the group's next key, and how far that is; what the engine and the application were told, when its silence is asked after; the SA Query of a client that protects its management frames; the `Negotiator` of the agreements for what is sent to it, by a policy that has any |
 | Leaving | the cause and what is left: the frames that tell it, and the link's end behind the last of them |
 | Left | an associated client of which nothing is left but its notice |
 
@@ -107,6 +107,28 @@ table, run through the public calls.
 - A run's group keys are drawn at its start, and the engine has the BSS with the GTK before
   anybody is admitted. A start that the engine refuses is told (`ApNotice::NotStarted`), and the
   network is idle again.
+- **The group's keys change while the network serves** (IEEE Std 802.11-2024, 12.7.7; `machine/renewal.rs`): behind a
+  client that left, which knows them, and by time, both the application's (`GroupRenewal`). Each client whose port is open
+  is told of the next GTK, and of the next IGTK if it protects its management frames, under its pairwise key. Once all have
+  answered, or left, the engine changes the key (`BssCommand::GroupKey`); until then the group's frames go under the last
+  one, which a client keeps beside the next, for their Key IDs differ. So nobody misses a frame.
+  - There is one change at a time. Who leaves within `behind_a_leave` of the first is of the same one, and the first one's
+    time does not move; who leaves during a change is behind another only if it was told the next key. So a client that comes
+    and goes without end causes one change in each such time at the most.
+  - Who does not answer is told again as often as of a message of the four-way handshake, and leaves with the reason 16
+    (`ApLeaveCause::GroupKeyTimeout`). The engine keeps a message for a client that sleeps, its time the longest that a
+    client may sleep and a frame's own; its window begins behind its end, and one that waited for all its time is
+    an attempt that nobody answered: every beacon of a Listen Interval said that it is there.
+    Two clients are told at once, which leaves two blocks for who joins.
+  - A Message 3 names the key in use. A client that was told the last one is told the next once its port is open. While the
+    engine changes the key no Message 3 goes, for it says a packet number of the key that it names.
+  - Nobody's answer in the open counts, and what a client asks for (the Request bit) is passed over (12.7.7.1, NOTE 2).
+- **A farewell waits for a client that sleeps** in the engine, for its Listen Interval and a frame's own time. If the first of
+  two waited in vain the second is not said. A message of the group's key may wait before them, so the place of a client that
+  is never heard again is free within twice that time, some 7 s with a sleep of 3 s. Until its farewell goes the client's
+  data is taken. Those who are told of a key and those who are told of their end wait in two blocks together. Nobody tells
+  who leaves the group's next key, and its change does not wait for the farewell. **A stop waits for nobody**: the engine is told
+  first that the network closes (`BssCommand::Closes`), and every frame goes at once (`DEPARTURE:` at `AccessPoint::stop`).
 - A client that leaves is told over its link, which ends behind the last frame; one that has none
   is told at its address.
 - One reply to an address without a place is out at a time; what comes meanwhile is dropped, and
@@ -283,6 +305,7 @@ The core names none of them (`ApPolicyValues`). The vendor's:
 | `frame` | none; how long a frame without a deadline of its own waits for the air | |
 | `sleep` | not looked for; how long a client may sleep, `inactivity` at the most. One that asks for longer is refused with status 51 | |
 | `agreements` | not read; how the access point negotiates agreements for what it sends (`TxBlockAckPolicy`), or that it negotiates none | |
+| `group_renewal` | not read here; 500 ms behind a leave, as `hostapd` 2.12 has it with `wpa_strict_rekey`, and 86 400 s | |
 | `inactivity` | 300 s | `hostap_handle_timer_process` +0xd8..0x13c |
 
 **There are two sets of contention.** What the clients go by is what the beacon tells them (`Advertisement::wmm`), and the
@@ -293,8 +316,6 @@ composition gives it. What the access point's own frames go by is `ApConfig::edc
 - **Two of its clients cannot reach each other.** What a client sends goes to the access point's own network, a
   frame to a group too, and none of it goes back into the air (`Interface::AccessPoint` of the
   [bridge](../../../../bridges/ieee80211-ethernet/README.md)).
-- The group keys are not renewed while a run lasts, a client that leaves
-  included.
 - The access point does not listen around itself. A 40 MHz network in 2.4 GHz neither looks for overlapping ones
   before it starts nor narrows for its neighbours (IEEE Std 802.11-2024, 11.15.3.2 and 11.15.12), and networks without
   HT nearby are not observed: the protection that beacons and association

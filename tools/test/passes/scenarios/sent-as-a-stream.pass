@@ -1,5 +1,5 @@
 scenario sent-as-a-stream
-of both
+of both, station of both
 
 before
   peer 1 connects stream 1

@@ -57,6 +57,7 @@ impl Rooms {
                 }
             }
             AccessPointEnd::Bss(BssEnd::Stopped(_, Some(room))) => self.came(room),
+            AccessPointEnd::Bss(BssEnd::Closes(_)) => {}
             AccessPointEnd::Bss(BssEnd::GroupKeyed(_, done, room)) => {
                 assert_eq!(done, Done::Stopped);
                 self.came(room);

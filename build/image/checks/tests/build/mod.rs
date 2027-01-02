@@ -96,8 +96,11 @@ pub fn runtime_link(
     facts: &oer_build_chip_facts::Facts,
     harts: u32,
     data: &oer_build_chip_render::parts::LinkData,
+    path: [&[String]; 2],
 ) -> HeldLink {
+    use oer_build_chip_facts::sections::PathList;
     use oer_build_chip_render::{StagedLayout, parts, script};
+    let [sram, order] = path.map(|symbols| parts::path_list(symbols).unwrap());
     let (mut layout, files) = StagedLayout::tracked("esp32s31").unwrap();
     let memory = facts.memory.as_ref().unwrap();
     layout.sram = memory.sram;
@@ -121,6 +124,8 @@ pub fn runtime_link(
     for (name, text) in [
         ("module.x", scripts.module),
         (parts::LINK, parts::link(&rows, data).unwrap()),
+        (parts::list(PathList::PathInSram), sram),
+        (parts::list(PathList::PathInOrder), order),
     ] {
         let include = format!("INCLUDE \"{name}\"\n");
         assert_eq!(entry.matches(&include).count(), 1, "{name}");

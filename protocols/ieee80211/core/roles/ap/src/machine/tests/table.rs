@@ -79,6 +79,13 @@ fn check(input: &str, expected: [&str; 8], run: impl Fn(&mut Bench<'_>, &mut Cli
     check_on(wpa2, Client::new, input, expected, run);
 }
 
+/// What a stop did behind its first word, that the network closes.
+pub(super) fn stops(bench: &mut Bench<'_>) -> String {
+    let did = bench.steps();
+    let behind = did.strip_prefix("bss closes").expect("it is the first");
+    behind.trim_start_matches(", ").to_string()
+}
+
 /// The same of the `client` of a network of `security`.
 pub(super) fn check_on(
     security: impl Fn() -> ApSecurity,
@@ -624,7 +631,7 @@ fn a_stop_ends_every_client_and_then_the_group_key() {
         ],
         |bench, _| {
             bench.ap.stop().unwrap();
-            bench.steps()
+            stops(bench)
         },
     );
 }
@@ -655,7 +662,8 @@ fn time_ends_what_nobody_answers() {
     check(
         "the next deadline",
         [
-            "=",
+            // By the day's end.
+            "the group goes under 2",
             "0: deauthentication 2 -> leaving",
             // Its response is still out.
             "-> leaving",
@@ -663,7 +671,8 @@ fn time_ends_what_nobody_answers() {
             "=",
             "0: m3 #3",
             "0: disassociation 4, then more -> leaving",
-            "=",
+            // Behind who leaves.
+            "the group goes under 2",
         ],
         |bench, _| {
             let Some(due) = bench.ap.poll_deadline() else {

@@ -65,6 +65,8 @@ pub enum AccessPointAsk<'a, 'id, const CLIENTS: usize> {
     Start(Permission<'id, kind::Start>, &'a ApProfile<CLIENTS>),
     /// No network is to run. It is taken in every state.
     Stop(Permission<'id, kind::Stop>),
+    /// The client of this address is to go.
+    Remove(Permission<'id, kind::Remove>, IndividualAddress),
 }
 
 /// A command of an access point by its kind, with the permission that it was asked by.
@@ -73,6 +75,16 @@ pub enum AccessPointAsk<'a, 'id, const CLIENTS: usize> {
 pub enum AccessPointAsked<'id> {
     Start(Permission<'id, kind::Start>),
     Stop(Permission<'id, kind::Stop>),
+    Remove(Permission<'id, kind::Remove>),
+}
+
+/// What a removal came to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Removed {
+    /// The client leaves: [`AccessPointTold::Left`] follows, as it is told of its end, for which one that sleeps is waited for.
+    Leaves,
+    /// No client has the address, or it leaves already.
+    NotThere,
 }
 
 /// Its permissions, as its controller is made.
@@ -81,6 +93,7 @@ pub enum AccessPointAsked<'id> {
 pub struct AccessPointPermissions<'id> {
     pub start: Permission<'id, kind::Start>,
     pub stop: Permission<'id, kind::Stop>,
+    pub remove: Permission<'id, kind::Remove>,
 }
 
 /// A command that was not taken: it comes back, and nothing changed.
@@ -134,6 +147,8 @@ pub enum AccessPointTold<'id, const CLIENTS: usize> {
     Started(Permission<'id, kind::Start>, Started),
     /// Its Stop ended: no network runs.
     Stopped(Permission<'id, kind::Stop>),
+    /// Its Remove was taken, and came to this.
+    Removed(Permission<'id, kind::Remove>, Removed),
     /// The network runs again, on this channel.
     Serves(Channel),
     /// The network is over, and the policy makes another from then on.
@@ -309,6 +324,7 @@ struct Side<'id, K: 'static, const CLIENTS: usize> {
     switch: Switch<BssChannel<K>>,
     start: Asked<'id, kind::Start, Started>,
     stop: Asked<'id, kind::Stop, ()>,
+    remove: Asked<'id, kind::Remove, Removed>,
     owes: Owes,
 }
 
@@ -344,6 +360,9 @@ impl<'id, K: Ieee80211Capabilities, const CLIENTS: usize> Side<'id, K, CLIENTS> 
         }
         if let Some((permission, ())) = self.stop.told() {
             return Some(AccessPointTold::Stopped(permission));
+        }
+        if let Some((permission, end)) = self.remove.told() {
+            return Some(AccessPointTold::Removed(permission, end));
         }
         match core::mem::replace(&mut self.owes, Owes::Nothing) {
             Owes::Nothing => None,
@@ -672,7 +691,7 @@ impl<
             return Step::Again;
         }
         let Self { machine, side, .. } = self;
-        let notice = match machine.poll_action(now, engines) {
+        let notice = match machine.poll_action(now, ApLent { engines, random }) {
             None => return Step::Rests,
             Some(ApAction::Bss(command)) => {
                 return Step::Orders(AccessPointOrder::Bss(command));
@@ -757,6 +776,7 @@ impl<
                 switch: Switch::Nothing,
                 start: Asked::Nothing,
                 stop: Asked::Nothing,
+                remove: Asked::Nothing,
                 owes: Owes::Nothing,
             },
             life: Life::Lives,
@@ -768,6 +788,7 @@ impl<
         AccessPointPermissions {
             start: Permission::new(),
             stop: Permission::new(),
+            remove: Permission::new(),
         }
     }
 
@@ -776,12 +797,15 @@ impl<
         let why = match &ask {
             _ if life == Stays::ShutsDown => Some(AccessPointRefusal::ShutsDown),
             AccessPointAsk::Start(..) if serves => Some(AccessPointRefusal::Serves),
-            AccessPointAsk::Start(..) | AccessPointAsk::Stop(_) => None,
+            AccessPointAsk::Start(..) | AccessPointAsk::Stop(_) | AccessPointAsk::Remove(..) => {
+                None
+            }
         };
         if let Some(why) = why {
             let ask = match ask {
                 AccessPointAsk::Start(permission, _) => AccessPointAsked::Start(permission),
                 AccessPointAsk::Stop(permission) => AccessPointAsked::Stop(permission),
+                AccessPointAsk::Remove(permission, _) => AccessPointAsked::Remove(permission),
             };
             return Err(AccessPointRefused { ask, why });
         }
@@ -793,6 +817,13 @@ impl<
             AccessPointAsk::Stop(permission) => {
                 self.side.stop.asks(permission);
                 self.goes_down();
+            }
+            AccessPointAsk::Remove(permission, client) => {
+                self.side.remove.asks(permission);
+                self.side.remove.ends(match self.machine.remove(client) {
+                    Ok(()) => Removed::Leaves,
+                    Err(ApNotServing) => Removed::NotThere,
+                });
             }
         }
         Ok(())

@@ -23,7 +23,11 @@ pub const SPEC_ENV: &str = "OER_IMAGE_INTERRUPTS";
 pub const SPEC_FILE: &str = "image-linker.toml";
 /// The parts of the runtime's link the image linker writes beside its
 /// specification before each link (`oer_build_chip_render::parts`).
-pub const PARTS: [&str; 1] = [oer_build_chip_render::parts::LINK];
+pub const PARTS: [&str; 3] = [
+    oer_build_chip_render::parts::LINK,
+    oer_build_chip_render::parts::list(oer_build_chip_facts::sections::PathList::PathInSram),
+    oer_build_chip_render::parts::list(oer_build_chip_facts::sections::PathList::PathInOrder),
+];
 pub const PLACEMENT: &str = "strict-placement.toml";
 
 /// The same chip, stack policy and pinned ROM/summaries as the image check.
@@ -47,6 +51,9 @@ pub struct Spec {
     /// The image's reviews of its own assembly (`stack-reviews`).
     #[serde(default)]
     pub stack_reviews: Vec<crate::stack::CoverageReview>,
+    /// The path of the image's role; none where the image asks for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<super::path::Asked>,
 }
 
 impl Spec {
@@ -209,6 +216,9 @@ pub struct Placement {
     /// image's declaration.
     #[serde(default)]
     pub stacks: Vec<super::stack::Allocation>,
+    /// What the image has of its role's path; none where it asks for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<oer_build_image_path::record::Record>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fingerprint: Option<Fingerprint>,
 }
@@ -312,6 +322,7 @@ impl Placement {
             unplaced: Vec::new(),
             isr_stacks: Vec::new(),
             stacks: Vec::new(),
+            path: None,
             fingerprint: None,
         })
     }

@@ -115,6 +115,14 @@ chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-station"
+# What a frame runs is what these run: an image that asks for the path of this role has its functions in their order.
+runs-by = "oer-tools-test-passes-count"
+path = [
+    "station, received as datagrams: 32 datagrams",
+    "station, sent as datagrams: 32 datagrams",
+    "station, received as a stream: 8 segments",
+    "station, sent as a stream: 32 segments",
+]
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-access-point"
@@ -124,6 +132,14 @@ chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-access-point"
+# What a frame runs is what these run: an image that asks for the path of this role has its functions in their order.
+runs-by = "oer-tools-test-passes-count"
+path = [
+    "access point, received as datagrams: 32 datagrams",
+    "access point, sent as datagrams: 32 datagrams",
+    "access point, received as a stream: 8 segments",
+    "access point, sent as a stream: 32 segments",
+]
 
 [[package.metadata.passes]]
 program = "oer-tools-test-passes-both"
@@ -133,6 +149,16 @@ chip = "esp32s31"
 bus = "devices"
 words = "tools/test/passes/radio.toml"
 image = "oer-hil-images-station-and-access-point"
+# What a frame runs is what these run: an image that asks for the path of this role has its functions in their order.
+runs-by = "oer-tools-test-passes-count"
+path = [
+    "station of both, received from one: 1 client, 32 datagrams",
+    "station of both, sent to one: 1 client, 32 datagrams",
+    "station of both, received as a stream: 8 segments",
+    "station of both, sent as a stream: 32 segments",
+    "access point of both, received from one: 1 client, 32 datagrams",
+    "access point of both, sent to one: 1 client, 32 datagrams",
+]
 
 [lints]
 workspace = true

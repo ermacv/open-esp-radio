@@ -291,6 +291,13 @@ access = "rw"
 absent = ["cached"]
 consumer = "strict code reads and writes it with the cache off or missing"
 
+# What runs for each frame waits for no line of a cache.
+[[link.requirements]]
+name = "path-code"
+access = "rx"
+absent = ["cached"]
+consumer = "the path of a frame runs from it without a wait for the cache"
+
 # The radio's MAC is held to one pair of limits, round all of this memory: so its outputs lie one
 # behind the other with nothing else between (`one-span`, by whose name the runtime reads the whole).
 #
@@ -381,7 +388,7 @@ reason = "what a text's number stands for, which the host's table is made of"
 # `flash-xip` the window after the image segment's header. `requires` names
 # a `[[link.requirements]]` row; `align` names the owners' alignments of its
 # address (`vector-table`, `image-segment`, `entry-loop-step`); `inputs`
-# lists its input sections, a list a line, and `{ mark = … }` a symbol
+# lists its input sections, a list a line, `{ list = … }` one that the image's link writes, and `{ mark = … }` a symbol
 # among them. `place` is `origin`, `boot-stage-word` (the chip's word), `start-words` or
 # `segment-page` (a page of the image segment after its header); otherwise
 # the section follows the latest in its region. A `kept` span's section
@@ -499,6 +506,16 @@ region = "sram"
 requires = "strict-code"
 inputs = [[".uncached.text.*"]]
 
+# The functions of an image's path that it has in the SRAM (`[package.metadata.open-radio] path`),
+# which its second link names: nobody marked them, and no other image has the same.
+[[link.outputs]]
+image = "runtime"
+name = ".path.text"
+span = "isr"
+region = "sram"
+requires = "path-code"
+inputs = [{ list = "path-in-sram" }]
+
 [[link.outputs]]
 image = "runtime"
 name = ".isr.end"
@@ -589,6 +606,8 @@ inputs = [
     [".text._start"],
     [".text.runtime_trap"],
     [".text.instruction_stream"],
+    # The rest of the path, in the order in which it runs.
+    { list = "path-in-order" },
     [".text", ".text.*"],
     [".init", ".init.*"],
 ]

@@ -501,7 +501,7 @@ fn an_open_network_stops_with_a_client_that_only_authenticated() {
     assert_eq!(bench.hear(&client.authentication()), "0: authentication 0");
     assert_eq!(bench.ended(Delivered), "");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: deauthentication 3");
+    assert_eq!(table::stops(&mut bench), "0: deauthentication 3");
     assert_eq!(bench.ended(Delivered), "bss stops");
     assert_eq!(bench.stopped(), "stopped");
     // The network is idle: it starts again.
@@ -689,7 +689,7 @@ fn a_stop_takes_everything_down_and_the_next_run_is_as_the_first() {
             "started",
             "",
             "reply: deauthentication 6",
-            "0: disassociation 8, then more",
+            "bss closes, 0: disassociation 8, then more",
             "0: deauthentication 3, then its link's end",
             "0: left Stopped, bss stops",
             "stopped",
@@ -873,7 +873,10 @@ fn a_frame_that_does_not_fit_its_block_ends_as_one_that_did_not_go() {
     assert_eq!(bench.hear(&client.association()), "0: link made");
     assert_eq!(bench.state(0), "associating");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: link ended, 0: left Stopped, bss stops");
+    assert_eq!(
+        table::stops(&mut bench),
+        "0: link ended, 0: left Stopped, bss stops"
+    );
 }
 
 #[test]
@@ -940,7 +943,7 @@ fn an_open_network_authorizes_by_the_response_and_writes_no_key() {
     );
     assert_eq!(bench.ended(Delivered), "0: joined");
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "0: disassociation 8, then more");
+    assert_eq!(table::stops(&mut bench), "0: disassociation 8, then more");
     assert_eq!(
         bench.ended(Delivered),
         "0: deauthentication 3, then its link's end"
@@ -1008,18 +1011,19 @@ fn an_association_response_names_the_place_and_the_members_protection() {
 }
 
 /// The clients' states, for the pull request's table: a client's place is its
-/// largest state, the handshake.
+/// largest state, the open port with what the group's next key goes under.
 #[test]
-fn a_client_s_place_is_its_handshake_and_holds_no_frame_and_no_network_key() {
+fn a_client_s_place_is_its_open_port_and_holds_no_frame_and_no_network_key() {
     use core::mem::size_of;
     let place = size_of::<Place>();
     std::println!(
-        "place {place}, handshake {}, machine of 15 {}, of one {}",
+        "place {place}, open {}, handshake {}, machine of 15 {}, of one {}",
+        size_of::<Authorized>(),
         size_of::<RsnApHandshake>(),
         size_of::<AccessPointRoom<'_, '_, Types, ModelCaps, 15, 4>>(),
         size_of::<AccessPointRoom<'_, '_, Types, ModelCaps, 1, 4>>(),
     );
-    assert!(place <= size_of::<RsnApHandshake>() + 104, "{place}");
+    assert!(place <= size_of::<Authorized>() + 16, "{place}");
 }
 
 /// A serving network's switch goes to the engine, one at a time, the last order in the place of
@@ -1048,7 +1052,7 @@ fn a_switch_is_told_one_at_a_time_and_a_stop_waits_for_its_word() {
         format!("switches {:?}, switch to 3", Switches::TooLate)
     );
     bench.ap.stop().unwrap();
-    assert_eq!(bench.steps(), "");
+    assert_eq!(table::stops(&mut bench), "");
     bench
         .ap
         .bss_ended(BssEnd::Switches(ticket(), Switches::Stopped), at(1));

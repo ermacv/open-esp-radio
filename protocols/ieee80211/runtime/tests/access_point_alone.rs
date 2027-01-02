@@ -54,7 +54,7 @@ use oer_protocols_ieee80211_runtime::access_point_alone::{
     Handles, Lent, MachineOf as ApMachineOf, NetworkStands, Policies, Program,
 };
 use oer_protocols_ieee80211_runtime::data::{self, Came};
-use oer_protocols_ieee80211_runtime::handles::{self, ServeRefused};
+use oer_protocols_ieee80211_runtime::handles::{self, RemoveRefused, ServeRefused};
 use oer_protocols_ieee80211_runtime::heard::{ControllerUnits, RadioUnits, UnitLane};
 use oer_protocols_ieee80211_runtime::installation::MachineOf;
 use oer_protocols_ieee80211_runtime::level::{self, Around, Between, Up};
@@ -82,7 +82,7 @@ use oer_protocols_ieee80211_wire::ssid::Ssid;
 use oer_protocols_ieee80211_wire::tsf::{BeaconInterval, TimeUnits};
 use oer_protocols_radio_contracts_installation::branded;
 
-own_series! { Lives; Halted; Failed; Untouched; Secured; Felled; Ended; }
+own_series! { Lives; Removes; Halted; Failed; Untouched; Secured; Felled; Ended; }
 type OfRadio<T> = Right<Own<T>>;
 type OfBss<T> = Right<Next<Own<T>>>;
 type OfClients<T> = Right<Next<Next<Own<T>>>>;
@@ -719,6 +719,27 @@ fn a_network_serves_its_clients_and_a_second_start_is_as_the_first() {
         }
     });
     assert_eq!(over, (2, 2));
+}
+
+/// The application sends a client away: it is told so and is gone, and may come again. One that is not there is not sent.
+#[test]
+fn a_client_that_the_application_removes_is_told_and_gone() {
+    access_point_of::<Removes>(By::Test, async |mut has, beside| {
+        let address = |client| IndividualAddress::new(Eui48::new([2, 0, 0, 0, 1, client])).unwrap();
+        let nobody = has.own.access_point.remove(address(3)).await;
+        assert_eq!(nobody, Err(RemoveRefused::NotThere));
+        has.serves().await;
+        for joined in 1..=2 {
+            beside.joins(3).await;
+            assert_eq!(has.clients().await, (vec![3], (joined, joined - 1)));
+            beside.world.went.borrow_mut().clear();
+            assert_eq!(has.own.access_point.remove(address(3)).await, Ok(()));
+            assert_eq!(has.clients().await, (vec![], (joined, joined)));
+            assert!(beside.world.went.borrow().contains(&(0xc0, 3)));
+        }
+        assert_eq!(has.own.access_point.halt().await, Ok(()));
+        has.stops().await;
+    });
 }
 
 /// A Serve whose wait is let go goes on, and another is refused, until a halt: behind that one is taken at once.

@@ -8,6 +8,13 @@ use std::{net::Ipv4Addr, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
+/// The name that the station network's server knows ([`RouterOperation::StationNames`]), which is the router's own there, and
+/// for how long it holds. `test` is nobody's (RFC 6761, 6.2).
+pub const STATION_NAME: &str = "oer-router.test";
+pub const STATION_NAME_HOLDS_SECONDS: u32 = 90;
+/// The router's address on the station network.
+pub const STATION_GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);
+
 /// How wide a channel of 2.4 GHz is, and on which side of its primary its secondary lies.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -378,6 +385,11 @@ pub enum RouterOperation {
     /// network. A later station profile serves again. Result:
     /// `{ "serving": bool }`, as read back from the router.
     StationDhcp { serve: bool },
+    /// Have the isolated station network's server answer questions of names (`serve`), or not, as the network is made.
+    /// It knows [`STATION_NAME`] alone: of every other name in `test` it says that there is none, and a name of anywhere
+    /// else it refuses. A lease names it as the server from then on. Refused before a station profile applied the
+    /// network, and a later one takes it away. Result: `{ "serving": bool }`, as read back from the router.
+    StationNames { serve: bool },
     /// Have the router drop, without a word, all that it would carry to the station at `address` or from it, for
     /// `seconds` from now: for the others it has gone. The router itself still answers it. The router ends it by its own
     /// time, whoever asked for it. Refused for an address outside the station network and for more than two minutes.

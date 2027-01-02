@@ -1,6 +1,7 @@
 //! The count over frames made here, as the octets of a file.
 
-use crate::farewells::{Farewell, farewells};
+use crate::farewells::{Farewell, behind_a_waking, farewells, farewells_again};
+use crate::group_keys;
 use std::time::Duration;
 
 use oer_portable_values_power::Dbm;
@@ -993,6 +994,36 @@ fn a_farewell_is_told_by_its_reason_or_as_encrypted() {
             Farewell::Protected,
         ])
     );
+    assert_eq!(
+        farewells_again(&file.octets, Eui48::new(ap), Eui48::new(client)),
+        Ok(1)
+    );
+}
+
+/// A farewell is told with the time since its receiver woke for it: of one that said that it slept, and once.
+#[test]
+fn a_farewell_is_set_against_its_receivers_waking() {
+    const SLEEPS: [u8; 2] = [0x48, 0x11];
+    const LISTENS: [u8; 2] = [0x48, 0x01];
+    const ENDS: [u8; 2] = [0xc0, 0];
+    let (ap, client) = ([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+    let mut file = File::new();
+    for frame in [
+        between(LISTENS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+        between(SLEEPS, client, ap, &[]),
+        between(LISTENS, client, ap, &[]),
+        between(ENDS, ap, client, &[2, 0]),
+        between([0xc0, 0x08], ap, client, &[2, 0]),
+        between(ENDS, ap, client, &[2, 0]),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let behind = behind_a_waking(&file.octets, Eui48::new(ap), Eui48::new(client)).unwrap();
+    assert_eq!(
+        behind.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [false, true, false]
+    );
 }
 
 /// Two networks of one beacon: the first one's, and "guest" with an RSN element of its own.
@@ -1217,4 +1248,29 @@ fn a_comeback_is_told_frame_by_frame() {
             ("sealed", false, false, false),
         ]
     );
+}
+
+/// The group's frames of one access point, sealed, by the Key IDs as they follow each other. What is open, for one receiver
+/// or another's counts nowhere.
+#[test]
+fn the_group_s_keys_are_told_as_they_follow_each_other() {
+    const SEALED: [u8; 2] = [0x08, 0x42];
+    let all = [0xff; 6];
+    let under = |key_id: u8| [1, 0, 0, 0x20 | key_id << 6, 0, 0, 0, 0];
+    let with_qos = [&[0, 0][..], &under(2)].concat();
+    let mut file = File::new();
+    for frame in [
+        between(SEALED, SENDER, all, &under(1)),
+        between(SEALED, STRANGER, all, &under(3)),
+        between(SEALED, SENDER, STRANGER, &under(0)),
+        between([0x08, 0x02], SENDER, all, &under(3)),
+        between(SEALED, SENDER, all, &under(1)),
+        between([0x88, 0x42], SENDER, all, &with_qos),
+        between(SEALED, SENDER, all, &under(1)),
+    ] {
+        file = file.heard(Ppdu::Alone, &frame, 0);
+    }
+    let told = group_keys(&file.octets, Eui48::new(SENDER)).unwrap();
+    let told = told.iter().map(|under| (under.key_id, under.frames));
+    assert_eq!(told.collect::<Vec<_>>(), [(1, 2), (2, 1), (1, 1)]);
 }

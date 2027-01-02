@@ -24,7 +24,7 @@ use oer_protocols_ieee80211_wire::qos::{Priorities, WmmUserPriority};
 use oer_protocols_ieee80211_wire::security::Spp;
 
 use super::AP_FRAME_CAPACITY;
-use super::run::NetworkKey;
+use super::renewal::NetworkKey;
 use crate::client::{Lies, Ready, Told};
 
 /// What an access point shares with its engine.
@@ -127,6 +127,7 @@ pub struct AccessPointPermits<T: AccessPointTypes, K: 'static, const CLIENTS: us
     protection: Permit<Ticket<bss_kind::Protection, T>, ()>,
     switch: Permit<Ticket<bss_kind::Switch, T>, ()>,
     group_key: Permit<Ticket<bss_kind::GroupKey, T>, ()>,
+    closes: Permit<Ticket<bss_kind::Closes, T>, ()>,
     stop: Permit<Ticket<bss_kind::Stop, T>, ()>,
     clients: [OfClient<T>; CLIENTS],
     /// The right to ask the curve's engine: out with an operation, back with its completion.
@@ -143,6 +144,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
         protection: Permit::Out(()),
         switch: Permit::Out(()),
         group_key: Permit::Out(()),
+        closes: Permit::Out(()),
         stop: Permit::Out(()),
         clients: [const { OfClient::AWAY }; CLIENTS],
         curve: Permit::Out(()),
@@ -176,6 +178,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
         permits.protection = Permit::Home(lane.protection);
         permits.switch = Permit::Home(lane.switch);
         permits.group_key = Permit::Home(lane.group_key);
+        permits.closes = Permit::Home(lane.closes);
         permits.stop = Permit::Home(lane.stop);
         permits.curve = Permit::Home(curve);
         let ClientTickets {
@@ -236,6 +239,7 @@ impl<T: AccessPointTypes, K, const CLIENTS: usize> AccessPointPermits<T, K, CLIE
                 protection: self.protection.take(())?,
                 switch: self.switch.take(())?,
                 group_key: self.group_key.take(())?,
+                closes: self.closes.take(())?,
                 stop: self.stop.take(())?,
             },
             blocks: blocks.into_array().ok()?,
@@ -346,6 +350,7 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
             has.start.is_home()
                 && has.facts.is_home()
                 && has.bss_key.is_home()
+                && has.closes.is_home()
                 && has.stop.is_home()
                 && has.protection.is_home()
                 && has.switch.is_home()
@@ -468,6 +473,25 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
     pub(super) fn switch(&mut self, switch: BssSwitch) -> Option<Command<T, K, CLIENTS>> {
         let ticket = self.permits_mut()?.switch.take(())?;
         Some(BssCommand::Switch(ticket, switch))
+    }
+
+    /// Tell it the group's next key.
+    pub(super) fn group_key(&mut self, key: NetworkKey) -> Option<Command<T, K, CLIENTS>> {
+        let NetworkKey { key_id, key } = key;
+        let has = self.permits_mut()?;
+        let room = has.bss_key.take(())?;
+        let ticket = has.group_key.take(())?;
+        Some(BssCommand::GroupKey(
+            ticket,
+            key_id,
+            Occupied::fill(room, key),
+        ))
+    }
+
+    /// Tell it that the network closes: nothing waits for a client that sleeps any more.
+    pub(super) fn closes(&mut self) -> Option<Command<T, K, CLIENTS>> {
+        let ticket = self.permits_mut()?.closes.take(())?;
+        Some(BssCommand::Closes(ticket))
     }
 
     /// Leave the interface empty, the last command of a run.
@@ -602,6 +626,11 @@ impl<'p, T: AccessPointTypes, K, const CLIENTS: usize> Courier<'p, T, K, CLIENTS
             }
         };
         has.start.back(ticket).map(|()| starts)
+    }
+
+    /// The word that the network closes ended.
+    pub(super) fn closed(&mut self, ticket: Ticket<bss_kind::Closes, T>) -> Option<()> {
+        self.permits_mut()?.closes.back(ticket)
     }
 
     /// The word of the members' protection ended.

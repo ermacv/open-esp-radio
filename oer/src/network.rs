@@ -6,7 +6,7 @@
 //! service there ([`runtime::Service::place`]) and gives it to one of the program's
 //! futures, and the sockets' ends to another.
 
-pub use oer_protocols_ieee802_wire::{Eui48, ethernet::EthernetHeader};
+pub use oer_protocols_ieee802_wire::{Eui48, IndividualAddress, ethernet::EthernetHeader};
 
 /// The network core: blocks, brands, interfaces, connections.
 pub mod core {

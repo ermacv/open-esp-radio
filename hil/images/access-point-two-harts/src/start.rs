@@ -356,7 +356,9 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         alarm,
     } = parts;
     let interface = serving(own, LEASES.take(leases));
-    let Made { mut service, ends } = radio::network(network, NETWORK.take(memory), interface, seed);
+    let Made {
+        mut service, ends, ..
+    } = radio::network(network, NETWORK.take(memory), interface, seed);
     let Ends { mut udp, mut tcp } = ends;
     let waits = Waits::new();
     let own = alarm.waits(&waits);
