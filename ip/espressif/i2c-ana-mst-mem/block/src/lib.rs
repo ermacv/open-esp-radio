@@ -12,10 +12,6 @@ use oer_portable_machine_mmio::Placement;
 use oer_portable_values_bounded::Index;
 
 /// The registers and the divisions, rendered from the unit's facts.
-#[expect(
-    clippy::fn_params_excessive_bools,
-    reason = "generated, for good: the value form of a one-bit field (`assign_`) takes the bit's value, one fact and not a choice of behaviour; a literal has the pair without an argument"
-)]
 pub mod registers {
     include!(concat!(env!("OUT_DIR"), "/registers.rs"));
 }
