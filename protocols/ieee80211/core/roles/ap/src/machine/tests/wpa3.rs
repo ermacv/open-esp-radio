@@ -249,14 +249,14 @@ fn a_client_that_is_ended_is_told_under_its_key_from_its_installation_on() {
     check(
         "the next deadline",
         [
-            "=",
+            "the group goes under 2",
             "0: deauthentication 2 -> leaving",
             "-> leaving",
             "0: m1 #2",
             "=",
             "0: m3 #3",
             "0: protected disassociation 4, then more -> leaving",
-            "=",
+            "the group goes under 2",
         ],
         |bench, _| {
             let Some(due) = bench.ap.poll_deadline() else {
@@ -722,7 +722,9 @@ fn an_association_that_ends_beside_the_last_one_s_farewell_is_told_under_its_key
         } else {
             bench.now += POLICY.association.get().as_micros();
         }
-        assert_eq!(bench.steps(), "", "the first frame is on its way");
+        // The first frame is on its way. The client that came back left, as far as the group's key goes.
+        let changed = if heard { "" } else { "the group goes under 2" };
+        assert_eq!(bench.steps(), changed);
         assert_eq!(
             bench.ended(NotAcknowledged),
             "0: protected deauthentication 2, then its link's end"

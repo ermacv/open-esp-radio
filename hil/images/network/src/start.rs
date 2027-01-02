@@ -60,7 +60,12 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (memory, _rights) = rights.next();
     let (host, port) = WIRE.take(wire).split();
     let (asks, asked) = COUNTED.take(counted).split();
-    let (Made { mut service, ends }, counts) = place::network(
+    let (
+        Made {
+            mut service, ends, ..
+        },
+        counts,
+    ) = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
         Cycles,

@@ -491,6 +491,7 @@ pub(crate) fn plays<'t, 'p: 't, W: Whose, S: Serves + 't, B: Brand + 't, L: FnMu
             producer: (),
             diagnostics: (),
             seats,
+            names: (),
         },
         Group::shared(),
         lanes,

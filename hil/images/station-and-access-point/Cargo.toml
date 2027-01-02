@@ -8,6 +8,10 @@ repository.workspace = true
 publish.workspace = true
 description = "The HIL image of a Wi-Fi station and an access point on one radio: each has a network of its own, which the host names, and each echoes over UDP and over TCP"
 
+[features]
+## The group's keys of its network go for ten seconds and not for a day.
+short-group-keys = ["oer-hil-images-access-point/short-group-keys"]
+
 [target.'cfg(target_arch = "riscv32")'.dependencies]
 oer = { path = "../../../oer", features = ["console", "network-on-hart-1", "station-and-access-point"] }
 oer-hil-images-station = { path = "../station", default-features = false }

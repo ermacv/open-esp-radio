@@ -419,7 +419,9 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
     } = parts;
     let (own, seed) = own;
     let interface = Interface::dhcp(own, Mtu::ETHERNET, AGE, seed);
-    let Made { mut service, ends } = radio::network(network, NETWORK.take(memory), interface, seed);
+    let Made {
+        mut service, ends, ..
+    } = radio::network(network, NETWORK.take(memory), interface, seed);
     let Ends { mut udp, mut tcp } = ends;
     let address = service.watch(ADDRESS.take(address));
     let waits = Waits::new();

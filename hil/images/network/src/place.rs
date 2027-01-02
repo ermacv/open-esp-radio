@@ -93,7 +93,7 @@ pub fn network<
 ) -> (Made<B, P, C>, CountsReader<'static>) {
     let (counts, reader) = places.counters.write(Counters::new()).split(clock);
     reader.switch(Counting::On);
-    let made = place::network::<Shares, B, P, _, _, SIZE, CREDITS, RECEIVED, _, _, _, _, _>(
+    let made = place::network::<Shares, B, P, _, _, SIZE, CREDITS, RECEIVED, _, _, _, _, _, _>(
         right,
         &mut places.network,
         Interface::dhcp(STATION, Mtu::ETHERNET, AGE, seed),

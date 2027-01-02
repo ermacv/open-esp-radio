@@ -672,7 +672,7 @@ impl<
             return Step::Again;
         }
         let Self { machine, side, .. } = self;
-        let notice = match machine.poll_action(now, engines) {
+        let notice = match machine.poll_action(now, ApLent { engines, random }) {
             None => return Step::Rests,
             Some(ApAction::Bss(command)) => {
                 return Step::Orders(AccessPointOrder::Bss(command));

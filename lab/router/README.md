@@ -242,6 +242,14 @@ lease file stay. A later station profile renders the network again, serving.
 The network's verification (`VerifyNetwork`) checks the network as rendered,
 serving DHCP, so it fails while the server is stopped.
 
+`station::network::serve_names` (the LAB operation `StationNames`) has that server answer questions of names too, or takes
+it away again. It knows one, `oer-router.test`, which is the router's address there and holds for 90 seconds; of any other in
+`test` it says that there is none, and one of anywhere else it refuses, as it asks nobody. A lease names it as the server of
+names (option 6) from then on. It hears them on port 10053: port 53 of every interface is the router's own server's, which is
+not touched, and a rule in a table of its own, `oer_station_names`, brings what a station asks of port 53 there. What it sets
+beside that is in the sections above and in `firewall.oer_station_names`; the operation takes all of it away, and so does
+the next station profile after a run that was cut. It is refused as `StationDhcp` is, with staged changes of `firewall` too.
+
 `station::network::unreach` (the LAB operation `StationUnreached`) has the router
 drop, without a word, what it would carry to one address of the station network
 and from it: for the host that station has gone, and for the station the host. The

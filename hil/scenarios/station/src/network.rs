@@ -93,6 +93,13 @@ pub struct Network {
     another: String,
 }
 
+/// Whether the router answers questions of names on a network.
+#[derive(Clone, Copy, Debug)]
+pub enum Names {
+    Served,
+    TakenAway,
+}
+
 impl Network {
     /// The router serves a fresh one, 20 MHz of HT, joined by `security`.
     pub fn served(cx: &mut Cx<'_>, security: RouterSecurity) -> Result<Self, Failure> {
@@ -360,6 +367,18 @@ impl Network {
     /// It is on the air again, as it was, by the operation `name`.
     pub fn comes_back(&self, cx: &mut Cx<'_>, name: &str) -> Result<(), Failure> {
         let request = RouterOperation::StartAccessPoint;
+        cx.operate(name, Operation::Router { request })?
+            .finished(SERVED)?;
+        Ok(())
+    }
+
+    /// The router's server answers questions of names there, and a lease from here on names it; or no more.
+    pub fn answers_for_names(&self, cx: &mut Cx<'_>, names: Names) -> Result<(), Failure> {
+        let (name, serve) = match names {
+            Names::Served => ("names-served", true),
+            Names::TakenAway => ("names-taken-away", false),
+        };
+        let request = RouterOperation::StationNames { serve };
         cx.operate(name, Operation::Router { request })?
             .finished(SERVED)?;
         Ok(())

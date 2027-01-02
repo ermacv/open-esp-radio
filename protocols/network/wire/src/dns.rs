@@ -17,6 +17,9 @@ const LABEL: usize = 63;
 /// RFC 1035, 2.3.4: a name in a message, a length before each label and the
 /// root's behind them.
 const NAME: usize = 255;
+/// The labels that such a name has at most, one octet each: the name is made of them and of their lengths. A pointer stands
+/// before a label or before the end, so one that leads through more of them was made to be walked for long.
+const LABELS: usize = (NAME - 1) / 2;
 /// The same as text, whose dots stand for all lengths but the first and the
 /// root's.
 pub const TEXT: usize = NAME - 2;
@@ -489,7 +492,7 @@ impl<'a> PlacedName<'a> {
     fn ends(&self) -> Result<usize, NoAnswer> {
         let (mut at, mut run, mut behind) = (self.at, self.at, None);
         // The root's.
-        let mut length = 1_usize;
+        let (mut length, mut pointers) = (1_usize, 0_usize);
         loop {
             match self.step(at, run)? {
                 Step::Label(label, next) => {
@@ -500,6 +503,10 @@ impl<'a> PlacedName<'a> {
                     at = next;
                 }
                 Step::On(to) => {
+                    pointers = pointers.saturating_add(1);
+                    if pointers > LABELS {
+                        return Err(NoAnswer::Broken);
+                    }
                     behind = behind.or(Some(at.saturating_add(2)));
                     (at, run) = (to, to);
                 }

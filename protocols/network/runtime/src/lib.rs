@@ -16,6 +16,7 @@
 mod boundary;
 mod diagnostics;
 mod local;
+mod names;
 mod observation;
 mod service;
 mod socket;
@@ -29,6 +30,7 @@ pub use diagnostics::{
 pub use local::{
     Interest, LocalEnd, LocalRefused, Next, Offer, Produce, Producer, Producers, Work,
 };
+pub use names::{Naming, Resolver, ResolverStorage, Resolvers, Resolving, WithNames};
 pub use observation::{
     Blocks, Credits, LocalEvent, PublishEnd, RequestKind, ServiceEvent, TurnEnd,
 };

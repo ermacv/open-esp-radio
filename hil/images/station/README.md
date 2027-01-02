@@ -25,6 +25,9 @@ With the feature `speed` the image counts the chains that the station sent, keep
 and serves the [sampler](../../services/profile/README.md): for the figures of speed. Without it nothing of that is in
 the image.
 
+With the feature `names` a program of its asks for names by a `Resolver`, and the host what it found
+([the service](../../services/names/src/lib.rs)). The images that are measured have none of that code.
+
 With the feature `near` it sends nothing above 3 dBm: for the cases with the stand's second router, which lies so close that
 at 40 MHz it misses the acknowledgments of a louder station (`src/settings/start.rs` has the figures).
 

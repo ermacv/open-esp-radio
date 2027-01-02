@@ -281,6 +281,7 @@ fn load_on<B: Brand>(right: NetworkClaim<B>, each: Duration) -> Account {
             producer: Producer::new(producer, end),
             diagnostics: counted.clone(),
             seats: (),
+            names: (),
         },
     );
     service.bind_local(LOAD_PORT, Dscp::default()).unwrap();
