@@ -1,0 +1,5 @@
+# Firmware catalog entry: `cargo fw idf build light-sleep-peer`.
+# The vendor's own light sleep, a hundred times a second, and the PMU's words before and behind the first request.
+image = "light-sleep-peer"
+chip = "esp32s31"
+pins = "esp32s31"
