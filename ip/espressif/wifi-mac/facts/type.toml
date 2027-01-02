@@ -1266,7 +1266,7 @@ sources = ["BLOB_LIBPP_PP_DEBUG_DIAGNOSTIC_STATISTICS"]
 provenance = "observed"
 
 [review.entity."CHANNEL_TX_OFFSET_CONTROL"]
-sources = ["ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["HW_WIFIMAC_THREE_BITS_OF_THE_HE_START_NOT_SEEN_20270102", "ROM_REV0_PHY_FREQUENCY_CHANNEL", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 accuracy = "exact"
 completeness = "partial"
@@ -3131,7 +3131,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."MODE_CONTROL"]
-sources = ["BLOB_LIBPP_MAC_TXRX_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["HW_WIFIMAC_THREE_BITS_OF_THE_HE_START_NOT_SEEN_20270102", "BLOB_LIBPP_MAC_TXRX_INIT_PREFIX", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 accuracy = "exact"
 
@@ -3505,7 +3505,7 @@ accuracy = "exact"
 completeness = "partial"
 
 [review.entity."HE_INIT_SUFFIX_SHARED_ENABLE_CONTROL"]
-sources = ["BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
+sources = ["HW_WIFIMAC_THREE_BITS_OF_THE_HE_START_NOT_SEEN_20270102", "BLOB_LIBPP_HAL_HE_INIT_SUFFIX"]
 provenance = "observed"
 accuracy = "exact"
 
@@ -8416,7 +8416,7 @@ write-range = { min = 0x0, max = 0x3 }
 name = "BIT_17_OPAQUE"
 bits = "17"
 class = "plain"
-description = "The complete HE init parent sets bit 17 through a separate fresh-read RMW."
+description = "The complete HE init parent sets bit 17 through a separate fresh-read RMW. Cleared by itself, no difference was seen, in the level neither (HW_WIFIMAC_THREE_BITS_OF_THE_HE_START_NOT_SEEN_20270102)."
 
 [[registers.fields]]
 name = "BITS_10_16_OPAQUE"
@@ -11061,7 +11061,7 @@ description = "Canonical multifunction word. Complete mac_txrx prefix clears bit
 name = "BIT_2_OPAQUE"
 bits = "2"
 class = "plain"
-description = "Complete HE init suffix sets bit 2."
+description = "Complete HE init suffix sets bit 2. Cleared by itself, no difference was seen (HW_WIFIMAC_THREE_BITS_OF_THE_HE_START_NOT_SEEN_20270102)."
 
 [[registers.fields]]
 name = "BIT_3_OPAQUE"
@@ -11528,7 +11528,7 @@ description = "Queue 7 completed a frame. SOURCE: HW_WIFIMAC_TX_QUEUES_4_7_EDCA_
 [[registers]]
 name = "HE_INIT_SUFFIX_SHARED_ENABLE_CONTROL"
 offset = 0xcc0
-description = "Parent sets bit 31."
+description = "Parent sets bit 31. Cleared by itself, no difference was seen (HW_WIFIMAC_THREE_BITS_OF_THE_HE_START_NOT_SEEN_20270102)."
 
 [[registers.fields]]
 name = "BIT_31_OPAQUE"
