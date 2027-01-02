@@ -82,7 +82,7 @@ pub struct Last {
     pub given_us: u32,
     /// How often the alarm of [`Sleep::alarm_ms`] came in all turns. It is looked for a while behind each.
     pub alarms: u16,
-    /// The earliest and the latest that one came behind the end of its sleep, in microseconds.
+    /// The least and the most that one came from the end of its sleep, before or behind, in microseconds.
     pub alarm_after_us: Option<[u32; 2]>,
 }
 

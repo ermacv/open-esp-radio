@@ -60,9 +60,11 @@ impl Late {
         }
     }
 
-    /// How often it came since, and how many microseconds behind `awake` the last time.
+    /// How often it came since, and how many microseconds from `awake` the last time, on either side: it comes as the
+    /// interrupts are on again, which is ahead of the program's look at the counter.
     pub fn came(&self, awake: Count) -> (u32, u32) {
         let after = AT.load(SeqCst).wrapping_sub(low(awake));
+        let after = after.min(after.wrapping_neg());
         let after = Count::new(after.into());
         let after = u32::try_from(RATE.counted(after).as_micros()).unwrap_or(u32::MAX);
         (CAME.load(SeqCst), after)

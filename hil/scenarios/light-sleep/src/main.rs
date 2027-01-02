@@ -179,9 +179,11 @@ fn psram_rests(cx: &mut Cx<'_>) -> Result<(), Failure> {
 /// How long the program waits for a question behind its sleeps, and ends by the watchdog then.
 const UNHEARD: Duration = Duration::from_secs(30);
 
-/// What a sleep takes beside its time, at the most: the pattern by harts on the crystal, and its share of the waits in
-/// which the watchdog is fed.
-const A_SLEEP: Duration = Duration::from_millis(330);
+/// What a sleep takes beside its time, at the most: the pattern written and read, and the levels. A thousand of 10 ms
+/// took 21 s.
+const A_SLEEP: Duration = Duration::from_millis(15);
+/// From the ask to the first sleep, and from the last to the console.
+const AROUND: Duration = Duration::from_secs(1);
 /// The bit of the LP timer among the power unit's wake causes.
 ///
 /// SOURCE: `soc/espressif/esp32s31/registers/dictionaries.toml`, `PMU_WAKE_SOURCE`.
@@ -209,7 +211,7 @@ fn sleeps_with(
     cx.call(asked, ANSWER)?;
     cx.leaves_its_boot(ANSWER)?;
     let each = Duration::from_millis(for_ms.into()).saturating_add(A_SLEEP);
-    std::thread::sleep(each.saturating_mul(times.into()));
+    std::thread::sleep(AROUND.saturating_add(each.saturating_mul(times.into())));
     let same_boot = match cx.console_returned() {
         Ok(()) => true,
         Err(_) => {
@@ -254,8 +256,8 @@ fn wakes(cx: &mut Cx<'_>, how: How, turns: &[(u16, u32)]) -> Result<(), Failure>
 
 /// How often each of the alarms is tried, and the length of each sleep.
 const ALARMS: (u16, u32) = (20, 100);
-/// The longest that an alarm which fell due in the sleep may come behind its end, in microseconds: the interrupts are
-/// on again at once.
+/// How far from the sleep's end an alarm that fell due in it may come, in microseconds: the interrupts are on again at
+/// once, ahead of the program's own look at the time.
 const AT_ONCE_US: u32 = 100;
 
 /// An alarm that falls due in a deep sleep comes at once behind it, and once. One that falls due a minute behind it
