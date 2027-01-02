@@ -11,7 +11,7 @@ use oer_analysis_profile::names::path as named;
 use oer_analysis_riscv_execute::{Attempt, Watch};
 use oer_build_image_path::cache::{self, Geometry, Through};
 use oer_build_image_path::form::{self, Case, Function, Hart, Run};
-use oer_ip_espressif_cache_block::LINE_BYTES;
+use oer_ip_espressif_cache_block::{L1_ICACHE_BYTES, L1_ICACHE_WAYS, LINE_BYTES};
 
 use crate::checkout::{Asked, Read, Ready, with_words};
 use crate::chip::Chip;
@@ -20,15 +20,20 @@ use crate::names::{Writer, writer};
 use crate::run::{self, LeftOut, Listens, Seen};
 use crate::{Result, build, programs, spread};
 
-/// The cache of the code of each hart of the ESP32-S31: 32 KB in two ways, of which the line that came first goes; and the
+/// The cache of the code of each hart of the ESP32-S31, by its block's facts. Of a set the line that came first goes, and the
 /// next line is there where a stretch ends in the last eight octets of one.
 ///
-/// SOURCE: `HW_S31_CODE_CACHE_FILLS_20261230`, `S31_CACHE_WAY_GEOMETRY`, `S31_CACHE_LINE_GEOMETRY`
-/// (`ip/espressif/cache/facts/sources.toml`).
+/// SOURCE: `HW_S31_CODE_CACHE_FILLS_20261230` (`ip/espressif/cache/facts/sources.toml`).
 const CACHE: Geometry = Geometry {
     line: LINE_BYTES,
-    sets: 256,
-    ways: 2,
+    sets: const {
+        let of_a_way = L1_ICACHE_WAYS * LINE_BYTES;
+        if !L1_ICACHE_BYTES.is_multiple_of(of_a_way) {
+            panic!("the cache is made of whole sets");
+        }
+        L1_ICACHE_BYTES / of_a_way
+    },
+    ways: L1_ICACHE_WAYS,
     ahead_from: 56,
 };
 
