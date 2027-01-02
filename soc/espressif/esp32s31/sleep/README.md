@@ -32,10 +32,20 @@ Each way back is tried three times at the most, each within 50 ms (`TRIES`), far
 
 A sleep that nothing ends is ended by the RTC watchdog, which has to be told to count in a sleep.
 
+**What a deep sleep costs**: 1.03 ms from its target to the program, of which the PSRAM takes 0.34, and 0.24 ms of measure ahead of it. No setting of
+the interrupts or of the clocks is another behind it.
+
+**A sleep of minutes is a row of pieces**, each with its own measure: the slow clock moved by 0.6 % within two minutes, and the error of the row is half of
+that times one piece. In pieces of five seconds two minutes came out 34 ms long. The watchdog, which counts through a sleep, asks for an end
+every few seconds anyway.
+
 **The slow clock is measured before each sleep**, 32 of its cycles against the crystal, 0.24 ms: the sleep's length, its waits and the time given
 back are counted by that rate, and the answer has it. The RC oscillator goes with the temperature and the supply, so a rate of the start was half a
 percent off within the day. A sleep whose measure fails is refused, and no level is gone down. The time given back is rounded down.
 
 An interrupt whose alarm fell due in the sleep comes as the interrupts are on again, once.
 
-SOURCE: `HW_S31_DEEP_SLEEP_WAKES_20270102`, `HW_S31_SLEPT_TIME_GIVEN_BACK_20270102`.
+In a shallow sleep the system timer counts on and is given nothing.
+
+SOURCE: `HW_S31_DEEP_SLEEP_WAKES_20270102`, `HW_S31_SLEPT_TIME_GIVEN_BACK_20270102`, `HW_S31_DEEP_SLEEP_COSTS_A_MILLISECOND_20270102`,
+`HW_S31_DEEP_SLEEP_CHANGES_NO_WORD_20270102`, `HW_S31_A_LONG_SLEEP_IN_PIECES_KEEPS_THE_TIME_20270102`.
