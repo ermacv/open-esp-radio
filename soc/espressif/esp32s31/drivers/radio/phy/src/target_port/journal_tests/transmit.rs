@@ -273,7 +273,7 @@ pub(super) fn vendor_byte<A: Answers>(
     use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
     analog_bus::write_byte(
         crate::registers::partition::analog_master(hardware),
-        oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(
+        oer_soc_espressif_esp32s31_ip_analog_routes_block::routed(
             crate::analog::i2c::analog_i2c::txrf::tx_stage_capacitors::ADDRESS,
         )
         .expect("a host serves the block"),
@@ -343,7 +343,7 @@ fn capacitance(bank: u8, value: u8) -> crate::analog::i2c::FieldValue {
     use crate::analog::i2c::analog_i2c::txrf::tx_stage_capacitors::{
         STAGE_1_CAPACITOR, STAGE_2_CAPACITOR,
     };
-    oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(if bank == 0 {
+    oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(if bank == 0 {
         STAGE_1_CAPACITOR
     } else {
         STAGE_2_CAPACITOR

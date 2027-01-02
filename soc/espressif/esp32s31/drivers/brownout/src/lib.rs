@@ -48,8 +48,8 @@ pub use oer_ip_espressif_lp_ana_block::{
 };
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
-pub use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::brownout::{Level, THRESHOLD};
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+pub use oer_soc_espressif_esp32s31_ip_analog_routes_block::brownout::{Level, THRESHOLD};
+use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
 use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, BootWait, WaitFailure};
 
 #[cfg(test)]

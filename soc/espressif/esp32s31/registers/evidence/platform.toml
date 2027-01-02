@@ -85,10 +85,6 @@ id = "S31_PMU_HEADERS"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/soc/esp32s31/register/soc/pmu_reg.h and pmu_struct.h. pmu_struct.h:58 declares pmu_hp_clk_power_reg_t low19 and bit31 reserved. Current ROM phy_open_fe_bb_clk at 0x2f823eea..0x2f823ef4 reads, ORs 0x0040000f and stores 0x2070401c: low4 are observed use despite that reserved declaration; low4 remain opaque and only other reserved lanes retain the source annotation."
 
 [[sources]]
-id = "ESP_IDF_ESP32S31_MODEM_REG_BASE"
-description = "Official ESP-IDF master commit 873d612fdeebf5dadc068670d320dbf4bcd742bc, components/soc/esp32s31/include/modem/reg_base.h, sha256 86a9909938d4db06b3d11c4c386a2c3dbdcd9657b6d194a216202b796ada13b9. It defines MODEM_BASE 0x20100000, MODEM_PWR_BASE 0x2010d000 and the FE, WIFI_MAC, WIFI_BB, WIFI_BB_BRX, MODEM_TIMER, MODEM_ETM, MODEM_DATADUMP, MODEM_WIDGETS, MODEM_SYSCON, MODEM_LPCON, I2C_ANA_MST and I2C_ANA_MST_MEM sub-block bases."
-
-[[sources]]
 id = "ESP_IDF_4D59230D_S31_INTERRUPT_ZB_MAC_MAP"
 description = "Official ESP-IDF commit 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d: components/soc/esp32s31/register/soc/interrupt_core0_reg.h sha256 60785a48a2b2be35670a789bf2e0a82a45f4bd85f110fc18c197de14211f311e (lines 2786-2805), interrupt_core0_struct.h sha256 fff9ca086bd0f10f6f931cdf104c27fe80a8edb58f5898de55b966eaf8318f75 (interrupt_core0_modem_zb_mac_intr_map_reg_t) and interrupt_core1_reg.h sha256 e7966b5cda22b0df047182c6f7758c385b95edb991cdc40d0794127fdfdaf335. The MODEM_ZB_MAC_INTR map word at +0x210 of each core holds modem_zb_mac_intr_map in bits 5:0 and modem_zb_mac_intr_pass_level in bits 9:8; bits 7:6 (reserved_6) and 31:10 (reserved_10) are declared reserved, without a name or meaning."
 

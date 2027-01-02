@@ -316,7 +316,7 @@ fn the_registration_s_steps_are_the_vendor_s_in_its_order() {
         crate::registers::analog_bus(hardware).set_bbpll_calibration(BbpllCalMode::Disabled);
         bus::read_byte(
             analog_master(hardware),
-            oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed(
+            oer_soc_espressif_esp32s31_ip_analog_routes_block::routed(
                 analog_i2c::sdm::update_enable::UPDATE_ENABLE.address(),
             )
             .expect("a host serves the block"),

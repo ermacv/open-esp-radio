@@ -2329,9 +2329,9 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cache",
  "oer-soc-espressif-esp32s31-drivers-cpu-clock",
  "oer-soc-espressif-esp32s31-drivers-flash",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
@@ -3308,6 +3308,17 @@ dependencies = [
  "oer-portable-time-contracts-settle",
  "oer-portable-time-model",
  "oer-portable-time-values",
+ "oer-portable-values-bounded",
+]
+
+[[package]]
+name = "oer-ip-espressif-i2c-ana-mst-mem-block"
+version = "0.1.0"
+dependencies = [
+ "oer-build-registers-shape",
+ "oer-ip-espressif-testing-words",
+ "oer-portable-machine-mmio",
+ "oer-portable-machine-model",
  "oer-portable-values-bounded",
 ]
 
@@ -4851,8 +4862,8 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-ip-efuse-block",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
@@ -4870,7 +4881,7 @@ dependencies = [
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-bounded",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
  "oer-soc-espressif-family-boot",
@@ -4993,9 +5004,9 @@ dependencies = [
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
  "oer-portable-values-voltage",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-pmu-block",
@@ -5102,7 +5113,7 @@ dependencies = [
  "oer-protocols-radio-regulatory",
  "oer-soc-espressif-esp32s31-drivers-radio-clocks",
  "oer-soc-espressif-esp32s31-drivers-radio-ieee80211",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-model",
@@ -5236,6 +5247,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "oer-soc-espressif-esp32s31-ip-analog-routes-block"
+version = "0.1.0"
+dependencies = [
+ "oer-portable-bus-byte-registers",
+ "oer-portable-machine-mmio",
+ "oer-soc-espressif-esp32s31-pac",
+]
+
+[[package]]
 name = "oer-soc-espressif-esp32s31-ip-efuse-block"
 version = "0.1.0"
 dependencies = [
@@ -5272,18 +5292,6 @@ dependencies = [
  "oer-portable-values-address-space",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
- "oer-soc-espressif-esp32s31-pac",
- "oer-soc-espressif-esp32s31-testing-models",
-]
-
-[[package]]
-name = "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block"
-version = "0.1.0"
-dependencies = [
- "oer-portable-bus-byte-registers",
- "oer-portable-machine-mmio",
- "oer-portable-machine-model",
- "oer-portable-values-bounded",
  "oer-soc-espressif-esp32s31-pac",
  "oer-soc-espressif-esp32s31-testing-models",
 ]
@@ -5424,6 +5432,7 @@ dependencies = [
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-fe-block",
  "oer-ip-espressif-i2c-ana-mst-block",
+ "oer-ip-espressif-i2c-ana-mst-mem-block",
  "oer-ip-espressif-lp-ana-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-pvt-block",
@@ -5487,6 +5496,7 @@ dependencies = [
  "oer-ip-espressif-cache-block",
  "oer-ip-espressif-ecc-block",
  "oer-ip-espressif-i2c-ana-mst-block",
+ "oer-ip-espressif-i2c-ana-mst-mem-block",
  "oer-ip-espressif-lp-ana-block",
  "oer-ip-espressif-modem-pwr-block",
  "oer-ip-espressif-pvt-block",
@@ -5513,11 +5523,11 @@ dependencies = [
  "oer-portable-time-values",
  "oer-portable-values-bounded",
  "oer-portable-values-counter",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-ip-efuse-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
  "oer-soc-espressif-esp32s31-ip-iomux-mspi-pin-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-lp-periclkrst-block",
@@ -5558,9 +5568,9 @@ dependencies = [
  "oer-soc-espressif-esp32s31-drivers-cpu-clock",
  "oer-soc-espressif-esp32s31-drivers-lp-clocks",
  "oer-soc-espressif-esp32s31-drivers-psram",
+ "oer-soc-espressif-esp32s31-ip-analog-routes-block",
  "oer-soc-espressif-esp32s31-ip-hp-alive-sys-block",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
- "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
  "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
  "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
  "oer-soc-espressif-esp32s31-ip-modem-syscon-block",

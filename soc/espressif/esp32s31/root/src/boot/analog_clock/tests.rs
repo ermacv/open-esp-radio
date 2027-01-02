@@ -73,7 +73,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
     const FIELD: oer_portable_bus_byte_registers::FieldValue<
         oer_ip_espressif_i2c_ana_mst_block::space::Request,
     > = const {
-        match oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field(
+        match oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field(
             oer_soc_espressif_esp32s31_pac::analog_i2c::mpll::ir_cal_ext_cap::IR_CAL_EXT_CAP,
         ) {
             Some(field) => match field.place(3) {
@@ -84,8 +84,8 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
         }
     };
     use oer_ip_espressif_i2c_ana_mst_block::registers::{Transport, dictionaries::ReadWrite};
+    use oer_ip_espressif_i2c_ana_mst_mem_block::registers::CommandMemory;
     use oer_portable_time_values::Duration;
-    use oer_soc_espressif_esp32s31_pac::i2c_ana_mst_mem::PhyI2cCommandRam;
     use oer_soc_espressif_family_boot::wait::{BootBudget, BootDeadline, BootWait};
 
     /// The boot's clock over the test's virtual time: each reading one
@@ -116,7 +116,7 @@ fn the_bus_runs_its_clock_for_its_lend_and_writes_a_field_through_it() {
         let mut bus = AnalogBus::new(
             crate::analog_bus::AnalogBus::new(
                 Shut::new(Transport::host(&mut master).expect("memory holds the block")),
-                PhyI2cCommandRam::host(&mut command_memory).expect("memory holds the block"),
+                CommandMemory::host(&mut command_memory).expect("memory holds the block"),
             ),
             AnalogMasterClock::new(
                 Shut::new(ModemLpconChipClocks::host(&mut lpcon).expect("memory holds the word")),

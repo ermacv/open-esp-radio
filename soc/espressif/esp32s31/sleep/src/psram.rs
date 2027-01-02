@@ -11,9 +11,9 @@ use oer_soc_espressif_esp32s31_drivers_cache::{self as cache, CORE_0, L1Cache};
 use oer_soc_espressif_esp32s31_drivers_psram::{
     self as psram, MemoryPllAnalog, PsramDevices, PsramStartFailure, Unclocked, WayBack,
 };
+use oer_soc_espressif_esp32s31_ip_analog_routes_block::Placed as MasterPlaced;
 use oer_soc_espressif_esp32s31_ip_hp_alive_sys_block::PllGates;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::BootClocks;
-use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::Placed as MasterPlaced;
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{CPLL, MemoryPllDivider};
 use oer_soc_espressif_esp32s31_ip_modem_lpcon_block::{
     self as lpcon, ClockGate, LowPowerGates, ShutLowPowerGates,

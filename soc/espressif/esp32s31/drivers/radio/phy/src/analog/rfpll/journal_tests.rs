@@ -816,8 +816,8 @@ pub(crate) fn vendor_direct_frequency<A: oer_portable_machine_model::Answers>(
         },
     };
     use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
     let field = |hardware: &mut JournalOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),
@@ -934,8 +934,8 @@ fn vendor_track<A: oer_portable_machine_model::Answers>(
         capacitor_override::CAPACITOR_OVERRIDE, lock_status::CALIBRATED_CAPACITOR_HIGH,
     };
     use oer_ip_espressif_i2c_ana_mst_block as analog_bus;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed;
-    use oer_soc_espressif_esp32s31_ip_i2c_ana_mst_mem_block::routed_field;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed;
+    use oer_soc_espressif_esp32s31_ip_analog_routes_block::routed_field;
     let field = |hardware: &mut JournalOver<'_, '_, A>, written: analog_i2c::Field, value| {
         analog_bus::write_field(
             analog_master(hardware),

@@ -6,8 +6,8 @@ reset and its power. Beside them lie the bootstrap's devices, the statics of the
 their placement, and the names of the PAC and of the blocks that what lies above may not take from
 there itself. A sequence that waits, polls, retries or decides on a read value is driver code. The analog bus is the unit
 `oer-ip-espressif-i2c-ana-mst-block`, the master with its whole transactions, and
-`oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block`, the command memory and the chip's routes;
-`analog_bus` is the device of the two. Each transaction is a plain
+`oer-ip-espressif-i2c-ana-mst-mem-block`, the command memory beside it; the chip's routes to the blocks behind it are
+`oer-soc-espressif-esp32s31-ip-analog-routes-block`'s. `analog_bus` is the device of the two units. Each transaction is a plain
 function lent the master by `&mut` and given its caller's wait by value; each of its waits (an idle
 host before a command's start, the command's completion) is a copy of it,
 counted from its own start, so a byte takes two and a field write four. The

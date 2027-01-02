@@ -1,10 +1,6 @@
 # Reviewed register evidence: vendor radio libraries.
 
 [[sources]]
-id = "BLOB_LIBPHY_PHY_DEBUG_I2C"
-description = "_oracles/libphy.a sha256 51497819736295c9b33d6775495dade4c6fb39db887edfe095608c670d9ae223; complete phy_debug.o phy_i2c_check body, size 0x1f6. Its ten calls prove each logical bank name, block ID, selected host and half-open register-index range."
-
-[[sources]]
 id = "BLOB_LIBBTBB_BBMAC_IDLE_FOR_SWRST"
 description = "libbtbb.a sha256 9bd762f68df0c894d27c542f01591aad21ee800b69fd6403c8ec6226ceaa8895; complete bt_bb_v2.o bbmac_idle_for_swrst body, size 0x3c. The leaf returns success only when 0x2010207c bits 20:23 and 15:16, 0x20101550 bits 0:3 and 0x20103088 bits 0:3 are zero and 0x20102c38 bits 0:2 equal one. These are exact read predicates; the source does not assign meanings to individual status bits."
 
