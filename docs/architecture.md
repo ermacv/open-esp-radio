@@ -451,7 +451,8 @@ What the mechanisms guarantee today, which is less than the policy asks, says
   not in the chip's model, and its code is generic over the place of its instance.
 - **A device is lent.** A peripheral has two types, off and on, the second made from
   the first and switching it off at its end. The composition owns the device and lends
-  it; its user keeps no record that it is on. A block has every word of its own interrupts, and the
+  it; its user keeps no record that it is on. Where a block's clock, reset or power is another's to take away, the
+  operation that needs it takes that owner's proof. A block has every word of its own interrupts, and the
   right to its handler is the enable byte of its line, one value
   ([interrupt table](../soc/espressif/family/interrupt-table/README.md)). A field of a shared word has one writer:
   there is no owner of common power, and what the radio's modules share is written by

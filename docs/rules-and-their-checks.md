@@ -84,6 +84,7 @@ fails it, and so does a stale entry.
 | | A stop without a wait answers through its scope: the PHY's `scope::within` tests (the four outcomes in their order, a set-up failed in its middle taken down once, nested scopes taken down in reverse, a take-down's writes after its failed wait) and the receive leaves' journal tests of each level on either arm | build |
 | | That such a level is run by its scope and held by no procedure | review |
 | A device is lent | The types: a powered device is made from its device alone and its operations are its own; the compile-fail doctests of the PHY module's clocked view (`Clocked`: made by the module alone, nothing lent after its release) | build |
+| | The proof that a block is on, where its clock, reset or power is another owner's: an argument of each operation that takes it, so a call without it does not compile; that an operation which needs one asks for it is read | build, review |
 | | The order of a program's start: the chip whole until its adoption, the run by the time, the armed watchdog and its own rows of the table alone, no entry bound after it (`composition/tests/chip-ui`) | build |
 | | The right to a handler: one value a row of the table, given by the bind, and the one way to open its line (the interrupt table's `line.rs` and its compile-fail cases) | build |
 | | That a block's enable is one constant at its start and zero at its end, that its line is closed first at an end, and that no guard outlives its block | review |

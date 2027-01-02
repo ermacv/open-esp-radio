@@ -86,14 +86,14 @@ router and rests until a program lends it a run
 boot wait (`secondary-entered` 10 ms, `secondary-ready` 50 ms) under a 100
 ms launch deadline; any failure after the release records its stage and
 observations and resets.
-SOURCE: `hal/src/system/cores/launch.rs`, `platform-runtime/src/secondary.rs` and
+SOURCE: `soc/espressif/esp32s31/platform/src/cores/launch.rs`, `soc/espressif/family/platform/runtime/src/secondary.rs` and
 `entry.rs`, `HW_S31_HART1_ENTRY_20261031`
 for the ROM entry state, and the image checks' cores and stack gates.
 
 The local CLIC is context-relative; indexed matrix/boot-word families do not
 grant another hart's execution authority. The model marks the CLIC instance
 `hart-local`, and the PAC claims its parts once per hart, each a type of its hart, used
-only there (the HAL's per-hart grant). Its registers are the unit's (`ip/riscv/clic`). HAL explicitly selects MNLBITS,
+only there (the platform's per-hart grant). Its registers are the unit's (`ip/riscv/clic`). The platform selects MNLBITS explicitly,
 each hart for its own CLIC.
 SOURCE: `HW1_S31_CLIC_20261026` in `ip/riscv/clic/facts/sources.toml`;
 inherited rev0 MNLBITS is one, independently of the header reset value.
