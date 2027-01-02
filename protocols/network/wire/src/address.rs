@@ -96,6 +96,13 @@ oer_portable_values_wire::bitfield! {
 }
 
 impl Ipv4Group {
+    /// Every host hears it, and nobody tells of it. SOURCE: RFC 1112, 4; RFC 9776, 5.
+    pub const ALL_HOSTS: Self = Self(Ipv4Address([224, 0, 0, 1]));
+    /// The routers: a leave of IGMP's version 2 is for them. SOURCE: RFC 2236, 3.
+    pub const ALL_ROUTERS: Self = Self(Ipv4Address([224, 0, 0, 2]));
+    /// Those who hear the reports of IGMP's version 3. SOURCE: RFC 9776, 4.2.15.
+    pub const REPORTED_TO: Self = Self(Ipv4Address([224, 0, 0, 22]));
+
     /// `None`: `address` is no group's.
     pub const fn new(address: Ipv4Address) -> Option<Self> {
         match GroupNumber::from_bytes(address.0).class().get() {

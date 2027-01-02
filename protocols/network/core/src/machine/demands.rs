@@ -19,7 +19,7 @@ use crate::tcp::table::{Carries, Streams};
 use super::groups::station_of_all;
 use super::sockets::{Flow, Socket, SocketId};
 use super::work::{Demand, Grant, Work, WorkId};
-use super::{BEST_EFFORT, Core};
+use super::{BEST_EFFORT, Core, INTERNETWORK_CONTROL};
 
 impl<
     'm,
@@ -52,6 +52,7 @@ impl<
     fn control(&self) -> Has {
         let none = self.replies.is_empty()
             && self.echoes.none()
+            && self.groups.owed().is_none()
             && self.names.owed_after(None).is_none()
             && self.address.client().and_then(Client::owed).is_none()
             && self
@@ -215,6 +216,7 @@ impl<
             .chain(dhcp)
             .chain(leasing)
             .chain(echoes)
+            .chain(self.membership_demand(now))
             .chain(questions)
             .chain(answers)
             .chain(acknowledgements)
@@ -239,6 +241,18 @@ impl<
                 Some(self.neighbors.hardware(now, hop)?.get())
             }
         }
+    }
+
+    /// What the routers are told of groups, once the interface has an address: with its precedence (RFC 9776, 4).
+    fn membership_demand(&self, now: Instant) -> Option<Demand<B>> {
+        let (serial, report) = self.groups.owed()?;
+        self.usable(now)?;
+        Some(Demand {
+            peer: report.to().station().get(),
+            dscp: INTERNETWORK_CONTROL,
+            work: Work::Membership { serial },
+            brand: self.brand,
+        })
     }
 
     fn datagram_demand(
@@ -335,6 +349,7 @@ impl<
             | Work::Dhcp { .. }
             | Work::Leasing { .. }
             | Work::Echo { .. }
+            | Work::Membership { .. }
             | Work::Question { .. } => 1,
         }
     }
@@ -503,6 +518,8 @@ enum DemandAt<const CREDITS: usize, const NEIGHBORS: usize> {
     Leasing(Option<Serial>),
     /// The next echo reply owed after this serial (`None`: the oldest).
     Echoes(Option<Serial>),
+    /// What the routers are told of groups.
+    Membership,
     /// The questions of names, from behind this serial on.
     Questions(Option<Serial>),
     /// The next answer to a stranger, by its place in the list.
@@ -569,7 +586,8 @@ impl<const CREDITS: usize, const NEIGHBORS: usize> DemandAt<CREDITS, NEIGHBORS> 
 
 /// Every piece of work ready now, as [`Core::demands`] walks it: control
 /// first (ARP replies, requests, the DHCP client's message, the DHCP
-/// server's replies, echo replies, questions of names), then
+/// server's replies, echo replies, what the routers are told of groups,
+/// questions of names), then
 /// datagrams from the socket whose turn it is.
 pub struct Demands<
     's,
@@ -839,8 +857,15 @@ impl<
                             return;
                         }
                     }
-                    None => self.at = DemandAt::Questions(None),
+                    None => self.at = DemandAt::Membership,
                 },
+                DemandAt::Membership => {
+                    self.at = DemandAt::Questions(None);
+                    if let Some(demand) = core.membership_demand(self.now) {
+                        *into = Some(Grant(demand));
+                        return;
+                    }
+                }
                 DemandAt::Questions(after) => match core.names.owed_after(after) {
                     Some(owed) => {
                         self.at = DemandAt::Questions(Some(owed.serial));
