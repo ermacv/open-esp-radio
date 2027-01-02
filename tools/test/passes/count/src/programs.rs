@@ -10,6 +10,7 @@
 //! words = "tools/test/passes/radio.toml"     # what its cases are told by ([`crate::words`]); left out, as a whole
 //! plays = "station"                          # the role of its application in the scenarios, or several: "one, another"
 //! scenarios = "tools/test/passes/scenarios"  # their directory
+//! path = ["station, sent: 32 datagrams"]     # the cases that are the path of its role's frames ([`crate::path`])
 //! ```
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -45,6 +46,9 @@ pub(crate) struct Program {
     /// The roles that its application plays in the scenarios, and the directory of the scenarios in the checkout.
     pub(crate) plays: Option<String>,
     pub(crate) scenarios: Option<String>,
+    /// The cases that are the path of its role's frames ([`crate::path`]), by their names.
+    #[serde(default)]
+    pub(crate) path: Vec<String>,
     /// The package that it is a binary of, and the features that the binary asks for.
     #[serde(skip)]
     pub(crate) package: String,
@@ -112,6 +116,29 @@ pub(crate) fn of(workspace: &Value) -> Result<Vec<Program>> {
         }
     }
     Ok(programs)
+}
+
+/// The program `name` that `manifest`, the text of a package's, declares. Of its package and its features nothing is said.
+///
+/// # Errors
+///
+/// The text is no manifest, or declares no such program.
+pub(crate) fn declared(manifest: &str, name: &str) -> Result<Program> {
+    #[derive(Deserialize)]
+    struct Manifest {
+        package: Package,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        metadata: Option<Metadata>,
+    }
+    let manifest: Manifest = toml::from_str(manifest)?;
+    let programs = manifest.package.metadata.map(|metadata| metadata.passes);
+    let found = programs.unwrap_or_default().into_iter();
+    found
+        .into_iter()
+        .find(|of| of.name == name)
+        .ok_or_else(|| format!("it declares no program {name}").into())
 }
 
 /// Those of `programs` that are asked for: the one of `name`, with the numbers of `image` where one is named, or all.
@@ -237,6 +264,7 @@ mod tests {
             words: None,
             plays: None,
             scenarios: None,
+            path: Vec::new(),
             package: "has".to_owned(),
             features: Vec::new(),
         };
@@ -272,6 +300,21 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    /// Of a manifest's text, without Cargo: the same table.
+    #[test]
+    fn a_program_is_found_in_its_manifest_alone() {
+        let manifest = "[package]\nname = \"has\"\n\n[[package.metadata.passes]]\nprogram = \"first\"\n\
+                        chip = \"c\"\nbus = \"nothing\"\npath = [\"a, sent\"]\n";
+        let found = super::declared(manifest, "first").unwrap();
+        assert_eq!(
+            (found.chip.as_str(), found.path.as_slice()),
+            ("c", &["a, sent".to_owned()][..])
+        );
+        let refused = super::declared(manifest, "second").unwrap_err().to_string();
+        assert!(refused.contains("no program second"), "{refused}");
+        assert!(super::declared("[package]\nname = \"has\"\n", "first").is_err());
     }
 
     /// One program is counted with another image's numbers, and nothing is edited.

@@ -9,7 +9,7 @@
 use crate::data::{IEEE80211_QOS_DATA_HEADER_LEN, LLC_SNAP_HEADER_LEN, MsduHeader, PeerQos};
 use crate::element::ElementId;
 use crate::frame::{
-    ControlSubtype, FrameControlFields, FrameType, ManagementSubtype, QosAckPolicy,
+    ControlSubtype, FrameControlFields, FrameProtection, FrameType, ManagementSubtype, QosAckPolicy,
 };
 use crate::management::{
     AidField, AssociationId, TIMEOUT_INTERVAL_ELEMENT_LEN, association_comeback_element,
@@ -68,9 +68,9 @@ pub enum ApPeerDisconnectKind {
     Deauthentication,
 }
 
-/// One unprotected 802.11 data MPDU sent by an AP to its client.
+/// One 802.11 data MPDU sent by an AP to its client.
 ///
-/// The initial AP uses this for EAPOL before the controlled port opens. The
+/// It carries EAPOL, in the open before the controlled port opens and under the client's key behind it. The
 /// frame shape is portable; descriptor metadata and queue selection remain in
 /// the chip TX owner.
 ///
@@ -80,7 +80,7 @@ pub enum ApPeerDisconnectKind {
 /// ```compile_fail,E0080
 /// use oer_protocols_ieee80211_wire::ap::ApDataFrame;
 /// fn short(frame: ApDataFrame<'_, 64>) {
-///     let _length = frame.encode(&mut [0; 97]);
+///     let _length = frame.encode(&mut [0; 105]);
 /// }
 /// # let _built: fn(ApDataFrame<'_, 64>) = short;
 /// ```
@@ -94,6 +94,9 @@ pub struct ApDataFrame<'payload, const M: usize> {
     /// Whether the client has QoS: such a one is sent QoS Data alone (IEEE Std 802.11-2024,
     /// 10.2.3.2).
     pub qos: PeerQos,
+    /// Whether it goes under the client's pairwise key: a CCMP header lies behind its own then, empty, for who
+    /// numbers it.
+    pub protection: FrameProtection,
     pub ether_type: EtherType,
     /// The place of the payload and its length there.
     pub payload: (&'payload [u8; M], Length<M>),
@@ -103,12 +106,14 @@ impl<const M: usize> ApDataFrame<'_, M> {
     /// Write the frame: its length.
     pub fn encode<const N: usize>(self, output: &mut [u8; N]) -> Length<N> {
         const {
-            match (IEEE80211_QOS_DATA_HEADER_LEN + LLC_SNAP_HEADER_LEN).checked_add(M) {
+            match (IEEE80211_QOS_DATA_HEADER_LEN + CCMP_HEADER_LEN + LLC_SNAP_HEADER_LEN)
+                .checked_add(M)
+            {
                 Some(longest) if longest <= N => {}
                 _ => panic!("the longest data frame fits its array"),
             }
         }
-        let plan = plan_data_encapsulation(
+        let mut plan = plan_data_encapsulation(
             DataInterfaceRole::AccessPoint,
             self.access_point,
             self.access_point,
@@ -121,6 +126,13 @@ impl<const M: usize> ApDataFrame<'_, M> {
             self.qos,
             QosAckPolicy::Normal,
         );
+        let ccmp: &[u8] = match self.protection {
+            FrameProtection::Unprotected => &[],
+            FrameProtection::Protected => {
+                plan.set_protected();
+                &[0; CCMP_HEADER_LEN]
+            }
+        };
         let mut header = plan.header;
         crate::encoding::write_array::<22, _, _>(
             &mut header,
@@ -129,6 +141,7 @@ impl<const M: usize> ApDataFrame<'_, M> {
         let (payload, length) = self.payload;
         crate::encoding::FrameParts([
             plan.header_len.prefix(&header),
+            ccmp,
             &plan.llc_snap,
             length.prefix(payload),
         ])

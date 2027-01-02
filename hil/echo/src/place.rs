@@ -7,13 +7,14 @@ use core::mem::MaybeUninit;
 
 use bytemuck::Zeroable;
 use oer::network::core::{
-    Age, BlockStorage, Brand, ConnectionStorage, Group, Interface, NetworkClaim, PlaceOfBlocks,
-    Secret, Serves,
+    Age, BlockStorage, Brand, ConnectionStorage, CoreBrand, Group, Interface, NetworkClaim,
+    NoNames, PlaceOfBlocks, Secret, Servers, Serves,
 };
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{
-    Birth, Born, Diagnostics, LongestTurn, MemoryPolicy, Opening, RoomOf, SeatStorage, Server,
-    Service, Socket, SocketLanes, StopLane, WithTcp, born,
+    Birth, Born, Diagnostics, LongestTurn, MemoryPolicy, Naming, Opening, Resolver,
+    ResolverStorage, RoomOf, SeatStorage, Server, Service, Socket, SocketLanes, StopLane,
+    WithNames, WithTcp, born,
 };
 use oer_hil_plan::{CONNECTIONS, TERMS};
 /// What the plan of an image's own is made of.
@@ -26,7 +27,8 @@ pub const AGE: Age = match Age::new(Duration::from_secs(5)) {
     Some(age) => age,
     None => panic!("it is some time"),
 };
-/// The network's service, over port `P`, whose diagnostics are `D` and whose DHCP server is `S`.
+/// The network's service, over port `P`, whose diagnostics are `D` and whose DHCP server is `S`; `R` is whether it looks names
+/// up.
 pub type Net<
     B,
     P,
@@ -36,7 +38,48 @@ pub type Net<
     const CREDITS: usize,
     const DATAGRAMS: usize,
     const NEIGHBORS: usize,
-> = Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D, (), S>;
+    R,
+> = Service<'static, B, SIZE, 1, CREDITS, DATAGRAMS, NEIGHBORS, P, WithTcp, D, (), S, R>;
+/// Whether a network's program asks for names, and what that takes: [`NoNames`], nothing, or [`WithNames`], one asker.
+pub trait Asks<B: 'static>: Naming<'static, B> + 'static {
+    type Memory: Zeroable + 'static;
+    type Asker;
+    /// The right to the core with its questions, the service's half, and who asks. `secret` hides what it draws.
+    fn opens(
+        brand: CoreBrand<B>,
+        memory: &'static mut Self::Memory,
+        secret: Secret,
+    ) -> (CoreBrand<B, Self::Table>, Self::Half, Self::Asker);
+}
+
+impl<B: 'static> Asks<B> for NoNames {
+    type Memory = ();
+    type Asker = ();
+
+    fn opens(
+        brand: CoreBrand<B>,
+        (): &'static mut (),
+        _: Secret,
+    ) -> (CoreBrand<B, Self::Table>, Self::Half, Self::Asker) {
+        (brand, (), ())
+    }
+}
+
+impl<B: 'static> Asks<B> for WithNames {
+    type Memory = ResolverStorage<'static, B, 1>;
+    type Asker = Resolver<'static>;
+
+    fn opens(
+        brand: CoreBrand<B>,
+        memory: &'static mut Self::Memory,
+        secret: Secret,
+    ) -> (CoreBrand<B, Self::Table>, Self::Half, Self::Asker) {
+        // Its address is leased, and its servers with it.
+        let (brand, half, [asker]) = memory.open(brand, secret, Servers::NONE);
+        (brand, half, asker)
+    }
+}
+
 /// The server of the echo over TCP.
 pub type Tcp<B, const SIZE: usize> = Server<'static, 'static, B, SIZE>;
 
@@ -57,13 +100,15 @@ pub struct Places<
     const GIVEN: usize,
     const WINDOW: usize,
     const SEGMENTS: usize,
+    R: Asks<B> = NoNames,
 > {
     blocks: BlockStorage<'static, SIZE, POOL>,
     table: ConnectionStorage<'static, 'static, B, SIZE, CONNECTIONS, GIVEN, WINDOW, SEGMENTS, 2, 1>,
     seats: MaybeUninit<SeatStorage<'static, 'static, B, SIZE, 1>>,
     lanes: MaybeUninit<SocketLanes<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>>,
     stop: MaybeUninit<StopLane>,
-    service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS>>,
+    names: R::Memory,
+    service: RoomOf<Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R>>,
 }
 
 /// What the network's users have of it.
@@ -82,10 +127,13 @@ pub struct Made<
     const CREDITS: usize,
     const DATAGRAMS: usize,
     const NEIGHBORS: usize,
+    R: Asks<B> = NoNames,
 > {
     /// For its task, once.
-    pub service: Occupied<'static, Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS>>,
+    pub service: Occupied<'static, Net<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R>>,
     pub ends: Ends<B, SIZE, CREDITS, DATAGRAMS>,
+    /// Who asks for names, if anybody does.
+    pub names: R::Asker,
 }
 
 /// Make the network of `right` in `places`, by the plan `W`: its service, for its task, and its
@@ -106,6 +154,7 @@ pub fn network<
     const GIVEN: usize,
     const WINDOW: usize,
     const SEGMENTS: usize,
+    R: Asks<B>,
 >(
     right: NetworkClaim<B>,
     places: &'static mut Places<
@@ -121,11 +170,12 @@ pub fn network<
         GIVEN,
         WINDOW,
         SEGMENTS,
+        R,
     >,
     interface: Interface<S>,
     seed: u64,
     diagnostics: D,
-) -> Made<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS> {
+) -> Made<B, P, D, S, SIZE, CREDITS, DATAGRAMS, NEIGHBORS, R> {
     let table = &mut places.table;
     let secret = Secret::new([seed, !seed]);
     let Born {
@@ -133,7 +183,8 @@ pub fn network<
         pool,
         tcp,
         seats,
-    }: Born<'_, '_, _, W, SIZE, 1> = born(right, &mut places.blocks, table, TERMS, secret);
+    }: Born<'_, '_, _, W, SIZE, 1> = born(right, &mut places.blocks, table, TERMS, secret.clone());
+    let (brand, half, asker) = R::opens(brand, &mut places.names, secret);
     // Nobody stops this network: its image runs it for good.
     let (_stop, stop) = places.stop.write(StopLane::empty()).split();
     let (seats, [server]) = seats.open(SeatStorage::place(&mut places.seats));
@@ -151,10 +202,15 @@ pub fn network<
             producer: (),
             diagnostics,
             seats,
+            names: half,
         },
         Group::shared(),
         lanes,
     );
     let ends = Ends { udp, tcp: server };
-    Made { service, ends }
+    Made {
+        service,
+        ends,
+        names: asker,
+    }
 }

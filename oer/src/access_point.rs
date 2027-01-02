@@ -19,7 +19,7 @@ pub use oer_protocols_ieee80211_core_controller::{
 pub use oer_protocols_ieee80211_core_datapath::engine::GroupWindow;
 /// The network, and the numbers of its clients' joins and of their links.
 pub use oer_protocols_ieee80211_core_roles_ap::{
-    policy::{ApPolicy, ApPolicyRefused, ApPolicyValues, ClientAgreements},
+    policy::{ApPolicy, ApPolicyRefused, ApPolicyValues, ClientAgreements, GroupRenewal},
     profile::{ApClientLimit, ApClientLimitError, ApProfile, ApSecurity, Shown},
     security_policy::RsnOverriding,
 };

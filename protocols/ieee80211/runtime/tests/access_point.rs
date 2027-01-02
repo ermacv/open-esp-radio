@@ -55,7 +55,9 @@ use oer_protocols_ieee80211_core_roles_ap::machine::{
     AccessPoint as ApMachine, AccessPointPermits, AccessPointTypes, ApAction, ApConfig,
     ApLeaveCause, ApLent, ApNotice, Apart, BssPermits, ClientRooms, ClientTickets,
 };
-use oer_protocols_ieee80211_core_roles_ap::policy::{ApPolicy, ApPolicyValues, ClientAgreements};
+use oer_protocols_ieee80211_core_roles_ap::policy::{
+    ApPolicy, ApPolicyValues, ClientAgreements, GroupRenewal,
+};
 use oer_protocols_ieee80211_core_roles_ap::profile::{ApClientLimit, ApProfile, ApSecurity};
 use oer_protocols_ieee80211_core_security_rsn::frames::{
     OwnedAssociationSecurityIes, RsnTxFrame, SecureBit,
@@ -657,7 +659,13 @@ macro_rules! serve {
         let mut idle = 0;
         while idle < 4 {
             idle += 1;
-            while let Some(action) = $ap.poll_action($now, &mut software()) {
+            while let Some(action) = $ap.poll_action(
+                $now,
+                ApLent {
+                    engines: &mut software(),
+                    random: $random,
+                },
+            ) {
                 idle = 0;
                 match action {
                     ApAction::Bss(command) => $end.send_bss(command),
@@ -775,6 +783,10 @@ fn config() -> ApConfig<ModelCaps> {
                 timeout: NonZeroDuration::constant::<1_024_000>(),
             },
             stranger: NonZeroDuration::constant::<1_000_000>(),
+            group_renewal: GroupRenewal {
+                behind_a_leave: NonZeroDuration::constant::<500_000>(),
+                every: NonZeroDuration::constant::<86_400_000_000>(),
+            },
             agreements: ClientAgreements::Nothing,
         })
         .unwrap(),

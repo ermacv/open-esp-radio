@@ -15,6 +15,8 @@ The data's level runs beside them, below the interrupt handlers.
 `start.rs` alone names the chip. It has four functions: `start` makes everything and places it; `runs`, `users` and `consoles`
 hold the futures in their frames for good, the radio's, the network's and the console's.
 
+With the feature `short-group-keys` the keys of its group go for ten seconds and not for a day, for the cases of their change.
+
 With the feature `speed` a measurement of the link says what hart 0 did meanwhile, by the account of the `cpu-load` class.
 
 Its network is on channel 13, 20 MHz wide, a beacon each 100 time units and a DTIM each second one. It has places for fifteen

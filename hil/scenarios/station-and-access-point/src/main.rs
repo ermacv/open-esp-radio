@@ -37,6 +37,13 @@ const A_STREAM: u64 = 4_000_000;
 /// The router's network is one of WPA3, so each join of ours has the curve's work.
 const ROUTERS: RouterSecurity = RouterSecurity::Wpa3;
 
+/// Of an image whose network's group has its keys for ten seconds.
+const OF_SHORT_KEYS: [Case; 1] = [Case {
+    name: "the-group-s-next-key",
+    within: Duration::from_secs(420),
+    run: the_group_s_next_key,
+}];
+
 const CASES: [Case; 7] = [
     Case {
         name: "both-up",
@@ -88,7 +95,10 @@ fn main() -> Main {
     .using_air_exclusively();
     oer_hil_host_harness::main(
         &scenario,
-        &[Group::built(&[("dut", &[])], &CASES).leasing(&MOVING_NEEDS)],
+        &[
+            Group::built(&[("dut", &[])], &CASES).leasing(&MOVING_NEEDS),
+            Group::built(&[("dut", &["short-group-keys"])], &OF_SHORT_KEYS).leasing(&MOVING_NEEDS),
+        ],
     )
 }
 
@@ -216,6 +226,56 @@ fn both_up(cx: &mut Cx<'_>) -> Result<(), Failure> {
         format!("the client fell off as the station joined: {now:?}"),
     )?;
     all_ends(cx, laptop)
+}
+
+/// The keys of our network's group change each ten seconds beside the station's link: both are answered all the while, the
+/// laptop stays, and it has the key behind the fifth change, which has the second of the two identifiers.
+fn the_group_s_next_key(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    /// Half a key's time behind the fifth change.
+    const LEAVES_AT: Duration = Duration::from_secs(55);
+    /// The second Key ID of an IGTK (IEEE Std 802.11-2024, 12.7.2).
+    const SECOND: u8 = 5;
+    const COUNT: u32 = 60;
+    const EACH: Duration = Duration::from_millis(500);
+    let both = Both::named(cx)?;
+    let station = both.joined(cx)?;
+    both.ours.serves(cx)?;
+    let begun = Instant::now();
+    let laptop =
+        both.ours
+            .joined_by_the_laptop_that_tells_its_keys(cx, "laptop", StationSecurity::Wpa3)?;
+    awaits_within(cx, LINK, |now| now.iter().count() == 1)?;
+    let own = the_laptop_s()?;
+    let (of_the_station, of_ours) = std::thread::scope(|scope| {
+        let by_ours = scope.spawn(move || traffic::each_from(own, ACCESS_POINT, COUNT, EACH));
+        let by_the_station = traffic::each_from(Ipv4Addr::UNSPECIFIED, station, COUNT, EACH);
+        let by_ours = by_ours
+            .join()
+            .map_err(|_| Failure::Defect("the other series panicked".to_owned()))?;
+        Ok::<_, Failure>((by_the_station?.len(), by_ours?.len()))
+    })?;
+    std::thread::sleep(LEAVES_AT.saturating_sub(begun.elapsed()));
+    let left_at = begun.elapsed();
+    let (_, left) = laptop.leaves()?;
+    cx.measure(
+        "the-group-s-next-key",
+        json!({
+            "missing_of_60": { "station": of_the_station, "network": of_ours },
+            "left_at_ms": left_at.as_millis(),
+            "left": left,
+        }),
+    );
+    ours::halts(cx)?;
+    leaves(cx)?;
+    ours::ends(cx)?;
+    check(
+        of_the_station <= 1 && of_ours <= 1,
+        format!("{of_the_station} of {COUNT} of the station are missing, {of_ours} of our network"),
+    )?;
+    check(
+        left.joins == 1 && left.igtk == Some(SECOND),
+        format!("the laptop behind the fifth change: {left:?}"),
+    )
 }
 
 /// In one boot each role runs alone, ends and gives way to the other, twice, and then each ends beside the other, which

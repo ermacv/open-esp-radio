@@ -277,7 +277,9 @@ fn users<C: Clock, I: Idles>(
     beside: Beside<'_, C, I>,
 ) -> Infallible {
     let Beside {
-        network: Made { mut service, ends },
+        network: Made {
+            mut service, ends, ..
+        },
         port,
         mut speed,
         streams: mut asked_streams,

@@ -393,6 +393,7 @@ fn network<'n, B: Brand + 'n, const PEERS: usize, const LANE: usize>(
         producer: (),
         diagnostics: (),
         seats: (),
+        names: (),
     };
     let room: &'n mut RoomOf<Net<'n, B, PEERS, LANE>> = Box::leak(Box::default());
     let mut service = Service::place(room, opening);
