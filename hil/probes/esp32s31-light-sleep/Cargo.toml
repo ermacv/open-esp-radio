@@ -26,6 +26,7 @@ oer-protocols-hil-agent = { path = "../../../protocols/hil/agent" }
 oer-soc-espressif-esp32s31-composition = { path = "../../../soc/espressif/esp32s31/composition" }
 oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../../../soc/espressif/esp32s31/drivers/automatic-voltage" }
 oer-soc-espressif-esp32s31-drivers-cache = { path = "../../../soc/espressif/esp32s31/drivers/cache" }
+oer-soc-espressif-esp32s31-drivers-watchdog = { path = "../../../soc/espressif/esp32s31/drivers/watchdog" }
 oer-soc-espressif-esp32s31-sleep = { path = "../../../soc/espressif/esp32s31/sleep" }
 oer-soc-espressif-esp32s31-hal = { path = "../../../soc/espressif/esp32s31/hal" }
 oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block = { path = "../../../soc/espressif/esp32s31/ip/hp-sys-clkrst/block" }
@@ -47,5 +48,5 @@ workspace = true
 [package.metadata.open-radio]
 # The console speaks the HIL protocol: the verdict is `cargo hil run light-sleep`'s.
 console = "hil"
-# The PSRAM loses its clocks under the code of this hart, whose stack lies apart from it.
-harts = { boot = { stack = { region = "sram" } } }
+# The PSRAM loses its clocks under the code of both harts, whose stacks lie apart from it.
+harts = { boot = { stack = { region = "sram" } }, 1 = { stack = { region = "sram" } } }

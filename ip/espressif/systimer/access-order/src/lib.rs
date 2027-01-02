@@ -22,5 +22,5 @@ mod counter;
 pub use alarm::{AlarmPart, AlarmTarget, Loaded, NEAR, arm, silence};
 pub use counter::{
     Count, CounterLatch, CounterLoad, Counts, Forwarded, LATCH_SETTLE_POLLS, LEAST_FORWARD,
-    LatchStuck, READ_ROUNDS, Rate, Unverified, check, count, forward, read,
+    LatchStuck, READ_ROUNDS, Rate, Stepped, Unverified, check, count, forward, read,
 };

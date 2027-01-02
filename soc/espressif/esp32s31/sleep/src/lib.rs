@@ -5,7 +5,7 @@
 
 use core::num::NonZeroU8;
 
-use oer_portable_time_values::{CounterRate, Duration};
+use oer_portable_time_values::{CounterRate, Duration, Instant};
 #[cfg(target_arch = "riscv32")]
 use oer_portable_values_bounded::bits::U32;
 #[cfg(target_arch = "riscv32")]
@@ -23,6 +23,8 @@ use oer_soc_espressif_family_drivers_pmu::sleep::{Counts, SlowClock};
 #[cfg(target_arch = "riscv32")]
 mod operation;
 #[cfg(target_arch = "riscv32")]
+mod other;
+#[cfg(target_arch = "riscv32")]
 mod psram;
 #[cfg(test)]
 mod tests;
@@ -30,7 +32,52 @@ mod tests;
 #[cfg(target_arch = "riscv32")]
 pub use operation::{Asked, Ended, Failure, Lost, Owners, sleep};
 #[cfg(target_arch = "riscv32")]
+pub use other::{ANSWER, Other, held};
+#[cfg(target_arch = "riscv32")]
 pub use psram::{Cycles, Lent, Psram};
+
+/// The length of one sleep: any duration, cut at [`Self::LONGEST`]. A sleep of minutes is a row of them, for the slow clock that it is
+/// counted by is measured ahead of each.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Piece(Duration);
+
+impl Piece {
+    /// The slow clock moved by 0.6 % within two minutes of sleeping. The time that a row of pieces comes out wrong by is half of what it moved
+    /// times one piece: 34 ms in two minutes at this length.
+    ///
+    /// SOURCE: HW_S31_A_LONG_SLEEP_IN_PIECES_KEEPS_THE_TIME_20270102.
+    pub const LONGEST: Duration = Duration::from_secs(5);
+
+    pub const fn of(length: Duration) -> Self {
+        if Self::LONGEST.is_shorter_than(length) {
+            Self(Self::LONGEST)
+        } else {
+            Self(length)
+        }
+    }
+
+    /// The sleep behind which the program runs again by `deadline`, as it stands at `now`: what comes back is taken from it. None where no
+    /// sleep fits.
+    pub fn ending_by(now: Instant, deadline: Instant) -> Option<Self> {
+        let length = deadline
+            .saturating_duration_since(now)
+            .saturating_sub(AROUND);
+        (!length.is_shorter_than(SHORTEST)).then(|| Self::of(length))
+    }
+
+    pub const fn length(self) -> Duration {
+        self.0
+    }
+}
+
+/// What a deep sleep takes beside its length, at the most: the slow clock's measure and the way down, 0.35 ms, and from the target of the wake
+/// to the program 1.06 ms.
+///
+/// SOURCE: HW_S31_DEEP_SLEEP_COSTS_A_MILLISECOND_20270102; HW_S31_BOTH_HARTS_SLEEP_20270102 (the whole beside its length).
+pub const AROUND: Duration = Duration::from_micros(1_500);
+
+/// The shortest sleep that is asked for: the power unit refuses one of less than 0.9 ms, and a shorter one costs more than it gives.
+pub const SHORTEST: Duration = Duration::from_millis(1);
 
 /// How each level is brought back: three times at the most, each within 50 ms, which is above every wait of one try. The
 /// PSRAM's are counted by the hart's cycles at its PLL's rate, and the harts stand on the crystal then, eight times
@@ -76,6 +123,17 @@ const SLOW_CLOCK: Profile = Profile::new(
             Err(_) => panic!("nonzero bound"),
         }
     },
+);
+
+/// The longest that a way back takes, each of its tries used up: the LP clock's, the harts' PLL's and the 480 MHz PLL's, and the PSRAM's, whose
+/// budget is counted eight times as slowly ([`TRIES`]). Who composes a sleep with a watchdog checks that the two are shorter than that is long.
+pub const WAY_BACK: Duration = Duration::from_micros(
+    TRIES
+        .each
+        .duration()
+        .as_micros()
+        .saturating_mul(TRIES.times.get() as u64)
+        .saturating_mul(3 + 8),
 );
 
 /// The time that the system timer missed: of `passed` steps of the slow clock, which runs through a sleep, it counted
