@@ -1,7 +1,7 @@
 //! The bootstrap's SoC initialization, which `esp_hal::init` and the
 //! ESP-IDF application startup did before the bootstrap owned the chip:
 //! hart 1 contained, the three APM access-path filters opened. The generator of random
-//! numbers, which both start here, is the program's, which has it run for a draw alone (`peripherals::entropy`). The PMS words are the vendor's loader's and
+//! numbers, which both start here, is the program's, which has it run for a draw alone (`drivers/entropy`). The PMS words are the vendor's loader's and
 //! stay as found. The memory attributes are none of this: the bootstrap's entry
 //! programs their whole chain, the PSRAM's among them.
 //!

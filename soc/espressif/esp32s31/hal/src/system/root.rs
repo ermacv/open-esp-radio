@@ -55,11 +55,12 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu,
 };
 
+use oer_soc_espressif_esp32s31_ip_trng_block::{EntropyRegisters, Generator};
+
 use crate::{
     peripherals::{
         cache::CacheCounters,
         efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
-        entropy::{EntropyRegisters, Generator},
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, WakeLine},
         system_timer::{BootstrapTimer, SystemTimer, SystimerClock},
