@@ -1,18 +1,24 @@
 //! The HIL services the image mounts.
 
-#[cfg(not(oer_profile))]
+#[cfg(all(not(oer_profile), not(feature = "names")))]
 oer_protocols_hil_agent::image_keys! {
     /// The station image: the base module, and the link and the station services.
     pub KEYS = [oer_hil_services_link::Request, oer_hil_services_station::Request]
 }
-#[cfg(oer_profile)]
+#[cfg(all(oer_profile, not(feature = "names")))]
 oer_protocols_hil_agent::image_keys! {
     /// The same, and the sampler beside it.
-    pub KEYS = [
-        oer_hil_services_profile::sampler::Request,
-        oer_hil_services_link::Request,
-        oer_hil_services_station::Request
-    ]
+    pub KEYS = [oer_hil_services_profile::sampler::Request, oer_hil_services_link::Request, oer_hil_services_station::Request]
+}
+#[cfg(all(not(oer_profile), feature = "names"))]
+oer_protocols_hil_agent::image_keys! {
+    /// The station image, and the service of names.
+    pub KEYS = [oer_hil_services_names::Request, oer_hil_services_link::Request, oer_hil_services_station::Request]
+}
+#[cfg(all(oer_profile, feature = "names"))]
+oer_protocols_hil_agent::image_keys! {
+    /// The same, and the sampler beside it.
+    pub KEYS = [oer_hil_services_profile::sampler::Request, oer_hil_services_names::Request, oer_hil_services_link::Request, oer_hil_services_station::Request]
 }
 
 /// One service more than the images have, for a probe that starts as they do.

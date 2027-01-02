@@ -170,7 +170,12 @@ fn in_memory_with<R>(
     let (right, _rights) = Rights::<Test<ThisImage>>::of_a_test().next();
     let right = NetworkClaim::of(right);
     let mut port = HostPort::new(port);
-    let (Made { mut service, ends }, counts) = network(right, place, Ticking(0), 7);
+    let (
+        Made {
+            mut service, ends, ..
+        },
+        counts,
+    ) = network(right, place, Ticking(0), 7);
     let Ends { mut udp, mut tcp } = ends;
     let serve = pin!(async move {
         service.run(&mut port, clock, &mut ()).await;

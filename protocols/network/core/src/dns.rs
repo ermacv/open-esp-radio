@@ -365,11 +365,10 @@ impl<B> Names<'_, B> {
         while let Some(at) = from {
             from = self.places.index(self.places.before(at).saturating_add(1));
             let next = match self.places.entry(at).stands {
-                Stands::Waits => follows(&ipv4, &servers, Index::FIRST, SoFar::NOTHING),
-                Stands::Asks(tried) if now >= tried.until => match tried.nth.next() {
-                    Some(nth) => follows(&ipv4, &servers, nth, tried.so_far),
-                    None => around_again(&ipv4, &servers, tried.so_far),
-                },
+                Stands::Waits => follows(&ipv4, &servers, Some(Index::FIRST), SoFar::NOTHING),
+                Stands::Asks(tried) if now >= tried.until => {
+                    follows(&ipv4, &servers, tried.nth.next(), tried.so_far)
+                }
                 Stands::Asks(_) | Stands::Free | Stands::Ended(_) => continue,
             };
             let (port, id) = self.port_and_id(&held);
@@ -404,46 +403,38 @@ struct Next {
     so_far: SoFar,
 }
 
-/// The first server from `nth` on that may be asked, in this round or the next one.
+/// The first server that may be asked from `nth` on, `None` where this round is over, or in the rounds behind it.
 fn follows(
     ipv4: &Ipv4,
     servers: &Servers,
-    nth: Index<DNS_SERVERS>,
-    so_far: SoFar,
+    mut nth: Option<Index<DNS_SERVERS>>,
+    mut so_far: SoFar,
 ) -> Result<Next, NoAddresses> {
     if servers.as_slice().is_empty() {
         return Err(NoAddresses::NoServers);
     }
-    let mut nth = Some(nth);
-    while let Some(at) = nth {
-        if let Some(server) = servers.as_slice().get(at.get())
-            && *at.entry(&so_far.servers) == Server::Asked
-            && let Some(hop) = ipv4.next_hop(*server)
-        {
-            return Ok(Next {
-                nth: at,
-                server: *server,
-                hop,
-                so_far,
-            });
+    // Each round that is begun here has a server to ask, or is the last.
+    loop {
+        while let Some(at) = nth {
+            if let Some(server) = servers.as_slice().get(at.get())
+                && *at.entry(&so_far.servers) == Server::Asked
+                && let Some(hop) = ipv4.next_hop(*server)
+            {
+                return Ok(Next {
+                    nth: at,
+                    server: *server,
+                    hop,
+                    so_far,
+                });
+            }
+            nth = at.next();
         }
-        nth = at.next();
+        so_far.round = so_far.round.saturating_add(1);
+        if so_far.round >= ROUNDS {
+            return Err(so_far.end());
+        }
+        nth = Some(Index::FIRST);
     }
-    around_again(ipv4, servers, so_far)
-}
-
-/// The next round, if there is one and somebody is left to ask.
-fn around_again(ipv4: &Ipv4, servers: &Servers, so_far: SoFar) -> Result<Next, NoAddresses> {
-    let round = so_far.round.saturating_add(1);
-    let left = servers
-        .as_slice()
-        .iter()
-        .zip(&so_far.servers)
-        .any(|(server, said)| *said == Server::Asked && ipv4.next_hop(*server).is_some());
-    if round >= ROUNDS || !left {
-        return Err(so_far.end());
-    }
-    follows(ipv4, servers, Index::FIRST, SoFar { round, ..so_far })
 }
 
 impl Place {
