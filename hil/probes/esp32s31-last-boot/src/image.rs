@@ -28,13 +28,13 @@ use oer_soc_espressif_esp32s31_composition::{
         restart_chip,
     },
 };
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{
-        software_interrupt::{FromCpu2, FromCpu2Irq},
-        system_timer::SystimerAlarm0,
-        usb_serial_jtag::Found,
-    },
-    system::{cores::Cores, platform::Port},
+use oer_soc_espressif_esp32s31_hal::peripherals::{
+    system_timer::SystimerAlarm0, usb_serial_jtag::Found,
+};
+use oer_soc_espressif_esp32s31_platform::{
+    Port,
+    cores::Cores,
+    software_interrupt::{FromCpu2, FromCpu2Irq},
 };
 use oer_soc_espressif_family_interrupt_table::Leaves;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
@@ -44,7 +44,7 @@ use oer_soc_espressif_family_starts::words::{checked, read};
 use crate::gates::{Owners, TOLD, Told};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;

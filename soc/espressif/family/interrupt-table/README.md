@@ -141,7 +141,7 @@ for it; the table holds its address as a `Vector`, which has no operation.
 
 `Router` is the one writer of a hart's routes, triggers and levels, over the chip's
 `Controller` (the hart's interrupt-matrix bank and its own CLIC; each chip
-HAL's `platform::interrupt_controller` implements it over two blocks, the unit `ip/riscv/clic` and
+platform's `interrupt_controller` implements it over two blocks, the unit `ip/riscv/clic` and
 the chip's matrix, and gives the CLIC three level bits). `install` takes the controller by value
 and a hart's controller is made only on that hart from its one grant (the
 staged runtime's handoffs), so each hart has one router, which stays on it.

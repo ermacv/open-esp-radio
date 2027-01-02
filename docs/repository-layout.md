@@ -210,7 +210,7 @@ crate's module tree:
   facts.
 - `soc/espressif/family/platform/executor/` contains the executor and its `bind!` macro,
   without a chip-specific feature or dependency. `soc/espressif/esp32s31/composition/`
-  declares the `Esp32s31` executor binding over the HAL's platform contract,
+  declares the `Esp32s31` executor binding over the chip's platform (`esp32s31/platform`),
   alongside what the chip adds to the runtime's fault records and its platform and
   console bindings.
 - `soc/espressif/esp32c5/` contains `vendor/`, its artifacts' pins and partitions,
@@ -239,10 +239,10 @@ only for code proved neutral.
 | `backend` | Who fulfils a protocol's contract: a chip's driver or a host model |
 | `engine` | Who computes behind a contract: the data plane over the lower MAC's; software or a block over the cipher's |
 | `policy` | In a family's `radio/<protocol>/`: the family's values behind a core's seam, above the port; it names no driver and no HAL item |
-| `contracts/` | What a chip's HAL and the family's platform agree on: the platform's side of a chip and the staged layout |
+| `contracts/` | What a chip's platform and the family's agree on: the platform's side of a chip and the staged layout |
 | `starts`, `stage-two`, `memory-map` | In a family's root, what separate programs read of a staged boot: the words that a start leaves in retained memory, the header of the stage-two image, the type of a chip's address map |
 | `interrupt-table` | The bindings of an image's interrupts: what the chip's controller, the drivers and the platform agree on, with the router that makes its proofs. A chip's is its one table for the images on `oer`, with what stands on its rows |
-| `platform/` | Startup and execution, in a family's root |
+| `platform`, `platform/` | In a chip's root, what its code runs on: the harts, their interrupts, the clock every context reads, the chip's reset, as the family's contract asks for them; it is given its parts by the root above it. In a family's root, startup and execution |
 | `layout`, `board` | In a chip's root, what its images are given as constants: the address map of the staged boot, and what the board that carries the chip asks of them |
 | `sleep` | What the whole chip does at once and no device of it does alone: asleep and back, over the chip's drivers, which do not know it. Each depth of a sleep is a name of one enum |
 | `composition` | How a chip's parts are joined for an image; one crate per chip |
@@ -251,8 +251,8 @@ only for code proved neutral.
 | `model` | In the chip's roots, what stands in for a thing in a test. On the computer a thing as data: the registers' model (`build/registers/model`), a laboratory's (`lab/model`), a program's (`analysis/riscv-model`) |
 | `testing/models` | The chip's composition of its units' host models (a bus on its clock, a port on the die the package wires to it), read by the tests of more than one crate; a product package takes it as a dev-dependency |
 
-`soc/<vendor>/<soc>/hal/src/` groups its modules in `power`, `peripherals`
-and `system`, each used by those behind it alone; `peripherals` there holds a block's atoms, not
+`soc/<vendor>/<soc>/hal/src/` groups its modules in `peripherals`
+and `system`, the first used by the second alone; `peripherals` there holds a block's atoms, not
 its driver.
 `soc/<vendor>/<soc>/drivers/radio/` holds the crates that make the radio of the partitions that
 the HAL hands out: its clocks (`clocks`), the PHY's driver, the radio's session and each protocol's driver, which fulfils its

@@ -45,7 +45,7 @@ pub type Runner<'w> = oer_soc_espressif_esp32s31_composition::start::Runner<
 >;
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; data_plane: 2; radio: 4; profile: 5; }
     /// Hart 0's executor's wake (thread mode).
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;

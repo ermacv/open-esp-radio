@@ -13,7 +13,7 @@ use oer_portable_memory_dma::arena::{Brand, HandleSet};
 use oer_portable_memory_placement::{Occupied, Uncached};
 use oer_portable_time_contracts_settle::SettleCounter;
 use oer_soc_espressif_esp32s31_hal::layouts::{DmaWindow, WifiRxDmaDescriptorControl};
-use oer_soc_espressif_esp32s31_hal::system::cycles::CycleCounter;
+use oer_soc_espressif_esp32s31_platform::cycles::CycleCounter;
 
 use crate::{ServedRing, Service};
 

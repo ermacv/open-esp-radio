@@ -375,7 +375,7 @@ the take-down's, else the body's answer. No procedure holds a level's
 guard.
 Other required 1–20 us hardware settles are `oer_portable_time_contracts_settle` holds on
 the settle counter the caller gives beside its timer (`wait::PhyTimer`):
-on the chip, the HAL's `CycleCounter` at the CPU rate the runtime handover adopted.
+on the chip, the platform's `CycleCounter` at the CPU rate the runtime handover adopted.
 A timer made with `PhyTimer::counted` tells its tally (`wait::WaitTally`)
 of every wait as it ends, by kind (`Waited`: a spun or a timed settle),
 with the time asked and taken by the image's clock, and of every poll that `Polled` names,

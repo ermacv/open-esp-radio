@@ -21,7 +21,7 @@ use oer_soc_espressif_family_platform_runtime::Refused;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_platform_runtime::{starts::Start, trap};
 
-pub use oer_soc_espressif_esp32s31_hal::system::platform::observed::Observed;
+pub use oer_soc_espressif_esp32s31_platform::observed::Observed;
 
 /// The previous boot's observations, without printing or clearing them:
 /// read before the runtime prints and clears the record, so that the boot can serve them.

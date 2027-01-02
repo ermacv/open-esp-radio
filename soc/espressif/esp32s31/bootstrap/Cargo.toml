@@ -24,6 +24,7 @@ oer-soc-espressif-family-starts.workspace = true
 oer-soc-espressif-family-memory-map.workspace = true
 oer-portable-machine-riscv = { path = "../../../../portable/machine/riscv" }
 oer-soc-espressif-family-platform-bootstrap = { path = "../../family/platform/bootstrap" }
+oer-soc-espressif-esp32s31-platform = { path = "../platform" }
 oer-soc-espressif-esp32s31-hal = { path = "../hal" }
 oer-soc-espressif-esp32s31-drivers-baseband-pll = { path = "../drivers/baseband-pll" }
 oer-soc-espressif-esp32s31-drivers-automatic-voltage = { path = "../drivers/automatic-voltage" }

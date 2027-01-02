@@ -10,7 +10,14 @@ pub use oer_soc_espressif_esp32s31_ip_hp_sys_block::software_interrupt::{
 
 /// A line as the platform's contract has it: what a raise announces is in memory before it,
 /// and what follows a lower is read behind it.
-pub struct WakeLine<L>(pub(crate) L);
+pub struct WakeLine<L>(L);
+
+impl<L> WakeLine<L> {
+    /// The line as the root splits it.
+    pub const fn new(line: L) -> Self {
+        Self(line)
+    }
+}
 
 macro_rules! wakes {
     ($($line:ident),+) => {$(

@@ -1,13 +1,10 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::{
-    system::cores::SecondaryEntry,
-    system::platform::{core_control::CoreControlRegisters, SecondaryHart},
-};
+use oer_soc_espressif_esp32s31_platform::{cores::SecondaryEntry, core_control::CoreControlRegisters, SecondaryHart};
 
 pub fn hold(registers: &mut CoreControlRegisters, secondary: SecondaryHart) {
     registers.hold(secondary);
     #[cfg(ui_reject)]
-    registers.hold(oer_soc_espressif_esp32s31_hal::system::platform::BOOT_HART); // ui-error: E0308
+    registers.hold(oer_soc_espressif_esp32s31_platform::BOOT_HART); // ui-error: E0308
 }
 
 #[allow(unsafe_code)]

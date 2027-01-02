@@ -46,7 +46,7 @@ pub struct Uart0ClockRegisters<P: Placement = At<instances::HpSysClkrst>>(HpSysC
 
 impl CoreControlRegisters {
     /// Own the root's core-control partition.
-    pub(crate) fn new(peripherals: CoreControlPeripherals) -> Self {
+    pub fn new(peripherals: CoreControlPeripherals) -> Self {
         let CoreControlPeripherals {
             pmu_cpu_stall,
             hp_sys_core_stall_status,
@@ -66,7 +66,7 @@ impl CoreControlRegisters {
 
 impl Uart0ClockRegisters {
     /// Own the root's UART0 clock partition.
-    pub(crate) fn new(peripherals: Uart0ClockPeripherals) -> Self {
+    pub fn new(peripherals: Uart0ClockPeripherals) -> Self {
         Self(peripherals.hp_sys_clkrst_uart0)
     }
 }
@@ -311,7 +311,7 @@ impl<'a> Uart0ClockRegisters<oer_portable_machine_mmio::Host<'a>> {
 #[cfg(any(test, feature = "test-support"))]
 pub const UART0_HOST_SIZE: usize = instances::hp_sys_clkrst::SIZE;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl<'a, H: oer_portable_machine_mmio::hook::Hook>
     CoreControlRegisters<
         oer_portable_machine_mmio::hook::Hooked<'a, H, instances::Pmu>,
@@ -322,7 +322,7 @@ impl<'a, H: oer_portable_machine_mmio::hook::Hook>
     >
 {
     /// Each block over the memory that `hook` has of its instance.
-    pub(crate) fn hooked(hook: &'a H) -> Self {
+    pub fn hooked(hook: &'a H) -> Self {
         use oer_portable_machine_mmio::Block;
         Self {
             stall: PmuCpuStall::new(Block::hooked(hook)),

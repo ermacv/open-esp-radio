@@ -79,4 +79,4 @@ impl Late {
 const SETTLES: Count = RATE.at(Duration::from_micros(20));
 
 const RATE: oer_ip_espressif_systimer_access_order::Rate =
-    <oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerCounter as CounterLatch>::RATE;
+    <oer_soc_espressif_esp32s31_platform::counter::SystimerCounter as CounterLatch>::RATE;
