@@ -17,7 +17,7 @@ pub use crate::stacks::{VectorTable, VectorTables, vector_tables};
 ///
 /// ```ignore
 /// oer_soc_espressif_family_platform_runtime::interrupt_table! {
-///     byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+///     byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
 ///     contexts { radio: 3; }
 ///     /// The IEEE 802.15.4 MAC's events.
 ///     ieee802154: Ieee802154Token = Ieee802154MacIrq => crate::radio::on_event,

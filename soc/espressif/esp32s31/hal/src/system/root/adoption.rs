@@ -1,19 +1,17 @@
 //! The takeover of the ground that the bootstrap left, without a cold boot: from the root's
 //! unstarted parts to the program's devices. A watchdog is armed at each step: the bootstrap's,
 //! which it handed over fed, until the program's own is.
-use super::rights::{ClockCounter, ConsoleEvents, Cpu1Line, Hart1Mail, Hart1Work};
+use super::rights::{ConsoleEvents, Hart1Mail, Hart1Work};
 use super::{
     AddressFuseRegisters, BrownoutOn, CoreControlRegisters, EntropyRegisters, Group0, Group1,
     InterruptBlocks, L1Cache, MacInterruptEventRegisters, MainWatchdog0, MainWatchdog1, RadioParts,
     ResetCauseRegisters, SleepParts, SoftwareInterrupts, SystemTimer, Uart0ClockRegisters,
 };
 use crate::peripherals::cache::CacheCounters;
-use crate::peripherals::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
 pub use crate::peripherals::system_timer::Gate;
 use crate::peripherals::system_timer::{SystimerClock, system_timer};
 use crate::peripherals::timer_group::{ShutAlarm, ShutAlarm0, ShutAlarm1};
 use crate::system::boot::{Clocks, EarlyConsole};
-use crate::system::cores::{self, Cores};
 use oer_ip_espressif_rtc_wdt_block::{ArmedRtcWatchdog, RtcWatchdog, SuperWatchdog};
 use oer_portable_memory_placement::Right;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
@@ -21,6 +19,9 @@ use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
 };
 use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::WatchdogPlaced;
 use oer_soc_espressif_esp32s31_pac::ownership::DebugPeripherals;
+use oer_soc_espressif_esp32s31_platform::cores::{self, Cores};
+use oer_soc_espressif_esp32s31_platform::rights::{ClockCounter, Cpu1Line};
+use oer_soc_espressif_esp32s31_platform::software_interrupt::{FromCpu1, FromCpu1Irq, WakeLine};
 use oer_soc_espressif_family_boot::slow_clock::NoSlowClock;
 use oer_soc_espressif_family_contracts_platform::HartLine;
 use oer_soc_espressif_family_interrupt_table::TableRight;
@@ -39,13 +40,13 @@ pub struct Unadopted {
 pub(super) struct CoreParts {
     pub(super) core: CoreControlRegisters,
     pub(super) uart0: Uart0ClockRegisters,
-    pub(super) core_right: Right<super::rights::CoreControl>,
-    pub(super) uart0_right: Right<super::rights::Uart0Clock>,
+    pub(super) core_right: Right<oer_soc_espressif_esp32s31_platform::rights::CoreControl>,
+    pub(super) uart0_right: Right<oer_soc_espressif_esp32s31_platform::rights::Uart0Clock>,
 }
 /// Unpublished per-hart debug observers.
 pub(super) struct DebugParts(
     pub(super) DebugPeripherals,
-    pub(super) Right<super::rights::DebugStatus>,
+    pub(super) Right<oer_soc_espressif_esp32s31_platform::rights::DebugStatus>,
 );
 
 /// The watchdogs and the timer groups' clock words as the runtime's split
@@ -110,8 +111,9 @@ pub(super) struct RuntimeResources {
     pub(super) counters: crate::peripherals::bus_monitor::Counters,
     pub(super) cache_counters: CacheCounters,
     pub(super) software_interrupts: SoftwareInterrupts,
-    pub(super) interrupt_matrix: crate::system::platform::interrupt_controller::MatrixParts,
-    pub(super) pend_lines: crate::system::platform::PendLines<'static>,
+    pub(super) interrupt_matrix:
+        oer_soc_espressif_esp32s31_platform::interrupt_controller::MatrixParts,
+    pub(super) pend_lines: oer_soc_espressif_esp32s31_platform::PendLines<'static>,
     pub(super) efuse: AddressFuseRegisters,
     pub(super) entropy: EntropyRegisters,
     pub(super) sleep: SleepParts,
@@ -164,7 +166,7 @@ pub struct Hart1Parts {
     /// The one-shot authority to start the hart (`Cores::start_secondary`):
     /// its interrupt grant (its route bank and CLIC parts) and the ROM's
     /// wake-stub word.
-    pub permit: crate::system::cores::LaunchPermit,
+    pub permit: oer_soc_espressif_esp32s31_platform::cores::LaunchPermit,
     /// The hart's own software line, which wakes it where it rests.
     pub line: HartLine<WakeLine<FromCpu1>, Right<Cpu1Line>>,
     /// That line's part for its handler.
@@ -225,7 +227,7 @@ pub struct Hardware {
     pub software_interrupts: SoftwareInterrupts,
     /// Hart 0's pend lines: the pend handle of a level task's line, fixed
     /// at build, from either hart.
-    pub pend_lines: crate::system::platform::PendLines<'static>,
+    pub pend_lines: oer_soc_espressif_esp32s31_platform::PendLines<'static>,
     pub efuse: AddressFuseRegisters,
     pub entropy: EntropyRegisters,
     /// The PMU's light-sleep request and the LP timer that wakes it.
@@ -239,7 +241,7 @@ pub struct Hardware {
     pub radio: RadioParts,
     /// The settle counter at the harts' rate ([`Clocks::HARTS`]): a copy for each driver
     /// that settles.
-    pub cycles: crate::system::cycles::CycleCounter,
+    pub cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter,
     /// The flash's controllers' partitions, at rest, with the word of their clock.
     pub flash: FlashParts,
     /// The PSRAM that the program runs from, as its bootstrap brought it up: who takes it out of its clocks
@@ -285,7 +287,7 @@ impl Unadopted {
             group0,
             group1,
         } = arm_watchdogs(watchdogs, &cores)?;
-        crate::system::platform::port::publish_debug_status(debug, debug_right);
+        oer_soc_espressif_esp32s31_platform::publish_debug_status(debug, debug_right);
         let RuntimeResources {
             clocks,
             kept,
@@ -363,7 +365,7 @@ impl Unadopted {
                 reset_cause,
                 mac_events,
                 radio,
-                cycles: crate::system::cycles::CycleCounter::new(
+                cycles: oer_soc_espressif_esp32s31_platform::cycles::CycleCounter::new(
                     oer_portable_time_values::CounterRate::new(Clocks::HARTS),
                 ),
                 flash,

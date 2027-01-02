@@ -27,7 +27,7 @@ use oer_soc_espressif_family_platform_executor::{HandlerNotify, Root, Waits};
 use crate::bench::{Bench, Crypto};
 
 oer_soc_espressif_family_platform_runtime::interrupt_table! {
-    byte: [oer_soc_espressif_esp32s31_hal::system::platform::LineEnable];
+    byte: [oer_soc_espressif_esp32s31_platform::LineEnable];
     contexts { app: 1; profile: 5; }
     wake: WakeToken = Wake0 => Wake0::enter, line 40, context app, hart 0, Hardware;
     console_usb: ConsoleUsb = console::Part => console::interrupt, line 41, context app, hart 0, Hardware;

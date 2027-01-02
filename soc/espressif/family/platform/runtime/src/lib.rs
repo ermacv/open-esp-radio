@@ -31,7 +31,7 @@
 //! constructor, every hart's line entries and the interrupt
 //! table's lines from its facts (`oer-build-chip-facts`): its harts and CLIC
 //! lines. The hart geometry is the port's, and the image names its platform
-//! (the HAL's port type) once, in [`entry!`].
+//! (the chip's platform) once, in [`entry!`].
 //!
 //! The runtime owns the traps ([`stacks`]: the vector tables, every entry
 //! and the checked exit; the common entry and exit are `vectors.s`), the
@@ -112,7 +112,7 @@ pub use oer_portable_memory_placement as __placement;
 
 /// What the runtime's entry gives the image, once: the program's rights from their
 /// beginning, and the boot hart as `_runtime_start` left it. [`entry!`] makes it for
-/// the image's `main`, with the image's platform `P` (the chip HAL's port type).
+/// the image's `main`, with the image's platform `P` (the chip's platform type).
 ///
 /// The first right proves the moment: whoever has it runs once in the program's life,
 /// first of all, on the boot hart with interrupts disabled. The chip is taken for it.
@@ -335,7 +335,7 @@ pub fn halt() -> ! {
 }
 
 /// The image's entry and its one panic entry, for the image's platform
-/// `$platform` (the chip HAL's port type, a
+/// `$platform` (the chip's platform type, a
 /// [`Platform`](oer_soc_espressif_family_contracts_platform::Platform)): `runtime_main`,
 /// which `_runtime_start` calls once on the boot hart, gives `$main` the one
 /// [`Handoff`], and the panic handler records the panic and resets

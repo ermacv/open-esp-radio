@@ -71,6 +71,9 @@ pub(crate) enum Role {
     Facts,
     /// The generated register model and its one claim.
     Pac,
+    /// What a chip's code runs on: its harts, their interrupts, its clock and its reset, as the family's
+    /// contract asks for them. It stands on blocks and is given its parts by the root, above it.
+    ChipPlatform,
     /// Owners, partitions, typestate and single hardware atoms over the PAC.
     Hal,
     /// `soc/<vendor>/<soc>/ip/*/block`: one IP block's devices and their atoms, each
@@ -221,6 +224,7 @@ pub(crate) fn role(path: &str) -> Option<Role> {
         // One chip.
         ["soc", _, _, "knowledge" | "layout"] => Role::Facts,
         ["soc", _, _, "pac"] => Role::Pac,
+        ["soc", _, _, "platform"] => Role::ChipPlatform,
         ["soc", _, _, "hal"] => Role::Hal,
         // The radio's drivers stand on the HAL until its blocks have
         // devices; what serves a protocol's port is an adapter.
@@ -277,6 +281,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     let below_a_driver = matches!(
         to,
         Role::Hal
+            | Role::ChipPlatform
             | Role::ChipBlock
             | Role::HardwareDriver
             | Role::PlatformContract
@@ -293,6 +298,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
     let assembled = matches!(
         to,
         Role::Hal
+            | Role::ChipPlatform
             | Role::HardwareDriver
             | Role::UnitDriver
             | Role::IpDriver
@@ -359,6 +365,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 || matches!(
                     to,
                     Role::Hal
+                        | Role::ChipPlatform
                         | Role::IpDriver
                         | Role::ChipBlock
                         | Role::Unit
@@ -376,6 +383,17 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                     Role::PlatformContract | Role::Facts | Role::Portable | Role::HardwareAccess
                 )
         }
+        // It reaches its blocks by their atoms, and no driver, no root and no protocol.
+        Role::ChipPlatform => matches!(
+            to,
+            Role::Pac
+                | Role::ChipBlock
+                | Role::Unit
+                | Role::PlatformContract
+                | Role::Facts
+                | Role::Portable
+                | Role::HardwareAccess
+        ),
         // The HAL implements the register ports of the family drivers; it
         // runs no chip driver and no protocol.
         Role::Hal => {
@@ -383,6 +401,7 @@ pub(crate) fn role_allows(from: Role, to: Role, to_path: &str) -> bool {
                 || matches!(
                     to,
                     Role::Pac
+                        | Role::ChipPlatform
                         | Role::ChipBlock
                         | Role::Unit
                         | Role::PlatformContract
@@ -584,6 +603,7 @@ fn keeps_the_backend_rule(role: Role) -> bool {
         Role::Facts
             | Role::Pac
             | Role::Hal
+            | Role::ChipPlatform
             | Role::ChipBlock
             | Role::UnitDriver
             | Role::IpDriver
@@ -942,11 +962,50 @@ fn facts_pac_and_platform_contracts_stand_on_values_alone() {
 }
 
 #[test]
+fn what_the_code_runs_on_stands_on_blocks_and_knows_no_root() {
+    assert_eq!(
+        role("soc/espressif/esp32s31/platform"),
+        Some(Role::ChipPlatform)
+    );
+    assert_role_cases(
+        Role::ChipPlatform,
+        &[
+            (Role::Pac, "soc/espressif/esp32s31/pac", true),
+            (
+                Role::ChipBlock,
+                "soc/espressif/esp32s31/ip/interrupt-core/block",
+                true,
+            ),
+            (Role::Unit, "ip/riscv/clic/block", true),
+            (
+                Role::PlatformContract,
+                "soc/espressif/family/contracts/platform",
+                true,
+            ),
+            (Role::Hal, "soc/espressif/esp32s31/hal", false),
+            (
+                Role::IpDriver,
+                "soc/espressif/esp32s31/drivers/cache",
+                false,
+            ),
+            (Role::HardwareDriver, "soc/espressif/family/boot", false),
+            (
+                Role::Platform,
+                "soc/espressif/family/platform/executor",
+                false,
+            ),
+            (PROTOCOL_WIRE, "protocols/ieee80211/wire", false),
+        ],
+    );
+}
+
+#[test]
 fn the_hal_implements_family_ports_and_runs_no_chip_driver_or_protocol() {
     assert_role_cases(
         Role::Hal,
         &[
             (Role::Pac, "soc/espressif/esp32s31/pac", true),
+            (Role::ChipPlatform, "soc/espressif/esp32s31/platform", true),
             (
                 Role::PlatformContract,
                 "soc/espressif/family/contracts/platform",

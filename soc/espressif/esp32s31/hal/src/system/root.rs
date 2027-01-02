@@ -59,12 +59,18 @@ use oer_soc_espressif_esp32s31_ip_pmu_block::{SleepControl, SleepState};
 use oer_soc_espressif_esp32s31_ip_rtc_timer_block::WakeTimer;
 use oer_soc_espressif_esp32s31_ip_trng_block::{EntropyRegisters, Generator};
 
+use oer_soc_espressif_esp32s31_platform::{
+    InterruptBlocks,
+    core_control::{CoreControlRegisters, Uart0ClockRegisters},
+    rights as platform_rights,
+    software_interrupt::{FromCpu1, WakeLine},
+};
+
 use crate::{
     peripherals::{
         cache::CacheCounters,
         efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
         reset_cause::{ResetCauseRegisters, ResetCauses},
-        software_interrupt::{FromCpu1, WakeLine},
         system_timer::{BootstrapTimer, SystemTimer, SystimerClock},
         timer_group::{self, Group0, Group1},
         usb_serial_jtag as usb,
@@ -72,10 +78,6 @@ use crate::{
     system::boot::{
         AnalogBus, BootClockTree, Clocks, EarlyConsole, FlashParts as BootFlashParts, PsramParts,
         SharedClockTree, Soc,
-    },
-    system::platform::{
-        InterruptBlocks,
-        core_control::{CoreControlRegisters, Uart0ClockRegisters},
     },
     system::radio_parts::RadioParts,
 };
@@ -125,7 +127,7 @@ impl SlowClockParts {
 /// there with hart 1's way to them.
 type PendingPlace = (
     (
-        crate::system::platform::interrupt_controller::Hart0Pending,
+        oer_soc_espressif_esp32s31_platform::interrupt_controller::Hart0Pending,
         Pending<1, At<instances::Clic>>,
     ),
     (
@@ -134,7 +136,7 @@ type PendingPlace = (
     ),
 );
 
-static PENDING: Place<rights::PendingBytes, MaybeUninit<PendingPlace>> =
+static PENDING: Place<platform_rights::PendingBytes, MaybeUninit<PendingPlace>> =
     Place::new(MaybeUninit::uninit());
 
 /// The chip's reset root: every claimed part, once.
@@ -144,14 +146,14 @@ pub struct Root {
     /// The place of the pending bytes, claimed with the root.
     pending: &'static mut MaybeUninit<PendingPlace>,
     table: Right<oer_soc_espressif_family_interrupt_table::TableRight>,
-    core_control: Right<rights::CoreControl>,
-    uart0_clock: Right<rights::Uart0Clock>,
-    debug_status: Right<rights::DebugStatus>,
-    pending_sources: Right<rights::PendingSources>,
-    unserved_lines: Right<rights::UnservedLines>,
-    cpu0_line: Right<rights::Cpu0Line>,
-    cpu1_line: Right<rights::Cpu1Line>,
-    clock_counter: Right<rights::ClockCounter>,
+    core_control: Right<platform_rights::CoreControl>,
+    uart0_clock: Right<platform_rights::Uart0Clock>,
+    debug_status: Right<platform_rights::DebugStatus>,
+    pending_sources: Right<platform_rights::PendingSources>,
+    unserved_lines: Right<platform_rights::UnservedLines>,
+    cpu0_line: Right<platform_rights::Cpu0Line>,
+    cpu1_line: Right<platform_rights::Cpu1Line>,
+    clock_counter: Right<platform_rights::ClockCounter>,
     hart1_mail: Right<rights::Hart1Mail>,
     hart1_work: Right<rights::Hart1Work>,
     console_events: Right<rights::ConsoleEvents>,
@@ -174,10 +176,7 @@ pub use adoption::{
     SystemTimerParts, Unadopted, WatchdogParts, Watchdogs,
 };
 use oer_soc_espressif_family_contracts_platform::HartLine;
-pub use rights::{
-    ClockCounter, ConsoleEvents, Cpu0Line, Cpu1Line, Hart1Mail, Hart1Work, ProgramRight,
-    ProgramRights,
-};
+pub use rights::{ConsoleEvents, Hart1Mail, Hart1Work, ProgramRight, ProgramRights};
 
 impl Root {
     /// The root, for the program's rights from their beginning: the chip is the
@@ -230,7 +229,7 @@ impl Root {
     /// (HW_S31_WORDS_BEHIND_THE_ROM_20261230).
     pub fn lockup(
         &self,
-        hart: crate::system::platform::Hart,
+        hart: oer_soc_espressif_esp32s31_platform::Hart,
     ) -> crate::peripherals::bus_monitor::Lockup {
         crate::peripherals::bus_monitor::Lockup::held(
             &self.partitions.bus_monitor.bus_monitor_harts,
@@ -637,24 +636,25 @@ impl Root {
         // Each hart's pending bytes in their static place, which every
         // context of that hart reaches: hart 0's to its grant and to its
         // pend lines, hart 1's to the launch permit.
-        let pending0 = crate::system::platform::interrupt_controller::Hart0Pending::new(
+        let pending0 = oer_soc_espressif_esp32s31_platform::interrupt_controller::Hart0Pending::new(
             pending0,
             pending0_from_hart_1,
         );
         let ((pending0, pending1), (enables0, enables1)) =
             &*self.pending.write(((pending0, pending1), clic_enables));
-        let interrupt_matrix = crate::system::platform::interrupt_controller::MatrixParts {
-            clic: clic0,
-            clic_config: clic_config0,
-            clic_pending: pending0,
-            clic_enables: enables0,
-            interrupt_core0,
-            interrupt_core0_status,
-            interrupt_core1_status,
-            pending_right: self.pending_sources,
-            unserved_right: self.unserved_lines,
-            clic_enables1: enables1,
-        };
+        let interrupt_matrix =
+            oer_soc_espressif_esp32s31_platform::interrupt_controller::MatrixParts {
+                clic: clic0,
+                clic_config: clic_config0,
+                clic_pending: pending0,
+                clic_enables: enables0,
+                interrupt_core0,
+                interrupt_core0_status,
+                interrupt_core1_status,
+                pending_right: self.pending_sources,
+                unserved_right: self.unserved_lines,
+                clic_enables1: enables1,
+            };
         // The program's own bootstrap switched the tree on.
         let (trunk, shares) = Trunk::handed_over(hp_sys_clkrst_boot_clock);
         let psram = psram_parts(
@@ -752,7 +752,7 @@ impl Root {
                     software_interrupt_3,
                 ),
                 interrupt_matrix,
-                pend_lines: crate::system::platform::PendLines::new(pending0),
+                pend_lines: oer_soc_espressif_esp32s31_platform::PendLines::new(pending0),
                 efuse: AddressFuseRegisters::new(efuse.efuse),
                 entropy: EntropyRegisters::new(
                     entropy.trng,
@@ -768,11 +768,11 @@ impl Root {
                 hart1: {
                     let (line, irq) = FromCpu1::new(software_interrupt_1.from_cpu1);
                     let line = HartLine {
-                        line: WakeLine(line),
+                        line: WakeLine::new(line),
                         right: self.cpu1_line,
                     };
                     Hart1Parts {
-                        permit: crate::system::cores::LaunchPermit::new(
+                        permit: oer_soc_espressif_esp32s31_platform::cores::LaunchPermit::new(
                             secondary_launch,
                             Parts::new(clic1, Some(clic_config1)),
                             pending1,

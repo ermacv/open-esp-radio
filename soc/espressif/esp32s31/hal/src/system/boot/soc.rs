@@ -13,11 +13,11 @@
 //! `components/soc/esp32s31/register/soc/{lp_apm,hp_apm,hp_mem_apm}_reg.h`
 //! (`FUNC_CTRL`: the masters' filter enables).
 
-use crate::system::platform::core_control::CoreControlRegisters;
 use oer_portable_machine_mmio::{ChipPlaces, Places};
 use oer_soc_espressif_esp32s31_pac::{
     hp_apm::HpApmFilter, hp_mem_apm::HpMemApmFilter, instances, lp_apm::LpApmFilter,
 };
+use oer_soc_espressif_esp32s31_platform::core_control::CoreControlRegisters;
 
 /// The core-control words at the places of `P`.
 type CoresAt<P> = CoreControlRegisters<

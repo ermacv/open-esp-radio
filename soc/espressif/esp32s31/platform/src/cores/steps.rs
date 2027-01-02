@@ -8,9 +8,7 @@
 use oer_portable_machine_mmio::Placement;
 use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
-use crate::system::platform::{
-    BOOT_HART, HARTS, Hart, SecondaryHart, core_control::CoreControlRegisters,
-};
+use crate::{BOOT_HART, HARTS, Hart, SecondaryHart, core_control::CoreControlRegisters};
 
 #[cfg(test)]
 mod tests;
@@ -67,7 +65,7 @@ impl<P: Placement, Q: Placement, R: Placement, S: Placement, T: Placement>
     /// it: the boot's first act on the harts.
     ///
     /// SOURCE: esp-hal 1f646c5 `soc/esp32s31/cpu_control.rs:6-96`.
-    pub(crate) fn contain_secondaries(&mut self) {
+    pub fn contain_secondaries(&mut self) {
         for hart in Hart::SECONDARIES {
             self.park(hart);
             self.clear_boot_address(hart);

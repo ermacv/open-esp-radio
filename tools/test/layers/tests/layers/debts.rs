@@ -434,7 +434,7 @@ const CLAIMS: &[(&str, usize, &str)] = &[(
 /// `Open` or `Active`), by file with their count of such variants. The list
 /// only shrinks.
 const ERROR_STATES: &[(&str, usize, &str)] = &[
-    ("soc/espressif/esp32s31/hal/src/system/cores.rs", 2, "764/4"),
+    ("soc/espressif/esp32s31/platform/src/cores.rs", 2, "764/4"),
     (
         "protocols/ieee80211/core/roles/sta/src/machine/commands.rs",
         1,
@@ -467,7 +467,7 @@ const DROPPED_RESULTS: &[(&str, usize, &str)] =
 /// what it holds. The list only shrinks.
 const NAMED_DISCARDS: &[(&str, usize, &str)] = &[
     (
-        "soc/espressif/esp32s31/hal/src/system/platform/interrupt_controller.rs::_index",
+        "soc/espressif/esp32s31/platform/src/interrupt_controller.rs::_index",
         1,
         "correct: evaluates the const proof that the line's byte lies in the CLIC",
     ),

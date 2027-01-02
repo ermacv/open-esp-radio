@@ -39,12 +39,13 @@ use oer_portable_memory_hand_over::{
 use oer_portable_memory_placement::Place;
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_esp32s31_hal::{
-    peripherals::{bus_monitor::Counters, software_interrupt::FromCpu1Irq, system_timer},
-    system::{
-        cores::{Cores, CoresError},
-        platform::{Hart, Hart1Controller, Hart1Grant, LineEnable, Port},
-        root::{Hart1Mail, Hart1Parts, Hart1Work},
-    },
+    peripherals::{bus_monitor::Counters, system_timer},
+    system::root::{Hart1Mail, Hart1Parts, Hart1Work},
+};
+use oer_soc_espressif_esp32s31_platform::{
+    Hart, Hart1Controller, Hart1Grant, LineEnable, Port,
+    cores::{Cores, CoresError},
+    software_interrupt::FromCpu1Irq,
 };
 #[cfg(target_arch = "riscv32")]
 use oer_soc_espressif_family_interrupt_table::{Entry, Line, Rests, Rows, Table};
@@ -467,10 +468,8 @@ macro_rules! second {
 #[doc(hidden)]
 pub mod __second {
     pub use oer_portable_memory_placement::Place;
-    pub use oer_soc_espressif_esp32s31_hal::system::{
-        platform::{Hart1Grant, Port},
-        root::{Hart1Mail, Hart1Work},
-    };
+    pub use oer_soc_espressif_esp32s31_hal::system::root::{Hart1Mail, Hart1Work};
+    pub use oer_soc_espressif_esp32s31_platform::{Hart1Grant, Port};
     pub use oer_soc_espressif_family_platform_runtime::{
         Mailbox, SecondaryHandoff, placed_static, secondary::SecondaryHart, secondary_entry,
     };

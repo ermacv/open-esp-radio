@@ -1,9 +1,7 @@
 #![no_std]
 use oer_soc_espressif_esp32s31_composition::start::{Alarm0, Hart0, StartFault, Time, Wake0};
-use oer_soc_espressif_esp32s31_hal::{
-    peripherals::system_timer::SystimerAlarm0,
-    system::{platform::LineEnable, root::Hardware},
-};
+use oer_soc_espressif_esp32s31_hal::{peripherals::system_timer::SystimerAlarm0, system::root::Hardware};
+use oer_soc_espressif_esp32s31_platform::LineEnable;
 use oer_soc_espressif_family_interrupt_table::{Entry, Table};
 use oer_soc_espressif_family_platform_executor::{NoWaits, Waits};
 

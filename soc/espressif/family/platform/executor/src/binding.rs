@@ -62,7 +62,7 @@ impl<P: ExecutorPlatform> Storage<P> {
 /// ```ignore
 /// /// The ESP32-S31's executor binding.
 /// pub struct Esp32s31 { _private: () }
-/// oer_soc_espressif_family_platform_executor::bind!(Esp32s31, oer_soc_espressif_esp32s31_hal::system::platform::Port, level pend oer_soc_espressif_esp32s31_hal::system::platform::TaskPend<0>);
+/// oer_soc_espressif_family_platform_executor::bind!(Esp32s31, oer_soc_espressif_esp32s31_platform::Port, level pend oer_soc_espressif_esp32s31_platform::TaskPend<0>);
 /// ```
 #[macro_export]
 macro_rules! bind {

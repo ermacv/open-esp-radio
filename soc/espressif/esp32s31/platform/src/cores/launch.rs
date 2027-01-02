@@ -5,7 +5,7 @@
 //! 1's interrupt grant (its interrupt-matrix routes and its own CLIC's
 //! parts), the retained wake-stub word the ROM consults on a secondary entry and the bus
 //! monitor, whose recorder of the hart its reset takes down. Only
-//! [`Root::into_runtime`](crate::system::root::Root::into_runtime) mints it, once.
+//! the root's split for the runtime mints it, once.
 //! The start consumes it, and gives the hart's grant for the staged runtime to hand to
 //! the hart, which alone makes its controller from it.
 //!
@@ -26,14 +26,14 @@ use oer_soc_espressif_esp32s31_pac::{
 use oer_soc_espressif_family_contracts_platform::SecondaryEntry;
 
 use super::{CoresError, Hart, STALL_POLLS, SecondaryHart, Unconfirmed, operate};
-use crate::peripherals::bus_monitor::BusMonitor;
-use crate::system::platform::{
+use crate::{
     Hart1Controller, Hart1Grant, HartLines, InterruptGrant, LineStores,
     core_control::CoreControlRegisters,
 };
+use oer_soc_espressif_esp32s31_ip_bus_monitor_block::BusMonitor;
 
 /// The runtime root's one-shot authority to start a secondary hart. Not
-/// `Clone`; only the root mints it.
+/// `Clone`: it is made of the one secondary-launch partition, which the root has.
 #[must_use = "dropping the permit permanently loses hart 1's routes"]
 pub struct LaunchPermit<
     M: Placement = At<instances::InterruptCore1>,
@@ -50,7 +50,7 @@ pub struct LaunchPermit<
 impl LaunchPermit {
     /// The root's permit, from its one secondary-launch partition and hart
     /// 1's CLIC parts and pending bytes.
-    pub(crate) fn new(
+    pub fn new(
         peripherals: SecondaryLaunchPeripherals,
         clic: Parts<1, At<instances::Clic>>,
         clic_pending: &'static Pending<1, At<instances::Clic>>,
@@ -158,7 +158,7 @@ impl<'a>
         oer_portable_machine_mmio::Host<'a>,
         oer_portable_machine_mmio::Host<'a>,
         oer_portable_machine_mmio::Host<'a>,
-        crate::system::platform::interrupt_controller::HostLines<'a, 1>,
+        crate::interrupt_controller::HostLines<'a, 1>,
         oer_portable_machine_mmio::Host<'a>,
     >
 {
@@ -184,7 +184,7 @@ impl<'a>
                     oer_soc_espressif_esp32s31_pac::interrupt_core::InterruptCore1::host(routes)?,
                 ),
                 Parts::new(lines, Some(config)),
-                crate::system::platform::interrupt_controller::HostLines::host(pending, enables)?,
+                crate::interrupt_controller::HostLines::host(pending, enables)?,
             ),
             wake_stub: LpWakeStub::host(lp_sys)?,
             monitor: BusMonitor::new(

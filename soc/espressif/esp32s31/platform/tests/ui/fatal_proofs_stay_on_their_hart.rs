@@ -1,5 +1,5 @@
 #![no_std]
-use oer_soc_espressif_esp32s31_hal::system::cores::{Fatal, StopTheWorld};
+use oer_soc_espressif_esp32s31_platform::cores::{Fatal, StopTheWorld};
 
 fn other_hart<T: Send>(_: T) {}
 

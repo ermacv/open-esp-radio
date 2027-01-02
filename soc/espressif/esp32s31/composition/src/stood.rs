@@ -12,7 +12,7 @@
 
 use oer_protocols_host_link_line::{Code, EarlyLine, Hex, early_line};
 pub use oer_soc_espressif_esp32s31_hal::peripherals::bus_monitor::{Exception, Lockup};
-use oer_soc_espressif_esp32s31_hal::system::platform::{HARTS, Hart};
+use oer_soc_espressif_esp32s31_platform::{HARTS, Hart};
 
 /// Where a hart stood.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

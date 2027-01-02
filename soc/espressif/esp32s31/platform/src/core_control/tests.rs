@@ -8,7 +8,7 @@ use oer_soc_espressif_esp32s31_pac::{
 };
 use std::{vec, vec::Vec};
 
-use crate::system::cores::{Polls, tests::launch::entry};
+use crate::cores::{Polls, tests::launch::entry};
 
 use super::{CoreControlRegisters, HOST_SIZES, Hart, UART0_HOST_SIZE, Uart0ClockRegisters};
 
@@ -40,10 +40,10 @@ fn a_stall_request_names_one_core_and_keeps_the_other_core_s_request() {
     let mut registers = memory.registers();
     registers.request_stall(Hart::SECONDARIES[0].hart());
     assert!(registers.stall_requested(Hart::SECONDARIES[0].hart()));
-    assert!(!registers.stall_requested(crate::system::platform::BOOT_HART));
-    registers.request_stall(crate::system::platform::BOOT_HART);
+    assert!(!registers.stall_requested(crate::BOOT_HART));
+    registers.request_stall(crate::BOOT_HART);
     registers.request_run(Hart::SECONDARIES[0].hart());
-    assert!(registers.stall_requested(crate::system::platform::BOOT_HART));
+    assert!(registers.stall_requested(crate::BOOT_HART));
     assert!(!registers.stall_requested(Hart::SECONDARIES[0].hart()));
 }
 
@@ -58,8 +58,7 @@ fn the_stall_status_is_the_hardware_s_and_not_the_request() {
     let mut memory = Memory::filled(u32::MAX);
     let registers = memory.registers();
     assert!(
-        registers.is_stalled(crate::system::platform::BOOT_HART)
-            && registers.is_stalled(Hart::SECONDARIES[0].hart())
+        registers.is_stalled(crate::BOOT_HART) && registers.is_stalled(Hart::SECONDARIES[0].hart())
     );
 }
 
@@ -91,9 +90,7 @@ fn a_core_reset_pulses_only_that_core_s_word() {
         .collect();
     assert_eq!(changed.len(), 1, "one word holds the pulse");
     let mut memory_core0 = Memory::filled(0);
-    memory_core0
-        .registers()
-        .reset_core(crate::system::platform::BOOT_HART);
+    memory_core0.registers().reset_core(crate::BOOT_HART);
     assert_ne!(memory.0[3], memory_core0.0[3], "each core has its own word");
 }
 

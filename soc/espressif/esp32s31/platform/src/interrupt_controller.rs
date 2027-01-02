@@ -69,7 +69,7 @@ const LINES: [Line; clic::LINES] = {
     }
     lines
 };
-use crate::system::root::rights::{PendingSources, UnservedLines};
+use crate::rights::{PendingSources, UnservedLines};
 use oer_portable_machine_riscv::clic::{Control, LevelBits};
 use oer_portable_memory_placement::{OnceValue, Right};
 
@@ -86,7 +86,7 @@ pub mod facts {
 
 /// The interrupt matrix's blocks, split from the root: hart 0's grant.
 /// Hart 1's route bank and CLIC parts belong to the root's secondary launch
-/// permit ([`LaunchPermit`](crate::system::cores::LaunchPermit)). Every hart's
+/// permit ([`LaunchPermit`](crate::cores::LaunchPermit)). Every hart's
 /// pending sources are published for every context ([`pending`]).
 #[must_use = "dropping the interrupt grant permanently loses the routes and lines"]
 pub struct InterruptBlocks {
@@ -97,20 +97,20 @@ pub struct InterruptBlocks {
 /// The interrupt matrix's parts as the root splits them: hart 0's route
 /// bank, hart 0's CLIC parts and every hart's pending
 /// sources. Hart 1's CLIC parts go to the launch permit.
-pub(crate) struct MatrixParts {
-    pub(crate) clic: Lines<0, At<instances::Clic>>,
-    pub(crate) clic_config: Config<0, At<instances::Clic>>,
+pub struct MatrixParts {
+    pub clic: Lines<0, At<instances::Clic>>,
+    pub clic_config: Config<0, At<instances::Clic>>,
     /// Hart 0's pending bytes, in their static place.
-    pub(crate) clic_pending: &'static Hart0Pending,
+    pub clic_pending: &'static Hart0Pending,
     /// Hart 0's enable bytes, in their static place.
-    pub(crate) clic_enables: &'static Enables<0, At<instances::Clic>>,
-    pub(crate) interrupt_core0: InterruptCore0,
-    pub(crate) interrupt_core0_status: InterruptCore0Status,
-    pub(crate) interrupt_core1_status: InterruptCore1Status,
-    pub(crate) pending_right: Right<PendingSources>,
-    pub(crate) unserved_right: Right<UnservedLines>,
+    pub clic_enables: &'static Enables<0, At<instances::Clic>>,
+    pub interrupt_core0: InterruptCore0,
+    pub interrupt_core0_status: InterruptCore0Status,
+    pub interrupt_core1_status: InterruptCore1Status,
+    pub pending_right: Right<PendingSources>,
+    pub unserved_right: Right<UnservedLines>,
     /// Hart 1's enable bytes, for the entry of its lines without a row alone.
-    pub(crate) clic_enables1: &'static Enables<1, At<instances::Clic>>,
+    pub clic_enables1: &'static Enables<1, At<instances::Clic>>,
 }
 
 /// Every hart's read-only pending sources, published once at partition split.
@@ -121,7 +121,7 @@ static PENDING: OnceValue<PendingBanks, Right<PendingSources>> = OnceValue::new(
 ///
 /// SOURCE: ESP-IDF 4d80c1b2 `interrupt_core0_reg.h`
 /// (`INTERRUPT_CORE0_INT_STATUS_REG_0..5`: sources 0 to 168, one bit each).
-pub fn pending(hart: crate::system::platform::Hart) -> [u32; SOURCE_WORDS] {
+pub fn pending(hart: crate::Hart) -> [u32; SOURCE_WORDS] {
     PENDING
         .get()
         .map_or([0; SOURCE_WORDS], |banks| banks.of(hart))
@@ -170,8 +170,7 @@ impl Unserved {
     }
 }
 
-static STRAYS: [Unserved; crate::system::platform::HARTS] =
-    [const { Unserved::new() }; crate::system::platform::HARTS];
+static STRAYS: [Unserved; crate::HARTS] = [const { Unserved::new() }; crate::HARTS];
 
 /// Close the line whose interrupt was `entered`, and mark it for [`unserved`]: what the one
 /// entry of the lines without a row does. The line stays closed, since no code has a right to
@@ -194,10 +193,10 @@ fn close_and_mark(line: Index<{ clic::LINES }>) {
     };
     let hart = if let Ok(hart) = OnHart::<0>::check() {
         hart0.disable_line(line, &hart);
-        crate::system::platform::Hart::H0
+        crate::Hart::H0
     } else if let Ok(hart) = OnHart::<1>::check() {
         hart1.disable_line(line, &hart);
-        crate::system::platform::Hart::H1
+        crate::Hart::H1
     } else {
         return;
     };
@@ -207,9 +206,7 @@ fn close_and_mark(line: Index<{ clic::LINES }>) {
 /// The lines of `hart` that raised an interrupt since the chip's reset though nobody serves
 /// them, without a row in the image's table or with one that nobody bound: what no hardware of ours must do. Each was closed at its first
 /// entry. For the diagnostics of whoever asks.
-pub fn unserved(
-    hart: crate::system::platform::Hart,
-) -> impl Iterator<Item = Index<{ clic::LINES }>> {
+pub fn unserved(hart: crate::Hart) -> impl Iterator<Item = Index<{ clic::LINES }>> {
     hart.at(&STRAYS).lines()
 }
 
@@ -222,7 +219,7 @@ impl InterruptBlocks {
     /// level bits, keeping its other configuration fields, and publish every
     /// hart's pending sources. Every route and line stays as it is until the
     /// router installs the controller.
-    pub(crate) fn new(peripherals: MatrixParts) -> Self {
+    pub fn new(peripherals: MatrixParts) -> Self {
         let MatrixParts {
             clic,
             mut clic_config,
@@ -285,7 +282,7 @@ pub struct Hart0Pending<P: Placement = At<instances::Clic>, W: Placement = At<in
 
 impl<P: Placement, W: Placement> Hart0Pending<P, W> {
     /// The root's pairing.
-    pub(crate) const fn new(own: Pending<0, P>, from_hart_1: Pending<1, W>) -> Self {
+    pub const fn new(own: Pending<0, P>, from_hart_1: Pending<1, W>) -> Self {
         Self { own, from_hart_1 }
     }
 
@@ -488,7 +485,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H> + Clone> Interrup
 /// clear is the controller's, when it writes a task's line, and its control's.
 ///
 /// ```
-/// use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
+/// use crate::{LinePend, PendLines};
 /// fn keeper(lines: &PendLines<'static>) -> LinePend<'static, 34> {
 ///     lines.line()
 /// }
@@ -498,7 +495,7 @@ impl<B: RouteBank, const H: u8, C: Placement, P: LineStores<H> + Clone> Interrup
 /// A line the CLIC has not does not build:
 ///
 /// ```compile_fail,E0080
-/// use oer_soc_espressif_esp32s31_hal::system::platform::{LinePend, PendLines};
+/// use crate::{LinePend, PendLines};
 /// fn past(lines: &PendLines<'static>) -> LinePend<'static, 48> {
 ///     lines.line()
 /// }
@@ -516,7 +513,7 @@ pub struct PendLines<
 impl<'b, P: Placement, W: Placement> PendLines<'b, P, W> {
     /// The pend lines over hart 0's pending bytes (on the chip, in their
     /// static place).
-    pub(crate) const fn new(bytes: &'b Hart0Pending<P, W>) -> Self {
+    pub const fn new(bytes: &'b Hart0Pending<P, W>) -> Self {
         Self { bytes }
     }
 
@@ -531,7 +528,7 @@ impl<'b, P: Placement, W: Placement> PendLines<'b, P, W> {
 /// build: a level task's raisers pend its line through it, from either hart, and it reaches
 /// no other line
 /// ([`PendLine`](oer_soc_espressif_family_interrupt_table::PendLine)).
-/// The hart's [`PendLines`] give it; outside the HAL a line is pended
+/// The hart's [`PendLines`] give it; outside this package a line is pended
 /// through the task's `Pend`.
 pub struct LinePend<
     'b,
@@ -591,7 +588,7 @@ impl<const LINE: u8, P: Placement, W: Placement>
 ///
 /// ```compile_fail
 /// fn send<T: Send>() {}
-/// send::<oer_soc_espressif_esp32s31_hal::system::platform::InterruptController>();
+/// send::<crate::InterruptController>();
 /// ```
 #[must_use = "dropping the interrupt controller permanently loses the routes and lines"]
 pub struct InterruptController<
