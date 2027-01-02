@@ -2020,7 +2020,11 @@ fn behind_the_chain(bank: usize) -> Option<u32> {
     }
     let descriptor = measured_word(near.wrapping_add(0x10)) & 0xf_ffff;
     change(PROTECTION, 0x3fff_ffff, 0);
-    change(CONFIG, 0xfff | 0x3ff << 12 | 15 << 24, 0x200 | 3 << 12);
+    change(
+        CONFIG,
+        0xfff | 0x3ff << 12 | 15 << 24,
+        0x200 | if has(4) { 2 } else { 3 } << 12,
+    );
     // No key, rate 0, the vector of HE; the interface stays the chain's.
     change(VECTOR, 0xffff_ffff & !(3 << 23), 2 << 25);
     change(VECTOR.wrapping_add(4), 1 << 17, 1 << 17);

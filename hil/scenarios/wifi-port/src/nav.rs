@@ -24,6 +24,34 @@ pub(crate) const CASES: Group = Group::built(
             run: two_navs,
         },
         Case {
+            name: "one-ndp",
+            within: Duration::from_secs(400),
+            run: |cx| sounded(cx, 1, &[("00-alone", 0), ("01-recipe", 1 << 16 | 1)]),
+        },
+        Case {
+            name: "five-ndps",
+            within: Duration::from_secs(400),
+            run: |cx| {
+                sounded(
+                    cx,
+                    50,
+                    &[
+                        ("00-alone", 0),
+                        ("01-whole", 1 << 16 | 29 << 8 | 8),
+                        ("02-recipe", 1 << 16 | 1),
+                        ("03-one-stream", 1 << 16),
+                        ("04-with-a-descriptor", 1 << 16 | 2 | 1),
+                        ("05-with-a-count", 1 << 16 | 4 | 1),
+                        ("06-alone", 0),
+                        ("07-recipe", 1 << 16 | 1),
+                        ("08-whole", 1 << 16 | 29 << 8 | 8),
+                        ("09-one-stream-same-slot", 1 << 16 | 16),
+                        ("10-one-stream", 1 << 16),
+                    ],
+                )
+            },
+        },
+        Case {
             name: "answers-read",
             within: Duration::from_secs(150),
             run: answers_read,
@@ -134,32 +162,6 @@ pub(crate) const WITH_AN_ACCESS_POINT: Group = Group::built(
             name: "what-stays",
             within: Duration::from_secs(400),
             run: what_stays,
-        },
-        Case {
-            name: "one-ndp",
-            within: Duration::from_secs(400),
-            run: |cx| sounded(cx, 1, &[("00-alone", 0), ("01-recipe", 1 << 16 | 1)]),
-        },
-        Case {
-            name: "five-ndps",
-            within: Duration::from_secs(400),
-            run: |cx| {
-                sounded(
-                    cx,
-                    50,
-                    &[
-                        ("00-alone", 0),
-                        ("01-whole", 1 << 16 | 29 << 8 | 8),
-                        ("02-recipe", 1 << 16 | 1),
-                        ("03-one-stream", 1 << 16),
-                        ("04-with-a-descriptor", 1 << 16 | 2 | 1),
-                        ("05-with-a-count", 1 << 16 | 4 | 1),
-                        ("06-alone", 0),
-                        ("07-recipe", 1 << 16 | 1),
-                        ("08-whole", 1 << 16 | 29 << 8 | 8),
-                    ],
-                )
-            },
         },
         Case {
             name: "by-hand",
