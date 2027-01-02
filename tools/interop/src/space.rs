@@ -63,11 +63,13 @@ fn run(program: &str, arguments: &[&str]) -> Result<(), String> {
     ))
 }
 
-/// The one radio of the kernel's in this space.
+/// A radio of the kernel's in this space.
 pub struct Radio {
     interface: String,
     /// The address of its interface, by which its frames go.
     pub address: [u8; 6],
+    /// By which the simulator knows it.
+    pub in_the_simulator: Vec<u8>,
 }
 
 impl Radio {
@@ -75,30 +77,46 @@ impl Radio {
     pub fn new(medium: &mut Medium, name: &str) -> Result<Self, String> {
         // What the system's `/sys` shows is of another space.
         run("mount", &["-t", "sysfs", "sysfs", "/sys"])?;
-        medium.new_radio(name)?;
-        switched_on(name)?;
-        let interface = interface()?;
-        let of = Path::new("/sys/class/net").join(&interface).join("address");
-        let text = fs::read_to_string(&of).map_err(|error| format!("{}: {error}", of.display()))?;
-        let address = address(text.trim()).ok_or("the radio's address is none")?;
+        let radio = Self::made(medium, name)?;
         run("ip", &["link", "set", "lo", "up"])?;
+        let interface = &radio.interface;
         let own = format!("{THEIRS}/24");
         run(
             "ip",
-            &["address", "add", &own, "broadcast", "+", "dev", &interface],
+            &["address", "add", &own, "broadcast", "+", "dev", interface],
         )?;
-        Ok(Self { interface, address })
+        Ok(radio)
     }
 
-    /// By which the simulator knows it.
-    pub fn in_the_simulator(&self) -> Vec<u8> {
-        radio_of(self.address)
+    /// Make one more beside the first, by a `name` of its own: it has no address of the network's, and is at `address` on the air.
+    pub fn second(medium: &mut Medium, name: &str, address: [u8; 6]) -> Result<Self, String> {
+        let made = Self::made(medium, name)?;
+        let link = written(address);
+        run("ip", &["link", "set", &made.interface, "address", &link])?;
+        Ok(Self { address, ..made })
+    }
+
+    fn made(medium: &mut Medium, name: &str) -> Result<Self, String> {
+        let before = interfaces()?;
+        medium.new_radio(name)?;
+        switched_on(name)?;
+        let mut new = interfaces()?;
+        new.retain(|name| !before.contains(name));
+        let [interface] = <[String; 1]>::try_from(new)
+            .map_err(|others| format!("one new radio is expected in this space: {others:?}"))?;
+        let of = Path::new("/sys/class/net").join(&interface).join("address");
+        let text = fs::read_to_string(&of).map_err(|error| format!("{}: {error}", of.display()))?;
+        let address = address(text.trim()).ok_or("the radio's address is none")?;
+        Ok(Self {
+            interface,
+            address,
+            in_the_simulator: radio_of(address),
+        })
     }
 
     /// Our side is at `address`, which nobody asks for over the air. Behind the interface's start, which forgets it.
     pub fn knows(&self, address: [u8; 6]) -> Result<(), String> {
-        let [a, b, c, d, e, f] = address;
-        let link = format!("{a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+        let link = written(address);
         let ours = OURS.to_string();
         run(
             "ip",
@@ -126,17 +144,18 @@ fn address(text: &str) -> Option<[u8; 6]> {
     octets.next().is_none().then_some(address)
 }
 
-/// The radio's interface: the one of this space that is neither the loop nor the simulator's own.
-fn interface() -> Result<String, String> {
+/// `address` as the programs write one.
+pub fn written(address: [u8; 6]) -> String {
+    address.map(|octet| format!("{octet:02x}")).join(":")
+}
+
+/// The radios' interfaces: those of this space that are neither the loop nor the simulator's own.
+fn interfaces() -> Result<Vec<String>, String> {
     let entries = fs::read_dir("/sys/class/net").map_err(|error| error.to_string())?;
     let names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok());
-    let radios: Vec<_> = names
+    Ok(names
         .filter(|name| name != "lo" && !name.starts_with("hwsim"))
-        .collect();
-    match radios.as_slice() {
-        [one] => Ok(one.clone()),
-        others => Err(format!("one radio is expected in this space: {others:?}")),
-    }
+        .collect())
 }
 
 /// Switch the radio `name` on. A new one is born as the computer's switch for its radios stands, and that one is of the

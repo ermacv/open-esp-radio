@@ -328,9 +328,12 @@ pub mod client {
     }
 }
 
+/// The password of the networks with SAE.
+pub const PASSWORD: &[u8] = b"a long password";
+
 /// The password's credential for [`SSID`], derived once.
 pub fn credential() -> SaeCredential {
-    let password = SaePassword::new(b"a long password").unwrap();
+    let password = SaePassword::new(PASSWORD).unwrap();
     let mut derivation = SaeTokenDerivation::new(SSID, &password, None, &mut software()).unwrap();
     loop {
         let completion = oer_portable_crypto_software_curve::run(derivation.operation().unwrap());

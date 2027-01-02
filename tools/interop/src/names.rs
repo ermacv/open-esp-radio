@@ -12,6 +12,8 @@ use serde::{Deserialize, Serialize};
 pub enum Side {
     Ours,
     Theirs,
+    /// Of the client beside the first: what it sends, and what is sent to it.
+    Second,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -30,7 +32,11 @@ pub enum Kind {
     GroupMessage2,
     Disassociation,
     Deauthentication,
+    SaQueryRequest,
+    SaQueryResponse,
     Action,
+    /// A client asks for a new key.
+    KeyRequest,
     /// The data of the networks behind, and what carries none.
     Data,
     Other,
@@ -96,7 +102,15 @@ pub fn kind_of(frame: &[u8]) -> Kind {
             }
             ManagementSubtype::Disassociation => Kind::Disassociation,
             ManagementSubtype::Deauthentication => Kind::Deauthentication,
-            ManagementSubtype::Action => Kind::Action,
+            ManagementSubtype::Action => {
+                // IEEE Std 802.11-2024, 9.6.9: the category, and the action.
+                let body = body_at(frame).and_then(|at| frame.get(at..)?.first_chunk());
+                match body {
+                    Some([8, 0]) => Kind::SaQueryRequest,
+                    Some([8, 1]) => Kind::SaQueryResponse,
+                    _ => Kind::Action,
+                }
+            }
             _ => Kind::Other,
         },
         FrameType::Data => {
@@ -107,7 +121,11 @@ pub fn kind_of(frame: &[u8]) -> Kind {
             let Some(message) = body.strip_prefix(&EAPOL) else {
                 return Kind::Data;
             };
-            match EapolKeyFrame::parse(message).map(EapolKeyFrame::message) {
+            let message = EapolKeyFrame::parse(message);
+            if message.is_ok_and(|message| message.key_info().request()) {
+                return Kind::KeyRequest;
+            }
+            match message.map(EapolKeyFrame::message) {
                 Ok(EapolKeyMessage::PairwiseMessage1) => Kind::Message1,
                 Ok(EapolKeyMessage::PairwiseMessage2) => Kind::Message2,
                 Ok(EapolKeyMessage::PairwiseMessage3) => Kind::Message3,

@@ -116,6 +116,11 @@ impl Sent {
         number
     }
 
+    /// When `number` was sent.
+    pub fn at(&self, number: u32) -> Option<u64> {
+        self.0.get(usize::try_from(number).ok()?).copied()
+    }
+
     /// The first number that was sent behind the millisecond `at`: within it nobody knows which was first.
     pub fn first_behind(&self, at: u64) -> u32 {
         let before = self.0.partition_point(|sent| *sent <= at);

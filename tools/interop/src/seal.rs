@@ -26,22 +26,33 @@ pub enum Unsealed {
 const ASSOCIATION: CcmpAssociation = CcmpAssociation::new(Spp::NotNegotiated);
 
 /// The key of the protected `frame`, which `side` sends, of those that our port holds.
-fn key_of(frame: &[u8], side: Side, keys: &Keys) -> Option<Ccmp128Key> {
+fn key_of(frame: &[u8], side: Side, keys: &Keys) -> Option<[u8; 16]> {
     let addresses = AddressFields::parse(frame).ok()?;
     if let Some(receiver) = IndividualAddress::new(addresses.receiver()) {
         let peer = match side {
             Side::Ours => receiver,
-            Side::Theirs => IndividualAddress::new(addresses.transmitter()?)?,
+            Side::Theirs | Side::Second => IndividualAddress::new(addresses.transmitter()?)?,
         };
         let held = keys.pairwise.iter().find(|held| held.peer == peer)?;
-        return Some(Ccmp128Key::new(&held.key));
+        return Some(held.key);
     }
     // The CCMP header lies before the body.
     let header = body_at(frame)?.checked_sub(8)?;
     let header = CcmpHeader::parse(*frame.get(header..)?.first_chunk()?).ok()?;
     let mut groups = keys.groups.iter();
     let held = groups.find(|held| held.key_id.key_id() == header.key_id())?;
-    Some(Ccmp128Key::new(&held.key))
+    Some(held.key)
+}
+
+/// The packet number of `frame` of theirs, and the key that it counts under; `None` of one in the open.
+pub fn numbered(frame: &[u8], keys: &Keys) -> Option<(u64, [u8; 16])> {
+    if !is_protected(frame) {
+        return None;
+    }
+    let header = body_at(frame)?.checked_sub(8)?;
+    let header = CcmpHeader::parse(*frame.get(header..)?.first_chunk()?).ok()?;
+    let key = key_of(frame, Side::Theirs, keys)?;
+    Some((header.packet_number().value(), key))
 }
 
 fn is_protected(frame: &[u8]) -> bool {
@@ -54,6 +65,7 @@ pub fn sealed(mut frame: Vec<u8>, keys: &Keys) -> Result<Vec<u8>, Unsealed> {
         return Ok(frame);
     }
     let key = key_of(&frame, Side::Ours, keys).ok_or(Unsealed::NoKey)?;
+    let key = Ccmp128Key::new(&key);
     frame.extend([0; CCMP_MIC_LEN]);
     ASSOCIATION
         .seal(&mut software().aes, &key, &mut frame)
@@ -67,6 +79,7 @@ pub fn opened(mut frame: Vec<u8>, keys: &Keys) -> Result<Vec<u8>, Unsealed> {
         return Ok(frame);
     }
     let key = key_of(&frame, Side::Theirs, keys).ok_or(Unsealed::NoKey)?;
+    let key = Ccmp128Key::new(&key);
     ASSOCIATION
         .open(&mut software().aes, &key, &mut frame)
         .map_err(|_| Unsealed::DoesNotFit)?;
