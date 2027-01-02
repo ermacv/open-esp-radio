@@ -37,8 +37,8 @@ pub struct Asked {
 /// The least of what runs, in tenths of a percent, that has a place in an image: below it the program that was run and
 /// the image have grown apart, and the image would silently be as if it had asked for nothing.
 ///
-/// The images of today have 99.6 % and more.
-pub const LEAST: u64 = 900;
+/// An image of a whole role has 99.6 % and more; one without TCP, which the role's program has, 86.3 %.
+pub const LEAST: u64 = 750;
 
 /// What the link takes of the path.
 pub(super) struct Lists {
@@ -403,19 +403,19 @@ mod tests {
         );
     }
 
-    /// An image that does not show a tenth of what runs is refused with the largest that is missing.
+    /// An image that does not show a fourth of what runs is refused with the largest that is missing.
     #[test]
     fn an_image_that_has_grown_apart_from_its_role_is_refused() {
         let found = [Found::One(0), Found::Nothing];
-        let lists = lists_of(&[900, 100], 0, &[], &found).unwrap();
-        assert_eq!(lists.record.share(), 900);
+        let lists = lists_of(&[750, 250], 0, &[], &found).unwrap();
+        assert_eq!(lists.record.share(), 750);
         assert_eq!(lists.record.missing.len(), 1);
-        let error = lists_of(&[890, 110], 0, &[], &found)
+        let error = lists_of(&[740, 260], 0, &[], &found)
             .err()
             .unwrap()
             .to_string();
         assert!(
-            error.contains("89.0 %") && error.contains("f1 (110 octets)"),
+            error.contains("74.0 %") && error.contains("f1 (260 octets)"),
             "{error}"
         );
     }
