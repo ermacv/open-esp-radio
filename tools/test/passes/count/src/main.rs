@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser};
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use crate::checkout::{Asked, Read, ready};
 
@@ -215,19 +215,24 @@ fn revision(parent: Parent, root: &Path) -> Result<String> {
 
 /// Write `page` beside those of the images, and the page to begin with, which links it; its path.
 fn write(root: &Path, page: &str) -> Result<PathBuf> {
-    let fs = &oer_os_files::Host;
+    let fs = &oer_host_os_files::Host;
     let directory = root.join("target/fw");
-    oer_os_files::create_directories(fs, &directory, oer_os_files::jsonl::Durability::Cached)?;
+    oer_host_os_files::create_directories(
+        fs,
+        &directory,
+        oer_host_os_files::jsonl::Durability::Cached,
+    )?;
     let path = directory.join(oer_build_image_report::index::PASSES);
-    oer_os_files::write(fs, &path, page.as_bytes(), oer_os_files::NEW_FILE_MODE)?;
+    oer_host_os_files::write(fs, &path, page.as_bytes(), oer_host_os_files::NEW_FILE_MODE)?;
     oer_build_image_build::index::write(fs, root)?;
     Ok(path)
 }
 
 fn tool(parent: Parent) -> ExitCode {
-    if oer_os_command_line::requested() {
-        let tree = oer_os_command_line::command_tree(&Cli::command(), &[String::from("passes")]);
-        return match oer_os_command_line::json(&tree) {
+    if oer_host_os_command_line::requested() {
+        let tree =
+            oer_host_os_command_line::command_tree(&Cli::command(), &[String::from("passes")]);
+        return match oer_host_os_command_line::json(&tree) {
             Ok(json) => {
                 println!("{json}");
                 ExitCode::SUCCESS
@@ -247,6 +252,6 @@ fn tool(parent: Parent) -> ExitCode {
     }
 }
 
-fn main() -> oer_os_process::stub::Role<ExitCode> {
-    oer_os_process::route(tool)
+fn main() -> oer_host_os_process::stub::Role<ExitCode> {
+    oer_host_os_process::route(tool)
 }

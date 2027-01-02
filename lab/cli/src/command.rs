@@ -22,7 +22,7 @@ enum OwnerCommand {
 
 /// `cargo stand owner [set NAME | merge OLD NEW | forget NAME]`.
 pub(crate) fn owner(ctx: &Checkout, cli: OwnerCli) -> Result<std::process::ExitCode> {
-    let owners = oer_lab_client::owner::Owners::open(&oer_os_files::Host)?;
+    let owners = oer_lab_client::owner::Owners::open(&oer_host_os_files::Host)?;
     let parse = |name: &str| oer_lab_records::owner::Owner::new(name);
     match cli.command {
         None => match owners.of(&ctx.root)? {
@@ -33,7 +33,7 @@ pub(crate) fn owner(ctx: &Checkout, cli: OwnerCli) -> Result<std::process::ExitC
             let owner = parse(&name)?;
             let released = owners.set(&ctx.root, owner.clone())?;
             println!("{} is owned by {owner}", ctx.root.display());
-            if let oer_os_process::lock::Released::NotUnlocked(error) = released {
+            if let oer_host_os_process::lock::Released::NotUnlocked(error) = released {
                 eprintln!("stand: the owner is registered; its lock was not released: {error}");
             }
         }
@@ -112,8 +112,10 @@ pub(crate) struct WaitCli {
 /// boards (every board when none is named) or the stand out of service and
 /// none of them is unavailable.
 pub(crate) fn wait_for_service(cli: WaitCli) -> Result<std::process::ExitCode> {
-    let stand =
-        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
+    let stand = oer_lab_model::Stand::load(
+        &oer_host_os_files::Host,
+        &oer_lab_model::paths::stand_file()?,
+    )?;
     let macs = cli
         .boards
         .iter()
@@ -161,7 +163,7 @@ pub(crate) fn wait_for_service(cli: WaitCli) -> Result<std::process::ExitCode> {
             eprintln!("stand: waiting: {report}");
             reported = report;
         }
-        oer_os_process::sleep(SERVICE_POLL)?;
+        oer_host_os_process::sleep(SERVICE_POLL)?;
     }
     println!("in service");
     Ok(std::process::ExitCode::SUCCESS)
@@ -346,7 +348,7 @@ impl FlashedArgs {
         };
         let sha256 = match (&self.application, &self.sha256) {
             (Some(application), None) => {
-                oer_os_files::sha256_file(&oer_os_files::Host, application)?
+                oer_host_os_files::sha256_file(&oer_host_os_files::Host, application)?
             }
             (None, Some(hash)) => hash.clone(),
             _ => return Err("a recorded flash needs --application or --sha256".into()),
@@ -420,7 +422,7 @@ fn switches_hub_power(command: &[OsString]) -> Option<String> {
 /// The command is stopped when the service ends the lease, at the hard limit
 /// every lease has or on a preemption.
 pub(crate) fn lease(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     outer: crate::Options,
     cli: LeaseCli,
@@ -444,8 +446,10 @@ pub(crate) fn lease(
         .collect::<Vec<_>>()
         .join(" ");
     let owner = options.owner(parent, ctx)?;
-    let stand =
-        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)?;
+    let stand = oer_lab_model::Stand::load(
+        &oer_host_os_files::Host,
+        &oer_lab_model::paths::stand_file()?,
+    )?;
     let any = cli.boards.iter().any(|board| board == oer_lab_model::ANY);
     if any && cli.boards.len() > 1 {
         return Err("`--board any` is one board: it stands alone".into());
@@ -485,7 +489,7 @@ pub(crate) fn lease(
 
 /// `cargo stand board reset|examine|check|send|soak`.
 pub(crate) fn board(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     options: &crate::Options,
     cli: BoardCli,
@@ -514,13 +518,16 @@ fn hub_port(board: &oer_lab_client::protocol::AttachedBoard) -> String {
 
 /// `cargo stand devices [--json]` and its board commands.
 pub(crate) fn devices(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     options: &crate::Options,
     cli: DevicesCli,
 ) -> Result<std::process::ExitCode> {
     let stand = || -> Result<oer_lab_model::Stand> {
-        oer_lab_model::Stand::load(&oer_os_files::Host, &oer_lab_model::paths::stand_file()?)
+        oer_lab_model::Stand::load(
+            &oer_host_os_files::Host,
+            &oer_lab_model::paths::stand_file()?,
+        )
     };
     let mut client = crate::service::client()?;
     match cli.command {
@@ -647,7 +654,7 @@ pub(crate) fn devices(
                     ) {
                         break readiness;
                     }
-                    oer_os_process::sleep(std::time::Duration::from_secs(1))?;
+                    oer_host_os_process::sleep(std::time::Duration::from_secs(1))?;
                 };
                 let check = match &readiness {
                     Some(oer_lab_records::readiness::Readiness::Ready { .. }) => {

@@ -1,4 +1,4 @@
-use oer_os_files::{Errno, Fault, FileSystem as _, Memory};
+use oer_host_os_files::{Errno, Fault, FileSystem as _, Memory};
 
 use super::*;
 
@@ -395,9 +395,9 @@ fn a_lease_s_end_resets_over_rts_where_the_ladder_lists_it_wherever_it_stands() 
 
 /// The stand's drivers on `fs`, its stand file at [`STAND_FILE`].
 fn drivers(fs: &Memory) -> StandDrivers {
-    let fs: Arc<dyn oer_os_files::FileSystem> = Arc::new(fs.clone());
+    let fs: Arc<dyn oer_host_os_files::FileSystem> = Arc::new(fs.clone());
     StandDrivers::new(
-        oer_os_process::Parent::test_owner(),
+        oer_host_os_process::Parent::test_owner(),
         Arc::clone(&fs),
         PathBuf::from("/repository"),
         PathBuf::from(STAND_FILE),
@@ -427,7 +427,7 @@ fn a_stand_file_that_cannot_be_looked_at_refuses_the_resources() {
     );
     // One that cannot be looked at is no missing stand file.
     fs.fail(
-        oer_os_files::Operation::Metadata,
+        oer_host_os_files::Operation::Metadata,
         Fault::Refuse(Errno::ACCESS),
     );
     let refusal = Drivers::resources(&drivers(&fs)).unwrap_err();
@@ -502,7 +502,7 @@ fn the_observer_is_a_resource_that_listens_beside_a_run() {
     fs.create_dir(Path::new("/config")).unwrap();
     let file =
         b"schema = 2\n[air_observer]\nssh_target = \"-\"\nphy = \"phy0\"\ninterface = \"i\"\n";
-    oer_os_files::write(&fs, Path::new(STAND_FILE), file, 0o600).unwrap();
+    oer_host_os_files::write(&fs, Path::new(STAND_FILE), file, 0o600).unwrap();
     let drivers = drivers(&fs);
     assert_eq!(Drivers::resources(&drivers), Ok(vec![OBSERVER.to_owned()]));
     let listens = Operation::Observe {
@@ -519,7 +519,7 @@ fn the_laptop_s_radio_is_a_resource_that_a_lease_of_the_whole_stand_does_not_nee
     let fs = Memory::new();
     fs.create_dir(Path::new("/config")).unwrap();
     let write = |text: &[u8]| {
-        oer_os_files::write(&fs, Path::new(STAND_FILE), text, 0o600).unwrap();
+        oer_host_os_files::write(&fs, Path::new(STAND_FILE), text, 0o600).unwrap();
     };
     write(b"schema = 2\n[local_station]\ncountry = \"DE\"\n");
     assert_eq!(Drivers::resources(&drivers(&fs)), Ok(Vec::new()));

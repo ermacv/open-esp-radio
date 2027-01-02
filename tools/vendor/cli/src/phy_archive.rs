@@ -6,7 +6,7 @@
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 use oer_analysis_elf::{NotObject, Reason};
 use oer_build_repository_checkout::Checkout;
-use oer_os_process as process;
+use oer_host_os_process as process;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -23,7 +23,7 @@ struct Symbols {
 /// the crates `sources` (by crate name); fails naming the first symbol
 /// outside the policy. `llvm-nm` starts under `parent`.
 pub fn audit_phy(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     path: &Path,
     sources: &[String],
@@ -37,7 +37,7 @@ pub fn audit_phy(
 }
 
 fn archive_symbols(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     bytes: &[u8],
 ) -> Result<Symbols> {
@@ -131,7 +131,7 @@ fn elf_symbols(
 
 /// The `llvm-nm` of the active Rust toolchain: an LLVM on `PATH` need not
 /// read the compiler's bitcode.
-fn matched_llvm_nm(parent: oer_os_process::Parent) -> Result<PathBuf> {
+fn matched_llvm_nm(parent: oer_host_os_process::Parent) -> Result<PathBuf> {
     Ok(oer_build_repository_toolchain::program(
         parent,
         oer_build_repository_toolchain::Tool::LlvmNm,
@@ -140,7 +140,7 @@ fn matched_llvm_nm(parent: oer_os_process::Parent) -> Result<PathBuf> {
 }
 
 fn bitcode_symbols(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     ctx: &Checkout,
     tool: &Path,
     input: &Path,

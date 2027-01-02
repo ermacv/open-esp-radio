@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use oer_board_host_link::{Boot, Link};
-use oer_os_clock::WaitClock;
+use oer_host_os_clock::WaitClock;
 use oer_portable_time_values::Instant;
 use oer_protocols_hil_protocol::GetTime;
 

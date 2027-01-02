@@ -140,7 +140,7 @@ pub(super) struct Hashed<'t> {
 /// fewer hashes, and the check then refuses citations of the others: it is run in a whole
 /// one.
 pub(super) fn history(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     chip: &str,
 ) -> Result<Vec<String>> {

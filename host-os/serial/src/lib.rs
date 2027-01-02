@@ -2,7 +2,7 @@
 //!
 //! `serialport` hands a port's descriptor over only as a raw number. This
 //! crate is the one place that takes ownership of it; it is a crate of its
-//! own so that the fixture helpers, which link `oer-os-process`, do not
+//! own so that the fixture helpers, which link `oer-host-os-process`, do not
 //! link `serialport`.
 
 use std::os::fd::{FromRawFd as _, IntoRawFd as _, OwnedFd};

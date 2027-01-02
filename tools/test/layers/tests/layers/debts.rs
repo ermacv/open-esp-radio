@@ -7,7 +7,7 @@ use crate::source::{
 };
 use crate::state::{HIDDEN_BOOL_PARAMETERS, HIDDEN_FLAGS, OPTION_ROWS};
 use crate::tree::{TREE, tree};
-use oer_os_files::Memory;
+use oer_host_os_files::Memory;
 use oer_tools_test_layers::is_a_request;
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeMap;

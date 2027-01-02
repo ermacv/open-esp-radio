@@ -20,7 +20,7 @@ pub const RESET_TIMEOUT: Duration = Duration::from_secs(60);
 /// `parent`.
 #[derive(Clone, Debug)]
 pub struct Openocd {
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     pub program: PathBuf,
     pub scripts: PathBuf,
 }
@@ -28,9 +28,9 @@ pub struct Openocd {
 impl Openocd {
     /// The newest OpenOCD of the ESP-IDF tools in the shared cache, which any
     /// ESP-IDF catalog build installs.
-    pub fn locate(parent: oer_os_process::Parent) -> crate::Result<Self> {
+    pub fn locate(parent: oer_host_os_process::Parent) -> crate::Result<Self> {
         Self::locate_in(
-            &oer_os_files::Host,
+            &oer_host_os_files::Host,
             parent,
             &oer_build_pins_artifacts::esp_idf::cache()?.join("idf-tools"),
         )
@@ -38,8 +38,8 @@ impl Openocd {
 
     /// [`Openocd::locate`] in the ESP-IDF tools `idf_tools` of `fs`.
     fn locate_in(
-        fs: &dyn oer_os_files::FileSystem,
-        parent: oer_os_process::Parent,
+        fs: &dyn oer_host_os_files::FileSystem,
+        parent: oer_host_os_process::Parent,
         idf_tools: &Path,
     ) -> crate::Result<Self> {
         let tools = idf_tools.join("tools/openocd-esp32");
@@ -57,7 +57,7 @@ impl Openocd {
             // be read refuses.
             let program = root.join("bin/openocd");
             if crate::host::present(&program, fs.metadata(&program))?
-                .is_some_and(|program| program.kind == oer_os_files::Kind::File)
+                .is_some_and(|program| program.kind == oer_host_os_files::Kind::File)
             {
                 versions.push(root);
             }
@@ -132,9 +132,9 @@ impl Openocd {
         registers: &[&str],
         timeout: Duration,
     ) -> crate::Result<Vec<(String, u32)>> {
-        let mut command = oer_os_process::Program::new(&self.program);
+        let mut command = oer_host_os_process::Program::new(&self.program);
         command.args(self.register_arguments(chip, mac, registers));
-        let output = oer_os_process::output(self.parent, &mut command, timeout)?;
+        let output = oer_host_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         let values = parse_registers(&log, registers);
@@ -174,9 +174,9 @@ impl Openocd {
         address: Address<Image>,
         timeout: Duration,
     ) -> crate::Result<u32> {
-        let mut command = oer_os_process::Program::new(&self.program);
+        let mut command = oer_host_os_process::Program::new(&self.program);
         command.args(self.word_arguments(chip, mac, address));
-        let output = oer_os_process::output(self.parent, &mut command, timeout)?;
+        let output = oer_host_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         parse_word(&log, address).ok_or_else(|| {
@@ -235,9 +235,9 @@ impl Openocd {
         words: &[Address<Image>],
         timeout: Duration,
     ) -> crate::Result<Examination> {
-        let mut command = oer_os_process::Program::new(&self.program);
+        let mut command = oer_host_os_process::Program::new(&self.program);
         command.args(self.examine_arguments(chip, mac, words));
-        let output = oer_os_process::output(self.parent, &mut command, timeout)?;
+        let output = oer_host_os_process::output(self.parent, &mut command, timeout)?;
         let log = String::from_utf8_lossy(&output.stderr).into_owned()
             + &String::from_utf8_lossy(&output.stdout);
         let examination = parse_examination(&log, words);
@@ -256,11 +256,11 @@ impl Openocd {
     /// session on a wedged target can block forever, even against `SIGTERM`.
     /// Its log is shown only when it fails.
     fn run(&self, arguments: &[String], timeout: Duration) -> crate::Result<std::process::Output> {
-        let mut command = oer_os_process::Program::new(&self.program);
+        let mut command = oer_host_os_process::Program::new(&self.program);
         command.args(arguments);
         let output =
-            oer_os_process::output(self.parent, &mut command, timeout).map_err(|error| {
-                if error.is::<oer_os_process::owned::DeadlineExceeded>() {
+            oer_host_os_process::output(self.parent, &mut command, timeout).map_err(|error| {
+                if error.is::<oer_host_os_process::owned::DeadlineExceeded>() {
                     format!(
                         "OpenOCD did not finish within {}s and was stopped",
                         timeout.as_secs()
@@ -396,7 +396,7 @@ mod tests {
 
     fn openocd() -> Openocd {
         Openocd {
-            parent: oer_os_process::Parent::test_owner(),
+            parent: oer_host_os_process::Parent::test_owner(),
             program: "openocd".into(),
             scripts: "/scripts".into(),
         }
@@ -538,9 +538,9 @@ mod tests {
 
     #[test]
     fn the_newest_openocd_of_the_idf_tools_is_located() {
-        let fs = oer_os_files::Memory::new();
+        let fs = oer_host_os_files::Memory::new();
         let tools = Path::new(IDF_TOOLS);
-        let locate = || Openocd::locate_in(&fs, oer_os_process::Parent::test_owner(), tools);
+        let locate = || Openocd::locate_in(&fs, oer_host_os_process::Parent::test_owner(), tools);
         assert!(locate().is_err());
         for version in [
             "v0.12.0-esp32-20250707",
@@ -572,13 +572,13 @@ mod tests {
     #[test]
     fn idf_tools_that_cannot_be_read_are_no_missing_openocd() {
         let tools = Path::new(IDF_TOOLS);
-        let locate = |fs: &oer_os_files::Memory| {
-            Openocd::locate_in(fs, oer_os_process::Parent::test_owner(), tools)
+        let locate = |fs: &oer_host_os_files::Memory| {
+            Openocd::locate_in(fs, oer_host_os_process::Parent::test_owner(), tools)
                 .unwrap_err()
                 .to_string()
         };
         // Absent: the tools are not installed.
-        let fs = oer_os_files::Memory::new();
+        let fs = oer_host_os_files::Memory::new();
         assert!(locate(&fs).contains("no OpenOCD in"));
         // Not a directory, or a build whose program cannot be read: the
         // refusal names the path, not the install.
@@ -586,7 +586,7 @@ mod tests {
         fs.put(&versions, b"").unwrap();
         let refusal = locate(&fs);
         assert!(refusal.contains("could not be read"), "{refusal}");
-        let fs = oer_os_files::Memory::new();
+        let fs = oer_host_os_files::Memory::new();
         let bin = versions.join("v0.12.0-esp32-20250707/openocd-esp32/bin");
         fs.symlink(&bin.join("openocd"), &bin.join("openocd"))
             .unwrap();

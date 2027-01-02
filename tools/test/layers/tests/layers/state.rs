@@ -9,7 +9,7 @@ use crate::source::{
     walk_file,
 };
 use crate::tree::{TREE, crate_roots, packages, root};
-use oer_os_files::{Host, Memory};
+use oer_host_os_files::{Host, Memory};
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use std::collections::BTreeSet;
 use std::path::Path;

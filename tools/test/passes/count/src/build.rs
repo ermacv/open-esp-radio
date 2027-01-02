@@ -10,7 +10,7 @@ use oer_build_chip_facts::MisalignedAccess;
 use oer_build_image_build::instrumentation::Instrumentation;
 use oer_build_image_build::target_features::TargetFeatures;
 use oer_build_image_build::{Level, cargo, compiler};
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 use serde_json::Value;
 
@@ -78,7 +78,7 @@ fn at_once(meminfo: Option<&str>, links: usize, checkouts: u64) -> NonZeroUsize 
 
 /// What the harts of `chip` do with a misaligned access, for a program that was built already.
 pub(crate) fn misaligned(root: &Path, chip: &str) -> Result<MisalignedAccess> {
-    let profile = oer_build_image_build::profile(&oer_os_files::Host, root, chip)?;
+    let profile = oer_build_image_build::profile(&oer_host_os_files::Host, root, chip)?;
     Ok(profile.facts.misaligned_access)
 }
 
@@ -127,7 +127,7 @@ fn together(
     group: &[&Program],
 ) -> Result<Vec<Built>> {
     let of = *group.first().ok_or("a group has a program")?;
-    let files = &oer_os_files::Host;
+    let files = &oer_host_os_files::Host;
     let profile = oer_build_image_build::profile(files, root, &of.chip)?;
     let target = oer_build_chip_profile::rust_target(files, root, &of.chip)?;
     let policy = oer_build_chip_profile::policy::StackPolicy::load(
@@ -189,7 +189,7 @@ fn together(
         .env_remove("RUSTFLAGS")
         .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"));
     oer_build_image_build::manifest::hand_radio(&mut command, workspace, of.image.as_deref())?;
-    oer_os_process::run(parent, &mut command)?;
+    oer_host_os_process::run(parent, &mut command)?;
     let read = |of: &&Program| {
         let elf = elf(of);
         let bytes = std::fs::read(&elf).map_err(|error| format!("{}: {error}", elf.display()))?;

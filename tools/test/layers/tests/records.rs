@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oer_os_files::{FileSystem, Host, Kind, Memory};
+use oer_host_os_files::{FileSystem, Host, Kind, Memory};
 
 /// Every file of code, facts and prose below `directory`, without what a
 /// build or a tool makes.

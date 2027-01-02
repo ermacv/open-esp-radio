@@ -140,7 +140,7 @@ package. Where the package lies says the one rule of the tree
 | when a line's entry runs, which hart runs it, who polls | in the interrupt table, the executor, the runtime |
 | a name or a section of the link | with the package whose script or table gives the name its meaning: the runtime and the bootstrap their entries and sections, the interrupt table its vectors and tables, the HAL the section of the DMA window; the staged layout the sections whose first content the boot decides. A static elsewhere takes its section by a macro that names a closed set: the layout's `zeroed_static!` and `retained_static!`, the runtime's `placed_static!` |
 | that the hand-off between the stages happened once | with its proof, in the staged layout, which the runtime makes |
-| what this computer's system gives | in `os/process` and `os/serial` |
+| what this computer's system gives | in `host-os/process` and `host-os/serial` |
 
 Where an argument rests on another package's proof too (a release on the receive
 list's `Completed`), the block lies with who observed the hardware. A probe's
@@ -171,8 +171,8 @@ to it; `/` ends a folder of packages.
 | `soc/espressif/esp32s31/drivers/psram` | the loan of the PSRAM's bytes |
 | `soc/espressif/esp32s31/bootstrap` | the chip's first image |
 | `hil/probes/` | whatever a probe needs, but no `asm!` |
-| `os/process` | this computer's processes and descriptors |
-| `os/serial` | an open serial port's descriptor |
+| `host-os/process` | this computer's processes and descriptors |
+| `host-os/serial` | an open serial port's descriptor |
 
 An `unsafe impl` of `Sync` or `Send` lies with its value, as every block does.
 Each is listed by its file, its trait and its type (`SHARED` of `sync_impls.rs`):
@@ -410,12 +410,12 @@ its name ends with the macro's block, and its address alone leaves it, as the in
 the section, and still forbids `unsafe`: the attribute is the expansion's. A mistake there
 shows a wrong text and touches no memory.
 
-### This computer: `os/process` and `os/serial`
+### This computer: `host-os/process` and `host-os/serial`
 
 A descriptor has one owner. `socket_activation` takes the one a launcher passed
 across `exec`, for the process it names, and only where this process did not open
-it; `os/serial` takes an open port's
-descriptor, and is a package of its own so that what needs `os/process` does not
+it; `host-os/serial` takes an open port's
+descriptor, and is a package of its own so that what needs `host-os/process` does not
 link `serialport`.
 
 ## Assembly

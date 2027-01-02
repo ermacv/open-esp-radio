@@ -574,7 +574,7 @@ impl Verdict {
 impl Report {
     /// The record of `directory` in `fs`, refused where another tree's build
     /// wrote it in another form.
-    pub fn read(fs: &dyn oer_os_files::FileSystem, directory: &Path) -> Result<Self> {
+    pub fn read(fs: &dyn oer_host_os_files::FileSystem, directory: &Path) -> Result<Self> {
         Self::from_bytes(&fs.read(&directory.join(FILE))?)
     }
 

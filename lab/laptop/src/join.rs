@@ -5,13 +5,13 @@ use core::net::Ipv4Addr;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use oer_host_os_process::deadline::Deadline;
+use oer_host_os_process::ending::Outcome;
 use oer_lab_capture::{Machine, quote};
 use oer_lab_records::router::EchoCount;
 use oer_lab_records::station::{StationLeft, StationTried};
 use oer_lab_station::client::{self, Client, Member, Place, Routing};
 use oer_lab_station::ping::{self, Ping};
-use oer_os_process::deadline::Deadline;
-use oer_os_process::ending::Outcome;
 
 use crate::Result;
 use crate::radio::Radio;

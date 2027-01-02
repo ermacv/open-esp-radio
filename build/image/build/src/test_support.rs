@@ -35,7 +35,7 @@ fn forbidden_packages(tree: &str) -> Vec<String> {
 /// Refuse the image `package` for `target` at `root` when its dependencies
 /// enable [`TEST_SUPPORT`].
 pub fn refuse(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     package: &str,
     target: &str,

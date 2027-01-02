@@ -15,15 +15,15 @@ oer-build-chip-boot-chain = { path = "../../build/chip/boot-chain" }
 oer-board-device = { path = "../../board/device" }
 oer-board-identity = { path = "../../board/identity" }
 oer-lab-model = { path = "../model" }
-oer-os-files = { path = "../../os/files" }
+oer-host-os-files = { path = "../../host-os/files" }
 oer-build-image-bundle = { path = "../../build/image/bundle" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-process = { path = "../../host-os/process" }
 serde = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
 oer-portable-values-address-space = { path = "../../portable/values/address-space" }
-oer-os-files = { path = "../../os/files", features = ["test-support"] }
-oer-os-process = { path = "../../os/process", features = ["test-support"] }
+oer-host-os-files = { path = "../../host-os/files", features = ["test-support"] }
+oer-host-os-process = { path = "../../host-os/process", features = ["test-support"] }
 oer-portable-values-bounded = { path = "../../portable/values/bounded" }
 
 [lints]

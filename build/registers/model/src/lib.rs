@@ -30,7 +30,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use oer_os_files::FileSystem;
+use oer_host_os_files::FileSystem;
 
 mod agreement;
 pub mod analog;
@@ -176,9 +176,9 @@ pub fn render_into(
     chip: &str,
     out: &Path,
 ) -> std::result::Result<Vec<PathBuf>, ChipError> {
-    let chip = Chip::load(&oer_os_files::Host, root, chip)?;
+    let chip = Chip::load(&oer_host_os_files::Host, root, chip)?;
     let path = out.join("pac.rs");
-    std::fs::write(&path, chip.pac(&oer_os_files::Host)?)
+    std::fs::write(&path, chip.pac(&oer_host_os_files::Host)?)
         .map_err(|source| ChipError::Write { path, source })?;
     Ok(chip.inputs)
 }
@@ -194,7 +194,7 @@ pub fn render_words_into(
     chip: &str,
     out: &Path,
 ) -> std::result::Result<Vec<PathBuf>, ChipError> {
-    let chip = Chip::load(&oer_os_files::Host, root, chip)?;
+    let chip = Chip::load(&oer_host_os_files::Host, root, chip)?;
     let path = out.join("words.rs");
     std::fs::write(&path, words::render(&chip.model))
         .map_err(|source| ChipError::Write { path, source })?;
@@ -352,7 +352,7 @@ pub(crate) fn validate_relative_fragment(value: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oer_os_files::Memory;
+    use oer_host_os_files::Memory;
 
     #[test]
     fn a_model_file_is_utf8_text_and_other_bytes_are_invalid_data() {

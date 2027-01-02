@@ -10,7 +10,7 @@ description = "The computer's half of the host link: one board's serial line, th
 
 [features]
 # A simulated device for other packages' tests.
-test-support = ["oer-os-clock/test-support"]
+test-support = ["oer-host-os-clock/test-support"]
 
 [dependencies]
 oer-analysis-elf = { path = "../../analysis/elf" }
@@ -22,15 +22,15 @@ oer-portable-time-values = { path = "../../portable/time/values" }
 oer-portable-values-address-space = { path = "../../portable/values/address-space" }
 oer-protocols-host-link-line = { path = "../../protocols/host-link/line" }
 oer-protocols-host-link-wire = { path = "../../protocols/host-link/wire" }
-oer-os-clock = { path = "../../os/clock" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-clock = { path = "../../host-os/clock" }
+oer-host-os-process = { path = "../../host-os/process" }
 mio = { workspace = true, features = ["os-poll", "os-ext"] }
 serde = { workspace = true, features = ["derive"] }
 rustix = { workspace = true, features = ["fs"] }
 zeroize = { workspace = true }
 
 [dev-dependencies]
-oer-os-clock = { path = "../../os/clock", features = ["test-support"] }
+oer-host-os-clock = { path = "../../host-os/clock", features = ["test-support"] }
 oer-portable-time-model = { path = "../../portable/time/model" }
 postcard = { workspace = true }
 postcard-schema = { workspace = true, features = ["derive"] }

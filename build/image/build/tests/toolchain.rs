@@ -21,7 +21,7 @@ use oer_build_image_build::{
     compiler::rustflags, instrumentation::Instrumentation, target_features::TargetFeatures,
 };
 use oer_build_repository_toolchain::Tool;
-use oer_os_process::Parent;
+use oer_host_os_process::Parent;
 
 /// The checkout's root, where every program starts.
 fn root() -> PathBuf {

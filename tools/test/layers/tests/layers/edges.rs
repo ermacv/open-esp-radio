@@ -6,7 +6,7 @@ use crate::tree::{
     Built, Member, member, normal_dependencies, packages, read_toml, root, scoped_dependencies,
     workspace_members, workspace_package_paths,
 };
-use oer_os_files::Host;
+use oer_host_os_files::Host;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// An edge a structure rule forbids, from the dependent's path to the
@@ -334,7 +334,7 @@ fn the_recipe_rule_follows_a_tool_to_a_product_and_spares_portable() {
 /// host's half of the checks on hardware.
 pub(crate) fn on_the_developers_machine(path: &str) -> bool {
     [
-        "os/",
+        "host-os/",
         "tools/",
         "build/",
         "analysis/",
@@ -403,7 +403,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     let paths: BTreeMap<String, String> = [
         ("oer-analysis-elf", "analysis/elf"),
         ("oer-portable-time-values", "portable/time/values"),
-        ("oer-os-files", "os/files"),
+        ("oer-host-os-files", "host-os/files"),
         ("oer-tools-test-layers", "tools/test/layers"),
         (
             "oer-soc-espressif-esp32s31-hal",
@@ -444,7 +444,7 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
             "oer-tools-vendor-run",
             "oer-build-chip-profile",
             "oer-tools-test-layers",
-            "oer-os-files",
+            "oer-host-os-files",
         ] {
             assert_eq!(
                 of("analysis/riscv-execute", manifest(table, &[refused])).len(),
@@ -473,15 +473,15 @@ fn the_analyzer_rule_refuses_every_edge_but_its_own() {
     );
 }
 
-/// The computer's system is under all host code but the analyzer's: a package of `os/` knows
-/// nothing of the repository but `portable/` and `os/`, by any edge.
+/// The computer's system is under all host code but the analyzer's: a package of `host-os/` knows
+/// nothing of the repository but `portable/` and `host-os/`, by any edge.
 #[test]
 fn the_computers_system_takes_portable_alone() {
     let root = root();
     let workspace = read_toml(&root.join("Cargo.toml"));
     let found = root_breaches(
-        "os/",
-        |path| path.starts_with("os/") || path.starts_with("portable/"),
+        "host-os/",
+        |path| path.starts_with("host-os/") || path.starts_with("portable/"),
         &packages(&root),
         &workspace["workspace"],
         &workspace_package_paths(),
@@ -499,7 +499,7 @@ pub(crate) const ROOTS: [&str; 13] = [
     "soc",
     "oer",
     "examples",
-    "os",
+    "host-os",
     "analysis",
     "build",
     "board",
@@ -536,7 +536,7 @@ fn a_package_uses_its_own_root_and_those_before_it() {
     let edges = [
         member("portable/a", "a", Built::Library, &["b"]),
         member("soc/b", "b", Built::Library, &["a", "c"]),
-        member("os/c", "c", Built::Library, &["a"]),
+        member("host-os/c", "c", Built::Library, &["a"]),
         member("tools/d", "d", Built::Library, &["a", "b", "c", "e"]),
         member("lab/e", "e", Built::Library, &["d"]),
     ];
@@ -545,7 +545,7 @@ fn a_package_uses_its_own_root_and_those_before_it() {
         BTreeSet::from(
             [
                 ("portable/a", "soc/b"),
-                ("soc/b", "os/c"),
+                ("soc/b", "host-os/c"),
                 ("lab/e", "tools/d")
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
@@ -731,7 +731,7 @@ fn a_board_needs_no_laboratory() {
 /// `path`: what an image is made with stands on the analyzer, the computer's
 /// system, `portable/` and the form of a program's lines; its tests also on the compile-fail cases' runner.
 fn build_may_take(path: &str) -> bool {
-    ["build/", "analysis/", "portable/", "os/"]
+    ["build/", "analysis/", "portable/", "host-os/"]
         .iter()
         .any(|root| path.starts_with(root))
         // How a program's texts lie in its ELF, of which the build makes their tables.
@@ -849,7 +849,7 @@ fn a_library_of_portable_lies_in_a_group() {
 /// What a recipe may not reach: what fetches from a network, reads a vendor's
 /// file or starts a program.
 fn no_recipe_reaches(path: &str) -> bool {
-    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "os/process"
+    path.starts_with("build/pins/") || path == "build/image/esp-idf" || path == "host-os/process"
 }
 
 /// The recipes of `members` against their rule: a recipe of a package that is
@@ -912,12 +912,12 @@ fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
         with("ip/c", &[], &["build/registers/shape"]),
         with("tools/fw", &[], &["tools/vendor/run"]),
         with("build/chip/render", &["build/chip/facts"], &[]),
-        with("build/chip/facts", &["os/files"], &[]),
+        with("build/chip/facts", &["host-os/files"], &[]),
         with("build/registers/shape", &["build/registers/model"], &[]),
         with("build/registers/model", &["build/pins/artifacts"], &[]),
-        with("build/pins/artifacts", &["os/process"], &[]),
-        with("os/process", &[], &[]),
-        with("os/files", &[], &[]),
+        with("build/pins/artifacts", &["host-os/process"], &[]),
+        with("host-os/process", &[], &[]),
+        with("host-os/files", &[], &[]),
         with("tools/vendor/run", &[], &[]),
     ];
     assert_eq!(
@@ -926,7 +926,7 @@ fn the_recipe_rule_refuses_another_root_and_a_pin_behind_a_render() {
             [
                 ("soc/b", "tools/vendor/run"),
                 ("ip/c", "build/pins/artifacts"),
-                ("ip/c", "os/process"),
+                ("ip/c", "host-os/process"),
             ]
             .map(|(from, to)| (from.to_owned(), to.to_owned()))
         )

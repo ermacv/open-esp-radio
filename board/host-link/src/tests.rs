@@ -76,7 +76,7 @@ fn a_call_returns_its_typed_response_and_a_refusal_returns_its_reason() {
 
 /// The link's time after `steps` of the asks' spacing.
 fn after_asks(steps: u32) -> Instant {
-    START.saturating_add(oer_os_clock::span(
+    START.saturating_add(oer_host_os_clock::span(
         crate::hello_ask_spacing(TIMEOUT).saturating_mul(steps),
     ))
 }
@@ -159,7 +159,7 @@ fn no_answer_to_any_ask_gives_no_hello_once_after_the_last() {
     );
     assert_eq!(
         device.now(),
-        START.saturating_add(oer_os_clock::span(TIMEOUT))
+        START.saturating_add(oer_host_os_clock::span(TIMEOUT))
     );
 }
 
@@ -188,7 +188,7 @@ fn a_boot_that_does_not_say_who_it_is_is_not_named() {
     let device = server.join().unwrap();
     assert_eq!(
         device.now(),
-        START.saturating_add(oer_os_clock::span(TIMEOUT))
+        START.saturating_add(oer_host_os_clock::span(TIMEOUT))
     );
 }
 
@@ -209,7 +209,7 @@ fn no_response_leaves_the_request_unconfirmed_and_a_late_one_answers_nothing_els
     assert_eq!(late.request_id, request_id);
     assert_eq!(
         device.now(),
-        START.saturating_add(oer_os_clock::span(TIMEOUT))
+        START.saturating_add(oer_host_os_clock::span(TIMEOUT))
     );
     device.send(request_id, &Pong(100));
     let server = thread::spawn(move || {

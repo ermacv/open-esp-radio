@@ -17,8 +17,8 @@ oer-build-repository-checkout = { path = "../../build/repository/checkout" }
 oer-lab-client = { path = "../client" }
 oer-lab-model = { path = "../model" }
 oer-lab-records = { path = "../records" }
-oer-os-files = { path = "../../os/files" }
-oer-os-process = { path = "../../os/process" }
+oer-host-os-files = { path = "../../host-os/files" }
+oer-host-os-process = { path = "../../host-os/process" }
 serde_json = { workspace = true }
 
 [dev-dependencies]

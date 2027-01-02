@@ -16,7 +16,7 @@ builds run.
 - `workspace::{binary, build}`: locate a host binary in this workspace's
   `target/tools` directory, or build its package with the tools profile.
 
-It depends on `oer-os-process` and, for the checkout's root,
+It depends on `oer-host-os-process` and, for the checkout's root,
 `oer-build-repository-checkout`.
 
 ```console

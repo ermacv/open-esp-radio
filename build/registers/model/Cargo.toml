@@ -20,7 +20,7 @@ oer-portable-values-bounded = { path = "../../../portable/values/bounded" }
 serde = { workspace = true, features = ["derive"] }
 toml_edit = { workspace = true, features = ["serde"] }
 thiserror = { workspace = true }
-oer-os-files = { path = "../../../os/files" }
+oer-host-os-files = { path = "../../../host-os/files" }
 syn = { workspace = true, features = ["full"] }
 
 [features]
@@ -28,11 +28,11 @@ syn = { workspace = true, features = ["full"] }
 # this crate's tests, the build script of
 # `oer-build-registers-model-rendered` and the tests of
 # `oer-build-registers-generate` and `oer-lab-board`.
-test-support = ["oer-os-files/test-support"]
+test-support = ["oer-host-os-files/test-support"]
 
 [dev-dependencies]
 oer-build-registers-evidence = { path = "../evidence" }
-oer-os-files = { path = "../../../os/files", features = ["test-support"] }
+oer-host-os-files = { path = "../../../host-os/files", features = ["test-support"] }
 
 [lints]
 workspace = true

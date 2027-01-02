@@ -70,7 +70,7 @@ impl ChipPolicy {
     /// Load the policy at `path` in `fs` over `model` and check every rule.
     /// Every `sources` entry must be one `model` may cite.
     pub fn load(
-        fs: &dyn oer_os_files::FileSystem,
+        fs: &dyn oer_host_os_files::FileSystem,
         path: &Path,
         model: &ChipModel,
     ) -> Result<Self, Error> {

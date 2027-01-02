@@ -42,4 +42,4 @@ pub use now::Now;
 pub use state::Priority;
 pub use store::Arbiter;
 
-pub type Result<T> = oer_os_process::Result<T>;
+pub type Result<T> = oer_host_os_process::Result<T>;

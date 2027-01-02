@@ -255,7 +255,7 @@ impl Session {
     /// fails before the build. Git and the
     /// image pipeline start under `parent`.
     pub(crate) fn open(
-        parent: oer_os_process::Parent,
+        parent: oer_host_os_process::Parent,
         scenario: &Scenario,
         selection: &Selection,
         choice: &Choice,
@@ -392,7 +392,7 @@ impl Session {
 type Image = (&'static str, ImageBundle);
 
 /// The bundle of the ESP-IDF catalog's `image`, built where its build is not current.
-fn guest(parent: oer_os_process::Parent, root: &Path, image: &'static str) -> Result<Image> {
+fn guest(parent: oer_host_os_process::Parent, root: &Path, image: &'static str) -> Result<Image> {
     eprintln!("hil: building {image}");
     let bundle = oer_build_image_build::esp_idf::catalog::bundle_of(parent, root, image)?
         .ok_or_else(|| format!("the ESP-IDF catalog has no image `{image}`"))?;
@@ -423,7 +423,7 @@ impl StandBoard {
             .map_err(|error| error.to_string())?;
         Link::start(
             Box::new(line),
-            std::sync::Arc::new(oer_os_clock::HostClock::new()),
+            std::sync::Arc::new(oer_host_os_clock::HostClock::new()),
         )
         .map_err(|error| error.to_string())
     }
@@ -485,7 +485,7 @@ fn run_folder(root: &Path, scenario: &Scenario) -> PathBuf {
 /// # Errors
 /// There is no checkout to keep it in, or Git does not say what the source is.
 pub(crate) fn unopened(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     scenario: &Scenario,
 ) -> Result<(PathBuf, crate::source::Source)> {
     let root = oer_build_repository_checkout::Checkout::discover("HIL scenario")?.root;
@@ -538,8 +538,8 @@ impl Equipment for StandEquipment {
         Ok((path, Box::new(file)))
     }
 
-    fn clock(&self) -> std::sync::Arc<dyn oer_os_clock::WaitClock> {
-        std::sync::Arc::new(oer_os_clock::HostClock::new())
+    fn clock(&self) -> std::sync::Arc<dyn oer_host_os_clock::WaitClock> {
+        std::sync::Arc::new(oer_host_os_clock::HostClock::new())
     }
 
     fn watch(&self, case: &'static str, within: Duration) -> Watch {
@@ -582,7 +582,7 @@ fn output_of(output: &Path, features: &[String]) -> PathBuf {
 /// or refuse it by a check that it breaks; those that it broke and that did not refuse it are
 /// given beside it, with the bounds of its stacks.
 fn build(
-    parent: oer_os_process::Parent,
+    parent: oer_host_os_process::Parent,
     root: &Path,
     image: &str,
     features: &[String],
@@ -590,9 +590,9 @@ fn build(
 ) -> Result<(ImageBundle, Vec<crate::run::Broken>, crate::stacks::Bounds)> {
     eprintln!("hil: building {image}");
     // The tree is the host's.
-    let profile = oer_build_image_build::profile(&oer_os_files::Host, root, images::CHIP)?;
+    let profile = oer_build_image_build::profile(&oer_host_os_files::Host, root, images::CHIP)?;
     let mut spec = images::spec(
-        &oer_os_files::Host,
+        &oer_host_os_files::Host,
         root,
         &profile,
         image,

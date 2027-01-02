@@ -21,7 +21,7 @@
 //! leader's exit), which needs ptrace's attach access to it. The cases run
 //! one at a time, so no other case forks while one reads `/proc`.
 
-use oer_os_process::{
+use oer_host_os_process::{
     Parent, Program, Stream,
     deadline::Deadline,
     ending::{Ending, Left, Outcome},
@@ -44,7 +44,7 @@ use std::{
 };
 
 fn main() -> Role<ExitCode> {
-    oer_os_process::route(tool)
+    oer_host_os_process::route(tool)
 }
 
 type Checked = Result<(), String>;
@@ -548,7 +548,8 @@ const NEVER: Duration = Duration::MAX;
 
 fn output_whole(parent: Parent) -> Checked {
     let mut program = piped_program("prints", &[])?;
-    let output = oer_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    let output =
+        oer_host_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
     check(output.status.success(), "the printing child failed")?;
     check(output.stdout.len() == PRINTED, "the output is not whole")?;
     check(
@@ -565,7 +566,8 @@ fn output_whole(parent: Parent) -> Checked {
 /// and failed is answered its status and the line.
 fn output_of_a_failure(parent: Parent) -> Checked {
     let mut program = piped_program("says-and-fails", &[])?;
-    let output = oer_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    let output =
+        oer_host_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
     check(
         output.status.code() == Some(i32::from(FAILS_WITH)),
         &format!("the output answered {:?}", output.status),
@@ -597,7 +599,7 @@ fn own_deadline(parent: Parent) -> Checked {
     match child.wait_with_output_until(Deadline::never()) {
         Ok(output) => Err(format!("the capture answered {:?}", output.status)),
         Err(error) => check(
-            error.is::<oer_os_process::owned::DeadlineExceeded>(),
+            error.is::<oer_host_os_process::owned::DeadlineExceeded>(),
             &format!("the capture failed otherwise: {error}"),
         ),
     }
@@ -639,7 +641,7 @@ fn prints() -> Checked {
 fn starts_a_stub_role() -> Checked {
     let mut command = std::process::Command::new("/proc/self/exe");
     command
-        .arg(oer_os_process::stub::ARGUMENT)
+        .arg(oer_host_os_process::stub::ARGUMENT)
         .arg(this_binary()?)
         .args(["--piped-role", "marks"])
         .stdout(std::process::Stdio::null())
@@ -1505,7 +1507,7 @@ fn raw_stub(role: &str) -> Result<(rustix::fd::OwnedFd, std::process::Child), St
     .map_err(|error| error.to_string())?;
     let mut command = std::process::Command::new("/proc/self/exe");
     command
-        .arg(oer_os_process::stub::ARGUMENT)
+        .arg(oer_host_os_process::stub::ARGUMENT)
         .arg(this_binary()?)
         .args(["--piped-role", role])
         .stdin(std::process::Stdio::from(theirs))
@@ -1664,7 +1666,8 @@ fn destructor(parent: Parent) -> Checked {
 
 fn reader_ends(parent: Parent) -> Checked {
     let mut program = piped_program("prints-and-leaves", &[])?;
-    let output = oer_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    let output =
+        oer_host_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
     // The capture holds the descendant's mark on stderr. The capture's end
     // ended the group: the descendant no longer runs (it may be reaped, its
     // pid free, so it is looked at once and not waited for).
@@ -1948,7 +1951,8 @@ fn inherited_stream(parent: Parent) -> Checked {
 
 fn no_descriptor_of_ours(parent: Parent) -> Checked {
     let mut program = piped_program("lists-descriptors", &[])?;
-    let output = oer_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
+    let output =
+        oer_host_os_process::output(parent, &mut program, NEVER).map_err(|e| e.to_string())?;
     check(output.status.success(), "the listing child failed")?;
     let theirs = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
     // What the child may hold beyond its standard streams: what this
@@ -2162,7 +2166,7 @@ fn capture_without_stub(parent: Parent) -> Checked {
     killed?;
     match output {
         Ok(_) => Err("a capture without its stub answered an output".to_owned()),
-        Err(error) => match error.downcast_ref::<oer_os_process::CaptureFailed>() {
+        Err(error) => match error.downcast_ref::<oer_host_os_process::CaptureFailed>() {
             // The descendant still holds stderr: the reader stopped before
             // its end, and says so.
             Some(failed) => check(
@@ -2226,7 +2230,7 @@ fn exit_sent_then_stub_killed(parent: Parent) -> Result<Child, String> {
 }
 
 /// What a failed end tells of the leader's exit.
-fn told_exit(answer: Result<(), oer_os_process::ending::EndFailed>) -> String {
+fn told_exit(answer: Result<(), oer_host_os_process::ending::EndFailed>) -> String {
     match answer {
         Ok(()) => "answered".to_owned(),
         Err(failed) => format!(
@@ -2242,7 +2246,7 @@ fn told_exit(answer: Result<(), oer_os_process::ending::EndFailed>) -> String {
 const TOLD_EXIT: &str = "failed, leaving Group, exited Some(Some(0))";
 
 fn exit_sent_before_stub_died(parent: Parent) -> Checked {
-    type End = fn(&mut Child) -> Result<(), oer_os_process::ending::EndFailed>;
+    type End = fn(&mut Child) -> Result<(), oer_host_os_process::ending::EndFailed>;
     let ends: [(&str, End); 2] = [
         ("stop", |child| child.stop().map(drop)),
         ("deadline", |child| {
@@ -2272,9 +2276,10 @@ fn exit_sent_before_stub_died(parent: Parent) -> Checked {
 /// A tool whose child's exit its stub sent before it was killed, cancelled
 /// before the tool looked: it marks what its wait told.
 fn cancelled_after_a_sent_exit_role(parent: Parent) -> Checked {
-    let _signals = oer_os_process::install_signal_handlers().map_err(|error| error.to_string())?;
+    let _signals =
+        oer_host_os_process::install_signal_handlers().map_err(|error| error.to_string())?;
     let (cancel, cancelled) = std::sync::mpsc::channel();
-    let _cancelled = oer_os_process::notify_on_cancel(move || {
+    let _cancelled = oer_host_os_process::notify_on_cancel(move || {
         cancel.send(()).unwrap_or_default();
     });
     let mut child = exit_sent_then_stub_killed(parent)?;
@@ -2289,7 +2294,7 @@ fn capture_keeps_output(parent: Parent) -> Checked {
     let child = exit_sent_then_stub_killed(parent)?;
     match child.wait_with_output_until(Deadline::never()) {
         Ok(_) => Err("a capture without its stub answered an output".to_owned()),
-        Err(error) => match error.downcast_ref::<oer_os_process::CaptureFailed>() {
+        Err(error) => match error.downcast_ref::<oer_host_os_process::CaptureFailed>() {
             // The leader and its stub are gone: the reader read stderr to
             // its end.
             Some(failed) => check(
