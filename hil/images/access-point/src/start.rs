@@ -136,7 +136,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let access_point::Parts {
         session,
         controller,
-        mut controller_ends,
+        controller_ends,
         curve,
         handles,
         secrets,
@@ -181,7 +181,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     let (ask_speed, speed) = SPEED.take(speed).split();
     let (ask_streams, streams) = STREAMS.take(streams).split();
     match runs(
-        (session, (controller, &mut controller_ends), curves),
+        (session, (controller, controller_ends), curves),
         (&mut engines, &mut Random(entropy)),
         &timer,
         Beside {
