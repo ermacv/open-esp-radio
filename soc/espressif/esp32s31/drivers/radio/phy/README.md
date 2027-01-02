@@ -272,8 +272,7 @@ The take-down, the guard's destructor, has no wait but the bounded settles
 of its analog writes and no refusal. In the reverse of the set-up's order
 it holds `PHY` (so the registers are clocked), makes each edge of `phy_close_rf`, writes the
 PHY's own fields that hold power, an enable or a reset to their named off
-values (`registers::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface,
-the baseband's analog-I2C power `HP_ACTIVE_HP_CK_POWER.HP_ACTIVE_XPD_BB_I2C`;
+values (`registers::own_fields`: `WIFI_BB_CFG.WIFI_ENABLE` and the MAC's baseband interface;
 `RF_PWC.XPD_RF_CIRCUIT` is the close's), leaves configuration (the AGC
 update mode, the 40 MHz state, the tick's target) to the next take, and
 releases `PHY_CALIBRATION` and `PHY`. What its bounded writes did is the

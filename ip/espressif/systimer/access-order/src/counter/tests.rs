@@ -7,8 +7,8 @@ use oer_portable_time_model::VirtualClock;
 use oer_portable_time_values::{Duration, Instant};
 
 use super::{
-    Count, CounterLatch, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Rate, Unverified, check,
-    count, read,
+    Count, CounterLatch, CounterLoad, Forwarded, LATCH_SETTLE_POLLS, LEAST_FORWARD, LatchStuck,
+    READ_ROUNDS, Rate, Unverified, check, count, forward, read,
 };
 
 /// A read the test expects to verify.
@@ -305,4 +305,39 @@ fn a_time_of_the_counter_is_whole_microseconds_and_back() {
         rate.at(Duration::from_micros(u64::MAX)),
         Count::new(u64::MAX)
     );
+}
+
+/// Loads, as they come.
+#[derive(Default)]
+struct Loads(std::vec::Vec<Count>);
+impl CounterLoad for Loads {
+    fn load(&mut self, at: Count) {
+        self.0.push(at);
+    }
+}
+
+/// The counter goes forward by the span at its rate, from where it is read, and never back.
+#[test]
+fn a_counter_that_stood_goes_forward_by_the_span() {
+    for start in [0, 1_000, u64::from(u32::MAX) - 3, 1 << 40] {
+        let latch = Fake::new(start, 0, 1);
+        let mut loads = Loads::default();
+        let moved = forward(&latch, &mut loads, Duration::from_micros(1_000_680));
+        assert_eq!(moved, Forwarded::Moved);
+        let steps = 1_000_680 * <Fake as CounterLatch>::RATE.micro().count();
+        assert_eq!(loads.0, [Count::new(start + steps)]);
+    }
+}
+
+/// A span that the counter could pass by itself between its reading and its load moves nothing.
+#[test]
+fn a_span_below_the_least_loads_nothing() {
+    let latch = Fake::new(7, 0, 1);
+    let mut loads = Loads::default();
+    for micros in [0, 1, 99] {
+        let moved = forward(&latch, &mut loads, Duration::from_micros(micros));
+        assert_eq!(moved, Forwarded::TooShort);
+    }
+    assert_eq!(loads.0, []);
+    assert_eq!(forward(&latch, &mut loads, LEAST_FORWARD), Forwarded::Moved);
 }

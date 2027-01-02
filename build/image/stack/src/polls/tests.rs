@@ -238,7 +238,10 @@ fn an_atomic_update_goes_round_only_on_a_change_and_a_lock_waits() {
 #[test]
 fn a_loop_that_its_own_constant_ends_counts() {
     let direct = [load(A0, 0, A1), add(A2, 0, 1), branch(EQUAL, A2, 0, 2, 0)];
-    assert_eq!(polls_of(&direct), [(0, LoadAddress::Unread, Turns::Count)]);
+    assert_eq!(
+        polls_of(&direct),
+        [(0, LoadAddress::Unread, Turns::CountTo(1))]
+    );
     // `DataPlane::link` of one peer: the flag is read before it is set, and the register that
     // the branch compares holds what the loop loads too.
     let read_before = [
@@ -497,4 +500,150 @@ fn a_state_whose_number_is_one_of_two_waits() {
     let mut words = vec![add(A3, 0, 1), branch(EQUAL, A0, 0, 1, 3), add(A3, 0, 2)];
     words.extend(by_a_state(add(A2, 0, 0)).into_iter().skip(1));
     assert_eq!(polls_of(&words), [(5, LoadAddress::Unread, Turns::Wait)]);
+}
+
+/// Three groups written into a table of places, each once (`Groups::join` in a loop over an array): a turn reads the same
+/// words of the socket, looks the group up, and where it is there already stores nothing. `first` gives the count what it
+/// begins with, `step` moves it, and `last` ends the loop.
+fn by_groups(first: u32, step: u32, last: impl Fn(u32) -> u32) -> Vec<u32> {
+    vec![
+        upper(A1, 0x5_0001),
+        add(A3, 0, 3),
+        first,
+        // The loop: the socket's word, and out of it where it is none.
+        load(A0, 0x10, A1),
+        branch(EQUAL, A0, 0, 4, 10),
+        step,
+        // The group is there, or it is stored.
+        load(A4, 0, A2),
+        branch(EQUAL, A4, A0, 7, 9),
+        STORE,
+        last(9),
+    ]
+}
+
+const SOCKET: u32 = 0x5000_1010;
+/// The count of [`by_groups`], a register that a call would keep.
+const S2: u32 = 18;
+
+#[test]
+fn a_count_from_a_constant_to_a_constant_says_how_often_it_reads() {
+    let again = |from| branch(NOT_EQUAL, S2, A3, from, 3);
+    for (first, turns) in [(0, 3), (1, 2), (-5, 8)] {
+        let words = by_groups(add(S2, 0, first), add(S2, S2, 1), again);
+        assert!(
+            polls_of(&words).contains(&(3, exact(SOCKET), Turns::CountTo(turns))),
+            "{first}: {:?}",
+            polls_of(&words)
+        );
+    }
+    // Down to nothing, by three.
+    let down = by_groups(add(S2, 0, 9), add(S2, S2, -3), |from| {
+        branch(NOT_EQUAL, S2, 0, from, 3)
+    });
+    assert!(polls_of(&down).contains(&(3, exact(SOCKET), Turns::CountTo(3))));
+}
+
+/// The nearest loops that are not known to end soon: each differs from the one before in one instruction.
+#[test]
+fn a_count_without_a_proven_end_has_no_bound_and_a_wait_stays_one() {
+    let again = |from| branch(NOT_EQUAL, S2, A3, from, 3);
+    let of_the_socket = |words: &[u32]| -> Vec<Turns> {
+        let polls = polls_of(words);
+        let socket = polls.into_iter().filter(|(at, ..)| *at == 3);
+        socket.map(|(_, _, turns)| turns).collect()
+    };
+    // It begins with what the caller gave, and it steps past its bound.
+    let given = by_groups(copy(S2, A4), add(S2, S2, 1), again);
+    let past = by_groups(add(S2, 0, 0), add(S2, S2, 2), again);
+    for words in [given, past] {
+        assert_eq!(of_the_socket(&words), [Turns::Count]);
+    }
+    // The word itself leads back, past the count: for as long as it stands there.
+    let mut waits = by_groups(add(S2, 0, 0), add(S2, S2, 1), again);
+    waits[4] = branch(EQUAL, A0, 0, 4, 3);
+    assert_eq!(of_the_socket(&waits), [Turns::Wait]);
+    // The three turns are made again and again: nothing is stored in between.
+    let mut anew = by_groups(add(S2, 0, 0), add(S2, S2, 1), again);
+    anew.push(branch(EQUAL, 0, 0, 10, 2));
+    assert_eq!(of_the_socket(&anew), [Turns::Count]);
+    // Behind a store it is another search, and each of them has its three.
+    let mut stored = by_groups(add(S2, 0, 0), add(S2, S2, 1), again);
+    stored.extend([STORE, branch(NOT_EQUAL, A4, 0, 11, 2)]);
+    assert_eq!(of_the_socket(&stored), [Turns::CountTo(3)]);
+}
+
+/// The walk of [`by_groups`] with two branches back: one behind the store and one where the group was there, each with the
+/// constant that its `bounds` say. Between them the turn looks through a table of a length that nobody knows.
+fn two_ways_back(bounds: [i32; 2], behind_the_store: impl Fn(u32, u32) -> u32) -> Vec<u32> {
+    const S3: u32 = 19;
+    const S4: u32 = 20;
+    vec![
+        upper(A1, 0x5_0001),
+        add(S3, 0, bounds[0]),
+        add(S4, 0, bounds[1]),
+        add(S2, 0, 0),
+        // The loop.
+        load(A0, 0x10, A1),
+        branch(EQUAL, A0, 0, 5, 15),
+        add(S2, S2, 1),
+        // The table: another count, of which nothing is known.
+        load(A4, 0, A2),
+        branch(EQUAL, A4, A0, 8, 14),
+        add(A2, A2, 4),
+        branch(NOT_EQUAL, A2, A3, 10, 7),
+        STORE,
+        behind_the_store(S3, 12),
+        branch(EQUAL, 0, 0, 13, 15),
+        branch(NOT_EQUAL, S2, S4, 14, 4),
+    ]
+}
+
+/// What ends the loop of the word that stands at `at`.
+fn ends_of(words: &[u32], at: u32) -> Vec<Turns> {
+    let polls = polls_of(words).into_iter();
+    polls
+        .filter(|(site, ..)| *site == at)
+        .map(|(_, _, turns)| turns)
+        .collect()
+}
+
+/// The walk of `hil-access-point` over its three groups (724/7): the count is compared behind the store, and again where
+/// nothing was stored.
+#[test]
+fn a_count_is_followed_through_each_branch_that_compares_it() {
+    let compares = |bound, from| branch(NOT_EQUAL, S2, bound, from, 4);
+    assert_eq!(
+        ends_of(&two_ways_back([3, 3], compares), 4),
+        [Turns::CountTo(3)]
+    );
+    // Two bounds that the count stays below. The way behind the store is another search, so the other bound ends this one.
+    const LESS: u32 = 0b100;
+    let below = |bounds: [i32; 2]| {
+        let mut words = two_ways_back(bounds, |bound, from| branch(LESS, S2, bound, from, 4));
+        words[14] = branch(LESS, S2, 20, 14, 4);
+        words
+    };
+    for (bounds, most) in [([2, 5], 5), ([5, 2], 2)] {
+        let mut words = below(bounds);
+        assert_eq!(ends_of(&words, 4), [Turns::CountTo(most)]);
+        // With nothing stored both are on one way, and the count goes to the larger.
+        words[11] = NOP;
+        assert_eq!(ends_of(&words, 4), [Turns::CountTo(5)]);
+    }
+    // Two that it is only asked to differ from: on the way of the one it steps past the other, and goes on.
+    assert_eq!(ends_of(&two_ways_back([2, 5], compares), 4), [Turns::Count]);
+}
+
+/// The nearest loop that may wait: one of the two branches back asks the word and not the count.
+#[test]
+fn a_way_back_that_the_count_does_not_turn_has_no_bound() {
+    let mut asks_the_word = two_ways_back([3, 3], |_, from| branch(NOT_EQUAL, A0, 0, from, 4));
+    asks_the_word[11] = NOP;
+    assert_eq!(ends_of(&asks_the_word, 4), [Turns::Count]);
+    asks_the_word[6] = NOP;
+    assert_eq!(ends_of(&asks_the_word, 4), [Turns::Wait]);
+    // Behind a store it ends the search, and the other way back has its bound.
+    let stores = two_ways_back([3, 3], |_, from| branch(NOT_EQUAL, A0, 0, from, 4));
+    assert_eq!(ends_of(&stores, 4), [Turns::Count]);
 }

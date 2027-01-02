@@ -9,7 +9,7 @@ sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
 [[divisions]]
 name = "Group"
 registers = ["CONF", "UNIT0_LOAD_HI", "UNIT0_LOAD_LO", "UNIT0_LOAD", "TARGET%s_CONF", "INT_ENA"]
-description = "The words the three comparators share, their enables and their modes, and unit zero's load: the timer's start writes them once, and nobody after it. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
+description = "The words the three comparators share, their enables and their modes, which the timer's start writes once, and unit zero's load, by which the end of a sleep gives the counter the time that it stood. SOURCE: ESP_IDF_4D59230D_S31_SYSTIMER_LL."
 sources = ["ESP_IDF_4D59230D_S31_SYSTIMER_LL"]
 
 [[divisions]]

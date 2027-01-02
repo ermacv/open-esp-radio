@@ -17,6 +17,8 @@ near = []
 ## A program of the image's asks for names, and the host what it found. Without it the images of the measurements have none of
 ## that code.
 names = ["dep:oer-hil-services-names"]
+## The echo over UDP hears groups of hosts.
+groups = ["oer-hil-echo/groups"]
 ## The start of an image whose network shares hart 0 with the radio. One with a start of its own leaves it out.
 one-hart = []
 default = ["one-hart"]

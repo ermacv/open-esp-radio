@@ -1,6 +1,6 @@
 //! The clock gates of the modem's blocks, their maps and the analog-I2C master's source.
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Placement, Shut};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::{ClockGate, IcgState, IcgStateMap},
     modem_syscon::{ModemSysconClocks, clk_conf::ClkI2cMstSel160m},
@@ -33,6 +33,9 @@ pub enum Gates {
     /// IEEE 802.15.4's APB and MAC.
     Ieee802154Mac,
 }
+
+/// The word of those clocks as a program has it, behind the modem's register bus.
+pub type ShutModemGates<P = Placed> = Shut<ModemSysconClocks<P>, crate::clocks::Bus>;
 
 /// The clocks of the modem's blocks.
 #[must_use = "dropping a register owner permanently loses its register authority"]

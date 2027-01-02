@@ -1,12 +1,15 @@
 //! The low-power side's clock gates.
 
-use oer_portable_machine_mmio::Placement;
+use oer_portable_machine_mmio::{Placement, Shut};
 use oer_soc_espressif_esp32s31_pac::{
     dictionaries::ClockGate,
     modem_lpcon::{ModemLpconChipClocks, clk_conf},
 };
 
 use crate::Placed;
+
+/// The gates' word as a program has it, behind the modem's register bus.
+pub type ShutLowPowerGates<P = Placed> = Shut<ModemLpconChipClocks<P>, crate::clocks::Bus>;
 
 /// The gates of the low-power side.
 #[must_use = "dropping a register owner permanently loses its register authority"]

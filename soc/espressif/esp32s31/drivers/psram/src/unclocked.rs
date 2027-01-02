@@ -23,19 +23,19 @@ use oer_ip_espressif_cache_block::Suspended;
 use oer_portable_machine_mmio::Placement;
 use oer_portable_time_contracts_clock::Clock;
 use oer_soc_espressif_esp32s31_ip_iomux_mspi_pin_block::PadHold;
-use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline};
+use oer_soc_espressif_family_boot::wait::{Boot, BootDeadline, Tries};
 
 use crate::{
     MemoryPllAnalog, PsramDevices, PsramStartFailure, PsramWaits,
     rest::{clocks_off, clocks_on},
 };
 
-/// How the PSRAM's clocks come back: the memory PLL's values, the waits, and the time that one try has.
+/// How the PSRAM's clocks come back: the memory PLL's values, the waits, and how often it is tried.
 #[derive(Clone, Copy, Debug)]
 pub struct WayBack {
     pub values: MemoryPllAnalog,
     pub waits: PsramWaits,
-    pub budget: BootBudget,
+    pub tries: Tries,
 }
 
 /// The PSRAM out of its clocks: its controllers on the crystal and shut, its pads held, the memory PLL off. Its end is
@@ -43,8 +43,8 @@ pub struct WayBack {
 ///
 /// The end waits for the memory PLL: 8.1 us for its calibration, twice, and a hold of 20 us
 /// (HW_S31_MPLL_START_20261224), and for four transactions of the analog bus. A PLL that does not come
-/// is set up again, and again: no code of the program can be told of it, for it lies behind that PLL. The chip's
-/// watchdog ends that.
+/// is set up again, as often as [`WayBack::tries`] says; then [`Unclocked::end`] answers what did not come. No code of a
+/// program in the PSRAM can go on there, for it lies behind that PLL: who ends the level has a way out that lies in the SRAM.
 #[must_use = "its end brings the clocks back"]
 pub struct Unclocked<'a, K, A, B, C, D, E, F, G, N, Q>
 where
@@ -62,6 +62,15 @@ where
     devices: PsramDevices<'a, A, B, C, D, E, F, G, N, Q>,
     back: WayBack,
     clock: &'a K,
+    stands: Stands,
+}
+
+/// Whether a level's end is still to be made.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Stands {
+    Up,
+    /// Its end was made, and answered.
+    Ended,
 }
 
 impl<'a, K, A, B, C, D, E, F, G, N, Q> Unclocked<'a, K, A, B, C, D, E, F, G, N, Q>
@@ -96,7 +105,7 @@ where
         back: WayBack,
         clock: &'a K,
     ) -> Result<Self, PsramStartFailure> {
-        let deadline = BootDeadline::start(clock, back.budget);
+        let deadline = BootDeadline::start(clock, back.tries.each);
         let mut devices = devices;
         let PsramDevices {
             clock: controllers,
@@ -117,6 +126,30 @@ where
             devices,
             back,
             clock,
+            stands: Stands::Up,
+        })
+    }
+
+    /// The clocks back.
+    ///
+    /// # Errors
+    /// The memory PLL or the analog bus did not come in any of the tries: the PSRAM has no clock, and its pads are held.
+    #[inline(always)]
+    pub fn end(mut self) -> Result<(), PsramStartFailure> {
+        self.stands = Stands::Ended;
+        self.on()
+    }
+
+    #[inline(always)]
+    fn on(&mut self) -> Result<(), PsramStartFailure> {
+        let WayBack {
+            values,
+            waits,
+            tries,
+        } = self.back;
+        let devices = &mut self.devices;
+        tries.until(self.clock, |deadline| {
+            clocks_on(devices, values, waits, deadline)
         })
     }
 }
@@ -134,18 +167,10 @@ where
     N: Placement,
     Q: Placement,
 {
+    /// The last resort, for a scope left without [`Unclocked::end`]: the same, and nobody hears of it.
     fn drop(&mut self) {
-        loop {
-            let deadline = BootDeadline::start(self.clock, self.back.budget);
-            let back = clocks_on(
-                &mut self.devices,
-                self.back.values,
-                self.back.waits,
-                &deadline,
-            );
-            if back.is_ok() {
-                return;
-            }
+        if self.stands == Stands::Up && self.on().is_ok() {
+            self.stands = Stands::Ended;
         }
     }
 }

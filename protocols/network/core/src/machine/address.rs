@@ -11,6 +11,7 @@ use crate::dhcp::server::Serves;
 use crate::dhcp::{Client, Destination, DhcpState, Lease};
 use crate::dns::Looks;
 use crate::echo::IcmpDrop;
+use crate::groups::Hears;
 use crate::interface::Ipv4;
 use crate::tcp::table::Streams;
 
@@ -143,7 +144,8 @@ impl<
     S: Serves,
     X: Streams<'m, B, SIZE>,
     N: Looks,
-> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N>
+    G: Hears,
+> Core<'m, B, SIZE, SOCKETS, CREDITS, RECEIVED, NEIGHBORS, T, S, X, N, G>
 {
     /// The interface's address now, how it is held, and its version.
     pub fn configuration(&self) -> Configuration {

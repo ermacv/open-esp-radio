@@ -6,6 +6,7 @@
 //!
 //! - The counter: its read by every context ([`read`], [`count`]) over a [`CounterLatch`], and
 //!   the types of its axis ([`Count`], [`Counts`], [`Rate`]).
+//! - The counter's way forward by a time in which it stood ([`forward`]), over its [`CounterLoad`].
 //! - A comparator as a one-shot alarm: its target's words ([`AlarmTarget`]), its interrupt's
 //!   ([`AlarmPart`]), and what a load comes to ([`arm`], [`silence`]).
 //!
@@ -20,6 +21,6 @@ mod counter;
 
 pub use alarm::{AlarmPart, AlarmTarget, Loaded, NEAR, arm, silence};
 pub use counter::{
-    Count, CounterLatch, Counts, LATCH_SETTLE_POLLS, LatchStuck, READ_ROUNDS, Rate, Unverified,
-    check, count, read,
+    Count, CounterLatch, CounterLoad, Counts, Forwarded, LATCH_SETTLE_POLLS, LEAST_FORWARD,
+    LatchStuck, READ_ROUNDS, Rate, Unverified, check, count, forward, read,
 };

@@ -4,9 +4,11 @@
 //! context reads ([`Counter`]).
 
 use oer_ip_espressif_systimer_access_order::{
-    AlarmPart, AlarmTarget, Count, CounterLatch, LatchStuck, Rate, check, silence,
+    AlarmPart, AlarmTarget, Count, CounterLatch, CounterLoad, Forwarded, LatchStuck, Rate, check,
+    forward, silence,
 };
 use oer_portable_machine_mmio::{At, InterruptSource, Placement, SourceNumber};
+use oer_portable_time_values::Duration;
 use oer_portable_values_bounded::Index;
 
 use crate::registers::{self, Outputs};
@@ -154,7 +156,8 @@ pub struct Started<P: Placement, const STEPS: u64> {
     pub enables: Enables<P>,
 }
 
-/// The enables of the comparators, as the start wrote them. They are read alone.
+/// What the start wrote for good, the enables of the comparators, and the counter's load beside them: who has this
+/// moves the time ([`Enables::forward`]).
 #[must_use = "the enables are read by whoever asks whether they stand"]
 pub struct Enables<P: Placement>(Group<P>);
 
@@ -181,6 +184,27 @@ impl<P: Placement> Enables<P> {
             enable.target2_int_ena(),
         ]
         .map(|enable| enable == Enabled)
+    }
+
+    /// The counter of `latch` forward by `span`, for a time in which it stood
+    /// ([`forward`](oer_ip_espressif_systimer_access_order::forward)).
+    pub fn forward(&mut self, latch: &impl CounterLatch, span: Duration) -> Forwarded {
+        forward(latch, &mut self.0, span)
+    }
+}
+
+impl<P: Placement> CounterLoad for Group<P> {
+    /// SOURCE(esp32s31): ESP-IDF b30ad8ba `components/esp_hal_systimer/esp32s31/include/hal/systimer_ll.h`
+    /// (`systimer_ll_set_counter_value`, `systimer_ll_apply_counter_value`).
+    #[inline(always)]
+    fn load(&mut self, at: Count) {
+        self.0.modify_unit0_load_hi(|load| {
+            load.set_timer_unit0_load_hi_window(at.count());
+        });
+        self.0.modify_unit0_load_lo(|load| {
+            load.set_timer_unit0_load_lo_window(at.count());
+        });
+        self.0.trigger_unit0_load_timer_unit0_load();
     }
 }
 

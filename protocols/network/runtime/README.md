@@ -307,6 +307,13 @@ again; a service that is dropped ends its askers for good.
 
 Each name is asked for anew. A program that connects often to one keeps the addresses for as long as they hold.
 
+## Groups of hosts
+
+`CoreBrand::with_groups` has a place for each membership of a socket in a group, and the service of such a right is one with
+`Memberships`; `NoGroups` is without, at no cost. Between two runs, as a bind, `Service::join_group` has a socket hear a group, `Service::leave_group` no more, and `Service::to_groups_within` says how far what
+it sends to groups goes (the core's README, "Groups of hosts"). A lending socket joins none. A network's end leaves all: the next
+run's sockets join anew.
+
 ## Lending sockets
 
 A socket receives in one mode, chosen at its bind, and paths never switch

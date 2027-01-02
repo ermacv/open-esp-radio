@@ -225,7 +225,7 @@ pub unsafe fn run<const ENTRY: usize>(resources: Resources<'_>) -> ! {
     let (memory, taken) = checked(console, text!("psram"), started);
     staged::psram_read_at(console, taken);
     // The analog bus's last use, the PSRAM's, is over.
-    radio_power.rest(&mut active_power);
+    radio_power.rest();
     let flash_image = mmu::FlashImage {
         start: resources.flash_image,
     };

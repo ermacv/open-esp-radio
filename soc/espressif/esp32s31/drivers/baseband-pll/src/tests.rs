@@ -26,7 +26,7 @@ use oer_soc_espressif_esp32s31_testing_models::{
 };
 use oer_soc_espressif_family_boot::wait::{Boot, BootBudget, BootDeadline, WaitFailure};
 
-use super::{Devices, bring_up, take_down};
+use super::{Devices, Tries, bring_back, bring_up, take_down};
 
 /// The blocks with the PLL's calibration behind them.
 struct Tree(PllCalibration);
@@ -233,4 +233,30 @@ fn a_calibration_that_never_ends_leaves_the_reference_shut() {
         ClockGate::Disabled
     );
     assert!(!words().read_ana_pll_ctrl0().reg_bbpll_cal_stop());
+}
+
+/// A PLL whose first calibration is lost is back at the second try; one that never calibrates is told after the last, and
+/// has no reference.
+#[test]
+fn a_pll_comes_back_at_a_later_try_or_is_told() {
+    const TRIES: Tries = Tries {
+        times: core::num::NonZeroU8::MIN.saturating_add(2),
+        each: match BootBudget::below(Duration::from_millis(50), Duration::from_secs(1)) {
+            Some(budget) => budget,
+            None => panic!("below its watchdog"),
+        },
+    };
+    for (lost, comes) in [(1, true), (2, true), (3, false)] {
+        let log = log(ENDS);
+        over(&log, take_down);
+        log.answers().0.loses(lost);
+        let ticking = log.read_time();
+        let back = over(&log, |devices| bring_back(devices, TRIES, &ticking)).map(|_open| ());
+        let expected = if comes {
+            Ok(())
+        } else {
+            Err(WaitFailure::TimedOut("bbpll-calibration"))
+        };
+        assert_eq!(back, expected, "{lost} lost");
+    }
 }
