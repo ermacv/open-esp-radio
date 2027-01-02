@@ -12,7 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use oer_build_registers_model::{
-    Chip, RegisterEvidenceSet,
+    Chip,
     chip_model::{ChipModel, ControlKind, Location},
     chip_policy::{ChipPolicy, Claim, Holder},
 };
@@ -33,10 +33,6 @@ fn registers() -> PathBuf {
 /// The chip's evidence catalogs and root, as the generator loads them.
 fn chip() -> Chip {
     Chip::load(&Host, &root(), "esp32s31").expect("the chip's register model loads")
-}
-
-fn evidence() -> RegisterEvidenceSet {
-    chip().evidence
 }
 
 fn model() -> ChipModel {
@@ -98,9 +94,8 @@ fn a_model_that_disagrees_with_its_facts_does_not_load() {
 
 #[test]
 fn the_bootstrap_soc_owner_holds_filters_and_trng_configuration() {
-    let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model)
         .expect("the SoC initialization policy loads");
     let owner = |word: &str| {
         let Some(Claim::Whole(Holder::Part(id))) = policy.claim(word) else {
@@ -342,9 +337,8 @@ fn unestablished_facts_stay_unestablished() {
 
 #[test]
 fn the_esp32s31_policy_loads_over_the_root() {
-    let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     // The interrupt handler's side holds the event word.
     let Some(Claim::Whole(Holder::Part(irq))) = policy.claim("IEEE802154.EVENT_STATUS") else {
@@ -689,9 +683,8 @@ fn modem_power_and_coexistence_keep_pulse_resets_and_the_common_32k_mux() {
 
 #[test]
 fn the_thin_renderer_renders_the_esp32s31_root_and_policy() {
-    let evidence = evidence();
     let model = model();
-    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model, &evidence)
+    let policy = ChipPolicy::load(&Host, &registers().join("policy.toml"), &model)
         .unwrap_or_else(|error| panic!("the policy loads: {error}"));
     let rendered = oer_build_registers_model::chip_render::render(&model, &policy)
         .unwrap_or_else(|error| panic!("the thin PAC renders: {error}"));

@@ -158,7 +158,6 @@ impl Chip {
             fs,
             &self.directory.join("policy.toml"),
             &self.model,
-            &self.evidence,
         )?)
     }
 }
