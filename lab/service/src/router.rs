@@ -319,6 +319,9 @@ pub(crate) fn run(
         RouterOperation::StationDhcp { serve } => Ok(serde_json::json!({
             "serving": station::network::serve_dhcp(&mut router.ssh, *serve)?,
         })),
+        RouterOperation::StationNames { serve } => Ok(serde_json::json!({
+            "serving": station::network::serve_names(&mut router.ssh, *serve)?,
+        })),
         RouterOperation::StationUnreached { address, seconds } => {
             let lasts = Duration::from_secs((*seconds).into());
             station::network::unreach(&mut router.ssh, *address, lasts)?;

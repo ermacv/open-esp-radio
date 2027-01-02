@@ -3,16 +3,18 @@
 //! Forwarding is rejected both ways, except UDP and TCP between the station
 //! network and one host address when a run asks for it (its load generator or
 //! a scenario's TCP peer). The network's DHCP server can be stopped and
-//! served again while the network stays applied ([`serve_dhcp`]).
+//! served again while the network stays applied ([`serve_dhcp`]), and its server
+//! answer questions of names ([`serve_names`]).
 
 use oer_lab_capture::quote;
+use oer_lab_records::router::{STATION_NAME, STATION_NAME_HOLDS_SECONDS};
 
 use crate::ssh::{Remote, Result};
 use std::{net::Ipv4Addr, time::Duration};
 
 pub const NAME: &str = "oer_station";
 pub const BRIDGE: &str = "br-oer-station";
-pub const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 231, 0, 1);
+pub use oer_lab_records::router::STATION_GATEWAY as GATEWAY;
 pub const LEASE_FILE: &str = "/tmp/oer-station.leases";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -162,6 +164,7 @@ const SECTIONS: &[&str] = &[
     "firewall.oer_station_in",
     "firewall.oer_station_host_in",
     "firewall.oer_station_host_out",
+    "firewall.oer_station_names",
 ];
 
 /// The station network, forwarding UDP, TCP and ICMP to and from `host` when given.
@@ -384,12 +387,124 @@ pub fn serve_dhcp(remote: &mut dyn Remote, serve: bool) -> Result<bool> {
     }
 }
 
+/// The table of the rule that brings questions of names to the station network's own server.
+const NAMES: &str = "oer_station_names";
+/// Where that server hears them. The router has a server of its own on port 53 of each of its interfaces, which stays as it
+/// is, and one port has one server.
+const NAMES_PORT: u16 = 10053;
+
+fn names_script(serve: bool) -> Result<String> {
+    let mut script = String::from(
+        "set -e\n\
+         if [ \"$(uci -q get dhcp.oer_station || :)\" != dhcp ]; then printf 'absent\\n'; exit 0; fi\n\
+         if [ -n \"$(uci changes dhcp; uci changes firewall)\" ]; then printf 'staged\\n'; exit 0; fi\n",
+    );
+    script.push_str(&format!("nft delete table inet {NAMES} 2>/dev/null || :\n"));
+    for key in [
+        "dhcp.oer_station_dns.address",
+        "dhcp.oer_station_dns.local",
+        "dhcp.oer_station_dns.local_ttl",
+        "dhcp.oer_station.dhcp_option",
+        "firewall.oer_station_names",
+    ] {
+        script.push_str(&format!("uci -q delete {key} || :\n"));
+    }
+    let port = if serve { NAMES_PORT } else { 0 };
+    let mut set = vec![format!("set dhcp.oer_station_dns.port={port}")];
+    set.push(format!("add_list dhcp.oer_station.dhcp_option=3,{GATEWAY}"));
+    if serve {
+        set.extend([
+            format!("add_list dhcp.oer_station.dhcp_option=6,{GATEWAY}"),
+            format!("add_list dhcp.oer_station_dns.address=/{STATION_NAME}/{GATEWAY}"),
+            "set dhcp.oer_station_dns.local=/test/".to_owned(),
+            format!("set dhcp.oer_station_dns.local_ttl={STATION_NAME_HOLDS_SECONDS}"),
+            "set firewall.oer_station_names=rule".to_owned(),
+            "set firewall.oer_station_names.name=oer-station-names".to_owned(),
+            format!("set firewall.oer_station_names.src={NAME}"),
+            "set firewall.oer_station_names.proto=udp".to_owned(),
+            format!("set firewall.oer_station_names.dest_port={NAMES_PORT}"),
+            "set firewall.oer_station_names.family=ipv4".to_owned(),
+            "set firewall.oer_station_names.target=ACCEPT".to_owned(),
+        ]);
+    } else {
+        set.push("add_list dhcp.oer_station.dhcp_option=6".to_owned());
+    }
+    for line in set {
+        let (how, what) = line.split_once(' ').ok_or("a setting has a value")?;
+        script.push_str(&format!("uci {how} {}\n", quote(what)?));
+    }
+    script.push_str(
+        "fw4 check >/dev/null\nuci commit firewall\n/etc/init.d/firewall reload >/dev/null\n\
+         uci commit dhcp\n/etc/init.d/dnsmasq reload >/dev/null\n",
+    );
+    if serve {
+        script.push_str(&format!(
+            "nft -f - <<'OER_RULES'\n\
+             table inet {NAMES} {{\n\
+             chain comes {{\n\
+             type nat hook prerouting priority -101; policy accept;\n\
+             iifname {BRIDGE} ip daddr {GATEWAY} udp dport 53 redirect to :{NAMES_PORT}\n\
+             }}\n\
+             }}\n\
+             OER_RULES\n"
+        ));
+    }
+    Ok(script)
+}
+
+/// Whether the station network's server answers on its port, and whether it runs at all: without it the network has no DHCP.
+fn names_look() -> String {
+    format!(
+        "if [ \"$(ubus call service list '{{\"name\":\"dnsmasq\"}}' | jsonfilter -e '@.dnsmasq.instances.oer_station_dns.running')\" \
+         != true ]; then printf 'down\\n'; elif nslookup -port={NAMES_PORT} {STATION_NAME} {GATEWAY} 2>/dev/null | \
+         grep -qF {GATEWAY}; then printf 'serves\\n'; else printf 'silent\\n'; fi\n"
+    )
+}
+
+/// Have the applied station network's server answer questions of names (`serve`), or not, as the network was made, and see
+/// that it does. It knows [`STATION_NAME`] alone, which is the router's address there. Refused as [`serve_dhcp`] is.
+/// Returns whether it answers.
+pub fn serve_names(remote: &mut dyn Remote, serve: bool) -> Result<bool> {
+    let answer = remote
+        .run(&names_script(serve)?)
+        .map_err(|error| format!("switching the station network's names: {error}"))?;
+    match answer.trim() {
+        "absent" => {
+            return Err("the station network is not applied: apply a station profile first".into());
+        }
+        "staged" => {
+            return Err("staged changes refuse switching the station network's names".into());
+        }
+        _ => {}
+    }
+    let wanted = if serve { "serves" } else { "silent" };
+    for attempt in 0..10 {
+        if remote
+            .run(&names_look())
+            .is_ok_and(|output| output.trim() == wanted)
+        {
+            return Ok(serve);
+        }
+        if attempt < 9 {
+            remote.pause(Duration::from_secs(1));
+        }
+    }
+    Err("the station network's server did not take the asked state".into())
+}
+
 /// The table of the rules that drop what goes to a station and from it.
 const UNREACHED: &str = "oer_station_unreached";
 /// The longest that a station may be unreached.
 const LONGEST: Duration = Duration::from_secs(120);
 
 fn forget_script() -> String {
+    [UNREACHED, NAMES]
+        .map(|table| format!("nft delete table inet {table} 2>/dev/null || :\n"))
+        .concat()
+}
+
+/// Take away what [`unreach`] made, and nothing else.
+fn reached_script() -> String {
     format!("nft delete table inet {UNREACHED} 2>/dev/null || :\n")
 }
 
@@ -414,14 +529,14 @@ fn unreach_script(address: Ipv4Addr, lasts: Duration) -> String {
          OER_RULES\n\
          nft list set inet {UNREACHED} station | grep -qF '{address} timeout'\n\
          printf 'unreached\\n'\n",
-        forget_script()
+        reached_script()
     )
 }
 
 fn reach_script() -> String {
     format!(
         "{}if nft list table inet {UNREACHED} >/dev/null 2>&1; then printf 'left\\n'; else printf 'reached\\n'; fi\n",
-        forget_script()
+        reached_script()
     )
 }
 
@@ -627,6 +742,54 @@ mod tests {
                     < script.find("/etc/init.d/dnsmasq reload").unwrap()
             );
             assert!(script.contains("uci get dhcp.oer_station.ignore"));
+        }
+    }
+
+    #[test]
+    fn names_are_served_and_taken_away_whole() {
+        let on = names_script(true).unwrap();
+        for line in [
+            "uci set 'dhcp.oer_station_dns.port=10053'",
+            "uci add_list 'dhcp.oer_station.dhcp_option=3,10.231.0.1'",
+            "uci add_list 'dhcp.oer_station.dhcp_option=6,10.231.0.1'",
+            "uci add_list 'dhcp.oer_station_dns.address=/oer-router.test/10.231.0.1'",
+            "iifname br-oer-station ip daddr 10.231.0.1 udp dport 53 redirect to :10053",
+        ] {
+            assert!(on.contains(line), "{line}: {on}");
+        }
+        let off = names_script(false).unwrap();
+        assert!(off.contains("uci set 'dhcp.oer_station_dns.port=0'"));
+        assert!(off.contains("uci add_list 'dhcp.oer_station.dhcp_option=6'"));
+        assert!(!off.contains("nft -f -") && !off.contains("firewall.oer_station_names=rule"));
+        for script in [&on, &off] {
+            assert!(script.contains("uci -q delete firewall.oer_station_names || :"));
+            assert!(script.contains("nft delete table inet oer_station_names"));
+            assert!(
+                script.find("uci changes").unwrap() < script.find("uci -q delete").unwrap(),
+                "nothing is touched beside somebody's staged changes"
+            );
+        }
+        // What a cut run left goes with the next profile.
+        let rendered = render(None).unwrap();
+        assert!(
+            rendered.contains("uci delete firewall.oer_station_names || :"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("nft delete table inet oer_station_names"));
+    }
+
+    #[test]
+    fn names_are_looked_up_before_they_are_said_to_be_served() {
+        let fake = |replies: &[&str]| Fake {
+            replies: replies.iter().map(|reply| (*reply).to_owned()).collect(),
+            scripts: vec![],
+        };
+        assert!(serve_names(&mut fake(&["", "serves\n"]), true).unwrap());
+        assert!(!serve_names(&mut fake(&["", "silent\n"]), false).unwrap());
+        for refused in ["absent\n", "staged\n"] {
+            let mut remote = fake(&[refused]);
+            assert!(serve_names(&mut remote, true).is_err());
+            assert_eq!(remote.scripts.len(), 1, "nobody looks");
         }
     }
 

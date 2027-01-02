@@ -1,19 +1,23 @@
 //! The network behind a radio, by the numbers of its [plan](oer_hil_plan::radio).
 
-use oer::network::core::{Brand, Group, Interface, NetworkClaim, NoServer, PlaceOfBlocks, Serves};
+use oer::network::core::{
+    Brand, Group, Interface, NetworkClaim, NoNames, NoServer, PlaceOfBlocks, Serves,
+};
 use oer::network::ethernet::{FramePort, FrameSource};
 use oer::network::runtime::{Sizes, Socket};
 /// The blocks that the port has to copy into.
 pub use oer_hil_plan::radio::COPIES;
-use oer_hil_plan::radio::{CREDITS, DATAGRAMS, NEIGHBORS, PLACES, SIZE, Shares};
+pub use oer_hil_plan::radio::NEIGHBORS;
+use oer_hil_plan::radio::{CREDITS, DATAGRAMS, PLACES, SIZE, Shares};
 
-use crate::place;
+use crate::place::{self, Asks};
 
 /// Of each network of a radio of both roles: its port counts the other's links among those that it may have.
 pub const NEIGHBORS_OF_BOTH: usize = NEIGHBORS + 1;
 
-/// All that the network has, over port `P`; `S` is its DHCP server, if it has one, and `N` how many neighbours it knows.
-pub type Places<B, P, S = NoServer, const N: usize = NEIGHBORS> = place::Places<
+/// All that the network has, over port `P`; `S` is its DHCP server, if it has one, `N` how many neighbours it knows, and `R`
+/// whether it looks names up.
+pub type Places<B, P, S = NoServer, const N: usize = NEIGHBORS, R = NoNames> = place::Places<
     B,
     P,
     (),
@@ -26,10 +30,11 @@ pub type Places<B, P, S = NoServer, const N: usize = NEIGHBORS> = place::Places<
     { Shares::GIVEN },
     { Shares::WINDOW },
     { Shares::SEGMENTS },
+    R,
 >;
 /// The network, made.
-pub type Made<B, P, S = NoServer, const N: usize = NEIGHBORS> =
-    place::Made<B, P, (), S, SIZE, CREDITS, DATAGRAMS, N>;
+pub type Made<B, P, S = NoServer, const N: usize = NEIGHBORS, R = NoNames> =
+    place::Made<B, P, (), S, SIZE, CREDITS, DATAGRAMS, N, R>;
 /// The echo's sockets.
 pub type Udp<B> = Socket<'static, 'static, B, SIZE, DATAGRAMS, CREDITS>;
 pub type Tcp<B> = place::Tcp<B, SIZE>;
@@ -41,13 +46,14 @@ pub fn network<
     P: FramePort + FrameSource<CopyPlace: PlaceOfBlocks<'static, B, SIZE>>,
     S: Serves,
     const N: usize,
+    R: Asks<B>,
 >(
     right: NetworkClaim<B>,
-    places: &'static mut Places<B, P, S, N>,
+    places: &'static mut Places<B, P, S, N, R>,
     interface: Interface<S>,
     seed: u64,
-) -> Made<B, P, S, N> {
-    let mut made = place::network::<Shares, B, P, (), S, SIZE, CREDITS, DATAGRAMS, _, _, _, _, _>(
+) -> Made<B, P, S, N, R> {
+    let mut made = place::network::<Shares, B, P, (), S, SIZE, CREDITS, DATAGRAMS, _, _, _, _, _, _>(
         right,
         places,
         interface,
