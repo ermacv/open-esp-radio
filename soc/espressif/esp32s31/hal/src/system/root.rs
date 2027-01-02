@@ -55,11 +55,14 @@ use oer_soc_espressif_esp32s31_pac::{
     pmu,
 };
 
+use oer_soc_espressif_esp32s31_ip_pmu_block::{SleepControl, SleepState};
+use oer_soc_espressif_esp32s31_ip_rtc_timer_block::WakeTimer;
+use oer_soc_espressif_esp32s31_ip_trng_block::{EntropyRegisters, Generator};
+
 use crate::{
     peripherals::{
         cache::CacheCounters,
         efuse::{AddressFuseRegisters, CoreFuseRegisters, SupplyFuseRegisters},
-        entropy::{EntropyRegisters, Generator},
         reset_cause::{ResetCauseRegisters, ResetCauses},
         software_interrupt::{FromCpu1, WakeLine},
         system_timer::{BootstrapTimer, SystemTimer, SystimerClock},
@@ -90,6 +93,13 @@ pub type BrownoutDetector =
 pub type BrownoutOn = oer_ip_espressif_lp_ana_block::BrownoutOn<At<instances::LpAnaPeri>>;
 /// The words of timer group zero's frequency counter, which measures the slow clocks.
 pub type FrequencyCounter0 = Shut<Calibration<At<instances::Timg0>>, clocks::Bus>;
+
+/// What a sleep is asked by: the power unit's state of it and its request, and the LP timer that wakes it.
+pub struct SleepParts {
+    pub state: SleepState,
+    pub control: SleepControl,
+    pub timer: WakeTimer,
+}
 
 /// What RC_SLOW is measured by: the counter, whose group is shut without its guard, and its target word. The bootstrap
 /// measures it once, and a sleep before each.
@@ -748,7 +758,11 @@ impl Root {
                     entropy.trng,
                     Generator::new(entropy.trng_init, entropy.lp_periclkrst_rng_init),
                 ),
-                sleep: crate::power::sleep::SleepRegisters::new(sleep),
+                sleep: SleepParts {
+                    state: SleepState::new(sleep.pmu_sleep_state),
+                    control: SleepControl::new(sleep.pmu_sleep_control),
+                    timer: WakeTimer::new(sleep.rtc_timer_wake),
+                },
                 core_voltage: CoreVoltageParts::new(core_voltage),
                 reset_cause: ResetCauseRegisters::new(reset_cause.lp_aon_reset_cause),
                 hart1: {

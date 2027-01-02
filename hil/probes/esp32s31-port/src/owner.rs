@@ -495,7 +495,6 @@ impl Run<Owner> for Command {
     }
 }
 
-/// Two counts as one.
 /// `all` with one more `turn`.
 fn counted(all: &mut service::Naps, turn: &Turn) {
     all.turns = all.turns.saturating_add(1);
@@ -524,6 +523,7 @@ fn counted(all: &mut service::Naps, turn: &Turn) {
     }
 }
 
+/// Two counts as one.
 const fn sum(one: &Settled, other: &Settled) -> Settled {
     Settled {
         by_interrupt: one.by_interrupt.saturating_add(other.by_interrupt),

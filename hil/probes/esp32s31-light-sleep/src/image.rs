@@ -27,7 +27,7 @@ use oer_soc_espressif_esp32s31_composition::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, holder, node};
-use oer_soc_espressif_esp32s31_sleep::Psram;
+use oer_soc_espressif_esp32s31_sleep::{Psram, words::SleepRegisters};
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
 
 use crate::{
@@ -143,7 +143,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         asking: Asking { ask },
         by: By {
-            registers: chip.sleep,
+            registers: SleepRegisters::new(chip.sleep.state, chip.sleep.control, chip.sleep.timer),
             slow_clock: chip.slow_clock,
             timer_group: chip.timg0_alarm,
             holder,

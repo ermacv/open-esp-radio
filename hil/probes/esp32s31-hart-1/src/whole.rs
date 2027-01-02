@@ -1,6 +1,6 @@
 //! Both harts write the whole PSRAM and read it back, the program's own place among it.
 //!
-//! The code, the data and both task stacks of the program lie in that memory. So the pass is
+//! The code, the data and hart 1's task stack lie in that memory. So the pass is
 //! a routine in the SRAM that has no stack, with each hart's interrupts masked and its stack's
 //! guard off, and what it leaves lies in the SRAM too. The memory behind the program comes
 //! first: each hart writes a half, the other hart's half is what it reads. Where that was

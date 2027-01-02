@@ -11,8 +11,8 @@ use oer_hil_services_light_sleep::{Both, BothDid, How, Sleep, What};
 use oer_portable_time_contracts_clock::Clock as _;
 use oer_portable_time_values::Duration;
 use oer_soc_espressif_esp32s31_composition::start::Timer;
-use oer_soc_espressif_esp32s31_hal::power::sleep::Depth;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::Reference160Open;
+use oer_soc_espressif_esp32s31_ip_pmu_block::Depth;
 use oer_soc_espressif_esp32s31_sleep::{self as light_sleep, Asked, Piece};
 
 use crate::{
