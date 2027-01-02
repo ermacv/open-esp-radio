@@ -68,3 +68,12 @@ description = "tasks/711, Q-C3: the flash reset probe (hil/probes/esp32s31-flash
 [[sources]]
 id = "ROM_REV0_FLASH_CS_TIMING"
 description = "SOURCE: Blobray, the complete ESP32-S31 rev0 ROM ELF sha256 a52ad7513deb656a910a5740125f1cce2c7941f11ce57213b7b43aea93d5ab87, spi_common_set_flash_cs_timing at 0x2f80ea94: it makes the same three writes to SPI0's words and then to SPI1's: at 0x20501018 it sets bits 7:6 (store 0x2f80eac0), at 0x20501010 it writes 2 to bits 9:5 (store 0x2f80eacc) and 1 to bits 4:0 (store 0x2f80ead6), each keeping the word's other bits as read. The vendor's SPI0 header names these places in SPI0's words CS_SETUP, CS_HOLD, CS_HOLD_TIME and CS_SETUP_TIME; its SPI1 header (spi1_mem_c_reg.h) declares none of them. Whether SPI1 takes the writes is not known."
+
+[[sources]]
+id = "HW_S31_FLASH_RECORD_WORDS_20261221"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-c rev0, hil/probes/esp32s31-flash-reset at bbcf7e193, 2026-12-21, one run: the flash controllers' whole records before the flash controller's reset (AXI and APB), as the vendor's loader leaves them, and after it. SPI0: CACHE_FCTRL 0x40000005, 0xc0000000; MMU_POWER_CTRL 0x13200010, 0x13200000; MISC 0x70 and SPI_SMEM_TIMING_CALI 0x2a81 at both; TIMING_CALI's calibration and extra dummy cleared, its clock kept. SPI1: CTRL 0x00ac200c, 0x002ca00c (RESANDRES 0, 1); CTRL1 0x003ff7fc, 0x003ffffc (CS_HOLD_DLY_RES 511, 1023); RD_STATUS 0x3900, 0; MISO_DLEN 0x1ff, 0; the data buffer cleared. Results SHA-256 1680ca1aae8fe3f06acb2d64d7f2820bbd2244830a8f2325907c815f8f01d9e8."
+
+[[sources]]
+id = "ESP_IDF_4D59230D_SOC_ESP32S31_REGISTER_SOC_SPI1_MEM_C_REG_H_L911"
+description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d pinned in artifacts.toml, esp-idf:components/soc/esp32s31/register/soc/spi1_mem_c_reg.h:911 (file sha256 ff7a22fa6156fa3b535c5e16c27fbd5d2258ccc5d1831e6531001484e2f61ba7): the line an imported fact cites."

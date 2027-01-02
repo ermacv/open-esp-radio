@@ -1,23 +1,5 @@
 # Reviewed register evidence: vendor libpp.
 
-# SOURCE(esp32s31): libpp[hal_mac.o]::hal_get_tsf_time,
-# libpp[hal_tsf.o]::tsf_hal_get_counter_value.
-[[sources]]
-id = "BLOB_LIBPP_ORDINARY_TX_OWNERSHIP_EDGES"
-description = "libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; libpp[hal_mac_tx.o]::hal_mac_txq_enable size 0xbc, libpp[hal_mac_tx.o]::hal_mac_clr_txq_state size 0x42 and hal_mac_txq_disable size 0x18; libpp[lmac.o]::lmacProcessTxComplete size 0x25c. The enable prefix reads the selected CONTROL and ORs ENABLE|VALID at offsets 0x0c..0x1e before libpp[lmac.o]::GetAccess at 0x22; the remaining access/HE bookkeeping and statistics are outside the publication comparison. Selector two of clr_txq_state reads COMPLETE_CLEAR and writes its old value OR the queue bit. txq_disable clears ENABLE|VALID while preserving the remaining CONTROL bits. The completion dispatcher calls libpp[hal_mac_tx.o]::hal_mac_get_txq_complete at 0xde, hal_mac_get_txq_in_trig_flow_state at 0xe6 and libpp[hal_mac_tx.o]::hal_mac_clr_txq_state with selector two at 0x14a, before status dispatch. The ordinary-tx-ownership suite compares the three register edges against compiled production for ordinary queues zero through three; full descriptor/result/lifecycle roots and physical DMA quiescence are not established by these leaf comparisons."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_MAC_INTERRUPT_GET_EVENT"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_mac.o hal_mac_interrupt_get_event body, size 0x0a."
-
-[[sources]]
-id = "BLOB_LIBPP_HAL_PWR_INTERRUPT"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_pwr.o hal_pwr_interrupt_get_event body, size 0x0a, reads 0x2010d8bc; complete hal_pwr_interrupt_clr_event body, size 0x0a, stores its full event argument to 0x2010d8c0."
-
-[[sources]]
-id = "BLOB_LIBPP_DBG_READ_TX_POWER"
-description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete hal_debug.o dbg_read_tx_power size 0xcc. The unconditional hal_he_init child queries PHY rates 0 through 25 while skipping rate 4, for 25 discarded two-byte results, then only reads the MAC table and logs. Through ROM_REV0_PHY_GET_MAX_PWR those otherwise diagnostic queries still cause fifty ordered RMWs at 0x20107428."
-
 [[sources]]
 id = "BLOB_LIBPP_HE_AMPDU_LIMIT"
 description = "_oracles/libpp.a sha256 f863c65c3ed89cf5d2a2cbe0d6bca3b783ca35788a704bb68e13958e4b94958e; complete libpp[pp_he.o]::ppCheckTxHEAMPDUlength size 0x258, libpp[pp_he.o]::get_estimated_batime size 0x1a, and libpp[trc.o]::rx11AXRate2AMPDULimit plus rx11AXRate2AMPDULimit_update size 0x136. The checker calls libpp[pp_he.o]::ppCalSubFrameLength for the candidate and rejects or stops accumulation when it exceeds the u16 limit selected by AC profile, GI/LTF and MCS. It halves that limit when descriptor-state word offset 0x30 bit 15 selects DCM. A zero EDCA TXOP copies ROM_REV0_HE_MAX_APEP into the selected profile. For a nonzero TXOP in 32-us units the producer generates three by ten values using duration_us=txop*32-36, estimated BlockAck times [68,44,44,32,32,32,32,32,32,32] us, preambles [31.2,32,40] us, symbol times [13.6,14.4,16] us, RU242 data bits per symbol [117,234,351,468,702,936,1053,1170,1404,1560], a minus-22 service/tail-bit term and final division by eight. The four AC profiles together occupy 120 u32 entries."

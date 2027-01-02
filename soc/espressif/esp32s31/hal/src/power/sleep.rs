@@ -322,14 +322,17 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<P, Q, T> {
         // No domain powers down: the pads keep their active configuration
         // (the vendor selects their sleep configuration only with the
         // PSRAM pins held, `pmu_sleep.c:354-366`) and the C channel stays
-        // open; the watchdogs pause and the CPU stalls.
+        // open; the watchdogs count on, for a sleep that nothing ends is ended by the RTC
+        // watchdog alone, and the CPU stalls. The vendor lets them count where its caller has that
+        // watchdog run through the sleep (`RTC_SLEEP_USE_RTC_WDT`, `pmu_param.h:366`).
+        // SOURCE: HW_S31_WATCHDOG_ENDS_A_SLEEP_20270102.
         state.modify_hp_sleep_hp_sys_cntl(|w| {
             w.set_hp_sleep_c_channel()
                 .set_hp_sleep_uart_wakeup_en()
                 .set_hp_sleep_lp_pad_hold_all(PadHold::Released)
                 .set_hp_sleep_hp_pad_hold_all(PadHold::Released)
                 .clear_hp_sleep_dig_pad_slp_sel()
-                .set_hp_sleep_dig_pause_wdt(WatchdogPause::Paused)
+                .set_hp_sleep_dig_pause_wdt(WatchdogPause::Running)
                 .set_hp_sleep_dig_cpu_stall(CpuStall::Stalled);
         });
         // The CPU, baseband and MSPI PLLs and their analog I2C stay powered

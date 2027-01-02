@@ -101,7 +101,7 @@ fn a_sleep_keeps_every_domain_and_oscillator_on_and_stalls_the_cpu() {
             let sleep = state.read_hp_sleep_hp_sys_cntl();
             assert_eq!(sleep.hp_sleep_lp_pad_hold_all(), PadHold::Released);
             assert_eq!(sleep.hp_sleep_hp_pad_hold_all(), PadHold::Released);
-            assert_eq!(sleep.hp_sleep_dig_pause_wdt(), WatchdogPause::Paused);
+            assert_eq!(sleep.hp_sleep_dig_pause_wdt(), WatchdogPause::Running);
             assert_eq!(
                 state.read_hp_sleep_hp_ck_power().hp_sleep_i2c_iso_en(),
                 oer_soc_espressif_esp32s31_pac::pmu::hp_sleep_hp_ck_power::HpSleepI2cIsoEn::NotIsolated
