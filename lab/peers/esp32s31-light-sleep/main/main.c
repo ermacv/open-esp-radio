@@ -11,6 +11,7 @@
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
 #include "esp_attr.h"
+#include "esp_psram.h"
 #include "esp_rom_sys.h"
 #include "esp_sleep.h"
 #include "esp_timer.h"
@@ -21,7 +22,7 @@
 #include "soc/rtc.h"
 
 #define WORDS 140
-#define MARK 0x76736c71u
+#define MARK 0x76736c72u
 // Of the slow clock; the chip doubles the first stage's.
 #define HOLD 1000000u
 
@@ -77,6 +78,12 @@ IRAM_ATTR uint32_t __wrap_pmu_sleep_start(uint32_t wake, uint32_t reject, uint32
     return refused;
 }
 
+#if CONFIG_SPIRAM
+// A pattern in the PSRAM, which has to outlive the sleeps: written through the cache and read behind its invalidation.
+static EXT_RAM_BSS_ATTR uint32_t pattern[65536];
+static uint32_t wrong;
+#endif
+
 static void tell(void)
 {
     printf("RECORD mark=%d reset=%#x harts=%s times=%lu begun=%lu step=%lu timer=%lu refused=%lu other=%lu causes=%08lx least_us=%lu most_us=%lu\n",
@@ -104,6 +111,12 @@ static void go(uint32_t times, uint32_t ms)
     kept.mark = MARK;
     kept.times = times;
     kept.least_us = UINT32_MAX;
+#if CONFIG_SPIRAM
+    // More than the data cache holds, so that it is read from the chip itself.
+    for (uint32_t at = 0; at < 65536; at++) {
+        pattern[at] = at * 2654435761u;
+    }
+#endif
     arm();
     for (uint32_t at = 0; at < times; at++) {
         feed();
@@ -127,6 +140,13 @@ static void go(uint32_t times, uint32_t ms)
         kept.least_us = took < kept.least_us ? took : kept.least_us;
         kept.most_us = took > kept.most_us ? took : kept.most_us;
     }
+#if CONFIG_SPIRAM
+    for (uint32_t at = 0; at < 65536; at++) {
+        wrong += pattern[at] != at * 2654435761u;
+    }
+    kept.other = wrong;
+    kept.causes = esp_psram_get_size();
+#endif
     kept.step = THROUGH;
     feed();
     // Whether USB lives behind the sleeps is seen by this line; the end is the watchdog's.
