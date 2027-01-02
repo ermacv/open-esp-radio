@@ -20,11 +20,6 @@ kind = "unattested-hil-observation"
 description = "SOURCE: s31-c, 2026-12-30, the debugger at the bootstrap's entry, one session, MODEM_LPCON.CLK_CONF.CLK_COEX_EN open. A value stored in the time of COEX.CONFIGURATION5 in the four states of (the modem's power state, its source at the PLL), in an order and then in its reverse, each read in the state and again with both on: kept with the power state published, from the PLL and from the crystal; lost with it withdrawn, from either. A load behind a lost store gave the word as it stood."
 
 [[sources]]
-id = "HW_S31_PSRAM_CONTROLLERS_RESET_WORDS_20261230"
-kind = "unattested-hil-observation"
-description = "SOURCE: s31-b and s31-c, 2026-12-30, the debugger at the program's first instruction, the PSRAM set up and read by the cache; 118 words, alike on both. HP_SYS_CLKRST.PSRAM_CTRL0's AXI and APB resets asserted together, then released. MEMSPI2 back at the reset: CTRL1, CACHE_FCTRL, CACHE_SCTRL, SRAM_CMD, SRAM_DRD_CMD, SRAM_DWR_CMD, SRAM_CLK, INT_RAW, SMEM_DDR, TIMING_CALI, SMEM_TIMING_CALI, SMEM_AC, MMU_ITEM_INDEX. MEMSPI3: CTRL, CLOCK, USER, USER1, USER2, MISO_DLEN, MISC, CACHE_FCTRL, INT_RAW, DDR. No word that stood off its reset before kept its value. The PSRAM's MMU keeps its entries, six read. The bounds of both permission tables, FMEM_PMS and SMEM_PMS, stood at the values they have at every other reading, so of them nothing is told; the other words stood at their reset before and behind. Not shown: which of the two resets does it."
-
-[[sources]]
 id = "HW_S31_RANDOM_WORDS_WITHOUT_RC_FAST_20261230"
 kind = "unattested-hil-observation"
 description = "SOURCE: s31-c, 2026-12-30, the reader, two starts, the LP system's fast clock from the crystal. PMU.HP_SLEEP_LP_CK_POWER.HP_SLEEP_XPD_FOSC_CLK read 1 behind the ROM. Set 1, 0, 1, 0 and 1: timer 0 of group 0 from RC_FAST counted some 8790 in a millisecond with it 1 and 0 with it 0. In each state twice 10000 words of TRNG.CRC_SYNC_DATA 80 cycles and more apart, the second time behind the whole set-up made in that state: no word equalled the one before or was zero, 15.95 to 16.03 ones a word, each bit seen in both values, no health error. So the generator starts and runs with the oscillator off. Not shown: whether its noise is as good."

@@ -11,7 +11,3 @@ description = "SOURCE: s31-b rev0 run hw2-20261026-ble-07, lease #786; /home/erm
 [[sources]]
 id = "HW2_S31_LP_DIVIDER_20261026"
 description = "SOURCE: s31-b rev0 run hw2-20261026-ble-05, lease #782; /home/ermacv/dev/oer-notes/research/hw-ble-nrt-lp.md; target/hw-hw2/hw2-20261026-ble-05/counter-controls.json. Under exclusive XTAL selection, divider image 1 advanced the LP counter; changing to image 0 left it at 4092 across both 4096-cycle windows. No universal frequency equation or POR value is established; image 399 also showed no advance in its short setup window."
-
-[[sources]]
-id = "HW6_S31_LP_RESET_RETENTION_20261026"
-description = "SOURCE: s31-b rev0, hw6-20261026-reset-02, timer/controller on/off JSON: with LP clocks on, BLE-timer and production Controller reset retain software/rollover pending, source 127 and progressing counter. Clock gating retains output; restoring clocks restores both lanes without START/publication/enable. Gated read images, +0x10 access/reset semantics and controller-memory reset coverage are unqualified; reset alone does not prove LP quiescence. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hw-ble-interrupts.toml (source HW6_S31_LP_RESET_RETENTION_20261026)."

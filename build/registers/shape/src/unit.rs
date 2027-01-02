@@ -35,7 +35,7 @@ use crate::{
         render::{Addressed, TypePlan, clean, render_type},
     },
     names::{self, push_doc},
-    source::Sources,
+    source::{Source, Sources},
 };
 
 #[cfg(test)]
@@ -214,6 +214,7 @@ pub struct Unit {
     layouts: Vec<MemoryLayout>,
     /// The division that has each form but a narrowing, by the form's name.
     holders: BTreeMap<String, usize>,
+    sources: Vec<Source>,
 }
 
 /// What a word is still to be given: whole, or its trigger fields.
@@ -271,7 +272,7 @@ impl Unit {
         layouts::check_carries(&block, &layouts)
             .map_err(|error| Error::new(&error.entity, error.kind))?;
         Self::check_pointers(&block, &layouts, &ids)?;
-        Self::check(block, file, layouts, &ids)
+        Self::check(block, file, layouts, sources.sources, &ids)
     }
 
     /// The layouts of `facts/layouts`, none where there is no such directory:
@@ -465,6 +466,11 @@ impl Unit {
         alone.chain(joined).collect()
     }
 
+    /// What its facts cite, in the file's order.
+    pub fn sources(&self) -> &[Source] {
+        &self.sources
+    }
+
     fn stem(&self) -> String {
         names::snake(self.name())
     }
@@ -478,14 +484,15 @@ impl Unit {
         block: BlockType,
         mut file: UnitFile,
         layouts: Vec<MemoryLayout>,
-        sources: &BTreeSet<String>,
+        sources: Vec<Source>,
+        ids: &BTreeSet<String>,
     ) -> Result<Self, Error> {
         let name = block.name().to_owned();
         let cite = |entity: &str, cited: &[String]| -> Result<(), Error> {
             if cited.is_empty() {
                 return Err(Error::new(entity, "it cites no source"));
             }
-            match cited.iter().find(|id| !sources.contains(*id)) {
+            match cited.iter().find(|id| !ids.contains(*id)) {
                 Some(id) => Err(Error::new(
                     entity,
                     format!("cites {id}, no source of the unit"),
@@ -698,6 +705,7 @@ impl Unit {
             forms,
             layouts,
             holders,
+            sources,
         })
     }
 

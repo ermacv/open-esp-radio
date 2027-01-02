@@ -9,13 +9,3 @@ description = "ESP32-S31 rev0 hardware run at repository commit d26e70ee37355d48
 id = "hil-open-ieee802154-generated-ed-done-write-2026-08-25"
 kind = "unattested-hil-observation"
 description = "ESP32-S31 rev0 hardware rerun on 2026-08-25. The diagnostic-ieee802154-ed-event application had SHA-256 590a6ce232d617148ff557d7eca23e2d7b747714730bb9d612a0e4c4360563bb and runtime CRC32 9be0ea77; the schema-1 result had SHA-256 af87cbf4bb22a75f70215b75fa8a660ccbdedea51c09fd04152f4914942ec561 and passed 3/3 reset-isolated boots. Its ED_DONE write crossed the reviewed schema-4 selected-register-write generated from the binary analysis and the production PAC lease, while the independent validation-only TIMER0 write remained separate. EVENT_STATUS 0x0140 became 0x0100 after the exact generated image 0x0040, then zero after TIMER0. This qualifies the generated integration path only within the same serialized boundary; it does not add a whole-register, concurrency, IRQ, STOP, RF-readiness, or repeated-operation claim."
-
-[[sources]]
-id = "HIL_OPEN_HT40_PROTECTION_TURNOVER_2026_09_21"
-kind = "unattested-hil-observation"
-description = "SOURCE: S31 rev0, diagnostic-tx-protection-air run 1789985071050-0028227b, 2026-09-21: descriptor-bound idle-queue CTS/RTS replacement cycles CtsToSelf/RtsCts/None; primary capture witnesses protected publications. 175 aggregates/185 publications completed without timeout/collision. Capture loss prevents absence proofs for unprotected exchanges; other configurations, every NAV and missing-CTS recovery are unqualified. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT40_PROTECTION_TURNOVER_2026_09_21)."
-
-[[sources]]
-id = "HIL_OPEN_HT40_MISSING_CTS_RECOVERY_2026_09_21"
-kind = "unattested-hil-observation"
-description = "SOURCE: S31 rev0, diagnostic-tx-protection-air run 1790007947790-002b0d7d, 2026-09-21: paced individual HT40 MCS7 SGI UDP cycles RTS/CTS, CTS-to-self and None; first RTS targets an absent receiver, retry targets AP. OTXR reports204 successes and68 recovered CTS timeouts; independent capture witnesses absent RTS then AP RTS/CTS/data/ACK. Complete-burst workload failed; capture loss, retry exhaustion, aggregates, other configurations and current admission remain outside scope. Details: oer-notes/evidence/chips-notes/soc/espressif/esp32s31/registers/evidence/hil-open.toml (source HIL_OPEN_HT40_MISSING_CTS_RECOVERY_2026_09_21)."

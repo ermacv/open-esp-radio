@@ -13,10 +13,6 @@ id = "ESP_IDF_4D80C1B2_S31_PMU_LL_PAD_HOLD"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:122-130: pmu_ll_hp_set_hold_all_lp_pad and pmu_ll_hp_set_hold_all_hp_pad(hw, mode, bool hold_all) store hold_all in syscntl.lp_pad_hold_all and syscntl.hp_pad_hold_all: one holds every pad of the domain."
 
 [[sources]]
-id = "ESP_IDF_4D80C1B2_S31_PMU_LL_PAUSE_WDT"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:137-140: pmu_ll_hp_set_pause_watchdog(hw, mode, bool pause_wdt) stores pause_wdt in syscntl.dig_pause_wdt: one pauses the digital watchdogs in that mode."
-
-[[sources]]
 id = "ESP_IDF_4D80C1B2_S31_PMU_LL_CPU_STALL"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:142-145: pmu_ll_hp_set_cpu_stall(hw, mode, bool cpu_stall) stores cpu_stall in syscntl.dig_cpu_stall: one stalls the CPU in that mode."
 
@@ -25,13 +21,5 @@ id = "ESP_IDF_4D80C1B2_S31_PMU_LL_I2C_ISO"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_pmu/esp32s31/include/hal/pmu_ll.h:172-176: pmu_ll_hp_set_ana_i2c_power(hw, mode, xpd_bb_i2c, bool iso_en, retention) stores iso_en in clk_power.i2c_iso_en: one isolates the analog I2C."
 
 [[sources]]
-id = "ESP_IDF_4D80C1B2_S31_RWDT_LL_PAUSE_IN_SLEEP"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hal_wdt/esp32s31/include/hal/rwdt_ll.h:228-236: rwdt_ll_set_pause_in_sleep_en(hw, bool enable) stores 1 in config0.wdt_pause_in_slp to pause the RTC watchdog while the chip sleeps, 0 to keep it running."
-
-[[sources]]
 id = "ESP_IDF_4D80C1B2_S31_REF_500M_SEL"
 description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/esp_hw_support/port/esp32s31/esp_clk_tree.c:44-45 (ref_500m_sel: 0 = CPLL, 1 = MPLL) and components/esp_hal_clock/esp32s31/include/hal/clk_tree_ll.h:770-774 (clk_ll_ref_500m_set_src stores in_sel, 0 or 1, in ref_500m_ctrl0.reg_ref_500m_sel)."
-
-[[sources]]
-id = "ESP_IDF_4D80C1B2_S31_CLIC_SHV"
-description = "ESP-IDF 4d80c1b29aeabc8e735ffc6e1be9bb23e95d1d5d, components/riscv/vectors_clic.S:44-48: the CPU enters the common MTVEC entry for an interrupt configured as non-vectored, CLIC_INT_ATTR.shv = 0; one selects the line's hardware vector."

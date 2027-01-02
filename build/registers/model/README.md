@@ -583,8 +583,11 @@ names files has none of its own, and a row that is refused is told with its file
 Loading expands every instance: each register element and field gets an
 absolute address (an `AnalogAddress` in the analog space) and the identity
 `INSTANCE.REGISTER.FIELD`, with `%s` replaced by the `dim` or group index
-(`TIMG0.T1.CONFIG.EN`). Every `sources` entry must exist in the evidence
-catalogs. Every check here runs on load and fails with a typed
+(`TIMG0.T1.CONFIG.EN`). Every `sources` entry of the chip must be a record of
+its evidence catalogs or of a unit the root names, a unit's one of its own
+([shape](../shape/README.md#a-units-directory)). A record has one place: an ID
+that a catalog and a unit both hold is refused, and so is one that two units
+hold with two texts. Every check here runs on load and fails with a typed
 `chip_model::Error` that names the file and the entity.
 
 A type lies in one of two places. A block of the chip's own, and one that
@@ -915,7 +918,7 @@ and numeric mux inputs. `gate_groups()` returns resolved fields and sources;
 
 ### Ownership policy
 
-`chip_policy::ChipPolicy::load(path, model, evidence)` reads the ownership
+`chip_policy::ChipPolicy::load(path, model)` reads the ownership
 policy over a loaded `ChipModel`.
 
 The policy holds ownership and the transactions the PAC renders only. A **part** is the words
