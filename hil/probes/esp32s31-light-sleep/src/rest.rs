@@ -18,6 +18,7 @@ use oer_soc_espressif_esp32s31_hal::system::{
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{
     Reference160Open, Share, Shares, holder, node,
 };
+use oer_soc_espressif_esp32s31_ip_lp_aon_clkrst_block::{LpFastClock, LpFastSource};
 use oer_soc_espressif_esp32s31_ip_pmu_block::{ActivePower, CoreSupply, ModemGating, SarSide};
 use oer_soc_espressif_family_boot::wait::BootDeadline;
 
@@ -175,6 +176,7 @@ impl Owners {
                     if deep {
                         lent.harts(supply, Harts::Crystal, timer);
                         lent.as_the_vendor_awake(timer);
+                        lent.lp_fast(LpFastSource::RcFast, timer);
                     }
                     lent.keep_baseband_i2c();
                     let (_, before) = lent.baseband_pll(timer);
@@ -204,6 +206,7 @@ impl Owners {
                         waited(timer, if fed { A_FEED } else { BETWEEN }).await;
                     }
                     if deep {
+                        lent.lp_fast(LpFastSource::Xtal, timer);
                         lent.harts(supply, Harts::Pll, timer);
                     }
                 }
@@ -243,6 +246,9 @@ struct Lent<'a> {
 
 /// Longer than the microsecond that the analog bus of the converters stays in its reset.
 const SAR_RESET: Duration = Duration::from_micros(2);
+
+/// Longer than the 3 microseconds that the vendor gives the switch of the LP system's fast clock.
+const LP_FAST_SWITCH: Duration = Duration::from_micros(5);
 
 /// What the harts run from.
 #[derive(Clone, Copy)]
@@ -292,6 +298,17 @@ impl Lent<'_> {
         word.modify_hp_active_hp_ck_power(|w| {
             w.set_hp_active_xpd_bb_i2c();
         });
+    }
+
+    /// The LP system's fast clock from `source`: a sleep that switches the crystal off needs another under the power
+    /// unit.
+    ///
+    /// SOURCE: ESP-IDF b30ad8ba `components/esp_hw_support/port/esp32s31/Kconfig.rtc:36-55` (the RC oscillator by default;
+    /// the crystal as this clock keeps it powered in a sleep) and `rtc_clk.c:137-141`.
+    fn lp_fast(&mut self, source: LpFastSource, timer: &Timer<'_>) {
+        LpFastClock::new(self.parts.radio_clocks.lp_aon_radio_clock.lent()).select(source);
+        let end = timer.now().saturating_add(LP_FAST_SWITCH);
+        while timer.now() < end {}
     }
 
     /// What the vendor has in the active state beside it: the harts' PLL powered by a wake, the modem's clocks gated as
