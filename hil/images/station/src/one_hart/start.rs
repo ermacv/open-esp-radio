@@ -18,14 +18,14 @@ use oer::esp32s31::{
     console, idle_of, name,
 };
 use oer::network::Eui48;
-use oer::network::core::{Interface, Mtu};
+use oer::network::core::{Interface, Mtu, NoServer};
 use oer::network::runtime::ConfigurationWatch;
 use oer::station::{Engines, Pair, StationWatch};
 use oer::time::{Clock, Timer};
 use oer_hil_agent::{Mount, RadioTells, Writer};
 use oer_hil_echo::link::{Moves, NothingRead};
 use oer_hil_echo::place::{AGE, Ends};
-use oer_hil_echo::radio::{self, Made, Places};
+use oer_hil_echo::radio::{self, Made, NEIGHBORS, Places};
 use oer_hil_echo::speed::Idles;
 use oer_hil_echo::users::{self as echo, Address};
 use oer_hil_services_link::{DatagramsMoved, MoveDatagrams, MoveStream, StreamMoved};
@@ -46,7 +46,8 @@ static WRITER: Place<OfWriter, Writer> = Place::new(Writer::new());
 type OfWriter = station::OfProgram;
 type OfMemory = Next<OfWriter>;
 /// The network, in memory the boot zeroes.
-static NETWORK: Place<OfMemory, Places<NetworkBrand, NetPort>> = Place::new(zeroed());
+static NETWORK: Place<OfMemory, Places<NetworkBrand, NetPort, NoServer, NEIGHBORS, AsksNames>> =
+    Place::new(zeroed());
 type OfAddress = Next<OfMemory>;
 /// The network's address, as it says it.
 static ADDRESS: Place<OfAddress, ConfigurationWatch> = Place::new(ConfigurationWatch::new());
@@ -63,6 +64,33 @@ type OfNamed = Next<OfLease>;
 /// The network that the host named last.
 static NAMED: Place<OfNamed, NamedNetwork<Caps>> = Place::new(None);
 
+/// Whether a program of the image's asks for names.
+#[cfg(feature = "names")]
+type AsksNames = oer::network::runtime::WithNames;
+#[cfg(not(feature = "names"))]
+type AsksNames = oer::network::core::NoNames;
+#[cfg(feature = "names")]
+type OfLookups = Next<OfNamed>;
+#[cfg(feature = "names")]
+use crate::names::{LooksUp, NothingAnswered, looks_up};
+#[cfg(feature = "names")]
+use oer_hil_services_names::{LookUp, LookedUp};
+/// The host's questions of names, to the program that asks for them.
+#[cfg(feature = "names")]
+static LOOKUPS: Place<OfLookups, Exchange<LookUp, LookedUp>> = Place::new(Exchange::new());
+/// The right behind those of every build.
+#[cfg(all(oer_profile, feature = "names"))]
+type OfRest = Next<OfLookups>;
+#[cfg(all(oer_profile, not(feature = "names")))]
+type OfRest = Next<OfNamed>;
+/// The program's end of those questions.
+#[cfg(feature = "names")]
+type Lookups = Answering<'static, LookUp, LookedUp>;
+#[cfg(feature = "names")]
+use oer::network::runtime::Resolver;
+#[cfg(not(feature = "names"))]
+type Lookups = ();
+
 #[cfg(oer_cpu_load)]
 use oer::esp32s31::account::HartWindow;
 #[cfg(oer_profile)]
@@ -75,7 +103,7 @@ use oer_hil_services_profile::sampler as profile;
 #[cfg(oer_profile)]
 sampler::placed_static! {
     /// The samples of the program counter, until the host has them.
-    static SAMPLER: Place<Next<OfNamed>, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
+    static SAMPLER: Place<OfRest, Memory<SAMPLES>> = Place::new(Memory::new()), in critical_data "sampler";
 }
 
 /// What an image of the class `profile` serves beside its own: the sampler.
@@ -84,7 +112,14 @@ type Sampler<'a> = Opened<'a, SampleToken, SAMPLES>;
 #[cfg(not(oer_profile))]
 type Sampler<'a> = core::marker::PhantomData<&'a ()>;
 /// The link's service and the station's.
+#[cfg(not(feature = "names"))]
 type Own = oer_hil_agent::Either<oer_hil_services_link::Request, Request>;
+/// The same, and that of names.
+#[cfg(feature = "names")]
+type Own = oer_hil_agent::Either<
+    oer_hil_services_names::Request,
+    oer_hil_agent::Either<oer_hil_services_link::Request, Request>,
+>;
 #[cfg(oer_profile)]
 type Requests = oer_hil_agent::Either<profile::Request, Own>;
 #[cfg(not(oer_profile))]
@@ -169,6 +204,8 @@ pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFau
     let (streams, rights) = rights.next();
     let (lease, rights) = rights.next();
     let (named, rights) = rights.next();
+    #[cfg(feature = "names")]
+    let (lookups, rights) = rights.next();
     #[cfg(oer_profile)]
     let (rest, mut ticks) = {
         let (memory, _rights) = rights.next();
@@ -238,7 +275,14 @@ pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFau
         time.clock,
     );
     let moves = Moves::over(counted, (ask_speed, ask_streams), (time.clock, whole));
-    let mut commands = serving::<_, _, X>((moves, commands));
+    #[cfg(feature = "names")]
+    let (of_the_link, lookups) = {
+        let (asks, lookups) = LOOKUPS.take(lookups).split();
+        ((LooksUp::over(asks), (moves, commands)), lookups)
+    };
+    #[cfg(not(feature = "names"))]
+    let (of_the_link, lookups) = ((moves, commands), ());
+    let mut commands = serving::<_, _, X>(of_the_link);
     match runs(
         (session, (controller, &mut controller_ends), curves),
         (
@@ -257,6 +301,7 @@ pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFau
             speed,
             streams,
             lease: lease_answers,
+            lookups,
             host: Host {
                 runner: Runner {
                     hart,
@@ -285,7 +330,7 @@ pub fn start_with<X: Extra>(chip: Chip, extra: X) -> Result<Infallible, StartFau
 
 /// What the users of the radio have.
 struct Beside<'a, C, I, X: Extra> {
-    network: Made<NetworkBrand, NetPort>,
+    network: Made<NetworkBrand, NetPort, NoServer, NEIGHBORS, AsksNames>,
     address: &'static mut ConfigurationWatch,
     port: &'static mut NetPort,
     /// The host's questions for datagrams.
@@ -294,11 +339,18 @@ struct Beside<'a, C, I, X: Extra> {
     streams: Answering<'static, MoveStream, StreamMoved>,
     /// The end that answers for the network's address.
     lease: Answering<'static, (), Address>,
+    /// And the one that answers for names.
+    lookups: Lookups,
     host: Host<'a, C, I, X>,
 }
 
 /// The questions of the link and the station's commands.
-type OfTheLink<C, I> = (
+#[cfg(not(feature = "names"))]
+type OfTheLink<C, I> = Both<C, I>;
+/// The same, and those of names.
+#[cfg(feature = "names")]
+type OfTheLink<C, I> = (LooksUp<'static>, Both<C, I>);
+type Both<C, I> = (
     Moves<'static, Heard, RadioTells, Level, C, I>,
     Commands<'static, Caps, C>,
 );
@@ -367,12 +419,17 @@ fn users<C: Clock, I: Idles, X: Extra>(
     beside: Beside<'_, C, I, X>,
 ) -> Infallible {
     let Beside {
-        network: Made { mut service, ends },
+        network: Made {
+            mut service,
+            ends,
+            names,
+        },
         address,
         port,
         mut speed,
         streams: mut asked_streams,
         lease: mut leased,
+        lookups,
         host,
     } = beside;
     let Ends { mut udp, mut tcp } = ends;
@@ -392,10 +449,22 @@ fn users<C: Clock, I: Idles, X: Extra>(
             pinned!(datagrams = echo::datagrams(&mut udp, &mut speed, timer, &idles));
             pinned!(streams = echo::streams(&mut tcp, &mut asked_streams, timer, &idles));
             pinned!(addresses = echo::addresses(address, &mut leased));
-            select(select(datagrams, streams), addresses).await;
+            pinned!(names = names_of(names, lookups, timer));
+            select(select(datagrams, streams), select(addresses, names)).await;
         }
     );
     consoles((radio, control, curves), (net, echoes), timer, host)
+}
+
+/// The program that asks for names.
+#[cfg(feature = "names")]
+async fn names_of(mut asker: Resolver<'static>, mut asked: Lookups, timer: &impl Timer) -> ! {
+    looks_up(&mut asker, &mut asked, timer).await
+}
+/// There is none.
+#[cfg(not(feature = "names"))]
+async fn names_of((): (), (): Lookups, _: &impl Timer) -> ! {
+    core::future::pending().await
 }
 
 /// Those of the console lie here, apart from the others, so that no frame of a call has them all; and the executor runs
@@ -439,10 +508,15 @@ fn consoles<C: Clock, I: Idles, X: Extra>(
     #[cfg(oer_profile)]
     let reads = (
         oer_hil_agent::profile::served(sampler),
+        #[cfg(not(feature = "names"))]
         (NothingRead, reads),
+        #[cfg(feature = "names")]
+        (NothingAnswered, (NothingRead, reads)),
     );
     #[cfg(not(oer_profile))]
     let (core::marker::PhantomData, reads) = (sampler, (NothingRead, reads));
+    #[cfg(all(feature = "names", not(oer_profile)))]
+    let reads = (NothingAnswered, reads);
     let mut reads = (extra, reads);
     pinned!(follows = follow(standing, ask_lease, &clock, &stands));
     pinned!(

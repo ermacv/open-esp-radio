@@ -630,14 +630,14 @@ impl Root {
         };
         // The program's own bootstrap switched the tree on.
         let (trunk, shares) = Trunk::handed_over(hp_sys_clkrst_boot_clock);
+        let psram = psram_parts(
+            hp_sys_clkrst_psram_clock,
+            memspi2_psram,
+            memspi2_psram_mmu,
+            memspi3_psram,
+            iomux_mspi_psram_pins,
+        );
         let kept = Kept {
-            psram: psram_parts(
-                hp_sys_clkrst_psram_clock,
-                memspi2_psram,
-                memspi2_psram_mmu,
-                memspi3_psram,
-                iomux_mspi_psram_pins,
-            ),
             cache_clock: hp_sys_clkrst_cache_clock,
             lp_core: pmu_lp_core,
             lp_apm_filter,
@@ -689,6 +689,7 @@ impl Root {
                     shares,
                 ),
                 kept,
+                psram,
                 rights: self.rights,
                 console_events: self.console_events,
                 table: self.table,
@@ -820,8 +821,8 @@ const fn psram_parts(
     }
 }
 
-/// The parts of the chip that the program has no hand in: the PSRAM that it runs from, as its
-/// bootstrap brought it up, what else that set and leaves, and the blocks that nothing uses. It has no operation:
+/// The parts of the chip that the program has no hand in: what its bootstrap set and leaves, and the blocks that
+/// nothing uses. It has no operation:
 /// who has it keeps it, and with it every part of the root is somebody's. It has no size.
 #[must_use = "the platform keeps what the program has no hand in"]
 #[expect(
@@ -829,7 +830,6 @@ const fn psram_parts(
     reason = "nobody has a use of a part for as long as the program runs: they are kept for its end, which makes the root of them again (tasks/761)"
 )]
 pub struct Kept {
-    psram: PsramParts,
     cache_clock: hp_sys_clkrst::HpSysClkrstCacheClock,
     lp_core: pmu::PmuLpCore,
     lp_apm_filter: lp_apm::LpApmFilter,

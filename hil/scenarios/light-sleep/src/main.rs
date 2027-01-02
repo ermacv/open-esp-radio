@@ -7,7 +7,7 @@
 use std::time::{Duration, Instant};
 
 use oer_hil_host_harness::{Case, Cx, Failure, Scenario};
-use oer_hil_services_light_sleep::{AskRecord, Last, Request, Sleep};
+use oer_hil_services_light_sleep::{AskRecord, AskRest, Last, Request, Rest, Sleep, Turns};
 use oer_protocols_hil_protocol::{GetBootStatus, ResetReason};
 use oer_protocols_host_link_wire::Service as _;
 
@@ -23,11 +23,18 @@ const WATCHDOG: Duration = Duration::from_secs(16);
 /// How often the way home is shown.
 const TURNS: usize = 3;
 
-const CASES: &[Case] = &[Case {
-    name: "the-way-home",
-    within: Duration::from_secs(180),
-    run: way_home,
-}];
+const CASES: &[Case] = &[
+    Case {
+        name: "the-way-home",
+        within: Duration::from_secs(180),
+        run: way_home,
+    },
+    Case {
+        name: "the-psram-rests",
+        within: Duration::from_secs(120),
+        run: psram_rests,
+    },
+];
 
 fn main() -> oer_hil_host_harness::Main {
     oer_hil_host_harness::main(&SCENARIO, &[oer_hil_host_harness::Group::any(CASES)])
@@ -82,6 +89,56 @@ fn way_home(cx: &mut Cx<'_>) -> Result<(), Failure> {
             return Err(Failure::Fail(format!(
                 "turn {turn}: the sleep ended and the chip was reset behind it: {last:?}"
             )));
+        }
+    }
+    Ok(())
+}
+
+/// The rests of the PSRAM: how often and how long, in milliseconds.
+const RESTS: [Rest; 2] = [
+    Rest {
+        times: 100,
+        for_ms: 1,
+    },
+    Rest {
+        times: 100,
+        for_ms: 100,
+    },
+];
+/// The most that a turn takes beside its rest: the pattern written and read, and the clocks.
+const A_TURN: Duration = Duration::from_millis(100);
+
+/// The program takes the PSRAM that it runs from out of its clocks and back, with no sleep between. No word of
+/// the pattern is changed, and the same boot answers behind it.
+fn psram_rests(cx: &mut Cx<'_>) -> Result<(), Failure> {
+    for asked in RESTS {
+        cx.call(asked, ANSWER)?;
+        cx.leaves_its_boot(ANSWER)?;
+        let rest = Duration::from_millis(asked.for_ms.into());
+        std::thread::sleep(
+            rest.saturating_add(A_TURN)
+                .saturating_mul(asked.times.into()),
+        );
+        cx.console_returned()?;
+        let turns = cx
+            .call(AskRest, ANSWER)?
+            .last
+            .ok_or_else(|| Failure::Fail("the memory holds no record".to_owned()))?;
+        cx.measure(
+            format!("rests-of-{}-ms", asked.for_ms),
+            serde_json::json!(turns),
+        );
+        let whole = Turns {
+            asked: asked.times,
+            for_ms: asked.for_ms,
+            begun: asked.times,
+            ended: asked.times,
+            refused: 0,
+            wrong: 0,
+            ..turns
+        };
+        if turns != whole {
+            return Err(Failure::Fail(format!("the PSRAM did not rest: {turns:?}")));
         }
     }
     Ok(())

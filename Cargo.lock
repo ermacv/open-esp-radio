@@ -2089,6 +2089,7 @@ dependencies = [
  "oer-hil-agent",
  "oer-hil-echo",
  "oer-hil-services-link",
+ "oer-hil-services-names",
  "oer-hil-services-profile",
  "oer-hil-services-station",
  "oer-portable-crypto-contracts-engine",
@@ -2341,18 +2342,27 @@ dependencies = [
  "oer-build-chip-render",
  "oer-hil-agent",
  "oer-hil-services-light-sleep",
+ "oer-ip-espressif-i2c-ana-mst-block",
  "oer-portable-machine-mmio",
  "oer-portable-machine-riscv",
  "oer-portable-memory-hand-over",
  "oer-portable-memory-placement",
+ "oer-portable-memory-uncached",
  "oer-portable-time-contracts-clock",
  "oer-portable-time-values",
  "oer-portable-values-counter",
  "oer-protocols-hil-agent",
  "oer-soc-espressif-esp32s31-composition",
  "oer-soc-espressif-esp32s31-drivers-automatic-voltage",
+ "oer-soc-espressif-esp32s31-drivers-cache",
+ "oer-soc-espressif-esp32s31-drivers-psram",
  "oer-soc-espressif-esp32s31-hal",
  "oer-soc-espressif-esp32s31-ip-hp-sys-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-i2c-ana-mst-mem-block",
+ "oer-soc-espressif-esp32s31-ip-lp-aon-clkrst-block",
+ "oer-soc-espressif-esp32s31-ip-modem-lpcon-block",
+ "oer-soc-espressif-esp32s31-ip-modem-syscon-block",
+ "oer-soc-espressif-esp32s31-ip-pmu-block",
  "oer-soc-espressif-family-boot",
  "oer-soc-espressif-family-contracts-layout",
  "oer-soc-espressif-family-contracts-platform",
@@ -2694,6 +2704,7 @@ dependencies = [
  "oer-hil-host-echo",
  "oer-hil-host-harness",
  "oer-hil-services-link",
+ "oer-hil-services-names",
  "oer-hil-services-station",
  "oer-hil-services-station-fails",
  "oer-hil-services-wifi-port",
@@ -2967,6 +2978,17 @@ dependencies = [
 name = "oer-hil-services-link"
 version = "0.1.0"
 dependencies = [
+ "oer-protocols-host-link-device",
+ "oer-protocols-host-link-wire",
+ "postcard-schema",
+ "serde",
+]
+
+[[package]]
+name = "oer-hil-services-names"
+version = "0.1.0"
+dependencies = [
+ "heapless",
  "oer-protocols-host-link-device",
  "oer-protocols-host-link-wire",
  "postcard-schema",

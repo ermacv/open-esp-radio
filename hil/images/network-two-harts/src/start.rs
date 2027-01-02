@@ -152,7 +152,12 @@ fn network(hart: &mut OnHart1<'_, Second>, parts: Parts) {
         memory,
         alarm,
     } = parts;
-    let (Made { mut service, ends }, counts) = place::network(
+    let (
+        Made {
+            mut service, ends, ..
+        },
+        counts,
+    ) = place::network(
         NetworkClaim::of(network),
         NETWORK.take(memory),
         Cycles,
