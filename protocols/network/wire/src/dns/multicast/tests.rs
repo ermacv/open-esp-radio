@@ -60,7 +60,7 @@ fn letter(readers: Readers, purpose: Purpose, write: impl FnOnce(&mut Letter<'_>
     octets
 }
 
-fn told(records: &[Record<'_>]) -> Vec<u8> {
+fn message_of(records: &[Record<'_>]) -> Vec<u8> {
     letter(Readers::Hosts, Purpose::Tells, |letter| {
         for record in records {
             letter
@@ -93,7 +93,7 @@ fn a_probe_lies_as_the_standard_has_it() {
 /// each end of a name that was there is a word.
 #[test]
 fn what_a_host_has_lies_as_the_standards_have_it() {
-    let message = told(&[THERE, AT, SAYS]);
+    let message = message_of(&[THERE, AT, SAYS]);
     let expected: &[&[u8]] = &[
         &[0, 0, 0x84, 0, 0, 0, 0, 3, 0, 0, 0, 0],
         b"\x05_http\x04_tcp\x05local\x00",
@@ -114,19 +114,19 @@ fn what_a_name_has_not_is_said_by_what_it_has() {
         name,
         data: Data::Only(only),
     };
-    let host = told(&[none(ADDRESS.name, Only::Address)]);
+    let host = message_of(&[none(ADDRESS.name, Only::Address)]);
     assert_eq!(
         host[12 + 12..],
         [0, 47, 0x80, 1, 0, 0, 0, 120, 0, 5, 0xC0, 12, 0, 1, 0x40]
     );
-    let service = told(&[none(SERVICE, Only::Service)]);
+    let service = message_of(&[none(SERVICE, Only::Service)]);
     assert_eq!(service[service.len() - 7..], [0, 5, 0, 0, 0x80, 0, 0x40]);
     assert!(Message::parse(&service).is_ok());
 }
 
 #[test]
 fn what_is_told_is_read_again() {
-    let message = told(&ALL);
+    let message = message_of(&ALL);
     let read = Message::parse(&message).unwrap();
     assert_eq!(
         (read.purpose(), read.more()),
@@ -187,7 +187,7 @@ fn a_question_is_for_the_records_that_it_names() {
 /// A name of labels is no text: what has a dot in its first label is not what has one label more (RFC 6763, 4.3).
 #[test]
 fn a_dot_in_a_label_parts_nothing() {
-    let message = told(&[Record {
+    let message = message_of(&[Record {
         name: LocalName::Service(label("a.b"), PAGES),
         data: Data::Texts(Texts::NONE),
     }]);
@@ -209,7 +209,7 @@ fn the_later_of_two_who_want_a_name_is_told() {
     };
     let (earlier, later) = (address([99, 200]), address([200, 50]));
     let stands = |theirs: Record<'_>, ours: Record<'_>| {
-        let message = told(&[theirs]);
+        let message = message_of(&[theirs]);
         let read = Message::parse(&message).unwrap();
         read.records().next().unwrap().stands_to(&ours)
     };
@@ -223,7 +223,7 @@ fn the_later_of_two_who_want_a_name_is_told() {
     };
     assert_eq!(stands(longer, SAYS), Ordering::Greater);
     // The names in a record's data are compared whole, and not as the words that stand for them.
-    let message = told(&[THERE, AT]);
+    let message = message_of(&[THERE, AT]);
     let read = Message::parse(&message).unwrap();
     assert_eq!(
         read.records().nth(1).unwrap().stands_to(&AT),
@@ -281,7 +281,7 @@ fn one_who_asks_as_of_a_server_is_answered_so() {
 /// What does not fit leaves what is there as it was, and a shorter one may follow.
 #[test]
 fn a_record_without_room_is_left_out_whole() {
-    let whole = told(&[THERE, ADDRESS]).len();
+    let whole = message_of(&[THERE, ADDRESS]).len();
     for room in 0..=whole {
         let mut octets = vec![0; room];
         let Ok(mut letter) = Letter::begin(&mut octets, Readers::Hosts) else {
@@ -294,26 +294,18 @@ fn a_record_without_room_is_left_out_whole() {
                 .is_ok()
         });
         let length = letter.finish(Purpose::Tells);
-        let read = Message::parse(&octets[..length]).unwrap();
-        assert_eq!(
-            read.records().count(),
-            told.iter().filter(|told| **told).count()
-        );
-        let all: Vec<_> = read.records().collect();
-        let fits = [THERE, ADDRESS, KIND]
-            .into_iter()
-            .zip(told)
-            .filter(|(_, told)| *told);
-        for (read, (record, _)) in all.iter().zip(fits) {
-            assert!(read.says(&record), "{room}");
-        }
+        let fits = [THERE, ADDRESS, KIND].into_iter().zip(told);
+        let fits: Vec<_> = fits
+            .filter_map(|(record, told)| told.then_some(record))
+            .collect();
+        assert_eq!(octets[..length], message_of(&fits), "{room}");
     }
 }
 
 /// RFC 6762, 18.3 and 18.11; and no octets are read that are not there, nor a name without an end.
 #[test]
 fn what_is_no_message_is_not_read() {
-    let message = told(&ALL);
+    let message = message_of(&ALL);
     for length in 0..message.len() {
         assert_eq!(
             Message::parse(&message[..length]).err(),
@@ -329,7 +321,7 @@ fn what_is_no_message_is_not_read() {
     // A name that leads to itself, and a pointer that fills less than its record.
     let ring = [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0xC0, 12, 0, 1, 0, 1];
     assert_eq!(Message::parse(&ring).err(), Some(NoMessage));
-    let mut loose = told(&[THERE]);
+    let mut loose = message_of(&[THERE]);
     let length = loose.len();
     loose.push(0);
     loose[length - 16] += 1;
