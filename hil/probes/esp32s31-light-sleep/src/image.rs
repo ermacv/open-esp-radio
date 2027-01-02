@@ -25,9 +25,8 @@ use oer_soc_espressif_esp32s31_composition::{
 };
 use oer_soc_espressif_esp32s31_hal::peripherals::system_timer::SystimerAlarm0;
 use oer_soc_espressif_esp32s31_ip_hp_sys_clkrst_block::{Share, holder, node};
-use oer_soc_espressif_esp32s31_sleep::{Psram, Sleeper};
+use oer_soc_espressif_esp32s31_sleep::Psram;
 use oer_soc_espressif_family_platform_executor::{Root, Waits};
-use oer_soc_espressif_family_platform_runtime::{name, starts};
 
 use crate::{
     late::{self, Late},
@@ -95,9 +94,6 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         },
     );
     late.open_for_good(&hart.on_hart());
-    let Some(sleeper) = starts::slow_clock().and_then(|rate| Sleeper::new(chip.sleep, rate)) else {
-        return Err(name!("no-slow-clock"; 32).into());
-    };
     let mut watchdog = chip.watchdogs.rtc;
     // A sleep that nothing ends is ended by it.
     watchdog.count_in_sleep();
@@ -114,7 +110,9 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         writer: WRITER.take(writer),
         asking: Asking { ask },
         by: By {
-            sleeper,
+            registers: chip.sleep,
+            slow_clock: chip.slow_clock,
+            timer_group: chip.timg0_alarm,
             hart1,
             enables: time.enables,
             late: Late {

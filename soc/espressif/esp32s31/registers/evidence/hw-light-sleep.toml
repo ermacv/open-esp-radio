@@ -34,3 +34,8 @@ description = "SOURCE: stand s31-b rev0, 2027-01-02, evidence 766-1/w1ocd and 76
 id = "HW_S31_SLEPT_TIME_GIVEN_BACK_20270102"
 kind = "unattested-hil-observation"
 description = "SOURCE: stand s31-b rev0, 2027-01-02, scenario light-sleep from a cut of the port's power, the sleep's driver, evidence 766-1/o. Behind each deep sleep the system timer's unit 0 was loaded with its count and the time that it missed by the slow clock. An alarm armed for the middle of a deep sleep of 100 ms came 20 of 20 times, once each, within 1 us of the sleep's end: a comparator raises for a target that a load of the counter jumps over. One armed for a minute ahead did not come (run light-sleep-1798885454881653638). Over 301 deep sleeps, 111 s of them, the device's clock went 129.36 s while the computer's went 128.85 s: 0.46 % of the slept time too much, by a slow clock measured once, at the start, at 143011 Hz (run light-sleep-1798885520498618204). Over 1000 sleeps of 10 ms, the rate told as 143447 Hz, the two went 28.383 s and 28.387 s (run light-sleep-1798885662887822242)."
+
+[[sources]]
+id = "HW_S31_SLEEP_KEEPS_THE_TIME_20270102"
+kind = "unattested-hil-observation"
+description = "SOURCE: s31-b rev v0.0, our image light-sleep, run light-sleep-1798891340074958006 of 2027-01-02, evidence/766-1/t. The slow clock was measured over 32 of its cycles ahead of each sleep: 301 deep sleeps, 111 s asleep of 130 s, left the system timer 24 ms ahead of the computer's clock, where one measure at the start had left it 545 ms ahead. The rate rose from 142 936 to 143 933 Hz while it slept a hundred times a second, which is 0.7 percent within two minutes."

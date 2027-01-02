@@ -72,8 +72,8 @@ pub struct Last {
     /// The shortest and the longest that ended, in steps of the slow clock.
     pub shortest: u32,
     pub longest: u32,
-    /// The slow clock's rate as the bootstrap measured it, in hertz.
-    pub slow_hz: u32,
+    /// The lowest and the highest rate of the slow clock that was measured ahead of a sleep, in hertz.
+    pub slow_hz: Option<[u32; 2]>,
     /// The words of the pattern ([`PATTERN_WORDS`]) that were not as they were written, in all sleeps.
     pub wrong: u32,
     /// How long the 480 MHz PLL took to calibrate behind the last that ended, in microseconds.
