@@ -93,6 +93,9 @@ pub enum Ended {
         rate: Option<Hertz>,
         /// The time that the system timer was given back.
         given: Duration,
+        /// From the first step awake to the PSRAM, and to the end.
+        memory: Duration,
+        all: Duration,
     },
     /// One did not come back in any of its tries. The program goes on from the PSRAM, on the crystal where it is the
     /// harts'; there is no reference, so nothing that runs from the 480 MHz PLL goes on.
@@ -142,6 +145,8 @@ pub fn sleep<K: Clock>(
                     calibrated: Duration::ZERO,
                     rate: None,
                     given: Duration::ZERO,
+                    memory: Duration::ZERO,
+                    all: Duration::ZERO,
                 };
             }
         };
@@ -156,14 +161,16 @@ pub fn sleep<K: Clock>(
                 wake_at,
                 give_up_after: wake_at.after(rate.ticks_up(asked.late)),
                 clocks: match asked.depth {
-                    Depth::Shallow => SleepClocks::Running,
+                    Depth::Shallow | Depth::Mapped { .. } => SleepClocks::Running,
                     Depth::Deep => SleepClocks::Gated,
                 },
             }
         };
         let mut active = ActivePower::new(radio.radio_phy.pmu_active_ck_power.lent());
+        let mut woke = began;
+        let mut memory = clock.now().saturating_duration_since(began);
         let (outcome, back) = match asked.depth {
-            Depth::Shallow => {
+            Depth::Shallow | Depth::Mapped { .. } => {
                 let request = request(sleep);
                 let outcome = asleep::sleep_until(sleep, request).map_err(Failure::Request);
                 (outcome, Ok(()))
@@ -205,9 +212,14 @@ pub fn sleep<K: Clock>(
                                 let asked = psram.unclocked(
                                     under,
                                     #[inline(always)]
-                                    |_| asleep::sleep_until(sleep, request),
+                                    |_| {
+                                        let slept = asleep::sleep_until(sleep, request);
+                                        woke = clock.now();
+                                        slept
+                                    },
                                     lost,
                                 );
+                                memory = clock.now().saturating_duration_since(woke);
                                 let outcome = asked
                                     .map_err(Failure::Memory)
                                     .and_then(|slept| slept.map_err(Failure::Request));
@@ -231,6 +243,7 @@ pub fn sleep<K: Clock>(
             baseband_pll::bring_back(devices, TRIES, clock).map_err(Lost::BasebandPll)
         });
         let calibrated = clock.now().saturating_duration_since(calibrating);
+        let all = clock.now().saturating_duration_since(woke);
         let passed = asleep::now(sleep).since(slow);
         let counted =
             Duration::from_micros(clock.now().saturating_duration_since(began).as_micros());
@@ -246,6 +259,8 @@ pub fn sleep<K: Clock>(
                 calibrated: Duration::from_micros(calibrated.as_micros()),
                 rate: Some(hertz),
                 given,
+                memory: Duration::from_micros(memory.as_micros()),
+                all: Duration::from_micros(all.as_micros()),
             },
             Err(lost) => Ended::Down { outcome, lost },
         }

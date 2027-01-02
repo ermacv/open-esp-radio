@@ -264,6 +264,8 @@ pub struct Sleep<
 pub enum Depth {
     /// The harts stall, and all else stands as it is awake.
     Shallow,
+    /// As that, with the sleep's maps of clocks as they are given, the bus's gates with them, and whether the system clock runs.
+    Mapped { maps: [u32; 4], system: bool },
     /// The PLLs and the crystal go off, and the regulators to a sleep's codes.
     Deep,
 }
@@ -295,6 +297,11 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<'_, P, Q, T> 
             SleepClocks::Running => u32::MAX,
             SleepClocks::Gated => 0,
         };
+        let (maps, system) = match self.depth {
+            Depth::Mapped { maps, system } => (maps, system),
+            _ => ([gates; 4], matches!(clocks, SleepClocks::Running)),
+        };
+        let [func, apb, func1, apb1] = maps;
         let deep = self.depth == Depth::Deep;
         let state = &mut self.registers.state;
         state.modify_hp_sleep_dig_power(|w| {
@@ -309,16 +316,16 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<'_, P, Q, T> 
                 .set_hp_sleep_pd_top_pd_en(PowerDown::Powered);
         });
         state.modify_hp_sleep_icg_hp_func(|w| {
-            w.set_hp_sleep_dig_icg_func_en(gates);
+            w.set_hp_sleep_dig_icg_func_en(func);
         });
         state.modify_hp_sleep_icg_hp_apb(|w| {
-            w.set_hp_sleep_dig_icg_apb_en(gates);
+            w.set_hp_sleep_dig_icg_apb_en(apb);
         });
         state.modify_hp_sleep_icg_hp_func1(|w| {
-            w.set_hp_sleep_dig_icg_func1_en(gates);
+            w.set_hp_sleep_dig_icg_func1_en(func1);
         });
         state.modify_hp_sleep_icg_hp_apb1(|w| {
-            w.set_hp_sleep_dig_icg_apb1_en(gates);
+            w.set_hp_sleep_dig_icg_apb1_en(apb1);
         });
         state.modify_hp_sleep_icg_modem(|w| {
             w.set_hp_sleep_dig_icg_modem_code(HpSleepDigIcgModemCode::Sleep);
@@ -328,7 +335,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<'_, P, Q, T> 
         // (`pmu_param.c:160-173`, `sysclk_slp_sel` 1).
         state.modify_hp_sleep_sysclk(|w| {
             w.clear_hp_sleep_dig_sys_clk_no_div()
-                .assign_hp_sleep_icg_sys_clock_en(matches!(clocks, SleepClocks::Running))
+                .assign_hp_sleep_icg_sys_clock_en(system)
                 .assign_hp_sleep_sys_clk_slp_sel(deep)
                 .set_hp_sleep_icg_slp_sel()
                 .set_hp_sleep_dig_sys_clk_sel(HpSleepDigSysClkSel::Xtal);
@@ -444,7 +451,7 @@ impl<P: Placement, Q: Placement, T: Placement> Registers for Sleep<'_, P, Q, T> 
         const LP_SUPPLY: U32<9> = fast!(POWER_WAIT);
         let waits = self.waits;
         let crystal = match self.depth {
-            Depth::Shallow => waits.crystal,
+            Depth::Shallow | Depth::Mapped { .. } => waits.crystal,
             Depth::Deep => XTAL_STABLE,
         };
         let control = &mut self.registers.control;

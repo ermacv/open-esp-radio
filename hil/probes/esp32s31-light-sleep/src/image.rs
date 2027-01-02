@@ -61,6 +61,8 @@ enum Ask {
 /// What the host asked, on its way from the agent to the future that has the console's device.
 type Asks = WakingSpscQueue<Ask, 1, Notify, Notify>;
 static ASKS: Place<Next<First>, Asks> = Place::new(WakingSpscQueue::new());
+static SHELVES: Place<Next<Next<Next<First>>>, crate::record::Shelves> =
+    Place::new(crate::record::Shelves::new());
 static PATTERN: Place<Next<Next<First>>, Pattern> = Place::new([0; service::PATTERN_WORDS]);
 
 oer_soc_espressif_esp32s31_composition::entry!(main);
@@ -99,7 +101,8 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
     watchdog.count_in_sleep();
     let (writer, rights) = chip.rights.next();
     let (asks, rights) = rights.next();
-    let (pattern, _rights) = rights.next();
+    let (pattern, rights) = rights.next();
+    let (shelves, _rights) = rights.next();
     let pattern = PATTERN.take(pattern);
     let (ask, mut asked) = ASKS.take(asks).split();
     let timer = own.timer();
@@ -108,7 +111,10 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
         boot,
         last,
         writer: WRITER.take(writer),
-        asking: Asking { ask },
+        asking: Asking {
+            ask,
+            clock: time.clock,
+        },
         by: By {
             registers: chip.sleep,
             slow_clock: chip.slow_clock,
@@ -119,6 +125,7 @@ fn start(chip: Chip) -> Result<Infallible, StartFault> {
                 target: time.alarm1.target,
                 clock: time.clock,
             },
+            shelves: SHELVES.take(shelves),
         },
     };
     let owners = Owners {
@@ -178,45 +185,64 @@ async fn served(
     loop {
         // The guard ends with this block.
         let ask = {
+            crate::record::CONSOLE.store(now_us(host.asking.clock), SeqCst);
             let mut console = device.on(hart, timer).await;
-            let mut observer = Observing;
-            let mut lanes = oer_hil_agent::lanes::Lanes::none();
-            pinned!(
-                serve = oer_hil_agent::serve::<Request, _, _>(
-                    console.stream(),
-                    host.boot,
-                    (&host.last, timer),
-                    IMAGE,
-                    Mount {
-                        writer: &mut *host.writer,
-                        observer: &mut observer,
-                        commander: &mut host.asking,
-                        lanes: &mut lanes
-                    },
-                )
-            );
-            pinned!(
-                leave = async {
-                    // A console that does not come back behind a sleep tells nobody of it: the watchdog ends the
-                    // program then, and the next start has the record.
-                    let first = select(waited(timer, UNHEARD), received(asked)).await;
-                    let ask = match first {
-                        Either::Second(ask) => ask,
-                        Either::First(()) => {
-                            if behind_a_turn && !HEARD.load(SeqCst) {
-                                starve(timer);
+            {
+                let mut observer = Observing;
+                let mut lanes = oer_hil_agent::lanes::Lanes::none();
+                pinned!(
+                    serve = oer_hil_agent::serve::<Request, _, _>(
+                        console.stream(),
+                        host.boot,
+                        (&host.last, timer),
+                        IMAGE,
+                        Mount {
+                            writer: &mut *host.writer,
+                            observer: &mut observer,
+                            commander: &mut host.asking,
+                            lanes: &mut lanes
+                        },
+                    )
+                );
+                pinned!(
+                    leave = async {
+                        // A console that does not come back behind a sleep tells nobody of it: the watchdog ends the
+                        // program then, and the next start has the record.
+                        let first = select(waited(timer, UNHEARD), received(asked)).await;
+                        let ask = match first {
+                            Either::Second(ask) => ask,
+                            Either::First(()) => {
+                                if behind_a_turn && !HEARD.load(SeqCst) {
+                                    starve(timer);
+                                }
+                                received(asked).await
                             }
-                            received(asked).await
+                        };
+                        let mut ask = ask;
+                        loop {
+                            waited(timer, LEAVES).await;
+                            // A sleep that the console stays for is made under its guard.
+                            match ask {
+                                Ask::Sleep(
+                                    sleep @ Sleep {
+                                        how: service::How::Mapped { console: true, .. },
+                                        ..
+                                    },
+                                ) => {
+                                    crate::rest::under_the_console(sleep, &mut host.by, timer)
+                                        .await;
+                                }
+                                _ => break ask,
+                            }
+                            ask = received(asked).await;
                         }
-                    };
-                    waited(timer, LEAVES).await;
-                    ask
-                }
-            );
-            // The agent waits for the host's next request by then: a read let go has taken
-            // nothing.
-            let Either::Second(ask) = select(serve, leave).await;
-            ask
+                    }
+                );
+                // The agent waits for the host's next request by then: a read let go has taken
+                // nothing.
+                let Either::Second(ask) = select(serve, leave).await;
+                ask
+            }
         };
         // The host sees the device go before anything else stops.
         waited(timer, GONE).await;
@@ -276,6 +302,7 @@ impl service::Observer for Observing {}
 
 /// The agent's end of what the host asks.
 struct Asking {
+    clock: oer_soc_espressif_esp32s31_composition::start::SystemClock,
     ask: WakingSpscSender<'static, Ask, 1, Notify, Notify>,
 }
 
@@ -286,6 +313,10 @@ impl service::Commander for Asking {
     }
 
     async fn ask_record(&mut self, _: AskRecord) -> service::Record {
+        if !HEARD.load(SeqCst) {
+            let begun = crate::record::CONSOLE.load(SeqCst);
+            crate::record::CONSOLE.store(now_us(self.clock).wrapping_sub(begun), SeqCst);
+        }
         HEARD.store(true, SeqCst);
         crate::record::last()
     }
@@ -299,4 +330,9 @@ impl service::Commander for Asking {
         HEARD.store(true, SeqCst);
         crate::rest::last()
     }
+}
+
+fn now_us(clock: oer_soc_espressif_esp32s31_composition::start::SystemClock) -> u32 {
+    let now: oer_portable_time_values::Instant = clock.now();
+    u32::try_from(now.as_micros() & u64::from(u32::MAX)).unwrap_or(0)
 }

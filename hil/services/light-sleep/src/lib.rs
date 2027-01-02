@@ -36,6 +36,12 @@ pub struct Sleep {
 pub enum How {
     /// The harts stall and all else stands as awake, on their PLL and with the PSRAM's clocks.
     Shallow,
+    /// The same with these gates open in it, and the system clock or not; the console stays where it is.
+    Mapped {
+        maps: [u32; 4],
+        system: bool,
+        console: bool,
+    },
     /// The PLLs and the crystal off, from the harts' crystal and with the PSRAM out of its clocks.
     Deep,
 }
@@ -84,6 +90,13 @@ pub struct Last {
     pub alarms: u16,
     /// The least and the most that one came from the end of its sleep, before or behind, in microseconds.
     pub alarm_after_us: Option<[u32; 2]>,
+    /// The least, the median and the most, in microseconds: from the target to the first step awake, from there to the PSRAM,
+    /// and to the end of the operation.
+    pub woke_us: [u32; 3],
+    pub memory_us: [u32; 3],
+    pub all_us: [u32; 3],
+    /// From the console's ask for its clocks to the first question heard.
+    pub console_us: u32,
 }
 
 /// Take the console off USB, take the PSRAM out of its clocks and back so often, with no sleep, and put the

@@ -27,6 +27,84 @@ const TURNS: usize = 3;
 
 const CASES: &[Case] = &[
     Case {
+        name: "e1-the-gates-shut",
+        within: Duration::from_secs(300),
+        run: |cx| {
+            for (maps, system) in [([0; 4], true), ([0; 4], false), ([u32::MAX; 4], false)] {
+                let how = How::Mapped {
+                    maps,
+                    system,
+                    console: false,
+                };
+                let (last, same) = sleeps(cx, how, (100, 100))?;
+                cx.measure(
+                    format!("e1-{maps:x?}-{system}"),
+                    serde_json::json!({"woke": woke(&last, same), "given": last.given_us}),
+                );
+            }
+            Ok(())
+        },
+    },
+    Case {
+        name: "e2-the-gate-of-the-time",
+        within: Duration::from_secs(900),
+        run: |cx| {
+            for word in 0..4_usize {
+                let mut alone = [0; 4];
+                alone[word] = u32::MAX;
+                if stands(cx, alone)? {
+                    continue;
+                }
+                for bit in 0..32 {
+                    alone[word] = 1 << bit;
+                    if !stands(cx, alone)? {
+                        cx.measure(
+                            format!("e2-time-goes-on-by-{word}-{bit}"),
+                            serde_json::json!(true),
+                        );
+                    }
+                }
+            }
+            Ok(())
+        },
+    },
+    Case {
+        name: "e3-the-console-stays",
+        within: Duration::from_secs(120),
+        run: |cx| console_stays(cx, u32::MAX),
+    },
+    Case {
+        name: "e4-the-console-without-gates",
+        within: Duration::from_secs(120),
+        run: |cx| console_stays(cx, 0),
+    },
+    Case {
+        name: "f1-the-words",
+        within: Duration::from_secs(120),
+        run: |cx| {
+            cx.measure("words-before", serde_json::json!(true));
+            std::thread::sleep(Duration::from_secs(14));
+            wakes(cx, How::Deep, &[(1, 1_000)])?;
+            cx.measure("words-behind", serde_json::json!(true));
+            std::thread::sleep(Duration::from_secs(14));
+            Ok(())
+        },
+    },
+    Case {
+        name: "g-the-console",
+        within: Duration::from_secs(300),
+        run: |cx| {
+            let mut took = Vec::new();
+            for _ in 0..20 {
+                let (last, _) = sleeps(cx, How::Deep, (0, 10))?;
+                took.push(last.console_us);
+            }
+            took.sort_unstable();
+            cx.measure("g-console-us", serde_json::json!(took));
+            Ok(())
+        },
+    },
+    Case {
         name: "the-way-home",
         within: Duration::from_secs(180),
         run: way_home,
@@ -283,4 +361,41 @@ fn record(cx: &mut Cx<'_>) -> Result<Last, Failure> {
     cx.call(AskRecord, ANSWER)?
         .last
         .ok_or_else(|| Failure::Fail("the memory holds no record".to_owned()))
+}
+
+/// Whether the system timer stood in a sleep with these gates open.
+fn stands(cx: &mut Cx<'_>, maps: [u32; 4]) -> Result<bool, Failure> {
+    let how = How::Mapped {
+        maps,
+        system: false,
+        console: false,
+    };
+    let (last, same) = sleeps(cx, how, (1, 100))?;
+    if !woke(&last, same) {
+        return Err(Failure::Fail(format!("{maps:x?}: {last:?}")));
+    }
+    Ok(last.given_us > 50_000)
+}
+
+/// Ten sleeps of a second with the console left on, and the record asked for over the link that stands.
+fn console_stays(cx: &mut Cx<'_>, gates: u32) -> Result<(), Failure> {
+    let asked = Sleep {
+        times: 10,
+        for_ms: 1_000,
+        how: How::Mapped {
+            maps: [gates; 4],
+            system: gates != 0,
+            console: true,
+        },
+        alarm_ms: None,
+    };
+    cx.call(asked, ANSWER)?;
+    std::thread::sleep(Duration::from_secs(13));
+    let last = record(cx)?;
+    cx.measure("console-stayed", serde_json::json!({"record": last}));
+    if woke(&last, true) {
+        Ok(())
+    } else {
+        Err(Failure::Fail(format!("{last:?}")))
+    }
 }

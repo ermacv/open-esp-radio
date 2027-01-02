@@ -137,6 +137,7 @@ pub struct By {
     /// The system timer's load.
     pub enables: Enables,
     pub late: Late,
+    pub shelves: &'static mut record::Shelves,
 }
 
 /// What the turns are for.
@@ -185,6 +186,7 @@ impl Owners {
             }
             Asked::Sleep(sleep, by) => {
                 if let Some(mut kept) = record::Kept::new(sleep) {
+                    by.shelves.empty();
                     for turn in 0..sleep.times {
                         kept.begins();
                         let pattern = written(pattern, turn.into());
@@ -209,14 +211,16 @@ impl Owners {
                             memory_without_clock,
                         );
                         let awake = by.late.clock.count();
-                        let (outcome, reference, pll, rate, given) = match ended {
+                        let (outcome, reference, pll, rate, given, spans) = match ended {
                             light_sleep::Ended::Up {
                                 outcome,
                                 reference,
                                 calibrated,
                                 rate,
                                 given,
-                            } => (outcome, reference, calibrated, rate, given),
+                                memory,
+                                all,
+                            } => (outcome, reference, calibrated, rate, given, [memory, all]),
                             light_sleep::Ended::Down { outcome, lost } => {
                                 let (how, steps) = told(outcome);
                                 kept.ended(how, steps, wrong(pattern, turn.into()));
@@ -226,6 +230,19 @@ impl Owners {
                         last = reference;
                         let (how, steps) = told(outcome);
                         kept.ended(how, steps, wrong(pattern, turn.into()));
+                        let [memory, all] = spans;
+                        if let (Some(rate), true) = (rate, steps > 0) {
+                            let asleep = u64::from(steps).saturating_mul(1_000_000)
+                                / core::num::NonZeroU64::new(rate.get().into())
+                                    .unwrap_or(core::num::NonZeroU64::MIN);
+                            let late = asleep
+                                .saturating_sub(u64::from(sleep.for_ms).saturating_mul(1_000));
+                            by.shelves.put([
+                                u32::try_from(late).unwrap_or(u32::MAX),
+                                micros(memory),
+                                micros(all),
+                            ]);
+                        }
                         if let Some(rate) = rate {
                             kept.measured(rate.get());
                         }
@@ -235,6 +252,7 @@ impl Owners {
                         let (times, after) = by.late.came(awake);
                         kept.alarmed(times, after);
                     }
+                    kept.timed(by.shelves.told());
                 }
             }
         }
@@ -280,6 +298,7 @@ const fn of(sleep: Sleep) -> light_sleep::Asked {
     light_sleep::Asked {
         depth: match sleep.how {
             How::Shallow => Depth::Shallow,
+            How::Mapped { maps, system, .. } => Depth::Mapped { maps, system },
             How::Deep => Depth::Deep,
         },
         length: Duration::from_millis(sleep.for_ms),
@@ -384,4 +403,40 @@ fn held(clock: &Cycles, time: Duration) {
         .now()
         .saturating_add(DomainDuration::from_micros(time.as_micros()));
     while clock.now() < end {}
+}
+
+/// The sleeps of `sleep` with the console on: the request alone, for the tree's shares stay where they are.
+pub async fn under_the_console(sleep: Sleep, by: &mut By, timer: &Timer<'_>) {
+    use oer_portable_time_values::CounterRate;
+    use oer_soc_espressif_family_drivers_pmu::sleep as asleep;
+    let Some(rate) = oer_soc_espressif_family_platform_runtime::starts::slow_clock() else {
+        return;
+    };
+    let (Some(mut kept), Some(waits)) = (
+        record::Kept::new(sleep),
+        oer_soc_espressif_esp32s31_hal::power::sleep::SlowWaits::at(rate),
+    ) else {
+        return;
+    };
+    let clocks = match sleep.how {
+        How::Mapped { system: false, .. } => asleep::SleepClocks::Gated,
+        _ => asleep::SleepClocks::Running,
+    };
+    let rate = CounterRate::<asleep::SlowClock>::new(rate);
+    for _ in 0..sleep.times {
+        kept.begins();
+        let outcome = oer_portable_machine_riscv::interrupt_free(|| {
+            let mut words = by.registers.with_waits(waits, of(sleep).depth);
+            let wake_at = asleep::now(&mut words).after(rate.ticks_up(of(sleep).length));
+            let request = asleep::SleepRequest {
+                wake_at,
+                give_up_after: wake_at.after(rate.ticks_up(LATE)),
+                clocks,
+            };
+            asleep::sleep_until(&mut words, request)
+        });
+        let (how, steps) = told(outcome.map_err(light_sleep::Failure::Request));
+        kept.ended(how, steps, 0);
+        waited(timer, BETWEEN).await;
+    }
 }
